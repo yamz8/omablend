@@ -201,6 +201,7 @@ Item {
                 part: "faces"
                 scene: backend
                 camera: orbit
+                selectedColor: theme.accent
             }
             materials: Q3D.PrincipledMaterial {
                 lighting: Q3D.PrincipledMaterial.NoLighting
