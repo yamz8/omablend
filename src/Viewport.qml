@@ -64,12 +64,14 @@ Item {
         return Qt.tint(color, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.55))
     }
 
-    // Lights and cameras. The scene's own lights take over from the studio
-    // lighting once it has a visible one (Backend::sceneLit()), so a scene
-    // with none is never black.
-    // Hook for a material view mode: AND this with that mode to keep the
-    // studio lighting in the others.
-    readonly property bool sceneLights: backend.sceneLit
+    // Which lights the view is lit by. The solid and wireframe views always
+    // use the built-in studio lighting, so modelling looks the same whatever
+    // the scene's lights are doing. The material preview uses the scene's own
+    // lights once it has a visible one (Backend::sceneLit()), with the
+    // studio image for reflections, and the studio lighting otherwise, so it
+    // is never black. A render is lit as the material preview is (see
+    // RenderScene.qml).
+    readonly property bool sceneLights: backend.sceneLit && viewMode === "material"
     readonly property bool lookingThrough: orbit.lookingThrough
     readonly property real renderAspect: backend.renderWidth / backend.renderHeight
 
@@ -212,25 +214,20 @@ Item {
 
     Q3D.View3D {
         id: view
+        objectName: "sceneView"
         anchors.fill: parent
         camera: sceneCamera
-        environment: Q3D.SceneEnvironment {
+        environment: StudioEnvironment {
             clearColor: theme.background
             backgroundMode: Q3D.SceneEnvironment.Color
             antialiasingMode: Q3D.SceneEnvironment.MSAA
             antialiasingQuality: Q3D.SceneEnvironment.High
             // The material preview lights the scene with the studio image
-            // below as well as the lights, and metal reflects it. The
-            // background stays the theme's.
-            lightProbe: viewport.viewMode === "material" ? studio : null
-            probeExposure: 0.55
-        }
-
-        // The studio the material preview is lit by and metal reflects,
-        // made in code: see studioprobe.h.
-        Q3D.Texture {
-            id: studio
-            textureData: StudioProbe {}
+            // as well as the lights, metal reflects it, and what is
+            // emissive glows, as in a render. The background stays the
+            // theme's.
+            preview: viewport.viewMode === "material"
+            sceneLit: viewport.sceneLights
         }
 
         Q3D.PerspectiveCamera {
@@ -242,25 +239,20 @@ Item {
             clipFar: 2000
 
             // A soft light from the eye, so the faces the key light misses
-            // still show their shape rather than going flat.
-            Q3D.DirectionalLight { brightness: 0.35; visible: !viewport.sceneLights }
+            // still show their shape rather than going flat. The material
+            // preview has the studio image for that.
+            Q3D.DirectionalLight { brightness: 0.35; visible: viewport.viewMode !== "material" }
         }
 
-        // The key light, from above and in front of the first view, with
-        // ambient light so no face is ever black, on light themes or dark.
-        // In the material preview it is softer, with no ambient light of
-        // its own, as the studio image lights every side already.
-        Q3D.DirectionalLight {
+        // The studio's key light, unless the material preview is lit by the
+        // scene's own lights (see sceneLights above).
+        StudioLight {
+            objectName: "studioLight"
             visible: !viewport.sceneLights
-            eulerRotation: Qt.vector3d(-50, 20, 0)
-            brightness: viewport.viewMode === "material" ? 0.9 : 0.85
-            ambientColor: viewport.viewMode === "material" ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(0.3, 0.3, 0.32, 1)
+            preview: viewport.viewMode === "material"
         }
-        // The scene's own lights, once it has them, belong to the material
-        // preview: there they take over from the studio lights above, which
-        // the solid and wireframe views keep.
-
         SceneLights {
+            objectName: "sceneLights"
             visible: viewport.sceneLights
             scene: backend
         }

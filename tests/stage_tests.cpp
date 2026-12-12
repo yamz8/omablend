@@ -14,6 +14,8 @@
 #include <QJsonObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlListReference>
+#include <QtQuick3D/QQuick3DObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtMath>
@@ -846,6 +848,37 @@ private slots:
         QVERIFY(view->property("hasCamera").toBool());
         QVERIFY(view->property("sceneLit").toBool());
         QCoreApplication::processEvents();
+
+        // It is lit as the material preview is: the studio image for
+        // reflections, dimmer under the scene's lights, and the glow.
+        auto *environment = view->property("environment").value<QObject *>();
+        QVERIFY(environment);
+        QVERIFY(environment->property("lightProbe").value<QObject *>());
+        QVERIFY(environment->property("glowEnabled").toBool());
+        QCOMPARE(environment->property("probeExposure").toFloat(), 0.35f);
+        // Each mesh has its whole material and its shading; a light none.
+        const int shiny = backend.objects().first().id;
+        backend.setMaterial({shiny}, "metallic", 1);
+        backend.setMaterial({shiny}, "emission", 4);
+        backend.setShading({shiny}, "smooth");
+        auto *objects = view->findChild<QObject *>("renderObjects");
+        QVERIFY(objects);
+        auto delegate = [&](int row) {
+            QQuick3DObject *object = nullptr;
+            QMetaObject::invokeMethod(objects, "objectAt", Q_RETURN_ARG(QQuick3DObject *, object), Q_ARG(int, row));
+            return object;
+        };
+        QObject *cube = delegate(0);
+        QVERIFY(cube && cube->property("visible").toBool());
+        const QQmlListReference materials(cube, "materials");
+        QCOMPARE(materials.count(), 1);
+        QObject *material = materials.at(0);
+        QCOMPARE(material->property("viewMode").toString(), QString("material"));
+        QCOMPARE(material->property("metalness").toFloat(), 1.0f);
+        QVERIFY(material->property("emissiveFactor").value<QVector3D>().length() > 1);
+        QCOMPARE(cube->property("geometry").value<QObject *>()->property("shading").toString(), QString("smooth"));
+        QVERIFY(!delegate(1)->property("visible").toBool());
+        QVERIFY(!delegate(5)->property("visible").toBool());
         backend.setVisible(backend.objects()[1].id, false);
         backend.setVisible(backend.objects()[2].id, false);
         backend.setVisible(backend.objects()[3].id, false);

@@ -3,11 +3,17 @@ import QtQuick3D as Q3D
 import Omablend
 
 // The scene as it renders: from the active camera, at the render's size and
-// background, with shadows, ambient occlusion and antialiasing finer than
-// the viewport's, and nothing but the scene's own objects and lights. No
-// grid, gizmo, selection or overlay is ever part of it, and hidden objects
-// aren't drawn. It reads only the scene it is given, never the theme or the
-// language, so the window and the command line render the same picture.
+// background, with shadows, ambient occlusion, a glow around what is
+// emissive, and antialiasing finer than the viewport's, and nothing but the
+// scene's own objects and lights. No grid, gizmo, selection or overlay is
+// ever part of it, and hidden objects aren't drawn. It reads only the scene
+// it is given, never the theme or the language, so the window and the
+// command line render the same picture.
+//
+// It is lit as the viewport's material preview is: each object's whole
+// material (metal, roughness, glow and shading) under the studio image for
+// reflections, with the scene's own lights once it has a visible one and
+// the studio's key light otherwise. See Viewport.qml's sceneLights.
 //
 // The window and the command line size it and grab it; see Main.qml and
 // offscreenrender.cpp.
@@ -20,7 +26,7 @@ Q3D.View3D {
     readonly property bool hasCamera: cameraObject.id !== undefined
 
     camera: renderCamera
-    environment: Q3D.SceneEnvironment {
+    environment: StudioEnvironment {
         clearColor: view.objects ? view.objects.renderBackground : "#404040"
         backgroundMode: view.objects && view.objects.renderTransparent ? Q3D.SceneEnvironment.Transparent
                                                                    : Q3D.SceneEnvironment.Color
@@ -37,6 +43,8 @@ Q3D.View3D {
         aoSoftness: 50
         aoSampleRate: 4
         aoDither: false
+        // The material preview's studio image and glow.
+        sceneLit: view.sceneLit
     }
 
     Q3D.PerspectiveCamera {
@@ -47,59 +55,54 @@ Q3D.View3D {
         fieldOfViewOrientation: Q3D.PerspectiveCamera.Vertical
         clipNear: 0.05
         clipFar: 500
-
-        // The studio lighting's soft light from the eye, as in the
-        // viewport, for a scene with no lights of its own.
-        Q3D.DirectionalLight {
-            visible: !view.sceneLit
-            brightness: 0.35
-        }
     }
 
-    // A scene with lights of its own is lit by them alone (see
-    // Backend::sceneLit()); one without gets the viewport's studio lighting,
-    // its key light casting shadows.
+    // A scene with lights of its own is lit by them (see
+    // Backend::sceneLit()); one without gets the material preview's studio
+    // key light, casting shadows.
     readonly property bool sceneLit: objects ? objects.sceneLit : false
     SceneLights {
         visible: view.sceneLit
         scene: view.objects
         fine: true
     }
-    Q3D.DirectionalLight {
+    StudioLight {
         visible: !view.sceneLit
-        eulerRotation: Qt.vector3d(-50, 20, 0)
-        brightness: 0.85
-        ambientColor: Qt.rgba(0.3, 0.3, 0.32, 1)
-        castsShadow: true
-        shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
-        shadowFactor: 60
-        shadowBias: 0.03
-        shadowMapFar: 60
-        pcfFactor: 0.03
-        softShadowQuality: Q3D.Light.PCF16
+        preview: true
+        shadows: true
     }
 
     Q3D.Repeater3D {
+        objectName: "renderObjects"
         model: view.objects
         delegate: Q3D.Model {
+            required property string itemKind
             required property var itemMesh
             required property vector3d itemPosition
             required property vector3d itemRotation
             required property vector3d itemScale
             required property color itemColor
             required property bool itemVisible
+            required property real itemMetallic
+            required property real itemRoughness
+            required property real itemEmission
+            required property string itemShading
 
-            // A light's or camera's mesh is empty, so it draws nothing.
-            visible: itemVisible
-            geometry: MeshGeometry { mesh: itemMesh }
+            // Lights and cameras have no surface: SceneLights makes the
+            // lights, and the camera is the eye.
+            visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+                     && itemKind !== "camera"
+            geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
             position: itemPosition
             eulerRotation: itemRotation
             scale: itemScale
-            // The viewport's material, so a render looks like the scene.
-            materials: Q3D.PrincipledMaterial {
-                baseColor: itemColor
-                roughness: 0.6
-                cullMode: Q3D.Material.NoCulling
+            // The material preview's material, so a render looks like it.
+            materials: ObjectMaterial {
+                viewMode: "material"
+                color: itemColor
+                metallic: itemMetallic
+                roughness: itemRoughness
+                emission: itemEmission
             }
         }
     }

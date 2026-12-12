@@ -2062,6 +2062,59 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void theSceneLightsLightTheMaterialPreviewAlone() {
+        // Solid and wireframe always have the studio lighting; the material
+        // preview has the scene's own lights once one is visible.
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube", {0, 0.5f, 0});
+        auto *studio = w.viewport()->findChild<QObject *>("studioLight");
+        auto *lights = w.viewport()->findChild<QObject *>("sceneLights");
+        QVERIFY(studio && lights);
+        auto byScene = [&] { return w.viewport()->property("sceneLights").toBool(); };
+        auto view = [&] { return w.viewport()->property("viewMode").toString(); };
+        auto lit = [&](bool scene) {
+            return byScene() == scene && lights->property("visible").toBool() == scene
+                && studio->property("visible").toBool() == !scene;
+        };
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+
+        // No lights: the studio in every view.
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY2(lit(false), qPrintable(view()));
+            w.key(Qt::Key_Z);
+        }
+        QCOMPARE(view(), QString("solid"));
+
+        const int sun = w.backend.add("sun");
+        QVERIFY(w.backend.sceneLit());
+        QVERIFY(lit(false));
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("wireframe"));
+        QVERIFY(lit(false));
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("material"));
+        QVERIFY(lit(true));
+        // The studio image stays for reflections, dimmer, and the glow is on.
+        auto *environment = w.item("sceneView")->property("environment").value<QObject *>();
+        QVERIFY(environment);
+        QVERIFY(environment->property("lightProbe").value<QObject *>());
+        QVERIFY(environment->property("glowEnabled").toBool());
+        QCOMPARE(environment->property("probeExposure").toFloat(), 0.35f);
+
+        // A hidden light lights nothing: back to the studio.
+        w.backend.setVisible(sun, false);
+        QVERIFY(lit(false));
+        w.backend.setVisible(sun, true);
+        QVERIFY(lit(true));
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("solid"));
+        QVERIFY(lit(false));
+        QVERIFY(!environment->property("lightProbe").value<QObject *>());
+        QVERIFY(!environment->property("glowEnabled").toBool());
+        QVERIFY(w.clean());
+    }
+
     void theHelpListsTheNewKeys() {
         Flow w;
         QVERIFY(w.load());
