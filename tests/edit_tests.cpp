@@ -1,0 +1,1217 @@
+// Edit mode: the mesh operations on their own, the scene's edit mode with
+// its selection and undo, picking elements, files and export of edited
+// meshes, and the window driven in edit mode with QTest, failing on any QML
+// warning.
+//
+// As in the viewport's tests, nothing here looks at pixels: Qt Quick 3D
+// draws nothing on the software renderer the tests run on, so everything
+// edit mode computes is computed in C++ and checked here directly.
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineF>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "backend.h"
+#include "meshedit.h"
+#include "meshes.h"
+#include "objexport.h"
+#include "orbitcamera.h"
+#include "picking.h"
+#include "qmltypes.h"
+#include "theme.h"
+#include "transformtool.h"
+#include "translator.h"
+#include "viewportgeometry.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &data) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+
+QByteArray read(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool near(const QVector3D &a, const QVector3D &b, float tolerance = 1e-4f) { return (a - b).length() <= tolerance; }
+QString str(const QVector3D &v) { return QString("(%1, %2, %3)").arg(v.x()).arg(v.y()).arg(v.z()); }
+#define COMPARE_VECTOR(actual, expected)                                                                               \
+    QVERIFY2(near((actual), (expected)), qPrintable(QString("%1, expected %2").arg(str(actual), str(expected))))
+
+// Closed and consistently wound: every edge is walked once each way, by
+// exactly two faces.
+bool closed(const PolyMesh &mesh) {
+    QHash<QPair<int, int>, int> walked;
+    for (const QVector<int> &face : mesh.faces)
+        for (qsizetype i = 0; i < face.size(); ++i)
+            ++walked[{face[i], face[(i + 1) % face.size()]}];
+    for (auto it = walked.cbegin(); it != walked.cend(); ++it)
+        if (it.value() != 1 || walked.value({it.key().second, it.key().first}) != 1)
+            return false;
+    return !mesh.faces.isEmpty();
+}
+
+// The volume a closed mesh holds, positive when its faces face out.
+float volume(const PolyMesh &mesh) {
+    const Mesh triangles = triangulate(mesh);
+    float sum = 0;
+    for (qsizetype i = 0; i < triangles.indices.size(); i += 3) {
+        const QVector3D &a = triangles.positions[triangles.indices[i]];
+        const QVector3D &b = triangles.positions[triangles.indices[i + 1]];
+        const QVector3D &c = triangles.positions[triangles.indices[i + 2]];
+        sum += QVector3D::dotProduct(a, QVector3D::crossProduct(b, c)) / 6;
+    }
+    return sum;
+}
+
+QQuickItem *findItem(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = findItem(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+int euler(const PolyMesh &mesh) { return int(mesh.vertices.size() - meshEdges(mesh).size() + mesh.faces.size()); }
+
+bool noStrays(const PolyMesh &mesh) { return withoutUnusedVertices(mesh).vertices.size() == mesh.vertices.size(); }
+
+// For a convex mesh: every face faces away from the middle.
+bool facesOutward(const PolyMesh &mesh) {
+    QVector3D middle;
+    for (const QVector3D &v : mesh.vertices)
+        middle += v;
+    middle /= float(mesh.vertices.size());
+    for (int f = 0; f < mesh.faces.size(); ++f)
+        if (QVector3D::dotProduct(faceNormal(mesh, f), faceCenter(mesh, f) - middle) <= 0)
+            return false;
+    return true;
+}
+
+// The cube's top face, the one facing +Y.
+int topFace(const PolyMesh &mesh) {
+    for (int f = 0; f < mesh.faces.size(); ++f)
+        if (near(faceNormal(mesh, f), {0, 1, 0}) && faceCenter(mesh, f).y() > 0.49f)
+            return f;
+    return -1;
+}
+
+QSet<int> set(std::initializer_list<int> items) { return QSet<int>(items); }
+
+const QByteArray versionOne = R"({
+  "format": "omablend",
+  "version": 1,
+  "objects": [
+    {"name": "Cube", "kind": "cube", "position": [0, 0.5, 0], "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#ff0000"},
+    {"name": "Ball", "kind": "sphere", "position": [2, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 2, 1], "color": "#0000ff"}
+  ]
+})";
+
+// The real window, as the window's own tests load it: Main.qml with the
+// real Theme, Translator (reading a temp language file) and Backend,
+// collecting every QML warning.
+struct WindowUnderTest {
+    QTemporaryDir dir;
+    Translator translator;
+    Theme theme;
+    Backend backend;
+    QQmlApplicationEngine engine;
+    QStringList warnings;
+    QQuickWindow *window = nullptr;
+
+    WindowUnderTest() : translator((write(dir.filePath("language"), "en\n"), dir.filePath("language"))), theme(dir.path()) {
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+    }
+    ~WindowUnderTest() {
+        QCoreApplication::removeTranslator(&translator);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+    }
+
+    bool load() {
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return false;
+        window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window || !QTest::qWaitForWindowExposed(window))
+            return false;
+        window->requestActivate();
+        return QTest::qWaitForWindowActive(window);
+    }
+
+    QQuickItem *item(const QString &name) const {
+        // Popups' content lives in the window's overlay, beside contentItem.
+        for (QQuickItem *root : {window->contentItem(), window->contentItem()->parentItem()})
+            if (root)
+                if (auto *found = findItem(root, name))
+                    return found;
+        return nullptr;
+    }
+    QObject *popup(const QString &name) const { return window->findChild<QObject *>(name); }
+    TransformTool *tool() const { return window->findChild<TransformTool *>("tool"); }
+    OrbitCamera *orbit() const { return window->findChild<OrbitCamera *>("orbit"); }
+    // A scene point in the window's pixels: the viewport sits at its top left.
+    QPoint at(const QVector3D &point) const {
+        QQuickItem *viewport = item("viewport");
+        return viewport->mapToScene(orbit()->project(point)).toPoint();
+    }
+    QString status() const { return item("statusMode")->property("text").toString(); }
+
+    bool clean() const {
+        if (!warnings.isEmpty())
+            qWarning().noquote() << warnings.join('\n');
+        return warnings.isEmpty();
+    }
+};
+
+} // namespace
+
+class EditTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { registerQmlTypes(); }
+
+    // The primitives as meshes.
+
+    void primitivesAreWeldedAndClosed() {
+        for (const QString &kind : meshKinds()) {
+            const PolyMesh mesh = makePrimitive(kind);
+            QVERIFY2(isValidMesh(mesh), qPrintable(kind));
+            QVERIFY2(noStrays(mesh), qPrintable(kind));
+            if (kind == "plane") {
+                QCOMPARE(mesh.vertices.size(), 4);
+                QCOMPARE(mesh.faces.size(), 1);
+                QVERIFY(!closed(mesh));
+                continue;
+            }
+            QVERIFY2(closed(mesh), qPrintable(kind));
+            QVERIFY2(volume(mesh) > 0, qPrintable(kind));
+            // A torus has a hole; everything else is a ball to Euler.
+            QCOMPARE(euler(mesh), kind == "torus" ? 0 : 2);
+        }
+        const PolyMesh cube = makePrimitive("cube");
+        QCOMPARE(cube.vertices.size(), 8);
+        QCOMPARE(meshEdges(cube).size(), 12);
+        QCOMPARE(cube.faces.size(), 6);
+        QVERIFY(std::all_of(cube.faces.cbegin(), cube.faces.cend(), [](const QVector<int> &f) { return f.size() == 4; }));
+        QVERIFY(qAbs(volume(cube) - 1) < 1e-5f);
+        // A cylinder's caps are one polygon each, and its sides quads.
+        const PolyMesh cylinder = makePrimitive("cylinder");
+        QCOMPARE(cylinder.faces.size(), 32 + 2);
+        QCOMPARE(cylinder.faces.last().size(), 32);
+        // A sphere has one vertex at each pole.
+        const PolyMesh sphere = makePrimitive("sphere");
+        QCOMPARE(sphere.vertices.size(), 32 * 15 + 2);
+        QVERIFY(makePrimitive("teapot").isEmpty());
+    }
+
+    void normalsAreSmoothOrSharpByAngle() {
+        // The cube's edges are sharp: each corner has its face's normal.
+        const PolyMesh cube = makePrimitive("cube");
+        const auto cubeNormals = cornerNormals(cube);
+        for (int f = 0; f < cube.faces.size(); ++f)
+            for (const QVector3D &n : cubeNormals[f])
+                COMPARE_VECTOR(n, faceNormal(cube, f));
+        QCOMPARE(triangulate(cube).positions.size(), 24);
+
+        // A sphere is smooth: every corner at a vertex shares one normal,
+        // pointing out from the centre.
+        const PolyMesh sphere = makePrimitive("sphere");
+        const auto sphereNormals = cornerNormals(sphere);
+        for (int f = 0; f < sphere.faces.size(); ++f)
+            for (int c = 0; c < sphere.faces[f].size(); ++c)
+                QVERIFY(QVector3D::dotProduct(sphereNormals[f][c], sphere.vertices[sphere.faces[f][c]].normalized()) > 0.99f);
+        QCOMPARE(triangulate(sphere).positions.size(), sphere.vertices.size());
+
+        // A cylinder is round on its side and crisp at its caps.
+        const PolyMesh cylinder = makePrimitive("cylinder");
+        const auto cylinderNormals = cornerNormals(cylinder);
+        for (const QVector3D &n : cylinderNormals[0])
+            QVERIFY(qAbs(n.y()) < 1e-5f);
+        for (const QVector3D &n : cylinderNormals[32])
+            COMPARE_VECTOR(n, QVector3D(0, 1, 0));
+    }
+
+    void triangulationFillsOnlyThePolygon() {
+        // An L, which a fan from its first corner would spill out of.
+        PolyMesh l;
+        l.vertices = {{0, 0, 0}, {2, 0, 0}, {2, 0, -1}, {1, 0, -1}, {1, 0, -2}, {0, 0, -2}};
+        l.faces = {{0, 1, 2, 3, 4, 5}};
+        QCOMPARE(faceNormal(l, 0), QVector3D(0, 1, 0));
+        const Mesh triangles = triangulate(l);
+        QCOMPARE(triangles.indices.size(), 4 * 3);
+        float area = 0;
+        for (qsizetype i = 0; i < triangles.indices.size(); i += 3) {
+            const QVector3D &a = triangles.positions[triangles.indices[i]];
+            const QVector3D &b = triangles.positions[triangles.indices[i + 1]];
+            const QVector3D &c = triangles.positions[triangles.indices[i + 2]];
+            const QVector3D cross = QVector3D::crossProduct(b - a, c - a);
+            // Each faces the same way as the polygon, so none folds over.
+            QVERIFY(cross.y() > 0);
+            area += cross.length() / 2;
+        }
+        QVERIFY(qAbs(area - 3) < 1e-5f);
+        QCOMPARE(triangles.faceOf, QVector<int>(4, 0));
+    }
+
+    // Extruding.
+
+    void extrudingAFaceKeepsTheCubeClosed() {
+        const PolyMesh cube = makePrimitive("cube");
+        const int top = topFace(cube);
+        const Extrusion extrusion = extrudeFaces(cube, {top});
+        const PolyMesh &mesh = extrusion.mesh;
+        // Four new vertices, four walls, and the top face keeps its number.
+        QCOMPARE(mesh.vertices.size(), 12);
+        QCOMPARE(mesh.faces.size(), 10);
+        QCOMPARE(meshEdges(mesh).size(), 20);
+        QCOMPARE(euler(mesh), 2);
+        QCOMPARE(extrusion.faces, set({top}));
+        QCOMPARE(extrusion.vertices.size(), 4);
+        COMPARE_VECTOR(extrusion.normal, QVector3D(0, 1, 0));
+        QVERIFY(closed(mesh));
+        QVERIFY(noStrays(mesh));
+
+        // Pulled out along its normal, it makes a box twice as tall, with
+        // every face facing out.
+        PolyMesh pulled = mesh;
+        for (int v : extrusion.vertices)
+            pulled.vertices[v] += extrusion.normal;
+        QVERIFY(closed(pulled));
+        QVERIFY(qAbs(volume(pulled) - 2) < 1e-5f);
+        QVERIFY(facesOutward(pulled));
+        for (int f = 0; f < pulled.faces.size(); ++f)
+            QCOMPARE(pulled.faces[f].size(), 4);
+    }
+
+    void extrudingARegionMovesItAsOne() {
+        // The top cut into four: extruded together they get walls only
+        // around their border, and the vertex in their middle moves rather
+        // than being copied.
+        const PolyMesh cube = makePrimitive("cube");
+        QSet<int> four;
+        const PolyMesh cut = subdivideFaces(cube, {topFace(cube)}, &four);
+        QCOMPARE(four.size(), 4);
+        QCOMPARE(cut.vertices.size(), 13);
+        const Extrusion extrusion = extrudeFaces(cut, four);
+        QCOMPARE(extrusion.mesh.vertices.size(), 13 + 8);
+        QCOMPARE(extrusion.mesh.faces.size(), cut.faces.size() + 8);
+        QCOMPARE(extrusion.vertices.size(), 9);
+        QVERIFY(closed(extrusion.mesh));
+        QCOMPARE(euler(extrusion.mesh), 2);
+        QVERIFY(noStrays(extrusion.mesh));
+        PolyMesh pulled = extrusion.mesh;
+        for (int v : extrusion.vertices)
+            pulled.vertices[v] += QVector3D(0, 0.5f, 0);
+        QVERIFY(qAbs(volume(pulled) - 1.5f) < 1e-5f);
+
+        // Two faces apart, each is its own region.
+        const int top = topFace(cube);
+        int bottom = -1;
+        for (int f = 0; f < cube.faces.size(); ++f)
+            if (near(faceNormal(cube, f), {0, -1, 0}))
+                bottom = f;
+        const Extrusion both = extrudeFaces(cube, {top, bottom});
+        QCOMPARE(both.mesh.faces.size(), 6 + 8);
+        QVERIFY(closed(both.mesh));
+        // Facing opposite ways, they have no one way to go.
+        QVERIFY(both.normal.isNull());
+    }
+
+    void extrudingAnOpenPlaneLeavesItOpen() {
+        const Extrusion extrusion = extrudeFaces(makePrimitive("plane"), {0});
+        QCOMPARE(extrusion.mesh.vertices.size(), 8);
+        QCOMPARE(extrusion.mesh.faces.size(), 5);
+        QVERIFY(noStrays(extrusion.mesh));
+        QVERIFY(!closed(extrusion.mesh));
+        COMPARE_VECTOR(extrusion.normal, QVector3D(0, 1, 0));
+    }
+
+    void extrudingEdgesMakesQuads() {
+        const PolyMesh cube = makePrimitive("cube");
+        const MeshEdge edge = makeEdge(6, 7); // The top front edge.
+        const Extrusion extrusion = extrudeEdges(cube, {edge});
+        QCOMPARE(extrusion.mesh.vertices.size(), 10);
+        QCOMPARE(extrusion.mesh.faces.size(), 7);
+        QCOMPARE(extrusion.edges, QSet<MeshEdge>({makeEdge(8, 9)}));
+        QVERIFY(extrusion.normal.isNull());
+        // The new quad runs the edge the other way from the face beside it.
+        const QVector<int> &quad = extrusion.mesh.faces.last();
+        QCOMPARE(quad.size(), 4);
+        QVERIFY(isValidMesh(extrusion.mesh));
+        QVERIFY(extrudeEdges(cube, {}).mesh == cube);
+    }
+
+    // Deleting.
+
+    void deletingTakesWhatDependsOnIt() {
+        const PolyMesh cube = makePrimitive("cube");
+        const PolyMesh noTop = deleteFaces(cube, {topFace(cube)});
+        QCOMPARE(noTop.faces.size(), 5);
+        QCOMPARE(noTop.vertices.size(), 8);
+        QVERIFY(isValidMesh(noTop));
+
+        // A corner takes its three faces and itself.
+        const PolyMesh noCorner = deleteVertices(cube, {0});
+        QCOMPARE(noCorner.faces.size(), 3);
+        QCOMPARE(noCorner.vertices.size(), 7);
+        QVERIFY(isValidMesh(noCorner) && noStrays(noCorner));
+        QVERIFY(!noCorner.vertices.contains(cube.vertices[0]));
+
+        // An edge takes its two faces; every vertex is still used.
+        const PolyMesh noEdge = deleteEdges(cube, {makeEdge(0, 1)});
+        QCOMPARE(noEdge.faces.size(), 4);
+        QCOMPARE(noEdge.vertices.size(), 8);
+
+        // Two opposite faces leave four vertices behind them used, and a
+        // face's own vertices go when nothing else uses them.
+        const PolyMesh plane = deleteFaces(makePrimitive("plane"), {0});
+        QVERIFY(plane.isEmpty());
+        QVERIFY(plane.vertices.isEmpty());
+        const PolyMesh cone = deleteVertices(makePrimitive("cone"), {32});
+        QCOMPARE(cone.faces.size(), 1);
+        QCOMPARE(cone.vertices.size(), 32);
+    }
+
+    // Subdividing.
+
+    void subdividingTheWholeCube() {
+        const PolyMesh cube = makePrimitive("cube");
+        QSet<int> made;
+        const PolyMesh mesh = subdivideFaces(cube, {0, 1, 2, 3, 4, 5}, &made);
+        QCOMPARE(mesh.vertices.size(), 8 + 12 + 6);
+        QCOMPARE(mesh.faces.size(), 24);
+        QCOMPARE(meshEdges(mesh).size(), 48);
+        QCOMPARE(euler(mesh), 2);
+        QCOMPARE(made.size(), 24);
+        QVERIFY(closed(mesh));
+        QVERIFY(qAbs(volume(mesh) - 1) < 1e-5f);
+        QVERIFY(std::all_of(mesh.faces.cbegin(), mesh.faces.cend(), [](const QVector<int> &f) { return f.size() == 4; }));
+    }
+
+    void subdividingOneFaceLeavesNoCracks() {
+        // The four sides around the top gain the middle of their top edge:
+        // five corners, one on a straight line, and still no hole.
+        const PolyMesh cube = makePrimitive("cube");
+        const PolyMesh mesh = subdivideFaces(cube, {topFace(cube)});
+        QVERIFY(closed(mesh));
+        QCOMPARE(euler(mesh), 2);
+        QVERIFY(qAbs(volume(mesh) - 1) < 1e-5f);
+        int pentagons = 0;
+        for (const QVector<int> &face : mesh.faces)
+            pentagons += face.size() == 5;
+        QCOMPARE(pentagons, 4);
+        // Drawn, the straight corner makes no sliver triangle.
+        const Mesh triangles = triangulate(mesh);
+        for (qsizetype i = 0; i < triangles.indices.size(); i += 3) {
+            const QVector3D &a = triangles.positions[triangles.indices[i]];
+            const QVector3D &b = triangles.positions[triangles.indices[i + 1]];
+            const QVector3D &c = triangles.positions[triangles.indices[i + 2]];
+            QVERIFY(QVector3D::crossProduct(b - a, c - a).length() > 1e-4f);
+        }
+
+        // A triangle becomes four.
+        const PolyMesh cone = makePrimitive("cone");
+        QSet<int> made;
+        const PolyMesh cut = subdivideFaces(cone, {0}, &made);
+        QCOMPARE(made.size(), 4);
+        QCOMPARE(cut.faces.size(), cone.faces.size() + 3);
+        QVERIFY(closed(cut));
+        QCOMPARE(euler(cut), 2);
+    }
+
+    // The scene's edit mode.
+
+    void editModeBelongsToTheSelectedObject() {
+        Backend backend;
+        QSignalSpy editing(&backend, &Backend::editingChanged);
+        backend.setEditing(true);
+        QVERIFY(!backend.editing()); // Nothing selected.
+        const int cube = backend.add("cube");
+        const int ball = backend.add("sphere");
+        backend.select(cube);
+        backend.toggleEditing();
+        QVERIFY(backend.editing());
+        QCOMPARE(backend.editId(), cube);
+        QCOMPARE(editing.count(), 1);
+        QCOMPARE(backend.editCounts().value("vertices").toInt(), 8);
+        QCOMPARE(backend.editCounts().value("edges").toInt(), 12);
+        QCOMPARE(backend.editCounts().value("faces").toInt(), 6);
+        // Entering it is not a change to the scene.
+        const bool couldUndo = backend.canUndo();
+        QVERIFY(!backend.dirty() || couldUndo);
+
+        // Selecting another object leaves it.
+        backend.select(ball);
+        QVERIFY(!backend.editing());
+        QVERIFY(backend.editCounts().isEmpty());
+
+        // So does its object going.
+        backend.setEditing(true);
+        QVERIFY(backend.editing());
+        backend.remove(ball);
+        QVERIFY(!backend.editing());
+
+        // And undoing the add that made it.
+        backend.select(cube);
+        backend.setEditing(true);
+        backend.undo(); // The removal.
+        QVERIFY(backend.editing());
+        backend.undo(); // The ball's add.
+        backend.undo(); // The cube's add.
+        QVERIFY(!backend.editing());
+        QCOMPARE(backend.count(), 0);
+    }
+
+    void selectingElementsIsNoStep() {
+        Backend backend;
+        backend.add("cube");
+        backend.setEditing(true);
+        const int steps = backend.canUndo();
+        QSignalSpy undo(&backend, &Backend::undoChanged);
+        backend.selectElement(3);
+        QCOMPARE(backend.elements().vertices, set({3}));
+        backend.selectElement(5, true);
+        QCOMPARE(backend.elements().vertices, set({3, 5}));
+        backend.selectElement(3, true);
+        QCOMPARE(backend.elements().vertices, set({5}));
+        backend.selectElement(-1, true); // A toggling click on nothing.
+        QCOMPARE(backend.elements().vertices, set({5}));
+        backend.selectElement(99);
+        QCOMPARE(backend.elements().vertices, set({5}));
+        backend.selectAllElements();
+        QCOMPARE(backend.editCounts().value("selectedVertices").toInt(), 8);
+        QCOMPARE(backend.editCounts().value("selectedFaces").toInt(), 6);
+        backend.clearElements();
+        QVERIFY(!backend.hasElements());
+        backend.selectElement(2);
+        backend.selectElement(-1);
+        QVERIFY(!backend.hasElements());
+        QCOMPARE(undo.count(), 0);
+        QCOMPARE(int(backend.canUndo()), steps);
+        QVERIFY(!backend.dirty() || steps);
+    }
+
+    void switchingElementModesKeepsWhatIsCovered() {
+        Backend backend;
+        backend.add("cube");
+        backend.setEditing(true);
+        const PolyMesh &mesh = backend.editObject()->mesh;
+        const int top = topFace(mesh);
+        backend.setElementMode("face");
+        QCOMPARE(backend.elementMode(), QString("face"));
+        backend.selectElement(top);
+        QCOMPARE(backend.editCounts().value("selectedVertices").toInt(), 4);
+        QCOMPARE(backend.editCounts().value("selectedEdges").toInt(), 4);
+        backend.setElementMode("vertex");
+        QCOMPARE(backend.elements().vertices, verticesOf(mesh, {top}));
+        backend.setElementMode("edge");
+        QCOMPARE(backend.elements().edges.size(), 4);
+        backend.setElementMode("face");
+        QCOMPARE(backend.elements().faces, set({top}));
+        // Two vertices cover an edge but no face.
+        backend.setElementMode("vertex");
+        backend.selectElement(6);
+        backend.selectElement(7, true);
+        QCOMPARE(backend.editCounts().value("selectedEdges").toInt(), 1);
+        backend.setElementMode("face");
+        QVERIFY(!backend.hasElements());
+        backend.setElementMode("nonsense");
+        QCOMPARE(backend.elementMode(), QString("face"));
+    }
+
+    void deletingIsOneStep() {
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.setEditing(true);
+        QVERIFY(!backend.deleteElements()); // Nothing selected.
+        const PolyMesh before = backend.editObject()->mesh;
+        backend.selectElement(0);
+        QVERIFY(backend.deleteElements());
+        QCOMPARE(backend.editObject()->mesh.faces.size(), 3);
+        QVERIFY(!backend.hasElements());
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(backend.editing());
+        QCOMPARE(backend.get(id).value("kind").toString(), QString("cube"));
+        QVERIFY(backend.editObject()->mesh == before);
+        // The selection it was made from comes back with it.
+        QCOMPARE(backend.elements().vertices, set({0}));
+        backend.redo();
+        QCOMPARE(backend.editObject()->mesh.faces.size(), 3);
+
+        // Deleting everything leaves an object with an empty mesh, which
+        // still saves, frames and picks nothing.
+        backend.selectAllElements();
+        QVERIFY(backend.deleteElements());
+        QVERIFY(backend.editObject()->mesh.isEmpty());
+        QCOMPARE(backend.editCounts().value("vertices").toInt(), 0);
+        QVERIFY(pickObject(backend.objects(), Ray{{0, 5, 0}, {0, -1, 0}}) < 0);
+        QCOMPARE(boundingSphere(*backend.editObject()).second, 0.0f);
+    }
+
+    void subdividingIsOneStep() {
+        Backend backend;
+        backend.add("cube");
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        QVERIFY(!backend.subdivideElements());
+        backend.selectAllElements();
+        QVERIFY(backend.subdivideElements());
+        QCOMPARE(backend.editObject()->mesh.faces.size(), 24);
+        QCOMPARE(backend.elements().faces.size(), 24);
+        backend.undo();
+        QCOMPARE(backend.editObject()->mesh.faces.size(), 6);
+        QCOMPARE(backend.elements().faces.size(), 6);
+    }
+
+    void extrudingThenMovingIsOneStep() {
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        const PolyMesh before = backend.editObject()->mesh;
+        const int top = topFace(before);
+        backend.selectElement(top);
+        QVERIFY(backend.extrude());
+        QCOMPARE(backend.editObject()->mesh.faces.size(), 10);
+        QCOMPARE(backend.elements().faces, set({top}));
+        // Cancelled, both the extrusion and the selection go back.
+        backend.cancelTransform(id);
+        QVERIFY(backend.editObject()->mesh == before);
+        QCOMPARE(backend.elements().faces, set({top}));
+        QVERIFY(!backend.dirty() || backend.canUndo());
+
+        // Committed after a move, they are one step.
+        const bool undoBefore = backend.canUndo();
+        Q_UNUSED(undoBefore);
+        QVERIFY(backend.extrude());
+        PolyMesh moved = backend.editObject()->mesh;
+        for (int v : verticesOf(moved, {top}))
+            moved.vertices[v] += QVector3D(0, 1, 0);
+        backend.previewMesh(id, moved);
+        backend.commitTransform(id);
+        QVERIFY(closed(backend.editObject()->mesh));
+        QVERIFY(qAbs(volume(backend.editObject()->mesh) - 2) < 1e-5f);
+        backend.undo();
+        QVERIFY(backend.editObject()->mesh == before);
+        backend.redo();
+        QVERIFY(backend.editObject()->mesh == moved);
+
+        // Edges, with no faces covered, extrude as edges.
+        backend.setElementMode("edge");
+        backend.clearElements();
+        QVERIFY(!backend.extrude());
+        backend.selectElement(0);
+        QVector3D normal(1, 1, 1);
+        QVERIFY(backend.extrude(&normal));
+        QVERIFY(normal.isNull());
+        QCOMPARE(backend.elements().edges.size(), 1);
+        backend.cancelTransform(id);
+        QVERIFY(backend.editObject()->mesh == moved);
+    }
+
+    void dirtyFollowsTheMesh() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("a.omablend")));
+        QVERIFY(!backend.dirty());
+        backend.setEditing(true);
+        QVERIFY(!backend.dirty());
+        backend.selectElement(0);
+        QVERIFY(!backend.dirty());
+        backend.deleteElements();
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(!backend.dirty());
+    }
+
+    // Files and export.
+
+    void versionOneScenesOpenWithTheirPrimitives() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("old.omablend"), versionOne));
+        Backend backend;
+        QVERIFY(backend.open(dir.filePath("old.omablend")));
+        QCOMPARE(backend.count(), 2);
+        QVERIFY(backend.objects()[0].mesh == makePrimitive("cube"));
+        QVERIFY(backend.objects()[1].mesh == makePrimitive("sphere"));
+        QVERIFY(!backend.dirty());
+
+        // Saved again, it is version 2 with its meshes, and reads back the
+        // same.
+        QVERIFY(backend.saveAs(dir.filePath("new.omablend")));
+        const QByteArray data = read(dir.filePath("new.omablend"));
+        const QJsonObject root = QJsonDocument::fromJson(data).object();
+        QCOMPARE(root.value("version").toInt(), 2);
+        const QJsonObject mesh = root.value("objects").toArray()[0].toObject().value("mesh").toObject();
+        QCOMPARE(mesh.value("vertices").toArray().size(), 8);
+        QCOMPARE(mesh.value("faces").toArray()[0].toArray(), QJsonArray({4, 5, 7, 6}));
+        // Lists of numbers sit on one line each.
+        QVERIFY(data.contains("[4, 5, 7, 6]"));
+        QVERIFY(data.contains("\"position\": [0, 0.5, 0]"));
+        Backend other;
+        QVERIFY(other.open(dir.filePath("new.omablend")));
+        for (int i = 0; i < 2; ++i)
+            QVERIFY(other.objects()[i].sameContent(backend.objects()[i]));
+    }
+
+    void anEditedMeshRoundTrips() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.rename(id, "[1, 2]"); // A name like a list stays as it is.
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        backend.selectElement(topFace(backend.editObject()->mesh));
+        QVERIFY(backend.extrude());
+        backend.commitTransform(id);
+        backend.subdivideElements();
+        QVERIFY(backend.saveAs(dir.filePath("edited.omablend")));
+        Backend other;
+        QVERIFY(other.open(dir.filePath("edited.omablend")));
+        QVERIFY(other.objects()[0].sameContent(backend.objects()[0]));
+        QCOMPARE(other.objects()[0].name, QString("[1, 2]"));
+    }
+
+    void badMeshesAreRefused_data() {
+        QTest::addColumn<QByteArray>("mesh");
+        QTest::newRow("not an object") << QByteArray("3");
+        QTest::newRow("no faces") << QByteArray(R"({"vertices": [[0, 0, 0]]})");
+        QTest::newRow("corner out of range") << QByteArray(R"({"vertices": [[0,0,0],[1,0,0],[0,1,0]], "faces": [[0, 1, 3]]})");
+        QTest::newRow("negative corner") << QByteArray(R"({"vertices": [[0,0,0],[1,0,0],[0,1,0]], "faces": [[0, 1, -1]]})");
+        QTest::newRow("fractional corner") << QByteArray(R"({"vertices": [[0,0,0],[1,0,0],[0,1,0]], "faces": [[0, 1, 1.5]]})");
+        QTest::newRow("two corners") << QByteArray(R"({"vertices": [[0,0,0],[1,0,0],[0,1,0]], "faces": [[0, 1]]})");
+        QTest::newRow("a corner twice") << QByteArray(R"({"vertices": [[0,0,0],[1,0,0],[0,1,0]], "faces": [[0, 1, 1]]})");
+        QTest::newRow("short vertex") << QByteArray(R"({"vertices": [[0,0],[1,0,0],[0,1,0]], "faces": [[0, 1, 2]]})");
+        QTest::newRow("string corner") << QByteArray(R"({"vertices": [[0,0,0],[1,0,0],[0,1,0]], "faces": [[0, 1, "2"]]})");
+    }
+
+    void badMeshesAreRefused() {
+        QFETCH(QByteArray, mesh);
+        QTemporaryDir dir;
+        const QByteArray scene = R"({"format": "omablend", "version": 2, "objects": [{"name": "A", "kind": "cube",
+            "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": "#ffffff", "mesh": )" + mesh + "}]}";
+        QVERIFY(write(dir.filePath("bad.omablend"), scene));
+        Backend backend;
+        const int kept = backend.add("cone");
+        QVERIFY(!backend.open(dir.filePath("bad.omablend")));
+        QCOMPARE(backend.errorKind().kind, SceneError::BadField);
+        QCOMPARE(backend.errorKind().args.last(), QString("mesh"));
+        // Nothing changed.
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.objects()[0].id, kept);
+    }
+
+    void aVersionTwoObjectWithoutAMeshGetsItsPrimitive() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.omablend"), QByteArray(versionOne).replace("\"version\": 1", "\"version\": 2")));
+        Backend backend;
+        QVERIFY(backend.open(dir.filePath("a.omablend")));
+        QVERIFY(backend.objects()[1].mesh == makePrimitive("sphere"));
+        // Vertices no face uses are dropped.
+        const QByteArray stray = R"({"format": "omablend", "version": 2, "objects": [{"name": "A", "kind": "plane",
+            "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": "#ffffff",
+            "mesh": {"vertices": [[9, 9, 9], [0, 0, 0], [1, 0, 0], [0, 0, -1]], "faces": [[1, 2, 3]]}}]})";
+        QVERIFY(write(dir.filePath("b.omablend"), stray));
+        QVERIFY(backend.open(dir.filePath("b.omablend")));
+        QCOMPARE(backend.objects()[0].mesh.vertices.size(), 3);
+        QCOMPARE(backend.objects()[0].mesh.faces[0], QVector<int>({0, 1, 2}));
+    }
+
+    void exportWritesTheEditedPolygons() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.setTransform(id, {1, 0, 0}, {}, {1, 1, 1});
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        backend.selectElement(topFace(backend.editObject()->mesh));
+        QVERIFY(backend.extrude());
+        PolyMesh moved = backend.editObject()->mesh;
+        for (int v : backend.coveredVertices())
+            moved.vertices[v] += QVector3D(0, 1, 0);
+        backend.previewMesh(id, moved);
+        backend.commitTransform(id);
+        QVERIFY(backend.exportObj(dir.filePath("out.obj")));
+        const QStringList lines = QString::fromUtf8(read(dir.filePath("out.obj"))).split('\n');
+        QStringList faces, vertices;
+        for (const QString &line : lines) {
+            if (line.startsWith("f "))
+                faces << line;
+            if (line.startsWith("v "))
+                vertices << line;
+        }
+        QCOMPARE(vertices.size(), 12);
+        QCOMPARE(faces.size(), 10);
+        for (const QString &face : std::as_const(faces))
+            QCOMPARE(face.count(' '), 4);
+        // The top was pulled up a unit, and the object moved one along X.
+        QVERIFY(vertices.contains("v 1.500000 1.500000 0.500000"));
+        const ObjCounts counts = countObj(backend.objects());
+        QCOMPARE(counts.vertices, 12);
+        QCOMPARE(counts.faces, 10);
+        QCOMPARE(counts.triangles, 20);
+    }
+
+    // Picking elements.
+
+    void pickingElementsUnderThePointer() {
+        OrbitCamera camera;
+        camera.view("front");
+        SceneObject cube;
+        cube.id = 1, cube.mesh = makePrimitive("cube");
+        // Looking along -Z at the cube: the front face is under the middle.
+        const int front = 0;
+        QCOMPARE(faceNormal(cube.mesh, front), QVector3D(0, 0, 1));
+        QCOMPARE(pickFace(cube, camera, camera.project({0, 0, 0.5f})), front);
+        QCOMPARE(pickFace(cube, camera, {5, 5}), -1);
+
+        // The front top right corner, and near it within the tolerance.
+        const QPointF corner = camera.project({0.5f, 0.5f, 0.5f});
+        QCOMPARE(pickVertex(cube, camera, corner), 7);
+        QCOMPARE(pickVertex(cube, camera, corner + QPointF(6, -6)), 7);
+        QCOMPARE(pickVertex(cube, camera, corner + QPointF(40, 0)), -1);
+        // Right on the hidden corner behind it, the visible one is picked.
+        const QPointF hidden = camera.project({0.5f, 0.5f, -0.5f});
+        QVERIFY(QLineF(hidden, corner).length() < elementTolerance);
+        QCOMPARE(pickVertex(cube, camera, hidden), 7);
+
+        // The front top edge, by its middle; and the hidden back one gives
+        // way to it.
+        const QVector<MeshEdge> edges = meshEdges(cube.mesh);
+        const int frontTop = int(edges.indexOf(makeEdge(6, 7)));
+        QCOMPARE(pickEdge(cube, camera, camera.project({0, 0.5f, 0.5f})), frontTop);
+        QCOMPARE(pickEdge(cube, camera, camera.project({0, 0.5f, -0.5f})), frontTop);
+        QCOMPARE(pickEdge(cube, camera, {5, 5}), -1);
+
+        // Turned and moved, picking follows the object.
+        cube.position = {3, 0, 0};
+        cube.rotation = {0, 90, 0};
+        QCOMPARE(pickFace(cube, camera, camera.project({3, 0, 0.5f})), int(3)); // -X faces the camera now.
+    }
+
+    void theToolPicksAndTogglesElements() {
+        OrbitCamera camera;
+        camera.view("front");
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        backend.add("cube", {0, 0, 0});
+        // Not in edit mode, nothing is picked.
+        QCOMPARE(tool.pickElement(camera.project({0.5f, 0.5f, 0.5f})), -1);
+        backend.setEditing(true);
+        QCOMPARE(tool.pickElement(camera.project({0.5f, 0.5f, 0.5f})), 7);
+        QCOMPARE(backend.elements().vertices, set({7}));
+        tool.pickElement(camera.project({-0.5f, 0.5f, 0.5f}), true);
+        QCOMPARE(backend.elements().vertices, set({6, 7}));
+        tool.pickElement(camera.project({0.5f, 0.5f, 0.5f}), true);
+        QCOMPARE(backend.elements().vertices, set({6}));
+        // A toggling click on nothing keeps the selection; a plain one
+        // clears it.
+        tool.pickElement({5, 5}, true);
+        QCOMPARE(backend.elements().vertices, set({6}));
+        tool.pickElement({5, 5});
+        QVERIFY(!backend.hasElements());
+        backend.setElementMode("face");
+        QCOMPARE(tool.pickElement(camera.project({0, 0, 0.5f})), 0);
+        QCOMPARE(backend.elements().faces, set({0}));
+    }
+
+    // Moving elements with the tool.
+
+    void grabbingElementsMovesOnlyThem() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        backend.setEditing(true);
+        QVERIFY(!tool.begin("grab", {400, 300})); // Nothing selected.
+        backend.setElementMode("face");
+        const PolyMesh before = backend.editObject()->mesh;
+        const int top = topFace(before);
+        backend.selectElement(top);
+
+        const QPointF center = camera.project({0, 1, 0});
+        QVERIFY(tool.begin("grab", center));
+        // The pivot is the face's centre in the scene.
+        COMPARE_VECTOR(tool.origin(), QVector3D(0, 1, 0));
+        tool.toggleAxis("y");
+        tool.move(center + QPointF(0, -60));
+        const PolyMesh moved = backend.editObject()->mesh;
+        const QSet<int> topVertices = verticesOf(before, {top});
+        float rise = 0;
+        for (int v = 0; v < before.vertices.size(); ++v) {
+            if (topVertices.contains(v)) {
+                rise = moved.vertices[v].y() - before.vertices[v].y();
+                QCOMPARE(moved.vertices[v].x(), before.vertices[v].x());
+                QCOMPARE(moved.vertices[v].z(), before.vertices[v].z());
+            } else {
+                QCOMPARE(moved.vertices[v], before.vertices[v]);
+            }
+        }
+        QVERIFY(rise > 0.2f);
+        // Snapping moves in quarter units along the axis.
+        tool.move(center + QPointF(0, -60), true);
+        const float snapped = backend.editObject()->mesh.vertices[*topVertices.cbegin()].y() - 0.5f;
+        QCOMPARE(snapped, std::round(snapped * 4) / 4);
+
+        // Escape puts it back and leaves no step.
+        const bool couldUndo = backend.canUndo();
+        tool.cancel();
+        QVERIFY(backend.editObject()->mesh == before);
+        QCOMPARE(backend.canUndo(), couldUndo);
+
+        // Confirmed, it is one step; confirmed without moving, none.
+        QVERIFY(tool.begin("grab", center));
+        tool.confirm();
+        QVERIFY(backend.editObject()->mesh == before);
+        QVERIFY(tool.begin("grab", center));
+        tool.move(center + QPointF(30, 0));
+        tool.confirm();
+        QVERIFY(backend.editObject()->mesh != before);
+        backend.undo();
+        QVERIFY(backend.editObject()->mesh == before);
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(0, 0.5f, 0));
+    }
+
+    void scalingAndRotatingAboutTheCentre() {
+        OrbitCamera camera;
+        camera.view("top");
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        backend.add("cube", {0, 0.5f, 0});
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        const PolyMesh before = backend.editObject()->mesh;
+        const int top = topFace(before);
+        backend.selectElement(top);
+        const QSet<int> topVertices = verticesOf(before, {top});
+
+        // Halving the pointer's distance from the centre halves the face.
+        const QPointF center = camera.project({0, 1, 0});
+        QVERIFY(tool.begin("scale", center + QPointF(100, 0)));
+        tool.move(center + QPointF(50, 0));
+        for (int v : topVertices) {
+            const QVector3D p = backend.editObject()->mesh.vertices[v];
+            QCOMPARE(std::abs(p.x()), 0.25f);
+            QCOMPARE(std::abs(p.z()), 0.25f);
+            QCOMPARE(p.y(), 0.5f);
+        }
+        // Locked to X it stretches along X only.
+        tool.toggleAxis("x");
+        for (int v : topVertices) {
+            const QVector3D p = backend.editObject()->mesh.vertices[v];
+            QCOMPARE(std::abs(p.x()), 0.25f);
+            QCOMPARE(std::abs(p.z()), 0.5f);
+        }
+
+        // A quarter turn about Y keeps the square's corners on the square.
+        QVERIFY(tool.begin("rotate", center + QPointF(100, 0)));
+        tool.toggleAxis("y");
+        tool.move(center + QPointF(0, -100));
+        for (int v : topVertices) {
+            const QVector3D p = backend.editObject()->mesh.vertices[v];
+            QVERIFY(qAbs(std::abs(p.x()) - 0.5f) < 1e-4f && qAbs(std::abs(p.z()) - 0.5f) < 1e-4f);
+            QVERIFY(qAbs(p.y() - 0.5f) < 1e-5f);
+            QVERIFY(!near(p, before.vertices[v], 0.1f));
+        }
+        tool.cancel();
+        QVERIFY(backend.editObject()->mesh == before);
+    }
+
+    void extrudingWithTheToolMovesAlongTheNormal() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        // A cube turned on its side: its top now faces +X.
+        backend.setTransform(id, {0, 0.5f, 0}, {0, 0, -90}, {1, 1, 1});
+        backend.setEditing(true);
+        QVERIFY(!tool.extrude({400, 300})); // Nothing selected.
+        backend.setElementMode("face");
+        const PolyMesh before = backend.editObject()->mesh;
+        const int top = topFace(before);
+        backend.selectElement(top);
+
+        const QPointF center = camera.project({0.5f, 0.5f, 0});
+        QVERIFY(tool.extrude(center));
+        QCOMPARE(tool.mode(), QString("grab"));
+        QCOMPARE(tool.axis(), QString("normal"));
+        COMPARE_VECTOR(tool.axisVector(), QVector3D(1, 0, 0));
+        tool.move(center + QPointF(80, 0));
+        // In the cube's own space the face moved straight up.
+        const PolyMesh moved = backend.editObject()->mesh;
+        QCOMPARE(moved.faces.size(), 10);
+        for (int v : verticesOf(moved, {top})) {
+            QVERIFY(moved.vertices[v].y() > 0.6f);
+            QVERIFY(qAbs(std::abs(moved.vertices[v].x()) - 0.5f) < 1e-4f);
+            QVERIFY(qAbs(std::abs(moved.vertices[v].z()) - 0.5f) < 1e-4f);
+        }
+        QVERIFY(closed(moved));
+        QVERIFY(volume(moved) > 1.1f);
+
+        // Escape takes back the move and the extrusion.
+        tool.cancel();
+        QVERIFY(backend.editObject()->mesh == before);
+        QCOMPARE(backend.elements().faces, set({top}));
+
+        // Confirmed, the two are one step.
+        QVERIFY(tool.extrude(center));
+        tool.move(center + QPointF(80, 0));
+        tool.confirm();
+        QCOMPARE(backend.editObject()->mesh.faces.size(), 10);
+        backend.undo();
+        QVERIFY(backend.editObject()->mesh == before);
+        QVERIFY(backend.editing());
+    }
+
+    void theOverlayDrawsTheEditedMesh() {
+        OrbitCamera camera;
+        Backend backend;
+        EditOverlayGeometry wire, faces;
+        wire.setScene(&backend);
+        wire.setCamera(&camera);
+        faces.setScene(&backend);
+        faces.setCamera(&camera);
+        faces.setPart("faces");
+        backend.add("cube");
+        QCOMPARE(wire.triangleCount(), 0); // Not in edit mode.
+        backend.setEditing(true);
+        // Twelve edges and eight vertices, each two triangles.
+        QCOMPARE(wire.triangleCount(), (12 + 8) * 2);
+        QCOMPARE(faces.triangleCount(), 0);
+        backend.setElementMode("face");
+        QCOMPARE(wire.triangleCount(), 12 * 2);
+        backend.selectElement(0);
+        QCOMPARE(faces.triangleCount(), 2);
+        backend.setEditing(false);
+        QCOMPARE(wire.triangleCount(), 0);
+        QCOMPARE(faces.triangleCount(), 0);
+    }
+
+    // The window.
+
+    void tabEntersAndLeavesEditMode() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QCOMPARE(w.status(), QString("Object mode"));
+        // With nothing selected, Tab does nothing.
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+        w.backend.add("cube");
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        QCOMPARE(w.status(), QString("Edit mode: vertices"));
+        QVERIFY(w.item("editInfo")->isVisible());
+        QTest::keyClick(w.window, Qt::Key_2);
+        QCOMPARE(w.backend.elementMode(), QString("edge"));
+        QCOMPARE(w.status(), QString("Edit mode: edges"));
+        QTest::keyClick(w.window, Qt::Key_3);
+        QCOMPARE(w.backend.elementMode(), QString("face"));
+        QTest::keyClick(w.window, Qt::Key_1);
+        QCOMPARE(w.backend.elementMode(), QString("vertex"));
+        // The views moved to Alt, which works in both modes.
+        OrbitCamera *orbit = w.orbit();
+        QTest::keyClick(w.window, Qt::Key_7, Qt::AltModifier);
+        QCOMPARE(orbit->pitch(), -90.0);
+        QTest::keyClick(w.window, Qt::Key_1, Qt::AltModifier);
+        QCOMPARE(orbit->pitch(), 0.0);
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+        QVERIFY(!w.item("editInfo")->isVisible());
+        // In object mode the plain digits are the views again.
+        QTest::keyClick(w.window, Qt::Key_7);
+        QCOMPARE(orbit->pitch(), -90.0);
+        QCOMPARE(w.backend.elementMode(), QString("vertex"));
+        QTest::keyClick(w.window, Qt::Key_3, Qt::AltModifier);
+        QCOMPARE(orbit->yaw(), 90.0);
+        QVERIFY(w.clean());
+    }
+
+    void editKeysSelectDeleteAndUndo() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube");
+        w.backend.add("sphere");
+        w.backend.select(cube);
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTest::keyClick(w.window, Qt::Key_3);
+        QTest::keyClick(w.window, Qt::Key_A);
+        QCOMPARE(w.backend.editCounts().value("selectedFaces").toInt(), 6);
+        QCOMPARE(w.item("editSelectedFaces")->property("text").toString(), QString("6 of 6"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::AltModifier);
+        QVERIFY(!w.backend.hasElements());
+        QTest::keyClick(w.window, Qt::Key_A);
+        // Escape clears the elements, not the object.
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QVERIFY(!w.backend.hasElements());
+        QCOMPARE(w.backend.selectedId(), cube);
+        QVERIFY(w.backend.editing());
+
+        // Subdivide with W, then delete one face with X: two steps, each
+        // undone in turn, all without leaving edit mode.
+        QTest::keyClick(w.window, Qt::Key_A);
+        QTest::keyClick(w.window, Qt::Key_W);
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 24);
+        w.backend.selectElement(0);
+        QTest::keyClick(w.window, Qt::Key_X);
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 23);
+        QCOMPARE(w.backend.count(), 2); // The object stays.
+        w.backend.selectElement(0);
+        QTest::keyClick(w.window, Qt::Key_Delete);
+        QTest::keyClick(w.window, Qt::Key_Backspace); // Nothing left selected.
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 22);
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 23);
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 6);
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 24);
+        QVERIFY(w.backend.editing());
+
+        // Object keys are off in edit mode: no add menu, no duplicate.
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTest::keyClick(w.window, Qt::Key_D, Qt::ShiftModifier);
+        QTest::qWait(100);
+        QVERIFY(!w.popup("addMenu")->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 2);
+
+        // Down walks the list, and leaves edit mode.
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QVERIFY(!w.backend.editing());
+        QVERIFY(w.backend.selectedId() != cube);
+        // Back in object mode, Escape clears the object selection again.
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.backend.selectedId(), -1);
+        QVERIFY(w.clean());
+    }
+
+    void extrudeFromTheKeyboard() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTest::keyClick(w.window, Qt::Key_3);
+        const PolyMesh before = w.backend.editObject()->mesh;
+        w.backend.selectElement(topFace(before));
+        const QPoint top = w.at({0, 1, 0});
+        QTest::mouseMove(w.window, top);
+        QTest::keyClick(w.window, Qt::Key_E);
+        QCOMPARE(w.tool()->mode(), QString("grab"));
+        QCOMPARE(w.tool()->axis(), QString("normal"));
+        QVERIFY(w.item("statusHint")->isVisible());
+        QVERIFY(w.item("statusHint")->property("text").toString().startsWith("Moving along the normal"));
+        QTest::mouseMove(w.window, top + QPoint(0, -50));
+        QVERIFY(w.backend.editObject()->mesh.vertices.last().y() > 0.6f);
+        // Escape takes it all back, and the edit keys come back.
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.tool()->mode(), QString(""));
+        QVERIFY(w.backend.editObject()->mesh == before);
+        QVERIFY(w.backend.hasElements());
+
+        QTest::keyClick(w.window, Qt::Key_E);
+        QTest::mouseMove(w.window, top + QPoint(0, -50));
+        // X locks to X instead of deleting mid-move.
+        QTest::keyClick(w.window, Qt::Key_X);
+        QCOMPARE(w.tool()->axis(), QString("x"));
+        QTest::keyClick(w.window, Qt::Key_X);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.editObject()->mesh.faces.size(), 10);
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.backend.editObject()->mesh == before);
+        QCOMPARE(w.backend.selectedId(), cube);
+        QVERIFY(w.clean());
+    }
+
+    void clickingPicksElements() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        w.backend.add("cube", {0, 0.5f, 0});
+        const int other = w.backend.add("cube", {3, 0.5f, 0});
+        const int cube = w.backend.objects().first().id;
+        w.backend.select(cube);
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTest::keyClick(w.window, Qt::Key_3);
+        // A click on the top face picks it; Shift+click on the front one
+        // adds it; a click on the other object picks nothing of it.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({0, 1, 0}));
+        QCOMPARE(w.backend.elements().faces.size(), 1);
+        QCOMPARE(faceNormal(w.backend.editObject()->mesh, *w.backend.elements().faces.cbegin()), QVector3D(0, 1, 0));
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.at({0.1f, 0.5f, 0.5f}));
+        QCOMPARE(w.backend.elements().faces.size(), 2);
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.at({3, 1, 0}));
+        QCOMPARE(w.backend.elements().faces.size(), 2);
+        QCOMPARE(w.backend.selectedId(), cube);
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({3, 1, 0}));
+        QVERIFY(!w.backend.hasElements());
+        QVERIFY(w.backend.editing());
+        QCOMPARE(w.backend.selectedId(), cube);
+        Q_UNUSED(other);
+
+        // G on the selection, a click confirms; right click cancels.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({0, 1, 0}));
+        const PolyMesh before = w.backend.editObject()->mesh;
+        const QPoint start = w.at({0, 1, 0});
+        QTest::mouseMove(w.window, start);
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(40, 0));
+        QTest::mouseClick(w.window, Qt::RightButton, {}, start + QPoint(40, 0));
+        QVERIFY(w.backend.editObject()->mesh == before);
+        QTest::mouseMove(w.window, start);
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(40, 0));
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, start + QPoint(40, 0));
+        QVERIFY(w.backend.editObject()->mesh != before);
+        QVERIFY(w.clean());
+    }
+
+    void helpListsTheEditKeys() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QObject *help = w.popup("help");
+        QTest::keyClick(w.window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        const QVariantList groups = help->property("groups").toList();
+        QStringList titles;
+        for (const QVariant &group : groups)
+            titles << group.toMap().value("title").toString();
+        QVERIFY(titles.contains("Edit mode"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QVERIFY(w.clean());
+    }
+};
+
+QTEST_MAIN(EditTests)
+#include "edit_tests.moc"

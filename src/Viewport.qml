@@ -39,8 +39,10 @@ Item {
         return hover.hovered ? hover.point.position : Qt.point(width / 2, height / 2)
     }
     function begin(mode) { tool.begin(mode, hover.point.position, hover.hovered) }
+    function extrude() { tool.extrude(hover.point.position, hover.hovered) }
     function axisColor(axis) {
-        return axis === "x" ? theme.colors.red : axis === "y" ? theme.colors.green : theme.colors.blue
+        return axis === "x" ? theme.colors.red : axis === "y" ? theme.colors.green
+             : axis === "z" ? theme.colors.blue : theme.accent
     }
 
     // A transform belongs to the keyboard that started it: when a dialog
@@ -61,6 +63,15 @@ Item {
         scene: backend
     }
 
+    // The keyboard is free for a new action: no field or dialog has it, and
+    // no transform is being dragged out.
+    readonly property bool free: keysEnabled && tool.mode === ""
+
+    // Tab enters and leaves edit mode for the selected object. It is on
+    // whenever the keyboard is free, doing nothing with nothing selected,
+    // so it never falls through to moving the focus.
+    Shortcut { sequence: "Tab"; enabled: viewport.free; onActivated: backend.toggleEditing() }
+
     Shortcut { sequence: "G"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
     Shortcut { sequence: "R"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
     Shortcut { sequence: "S"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
@@ -75,11 +86,32 @@ Item {
     // measured against the view it began in. The numpad's digits reach
     // these too: a shortcut matches a keypad key when nothing claims it with
     // the keypad modifier.
-    Shortcut { sequence: "1"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.view("front") }
-    Shortcut { sequence: "3"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.view("right") }
-    Shortcut { sequence: "7"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.view("top") }
+    // In edit mode the digits pick the element mode, so the views are on
+    // Alt as well, which works in both.
+    Shortcut { sequence: "1"; enabled: viewport.free && !backend.editing; onActivated: orbit.view("front") }
+    Shortcut { sequence: "3"; enabled: viewport.free && !backend.editing; onActivated: orbit.view("right") }
+    Shortcut { sequence: "7"; enabled: viewport.free && !backend.editing; onActivated: orbit.view("top") }
+    Shortcut { sequence: "Alt+1"; enabled: viewport.free; onActivated: orbit.view("front") }
+    Shortcut { sequence: "Alt+3"; enabled: viewport.free; onActivated: orbit.view("right") }
+    Shortcut { sequence: "Alt+7"; enabled: viewport.free; onActivated: orbit.view("top") }
     Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.reset() }
     Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameSelected() }
+
+    // Edit mode's own keys. Each key has one shortcut on at a time: X and
+    // Escape belong to a transform while one is under way, and the window's
+    // Escape and Delete are off in edit mode.
+    readonly property bool editKeys: free && backend.editing
+    Shortcut { sequence: "1"; enabled: viewport.editKeys; onActivated: backend.setElementMode("vertex") }
+    Shortcut { sequence: "2"; enabled: viewport.editKeys; onActivated: backend.setElementMode("edge") }
+    Shortcut { sequence: "3"; enabled: viewport.editKeys; onActivated: backend.setElementMode("face") }
+    Shortcut { sequence: "A"; enabled: viewport.editKeys; onActivated: backend.selectAllElements() }
+    Shortcut { sequence: "Alt+A"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
+    Shortcut { sequence: "Escape"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
+    Shortcut { sequence: "E"; enabled: viewport.editKeys; onActivated: viewport.extrude() }
+    Shortcut { sequence: "W"; enabled: viewport.editKeys; onActivated: backend.subdivideElements() }
+    Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
+    Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
+    Shortcut { sequence: "Backspace"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
 
     Q3D.View3D {
         id: view
@@ -161,11 +193,46 @@ Item {
             }
         }
 
-        // The axis a transform is locked to, through where the object began.
+        // Edit mode over the edited object: the selected faces tinted, then
+        // its edges and vertices, the selected ones in the accent.
+        Q3D.Model {
+            visible: backend.editing
+            geometry: EditOverlayGeometry {
+                part: "faces"
+                scene: backend
+                camera: orbit
+            }
+            materials: Q3D.PrincipledMaterial {
+                lighting: Q3D.PrincipledMaterial.NoLighting
+                vertexColorsEnabled: true
+                opacity: 0.3
+                cullMode: Q3D.Material.NoCulling
+            }
+        }
+        Q3D.Model {
+            visible: backend.editing
+            geometry: EditOverlayGeometry {
+                part: "wire"
+                scene: backend
+                camera: orbit
+                selectedColor: theme.accent
+                // Dark lines read on a lit object on a light theme or a
+                // dark one; the accent stands out from them either way.
+                color: Qt.rgba(0.05, 0.05, 0.06, 1)
+            }
+            materials: Q3D.PrincipledMaterial {
+                lighting: Q3D.PrincipledMaterial.NoLighting
+                vertexColorsEnabled: true
+                cullMode: Q3D.Material.NoCulling
+            }
+        }
+
+        // The axis a transform is locked to, through where the object, or
+        // the selected elements' centre, began.
         Q3D.Model {
             visible: tool.axis !== ""
             position: tool.origin
-            geometry: AxisLineGeometry { axis: tool.axis || "x" }
+            geometry: AxisLineGeometry { direction: tool.axisDirection }
             materials: Q3D.PrincipledMaterial {
                 lighting: Q3D.PrincipledMaterial.NoLighting
                 baseColor: viewport.axisColor(tool.axis)
@@ -174,7 +241,7 @@ Item {
     }
 
     // Left click selects, or with Alt orbits; middle drag orbits; Shift pans
-    // either. While a transform is on, the pointer drives it with no button
+    // either. In edit mode Shift+click adds to the selection instead. While a transform is on, the pointer drives it with no button
     // held, a left click confirms it, and a right click cancels it.
     MouseArea {
         id: mouse
@@ -202,7 +269,12 @@ Item {
                 gesture = (event.modifiers & Qt.ShiftModifier) ? "pan" : "orbit"
                 last = Qt.point(event.x, event.y)
             } else if (event.button === Qt.LeftButton) {
-                tool.pick(Qt.point(event.x, event.y))
+                // In edit mode a click picks the edited mesh's elements,
+                // Shift adding or removing one; other objects stay put.
+                if (backend.editing)
+                    tool.pickElement(Qt.point(event.x, event.y), (event.modifiers & Qt.ShiftModifier) !== 0)
+                else
+                    tool.pick(Qt.point(event.x, event.y))
             }
         }
         onPositionChanged: (event) => {

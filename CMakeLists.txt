@@ -36,6 +36,12 @@ foreach(test omablend_tests scene_tests viewport_tests)
   set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endforeach()
 
+# Edit mode: the mesh operations, and the window driven in edit mode.
+add_executable(edit_tests tests/edit_tests.cpp src/resources.qrc)
+target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME edit_tests COMMAND edit_tests)
+set_tests_properties(edit_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The command line as an agent uses it: the built binary, run with no display
 # and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
 add_executable(cli_tests tests/cli_tests.cpp)

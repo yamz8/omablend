@@ -60,8 +60,9 @@ Popup {
                 { keys: "Space", action: qsTr("Add an object") },
                 { keys: "Shift+D", action: qsTr("Duplicate the selected object") },
                 { keys: "Delete", action: qsTr("Remove the selected object") },
-                { keys: "Tab  ↓", action: qsTr("Select the next object") },
-                { keys: "Shift+Tab  ↑", action: qsTr("Select the previous object") },
+                { keys: "↓", action: qsTr("Select the next object") },
+                { keys: "↑", action: qsTr("Select the previous object") },
+                { keys: "Tab", action: qsTr("Edit the selected object's mesh") },
                 { keys: "F2", action: qsTr("Rename the selected object") },
                 { keys: "Esc", action: qsTr("Clear the selection") },
                 { keys: qsTr("Click"), action: qsTr("Select an object") }
@@ -83,12 +84,28 @@ Popup {
             title: qsTr("View"),
             keys: [
                 { keys: "1  3  7", action: qsTr("Front, side, and top view") },
+                { keys: "Alt+1  3  7", action: qsTr("The same, in edit mode too") },
                 { keys: "Home", action: qsTr("Show the whole scene") },
                 { keys: ".", action: qsTr("Frame the selected object") },
                 { keys: qsTr("Middle drag"), action: qsTr("Orbit") },
                 { keys: qsTr("Alt+drag"), action: qsTr("Orbit") },
                 { keys: qsTr("Shift+middle drag"), action: qsTr("Pan") },
                 { keys: qsTr("Wheel"), action: qsTr("Zoom") }
+            ]
+        },
+        {
+            title: qsTr("Edit mode"),
+            keys: [
+                { keys: "Tab", action: qsTr("Back to object mode") },
+                { keys: "1  2  3", action: qsTr("Pick vertices, edges, or faces") },
+                { keys: qsTr("Click"), action: qsTr("Select a vertex, edge, or face") },
+                { keys: qsTr("Shift+click"), action: qsTr("Add or remove one") },
+                { keys: "A", action: qsTr("Select all") },
+                { keys: qsTr("Alt+A, Esc"), action: qsTr("Select none") },
+                { keys: "G  R  S", action: qsTr("Move, rotate, or scale the selection") },
+                { keys: "E", action: qsTr("Extrude, then move along the normal") },
+                { keys: "W", action: qsTr("Subdivide the selected faces") },
+                { keys: qsTr("X, Delete"), action: qsTr("Delete the selection") }
             ]
         },
         {

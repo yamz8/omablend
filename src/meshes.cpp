@@ -141,8 +141,12 @@ QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVec
     auto cross = [&](int a, int b, int c) {
         return (p[b].x() - p[a].x()) * (p[c].y() - p[a].y()) - (p[b].y() - p[a].y()) * (p[c].x() - p[a].x());
     };
+    // On the triangle's edge counts as inside: a corner lying on the cut
+    // would be left with a sliver, or folded over, after it.
     auto inside = [&](int a, int b, int c, int q) {
-        return cross(a, b, q) > eps && cross(b, c, q) > eps && cross(c, a, q) > eps;
+        if (p[q] == p[a] || p[q] == p[b] || p[q] == p[c])
+            return false;
+        return cross(a, b, q) >= -eps && cross(b, c, q) >= -eps && cross(c, a, q) >= -eps;
     };
 
     QVector<int> left;
