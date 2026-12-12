@@ -2253,6 +2253,25 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void theGridGivesWayToTheGround() {
+        // A plane on the ground hides the grid rather than tying with it in
+        // depth: the grid is drawn a step beyond the ground, growing with
+        // the distance. Only the GPU draws it, so this checks it is wired.
+        Flow w;
+        QVERIFY(w.load());
+        auto *material = w.viewport()->findChild<QObject *>("gridMaterial");
+        QVERIFY(material);
+        QVERIFY(material->inherits("QQuick3DCustomMaterial"));
+        QVERIFY(material->property("groundStep").toDouble() > 0);
+        QVERIFY(material->property("groundStep").toDouble() < 0.01);
+        QFile shader(":/grid.vert");
+        QVERIFY(shader.open(QIODevice::ReadOnly));
+        const QByteArray code = shader.readAll();
+        QVERIFY(code.contains("groundStep * distance(CAMERA_POSITION"));
+        QVERIFY(QFile::exists(":/grid.frag"));
+        QVERIFY(w.clean());
+    }
+
     void theHelpListsTheNewKeys() {
         Flow w;
         QVERIFY(w.load());

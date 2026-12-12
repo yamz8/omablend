@@ -265,9 +265,15 @@ Item {
                 xColor: theme.colors.red
                 zColor: theme.colors.blue
             }
-            materials: Q3D.PrincipledMaterial {
-                lighting: Q3D.PrincipledMaterial.NoLighting
-                vertexColorsEnabled: true
+            // Drawn a hair beyond the ground, so a plane on the ground hides
+            // it rather than fighting it: see grid.vert.
+            materials: Q3D.CustomMaterial {
+                objectName: "gridMaterial"
+                shadingMode: Q3D.CustomMaterial.Unshaded
+                vertexShader: "qrc:/grid.vert"
+                fragmentShader: "qrc:/grid.frag"
+                // Of the distance from the eye.
+                property real groundStep: 0.003
             }
         }
 
