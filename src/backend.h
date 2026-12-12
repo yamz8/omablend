@@ -2,6 +2,7 @@
 
 #include <QAbstractListModel>
 #include <QColor>
+#include <QImage>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -10,6 +11,7 @@
 #include <QVector3D>
 #include <QVector>
 
+#include "lights.h"
 #include "meshedit.h"
 #include "meshes.h"
 
@@ -18,11 +20,12 @@
 // apply them. The scene is Y up, and a primitive at scale 1 is one unit across.
 // The object's shape is its own mesh, in its own space, made from the
 // primitive its kind names when it is added and edited freely after; the
-// kind stays as a record of what it began as.
+// kind stays as a record of what it began as. A light or a camera (see
+// lights.h) has no mesh; its kind says which it is for good.
 struct SceneObject {
     int id = 0;
     QString name;
-    QString kind; // One of meshKinds(), or importedKind.
+    QString kind; // One of meshKinds(), importedKind, lightKinds() or cameraKind.
     QVector3D position;
     QVector3D rotation;
     QVector3D scale{1, 1, 1};
@@ -32,10 +35,26 @@ struct SceneObject {
     // saved, listed, and exported.
     bool visible = true;
 
+    // A light's settings (its colour is `color`), and a camera's. Each kind
+    // keeps the others' at their defaults. A hidden light doesn't light the
+    // scene; a hidden camera still renders, its gizmo only is hidden.
+    float strength = 1;
+    float spotAngle = 45;    // A spot's cone, edge to edge, in degrees.
+    bool castsShadow = true;
+    float fieldOfView = 50;  // Vertical, in degrees.
+    // The camera chosen to render from; with none chosen, the first is.
+    bool activeCamera = false;
+
+    bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind); }
+    bool isLight() const { return isLightKind(kind); }
+    bool isCamera() const { return isCameraKind(kind); }
+
     // Everything but the id, which belongs to the running app.
     bool sameContent(const SceneObject &other) const {
         return name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
-            && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible;
+            && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
+            && strength == other.strength && spotAngle == other.spotAngle && castsShadow == other.castsShadow
+            && fieldOfView == other.fieldOfView && activeCamera == other.activeCamera;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
 };
@@ -76,6 +95,13 @@ struct SceneError {
         ImportBadIndex,  // file, line number
         ImportBadVertex, // file, line number
         ImportBusy,
+        // Lights, cameras and rendering.
+        NoCamera,        // Rendering or looking through a camera with none.
+        RenderNeedsGpu,
+        RenderFailed,    // Qt Quick 3D gave back no image.
+        RenderSaveFailed, // file, the system's reason
+        RenderBusy,
+        BadRenderSetting, // file, the setting
     };
     Kind kind = None;
     QStringList args;
@@ -130,8 +156,28 @@ class Backend : public QAbstractListModel {
     // Whether an OBJ chosen in the file dialog is still being read.
     Q_PROPERTY(bool importing READ importing NOTIFY importingChanged)
 
+    // Lights and cameras. The kinds the add menu offers after the
+    // primitives; how many visible lights there are, and whether the scene
+    // is lit by them (sceneLit, see sceneLit()); how many cameras, and the
+    // one renders come from, by id (-1 with none) and as a map like
+    // `selected`'s.
+    Q_PROPERTY(QStringList lightAndCameraKinds READ lightAndCameraKindList CONSTANT)
+    Q_PROPERTY(int lightCount READ lightCount NOTIFY stageChanged)
+    Q_PROPERTY(bool sceneLit READ sceneLit NOTIFY stageChanged)
+    Q_PROPERTY(int cameraCount READ cameraCount NOTIFY stageChanged)
+    Q_PROPERTY(int activeCameraId READ activeCameraId NOTIFY stageChanged)
+    Q_PROPERTY(QVariantMap activeCamera READ activeCamera NOTIFY stageChanged)
+    // The render's settings, saved with the scene; each change is a step.
+    Q_PROPERTY(int renderWidth READ renderWidth NOTIFY renderSettingsChanged)
+    Q_PROPERTY(int renderHeight READ renderHeight NOTIFY renderSettingsChanged)
+    Q_PROPERTY(QColor renderBackground READ renderBackground NOTIFY renderSettingsChanged)
+    Q_PROPERTY(bool renderTransparent READ renderTransparent NOTIFY renderSettingsChanged)
+    // Whether a render is being written to its file.
+    Q_PROPERTY(bool savingRender READ savingRender NOTIFY savingRenderChanged)
+
 public:
-    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole };
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
+                StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -145,6 +191,8 @@ public:
     // (the active one alone), itemVisible, and itemMesh, the PolyMesh in a
     // QVariant for MeshGeometry. Prefixed so a delegate's required
     // properties never shadow a Node's own position, rotation, and scale.
+    // Lights and cameras add itemStrength, itemSpotAngle, itemCastsShadow,
+    // itemFieldOfView, and itemActiveCamera (the camera renders come from).
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -298,6 +346,63 @@ public:
     Q_INVOKABLE void chooseExportStl();
     Q_INVOKABLE void chooseImportObj();
 
+    // Lights and cameras.
+    QStringList lightAndCameraKindList() const { return lightAndCameraKinds(); }
+    int lightCount() const { return m_stage.lights; }
+    // The scene is lit by its own lights once it has a visible one; until
+    // then the viewport and renders use the built-in studio lighting, so a
+    // scene is never black. A hidden light doesn't count.
+    bool sceneLit() const { return m_stage.lights > 0; }
+    int cameraCount() const { return m_stage.cameras; }
+    // The camera marked active, or else the first in the list, or -1.
+    int activeCameraId() const { return m_stage.activeCamera; }
+    QVariantMap activeCamera() const { return get(m_stage.activeCamera); }
+
+    // Each sets the setting on every listed object it means something to
+    // (strength and shadows on lights, the angle on spots, the field of
+    // view on cameras), clamped to its range, as one step, and none when
+    // nothing changes. A light's colour is set with setColors().
+    Q_INVOKABLE void setStrength(const QList<int> &ids, double strength);
+    Q_INVOKABLE void setSpotAngle(const QList<int> &ids, double degrees);
+    Q_INVOKABLE void setCastsShadow(const QList<int> &ids, bool casts);
+    Q_INVOKABLE void setFieldOfView(const QList<int> &ids, double degrees);
+    // Whether there is a camera to look through; with none it says so in
+    // `error`.
+    Q_INVOKABLE bool lookThroughCamera();
+    // Makes a camera the one renders come from, as a step.
+    Q_INVOKABLE void setActiveCamera(int id);
+    // Puts the active camera at a place and turning, as a step; with no
+    // camera, adds one there and selects it. Returns the camera's id.
+    Q_INVOKABLE int placeCamera(const QVector3D &position, const QVector3D &rotation);
+
+    RenderSettings renderSettings() const { return m_render; }
+    int renderWidth() const { return m_render.width; }
+    int renderHeight() const { return m_render.height; }
+    QColor renderBackground() const { return m_render.background; }
+    bool renderTransparent() const { return m_render.transparent; }
+    // Each a step when it changes something. The size is clamped to
+    // RenderSettings' range; an invalid colour is ignored.
+    Q_INVOKABLE void setRenderSize(int width, int height);
+    Q_INVOKABLE void setRenderBackground(const QColor &color);
+    Q_INVOKABLE void setRenderTransparent(bool transparent);
+    void setRenderSettings(const RenderSettings &settings);
+
+    // Rendering. The window draws the image (Qt Quick 3D needs the GPU and
+    // the window's scene graph); the scene decides whether it may and
+    // saves what comes back. startRender() returns whether a render can
+    // start, and sets the error saying why not: no camera, then no GPU
+    // (gpu is whether the window draws with one), then one still being
+    // written. chooseSaveRender() asks where to save an image through the
+    // file dialog, as the exports do, and writes it as PNG on another
+    // thread; finished("render", ok) follows. A null image is a render
+    // that failed. saveRender() writes one at once, never over the scene.
+    Q_INVOKABLE bool startRender(bool gpu);
+    Q_INVOKABLE void chooseSaveRender(const QVariant &image);
+    bool saveRender(const QImage &image, const QString &path);
+    bool savingRender() const { return m_savingRender; }
+    // Says why a render went wrong, from the window or the command line.
+    void setRenderError(SceneError::Kind kind) { setError(kind); }
+
 signals:
     void countChanged();
     void selectionChanged();
@@ -311,6 +416,9 @@ signals:
     void elementModeChanged();
     void elementsChanged();
     void importingChanged();
+    void stageChanged();
+    void renderSettingsChanged();
+    void savingRenderChanged();
 
 private:
     // The scene as an undo step keeps it: the objects, and the selection as a
@@ -323,6 +431,7 @@ private:
         ElementMode elementMode = VertexMode;
         ElementSelection elements;
         QSet<int> selectedIds;
+        RenderSettings render;
     };
 
     int rowOf(int id) const;
@@ -357,6 +466,11 @@ private:
     void startImport(const QString &path);
     bool applyImport(const ObjImport &result);
     void addObjects(QVector<SceneObject> objects);
+    void updateStage();
+    void restoreRender(const RenderSettings &render);
+    using ObjectEdit = bool (*)(SceneObject &object, double value);
+    void editObjects(const QList<int> &ids, double value, ObjectEdit edit);
+    void startSaveRender(const QString &path);
 
     QVector<SceneObject> m_objects;
     int m_selectedId = -1;
@@ -388,4 +502,25 @@ private:
     // What an "export" through the dialog writes: "obj", "glb" or "stl".
     QString m_exportFormat = QStringLiteral("obj");
     bool m_importing = false;
+
+    // What the lights and cameras add up to, kept so a change notifies once.
+    struct Stage {
+        int lights = 0;
+        int cameras = 0;
+        int activeCamera = -1;
+        QVariantMap activeCameraMap;
+        bool operator==(const Stage &other) const {
+            return lights == other.lights && cameras == other.cameras && activeCamera == other.activeCamera
+                && activeCameraMap == other.activeCameraMap;
+        }
+    };
+    Stage m_stage;
+    RenderSettings m_render;
+    RenderSettings m_savedRender;
+    // The render waiting on the file dialog, and whether one is being saved.
+    QImage m_renderImage;
+    bool m_savingRender = false;
 };
+
+// The objects that have a mesh, which is all an export writes.
+QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects);

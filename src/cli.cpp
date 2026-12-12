@@ -17,6 +17,7 @@
 #include "objimport.h"
 #include "scenefile.h"
 #include "stlexport.h"
+#include "offscreenrender.h"
 
 // The command line speaks English, as the tools agents drive do: what it
 // prints is read by scripts, not shown in the window.
@@ -24,7 +25,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "export", "import", "skill", "help"};
+const QStringList commands{"check", "export", "import", "render", "skill", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -42,6 +43,7 @@ QString usage() {
            "  check <scene>                Check a scene and list its objects\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
            "  import <in.obj> <out.omablend>  Turn a Wavefront OBJ into a scene\n"
+           "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  skill [install]              Print the skill for coding agents, or install it\n\n"
            "Options:\n"
            "  -h, --help                   Show this help\n"
@@ -235,6 +237,75 @@ int importObj(const QStringList &arguments) {
     return 0;
 }
 
+QString objectName(const Backend &backend, int id) {
+    for (const SceneObject &object : backend.objects())
+        if (object.id == id)
+            return object.name;
+    return {};
+}
+
+int render(const QStringList &arguments) {
+    Command command("render",
+                    "Render the scene from its active camera to a PNG, at the scene's render size and background, with "
+                    "the scene's lights (or the window's studio lighting when it has none), shadows, ambient "
+                    "occlusion and antialiasing. Hidden objects aren't drawn. Needs a GPU: Qt Quick 3D draws nothing "
+                    "on the software renderer, and the command says so rather than writing a blank image.");
+    command.scene();
+    command.parser.addPositionalArgument("output", "The image to write, ending in .png", "<out.png>");
+    command.json();
+    command.parser.addOption({"size", "Render at this size rather than the scene's, like 640x360", "WxH"});
+    command.parser.process(arguments);
+    const QString output = command.argument(2);
+    const bool json = command.parser.isSet("json");
+    if (QFileInfo(output).suffix().toLower() != "png")
+        return fail("Name an output image ending in .png.");
+    Backend backend;
+    if (!command.load(backend))
+        return 1;
+    auto refuse = [&](const QString &message) {
+        if (json)
+            print({{"ok", false}, {"file", backend.filePath()}, {"error", message}});
+        return fail(message);
+    };
+    if (command.parser.isSet("size")) {
+        const QStringList parts = command.parser.value("size").split('x');
+        bool w = false, h = false;
+        const int width = parts.value(0).toInt(&w), height = parts.value(1).toInt(&h);
+        if (parts.size() != 2 || !w || !h || width < RenderSettings::minSize || height < RenderSettings::minSize
+            || width > RenderSettings::maxSize || height > RenderSettings::maxSize)
+            return refuse(QString("--size takes a width and height from %1 to %2, like 640x360.")
+                              .arg(RenderSettings::minSize)
+                              .arg(RenderSettings::maxSize));
+        backend.setRenderSize(width, height);
+    }
+    SceneError::Kind problem = SceneError::None;
+    QString detail;
+    const QImage image = renderOffscreen(&backend, &problem, &detail);
+    // The window's own advice is about keys; here it is about the file.
+    if (problem == SceneError::NoCamera)
+        return refuse("The scene has no camera to render from: add an object of kind \"camera\".");
+    if (image.isNull()) {
+        backend.setRenderError(problem == SceneError::None ? SceneError::RenderFailed : problem);
+        return refuse(detail.isEmpty() ? backend.error() : backend.error() + " " + detail.trimmed());
+    }
+    QDir().mkpath(QFileInfo(output).absolutePath());
+    if (!backend.saveRender(image, output))
+        return refuse(backend.error());
+    const QString camera = objectName(backend, backend.activeCameraId());
+    if (json) {
+        print({{"ok", true},
+               {"file", backend.filePath()},
+               {"png", QFileInfo(output).absoluteFilePath()},
+               {"width", image.width()},
+               {"height", image.height()},
+               {"camera", camera},
+               {"lights", backend.sceneLit() ? "scene" : "studio"}});
+    } else {
+        print(stdout, QString("Rendered %1 from %2 at %3x%4").arg(output, camera).arg(image.width()).arg(image.height()));
+    }
+    return 0;
+}
+
 // As Hype does: one shared copy, linked into Claude Code, found directly by Codex.
 int skill(const QStringList &arguments) {
     Command command("skill", "Print the agent skill, or install it for your coding agents with: skill install.");
@@ -305,6 +376,8 @@ int runCli(const QStringList &arguments) {
         return exportScene(arguments);
     if (command == "import")
         return importObj(arguments);
+    if (command == "render")
+        return render(arguments);
     if (command == "skill")
         return skill(arguments);
     if (command == "help")

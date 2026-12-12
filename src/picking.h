@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "backend.h"
+#include "lights.h"
 #include "meshes.h"
 #include "orbitcamera.h"
 
@@ -29,11 +30,26 @@ float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform,
 // The id of the nearest visible object the ray meets, or -1.
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray);
 
+// Lights and cameras are picked by their gizmos, which keep their size on
+// screen: placed at the object, turned with it, and scaled by the camera's
+// unitsPerPixel() there times gizmoPixels. aspect is the render's, which a
+// camera's frustum takes.
+QMatrix4x4 gizmoTransform(const SceneObject &object, const OrbitCamera &camera);
+// Whether a visible light's or camera's gizmo is under a pixel: its middle
+// within gizmoCenterTolerance pixels, or a line within gizmoLineTolerance.
+bool gizmoUnder(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel, float aspect);
+// The id of the visible object under a pixel, a mesh or a gizmo, or -1. A
+// gizmo is taken over a mesh when it is nearer the camera than where the
+// pixel's ray meets the mesh, as it is then drawn in front of it.
+int pickObject(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QPointF &pixel, float aspect);
+
 // The ids of the visible objects any part of which is drawn inside the
 // rectangle, in the camera's view's pixels, in list order: a vertex in it, an
 // edge crossing it, or a face behind its middle, so a box drawn inside a
 // large object takes it too. Only what is in front of the camera counts.
-QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QRectF &rect);
+// A gizmo is taken in when its middle or one of its lines is.
+QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QRectF &rect,
+                         float aspect = 16.0f / 9);
 
 // Picking the parts of a mesh in edit mode. Pixels are the camera's view's;
 // a vertex or an edge is picked when it is drawn within tolerance pixels of

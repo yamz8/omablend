@@ -32,6 +32,7 @@ public:
     void importObj(const QString &folder) override { asked = "import", suggested = folder; }
     void exportGltf(const QString &path) override { asked = "export", suggested = path; }
     void exportStl(const QString &path) override { asked = "export", suggested = path; }
+    void saveRender(const QString &path) override { asked = "render", suggested = path; }
     QString asked, suggested;
 };
 

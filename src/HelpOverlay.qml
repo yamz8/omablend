@@ -101,6 +101,16 @@ Popup {
             ]
         },
         {
+            title: qsTr("Lights and camera"),
+            keys: [
+                { keys: qsTr("Space, 7 8 9 0"), action: qsTr("Add a sun, point light, spot light, or camera") },
+                { keys: "0", action: qsTr("Look through the camera, or back") },
+                { keys: "Ctrl+Alt+0", action: qsTr("Put the camera at this view") },
+                { keys: "Ctrl+0", action: qsTr("Make the selected camera the one that renders") },
+                { keys: "F12", action: qsTr("Render the camera's view to a PNG") }
+            ]
+        },
+        {
             title: qsTr("Edit mode"),
             keys: [
                 { keys: "Tab", action: qsTr("Back to object mode") },

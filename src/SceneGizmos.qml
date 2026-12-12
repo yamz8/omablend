@@ -1,0 +1,64 @@
+import QtQuick
+import QtQuick3D as Q3D
+import Omablend
+
+// The lights and cameras in the viewport, each drawn as its gizmo (see
+// lights.h): a wire ball with rays for a point light, the same with the
+// way it shines for a sun, a cone for a spot, and a frustum as wide as the
+// render for a camera. Each keeps its size on screen, as picking expects,
+// in the theme's foreground, and the selected ones in the accent as their
+// selection boxes are: the active one full, the others toned toward the
+// background. The camera being looked through isn't drawn: it is the eye.
+Q3D.Node {
+    id: gizmos
+
+    // The OrbitCamera.
+    property var camera
+    property real aspect: 16 / 9
+
+    // The camera's arguments are only there so a binding that calls this
+    // follows the view as it moves.
+    function size(point, position, fieldOfView, viewHeight) {
+        void position
+        void fieldOfView
+        void viewHeight
+        const s = camera.unitsPerPixel(point) * 32 // gizmoPixels in lights.h
+        return Qt.vector3d(s, s, s)
+    }
+
+    Q3D.Repeater3D {
+        model: backend
+        delegate: Q3D.Model {
+            required property string itemKind
+            required property vector3d itemPosition
+            required property vector3d itemRotation
+            required property bool itemVisible
+            required property bool itemSelected
+            required property bool itemActive
+            required property bool itemActiveCamera
+            required property real itemSpotAngle
+            required property real itemFieldOfView
+
+            readonly property bool staged: itemKind === "sun" || itemKind === "point" || itemKind === "spot"
+                                           || itemKind === "camera"
+            visible: staged && itemVisible && !(itemActiveCamera && gizmos.camera.lookingThrough)
+            position: itemPosition
+            eulerRotation: itemRotation
+            scale: gizmos.size(itemPosition, gizmos.camera.position, gizmos.camera.fieldOfView, gizmos.camera.viewHeight)
+            castsShadows: false
+            receivesShadows: false
+            geometry: GizmoGeometry {
+                kind: staged ? itemKind : ""
+                spotAngle: itemSpotAngle
+                fieldOfView: itemFieldOfView
+                aspect: gizmos.aspect
+            }
+            materials: Q3D.PrincipledMaterial {
+                lighting: Q3D.PrincipledMaterial.NoLighting
+                baseColor: !itemSelected ? theme.foreground
+                    : itemActive ? theme.accent
+                    : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45))
+            }
+        }
+    }
+}

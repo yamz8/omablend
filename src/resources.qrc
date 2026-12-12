@@ -10,6 +10,12 @@
         <file alias="ObjectList.qml">ObjectList.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
         <file alias="PropertyPanel.qml">PropertyPanel.qml</file>
+        <file alias="RenderJob.qml">RenderJob.qml</file>
+        <file alias="RenderScene.qml">RenderScene.qml</file>
+        <file alias="SceneLights.qml">SceneLights.qml</file>
+        <file alias="SceneGizmos.qml">SceneGizmos.qml</file>
+        <file alias="CameraFrame.qml">CameraFrame.qml</file>
+        <file alias="StagePanel.qml">StagePanel.qml</file>
         <file alias="StatusLine.qml">StatusLine.qml</file>
         <file alias="UnsavedDialog.qml">UnsavedDialog.qml</file>
         <file alias="VectorFields.qml">VectorFields.qml</file>

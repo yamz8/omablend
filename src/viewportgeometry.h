@@ -144,3 +144,39 @@ private:
     QColor m_color{"#101014"}, m_selectedColor{"#FFD60A"};
     int m_triangles = 0;
 };
+
+// A light's or camera's gizmo, the lines gizmoLines() gives (see lights.h),
+// in its own space at one unit a gizmoPixels; the viewport scales it to
+// keep that size on screen.
+class GizmoGeometry : public QQuick3DGeometry {
+    Q_OBJECT
+    Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY changed)
+    Q_PROPERTY(double spotAngle READ spotAngle WRITE setSpotAngle NOTIFY changed)
+    Q_PROPERTY(double fieldOfView READ fieldOfView WRITE setFieldOfView NOTIFY changed)
+    Q_PROPERTY(double aspect READ aspect WRITE setAspect NOTIFY changed)
+    // How many lines it holds, for tests that can't see it drawn.
+    Q_PROPERTY(int lineCount READ lineCount NOTIFY changed)
+
+public:
+    explicit GizmoGeometry(QQuick3DObject *parent = nullptr) : QQuick3DGeometry(parent) {}
+
+    QString kind() const { return m_kind; }
+    void setKind(const QString &kind);
+    double spotAngle() const { return m_spotAngle; }
+    void setSpotAngle(double degrees);
+    double fieldOfView() const { return m_fieldOfView; }
+    void setFieldOfView(double degrees);
+    double aspect() const { return m_aspect; }
+    void setAspect(double aspect);
+    int lineCount() const { return m_lines; }
+
+signals:
+    void changed();
+
+private:
+    void rebuild();
+
+    QString m_kind;
+    double m_spotAngle = 45, m_fieldOfView = 50, m_aspect = 16.0 / 9;
+    int m_lines = 0;
+};

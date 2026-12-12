@@ -13,6 +13,10 @@ Item {
     property Item keyHome
     readonly property var selected: backend.selected
     readonly property bool hasSelection: selected.id !== undefined
+    // A light or a camera has no scale, and a camera no colour; StagePanel
+    // shows what they have instead.
+    readonly property bool staged: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot"
+                                   || selected.kind === "camera"
     // The height the properties want, so the panel can give the list the rest.
     implicitHeight: hasSelection ? form.implicitHeight : empty.implicitHeight + 32
 
@@ -103,8 +107,14 @@ Item {
             value: panel.selected.rotation
             keyHome: panel.keyHome
         }
+        StagePanel {
+            objectName: "stagePanel"
+            Layout.fillWidth: true
+            keyHome: panel.keyHome
+        }
         VectorFields {
             Layout.fillWidth: true
+            visible: !panel.staged
             which: "scale"
             title: qsTr("Scale")
             value: panel.selected.scale
@@ -113,6 +123,7 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
+            visible: panel.selected.kind !== "camera"
             spacing: 6
             Label {
                 text: qsTr("Color")

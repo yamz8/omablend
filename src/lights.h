@@ -1,0 +1,71 @@
+#pragma once
+
+#include <QColor>
+#include <QString>
+#include <QStringList>
+#include <QVector3D>
+#include <QVector>
+
+// Lights and cameras: scene objects with a place and a direction but no
+// mesh. A light or camera looks along its own -Z, turned by its rotation, as
+// Qt Quick 3D's lights and cameras do, so a rotation of (-90, 0, 0) points
+// straight down. Scale means nothing to them and stays (1, 1, 1).
+//
+// A light's colour is the object's own colour. A sun's strength is its
+// brightness everywhere; a point or spot light's falls off with the
+// distance d as strength / (1 + d²), so one of strength 10 two units above
+// the ground lights it as a sun of strength 2 would. New suns start at 1,
+// point and spot lights at 10. A spot's angle is its cone, edge to edge.
+
+// "sun", "point", "spot", in the order the app offers them.
+QStringList lightKinds();
+inline const QString cameraKind = QStringLiteral("camera");
+// The lights, then the camera: the add menu's second group.
+QStringList lightAndCameraKinds();
+
+bool isLightKind(const QString &kind);
+bool isCameraKind(const QString &kind);
+
+// The ranges a setting keeps to. Values outside are clamped by the scene's
+// setters and refused by the file reader.
+constexpr float maxStrength = 1000;
+constexpr float minSpotAngle = 1, maxSpotAngle = 170;
+constexpr float minFieldOfView = 5, maxFieldOfView = 150;
+
+// What a new light or camera starts with, where the pointer put it: the
+// point on the ground the add menu was opened over, raised half a unit. A
+// sun and a spot sit higher and point down at the scene, a point light
+// hangs above the spot, and a camera stands back from it and looks at it.
+void initialPlacement(const QString &kind, const QVector3D &dropPoint, QVector3D *position, QVector3D *rotation);
+// A new light's strength.
+float initialStrength(const QString &kind);
+
+// The render: its size in pixels, and its background, a colour or nothing.
+// The background is the scene's own choice, not the theme's, so a render
+// looks the same whoever makes it.
+struct RenderSettings {
+    static constexpr int minSize = 16;
+    static constexpr int maxSize = 8192;
+
+    int width = 1920;
+    int height = 1080;
+    QColor background{"#404040"};
+    bool transparent = false;
+
+    bool operator==(const RenderSettings &other) const {
+        return width == other.width && height == other.height && background == other.background
+            && transparent == other.transparent;
+    }
+    bool operator!=(const RenderSettings &other) const { return !(*this == other); }
+};
+
+// Gizmos: how lights and cameras are drawn in the viewport, as line
+// segments (pairs of points) in their own space. A gizmo keeps its size on
+// screen whatever the distance: one of its units is gizmoPixels on screen.
+// A camera's frustum takes its field of view and the render's aspect.
+constexpr double gizmoPixels = 32;
+// Picking a gizmo: the pointer within this many pixels of its middle, or of
+// one of its lines.
+constexpr double gizmoCenterTolerance = 12;
+constexpr double gizmoLineTolerance = 6;
+QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect);

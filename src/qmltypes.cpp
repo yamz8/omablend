@@ -13,6 +13,7 @@ void registerQmlTypes() {
     qmlRegisterType<AxisLineGeometry>("Omablend", 1, 0, "AxisLineGeometry");
     qmlRegisterType<SelectionBoxGeometry>("Omablend", 1, 0, "SelectionBoxGeometry");
     qmlRegisterType<EditOverlayGeometry>("Omablend", 1, 0, "EditOverlayGeometry");
+    qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
 }

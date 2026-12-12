@@ -30,14 +30,37 @@
 // Without it an object is visible, which is how files from before it open,
 // so it needed no new version, and only hidden objects write it.
 //
+// Lights and cameras are objects too, of kind "sun", "point", "spot" or
+// "camera", with no mesh, a scale of [1, 1, 1], and their colour the
+// light's. A light may say how it shines, and a camera how wide it sees and
+// whether it is the one renders come from; each field may be left out for
+// its default, and only what differs from it is written:
+//
+//   {"name": "Spot", "kind": "spot", ..., "color": "#ffffff",
+//    "light": {"strength": 10, "angle": 45, "shadows": true}}
+//   {"name": "Camera", "kind": "camera", ...,
+//    "camera": {"fov": 50, "active": true}}
+//
+// "angle" is a spot's alone. At most one camera is active; with none, the
+// first is. The scene's render settings sit beside the objects, written only
+// when they aren't the defaults (1920 by 1080 on #404040):
+//
+//   "render": {"width": 1280, "height": 720, "background": "#202020",
+//              "transparent": true}
+//
+// These needed no new version either: a file without them opens as before,
+// and an older Omablend refuses a light or a camera as a kind it doesn't
+// know rather than dropping it.
+//
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 
 // The file's bytes for these objects. Comparing them is also how the scene
 // tells whether it differs from what was saved.
-QByteArray sceneToJson(const QVector<SceneObject> &objects);
+QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {});
 
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
-// the caller to put first.
-bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error);
+// the caller to put first. The render settings go in render when given.
+bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error,
+                   RenderSettings *render = nullptr);

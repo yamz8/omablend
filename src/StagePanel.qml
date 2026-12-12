@@ -1,0 +1,278 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// The properties a light or a camera has instead of a mesh's. A light's
+// strength, a spot's cone and whether it casts shadows, going to every
+// selected light; a camera's field of view, whether renders come from it,
+// and the render's own settings, which belong to the scene and are saved
+// with it. Its colour is the panel's colour, the light's own.
+ColumnLayout {
+    id: stage
+
+    property Item keyHome
+    readonly property var selected: backend.selected
+    readonly property bool light: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot"
+    readonly property bool camera: selected.kind === "camera"
+    readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+
+    visible: light || camera
+    spacing: 10
+
+    // Numbers as the transform fields write and read them: in the user's
+    // locale, then the C locale, NaN for anything else.
+    function format(number, decimals, language) {
+        void language
+        return Number(number || 0).toLocaleString(Qt.locale(), "f", decimals)
+    }
+    function parse(text) {
+        const trimmed = text.trim()
+        if (trimmed === "")
+            return NaN
+        try {
+            return Number.fromLocaleString(Qt.locale(), trimmed)
+        } catch (error) {
+            const number = Number(trimmed)
+            return isFinite(number) ? number : NaN
+        }
+    }
+
+    component Caption: Label {
+        font.pixelSize: 12
+        color: stage.muted
+    }
+
+    // The light: strength, and for a spot its cone, side by side.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: stage.light
+        spacing: 8
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            Caption { text: qsTr("Strength") }
+            PropertyField {
+                id: strengthField
+                objectName: "strengthField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.light ? stage.format(stage.selected.strength, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setStrength(strengthField.editIds, number)
+                }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            visible: stage.selected.kind === "spot"
+            Caption { text: qsTr("Cone (degrees)") }
+            PropertyField {
+                id: angleField
+                objectName: "spotAngleField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.light ? stage.format(stage.selected.spotAngle, 1, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setSpotAngle(angleField.editIds, number)
+                }
+            }
+        }
+    }
+    Switch {
+        objectName: "shadowSwitch"
+        Layout.fillWidth: true
+        visible: stage.light
+        padding: 0
+        text: qsTr("Casts shadows")
+        checked: stage.light && stage.selected.castsShadow === true
+        // The keyboard goes back to the viewport, so a key after a click
+        // reaches the scene rather than the switch.
+        onToggled: {
+            stage.keyHome.forceActiveFocus()
+            backend.setCastsShadow(backend.selectedIds, checked)
+        }
+    }
+
+    // The camera: how wide it sees, and whether renders come from it.
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: stage.camera
+        spacing: 4
+        Caption { text: qsTr("Field of view (degrees)") }
+        PropertyField {
+            id: fovField
+            objectName: "fieldOfViewField"
+            Layout.fillWidth: true
+            keyHome: stage.keyHome
+            shown: stage.camera ? stage.format(stage.selected.fieldOfView, 1, translator.language) : ""
+            onCommit: (id, text) => {
+                const number = stage.parse(text)
+                if (!isNaN(number))
+                    backend.setFieldOfView(fovField.editIds, number)
+            }
+        }
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: stage.camera
+        spacing: 8
+        Label {
+            objectName: "activeCameraLabel"
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            wrapMode: Text.Wrap
+            font.pixelSize: 12
+            text: stage.selected.activeCamera ? qsTr("Renders come from this camera. 0 looks through it.")
+                                              : qsTr("Another camera renders. Ctrl+0 makes this one the camera.")
+            color: stage.selected.activeCamera ? theme.accent : stage.muted
+        }
+        Button {
+            objectName: "makeActiveButton"
+            visible: !stage.selected.activeCamera
+            flat: true
+            Material.roundedScale: theme.radius
+            text: qsTr("Use")
+            onClicked: {
+                stage.keyHome.forceActiveFocus()
+                backend.setActiveCamera(backend.selectedId)
+            }
+        }
+    }
+
+    // The render, the scene's: its size and background.
+    Rectangle {
+        Layout.fillWidth: true
+        Layout.topMargin: 4
+        visible: stage.camera
+        implicitHeight: 1
+        color: theme.colors.selection
+    }
+    Label {
+        visible: stage.camera
+        text: qsTr("Render")
+        font.bold: true
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: stage.camera
+        spacing: 8
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            Caption { text: qsTr("Width") }
+            PropertyField {
+                objectName: "renderWidthField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.format(backend.renderWidth, 0, translator.language)
+                onCommit: (id, text) => {
+                    const number = Math.round(stage.parse(text))
+                    if (!isNaN(number))
+                        backend.setRenderSize(number, backend.renderHeight)
+                }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            Caption { text: qsTr("Height") }
+            PropertyField {
+                objectName: "renderHeightField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.format(backend.renderHeight, 0, translator.language)
+                onCommit: (id, text) => {
+                    const number = Math.round(stage.parse(text))
+                    if (!isNaN(number))
+                        backend.setRenderSize(backend.renderWidth, number)
+                }
+            }
+        }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: stage.camera
+        spacing: 4
+        Caption { text: qsTr("Background") }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            // The background as it renders: a checkerboard when there is
+            // none, the colour otherwise.
+            Rectangle {
+                Layout.preferredWidth: 32
+                Layout.preferredHeight: 32
+                radius: Math.min(4, theme.radius)
+                color: backend.renderTransparent ? "transparent" : backend.renderBackground
+                border.width: 1
+                border.color: theme.colors.selection
+                clip: true
+                Grid {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    visible: backend.renderTransparent
+                    columns: 4
+                    Repeater {
+                        model: 16
+                        delegate: Rectangle {
+                            required property int index
+                            width: 7.5
+                            height: 7.5
+                            color: (index + Math.floor(index / 4)) % 2 ? "#cccccc" : "#ffffff"
+                        }
+                    }
+                }
+            }
+            PropertyField {
+                id: backgroundField
+                objectName: "renderBackgroundField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                enabled: !backend.renderTransparent
+                shown: String(backend.renderBackground)
+                onCommit: (id, text) => {
+                    const color = stage.hexColor(text)
+                    if (color !== null)
+                        backend.setRenderBackground(color)
+                }
+            }
+        }
+        Switch {
+            objectName: "transparentSwitch"
+            Layout.fillWidth: true
+            padding: 0
+            text: qsTr("Transparent")
+            checked: backend.renderTransparent
+            onToggled: {
+                stage.keyHome.forceActiveFocus()
+                backend.setRenderTransparent(checked)
+            }
+        }
+        Caption {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("F12 renders the active camera's view to a PNG.")
+        }
+    }
+
+    // A hex colour with or without its #, six digits or three, or null.
+    function hexColor(text) {
+        let hex = text.trim().replace(/^#/, "")
+        if (/^[0-9a-fA-F]{3}$/.test(hex))
+            hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2]
+        if (!/^[0-9a-fA-F]{6}$/.test(hex))
+            return null
+        const channel = at => parseInt(hex.substr(at, 2), 16) / 255
+        return Qt.rgba(channel(0), channel(2), channel(4), 1)
+    }
+}

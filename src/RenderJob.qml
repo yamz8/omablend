@@ -1,0 +1,55 @@
+import QtQuick
+
+// F12's render in the window: RenderScene drawn behind the viewport at the
+// render's size, out of sight, grabbed once it has drawn, and handed to the
+// backend to ask where to save it. It is only loaded for the render, so it
+// costs nothing at launch or between renders, and the window keeps
+// drawing and answering while it waits on the frames.
+Item {
+    id: job
+
+    // Out from F12 until the render is saved, dropped or has failed.
+    readonly property bool busy: loader.active
+
+    clip: true
+
+    // Whether it started: the backend says why not in `error` (no camera,
+    // no GPU, a render still being saved).
+    function start(gpu) {
+        if (busy || !backend.startRender(gpu))
+            return false
+        loader.active = true
+        return true
+    }
+    // The backend has answered for the render: saved, dropped or failed.
+    function done() {
+        loader.active = false
+        frames.count = 0
+    }
+
+    Loader {
+        id: loader
+        active: false
+        asynchronous: false
+        // The scene's own pixels: one pixel of the view to one of the image.
+        width: backend.renderWidth / Screen.devicePixelRatio
+        height: backend.renderHeight / Screen.devicePixelRatio
+        sourceComponent: RenderScene { objects: backend }
+        onLoaded: frames.count = 0
+    }
+
+    // Qt Quick 3D loads meshes and shadow maps on its first frames; the
+    // grab waits out a few before it asks.
+    FrameAnimation {
+        id: frames
+        property int count: 0
+        running: loader.status === Loader.Ready
+        onTriggered: {
+            if (++count !== 3)
+                return
+            const size = Qt.size(backend.renderWidth, backend.renderHeight)
+            if (!loader.item.grabToImage(result => backend.chooseSaveRender(result.image), size))
+                backend.chooseSaveRender(undefined)
+        }
+    }
+}

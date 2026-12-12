@@ -3,14 +3,17 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// The menu Space opens: the kinds of object there are, chosen with Up, Down
-// and Return, a digit, or a click. It opens where the pointer is, or in the
-// middle of the window.
+// The menu Space opens: the kinds of object there are, the primitives and
+// then, in a group of their own, the lights and the camera, chosen with Up,
+// Down and Return, a digit (the tenth is 0), or a click. It opens where the
+// pointer is, or in the middle of the window.
 Popup {
     id: menu
 
     property bool rightToLeft: false
     property int current: 0
+    // Every kind in the order offered: the primitives, then the rest.
+    readonly property var allKinds: backend.kinds.concat(backend.lightAndCameraKinds)
 
     // The chosen kind, for the window to add.
     signal chosen(string kind)
@@ -49,9 +52,9 @@ Popup {
     }
 
     function choose(index) {
-        if (index < 0 || index >= backend.kinds.length)
+        if (index < 0 || index >= allKinds.length)
             return
-        const kind = backend.kinds[index]
+        const kind = allKinds[index]
         close()
         chosen(kind)
     }
@@ -63,15 +66,19 @@ Popup {
             cylinder: qsTr("Cylinder"),
             cone: qsTr("Cone"),
             torus: qsTr("Torus"),
-            plane: qsTr("Plane")
+            plane: qsTr("Plane"),
+            sun: qsTr("Sun"),
+            point: qsTr("Point light"),
+            spot: qsTr("Spot light"),
+            camera: qsTr("Camera")
         }
         return names[kind] || kind
     }
 
     // Each key is its own Shortcut, enabled only while the menu is open, so
     // none of them collides with the window's own Up and Down.
-    Shortcut { sequence: "Up"; enabled: menu.active; onActivated: menu.current = (menu.current + backend.kinds.length - 1) % backend.kinds.length }
-    Shortcut { sequence: "Down"; enabled: menu.active; onActivated: menu.current = (menu.current + 1) % backend.kinds.length }
+    Shortcut { sequence: "Up"; enabled: menu.active; onActivated: menu.current = (menu.current + menu.allKinds.length - 1) % menu.allKinds.length }
+    Shortcut { sequence: "Down"; enabled: menu.active; onActivated: menu.current = (menu.current + 1) % menu.allKinds.length }
     Shortcut { sequence: "Return"; enabled: menu.active; onActivated: menu.choose(menu.current) }
     Shortcut { sequence: "Enter"; enabled: menu.active; onActivated: menu.choose(menu.current) }
     Shortcut { sequence: "Space"; enabled: menu.active; onActivated: menu.choose(menu.current) }
@@ -81,6 +88,10 @@ Popup {
     Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.choose(3) }
     Shortcut { sequence: "5"; enabled: menu.active; onActivated: menu.choose(4) }
     Shortcut { sequence: "6"; enabled: menu.active; onActivated: menu.choose(5) }
+    Shortcut { sequence: "7"; enabled: menu.active; onActivated: menu.choose(6) }
+    Shortcut { sequence: "8"; enabled: menu.active; onActivated: menu.choose(7) }
+    Shortcut { sequence: "9"; enabled: menu.active; onActivated: menu.choose(8) }
+    Shortcut { sequence: "0"; enabled: menu.active; onActivated: menu.choose(9) }
 
     ColumnLayout {
         spacing: 2
@@ -103,48 +114,77 @@ Popup {
 
         Repeater {
             model: backend.kinds
-            delegate: Rectangle {
-                id: entry
-                required property string modelData
-                required property int index
-                readonly property bool current: menu.current === index
-                objectName: "add_" + modelData
-                Layout.fillWidth: true
-                implicitWidth: entryRow.implicitWidth + 24
-                implicitHeight: 32
-                radius: Math.min(4, theme.radius)
-                color: current ? theme.accent : "transparent"
+            delegate: Entry {}
+        }
 
-                RowLayout {
-                    id: entryRow
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 14
-                    spacing: 10
-                    Label {
-                        text: entry.index + 1
-                        font.pixelSize: 12
-                        color: entry.current ? theme.accentForeground : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
-                    }
-                    KindMark {
-                        kind: entry.modelData
-                        color: entry.current ? theme.accentForeground : theme.foreground
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignLeft
-                        Layout.minimumWidth: 110
-                        text: menu.kindName(entry.modelData)
-                        color: entry.current ? theme.accentForeground : theme.foreground
-                    }
-                }
-                HoverHandler {
-                    onHoveredChanged: if (hovered) menu.current = entry.index
-                }
-                TapHandler {
-                    onTapped: menu.choose(entry.index)
-                }
+        // The lights and the camera, under a line of their own.
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            Layout.bottomMargin: 2
+            implicitHeight: 1
+            color: theme.colors.selection
+        }
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.bottomMargin: 2
+            text: qsTr("Lights and camera")
+            font.pixelSize: 12
+            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+        }
+        Repeater {
+            model: backend.lightAndCameraKinds
+            delegate: Entry { offset: backend.kinds.length }
+        }
+    }
+
+    // One kind: its digit, its mark and its name. offset is where its list
+    // starts among all the kinds.
+    component Entry: Rectangle {
+        id: entry
+        required property string modelData
+        required property int index
+        property int offset: 0
+        readonly property int number: offset + index
+        readonly property bool current: menu.current === number
+        objectName: "add_" + modelData
+        Layout.fillWidth: true
+        implicitWidth: entryRow.implicitWidth + 24
+        implicitHeight: 32
+        radius: Math.min(4, theme.radius)
+        color: current ? theme.accent : "transparent"
+
+        RowLayout {
+            id: entryRow
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 14
+            spacing: 10
+            Label {
+                text: (entry.number + 1) % 10
+                font.pixelSize: 12
+                color: entry.current ? theme.accentForeground : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
             }
+            KindMark {
+                kind: entry.modelData
+                color: entry.current ? theme.accentForeground : theme.foreground
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                Layout.minimumWidth: 110
+                text: menu.kindName(entry.modelData)
+                color: entry.current ? theme.accentForeground : theme.foreground
+            }
+        }
+        HoverHandler {
+            onHoveredChanged: if (hovered) menu.current = entry.number
+        }
+        TapHandler {
+            onTapped: menu.choose(entry.number)
         }
     }
 }

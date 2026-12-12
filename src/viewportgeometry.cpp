@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "backend.h"
+#include "lights.h"
 #include "meshedit.h"
 #include "picking.h"
 
@@ -316,5 +317,40 @@ void EditOverlayGeometry::rebuild() {
     addAttribute(Attribute::PositionSemantic, 0, Attribute::F32Type);
     addAttribute(Attribute::ColorSemantic, 3 * sizeof(float), Attribute::F32Type);
     update();
+    emit changed();
+}
+
+void GizmoGeometry::setKind(const QString &kind) {
+    if (kind == m_kind)
+        return;
+    m_kind = kind;
+    rebuild();
+}
+
+void GizmoGeometry::setSpotAngle(double degrees) {
+    if (qFuzzyCompare(degrees, m_spotAngle))
+        return;
+    m_spotAngle = degrees;
+    rebuild();
+}
+
+void GizmoGeometry::setFieldOfView(double degrees) {
+    if (qFuzzyCompare(degrees, m_fieldOfView))
+        return;
+    m_fieldOfView = degrees;
+    rebuild();
+}
+
+void GizmoGeometry::setAspect(double aspect) {
+    if (qFuzzyCompare(aspect, m_aspect))
+        return;
+    m_aspect = aspect;
+    rebuild();
+}
+
+void GizmoGeometry::rebuild() {
+    const QVector<QVector3D> lines = gizmoLines(m_kind, float(m_spotAngle), float(m_fieldOfView), float(m_aspect));
+    setLines(this, lines);
+    m_lines = int(lines.size() / 2);
     emit changed();
 }

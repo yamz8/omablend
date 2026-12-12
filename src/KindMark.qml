@@ -1,7 +1,8 @@
 import QtQuick
 
-// A small outline of a primitive, so the list and the add menu tell a cube
-// from a cylinder at a glance without words.
+// A small outline of a primitive, a light or a camera, so the list and the
+// add menu tell a cube from a cylinder, or a sun from a spot, at a glance
+// without words.
 Canvas {
     id: mark
 
@@ -56,6 +57,35 @@ Canvas {
             g.lineTo(w * .9, h * .75); g.closePath()
             g.moveTo(w * .35, h * .2); g.lineTo(w * .5, h * .78)
             g.lineTo(w * .65, h * .3)
+        } else if (kind === "sun") {
+            // A disc and its rays.
+            g.arc(w / 2, h / 2, w * .2, 0, Math.PI * 2)
+            g.fill()
+            for (let i = 0; i < 8; ++i) {
+                const a = i * Math.PI / 4
+                g.moveTo(w / 2 + Math.cos(a) * w * .32, h / 2 + Math.sin(a) * h * .32)
+                g.lineTo(w / 2 + Math.cos(a) * w * .46, h / 2 + Math.sin(a) * h * .46)
+            }
+        } else if (kind === "point") {
+            // A bulb hanging from its cord.
+            g.moveTo(w * .5, h * .04); g.lineTo(w * .5, h * .3)
+            g.moveTo(w * .78, h * .6)
+            g.arc(w / 2, h * .6, w * .28, 0, Math.PI * 2)
+            g.fill()
+            g.moveTo(w * .5, h * .78); g.lineTo(w * .5, h * .96)
+        } else if (kind === "spot") {
+            // A lamp and the cone it throws.
+            g.moveTo(w * .35, h * .08); g.lineTo(w * .65, h * .08); g.lineTo(w * .58, h * .3); g.lineTo(w * .42, h * .3)
+            g.closePath()
+            g.fill()
+            g.moveTo(w * .42, h * .3); g.lineTo(w * .1, h * .92); g.lineTo(w * .9, h * .92); g.lineTo(w * .58, h * .3)
+        } else if (kind === "camera") {
+            // A body, its lens, and the viewfinder on top.
+            g.rect(w * .08, h * .32, w * .84, h * .56)
+            g.fill()
+            g.moveTo(w * .66, h * .6)
+            g.arc(w / 2, h * .6, w * .16, 0, Math.PI * 2)
+            g.moveTo(w * .3, h * .32); g.lineTo(w * .38, h * .16); g.lineTo(w * .62, h * .16); g.lineTo(w * .7, h * .32)
         } else {
             g.rect(w * .2, h * .2, w * .6, h * .6)
         }

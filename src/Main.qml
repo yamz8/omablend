@@ -34,7 +34,7 @@ ApplicationWindow {
     // the object under the pointer mid-drag would pull it out from under it.
     // And while a save through the file dialog is out, so nothing replaces
     // what waits on it, or an open, which would replace what was made meanwhile.
-    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave && !awaitingOpen
+    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave && !awaitingOpen && !awaitingRender
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -68,6 +68,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+I"; enabled: win.idle; onActivated: { win.awaitingOpen = true; backend.chooseImportObj() } }
     Shortcut { sequence: "?"; enabled: win.idle; onActivated: help.open() }
     Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
+    // F12 renders the active camera's view and asks where to save it.
+    Shortcut { sequence: "F12"; enabled: win.idle; onActivated: win.awaitingRender = renderJob.start(win.canRender) }
 
     // Three rows of the object list stay visible however short the window.
     readonly property int listMinimum: 104
@@ -88,12 +90,15 @@ ApplicationWindow {
     property bool awaitingSave: false
     property bool awaitingOpen: false
     property bool closeConfirmed: false
+    // A render from F12 until it is saved or dropped: the scene it shows
+    // stays as it is meanwhile, as for a save.
+    property bool awaitingRender: false
 
     // While a file dialog is out the window's content takes no clicks and
     // no keyboard, as its keys already wait: an edit made meanwhile would be
     // missing from the save, or replaced by the open. The keyboard goes back
     // to the viewport once the dialog answers.
-    readonly property bool awaitingDialog: awaitingSave || awaitingOpen
+    readonly property bool awaitingDialog: awaitingSave || awaitingOpen || awaitingRender
     onAwaitingDialogChanged: if (!awaitingDialog && !typing) viewport.forceActiveFocus()
 
     // Runs the action now when nothing would be lost, else asks first.
@@ -130,6 +135,10 @@ ApplicationWindow {
         function onFinished(action, ok) {
             if (action === "open" || action === "import")
                 win.awaitingOpen = false
+            if (action === "render") {
+                win.awaitingRender = false
+                renderJob.done()
+            }
             if (action !== "save" || !win.awaitingSave)
                 return
             const next = win.pending
@@ -192,6 +201,13 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
+                    // Under the viewport, out of sight.
+                    RenderJob {
+                        id: renderJob
+                        objectName: "renderJob"
+                        anchors.fill: parent
+                    }
+
                     Viewport {
                         id: viewport
                         objectName: "viewport"
@@ -200,7 +216,7 @@ ApplicationWindow {
                         // Nor while a save or an open is out: one would
                         // save an object halfway through a grab, the other
                         // drop it.
-                        keysEnabled: !win.typing && !win.awaitingSave && !win.awaitingOpen
+                        keysEnabled: !win.typing && !win.awaitingSave && !win.awaitingOpen && !win.awaitingRender
                         // The 3D view is the same in every language: only
                         // the panels around it mirror.
                         LayoutMirroring.enabled: false
