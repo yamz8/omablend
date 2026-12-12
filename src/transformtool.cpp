@@ -76,6 +76,13 @@ void TransformTool::setScene(QObject *scene) {
         // A whole new scene may reuse the id for another object, which must
         // not be given this one's old transform.
         connect(backend, &QAbstractItemModel::modelReset, this, &TransformTool::finish);
+        // Another edit mid-transform (a swatch) makes the drag so far a step
+        // of its own, so the transform ends there: carrying on would make a
+        // second step that Escape could only take back to the first.
+        connect(backend, &Backend::undoChanged, this, [this] {
+            if (!m_mode.isEmpty())
+                finish();
+        });
     }
     emit sceneChanged();
 }
