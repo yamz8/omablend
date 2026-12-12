@@ -1,22 +1,63 @@
 #pragma once
 
+#include <QMetaType>
 #include <QString>
 #include <QStringList>
 #include <QVector3D>
 #include <QVector>
 
-// The primitives a scene is built from. Each is one unit across, centered on
-// the origin, Y up, with counter-clockwise front faces, and is the one mesh
-// both the viewport and the OBJ export use, so they can't drift apart.
+// An object's own shape: welded vertices and polygon faces. Each face lists
+// three or more vertex indices counter-clockwise as seen from outside, so a
+// quad stays a quad and a cylinder's cap is one polygon. There are no loose
+// edges or vertices: every vertex belongs to a face. Both lists are
+// implicitly shared, so an undo step that keeps the scene copies no mesh
+// until one is changed, and comparing a mesh with its own copy is instant.
+struct PolyMesh {
+    QVector<QVector3D> vertices;
+    QVector<QVector<int>> faces;
+
+    bool isEmpty() const { return faces.isEmpty(); }
+    bool operator==(const PolyMesh &other) const { return vertices == other.vertices && faces == other.faces; }
+    bool operator!=(const PolyMesh &other) const { return !(*this == other); }
+};
+Q_DECLARE_METATYPE(PolyMesh)
+
+// A mesh as triangles for drawing and picking: one normal per position, and
+// the polygon each triangle came from.
 struct Mesh {
     QVector<QVector3D> positions;
     QVector<QVector3D> normals; // One per position.
     QVector<quint32> indices;   // Three per triangle.
+    QVector<int> faceOf;        // One per triangle: its face in the PolyMesh.
 };
+
+// Faces meeting at less than this many degrees are drawn smooth across
+// their edge, and sharper ones crisp: a sphere stays round and a cylinder's
+// caps stay flat with no setting on the object.
+constexpr float smoothAngle = 40;
 
 // "cube", "sphere", "cylinder", "cone", "torus", "plane", in the order the
 // app offers them.
 QStringList meshKinds();
 
-// An empty mesh for a kind that isn't one of meshKinds().
+// The primitive a new object of a kind starts as: one unit across, centered
+// on the origin, Y up. Empty for a kind that isn't one of meshKinds().
+PolyMesh makePrimitive(const QString &kind);
+
+// A face's normal by Newell's method, which holds for any polygon, flat or
+// slightly bent, convex or not; zero for one with no area.
+QVector3D faceNormal(const PolyMesh &mesh, int face);
+// The face's centre: the mean of its corners.
+QVector3D faceCenter(const PolyMesh &mesh, int face);
+
+// The normal at each corner of each face (normals[face][corner]): the mean
+// of the faces around the corner's vertex that lie within smoothAngle of
+// this one, each weighted by its angle at the vertex.
+QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh);
+
+// Each face cut into triangles, with the corner normals. A corner keeps one
+// position for every distinct normal at its vertex.
+Mesh triangulate(const PolyMesh &mesh);
+
+// triangulate(makePrimitive(kind)).
 Mesh makeMesh(const QString &kind);

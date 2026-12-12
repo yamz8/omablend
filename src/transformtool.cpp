@@ -3,6 +3,7 @@
 #include <QLineF>
 #include <QtMath>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -72,6 +73,12 @@ void TransformTool::setScene(QObject *scene) {
             if (!m_mode.isEmpty() && m_backend->selectedId() != m_id)
                 cancel();
         });
+        // A transform of elements ends with edit mode, and one of the
+        // object doesn't carry into it.
+        connect(backend, &Backend::editingChanged, this, [this] {
+            if (!m_mode.isEmpty() && m_backend->editing() != m_edit)
+                cancel();
+        });
         connect(backend, &QAbstractItemModel::rowsRemoved, this, &TransformTool::sceneChangedUnderneath);
         // A whole new scene may reuse the id for another object, which must
         // not be given this one's old transform.
@@ -100,14 +107,43 @@ QVector3D TransformTool::dropPoint(const QPointF &pixel) const {
     return {ground.x(), 0.5f, ground.z()};
 }
 
+int TransformTool::pickElement(const QPointF &pixel, bool toggle) {
+    if (!m_backend || !m_camera)
+        return -1;
+    const SceneObject *object = m_backend->editObject();
+    if (!object)
+        return -1;
+    int index = -1;
+    switch (m_backend->elementModeValue()) {
+    case Backend::VertexMode: index = pickVertex(*object, *m_camera, pixel); break;
+    case Backend::EdgeMode: index = pickEdge(*object, *m_camera, pixel); break;
+    case Backend::FaceMode: index = pickFace(*object, *m_camera, pixel); break;
+    }
+    if (index >= 0 || !toggle)
+        m_backend->selectElement(index, toggle);
+    return index;
+}
+
 void TransformTool::frameSelected() {
     if (!m_backend || !m_camera)
         return;
     auto sphere = [](const SceneObject &object) {
-        const QVector3D s = object.scale;
-        const float largest = qMax(qMax(std::abs(s.x()), std::abs(s.y())), std::abs(s.z()));
-        return qMakePair(object.position, meshRadius(object.kind) * largest);
+        // An empty mesh still has a place, and is framed as a small one.
+        const auto [center, radius] = boundingSphere(object);
+        return qMakePair(center, qMax(radius, 0.25f));
     };
+    if (const SceneObject *object = m_backend->editObject(); object && m_backend->hasElements()) {
+        const QMatrix4x4 placement = objectTransform(*object);
+        const QSet<int> vertices = m_backend->coveredVertices();
+        QVector3D low = placement.map(object->mesh.vertices[*vertices.cbegin()]), high = low;
+        for (int v : vertices) {
+            const QVector3D p = placement.map(object->mesh.vertices[v]);
+            low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
+            high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
+        }
+        m_camera->frame((low + high) / 2, qMax(0.25f, (high - low).length() / 2));
+        return;
+    }
     if (const SceneObject *object = findObject(m_backend, m_backend->selectedId())) {
         const auto [center, radius] = sphere(*object);
         m_camera->frame(center, radius);
@@ -144,17 +180,37 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
     const SceneObject *object = findObject(m_backend, id);
     if (!object)
         return false;
+    const bool edit = m_backend->editing();
+    const QSet<int> vertices = edit ? m_backend->coveredVertices() : QSet<int>();
+    if (edit && vertices.isEmpty())
+        return false;
 
-    if (!m_mode.isEmpty() && id == m_id) {
+    if (!m_mode.isEmpty() && id == m_id && edit == m_edit) {
         // Switching mode starts over from where the object was.
-        m_backend->previewTransform(m_id, m_startPosition, m_startRotation, m_startScale);
+        if (m_edit)
+            m_backend->previewMesh(m_id, m_startMesh);
+        else
+            m_backend->previewTransform(m_id, m_startPosition, m_startRotation, m_startScale);
     } else {
         if (!m_mode.isEmpty())
             cancel();
         m_id = id;
-        m_startPosition = object->position;
-        m_startRotation = object->rotation;
-        m_startScale = object->scale;
+        m_edit = edit;
+        if (edit) {
+            // The elements turn and scale about their centre in the scene.
+            m_startMesh = object->mesh;
+            m_vertices = QVector<int>(vertices.cbegin(), vertices.cend());
+            std::sort(m_vertices.begin(), m_vertices.end());
+            m_placement = objectTransform(*object);
+            QVector3D sum;
+            for (int v : std::as_const(m_vertices))
+                sum += m_placement.map(m_startMesh.vertices[v]);
+            m_startPosition = sum / float(m_vertices.size());
+        } else {
+            m_startPosition = object->position;
+            m_startRotation = object->rotation;
+            m_startScale = object->scale;
+        }
     }
     m_mode = mode;
     m_axis.clear();
@@ -204,6 +260,8 @@ QVector3D TransformTool::axisVector() const {
         return {0, 1, 0};
     if (m_axis == "z")
         return {0, 0, 1};
+    if (m_axis == "normal")
+        return m_normal;
     return {};
 }
 
@@ -243,8 +301,14 @@ void TransformTool::apply() {
             const float toward = QVector3D::dotProduct(axis, forward) > 0 ? -1 : 1;
             delta = axis * float((m_startPointer.y() - m_pointer.y()) * perPixel) * toward;
         }
-        if (m_snap)
+        if (m_snap && locked)
+            delta = axis * roundTo(QVector3D::dotProduct(delta, axis), gridStep);
+        else if (m_snap)
             delta = QVector3D(roundTo(delta.x(), gridStep), roundTo(delta.y(), gridStep), roundTo(delta.z(), gridStep));
+        if (m_edit) {
+            applyToMesh(delta, {}, 1);
+            return;
+        }
         position = m_startPosition + delta;
     } else if (m_mode == "rotate") {
         float degrees = float(m_turned);
@@ -257,6 +321,10 @@ void TransformTool::apply() {
         QVector3D around = locked ? axis : toViewer;
         if (locked && QVector3D::dotProduct(axis, toViewer) < 0)
             degrees = -degrees;
+        if (m_edit) {
+            applyToMesh({}, QQuaternion::fromAxisAndAngle(around, degrees), 1);
+            return;
+        }
         if (degrees != 0) {
             // Node.eulerRotation turns about Z, then X, then Y, all in the
             // scene's axes. So a turn about Y is always just a change in the
@@ -286,6 +354,10 @@ void TransformTool::apply() {
         float factor = float(to / from);
         if (m_snap)
             factor = qMax(scaleStep, roundTo(factor, scaleStep));
+        if (m_edit) {
+            applyToMesh({}, {}, factor);
+            return;
+        }
         if (locked) {
             const int index = m_axis == "x" ? 0 : (m_axis == "y" ? 1 : 2);
             scale[index] *= factor;
@@ -294,6 +366,60 @@ void TransformTool::apply() {
         }
     }
     m_backend->previewTransform(m_id, position, rotation, scale);
+}
+
+// Moves the selected vertices in the scene, about the centre they began at,
+// and back into the object's own space. Scaling with an axis locked
+// stretches along that axis only. Nothing moved leaves the mesh exactly as
+// it was, so a transform confirmed without moving makes no step.
+void TransformTool::applyToMesh(const QVector3D &delta, const QQuaternion &turn, float factor) {
+    if (delta.isNull() && turn.isIdentity() && factor == 1) {
+        m_backend->previewMesh(m_id, m_startMesh);
+        return;
+    }
+    bool invertible = false;
+    const QMatrix4x4 back = m_placement.inverted(&invertible);
+    // An object scaled to nothing along an axis has nowhere to put them.
+    if (!invertible)
+        return;
+    const QVector3D axis = axisVector();
+    PolyMesh mesh = m_startMesh;
+    for (int v : std::as_const(m_vertices)) {
+        QVector3D offset = m_placement.map(m_startMesh.vertices[v]) - m_startPosition;
+        if (factor != 1)
+            offset = axis.isNull() ? offset * factor : offset + axis * ((factor - 1) * QVector3D::dotProduct(offset, axis));
+        offset = turn.rotatedVector(offset);
+        mesh.vertices[v] = back.map(m_startPosition + offset + delta);
+    }
+    m_backend->previewMesh(m_id, mesh);
+}
+
+bool TransformTool::extrude(const QPointF &pointer, bool pointerKnown) {
+    if (!m_backend || !m_camera || !m_mode.isEmpty() || !m_backend->editing())
+        return false;
+    QVector3D normal;
+    const int id = m_backend->editId();
+    if (!m_backend->extrude(&normal))
+        return false;
+    if (!begin("grab", pointer, pointerKnown)) {
+        m_backend->cancelTransform(id);
+        return false;
+    }
+    if (!normal.isNull()) {
+        // Normals go into the scene by the inverse transpose, so faces on a
+        // squashed object still move straight out of them.
+        bool invertible = false;
+        const QMatrix4x4 inverse = m_placement.inverted(&invertible);
+        const QVector3D world = invertible ? inverse.transposed().mapVector(normal) : m_placement.mapVector(normal);
+        if (world.lengthSquared() > 1e-12f) {
+            m_normal = world.normalized();
+            m_axis = "normal";
+            emit modeChanged();
+            if (m_pointerKnown)
+                apply();
+        }
+    }
+    return true;
 }
 
 void TransformTool::confirm() {
@@ -309,11 +435,17 @@ void TransformTool::cancel() {
     if (m_mode.isEmpty())
         return;
     const int id = m_id;
+    const bool edit = m_edit;
+    const PolyMesh startMesh = m_startMesh;
     finish();
     // Put back by hand first: cancelTransform() does the same, and showing
     // the start again keeps the scene right whatever state its undo is in.
+    // An extrusion goes back further than the start, to before it.
     if (m_backend && findObject(m_backend, id)) {
-        m_backend->previewTransform(id, m_startPosition, m_startRotation, m_startScale);
+        if (edit)
+            m_backend->previewMesh(id, startMesh);
+        else
+            m_backend->previewTransform(id, m_startPosition, m_startRotation, m_startScale);
         m_backend->cancelTransform(id);
     }
 }
@@ -323,6 +455,9 @@ void TransformTool::finish() {
     m_mode.clear();
     m_axis.clear();
     m_id = -1;
+    m_edit = false;
+    m_startMesh = {};
+    m_vertices.clear();
     m_pointerKnown = false;
     if (active)
         emit modeChanged();

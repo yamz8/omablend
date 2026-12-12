@@ -94,16 +94,20 @@ int check(const QStringList &arguments) {
                                    {"rotation", toJson(object.rotation)},
                                    {"scale", toJson(object.scale)},
                                    {"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb
-                                                                                           : QColor::HexArgb)}};
+                                                                                           : QColor::HexArgb)},
+                                   {"vertices", int(object.mesh.vertices.size())},
+                                   {"faces", int(object.mesh.faces.size())}};
         }
         print({{"ok", true}, {"file", backend.filePath()}, {"version", sceneVersion}, {"objects", objects}});
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
     for (const SceneObject &object : backend.objects()) {
-        print(stdout, QString("  %1 (%2)  position %3  rotation %4  scale %5  %6")
+        print(stdout, QString("  %1 (%2)  position %3  rotation %4  scale %5  %6  %7 vertices, %8 faces")
                           .arg(object.name, object.kind, toText(object.position), toText(object.rotation),
-                               toText(object.scale), object.color.name()));
+                               toText(object.scale), object.color.name())
+                          .arg(object.mesh.vertices.size())
+                          .arg(object.mesh.faces.size()));
     }
     return 0;
 }
@@ -133,6 +137,7 @@ int exportScene(const QStringList &arguments) {
                {"mtl", QFileInfo(mtlPathFor(output)).absoluteFilePath()},
                {"objects", backend.count()},
                {"vertices", counts.vertices},
+               {"faces", counts.faces},
                {"triangles", counts.triangles}});
     } else {
         print(stdout, QString("Exported %1 to %2 and %3").arg(objectCount(backend.count()), output, mtlPathFor(output)));

@@ -1,6 +1,7 @@
 #include "objexport.h"
 
 #include <QFileInfo>
+#include <QHash>
 #include <QMatrix4x4>
 #include <QQuaternion>
 #include <QSaveFile>
@@ -39,9 +40,10 @@ QString mtlPathFor(const QString &objPath) {
 ObjCounts countObj(const QVector<SceneObject> &objects) {
     ObjCounts counts;
     for (const SceneObject &object : objects) {
-        const Mesh mesh = makeMesh(object.kind);
-        counts.vertices += int(mesh.positions.size());
-        counts.triangles += int(mesh.indices.size() / 3);
+        counts.vertices += int(object.mesh.vertices.size());
+        counts.faces += int(object.mesh.faces.size());
+        for (const QVector<int> &face : object.mesh.faces)
+            counts.triangles += int(face.size()) - 2;
     }
     return counts;
 }
@@ -51,7 +53,9 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
     QString obj = "# Omablend\nmtllib " + QFileInfo(mtlPath).fileName() + "\n";
     QString mtl = "# Omablend\n";
     QSet<QString> names;
-    int base = 1; // OBJ indices count from 1 across the whole file.
+    // OBJ indices count from 1 across the whole file.
+    int base = 1;
+    int normalBase = 1;
     for (const SceneObject &object : objects) {
         const QString name = uniqueName(object.name, &names);
         const QColor color = object.color.toRgb();
@@ -76,31 +80,48 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         const float sign = determinant < 0 ? -1.0f : 1.0f;
         const QVector3D cofactor(s.y() * s.z() * sign, s.x() * s.z() * sign, s.x() * s.y() * sign);
 
-        const Mesh mesh = makeMesh(object.kind);
+        const PolyMesh &mesh = object.mesh;
         obj += "\no " + name + "\nusemtl " + name + "\n";
-        for (const QVector3D &p : mesh.positions) {
+        for (const QVector3D &p : mesh.vertices) {
             const QVector3D v = model.map(p);
             obj += "v " + number(v.x()) + ' ' + number(v.y()) + ' ' + number(v.z()) + '\n';
         }
-        for (const QVector3D &n : mesh.normals) {
-            QVector3D normal = rotation.rotatedVector(n * cofactor);
-            // Squashed to a line or a point, a surface has no direction left;
-            // keep the rotated one rather than writing a zero normal.
-            if (normal.lengthSquared() < 1e-12f)
-                normal = rotation.rotatedVector(n);
-            normal.normalize();
-            obj += "vn " + number(normal.x()) + ' ' + number(normal.y()) + ' ' + number(normal.z()) + '\n';
+        // A normal for each corner, as drawn: shared along smooth faces and
+        // split along sharp edges. Each distinct one is written once.
+        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh);
+        QVector<QVector<int>> normalOf(mesh.faces.size());
+        QHash<QString, int> written;
+        for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+            for (const QVector3D &n : corners[f]) {
+                QVector3D normal = rotation.rotatedVector(n * cofactor);
+                // Squashed to a line or a point, a surface has no direction
+                // left; keep the rotated one rather than writing a zero normal.
+                if (normal.lengthSquared() < 1e-12f)
+                    normal = rotation.rotatedVector(n);
+                normal.normalize();
+                const QString line = "vn " + number(normal.x()) + ' ' + number(normal.y()) + ' ' + number(normal.z()) + '\n';
+                auto it = written.constFind(line);
+                if (it == written.constEnd()) {
+                    it = written.insert(line, normalBase + int(written.size()));
+                    obj += line;
+                }
+                normalOf[f] << *it;
+            }
         }
-        // A mirroring scale turns the triangles inside out, so they are wound
+        // A mirroring scale turns the faces inside out, so they are wound
         // the other way to keep their front faces outside.
         const bool mirrored = determinant < 0;
-        for (qsizetype i = 0; i + 2 < mesh.indices.size(); i += 3) {
-            const int a = base + int(mesh.indices[i]);
-            const int b = base + int(mesh.indices[mirrored ? i + 2 : i + 1]);
-            const int c = base + int(mesh.indices[mirrored ? i + 1 : i + 2]);
-            obj += QString("f %1//%1 %2//%2 %3//%3\n").arg(a).arg(b).arg(c);
+        for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+            const QVector<int> &face = mesh.faces[f];
+            QString line = "f";
+            for (qsizetype i = 0; i < face.size(); ++i) {
+                const qsizetype c = mirrored ? (face.size() - i) % face.size() : i;
+                line += QString(" %1//%2").arg(base + face[c]).arg(normalOf[f][c]);
+            }
+            obj += line + '\n';
         }
-        base += int(mesh.positions.size());
+        base += int(mesh.vertices.size());
+        normalBase += int(written.size());
     }
 
     // Both files are written to temporary ones first and only then put in

@@ -129,14 +129,14 @@ Item {
         Q3D.Repeater3D {
             model: backend
             delegate: Q3D.Model {
-                required property string itemKind
+                required property var itemMesh
                 required property vector3d itemPosition
                 required property vector3d itemRotation
                 required property vector3d itemScale
                 required property color itemColor
                 required property bool itemSelected
 
-                geometry: PrimitiveGeometry { kind: itemKind }
+                geometry: MeshGeometry { mesh: itemMesh }
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
@@ -148,10 +148,11 @@ Item {
                 }
 
                 // The selection: a box in the accent around the object,
-                // which keeps its own color.
+                // which keeps its own color. In edit mode its edges and
+                // vertices show instead.
                 Q3D.Model {
-                    visible: itemSelected
-                    geometry: SelectionBoxGeometry { kind: itemKind }
+                    visible: itemSelected && !backend.editing
+                    geometry: SelectionBoxGeometry { mesh: itemMesh }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
                         baseColor: theme.accent

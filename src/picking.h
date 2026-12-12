@@ -7,22 +7,33 @@
 #include "meshes.h"
 #include "orbitcamera.h"
 
-// Picking in the scene's own geometry, the meshes from makeMesh() placed by
-// each object's transform, so it agrees with what is drawn and works the
-// same with or without a GPU.
-
-// The mesh for a kind, built once and kept.
-const Mesh &cachedMesh(const QString &kind);
-// The largest distance from a kind's center to any of its vertices.
-float meshRadius(const QString &kind);
+// Picking in the scene's own geometry, each object's mesh placed by its
+// transform, so it agrees with what is drawn and works the same with or
+// without a GPU.
 
 // Scale, then rotation, then position, as Qt Quick 3D places a Node.
 QMatrix4x4 objectTransform(const SceneObject &object);
 
+// The smallest sphere around the object's centre of its box that holds the
+// whole placed mesh, as a centre and a radius; the object's position and
+// no radius for an empty mesh.
+QPair<QVector3D, float> boundingSphere(const SceneObject &object);
+
 // How far along the ray it first meets the mesh placed by the transform, in
 // the ray's own units, or -1 when it misses. Faces count from both sides,
-// since a plane is seen from below as well.
-float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform);
+// since a plane is seen from below as well. triangle, if given, gets the
+// triangle it met, or -1.
+float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform, int *triangle = nullptr);
 
 // The id of the nearest object the ray meets, or -1.
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray);
+
+// Picking the parts of a mesh in edit mode. Pixels are the camera's view's;
+// a vertex or an edge is picked when it is drawn within tolerance pixels of
+// the pointer and the mesh doesn't hide it, the nearest first; a face when
+// the ray meets it. Each answers the element's number (a vertex, an edge in
+// meshEdges() order, a face), or -1.
+constexpr double elementTolerance = 12;
+int pickVertex(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel);
+int pickEdge(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel);
+int pickFace(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel);

@@ -1,0 +1,326 @@
+#include "meshedit.h"
+
+#include <QHash>
+
+#include <algorithm>
+
+QVector<MeshEdge> meshEdges(const PolyMesh &mesh) {
+    QSet<MeshEdge> seen;
+    QVector<MeshEdge> edges;
+    for (const QVector<int> &face : mesh.faces) {
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            const MeshEdge edge = makeEdge(face[i], face[(i + 1) % face.size()]);
+            if (!seen.contains(edge)) {
+                seen.insert(edge);
+                edges << edge;
+            }
+        }
+    }
+    std::sort(edges.begin(), edges.end(), [](const MeshEdge &x, const MeshEdge &y) {
+        return x.a != y.a ? x.a < y.a : x.b < y.b;
+    });
+    return edges;
+}
+
+bool isValidMesh(const PolyMesh &mesh) {
+    const int count = int(mesh.vertices.size());
+    for (const QVector<int> &face : mesh.faces) {
+        if (face.size() < 3)
+            return false;
+        QSet<int> corners;
+        for (int corner : face) {
+            if (corner < 0 || corner >= count || corners.contains(corner))
+                return false;
+            corners.insert(corner);
+        }
+    }
+    return true;
+}
+
+PolyMesh withoutUnusedVertices(const PolyMesh &mesh, QVector<int> *remap) {
+    QVector<int> renumber(mesh.vertices.size(), -1);
+    for (const QVector<int> &face : mesh.faces)
+        for (int corner : face)
+            renumber[corner] = 0;
+    PolyMesh out;
+    for (int v = 0; v < mesh.vertices.size(); ++v) {
+        if (renumber[v] < 0)
+            continue;
+        renumber[v] = int(out.vertices.size());
+        out.vertices << mesh.vertices[v];
+    }
+    // Nothing dropped: the mesh is its own answer, and stays shared.
+    if (out.vertices.size() == mesh.vertices.size()) {
+        if (remap)
+            *remap = renumber;
+        return mesh;
+    }
+    out.faces = mesh.faces;
+    for (QVector<int> &face : out.faces)
+        for (int &corner : face)
+            corner = renumber[corner];
+    if (remap)
+        *remap = renumber;
+    return out;
+}
+
+QSet<int> facesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
+    QSet<int> faces;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        if (std::all_of(face.cbegin(), face.cend(), [&](int v) { return vertices.contains(v); }))
+            faces.insert(f);
+    }
+    return faces;
+}
+
+QSet<int> facesWithin(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
+    QSet<int> faces;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        bool all = true;
+        for (qsizetype i = 0; i < face.size() && all; ++i)
+            all = edges.contains(makeEdge(face[i], face[(i + 1) % face.size()]));
+        if (all)
+            faces.insert(f);
+    }
+    return faces;
+}
+
+QSet<MeshEdge> edgesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
+    QSet<MeshEdge> edges;
+    for (const QVector<int> &face : mesh.faces) {
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            const int a = face[i], b = face[(i + 1) % face.size()];
+            if (vertices.contains(a) && vertices.contains(b))
+                edges.insert(makeEdge(a, b));
+        }
+    }
+    return edges;
+}
+
+QSet<int> verticesOf(const PolyMesh &mesh, const QSet<int> &faces) {
+    QSet<int> vertices;
+    for (int f : faces)
+        for (int corner : mesh.faces[f])
+            vertices.insert(corner);
+    return vertices;
+}
+
+QSet<int> verticesOf(const QSet<MeshEdge> &edges) {
+    QSet<int> vertices;
+    for (const MeshEdge &edge : edges)
+        vertices << edge.a << edge.b;
+    return vertices;
+}
+
+QSet<MeshEdge> edgesOf(const PolyMesh &mesh, const QSet<int> &faces) {
+    QSet<MeshEdge> edges;
+    for (int f : faces) {
+        const QVector<int> &face = mesh.faces[f];
+        for (qsizetype i = 0; i < face.size(); ++i)
+            edges.insert(makeEdge(face[i], face[(i + 1) % face.size()]));
+    }
+    return edges;
+}
+
+Extrusion extrudeFaces(const PolyMesh &mesh, const QSet<int> &faces) {
+    Extrusion result;
+    result.mesh = mesh;
+    if (faces.isEmpty())
+        return result;
+
+    // How many of the region's faces use each edge: one means it is on the
+    // region's border, where a wall goes.
+    QHash<MeshEdge, int> uses;
+    for (int f : faces) {
+        const QVector<int> &face = mesh.faces[f];
+        for (qsizetype i = 0; i < face.size(); ++i)
+            ++uses[makeEdge(face[i], face[(i + 1) % face.size()])];
+    }
+    // A vertex stays behind, and is copied for the region, when something
+    // outside the region still needs it there: a face that isn't moving, or
+    // a wall on the border.
+    QSet<int> stays;
+    for (int f = 0; f < mesh.faces.size(); ++f)
+        if (!faces.contains(f))
+            for (int corner : mesh.faces[f])
+                stays.insert(corner);
+    for (auto it = uses.cbegin(); it != uses.cend(); ++it)
+        if (it.value() == 1)
+            stays << it.key().a << it.key().b;
+
+    QHash<int, int> moved;
+    auto movedOf = [&](int v) {
+        auto it = moved.find(v);
+        if (it != moved.end())
+            return *it;
+        int to = v;
+        if (stays.contains(v)) {
+            to = int(result.mesh.vertices.size());
+            result.mesh.vertices << mesh.vertices[v];
+        }
+        moved.insert(v, to);
+        result.vertices.insert(to);
+        return to;
+    };
+
+    // Faces in order, so the vertices are copied in an order that depends
+    // only on the mesh and the selection.
+    QVector<int> ordered(faces.cbegin(), faces.cend());
+    std::sort(ordered.begin(), ordered.end());
+    QVector3D sum;
+    for (int f : std::as_const(ordered)) {
+        sum += faceNormal(mesh, f);
+        const QVector<int> &face = mesh.faces[f];
+        QVector<int> lifted;
+        for (int corner : face)
+            lifted << movedOf(corner);
+        // The wall on edge u to v faces the same way as this face: it runs
+        // u, v up to the copies and back, so it meets the face that stayed
+        // across u-v and the lifted face across their copies the right way
+        // round.
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            const int u = face[i], v = face[(i + 1) % face.size()];
+            if (uses.value(makeEdge(u, v)) == 1)
+                result.mesh.faces << QVector<int>{u, v, movedOf(v), movedOf(u)};
+        }
+        result.mesh.faces[f] = lifted;
+        result.faces.insert(f);
+    }
+    if (sum.lengthSquared() > 1e-12f)
+        result.normal = sum.normalized();
+    return result;
+}
+
+Extrusion extrudeEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
+    Extrusion result;
+    result.mesh = mesh;
+    if (edges.isEmpty())
+        return result;
+    // Which way each edge runs in a face that has it, so its quad can run
+    // the other way and sit beside that face the right way round.
+    QHash<MeshEdge, bool> forward;
+    for (const QVector<int> &face : mesh.faces) {
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            const int u = face[i], v = face[(i + 1) % face.size()];
+            const MeshEdge edge = makeEdge(u, v);
+            if (edges.contains(edge) && !forward.contains(edge))
+                forward.insert(edge, u == edge.a);
+        }
+    }
+    QHash<int, int> copies;
+    auto copyOf = [&](int v) {
+        auto it = copies.find(v);
+        if (it != copies.end())
+            return *it;
+        const int to = int(result.mesh.vertices.size());
+        result.mesh.vertices << mesh.vertices[v];
+        copies.insert(v, to);
+        result.vertices.insert(to);
+        return to;
+    };
+    QVector<MeshEdge> ordered(edges.cbegin(), edges.cend());
+    std::sort(ordered.begin(), ordered.end(), [](const MeshEdge &x, const MeshEdge &y) {
+        return x.a != y.a ? x.a < y.a : x.b < y.b;
+    });
+    for (const MeshEdge &edge : std::as_const(ordered)) {
+        if (!forward.contains(edge))
+            continue;
+        // The face has u to v, so the quad has v to u.
+        const int u = forward.value(edge) ? edge.a : edge.b;
+        const int v = u == edge.a ? edge.b : edge.a;
+        result.mesh.faces << QVector<int>{v, u, copyOf(u), copyOf(v)};
+        result.edges.insert(makeEdge(copyOf(u), copyOf(v)));
+    }
+    return result;
+}
+
+PolyMesh deleteFaces(const PolyMesh &mesh, const QSet<int> &faces) {
+    if (faces.isEmpty())
+        return mesh;
+    PolyMesh out;
+    out.vertices = mesh.vertices;
+    for (int f = 0; f < mesh.faces.size(); ++f)
+        if (!faces.contains(f))
+            out.faces << mesh.faces[f];
+    return withoutUnusedVertices(out);
+}
+
+PolyMesh deleteVertices(const PolyMesh &mesh, const QSet<int> &vertices) {
+    QSet<int> faces;
+    for (int f = 0; f < mesh.faces.size(); ++f)
+        for (int corner : mesh.faces[f])
+            if (vertices.contains(corner))
+                faces.insert(f);
+    return deleteFaces(mesh, faces);
+}
+
+PolyMesh deleteEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
+    QSet<int> faces;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        for (qsizetype i = 0; i < face.size(); ++i)
+            if (edges.contains(makeEdge(face[i], face[(i + 1) % face.size()])))
+                faces.insert(f);
+    }
+    return deleteFaces(mesh, faces);
+}
+
+PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> *newFaces) {
+    if (newFaces)
+        newFaces->clear();
+    if (faces.isEmpty())
+        return mesh;
+    PolyMesh out;
+    out.vertices = mesh.vertices;
+    // The middle of each edge of a face being cut, made once and shared by
+    // both faces along it.
+    QHash<MeshEdge, int> middles;
+    QVector<int> ordered(faces.cbegin(), faces.cend());
+    std::sort(ordered.begin(), ordered.end());
+    for (int f : std::as_const(ordered)) {
+        const QVector<int> &face = mesh.faces[f];
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            const MeshEdge edge = makeEdge(face[i], face[(i + 1) % face.size()]);
+            if (!middles.contains(edge)) {
+                middles.insert(edge, int(out.vertices.size()));
+                out.vertices << (mesh.vertices[edge.a] + mesh.vertices[edge.b]) / 2;
+            }
+        }
+    }
+
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        const qsizetype n = face.size();
+        if (!faces.contains(f)) {
+            // A neighbour gains the middles of its edges that were split.
+            QVector<int> kept;
+            for (qsizetype i = 0; i < n; ++i) {
+                kept << face[i];
+                const auto middle = middles.constFind(makeEdge(face[i], face[(i + 1) % n]));
+                if (middle != middles.constEnd())
+                    kept << *middle;
+            }
+            out.faces << kept;
+            continue;
+        }
+        QVector<int> middle(n);
+        for (qsizetype i = 0; i < n; ++i)
+            middle[i] = middles.value(makeEdge(face[i], face[(i + 1) % n]));
+        const int first = int(out.faces.size());
+        if (n == 3) {
+            out.faces << QVector<int>{face[0], middle[0], middle[2]} << QVector<int>{face[1], middle[1], middle[0]}
+                      << QVector<int>{face[2], middle[2], middle[1]} << QVector<int>{middle[0], middle[1], middle[2]};
+        } else {
+            const int center = int(out.vertices.size());
+            out.vertices << faceCenter(mesh, f);
+            for (qsizetype i = 0; i < n; ++i)
+                out.faces << QVector<int>{face[i], middle[i], center, middle[(i + n - 1) % n]};
+        }
+        if (newFaces)
+            for (int g = first; g < out.faces.size(); ++g)
+                newFaces->insert(g);
+    }
+    return out;
+}
