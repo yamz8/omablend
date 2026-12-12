@@ -48,6 +48,12 @@ target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME interchange_tests COMMAND interchange_tests)
 set_tests_properties(interchange_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Subdivision: Catmull-Clark on its own, with no window and no QML.
+add_executable(subdivision_tests tests/subdivision_tests.cpp)
+target_link_libraries(subdivision_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME subdivision_tests COMMAND subdivision_tests)
+set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The command line as an agent uses it: the built binary, run with no display
 # and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
 add_executable(cli_tests tests/cli_tests.cpp)
