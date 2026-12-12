@@ -26,6 +26,11 @@ Popup {
     width: Math.min(parent.width - 32, 980)
     height: Math.min(parent.height - 32, implicitHeight)
     modal: true
+    // Material dims with a light wash, which greys out a dark theme; this
+    // one darkens with the theme's own background.
+    Overlay.modal: Rectangle {
+        color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.7)
+    }
     focus: true
     padding: 20
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside

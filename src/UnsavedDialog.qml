@@ -21,6 +21,11 @@ Popup {
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
+    // Material dims with a light wash, which greys out a dark theme; this
+    // one darkens with the theme's own background.
+    Overlay.modal: Rectangle {
+        color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.7)
+    }
     focus: true
     padding: 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
