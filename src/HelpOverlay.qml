@@ -82,7 +82,8 @@ Popup {
                 { keys: "X  Y  Z", action: qsTr("Lock to an axis") },
                 { keys: "Ctrl", action: qsTr("Snap while held") },
                 { keys: qsTr("Return, click"), action: qsTr("Confirm") },
-                { keys: qsTr("Esc, Ctrl+Z, right click"), action: qsTr("Cancel") }
+                { keys: qsTr("Esc, right click"), action: qsTr("Cancel") },
+                { keys: "Ctrl+Z", action: qsTr("Cancel") }
             ]
         },
         {

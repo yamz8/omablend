@@ -42,7 +42,7 @@
   "Edit mode: vertices": "Redigering: punkter",
   "Edit the active object's mesh": "Redigér det aktive objekts net",
   "Editing the mesh": "Redigerer nettet",
-  "Esc, Ctrl+Z, right click": "Esc, Ctrl+Z, højreklik",
+  "Esc, right click": "Esc, højreklik",
   "Export as OBJ": "Eksportér som OBJ",
   "Extrude, then move along the normal": "Ekstrudér, og flyt langs normalen",
   "Faces": "Flader",
