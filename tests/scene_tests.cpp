@@ -1,11 +1,85 @@
 // The scene without a window: the meshes and the Backend's objects,
 // selection, undo, and files.
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuaternion>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
+#include <climits>
+#include <functional>
 
 #include "backend.h"
+#include "filepicker.h"
 #include "meshes.h"
+#include "objexport.h"
+#include "translator.h"
+
+namespace {
+// Answers in place of the desktop's dialog: it remembers what was asked, and
+// the test answers through its signals.
+class FakePicker : public FilePicker {
+public:
+    using FilePicker::FilePicker;
+    void openScene(const QString &folder) override { asked = "open", suggested = folder; }
+    void saveScene(const QString &path) override { asked = "save", suggested = path; }
+    void exportObj(const QString &path) override { asked = "export", suggested = path; }
+    QString asked, suggested;
+};
+
+bool write(const QString &path, const QByteArray &data) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+
+QByteArray read(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The scene's objects without their ids, which are the running app's.
+QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
+    for (SceneObject &object : objects)
+        object.id = 0;
+    return objects;
+}
+
+struct Obj {
+    QVector<QVector3D> positions, normals;
+    QVector<QVector<int>> faces; // Each corner's position, counted from 0.
+    QStringList groups, materials, lines;
+};
+
+Obj parseObj(const QString &path) {
+    Obj obj;
+    obj.lines = QString::fromUtf8(read(path)).split('\n');
+    for (const QString &line : std::as_const(obj.lines)) {
+        const QStringList parts = line.split(' ', Qt::SkipEmptyParts);
+        if (parts.isEmpty())
+            continue;
+        if (parts[0] == "v" || parts[0] == "vn") {
+            const QVector3D v(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat());
+            (parts[0] == "v" ? obj.positions : obj.normals) << v;
+        } else if (parts[0] == "f") {
+            QVector<int> face;
+            for (int i = 1; i < parts.size(); ++i)
+                face << parts[i].section('/', 0, 0).toInt() - 1;
+            obj.faces << face;
+        } else if (parts[0] == "o") {
+            obj.groups << parts[1];
+        } else if (parts[0] == "usemtl") {
+            obj.materials << parts[1];
+        }
+    }
+    return obj;
+}
+
+bool near(const QVector3D &a, const QVector3D &b) { return (a - b).length() < 1e-4f; }
+} // namespace
 
 class SceneTests : public QObject {
     Q_OBJECT
@@ -74,6 +148,625 @@ private slots:
         QCOMPARE(selected.count(), 1);
         QCOMPARE(backend.data(backend.index(0), Backend::RotationRole).value<QVector3D>(), QVector3D(0, 90, 0));
         QCOMPARE(backend.selected().value("scale").value<QVector3D>(), QVector3D(2, 2, 2));
+    }
+
+    void undoAndRedoAnAdd() {
+        Backend backend;
+        QSignalSpy undoChanged(&backend, &Backend::undoChanged);
+        QVERIFY(!backend.canUndo() && !backend.canRedo());
+        const int id = backend.add("cube");
+        QVERIFY(backend.canUndo());
+        QVERIFY(undoChanged.count() > 0);
+        backend.undo();
+        QCOMPARE(backend.count(), 0);
+        QCOMPARE(backend.selectedId(), -1);
+        QVERIFY(!backend.canUndo() && backend.canRedo());
+        backend.redo();
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.objects().first().id, id);
+        QVERIFY(backend.canUndo() && !backend.canRedo());
+    }
+
+    void everyChangeIsOneStep() {
+        Backend backend;
+        const int id = backend.add("cube");
+        const QVector<SceneObject> added = backend.objects();
+        const int copy = backend.duplicate(id);
+        backend.rename(copy, "Copy");
+        backend.setColor(copy, QColor("#ff0000"));
+        backend.setTransform(copy, {1, 2, 3}, {0, 45, 0}, {2, 1, 1});
+        backend.remove(id);
+        const QVector<SceneObject> done = backend.objects();
+        for (int step = 0; step < 5; ++step)
+            backend.undo();
+        QCOMPARE(backend.objects(), added);
+        QVERIFY(backend.canUndo()); // The add itself.
+        for (int step = 0; step < 5; ++step)
+            backend.redo();
+        QCOMPARE(backend.objects(), done);
+        QVERIFY(!backend.canRedo());
+    }
+
+    void oneUndoTakesBackEachChange() {
+        // Each change on its own, so a step that recorded the scene after
+        // the change instead of before can't hide behind its neighbours.
+        QTemporaryDir dir;
+        const QVector3D position(1, 2, 3), rotation(0, 45, 0), scale(2, 1, 1);
+        const QList<std::function<void(Backend &, int)>> changes{
+            [&](Backend &b, int id) { b.setTransform(id, position, rotation, scale); },
+            [](Backend &b, int id) { b.rename(id, "Box"); },
+            [](Backend &b, int id) { b.setColor(id, Qt::red); },
+            [](Backend &b, int id) { b.duplicate(id); },
+            [](Backend &b, int id) { b.remove(id); },
+        };
+        for (qsizetype i = 0; i < changes.size(); ++i) {
+            Backend backend;
+            const int id = backend.add("cube", {0.5f, 0, 0});
+            QVERIFY(backend.saveAs(dir.filePath("step.omablend")));
+            const QVector<SceneObject> saved = backend.objects();
+            changes[i](backend, id);
+            QVERIFY2(backend.objects() != saved, qPrintable(QString("change %1").arg(i)));
+            backend.undo();
+            QVERIFY2(backend.objects() == saved, qPrintable(QString("change %1").arg(i)));
+            QVERIFY(!backend.dirty());
+        }
+    }
+
+    void unchangingCallsAreNoSteps() {
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.undo();
+        backend.redo();
+        backend.rename(id, "Cube");
+        backend.rename(id, "   ");
+        backend.setColor(id, QColor("#b8bcc4"));
+        backend.setColor(id, QColor());
+        backend.setTransform(id, {}, {}, {1, 1, 1});
+        backend.remove(12345);
+        backend.commitTransform(id);
+        backend.cancelTransform(id);
+        // Redo survives only if none of those was a step.
+        QVERIFY(!backend.canRedo());
+        backend.undo();
+        QVERIFY(!backend.canUndo());
+        QVERIFY(backend.canRedo());
+    }
+
+    void aNewChangeDropsRedo() {
+        Backend backend;
+        backend.add("cube");
+        backend.undo();
+        QVERIFY(backend.canRedo());
+        backend.add("sphere");
+        QVERIFY(!backend.canRedo());
+    }
+
+    void aDragIsOneStep() {
+        Backend backend;
+        const int id = backend.add("cube");
+        for (int x = 1; x <= 5; ++x)
+            backend.previewTransform(id, {float(x), 0, 0}, {}, {1, 1, 1});
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(5, 0, 0));
+        backend.commitTransform(id);
+        backend.undo();
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(0, 0, 0));
+        QCOMPARE(backend.count(), 1); // Only the drag came back, not the add.
+        backend.redo();
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(5, 0, 0));
+    }
+
+    void cancelingADragLeavesNoStep() {
+        Backend backend;
+        const int id = backend.add("cube", {1, 1, 1});
+        backend.undo();
+        backend.redo();
+        QSignalSpy selected(&backend, &Backend::selectedChanged);
+        backend.previewTransform(id, {4, 4, 4}, {0, 30, 0}, {2, 2, 2});
+        backend.cancelTransform(id);
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(1, 1, 1));
+        QCOMPARE(backend.get(id).value("scale").value<QVector3D>(), QVector3D(1, 1, 1));
+        QCOMPARE(selected.count(), 2); // Moved, and moved back.
+        // No step: the next undo takes back the add.
+        QVERIFY(!backend.canRedo());
+        backend.undo();
+        QCOMPARE(backend.count(), 0);
+    }
+
+    void undoInADragTakesBackOnlyTheDrag() {
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.previewTransform(id, {3, 0, 0}, {}, {1, 1, 1});
+        backend.undo();
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(0, 0, 0));
+        backend.commitTransform(id); // The drag is over: nothing to commit.
+        backend.undo();
+        QCOMPARE(backend.count(), 0);
+    }
+
+    void anotherChangeEndsADrag() {
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.previewTransform(id, {3, 0, 0}, {}, {1, 1, 1});
+        backend.rename(id, "Box");
+        backend.undo();
+        QCOMPARE(backend.get(id).value("name").toString(), QString("Cube"));
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(3, 0, 0));
+        backend.undo();
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(0, 0, 0));
+    }
+
+    void undoingARemovalSelectsWhatCameBack() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone");
+        backend.remove(b);
+        QCOMPARE(backend.selectedId(), c);
+        backend.undo();
+        QCOMPARE(backend.selectedId(), b);
+        QCOMPARE(backend.objects()[0].id, a);
+        QCOMPARE(backend.objects()[1].id, b); // Back where it was.
+        QCOMPARE(backend.objects()[2].id, c);
+        backend.redo();
+        QCOMPARE(backend.count(), 2);
+        QCOMPARE(backend.selectedId(), c);
+    }
+
+    void undoingAnAddGoesBackToTheSelectionBefore() {
+        Backend backend;
+        const int a = backend.add("cube");
+        backend.add("sphere");
+        backend.undo();
+        QCOMPARE(backend.selectedId(), a);
+    }
+
+    void undoKeepsTheRowsThatStay() {
+        // The viewport keeps a delegate per row: undo must not reset the model.
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.add("sphere");
+        backend.rename(id, "Box");
+        QSignalSpy reset(&backend, &QAbstractItemModel::modelReset);
+        QSignalSpy data(&backend, &QAbstractItemModel::dataChanged);
+        QSignalSpy removed(&backend, &QAbstractItemModel::rowsRemoved);
+        backend.undo();
+        QCOMPARE(reset.count(), 0);
+        QVERIFY(data.count() > 0);
+        backend.undo();
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(removed.count(), 1);
+    }
+
+    void dirtyFollowsContent() {
+        QTemporaryDir dir;
+        Backend backend;
+        QSignalSpy dirtyChanged(&backend, &Backend::dirtyChanged);
+        QVERIFY(!backend.dirty());
+        const int id = backend.add("cube");
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(!backend.dirty());
+        backend.redo();
+        QVERIFY(backend.saveAs(dir.filePath("a.omablend")));
+        QVERIFY(!backend.dirty());
+        backend.previewTransform(id, {1, 0, 0}, {}, {1, 1, 1});
+        QVERIFY(backend.dirty());
+        backend.cancelTransform(id);
+        QVERIFY(!backend.dirty());
+        backend.rename(id, "Box");
+        backend.rename(id, "Cube");
+        QVERIFY(!backend.dirty()); // Two edits, the same content.
+        backend.setColor(id, QColor::fromHsl(0, 255, 128));
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(!backend.dirty());
+        QVERIFY(dirtyChanged.count() >= 6);
+    }
+
+    void saveAndOpenRoundTrip() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("scene.omablend");
+        Backend backend;
+        const int id = backend.add("torus", {0.1f, -2.5f, 3});
+        backend.setTransform(id, {0.1f, -2.5f, 3}, {10, 20.5f, -30}, {1, 0.3f, 2});
+        backend.setColor(id, QColor(10, 20, 30, 128));
+        backend.rename(id, "Ring \"one\"");
+        backend.add("plane");
+        QSignalSpy fileChanged(&backend, &Backend::fileChanged);
+        QVERIFY(backend.saveAs(path));
+        QCOMPARE(fileChanged.count(), 1);
+        QCOMPARE(backend.filePath(), path);
+        QCOMPARE(backend.fileName(), QString("scene.omablend"));
+
+        const QJsonObject root = QJsonDocument::fromJson(read(path)).object();
+        QCOMPARE(root.value("format").toString(), QString("omablend"));
+        QCOMPARE(root.value("version").toInt(), 1);
+        // Floats are written as the shortest decimal that reads back the same.
+        QVERIFY(read(path).contains("0.1,"));
+
+        Backend other;
+        other.add("cube");
+        QVERIFY(other.open(path));
+        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QCOMPARE(other.filePath(), path);
+        QVERIFY(!other.dirty());
+        QVERIFY(!other.canUndo());
+        QCOMPARE(other.selectedId(), -1);
+        // Ids carry on rather than start over.
+        QVERIFY(other.objects().first().id > 1);
+    }
+
+    void saveNeedsAFile() {
+        QTemporaryDir dir;
+        Backend backend;
+        QSignalSpy errorChanged(&backend, &Backend::errorChanged);
+        QVERIFY(!backend.save());
+        QVERIFY(!backend.error().isEmpty());
+        QCOMPARE(backend.errorKind().kind, SceneError::NoFile);
+        QVERIFY(backend.saveAs(dir.filePath("a.omablend")));
+        QVERIFY(backend.error().isEmpty());
+        QCOMPARE(errorChanged.count(), 2);
+        backend.add("cube");
+        QVERIFY(backend.save());
+        QVERIFY(!backend.dirty());
+        QVERIFY(read(dir.filePath("a.omablend")).contains("\"cube\""));
+    }
+
+    void aFailedSaveLeavesTheFileAlone() {
+        // With no direct-write fallback, a folder Omablend can't make its
+        // temporary file in fails the save instead of rewriting in place.
+        QTemporaryDir dir;
+        const QString path = dir.filePath("locked/scene.omablend");
+        QVERIFY(QDir().mkpath(dir.filePath("locked")));
+        QVERIFY(write(path, "precious"));
+        QVERIFY(QFile::setPermissions(dir.filePath("locked"), QFile::ReadOwner | QFile::ExeOwner));
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
+        Backend backend;
+        backend.add("cube");
+        const bool saved = backend.saveAs(path);
+        QFile::setPermissions(dir.filePath("locked"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(!saved);
+        QCOMPARE(backend.errorKind().kind, SceneError::SaveFailed);
+        QVERIFY(backend.error().contains("scene.omablend"));
+        QCOMPARE(read(path), QByteArray("precious"));
+        QVERIFY(backend.dirty());
+        QVERIFY(backend.filePath().isEmpty());
+    }
+
+    void openRejectsWhatIsNotAScene_data() {
+        QTest::addColumn<QByteArray>("contents");
+        QTest::addColumn<int>("kind");
+        const QByteArray cube = R"("name": "Cube", "kind": "cube", "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": "#ffffff")";
+        auto scene = [](const QByteArray &object) {
+            return R"({"format": "omablend", "version": 1, "objects": [{)" + object + "}]}";
+        };
+        QTest::newRow("not JSON") << QByteArray("{ nope") << int(SceneError::NotJson);
+        QTest::newRow("not an object") << QByteArray("[1, 2]") << int(SceneError::NotAScene);
+        QTest::newRow("another format") << QByteArray(R"({"format": "blend", "version": 1, "objects": []})") << int(SceneError::NotAScene);
+        QTest::newRow("no version") << QByteArray(R"({"format": "omablend", "objects": []})") << int(SceneError::NotAScene);
+        QTest::newRow("version 0") << QByteArray(R"({"format": "omablend", "version": 0, "objects": []})") << int(SceneError::NotAScene);
+        QTest::newRow("newer version") << QByteArray(R"({"format": "omablend", "version": 2, "objects": []})") << int(SceneError::NewerVersion);
+        QTest::newRow("no objects") << QByteArray(R"({"format": "omablend", "version": 1})") << int(SceneError::NotAScene);
+        QTest::newRow("unknown kind") << scene(QByteArray(cube).replace("\"cube\"", "\"teapot\"")) << int(SceneError::UnknownKind);
+        QTest::newRow("no kind") << scene(QByteArray(cube).replace("\"kind\"", "\"sort\"")) << int(SceneError::BadField);
+        QTest::newRow("no name") << scene(QByteArray(cube).replace("\"Cube\"", "\"\"")) << int(SceneError::BadField);
+        QTest::newRow("short position") << scene(QByteArray(cube).replace("[0, 0, 0], \"rotation\"", "[0, 0], \"rotation\"")) << int(SceneError::BadField);
+        QTest::newRow("text scale") << scene(QByteArray(cube).replace("[1, 1, 1]", "[1, \"1\", 1]")) << int(SceneError::BadField);
+        QTest::newRow("bad color") << scene(QByteArray(cube).replace("#ffffff", "#ggg")) << int(SceneError::BadField);
+        QTest::newRow("named color") << scene(QByteArray(cube).replace("#ffffff", "red")) << int(SceneError::BadField);
+        QTest::newRow("object not an object") << QByteArray(R"({"format": "omablend", "version": 1, "objects": [3]})") << int(SceneError::BadField);
+    }
+
+    void openRejectsWhatIsNotAScene() {
+        QFETCH(QByteArray, contents);
+        QFETCH(int, kind);
+        QTemporaryDir dir;
+        const QString saved = dir.filePath("mine.omablend");
+        const QString bad = dir.filePath("bad.omablend");
+        QVERIFY(write(bad, contents));
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(saved));
+        const int id = backend.add("sphere");
+        const QVector<SceneObject> before = backend.objects();
+        QSignalSpy reset(&backend, &QAbstractItemModel::modelReset);
+        QVERIFY(!backend.open(bad));
+        QCOMPARE(backend.errorKind().kind, SceneError::Kind(kind));
+        QVERIFY(backend.error().startsWith("bad.omablend"));
+        // The scene, its file, its undo, and the selection are as they were.
+        QCOMPARE(backend.objects(), before);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(backend.filePath(), saved);
+        QVERIFY(backend.dirty());
+        QVERIFY(backend.canUndo());
+        QCOMPARE(backend.selectedId(), id);
+    }
+
+    void openingAMissingFileSaysSo() {
+        QTemporaryDir dir;
+        Backend backend;
+        QVERIFY(!backend.open(dir.filePath("gone.omablend")));
+        QCOMPARE(backend.errorKind().kind, SceneError::ReadFailed);
+        QVERIFY(backend.error().contains("gone.omablend"));
+    }
+
+    void anErrorClearsOnTheNextSuccess() {
+        QTemporaryDir dir;
+        Backend backend;
+        QVERIFY(!backend.open(dir.filePath("gone.omablend")));
+        QVERIFY(backend.saveAs(dir.filePath("here.omablend")));
+        QVERIFY(backend.error().isEmpty());
+        QVERIFY(backend.save());
+        QVERIFY(!backend.open(dir.filePath("gone.omablend")));
+        QVERIFY(backend.open(dir.filePath("here.omablend")));
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void theErrorFollowsTheLanguage() {
+        QTemporaryDir dir;
+        const QString language = dir.filePath("language");
+        QVERIFY(write(language, "da\n"));
+        Translator translator(language);
+        QCoreApplication::installTranslator(&translator);
+        Backend backend;
+        connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+        QVERIFY(!backend.save());
+        QCOMPARE(backend.error(), QString("Vælg først, hvor scenen skal gemmes."));
+        QSignalSpy errorChanged(&backend, &Backend::errorChanged);
+        QVERIFY(write(language, "en\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(errorChanged.count() > 0, 5000);
+        QCOMPARE(backend.error(), QString("Choose where to save the scene first."));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void newSceneStartsOver() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("a.omablend")));
+        backend.add("cone");
+        QVERIFY(!backend.open(dir.filePath("gone.omablend")));
+        QSignalSpy fileChanged(&backend, &Backend::fileChanged);
+        backend.newScene();
+        QCOMPARE(backend.count(), 0);
+        QCOMPARE(backend.selectedId(), -1);
+        QVERIFY(backend.filePath().isEmpty() && backend.fileName().isEmpty());
+        QCOMPARE(fileChanged.count(), 1);
+        QVERIFY(!backend.canUndo() && !backend.canRedo());
+        QVERIFY(!backend.dirty());
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void exportAppliesEachTransform() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("out.obj");
+        Backend backend;
+        const int cube = backend.add("cube");
+        const QVector3D position(1, 2, 3), rotation(30, 45, 60), scale(2, 0.5f, 1);
+        backend.setTransform(cube, position, rotation, scale);
+        backend.setColor(cube, QColor(255, 0, 0));
+        const int sphere = backend.add("sphere");
+        backend.setTransform(sphere, {0, 0, 0}, {}, {2, 1, 1});
+        backend.rename(sphere, "Round thing");
+        backend.setColor(sphere, QColor(0, 0, 255, 51));
+        QVERIFY(backend.exportObj(path));
+        QVERIFY(!QFileInfo::exists(dir.filePath("out.obj.mtl")));
+
+        const Obj obj = parseObj(path);
+        const Mesh cubeMesh = makeMesh("cube"), sphereMesh = makeMesh("sphere");
+        QCOMPARE(obj.positions.size(), cubeMesh.positions.size() + sphereMesh.positions.size());
+        QCOMPARE(obj.normals.size(), obj.positions.size());
+        QCOMPARE(obj.faces.size(), (cubeMesh.indices.size() + sphereMesh.indices.size()) / 3);
+        QCOMPARE(obj.groups, QStringList({"Cube", "Round_thing"}));
+        QCOMPARE(obj.materials, obj.groups);
+        QVERIFY(obj.lines.contains("mtllib out.mtl"));
+
+        // Scale, then rotate, then translate, with the rotation exactly as
+        // QQuaternion::fromEulerAngles(x, y, z) gives it.
+        const QQuaternion q = QQuaternion::fromEulerAngles(rotation.x(), rotation.y(), rotation.z());
+        for (int i = 0; i < cubeMesh.positions.size(); ++i) {
+            const QVector3D expected = q.rotatedVector(cubeMesh.positions[i] * scale) + position;
+            QVERIFY2(near(obj.positions[i], expected), qPrintable(QString("vertex %1").arg(i)));
+            const QVector3D normal = q.rotatedVector(cubeMesh.normals[i] / scale).normalized();
+            QVERIFY2(near(obj.normals[i], normal), qPrintable(QString("normal %1").arg(i)));
+        }
+        // A sphere stretched along X: its normals lean away from X, so they
+        // stay perpendicular to the stretched surface.
+        const qsizetype base = cubeMesh.positions.size();
+        for (int i = 0; i < sphereMesh.positions.size(); ++i) {
+            const QVector3D n = sphereMesh.normals[i];
+            QVERIFY(near(obj.normals[base + i], QVector3D(n.x() / 2, n.y(), n.z()).normalized()));
+        }
+        // Indices count from 1 across the whole file: the sphere's start
+        // after the cube's.
+        int lowest = INT_MAX, highest = -1;
+        for (const QVector<int> &face : obj.faces) {
+            QCOMPARE(face.size(), 3);
+            for (int corner : face) {
+                lowest = qMin(lowest, corner);
+                highest = qMax(highest, corner);
+            }
+        }
+        QCOMPARE(lowest, 0);
+        QCOMPARE(highest, int(obj.positions.size()) - 1);
+        QVERIFY(obj.faces.last()[0] >= base);
+
+        const QStringList mtl = QString::fromUtf8(read(dir.filePath("out.mtl"))).split('\n');
+        QVERIFY(mtl.contains("newmtl Cube"));
+        QVERIFY(mtl.contains("Kd 1.000000 0.000000 0.000000"));
+        QVERIFY(mtl.contains("newmtl Round_thing"));
+        QVERIFY(mtl.contains("Kd 0.000000 0.000000 1.000000"));
+        QVERIFY(mtl.contains("d 0.200000"));
+    }
+
+    void exportKeepsMirroredFacesOutside() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.setTransform(id, {}, {0, 20, 0}, {-1, 1, 2});
+        const int flat = backend.add("cone");
+        backend.setTransform(flat, {}, {}, {0, 1, 1}); // Squashed flat, no NaN.
+        QVERIFY(backend.exportObj(dir.filePath("m.obj")));
+        const Obj obj = parseObj(dir.filePath("m.obj"));
+        for (const QVector3D &n : obj.normals)
+            QVERIFY(qAbs(n.length() - 1) < 1e-3f);
+        const int cubeTriangles = int(makeMesh("cube").indices.size() / 3);
+        for (int i = 0; i < cubeTriangles; ++i) {
+            const QVector<int> &f = obj.faces[i];
+            const QVector3D face = QVector3D::crossProduct(obj.positions[f[1]] - obj.positions[f[0]],
+                                                           obj.positions[f[2]] - obj.positions[f[0]]);
+            const QVector3D corners = obj.normals[f[0]] + obj.normals[f[1]] + obj.normals[f[2]];
+            QVERIFY2(QVector3D::dotProduct(face, corners) > 0, qPrintable(QString("triangle %1").arg(i)));
+        }
+    }
+
+    void exportWritesPointsWhateverTheLocale() {
+        QTemporaryDir dir;
+        const QLocale before;
+        QLocale::setDefault(QLocale(QLocale::Danish, QLocale::Denmark));
+        Backend backend;
+        backend.add("plane", {0.5f, 0, 0});
+        const bool exported = backend.exportObj(dir.filePath("p.obj"));
+        QLocale::setDefault(before);
+        QVERIFY(exported);
+        QVERIFY(read(dir.filePath("p.obj")).contains("v 0.000000 0.000000"));
+        QVERIFY(!read(dir.filePath("p.obj")).contains(","));
+    }
+
+    void exportNeverOverwritesTheScene() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        const QString scene = dir.filePath("scene.obj");
+        QVERIFY(backend.saveAs(scene));
+        const QByteArray saved = read(scene);
+        QVERIFY(!backend.exportObj(scene));
+        QCOMPARE(backend.errorKind().kind, SceneError::ExportOverScene);
+        QVERIFY(QFile::rename(scene, dir.filePath("scene.mtl")));
+        QVERIFY(backend.open(dir.filePath("scene.mtl")));
+        QVERIFY(!backend.exportObj(scene));
+        QCOMPARE(read(dir.filePath("scene.mtl")), saved);
+    }
+
+    void exportAfterTheSceneFileIsGone() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
+        QVERIFY(QFile::remove(dir.filePath("scene.omablend")));
+        QVERIFY(backend.exportObj(dir.filePath("out.obj")));
+    }
+
+    void exportToAFolderThatIsntThereFails() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(!backend.exportObj(dir.filePath("missing/out.obj")));
+        QCOMPARE(backend.errorKind().kind, SceneError::ExportFailed);
+        QVERIFY(!QFileInfo::exists(dir.filePath("missing/out.mtl")));
+    }
+
+    void theDialogSavesOpensAndExports() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        QSignalSpy finished(&backend, &Backend::finished);
+        backend.add("cube");
+
+        backend.chooseSaveAs();
+        QCOMPARE(picker.asked, QString("save"));
+        QVERIFY(picker.suggested.endsWith(".omablend"));
+        const QString path = dir.filePath("chosen.omablend");
+        emit picker.chosen(QUrl::fromLocalFile(path));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last(), QVariantList({"save", true}));
+        QCOMPARE(backend.filePath(), path);
+
+        backend.chooseExportObj();
+        QCOMPARE(picker.asked, QString("export"));
+        QCOMPARE(picker.suggested, dir.filePath("chosen.obj"));
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("chosen.obj")));
+        QCOMPARE(finished.last(), QVariantList({"export", true}));
+        QVERIFY(QFileInfo::exists(dir.filePath("chosen.mtl")));
+
+        backend.newScene();
+        backend.chooseOpen();
+        QCOMPARE(picker.asked, QString("open"));
+        emit picker.chosen(QUrl::fromLocalFile(path));
+        QCOMPARE(finished.last(), QVariantList({"open", true}));
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(finished.count(), 3);
+
+        // An answer nobody asked for is ignored.
+        emit picker.chosen(QUrl::fromLocalFile(path));
+        QCOMPARE(finished.count(), 3);
+    }
+
+    void aNameTypedWithoutExtensionGetsOne() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.add("cube");
+        backend.chooseSaveAs();
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("plain")));
+        QCOMPARE(backend.filePath(), dir.filePath("plain.omablend"));
+        backend.chooseExportObj();
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("plain")));
+        QVERIFY(QFileInfo::exists(dir.filePath("plain.obj")));
+        QVERIFY(QFileInfo::exists(dir.filePath("plain.mtl")));
+        // Never onto a file the dialog didn't warn about.
+        QVERIFY(write(dir.filePath("other.omablend"), "keep"));
+        backend.chooseSaveAs();
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("other")));
+        QCOMPARE(read(dir.filePath("other.omablend")), QByteArray("keep"));
+        QCOMPARE(backend.filePath(), dir.filePath("other"));
+    }
+
+    void aDismissedDialogFinishesWithoutAnError() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        QSignalSpy finished(&backend, &Backend::finished);
+        QVERIFY(!backend.open(dir.filePath("gone.omablend")));
+        backend.chooseOpen();
+        emit picker.canceled();
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last(), QVariantList({"open", false}));
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void aFailingDialogSaysWhy() {
+        FakePicker picker;
+        Backend backend(&picker);
+        QSignalSpy finished(&backend, &Backend::finished);
+        backend.chooseExportObj();
+        emit picker.failed("No such interface");
+        QCOMPARE(finished.last(), QVariantList({"export", false}));
+        QCOMPARE(backend.errorKind().kind, SceneError::DialogFailed);
+        QVERIFY(backend.error().contains("No such interface"));
+        backend.chooseSaveAs();
+        emit picker.failed(QString());
+        QCOMPARE(backend.errorKind().kind, SceneError::NoDialog);
+    }
+
+    void aSecondDialogEndsTheFirst() {
+        FakePicker picker;
+        Backend backend(&picker);
+        QSignalSpy finished(&backend, &Backend::finished);
+        backend.chooseOpen();
+        backend.chooseSaveAs();
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last(), QVariantList({"open", false}));
+        emit picker.canceled();
+        QCOMPARE(finished.last(), QVariantList({"save", false}));
+    }
+
+    void withoutAPickerTheDialogFinishesAtOnce() {
+        Backend backend;
+        QSignalSpy finished(&backend, &Backend::finished);
+        backend.chooseOpen();
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last(), QVariantList({"open", false}));
+        QCOMPARE(backend.errorKind().kind, SceneError::NoDialog);
     }
 };
 

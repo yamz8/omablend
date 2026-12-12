@@ -1,5 +1,27 @@
 {
   "Add a cube": "Tilføj en terning",
   "Quit": "Afslut",
-  "Show or hide the shortcuts": "Vis eller skjul genvejene"
+  "Show or hide the shortcuts": "Vis eller skjul genvejene",
+  "Choose where to save the scene first.": "Vælg først, hvor scenen skal gemmes.",
+  "Could not open %1: %2": "Kunne ikke åbne %1: %2",
+  "%1 is not a scene file: %2": "%1 er ikke en scenefil: %2",
+  "%1 is not an Omablend scene.": "%1 er ikke en Omablend-scene.",
+  "%1 was saved by a newer version of Omablend.": "%1 er gemt med en nyere version af Omablend.",
+  "%1: object %2 is a %3, which Omablend doesn't know.": "%1: objekt %2 er en %3, som Omablend ikke kender.",
+  "%1: object %2 has no valid %3.": "%1: objekt %2 har ingen gyldig %3.",
+  "Could not save %1: %2": "Kunne ikke gemme %1: %2",
+  "Could not export %1: %2": "Kunne ikke eksportere %1: %2",
+  "Export to a file other than the scene %1.": "Eksportér til en anden fil end scenen %1.",
+  "The desktop's file dialog is not available.": "Skrivebordets fildialog er ikke tilgængelig.",
+  "The desktop's file dialog failed: %1": "Skrivebordets fildialog fejlede: %1",
+  "Untitled": "Unavngivet",
+  "Omablend scenes": "Omablend-scener",
+  "All files": "Alle filer",
+  "Open": "Åbn",
+  "Open Scene": "Åbn scene",
+  "Save": "Gem",
+  "Save Scene": "Gem scene",
+  "Wavefront OBJ": "Wavefront OBJ",
+  "Export": "Eksportér",
+  "Export OBJ": "Eksportér OBJ"
 }

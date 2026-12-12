@@ -1,0 +1,117 @@
+#include "scenefile.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <charconv>
+#include <cmath>
+
+#include "meshes.h"
+
+namespace {
+// A float as the shortest decimal that reads back as the same float, so the
+// file says 0.1 rather than 0.10000000149011612 and still round-trips exactly.
+double shortest(float value) {
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    // Read back with Qt rather than strtod, which follows the C locale and
+    // would stop at the point under a Danish one.
+    return QByteArray(buffer, result.ptr - buffer).toDouble();
+}
+
+QJsonArray toArray(const QVector3D &vector) {
+    return {shortest(vector.x()), shortest(vector.y()), shortest(vector.z())};
+}
+
+bool fromArray(const QJsonValue &value, QVector3D *vector) {
+    const QJsonArray array = value.toArray();
+    if (!value.isArray() || array.size() != 3)
+        return false;
+    float parts[3];
+    for (int i = 0; i < 3; ++i) {
+        if (!array[i].isDouble() || !std::isfinite(array[i].toDouble()))
+            return false;
+        parts[i] = float(array[i].toDouble());
+    }
+    *vector = {parts[0], parts[1], parts[2]};
+    return true;
+}
+
+QString colorName(const QColor &color) {
+    return color.name(color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb);
+}
+} // namespace
+
+QByteArray sceneToJson(const QVector<SceneObject> &objects) {
+    QJsonArray list;
+    for (const SceneObject &object : objects) {
+        list << QJsonObject{{"name", object.name},
+                            {"kind", object.kind},
+                            {"position", toArray(object.position)},
+                            {"rotation", toArray(object.rotation)},
+                            {"scale", toArray(object.scale)},
+                            {"color", colorName(object.color)}};
+    }
+    return QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}})
+        .toJson(QJsonDocument::Indented);
+}
+
+bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error) {
+    QJsonParseError parse;
+    const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
+    if (parse.error != QJsonParseError::NoError) {
+        *error = {SceneError::NotJson, {parse.errorString()}};
+        return false;
+    }
+    const QJsonObject root = document.object();
+    const QJsonValue version = root.value("version");
+    if (!document.isObject() || root.value("format").toString() != "omablend" || !version.isDouble()
+        || version.toDouble() != std::floor(version.toDouble()) || version.toDouble() < 1
+        || !root.value("objects").isArray()) {
+        *error = {SceneError::NotAScene, {}};
+        return false;
+    }
+    if (version.toDouble() > sceneVersion) {
+        *error = {SceneError::NewerVersion, {}};
+        return false;
+    }
+
+    QVector<SceneObject> read;
+    const QJsonArray list = root.value("objects").toArray();
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        const QString number = QString::number(i + 1);
+        auto bad = [&](const QString &field) {
+            *error = {SceneError::BadField, {number, field}};
+            return false;
+        };
+        const QJsonObject entry = list[i].toObject();
+        if (!list[i].isObject())
+            return bad("kind");
+        SceneObject object;
+        object.id = int(i) + 1;
+        if (!entry.value("kind").isString())
+            return bad("kind");
+        object.kind = entry.value("kind").toString();
+        if (!meshKinds().contains(object.kind)) {
+            *error = {SceneError::UnknownKind, {number, object.kind}};
+            return false;
+        }
+        object.name = entry.value("name").toString().trimmed();
+        if (object.name.isEmpty())
+            return bad("name");
+        if (!fromArray(entry.value("position"), &object.position))
+            return bad("position");
+        if (!fromArray(entry.value("rotation"), &object.rotation))
+            return bad("rotation");
+        if (!fromArray(entry.value("scale"), &object.scale))
+            return bad("scale");
+        const QString color = entry.value("color").toString();
+        // QColor also takes SVG names; the file keeps to #rrggbb and #aarrggbb.
+        if (!color.startsWith('#') || !QColor::isValidColorName(color))
+            return bad("color");
+        object.color = QColor::fromString(color);
+        read << object;
+    }
+    *objects = read;
+    return true;
+}

@@ -21,7 +21,8 @@ target_link_libraries(omablend_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::DBus)
 target_compile_options(omablend_core PUBLIC -Wall -Wextra)
 
-add_executable(omablend src/main.cpp src/resources.qrc)
+# cli.qrc carries the agent skill, which only the command line prints.
+add_executable(omablend src/main.cpp src/resources.qrc src/cli.qrc)
 target_link_libraries(omablend PRIVATE omablend_core)
 
 # One test binary per part of the app: the window with the theme, the
@@ -34,6 +35,15 @@ foreach(test omablend_tests scene_tests viewport_tests)
   add_test(NAME ${test} COMMAND ${test})
   set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endforeach()
+
+# The command line as an agent uses it: the built binary, run with no display
+# and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
+add_executable(cli_tests tests/cli_tests.cpp)
+target_link_libraries(cli_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(cli_tests omablend)
+add_test(NAME cli_tests COMMAND cli_tests)
+set_tests_properties(cli_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
