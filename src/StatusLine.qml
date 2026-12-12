@@ -2,9 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The slim line at the bottom: the file and whether it has unsaved changes,
-// how many objects there are, and either what went wrong or, while a
-// transform is being dragged out, the keys that steer it.
+// The slim line at the bottom: the mode, the file and whether it has unsaved
+// changes, how many objects there are, and either what went wrong or, while
+// a transform is being dragged out, the keys that steer it. In edit mode it
+// names the element mode and lists edit mode's keys.
 Rectangle {
     id: status
 
@@ -29,19 +30,41 @@ Rectangle {
     readonly property string transformText: {
         const along = axis.toUpperCase()
         if (mode === "grab")
-            return axis === "" ? qsTr("Moving freely") : qsTr("Moving along %1").arg(along)
+            return axis === "" ? qsTr("Moving freely") : axis === "normal" ? qsTr("Moving along the normal")
+                 : qsTr("Moving along %1").arg(along)
         if (mode === "rotate")
-            return axis === "" ? qsTr("Rotating freely") : qsTr("Rotating around %1").arg(along)
+            return axis === "" ? qsTr("Rotating freely") : axis === "normal" ? qsTr("Rotating around the normal")
+                 : qsTr("Rotating around %1").arg(along)
         if (mode === "scale")
-            return axis === "" ? qsTr("Scaling evenly") : qsTr("Scaling along %1").arg(along)
+            return axis === "" ? qsTr("Scaling evenly") : axis === "normal" ? qsTr("Scaling along the normal")
+                 : qsTr("Scaling along %1").arg(along)
         return ""
     }
+
+    readonly property string modeText: {
+        if (!backend.editing)
+            return qsTr("Object mode")
+        if (backend.elementMode === "edge")
+            return qsTr("Edit mode: edges")
+        if (backend.elementMode === "face")
+            return qsTr("Edit mode: faces")
+        return qsTr("Edit mode: vertices")
+    }
+    readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
         spacing: 16
+
+        Label {
+            objectName: "statusMode"
+            text: status.modeText
+            font.pixelSize: 12
+            font.bold: backend.editing
+            color: backend.editing ? theme.accent : status.muted
+        }
 
         // During a transform the line is all about it.
         Label {
@@ -82,9 +105,20 @@ Rectangle {
             font.pixelSize: 12
             color: theme.colors.red
         }
+        // Edit mode's keys, while there is nothing more pressing to say.
+        Label {
+            objectName: "statusEditHint"
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            visible: status.mode === "" && backend.error === "" && backend.editing
+            text: qsTr("1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done")
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            color: status.muted
+        }
         Item {
             Layout.fillWidth: true
-            visible: status.mode === "" && backend.error === ""
+            visible: status.mode === "" && backend.error === "" && !backend.editing
         }
         Label {
             visible: status.mode === ""

@@ -40,18 +40,20 @@ ApplicationWindow {
     readonly property bool canRender: drawsIn(viewport)
     function drawsIn(view) { return view.canRender !== false }
 
-    Shortcut { sequence: "Space"; enabled: win.idle; onActivated: win.openAddMenu() }
+    // In edit mode the viewport owns Delete, Backspace and Escape, which act
+    // on the mesh's elements, and adding or duplicating objects waits. Tab
+    // is the viewport's too, entering and leaving edit mode.
+    Shortcut { sequence: "Space"; enabled: win.idle && !backend.editing; onActivated: win.openAddMenu() }
     Shortcut {
         sequences: ["Delete", "Backspace"]
-        enabled: win.idle && backend.selectedId >= 0
+        enabled: win.idle && backend.selectedId >= 0 && !backend.editing
         onActivated: backend.remove(backend.selectedId)
     }
-    Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0; onActivated: backend.duplicate(backend.selectedId) }
-    Shortcut { sequences: ["Tab", "Down"]; enabled: win.idle; onActivated: backend.selectNext() }
-    // Shift+Tab arrives as Backtab.
-    Shortcut { sequences: ["Shift+Tab", "Backtab", "Up"]; enabled: win.idle; onActivated: backend.selectPrevious() }
+    Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicate(backend.selectedId) }
+    Shortcut { sequence: "Down"; enabled: win.idle; onActivated: backend.selectNext() }
+    Shortcut { sequence: "Up"; enabled: win.idle; onActivated: backend.selectPrevious() }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
-    Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0; onActivated: backend.select(-1) }
+    Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; enabled: win.idle; onActivated: backend.redo() }
     Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }

@@ -1,28 +1,28 @@
-#include "primitivegeometry.h"
+#include "meshgeometry.h"
 
-#include "meshes.h"
-
-void PrimitiveGeometry::setKind(const QString &kind) {
-    if (kind == m_kind)
+void MeshGeometry::setMesh(const QVariant &value) {
+    const PolyMesh mesh = value.value<PolyMesh>();
+    if (m_built && mesh == m_mesh)
         return;
-    m_kind = kind;
+    m_mesh = mesh;
+    m_built = true;
 
-    const Mesh mesh = makeMesh(kind);
+    const Mesh triangles = triangulate(mesh);
     clear();
 
     // Position then normal, three floats each, for every vertex.
-    QByteArray vertices(mesh.positions.size() * 6 * qsizetype(sizeof(float)), Qt::Uninitialized);
+    QByteArray vertices(triangles.positions.size() * 6 * qsizetype(sizeof(float)), Qt::Uninitialized);
     auto *out = reinterpret_cast<float *>(vertices.data());
     QVector3D low, high;
-    for (qsizetype i = 0; i < mesh.positions.size(); ++i) {
-        const QVector3D &p = mesh.positions[i], &n = mesh.normals[i];
+    for (qsizetype i = 0; i < triangles.positions.size(); ++i) {
+        const QVector3D &p = triangles.positions[i], &n = triangles.normals[i];
         *out++ = p.x(), *out++ = p.y(), *out++ = p.z();
         *out++ = n.x(), *out++ = n.y(), *out++ = n.z();
         low = i ? QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z())) : p;
         high = i ? QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z())) : p;
     }
-    const QByteArray indices(reinterpret_cast<const char *>(mesh.indices.constData()),
-                             mesh.indices.size() * qsizetype(sizeof(quint32)));
+    const QByteArray indices(reinterpret_cast<const char *>(triangles.indices.constData()),
+                             triangles.indices.size() * qsizetype(sizeof(quint32)));
 
     setVertexData(vertices);
     setIndexData(indices);
@@ -33,5 +33,5 @@ void PrimitiveGeometry::setKind(const QString &kind) {
     addAttribute(Attribute::NormalSemantic, 3 * sizeof(float), Attribute::F32Type);
     addAttribute(Attribute::IndexSemantic, 0, Attribute::U32Type);
     update();
-    emit kindChanged();
+    emit meshChanged();
 }

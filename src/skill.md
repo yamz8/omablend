@@ -8,30 +8,40 @@ description: |
 
 # Omablend
 
-Omablend is a small keyboard-driven 3D scene modeler. A scene is one
-`.omablend` file: JSON listing primitives (cube, sphere, cylinder, cone, torus,
-plane), each with a name, a position, a rotation in degrees (Euler X, Y, Z), a
-scale, and a colour. The scene is Y up, and a primitive at scale 1 is one unit
-across.
+Omablend is a small keyboard-driven 3D modeler. A scene is one `.omablend`
+file: JSON listing objects, each with a name, the primitive it started as
+(`kind`: cube, sphere, cylinder, cone, torus, plane), a position, a rotation in
+degrees (Euler X, Y, Z), a scale, a colour, and its own polygon mesh. The scene
+is Y up, and a primitive at scale 1 is one unit across.
 
 ```json
 {
   "format": "omablend",
-  "version": 1,
+  "version": 2,
   "objects": [
     {"name": "Cube", "kind": "cube", "position": [0, 0.5, 0],
-     "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#b8bcc4"}
+     "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#b8bcc4",
+     "mesh": {"vertices": [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], ...],
+              "faces": [[4, 5, 7, 6], [1, 0, 2, 3], ...]}}
   ]
 }
 ```
+
+The mesh is in the object's own space, before its transform. Each face lists
+three or more vertex numbers, counting from 0, counter-clockwise as seen from
+outside; quads and larger polygons are kept as they are. Leave `mesh` out and
+the object gets its kind's primitive, which is also how version 1 files (which
+had no meshes) open. A face that names a vertex that doesn't exist, or one
+vertex twice, makes the file fail to open.
 
 You may write or edit the file directly. Then:
 
 1. Check it: `omablend check scene.omablend --json` validates the file and lists
    its objects. A problem names the object by its number, counting from 1.
 2. Export it when asked: `omablend export scene.omablend scene.obj --json`
-   writes the OBJ, with each object as its own group and its transform applied,
-   and `scene.mtl` beside it with the colours.
+   writes the OBJ, with each object as its own group, its transform applied and
+   its faces as the polygons they are, and `scene.mtl` beside it with the
+   colours. `--json` reports the vertices, faces, and the triangles they make.
 
 ## Working with the person
 

@@ -117,17 +117,22 @@ private slots:
         const QJsonObject json = result.json();
         QVERIFY(json.value("ok").toBool());
         QCOMPARE(canonical(json.value("file").toString()), canonical(path("scene.omablend")));
-        QCOMPARE(json.value("version").toInt(), 1);
+        // The scene is version 1, with no meshes: each object gets its
+        // primitive's.
+        QCOMPARE(json.value("version").toInt(), 2);
         const QJsonArray objects = json.value("objects").toArray();
         QCOMPARE(objects.size(), 2);
         QCOMPARE(objects[1].toObject().value("kind").toString(), QString("sphere"));
         QCOMPARE(objects[1].toObject().value("scale").toArray(), QJsonArray({1, 2, 1}));
         QCOMPARE(objects[0].toObject().value("color").toString(), QString("#ff0000"));
+        QCOMPARE(objects[0].toObject().value("vertices").toInt(), 8);
+        QCOMPARE(objects[0].toObject().value("faces").toInt(), 6);
 
         const Result text = run({"check", "scene.omablend"});
         QCOMPARE(text.code, 0);
         QVERIFY(text.out.contains("2 objects"));
         QVERIFY(text.out.contains("Ball (sphere)"));
+        QVERIFY(text.out.contains("8 vertices, 6 faces"));
     }
 
     void checkSaysWhatIsWrong() {
@@ -161,7 +166,10 @@ private slots:
         QVERIFY(obj.contains("\no Cube\n"));
         QVERIFY(obj.contains("\no Ball\n"));
         QCOMPARE(obj.count("\nv "), json.value("vertices").toInt());
-        QCOMPARE(obj.count("\nf "), json.value("triangles").toInt());
+        QCOMPARE(obj.count("\nf "), json.value("faces").toInt());
+        // The cube's quads stay quads.
+        QVERIFY(obj.contains("\nf 5//"));
+        QVERIFY(json.value("triangles").toInt() > json.value("faces").toInt());
         QVERIFY(read(path("out/scene.mtl")).contains("Kd 1.000000 0.000000 0.000000"));
 
         const Result text = run({"export", "scene.omablend", "text.obj"});

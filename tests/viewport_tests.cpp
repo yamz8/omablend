@@ -218,10 +218,12 @@ private slots:
     void raysPickTheNearestObject() {
         QVector<SceneObject> objects(2);
         objects[0].id = 1, objects[0].kind = "cube", objects[0].position = {0, 0.5f, 0};
+        objects[0].mesh = makePrimitive("cube");
         objects[1].id = 2, objects[1].kind = "sphere", objects[1].position = {0, 0.5f, -3};
+        objects[1].mesh = makePrimitive("sphere");
         const Ray ray{{0, 0.5f, 10}, {0, 0, -1}};
         QCOMPARE(pickObject(objects, ray), 1);
-        QCOMPARE(rayHitsMesh(ray, cachedMesh("cube"), objectTransform(objects[0])), 9.5f);
+        QCOMPARE(rayHitsMesh(ray, makeMesh("cube"), objectTransform(objects[0])), 9.5f);
         // With the cube out of the way, the sphere behind it is hit.
         objects[0].position = {2, 0.5f, 0};
         QCOMPARE(pickObject(objects, ray), 2);
@@ -232,6 +234,7 @@ private slots:
     void pickingFollowsTheObjectsTransform() {
         SceneObject plane;
         plane.id = 7, plane.kind = "plane", plane.position = {0, 0, 0};
+        plane.mesh = makePrimitive("plane");
         // A plane lying flat is hit from above and from below.
         QCOMPARE(pickObject({plane}, Ray{{0.2f, 3, 0.2f}, {0, -1, 0}}), 7);
         QCOMPARE(pickObject({plane}, Ray{{0.2f, -3, 0.2f}, {0, 1, 0}}), 7);
@@ -251,8 +254,25 @@ private slots:
     void aTorusHasAHole() {
         SceneObject torus;
         torus.id = 3, torus.kind = "torus";
+        torus.mesh = makePrimitive("torus");
         QCOMPARE(pickObject({torus}, Ray{{0, 5, 0}, {0, -1, 0}}), -1);
         QCOMPARE(pickObject({torus}, Ray{{0.38f, 5, 0}, {0, -1, 0}}), 3);
+    }
+
+    void pickingUsesTheObjectsOwnMesh() {
+        // A cube whose top was pulled up is hit where its top now is, and
+        // one with no faces left is never hit.
+        SceneObject cube;
+        cube.id = 4, cube.kind = "cube", cube.mesh = makePrimitive("cube");
+        const Ray down{{0, 5, 0}, {0, -1, 0}};
+        QCOMPARE(rayHitsMesh(down, triangulate(cube.mesh), objectTransform(cube)), 4.5f);
+        for (QVector3D &vertex : cube.mesh.vertices)
+            if (vertex.y() > 0)
+                vertex.setY(2);
+        QCOMPARE(rayHitsMesh(down, triangulate(cube.mesh), objectTransform(cube)), 3.0f);
+        QCOMPARE(pickObject({cube}, Ray{{0, 1.5f, 5}, {0, 0, -1}}), 4);
+        cube.mesh = {};
+        QCOMPARE(pickObject({cube}, down), -1);
     }
 
     // Transforms, without a window.
@@ -493,7 +513,7 @@ private slots:
 
     void theSelectionBoxSurroundsThePrimitive() {
         SelectionBoxGeometry box;
-        box.setKind("cube");
+        box.setMesh(QVariant::fromValue(makePrimitive("cube")));
         QCOMPARE(box.primitiveType(), QQuick3DGeometry::PrimitiveType::Lines);
         // Twelve edges.
         QCOMPARE(box.vertexData().size(), qsizetype(24 * 3 * sizeof(float)));

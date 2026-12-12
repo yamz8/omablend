@@ -10,9 +10,15 @@
 #include <QVector3D>
 #include <QVector>
 
+#include "meshedit.h"
+#include "meshes.h"
+
 // One object in the scene. Rotation is Euler angles in degrees, applied the
 // way Qt Quick 3D's Node.eulerRotation and QQuaternion::fromEulerAngles(x, y, z)
 // apply them. The scene is Y up, and a primitive at scale 1 is one unit across.
+// The object's shape is its own mesh, in its own space, made from the
+// primitive its kind names when it is added and edited freely after; the
+// kind stays as a record of what it began as.
 struct SceneObject {
     int id = 0;
     QString name;
@@ -21,10 +27,26 @@ struct SceneObject {
     QVector3D rotation;
     QVector3D scale{1, 1, 1};
     QColor color{"#b8bcc4"};
+    PolyMesh mesh;
 
-    bool operator==(const SceneObject &other) const {
-        return id == other.id && name == other.name && kind == other.kind && position == other.position
-            && rotation == other.rotation && scale == other.scale && color == other.color;
+    // Everything but the id, which belongs to the running app.
+    bool sameContent(const SceneObject &other) const {
+        return name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
+            && scale == other.scale && color == other.color && mesh == other.mesh;
+    }
+    bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
+};
+
+// The elements picked in edit mode. Only the set for the element mode in use
+// is kept; switching modes converts it.
+struct ElementSelection {
+    QSet<int> vertices;
+    QSet<MeshEdge> edges;
+    QSet<int> faces;
+
+    bool isEmpty() const { return vertices.isEmpty() && edges.isEmpty() && faces.isEmpty(); }
+    bool operator==(const ElementSelection &other) const {
+        return vertices == other.vertices && edges == other.edges && faces == other.faces;
     }
 };
 
@@ -76,9 +98,19 @@ class Backend : public QAbstractListModel {
     // What went wrong with the last file action, in the user's language, or
     // empty. The window shows it.
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    // Edit mode: whether the selected object's mesh is being edited, and
+    // which elements a click picks, "vertex", "edge" or "face".
+    Q_PROPERTY(bool editing READ editing NOTIFY editingChanged)
+    Q_PROPERTY(QString elementMode READ elementMode WRITE setElementMode NOTIFY elementModeChanged)
+    // The edited mesh's vertices, edges and faces, and how many of each the
+    // selection covers (selectedVertices, selectedEdges, selectedFaces).
+    // Empty outside edit mode.
+    Q_PROPERTY(QVariantMap editCounts READ editCounts NOTIFY elementsChanged)
+    Q_PROPERTY(bool hasElements READ hasElements NOTIFY elementsChanged)
 
 public:
-    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole };
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole };
+    enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
     // so a test can never open a real dialog by accident; the app passes a
@@ -87,7 +119,8 @@ public:
     explicit Backend(FilePicker *picker, QObject *parent = nullptr);
 
     // Roles: itemId, itemName, itemKind, itemPosition, itemRotation,
-    // itemScale, itemColor, itemSelected. Prefixed so a delegate's required
+    // itemScale, itemColor, itemSelected, and itemMesh, the PolyMesh in a
+    // QVariant for MeshGeometry. Prefixed so a delegate's required
     // properties never shadow a Node's own position, rotation, and scale.
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -106,6 +139,21 @@ public:
     // The error as stored, for the command line and tests.
     SceneError errorKind() const { return m_error; }
     const QVector<SceneObject> &objects() const { return m_objects; }
+
+    bool editing() const { return m_editing; }
+    QString elementMode() const;
+    ElementMode elementModeValue() const { return m_elementMode; }
+    QVariantMap editCounts() const;
+    bool hasElements() const { return !m_elements.isEmpty(); }
+    // The object in edit mode, or -1, and its mesh, or null.
+    int editId() const { return m_editing ? m_selectedId : -1; }
+    const SceneObject *editObject() const;
+    const ElementSelection &elements() const { return m_elements; }
+    // What the selection covers, whatever the element mode: the vertices
+    // that a move moves, the edges drawn as selected, the faces tinted.
+    QSet<int> coveredVertices() const;
+    QSet<MeshEdge> coveredEdges() const;
+    QSet<int> coveredFaces() const;
 
     // Objects. Each call that changes the scene is one undo step. add() names
     // the object after its kind ("Cube", "Cube 2"), selects it, and returns
@@ -137,6 +185,35 @@ public:
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
+    // Edit mode, for the selected object only. Selecting another object, or
+    // its going away, leaves it. The element selection is not an undo step,
+    // but a step puts back the selection it was made from.
+    Q_INVOKABLE void setEditing(bool editing);
+    Q_INVOKABLE void toggleEditing() { setEditing(!m_editing); }
+    Q_INVOKABLE void setElementMode(const QString &mode);
+    // Selects the element numbered index in the element mode's list (the
+    // vertices, meshEdges() or the faces): alone, or toggled in or out of
+    // the selection. Index -1 alone clears it.
+    Q_INVOKABLE void selectElement(int index, bool toggle = false);
+    Q_INVOKABLE void selectAllElements();
+    Q_INVOKABLE void clearElements();
+    void setElements(const ElementSelection &elements);
+    // One undo step each; false, and no step, when nothing is selected.
+    // Deleting removes what depends on the selection too: the faces on a
+    // vertex or an edge. Subdividing cuts the faces the selection covers.
+    Q_INVOKABLE bool deleteElements();
+    Q_INVOKABLE bool subdivideElements();
+    // Extrudes the faces the selection covers, or failing those its edges,
+    // and selects the copies at the front. It is left open as a drag, so
+    // the move that follows makes one step with it: commitTransform() keeps
+    // both, cancelTransform() takes both back. normal is the way the faces
+    // face on average in the object's space, zero for edges. False, with
+    // nothing done, when there is nothing to extrude.
+    bool extrude(QVector3D *normal = nullptr);
+    // A changed mesh being dragged out, as previewTransform() for a
+    // transform: commitTransform() and cancelTransform() end it the same.
+    void previewMesh(int id, const PolyMesh &mesh);
+
     // Files. Each returns whether it worked and sets `error` when it didn't.
     // save() fails for a scene with no file yet; the window then asks for one
     // with chooseSaveAs().
@@ -163,6 +240,9 @@ signals:
     void fileChanged();
     void errorChanged();
     void finished(const QString &action, bool ok);
+    void editingChanged();
+    void elementModeChanged();
+    void elementsChanged();
 
 private:
     // The scene as an undo step keeps it: the objects, and the selection as a
@@ -170,6 +250,10 @@ private:
     struct Snapshot {
         QVector<SceneObject> objects;
         int selectedId = -1;
+        // The edited object, or -1, and its element selection.
+        int editId = -1;
+        ElementMode elementMode = VertexMode;
+        ElementSelection elements;
     };
 
     int rowOf(int id) const;
@@ -183,6 +267,10 @@ private:
     void restore(const Snapshot &target);
     void replaceAll(const QVector<SceneObject> &objects);
     void updateDirty();
+    void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
+    void checkElements();
+    void trimElements();
+    void leaveEditIfGone();
     void setFilePath(const QString &path);
     void setError(SceneError::Kind kind, const QStringList &args = {});
     void clearError();
@@ -202,11 +290,17 @@ private:
     int m_dragId = -1;
     Snapshot m_dragStart;
 
-    // The file's bytes as last saved or opened, to tell dirty by content.
-    QByteArray m_saved;
+    // The objects as last saved or opened, to tell dirty by content. A
+    // mesh shares its data with the saved copy until it changes, so the
+    // comparison is quick enough to make on every move of a drag.
+    QVector<SceneObject> m_saved;
     bool m_dirty = false;
     QString m_filePath;
     SceneError m_error;
+
+    bool m_editing = false;
+    ElementMode m_elementMode = VertexMode;
+    ElementSelection m_elements;
 
     QPointer<FilePicker> m_picker;
     // The choose* action waiting on the dialog, or empty.

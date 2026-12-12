@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The selected object's properties: its name, its transform as X/Y/Z fields,
-// and its color, as swatches from the theme and a hex field. With nothing
-// selected it says so.
+// and its color, as swatches from the theme and a hex field. In edit mode
+// what is selected of its mesh comes first. With nothing selected it says so.
 Item {
     id: panel
 
@@ -30,7 +30,7 @@ Item {
         visible: !panel.hasSelection
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        text: qsTr("Nothing is selected. Click an object or press Tab.")
+        text: qsTr("Nothing is selected. Click an object or press ↓.")
         color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     }
 
@@ -41,6 +41,13 @@ Item {
         anchors.top: parent.top
         visible: panel.hasSelection
         spacing: 10
+
+        EditInfo {
+            objectName: "editInfo"
+            Layout.fillWidth: true
+            Layout.bottomMargin: 6
+            visible: backend.editing
+        }
 
         ColumnLayout {
             Layout.fillWidth: true

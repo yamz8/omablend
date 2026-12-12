@@ -50,7 +50,8 @@ QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
 
 struct Obj {
     QVector<QVector3D> positions, normals;
-    QVector<QVector<int>> faces; // Each corner's position, counted from 0.
+    QVector<QVector<int>> faces;   // Each corner's position, counted from 0.
+    QVector<QVector<int>> normalsOf; // And each corner's normal.
     QStringList groups, materials, lines;
 };
 
@@ -65,10 +66,13 @@ Obj parseObj(const QString &path) {
             const QVector3D v(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat());
             (parts[0] == "v" ? obj.positions : obj.normals) << v;
         } else if (parts[0] == "f") {
-            QVector<int> face;
-            for (int i = 1; i < parts.size(); ++i)
+            QVector<int> face, normals;
+            for (int i = 1; i < parts.size(); ++i) {
                 face << parts[i].section('/', 0, 0).toInt() - 1;
+                normals << parts[i].section('/', 2, 2).toInt() - 1;
+            }
             obj.faces << face;
+            obj.normalsOf << normals;
         } else if (parts[0] == "o") {
             obj.groups << parts[1];
         } else if (parts[0] == "usemtl") {
@@ -379,7 +383,7 @@ private slots:
 
         const QJsonObject root = QJsonDocument::fromJson(read(path)).object();
         QCOMPARE(root.value("format").toString(), QString("omablend"));
-        QCOMPARE(root.value("version").toInt(), 1);
+        QCOMPARE(root.value("version").toInt(), 2);
         // Floats are written as the shortest decimal that reads back the same.
         QVERIFY(read(path).contains("0.1,"));
 
@@ -444,7 +448,7 @@ private slots:
         QTest::newRow("another format") << QByteArray(R"({"format": "blend", "version": 1, "objects": []})") << int(SceneError::NotAScene);
         QTest::newRow("no version") << QByteArray(R"({"format": "omablend", "objects": []})") << int(SceneError::NotAScene);
         QTest::newRow("version 0") << QByteArray(R"({"format": "omablend", "version": 0, "objects": []})") << int(SceneError::NotAScene);
-        QTest::newRow("newer version") << QByteArray(R"({"format": "omablend", "version": 2, "objects": []})") << int(SceneError::NewerVersion);
+        QTest::newRow("newer version") << QByteArray(R"({"format": "omablend", "version": 3, "objects": []})") << int(SceneError::NewerVersion);
         QTest::newRow("no objects") << QByteArray(R"({"format": "omablend", "version": 1})") << int(SceneError::NotAScene);
         QTest::newRow("unknown kind") << scene(QByteArray(cube).replace("\"cube\"", "\"teapot\"")) << int(SceneError::UnknownKind);
         QTest::newRow("no kind") << scene(QByteArray(cube).replace("\"kind\"", "\"sort\"")) << int(SceneError::BadField);
@@ -552,10 +556,9 @@ private slots:
         QVERIFY(!QFileInfo::exists(dir.filePath("out.obj.mtl")));
 
         const Obj obj = parseObj(path);
-        const Mesh cubeMesh = makeMesh("cube"), sphereMesh = makeMesh("sphere");
-        QCOMPARE(obj.positions.size(), cubeMesh.positions.size() + sphereMesh.positions.size());
-        QCOMPARE(obj.normals.size(), obj.positions.size());
-        QCOMPARE(obj.faces.size(), (cubeMesh.indices.size() + sphereMesh.indices.size()) / 3);
+        const PolyMesh cubeMesh = makePrimitive("cube"), sphereMesh = makePrimitive("sphere");
+        QCOMPARE(obj.positions.size(), cubeMesh.vertices.size() + sphereMesh.vertices.size());
+        QCOMPARE(obj.faces.size(), cubeMesh.faces.size() + sphereMesh.faces.size());
         QCOMPARE(obj.groups, QStringList({"Cube", "Round_thing"}));
         QCOMPARE(obj.materials, obj.groups);
         QVERIFY(obj.lines.contains("mtllib out.mtl"));
@@ -563,24 +566,32 @@ private slots:
         // Scale, then rotate, then translate, with the rotation exactly as
         // QQuaternion::fromEulerAngles(x, y, z) gives it.
         const QQuaternion q = QQuaternion::fromEulerAngles(rotation.x(), rotation.y(), rotation.z());
-        for (int i = 0; i < cubeMesh.positions.size(); ++i) {
-            const QVector3D expected = q.rotatedVector(cubeMesh.positions[i] * scale) + position;
+        for (int i = 0; i < cubeMesh.vertices.size(); ++i) {
+            const QVector3D expected = q.rotatedVector(cubeMesh.vertices[i] * scale) + position;
             QVERIFY2(near(obj.positions[i], expected), qPrintable(QString("vertex %1").arg(i)));
-            const QVector3D normal = q.rotatedVector(cubeMesh.normals[i] / scale).normalized();
-            QVERIFY2(near(obj.normals[i], normal), qPrintable(QString("normal %1").arg(i)));
+        }
+        // The cube's faces are quads, as it has, each corner with its face's
+        // own normal, as its edges are sharp.
+        for (int f = 0; f < cubeMesh.faces.size(); ++f) {
+            QCOMPARE(obj.faces[f], cubeMesh.faces[f]);
+            const QVector3D normal = q.rotatedVector(faceNormal(cubeMesh, f) / scale).normalized();
+            for (int corner : obj.normalsOf[f])
+                QVERIFY2(near(obj.normals[corner], normal), qPrintable(QString("face %1").arg(f)));
         }
         // A sphere stretched along X: its normals lean away from X, so they
         // stay perpendicular to the stretched surface.
-        const qsizetype base = cubeMesh.positions.size();
-        for (int i = 0; i < sphereMesh.positions.size(); ++i) {
-            const QVector3D n = sphereMesh.normals[i];
-            QVERIFY(near(obj.normals[base + i], QVector3D(n.x() / 2, n.y(), n.z()).normalized()));
+        const QVector<QVector<QVector3D>> sphereNormals = cornerNormals(sphereMesh);
+        const qsizetype base = cubeMesh.faces.size();
+        for (int f = 0; f < sphereMesh.faces.size(); ++f) {
+            for (int c = 0; c < sphereMesh.faces[f].size(); ++c) {
+                const QVector3D n = sphereNormals[f][c];
+                QVERIFY(near(obj.normals[obj.normalsOf[base + f][c]], QVector3D(n.x() / 2, n.y(), n.z()).normalized()));
+            }
         }
         // Indices count from 1 across the whole file: the sphere's start
         // after the cube's.
         int lowest = INT_MAX, highest = -1;
         for (const QVector<int> &face : obj.faces) {
-            QCOMPARE(face.size(), 3);
             for (int corner : face) {
                 lowest = qMin(lowest, corner);
                 highest = qMax(highest, corner);
@@ -588,7 +599,10 @@ private slots:
         }
         QCOMPARE(lowest, 0);
         QCOMPARE(highest, int(obj.positions.size()) - 1);
-        QVERIFY(obj.faces.last()[0] >= base);
+        QCOMPARE(obj.faces[base][0], int(cubeMesh.vertices.size()) + sphereMesh.faces[0][0]);
+        // A smooth sphere shares normals between faces; nothing is written
+        // twice.
+        QVERIFY(obj.normals.size() < obj.positions.size() + 6 * 4);
 
         const QStringList mtl = QString::fromUtf8(read(dir.filePath("out.mtl"))).split('\n');
         QVERIFY(mtl.contains("newmtl Cube"));
@@ -609,13 +623,15 @@ private slots:
         const Obj obj = parseObj(dir.filePath("m.obj"));
         for (const QVector3D &n : obj.normals)
             QVERIFY(qAbs(n.length() - 1) < 1e-3f);
-        const int cubeTriangles = int(makeMesh("cube").indices.size() / 3);
-        for (int i = 0; i < cubeTriangles; ++i) {
+        for (int i = 0; i < 6; ++i) {
             const QVector<int> &f = obj.faces[i];
-            const QVector3D face = QVector3D::crossProduct(obj.positions[f[1]] - obj.positions[f[0]],
-                                                           obj.positions[f[2]] - obj.positions[f[0]]);
-            const QVector3D corners = obj.normals[f[0]] + obj.normals[f[1]] + obj.normals[f[2]];
-            QVERIFY2(QVector3D::dotProduct(face, corners) > 0, qPrintable(QString("triangle %1").arg(i)));
+            QVector3D face;
+            for (int c = 0; c < f.size(); ++c)
+                face += QVector3D::crossProduct(obj.positions[f[c]], obj.positions[f[(c + 1) % f.size()]]);
+            QVector3D corners;
+            for (int n : obj.normalsOf[i])
+                corners += obj.normals[n];
+            QVERIFY2(QVector3D::dotProduct(face, corners) > 0, qPrintable(QString("face %1").arg(i)));
         }
     }
 

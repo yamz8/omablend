@@ -5,16 +5,18 @@
 
 #include "backend.h"
 
-// Wavefront OBJ export: one `o` group per object, its mesh from makeMesh()
-// with the object's transform applied, and a material per object in an .mtl
-// file beside the .obj carrying its colour.
+// Wavefront OBJ export: one `o` group per object, its own mesh with the
+// object's transform applied, its faces as the polygons they are (a quad
+// stays a quad), the normals the viewport draws with, and a material per
+// object in an .mtl file beside the .obj carrying its colour.
 
 // scene.obj's materials go in scene.mtl.
 QString mtlPathFor(const QString &objPath);
 
 struct ObjCounts {
     int vertices = 0;
-    int triangles = 0;
+    int faces = 0;     // Polygons, as written.
+    int triangles = 0; // What they make once cut into triangles.
 };
 ObjCounts countObj(const QVector<SceneObject> &objects);
 

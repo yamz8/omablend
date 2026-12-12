@@ -567,13 +567,13 @@ private slots:
         w.click(w.item("row0"));
         QCOMPARE(w.backend.selectedId(), first);
         QVERIFY(!w.item("noSelection")->isVisible());
-        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTest::keyClick(w.window, Qt::Key_Down);
         QCOMPARE(w.backend.selectedId(), second);
         QTest::keyClick(w.window, Qt::Key_Down);
         QCOMPARE(w.backend.selectedId(), third);
         QTest::keyClick(w.window, Qt::Key_Up);
         QCOMPARE(w.backend.selectedId(), second);
-        QTest::keyClick(w.window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTest::keyClick(w.window, Qt::Key_Up);
         QCOMPARE(w.backend.selectedId(), first);
         w.click(w.item("row2"));
         QCOMPARE(w.backend.selectedId(), third);

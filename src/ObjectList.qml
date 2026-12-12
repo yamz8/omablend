@@ -29,7 +29,7 @@ ListView {
         radius: Math.min(4, theme.radius)
         color: itemSelected ? theme.colors.selection : hover.hovered ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06) : "transparent"
 
-        // The selected row stays in view when Tab walks past the bottom.
+        // The selected row stays in view when the arrows walk past the bottom.
         onItemSelectedChanged: if (itemSelected) list.positionViewAtIndex(index, ListView.Contain)
 
         // A bar on the leading edge marks the selection in the accent, which

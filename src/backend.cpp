@@ -17,7 +17,6 @@
 Backend::Backend(QObject *parent) : Backend(nullptr, parent) {}
 
 Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(parent), m_picker(picker) {
-    m_saved = sceneToJson(m_objects);
     if (m_picker) {
         connect(m_picker, &FilePicker::chosen, this, &Backend::chosen);
         connect(m_picker, &FilePicker::canceled, this, &Backend::canceled);
@@ -40,6 +39,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
     case SelectedRole: return object.id == m_selectedId;
+    case MeshRole: return QVariant::fromValue(object.mesh);
     }
     return {};
 }
@@ -47,7 +47,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> Backend::roleNames() const {
     return {{IdRole, "itemId"},       {NameRole, "itemName"},         {KindRole, "itemKind"},
             {PositionRole, "itemPosition"}, {RotationRole, "itemRotation"}, {ScaleRole, "itemScale"},
-            {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}};
+            {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"}};
 }
 
 QStringList Backend::kinds() const { return meshKinds(); }
@@ -101,9 +101,16 @@ QVariantMap Backend::get(int id) const {
 }
 
 void Backend::changed(int row) {
+    // The selection is fitted to a changed mesh before anyone hears of it,
+    // so nothing ever reads elements the mesh no longer has.
+    const bool edited = m_objects[row].id == editId();
+    if (edited)
+        trimElements();
     emit dataChanged(index(row), index(row));
     if (m_objects[row].id == m_selectedId)
         emit selectedChanged();
+    if (edited)
+        emit elementsChanged();
 }
 
 // "Cube", then "Cube 2": the first number no object of the kind has.
@@ -123,7 +130,7 @@ void Backend::insert(int row, const SceneObject &object) {
 
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
-Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId}; }
+Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, editId(), m_elementMode, m_elements}; }
 
 // Called after a change, with the scene from before it, to make it a step.
 void Backend::record(const Snapshot &before) {
@@ -148,6 +155,11 @@ void Backend::finishDrag() {
 // what came or went. Steps never reorder objects, so what stays is in the
 // same order on both sides; anything else falls back to a reset.
 void Backend::restore(const Snapshot &target) {
+    // In edit mode the elements go back to those the step was made from,
+    // when it was made on this mesh in this element mode, before the mesh
+    // changes under them.
+    if (m_editing)
+        m_elements = target.editId == m_selectedId && target.elementMode == m_elementMode ? target.elements : ElementSelection();
     const int countBefore = count();
     QSet<int> present;
     for (const SceneObject &object : m_objects)
@@ -183,14 +195,19 @@ void Backend::restore(const Snapshot &target) {
         replaceAll(target.objects);
     if (count() != countBefore)
         emit countChanged();
+    leaveEditIfGone();
 
     // Selection isn't undone, but it follows what the step touched: an object
     // that comes back is selected, as it was when it went; otherwise the
     // selection stays, or goes back to the step's own if it no longer exists.
-    if (restored >= 0)
+    // In edit mode it stays on the mesh being edited.
+    if (m_editing) {
+        checkElements();
+    } else if (restored >= 0) {
         select(restored);
-    else if (rowOf(m_selectedId) < 0)
+    } else if (rowOf(m_selectedId) < 0) {
         select(target.selectedId);
+    }
 }
 
 void Backend::replaceAll(const QVector<SceneObject> &objects) {
@@ -198,11 +215,15 @@ void Backend::replaceAll(const QVector<SceneObject> &objects) {
     m_objects = objects;
     if (rowOf(m_selectedId) < 0)
         m_selectedId = -1;
+    trimElements();
     endResetModel();
+    leaveEditIfGone();
 }
 
 void Backend::updateDirty() {
-    const bool dirty = sceneToJson(m_objects) != m_saved;
+    const bool dirty = m_objects.size() != m_saved.size()
+        || !std::equal(m_objects.cbegin(), m_objects.cend(), m_saved.cbegin(),
+                       [](const SceneObject &a, const SceneObject &b) { return a.sameContent(b); });
     if (dirty == m_dirty)
         return;
     m_dirty = dirty;
@@ -239,6 +260,7 @@ int Backend::add(const QString &kind, const QVector3D &position) {
     object.kind = kind;
     object.position = position;
     object.name = freshName(kind);
+    object.mesh = makePrimitive(kind);
     insert(count(), object);
     emit countChanged();
     record(before);
@@ -273,6 +295,7 @@ void Backend::remove(int id) {
     m_objects.remove(row);
     endRemoveRows();
     emit countChanged();
+    leaveEditIfGone();
     record(before);
     if (id == m_selectedId)
         select(-1);
@@ -351,12 +374,17 @@ void Backend::cancelTransform(int id) {
         return;
     m_dragId = -1;
     const int row = rowOf(id);
+    // An extrusion changed the selection with the mesh; it goes back too.
+    if (id == editId() && m_dragStart.editId == id && m_dragStart.elementMode == m_elementMode)
+        m_elements = m_dragStart.elements;
     for (const SceneObject &object : std::as_const(m_dragStart.objects)) {
         if (object.id == id && row >= 0 && !(m_objects[row] == object)) {
             m_objects[row] = object;
             changed(row);
         }
     }
+    if (id == editId())
+        checkElements();
     updateDirty();
 }
 
@@ -365,6 +393,7 @@ void Backend::select(int id) {
         id = -1;
     if (id == m_selectedId)
         return;
+    setEditing(false);
     const int before = rowOf(m_selectedId);
     m_selectedId = id;
     if (before >= 0)
@@ -411,6 +440,7 @@ void Backend::redo() {
 }
 
 void Backend::newScene() {
+    setEditing(false);
     m_dragId = -1;
     const int countBefore = count();
     const int selectedBefore = m_selectedId;
@@ -427,7 +457,7 @@ void Backend::newScene() {
     m_undo.clear();
     m_redo.clear();
     emit undoChanged();
-    m_saved = sceneToJson(m_objects);
+    m_saved = m_objects;
     updateDirty();
     setFilePath({});
     clearError();
@@ -452,6 +482,7 @@ bool Backend::open(const QString &path) {
     // different object.
     for (SceneObject &object : objects)
         object.id = m_nextId++;
+    setEditing(false);
     m_dragId = -1;
     const int countBefore = count();
     const int selectedBefore = m_selectedId;
@@ -468,7 +499,7 @@ bool Backend::open(const QString &path) {
     m_undo.clear();
     m_redo.clear();
     emit undoChanged();
-    m_saved = sceneToJson(m_objects);
+    m_saved = m_objects;
     updateDirty();
     setFilePath(path);
     clearError();
@@ -494,7 +525,7 @@ bool Backend::saveAs(const QString &path) {
         setError(SceneError::SaveFailed, {name.isEmpty() ? path : name, file.errorString()});
         return false;
     }
-    m_saved = data;
+    m_saved = m_objects;
     updateDirty();
     setFilePath(path);
     clearError();
@@ -594,4 +625,304 @@ void Backend::dialogFailed(const QString &detail) {
     else
         setError(SceneError::DialogFailed, {detail});
     emit finished(action, false);
+}
+
+// Edit mode.
+
+QString Backend::elementMode() const {
+    switch (m_elementMode) {
+    case VertexMode: return "vertex";
+    case EdgeMode: return "edge";
+    case FaceMode: return "face";
+    }
+    return {};
+}
+
+const SceneObject *Backend::editObject() const {
+    const int row = rowOf(editId());
+    return row < 0 ? nullptr : &m_objects[row];
+}
+
+QSet<int> Backend::coveredVertices() const {
+    const SceneObject *object = editObject();
+    if (!object)
+        return {};
+    switch (m_elementMode) {
+    case VertexMode: return m_elements.vertices;
+    case EdgeMode: return verticesOf(m_elements.edges);
+    case FaceMode: return verticesOf(object->mesh, m_elements.faces);
+    }
+    return {};
+}
+
+QSet<MeshEdge> Backend::coveredEdges() const {
+    const SceneObject *object = editObject();
+    if (!object)
+        return {};
+    switch (m_elementMode) {
+    case VertexMode: return edgesWithin(object->mesh, m_elements.vertices);
+    case EdgeMode: return m_elements.edges;
+    case FaceMode: return edgesOf(object->mesh, m_elements.faces);
+    }
+    return {};
+}
+
+QSet<int> Backend::coveredFaces() const {
+    const SceneObject *object = editObject();
+    if (!object)
+        return {};
+    switch (m_elementMode) {
+    case VertexMode: return facesWithin(object->mesh, m_elements.vertices);
+    case EdgeMode: return facesWithin(object->mesh, m_elements.edges);
+    case FaceMode: return m_elements.faces;
+    }
+    return {};
+}
+
+QVariantMap Backend::editCounts() const {
+    const SceneObject *object = editObject();
+    if (!object)
+        return {};
+    return {{"vertices", int(object->mesh.vertices.size())},
+            {"edges", int(meshEdges(object->mesh).size())},
+            {"faces", int(object->mesh.faces.size())},
+            {"selectedVertices", int(coveredVertices().size())},
+            {"selectedEdges", int(coveredEdges().size())},
+            {"selectedFaces", int(coveredFaces().size())}};
+}
+
+// Keeps only elements the edited mesh still has, after anything that may
+// have changed it, and tells the window the counts may have moved.
+void Backend::checkElements() {
+    trimElements();
+    emit elementsChanged();
+}
+
+void Backend::trimElements() {
+    const SceneObject *object = editObject();
+    if (!object) {
+        m_elements = {};
+    } else {
+        const int vertices = int(object->mesh.vertices.size()), faces = int(object->mesh.faces.size());
+        m_elements.vertices.removeIf([&](int v) { return v >= vertices; });
+        m_elements.faces.removeIf([&](int f) { return f >= faces; });
+        if (!m_elements.edges.isEmpty()) {
+            const QVector<MeshEdge> all = meshEdges(object->mesh);
+            const QSet<MeshEdge> existing(all.cbegin(), all.cend());
+            m_elements.edges.removeIf([&](const MeshEdge &edge) { return !existing.contains(edge); });
+        }
+    }
+}
+
+void Backend::leaveEditIfGone() {
+    if (m_editing && rowOf(m_selectedId) < 0)
+        setEditing(false);
+}
+
+void Backend::setEditing(bool editing) {
+    if (editing && rowOf(m_selectedId) < 0)
+        editing = false;
+    if (editing == m_editing)
+        return;
+    // A drag belongs to the mode it began in, and one cut short by leaving
+    // that mode is taken back rather than kept half done.
+    if (m_dragId >= 0)
+        cancelTransform(m_dragId);
+    m_editing = editing;
+    m_elements = {};
+    emit editingChanged();
+    emit elementsChanged();
+}
+
+void Backend::setElementMode(const QString &mode) {
+    const ElementMode to = mode == "edge" ? EdgeMode : mode == "face" ? FaceMode : mode == "vertex" ? VertexMode : m_elementMode;
+    if (to == m_elementMode)
+        return;
+    // What was selected carries over as what it covers: faces become their
+    // edges and vertices, and vertices the edges and faces they close.
+    ElementSelection converted;
+    if (to == VertexMode)
+        converted.vertices = coveredVertices();
+    else if (to == EdgeMode)
+        converted.edges = coveredEdges();
+    else
+        converted.faces = coveredFaces();
+    m_elementMode = to;
+    m_elements = converted;
+    emit elementModeChanged();
+    emit elementsChanged();
+}
+
+void Backend::setElements(const ElementSelection &elements) {
+    m_elements = {};
+    if (m_elementMode == VertexMode)
+        m_elements.vertices = elements.vertices;
+    else if (m_elementMode == EdgeMode)
+        m_elements.edges = elements.edges;
+    else
+        m_elements.faces = elements.faces;
+    checkElements();
+}
+
+void Backend::selectElement(int index, bool toggle) {
+    const SceneObject *object = editObject();
+    if (!object)
+        return;
+    auto flip = [toggle](auto &set, const auto &element) {
+        if (!toggle)
+            set = {element};
+        else if (set.contains(element))
+            set.remove(element);
+        else
+            set.insert(element);
+    };
+    if (index < 0) {
+        if (!toggle && !m_elements.isEmpty()) {
+            m_elements = {};
+            emit elementsChanged();
+        }
+        return;
+    }
+    if (m_elementMode == VertexMode && index < object->mesh.vertices.size()) {
+        flip(m_elements.vertices, index);
+    } else if (m_elementMode == FaceMode && index < object->mesh.faces.size()) {
+        flip(m_elements.faces, index);
+    } else if (m_elementMode == EdgeMode) {
+        const QVector<MeshEdge> edges = meshEdges(object->mesh);
+        if (index >= edges.size())
+            return;
+        flip(m_elements.edges, edges[index]);
+    } else {
+        return;
+    }
+    emit elementsChanged();
+}
+
+void Backend::selectAllElements() {
+    const SceneObject *object = editObject();
+    if (!object)
+        return;
+    ElementSelection all;
+    if (m_elementMode == VertexMode) {
+        for (int v = 0; v < object->mesh.vertices.size(); ++v)
+            all.vertices.insert(v);
+    } else if (m_elementMode == EdgeMode) {
+        const QVector<MeshEdge> edges = meshEdges(object->mesh);
+        all.edges = QSet<MeshEdge>(edges.cbegin(), edges.cend());
+    } else {
+        for (int f = 0; f < object->mesh.faces.size(); ++f)
+            all.faces.insert(f);
+    }
+    m_elements = all;
+    emit elementsChanged();
+}
+
+void Backend::clearElements() {
+    if (m_elements.isEmpty())
+        return;
+    m_elements = {};
+    emit elementsChanged();
+}
+
+// A finished change to the edited mesh, as one step, with the selection it
+// leaves.
+void Backend::setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements) {
+    const int row = rowOf(editId());
+    finishDrag();
+    const Snapshot before = snapshot();
+    m_objects[row].mesh = mesh;
+    m_elements = elements;
+    changed(row);
+    record(before);
+}
+
+bool Backend::deleteElements() {
+    const SceneObject *object = editObject();
+    if (!object || m_elements.isEmpty())
+        return false;
+    PolyMesh mesh;
+    if (m_elementMode == VertexMode)
+        mesh = deleteVertices(object->mesh, m_elements.vertices);
+    else if (m_elementMode == EdgeMode)
+        mesh = deleteEdges(object->mesh, m_elements.edges);
+    else
+        mesh = deleteFaces(object->mesh, m_elements.faces);
+    if (mesh == object->mesh) {
+        clearElements();
+        return false;
+    }
+    setEditedMesh(mesh, {});
+    return true;
+}
+
+bool Backend::subdivideElements() {
+    const SceneObject *object = editObject();
+    const QSet<int> faces = coveredFaces();
+    if (!object || faces.isEmpty())
+        return false;
+    QSet<int> made;
+    const PolyMesh mesh = subdivideFaces(object->mesh, faces, &made);
+    ElementSelection elements;
+    if (m_elementMode == VertexMode)
+        elements.vertices = verticesOf(mesh, made);
+    else if (m_elementMode == EdgeMode)
+        elements.edges = edgesOf(mesh, made);
+    else
+        elements.faces = made;
+    setEditedMesh(mesh, elements);
+    return true;
+}
+
+bool Backend::extrude(QVector3D *normal) {
+    const SceneObject *object = editObject();
+    if (!object)
+        return false;
+    Extrusion extrusion;
+    const QSet<int> faces = coveredFaces();
+    if (!faces.isEmpty()) {
+        extrusion = extrudeFaces(object->mesh, faces);
+    } else if (const QSet<MeshEdge> edges = coveredEdges(); !edges.isEmpty()) {
+        extrusion = extrudeEdges(object->mesh, edges);
+        if (extrusion.edges.isEmpty())
+            return false;
+    } else {
+        return false;
+    }
+    const int id = object->id;
+    if (m_dragId != id) {
+        finishDrag();
+        m_dragId = id;
+        m_dragStart = snapshot();
+    }
+    ElementSelection elements;
+    if (m_elementMode == VertexMode)
+        elements.vertices = extrusion.vertices;
+    else if (m_elementMode == EdgeMode)
+        elements.edges = extrusion.faces.isEmpty() ? extrusion.edges : edgesOf(extrusion.mesh, extrusion.faces);
+    else
+        elements.faces = extrusion.faces;
+    const int row = rowOf(id);
+    m_objects[row].mesh = extrusion.mesh;
+    m_elements = elements;
+    changed(row);
+    updateDirty();
+    if (normal)
+        *normal = extrusion.normal;
+    return true;
+}
+
+void Backend::previewMesh(int id, const PolyMesh &mesh) {
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    if (m_dragId != id) {
+        finishDrag();
+        m_dragId = id;
+        m_dragStart = snapshot();
+    }
+    if (m_objects[row].mesh == mesh)
+        return;
+    m_objects[row].mesh = mesh;
+    changed(row);
+    updateDirty();
 }

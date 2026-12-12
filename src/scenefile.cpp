@@ -3,9 +3,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <charconv>
 #include <cmath>
 
+#include "meshedit.h"
 #include "meshes.h"
 
 namespace {
@@ -40,6 +42,74 @@ bool fromArray(const QJsonValue &value, QVector3D *vector) {
 QString colorName(const QColor &color) {
     return color.name(color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb);
 }
+
+QJsonObject meshToJson(const PolyMesh &mesh) {
+    QJsonArray vertices, faces;
+    for (const QVector3D &vertex : mesh.vertices)
+        vertices << toArray(vertex);
+    for (const QVector<int> &face : mesh.faces) {
+        QJsonArray corners;
+        for (int corner : face)
+            corners << corner;
+        faces << corners;
+    }
+    return {{"vertices", vertices}, {"faces", faces}};
+}
+
+// A mesh as the file has it, or false for one that isn't whole: a vertex
+// that isn't three numbers, or a face with fewer than three corners, a
+// corner that isn't a vertex, or one corner twice. Vertices no face uses
+// are dropped, as a mesh has none.
+bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
+    const QJsonObject object = value.toObject();
+    if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
+        return false;
+    PolyMesh read;
+    for (const QJsonValue &vertex : object.value("vertices").toArray()) {
+        QVector3D point;
+        if (!fromArray(vertex, &point))
+            return false;
+        read.vertices << point;
+    }
+    for (const QJsonValue &face : object.value("faces").toArray()) {
+        if (!face.isArray())
+            return false;
+        QVector<int> corners;
+        for (const QJsonValue &corner : face.toArray()) {
+            const double number = corner.toDouble(-1);
+            if (!corner.isDouble() || number != std::floor(number) || number < 0 || number >= read.vertices.size())
+                return false;
+            corners << int(number);
+        }
+        read.faces << corners;
+    }
+    if (!isValidMesh(read))
+        return false;
+    *mesh = withoutUnusedVertices(read);
+    return true;
+}
+
+// Indented JSON puts every number on a line of its own. A list of numbers
+// (a position, a vertex, a face) reads better on one, and makes a mesh a
+// few lines per face rather than a few dozen.
+QByteArray tidy(const QByteArray &json) {
+    // A list opens with a line break, which a string can't hold unescaped,
+    // so a name that looks like a list is never touched.
+    static const QRegularExpression numbers(QStringLiteral("\\[\\n\\s*(-?[0-9][-+0-9.eE]*(?:,\\s*-?[0-9][-+0-9.eE]*)*)?\\s*\\]"));
+    static const QRegularExpression space(QStringLiteral(",\\s*"));
+    const QString text = QString::fromUtf8(json);
+    QString out;
+    out.reserve(text.size());
+    qsizetype from = 0;
+    for (auto it = numbers.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        out += QStringView(text).mid(from, match.capturedStart() - from);
+        out += '[' + match.captured(1).replace(space, ", ") + ']';
+        from = match.capturedEnd();
+    }
+    out += QStringView(text).mid(from);
+    return out.toUtf8();
+}
 } // namespace
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects) {
@@ -50,10 +120,11 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects) {
                             {"position", toArray(object.position)},
                             {"rotation", toArray(object.rotation)},
                             {"scale", toArray(object.scale)},
-                            {"color", colorName(object.color)}};
+                            {"color", colorName(object.color)},
+                            {"mesh", meshToJson(object.mesh)}};
     }
-    return QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}})
-        .toJson(QJsonDocument::Indented);
+    return tidy(QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}})
+                    .toJson(QJsonDocument::Indented));
 }
 
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error) {
@@ -110,6 +181,10 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         if (!color.startsWith('#') || !QColor::isValidColorName(color))
             return bad("color");
         object.color = QColor::fromString(color);
+        if (version.toDouble() < 2 || !entry.contains("mesh"))
+            object.mesh = makePrimitive(object.kind);
+        else if (!meshFromJson(entry.value("mesh"), &object.mesh))
+            return bad("mesh");
         read << object;
     }
     *objects = read;

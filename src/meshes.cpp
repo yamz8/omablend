@@ -1,5 +1,9 @@
 #include "meshes.h"
 
+#include <QHash>
+#include <QPointF>
+
+#include <array>
 #include <cmath>
 
 namespace {
@@ -7,147 +11,193 @@ namespace {
 const int Segments = 32;
 const float Pi = 3.14159265358979323846f;
 
-quint32 addVertex(Mesh &mesh, const QVector3D &position, const QVector3D &normal) {
-    mesh.positions << position;
-    mesh.normals << normal.normalized();
-    return quint32(mesh.positions.size() - 1);
-}
-
-void addTriangle(Mesh &mesh, quint32 a, quint32 b, quint32 c) { mesh.indices << a << b << c; }
-
-// A flat four-cornered face, its corners given counter-clockwise as seen from
-// the side the normal points to.
-void addQuad(Mesh &mesh, const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &d) {
-    const QVector3D normal = QVector3D::crossProduct(b - a, c - a);
-    const quint32 first = addVertex(mesh, a, normal);
-    addVertex(mesh, b, normal);
-    addVertex(mesh, c, normal);
-    addVertex(mesh, d, normal);
-    addTriangle(mesh, first, first + 1, first + 2);
-    addTriangle(mesh, first, first + 2, first + 3);
-}
-
-// A point on the unit-diameter circle around the Y axis.
+// A point on the circle around the Y axis.
 QVector3D ring(int segment, float radius, float y) {
-    const float angle = 2 * Pi * float(segment) / Segments;
+    const float angle = 2 * Pi * float(segment % Segments) / Segments;
     return {radius * std::cos(angle), y, radius * std::sin(angle)};
 }
 
-// A flat disc around the Y axis, facing up or down.
-void addCap(Mesh &mesh, float y, bool up) {
-    const QVector3D normal(0, up ? 1 : -1, 0);
-    const quint32 center = addVertex(mesh, {0, y, 0}, normal);
-    for (int i = 0; i <= Segments; ++i)
-        addVertex(mesh, ring(i, 0.5f, y), normal);
-    for (quint32 i = 0; i < quint32(Segments); ++i) {
-        if (up)
-            addTriangle(mesh, center, center + 2 + i, center + 1 + i);
-        else
-            addTriangle(mesh, center, center + 1 + i, center + 2 + i);
-    }
+// Segment s counts up around Y from +X toward +Z, which is clockwise seen
+// from above, so a polygon facing up lists the ring backwards.
+QVector<int> capFace(int first, bool up) {
+    QVector<int> face;
+    for (int s = 0; s < Segments; ++s)
+        face << first + (up ? Segments - 1 - s : s);
+    return face;
 }
 
-Mesh cube() {
-    Mesh mesh;
+PolyMesh cube() {
+    PolyMesh mesh;
     const float h = 0.5f;
-    addQuad(mesh, {-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h});     // +Z
-    addQuad(mesh, {h, -h, -h}, {-h, -h, -h}, {-h, h, -h}, {h, h, -h}); // -Z
-    addQuad(mesh, {h, -h, h}, {h, -h, -h}, {h, h, -h}, {h, h, h});     // +X
-    addQuad(mesh, {-h, -h, -h}, {-h, -h, h}, {-h, h, h}, {-h, h, -h}); // -X
-    addQuad(mesh, {-h, h, h}, {h, h, h}, {h, h, -h}, {-h, h, -h});     // +Y
-    addQuad(mesh, {-h, -h, -h}, {h, -h, -h}, {h, -h, h}, {-h, -h, h}); // -Y
+    // Vertex i has x, y and z positive where bits 1, 2 and 4 are set.
+    for (int i = 0; i < 8; ++i)
+        mesh.vertices << QVector3D(i & 1 ? h : -h, i & 2 ? h : -h, i & 4 ? h : -h);
+    mesh.faces = {{4, 5, 7, 6}, {1, 0, 2, 3}, {5, 1, 3, 7}, {0, 4, 6, 2}, {6, 7, 3, 2}, {0, 1, 5, 4}};
     return mesh;
 }
 
-Mesh plane() {
-    Mesh mesh;
+PolyMesh plane() {
+    PolyMesh mesh;
     const float h = 0.5f;
-    addQuad(mesh, {-h, 0, h}, {h, 0, h}, {h, 0, -h}, {-h, 0, -h});
+    mesh.vertices = {{-h, 0, h}, {h, 0, h}, {h, 0, -h}, {-h, 0, -h}};
+    mesh.faces = {{0, 1, 2, 3}};
     return mesh;
 }
 
-Mesh sphere() {
-    Mesh mesh;
+// Quads between rings of latitude, and triangles around a single vertex at
+// each pole.
+PolyMesh sphere() {
+    PolyMesh mesh;
     const int rings = Segments / 2;
-    for (int r = 0; r <= rings; ++r) {
+    mesh.vertices << QVector3D(0, 0.5f, 0);
+    for (int r = 1; r < rings; ++r) {
         const float polar = Pi * float(r) / rings;
-        for (int s = 0; s <= Segments; ++s) {
-            const QVector3D normal = ring(s, std::sin(polar), std::cos(polar));
-            addVertex(mesh, normal * 0.5f, normal);
-        }
+        for (int s = 0; s < Segments; ++s)
+            mesh.vertices << ring(s, 0.5f * std::sin(polar), 0.5f * std::cos(polar));
     }
-    const quint32 row = Segments + 1;
-    for (quint32 r = 0; r < quint32(rings); ++r) {
-        for (quint32 s = 0; s < quint32(Segments); ++s) {
-            const quint32 a = r * row + s, b = a + row;
-            addTriangle(mesh, a, a + 1, b);
-            addTriangle(mesh, a + 1, b + 1, b);
-        }
-    }
+    mesh.vertices << QVector3D(0, -0.5f, 0);
+    const int bottom = int(mesh.vertices.size()) - 1;
+    auto at = [](int r, int s) { return 1 + (r - 1) * Segments + s % Segments; };
+    for (int s = 0; s < Segments; ++s)
+        mesh.faces << QVector<int>{0, at(1, s + 1), at(1, s)};
+    for (int r = 1; r + 1 < rings; ++r)
+        for (int s = 0; s < Segments; ++s)
+            mesh.faces << QVector<int>{at(r, s), at(r, s + 1), at(r + 1, s + 1), at(r + 1, s)};
+    for (int s = 0; s < Segments; ++s)
+        mesh.faces << QVector<int>{at(rings - 1, s), at(rings - 1, s + 1), bottom};
     return mesh;
 }
 
-// The sloped or straight wall between a bottom ring and a top ring.
-void addWall(Mesh &mesh, float bottomRadius, float topRadius) {
-    const quint32 first = quint32(mesh.positions.size());
-    // The wall leans in by the difference in radius over its unit height.
-    const float lean = bottomRadius - topRadius;
-    for (int s = 0; s <= Segments; ++s) {
-        const QVector3D out = ring(s, 1, 0);
-        const QVector3D normal(out.x(), lean, out.z());
-        addVertex(mesh, ring(s, bottomRadius, -0.5f), normal);
-        addVertex(mesh, ring(s, topRadius, 0.5f), normal);
+PolyMesh cylinder() {
+    PolyMesh mesh;
+    for (int s = 0; s < Segments; ++s)
+        mesh.vertices << ring(s, 0.5f, -0.5f);
+    for (int s = 0; s < Segments; ++s)
+        mesh.vertices << ring(s, 0.5f, 0.5f);
+    for (int s = 0; s < Segments; ++s) {
+        const int next = (s + 1) % Segments;
+        mesh.faces << QVector<int>{s, Segments + s, Segments + next, next};
     }
-    for (quint32 s = 0; s < quint32(Segments); ++s) {
-        const quint32 a = first + s * 2;
-        addTriangle(mesh, a, a + 1, a + 2);
-        addTriangle(mesh, a + 1, a + 3, a + 2);
-    }
-}
-
-Mesh cylinder() {
-    Mesh mesh;
-    addWall(mesh, 0.5f, 0.5f);
-    addCap(mesh, 0.5f, true);
-    addCap(mesh, -0.5f, false);
+    mesh.faces << capFace(Segments, true) << capFace(0, false);
     return mesh;
 }
 
-Mesh cone() {
-    Mesh mesh;
-    addWall(mesh, 0.5f, 0);
-    addCap(mesh, -0.5f, false);
+PolyMesh cone() {
+    PolyMesh mesh;
+    for (int s = 0; s < Segments; ++s)
+        mesh.vertices << ring(s, 0.5f, -0.5f);
+    mesh.vertices << QVector3D(0, 0.5f, 0);
+    for (int s = 0; s < Segments; ++s)
+        mesh.faces << QVector<int>{s, Segments, (s + 1) % Segments};
+    mesh.faces << capFace(0, false);
     return mesh;
 }
 
-Mesh torus() {
-    Mesh mesh;
+PolyMesh torus() {
+    PolyMesh mesh;
     const float major = 0.375f, minor = 0.125f;
     const int tube = Segments / 2;
-    for (int s = 0; s <= Segments; ++s) {
+    for (int s = 0; s < Segments; ++s) {
         const QVector3D out = ring(s, 1, 0);
-        for (int t = 0; t <= tube; ++t) {
+        for (int t = 0; t < tube; ++t) {
             const float angle = 2 * Pi * float(t) / tube;
-            const QVector3D normal = out * std::cos(angle) + QVector3D(0, std::sin(angle), 0);
-            addVertex(mesh, out * major + normal * minor, normal);
+            mesh.vertices << out * major + (out * std::cos(angle) + QVector3D(0, std::sin(angle), 0)) * minor;
         }
     }
-    const quint32 row = tube + 1;
-    for (quint32 s = 0; s < quint32(Segments); ++s) {
-        for (quint32 t = 0; t < quint32(tube); ++t) {
-            const quint32 a = s * row + t, b = a + row;
-            addTriangle(mesh, a, a + 1, b);
-            addTriangle(mesh, a + 1, b + 1, b);
-        }
-    }
+    auto at = [tube](int s, int t) { return (s % Segments) * tube + t % tube; };
+    for (int s = 0; s < Segments; ++s)
+        for (int t = 0; t < tube; ++t)
+            mesh.faces << QVector<int>{at(s, t), at(s, t + 1), at(s + 1, t + 1), at(s + 1, t)};
     return mesh;
+}
+
+// The polygon cut into triangles by ear clipping, in its own plane, as
+// triples of corner numbers. Ears are cut only where the corner is convex
+// and no other corner lies inside, so a polygon pushed out of shape by
+// editing still fills only itself. Corners on a straight line, which
+// subdividing a neighbour leaves, are never cut alone, so they make no
+// sliver triangles while there is any other choice.
+QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVector3D &normal) {
+    const int n = int(points.size());
+    QVector<std::array<int, 3>> triangles;
+    if (n < 3)
+        return triangles;
+    if (n == 3 || normal.lengthSquared() < 1e-20f) {
+        for (int i = 1; i + 1 < n; ++i)
+            triangles.append({0, i, i + 1});
+        return triangles;
+    }
+    // A basis for the plane, turned so the polygon runs counter-clockwise.
+    const QVector3D w = normal.normalized();
+    const QVector3D u = (std::abs(w.x()) < 0.9f ? QVector3D::crossProduct(w, {1, 0, 0}) : QVector3D::crossProduct(w, {0, 1, 0})).normalized();
+    const QVector3D v = QVector3D::crossProduct(w, u);
+    QVector<QPointF> p;
+    double extent = 0;
+    for (const QVector3D &point : points) {
+        p << QPointF(QVector3D::dotProduct(point, u), QVector3D::dotProduct(point, v));
+        extent = qMax(extent, qMax(std::abs(p.last().x()), std::abs(p.last().y())));
+    }
+    const double eps = 1e-10 * qMax(extent * extent, 1e-12);
+    auto cross = [&](int a, int b, int c) {
+        return (p[b].x() - p[a].x()) * (p[c].y() - p[a].y()) - (p[b].y() - p[a].y()) * (p[c].x() - p[a].x());
+    };
+    // On the triangle's edge counts as inside: a corner lying on the cut
+    // would be left with a sliver, or folded over, after it.
+    auto inside = [&](int a, int b, int c, int q) {
+        if (p[q] == p[a] || p[q] == p[b] || p[q] == p[c])
+            return false;
+        return cross(a, b, q) >= -eps && cross(b, c, q) >= -eps && cross(c, a, q) >= -eps;
+    };
+
+    QVector<int> left;
+    for (int i = 0; i < n; ++i)
+        left << i;
+    while (left.size() > 3) {
+        const int m = int(left.size());
+        int cut = -1;
+        for (int i = 0; i < m && cut < 0; ++i) {
+            const int a = left[(i + m - 1) % m], b = left[i], c = left[(i + 1) % m];
+            if (cross(a, b, c) <= eps)
+                continue;
+            bool empty = true;
+            for (int q : std::as_const(left)) {
+                if (q != a && q != b && q != c && inside(a, b, c, q)) {
+                    empty = false;
+                    break;
+                }
+            }
+            if (empty)
+                cut = i;
+        }
+        // Nothing convex and empty is left: the rest is a straight line or
+        // folded over itself, and any cut is as good as another.
+        if (cut < 0) {
+            for (int i = 0; i < m && cut < 0; ++i)
+                if (std::abs(cross(left[(i + m - 1) % m], left[i], left[(i + 1) % m])) <= eps)
+                    cut = i;
+            if (cut < 0) {
+                for (int i = 1; i + 1 < m; ++i)
+                    triangles.append({left[0], left[i], left[i + 1]});
+                return triangles;
+            }
+        }
+        triangles.append({left[(cut + m - 1) % m], left[cut], left[(cut + 1) % m]});
+        left.remove(cut);
+    }
+    triangles.append({left[0], left[1], left[2]});
+    return triangles;
+}
+
+float cornerAngle(const QVector3D &previous, const QVector3D &at, const QVector3D &next) {
+    const QVector3D a = (previous - at).normalized(), b = (next - at).normalized();
+    return std::acos(qBound(-1.0f, QVector3D::dotProduct(a, b), 1.0f));
 }
 
 } // namespace
 
 QStringList meshKinds() { return {"cube", "sphere", "cylinder", "cone", "torus", "plane"}; }
 
-Mesh makeMesh(const QString &kind) {
+PolyMesh makePrimitive(const QString &kind) {
     if (kind == "cube")
         return cube();
     if (kind == "sphere")
@@ -162,3 +212,97 @@ Mesh makeMesh(const QString &kind) {
         return plane();
     return {};
 }
+
+QVector3D faceNormal(const PolyMesh &mesh, int face) {
+    const QVector<int> &corners = mesh.faces[face];
+    // Measured from the centre, which keeps the sum precise far from the
+    // origin.
+    const QVector3D center = faceCenter(mesh, face);
+    QVector3D sum;
+    for (qsizetype i = 0; i < corners.size(); ++i) {
+        const QVector3D a = mesh.vertices[corners[i]] - center;
+        const QVector3D b = mesh.vertices[corners[(i + 1) % corners.size()]] - center;
+        sum += QVector3D::crossProduct(a, b);
+    }
+    return sum.lengthSquared() < 1e-24f ? QVector3D() : sum.normalized();
+}
+
+QVector3D faceCenter(const PolyMesh &mesh, int face) {
+    const QVector<int> &corners = mesh.faces[face];
+    QVector3D sum;
+    for (int corner : corners)
+        sum += mesh.vertices[corner];
+    return corners.isEmpty() ? sum : sum / float(corners.size());
+}
+
+QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh) {
+    const qsizetype faceCount = mesh.faces.size();
+    QVector<QVector3D> normals(faceCount);
+    for (int f = 0; f < faceCount; ++f)
+        normals[f] = faceNormal(mesh, f);
+
+    // Every corner at each vertex, as its face and its angle there.
+    struct Corner {
+        int face;
+        float angle;
+    };
+    QVector<QVector<Corner>> around(mesh.vertices.size());
+    for (int f = 0; f < faceCount; ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        const qsizetype n = face.size();
+        for (qsizetype c = 0; c < n; ++c) {
+            const QVector3D &previous = mesh.vertices[face[(c + n - 1) % n]];
+            const QVector3D &next = mesh.vertices[face[(c + 1) % n]];
+            around[face[c]] << Corner{f, cornerAngle(previous, mesh.vertices[face[c]], next)};
+        }
+    }
+
+    const float limit = std::cos(smoothAngle * Pi / 180);
+    QVector<QVector<QVector3D>> result(faceCount);
+    for (int f = 0; f < faceCount; ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        QVector<QVector3D> &out = result[f];
+        out.resize(face.size());
+        for (qsizetype c = 0; c < face.size(); ++c) {
+            QVector3D sum;
+            for (const Corner &corner : std::as_const(around[face[c]]))
+                if (QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit)
+                    sum += normals[corner.face] * corner.angle;
+            // A face with no area has no direction of its own to share.
+            out[c] = sum.lengthSquared() > 1e-24f ? sum.normalized() : normals[f];
+        }
+    }
+    return result;
+}
+
+Mesh triangulate(const PolyMesh &mesh) {
+    Mesh out;
+    const QVector<QVector<QVector3D>> normals = cornerNormals(mesh);
+    // The drawn vertices made so far for each mesh vertex, to share one
+    // between corners that have the same normal.
+    QHash<int, QVector<quint32>> made;
+    auto vertexFor = [&](int vertex, const QVector3D &normal) {
+        QVector<quint32> &list = made[vertex];
+        for (quint32 index : std::as_const(list))
+            if ((out.normals[index] - normal).lengthSquared() < 1e-10f)
+                return index;
+        out.positions << mesh.vertices[vertex];
+        out.normals << normal;
+        list << quint32(out.positions.size() - 1);
+        return list.last();
+    };
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const QVector<int> &face = mesh.faces[f];
+        QVector<QVector3D> points;
+        for (int corner : face)
+            points << mesh.vertices[corner];
+        for (const auto &triangle : earClip(points, faceNormal(mesh, f))) {
+            for (int corner : triangle)
+                out.indices << vertexFor(face[corner], normals[f][corner]);
+            out.faceOf << f;
+        }
+    }
+    return out;
+}
+
+Mesh makeMesh(const QString &kind) { return triangulate(makePrimitive(kind)); }
