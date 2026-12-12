@@ -165,6 +165,20 @@ void SelectionBoxGeometry::setMesh(const QVariant &value) {
     emit meshChanged();
 }
 
+void MeshWireGeometry::setMesh(const QVariant &value) {
+    const PolyMesh mesh = value.value<PolyMesh>();
+    if (m_built && mesh == m_mesh)
+        return;
+    m_mesh = mesh;
+    m_built = true;
+    QVector<QVector3D> points;
+    for (const MeshEdge &edge : meshEdges(mesh))
+        points << mesh.vertices[edge.a] << mesh.vertices[edge.b];
+    m_lines = int(points.size() / 2);
+    setLines(this, points);
+    emit meshChanged();
+}
+
 EditOverlayGeometry::EditOverlayGeometry(QQuick3DObject *parent) : QQuick3DGeometry(parent) { rebuild(); }
 
 QObject *EditOverlayGeometry::scene() const { return m_backend; }

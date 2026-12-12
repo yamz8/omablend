@@ -3,9 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The active object's properties: its name, its transform as X/Y/Z fields,
-// and its color, as swatches from the theme and a hex field. With several
-// objects selected it says how many: the name and transform are the active
-// object's, and a color goes to all of them. In edit mode what is selected
+// its color, as swatches from the theme and a hex field, and its material.
+// With several objects selected it says how many: the name and transform
+// are the active object's, and a color or material goes to all of them. In edit mode what is selected
 // of its mesh comes first. With nothing selected it says so.
 Item {
     id: panel
@@ -65,7 +65,7 @@ Item {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
-                text: qsTr("Name and transform edit %1. A color goes to all of them.").arg(panel.hasSelection ? panel.selected.name : "")
+                text: qsTr("Name and transform edit %1. A color or material goes to all of them.").arg(panel.hasSelection ? panel.selected.name : "")
                 font.pixelSize: 12
                 color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
             }
@@ -174,6 +174,13 @@ Item {
                     onCommit: (id, text) => panel.applyColor(colorField.editIds, text)
                 }
             }
+        }
+
+        MaterialSection {
+            objectName: "materialSection"
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            keyHome: panel.keyHome
         }
     }
 

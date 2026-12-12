@@ -94,6 +94,31 @@ private:
     bool m_built = false;
 };
 
+// Every edge of a mesh as a line, for the wireframe view: a quad's four
+// sides and no diagonal, as the mesh has them. mesh is the PolyMesh the
+// scene's itemMesh role holds.
+class MeshWireGeometry : public QQuick3DGeometry {
+    Q_OBJECT
+    Q_PROPERTY(QVariant mesh READ mesh WRITE setMesh NOTIFY meshChanged)
+    // How many lines it holds, for tests that can't see it drawn.
+    Q_PROPERTY(int lineCount READ lineCount NOTIFY meshChanged)
+
+public:
+    explicit MeshWireGeometry(QQuick3DObject *parent = nullptr) : QQuick3DGeometry(parent) {}
+
+    QVariant mesh() const { return QVariant::fromValue(m_mesh); }
+    void setMesh(const QVariant &mesh);
+    int lineCount() const { return m_lines; }
+
+signals:
+    void meshChanged();
+
+private:
+    PolyMesh m_mesh;
+    bool m_built = false;
+    int m_lines = 0;
+};
+
 // Edit mode drawn over the edited object, in the scene's own space: its
 // edges and, in vertex mode, its vertices as "wire", or the selected faces
 // as "faces" for a see-through tint. Edges and vertices keep a width on

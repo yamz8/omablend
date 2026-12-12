@@ -3,6 +3,7 @@
 #include <qqml.h>
 
 #include "orbitcamera.h"
+#include "studioprobe.h"
 #include "meshgeometry.h"
 #include "transformtool.h"
 #include "viewportgeometry.h"
@@ -13,6 +14,8 @@ void registerQmlTypes() {
     qmlRegisterType<AxisLineGeometry>("Omablend", 1, 0, "AxisLineGeometry");
     qmlRegisterType<SelectionBoxGeometry>("Omablend", 1, 0, "SelectionBoxGeometry");
     qmlRegisterType<EditOverlayGeometry>("Omablend", 1, 0, "EditOverlayGeometry");
+    qmlRegisterType<MeshWireGeometry>("Omablend", 1, 0, "MeshWireGeometry");
+    qmlRegisterType<StudioProbe>("Omablend", 1, 0, "StudioProbe");
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
 }

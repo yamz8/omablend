@@ -43,6 +43,27 @@ Item {
     readonly property color editedColor: backend.selected.color !== undefined ? backend.selected.color : "#b8bcc4"
     readonly property bool darkObject: 0.299 * editedColor.r + 0.587 * editedColor.g + 0.114 * editedColor.b < 0.4
 
+    // How the scene is drawn: "solid", colours under neutral studio lights;
+    // "wireframe", every edge and no surface; "material", the whole material
+    // lit by an image of a studio. A setting of the view, not the scene:
+    // never saved and never undone. Z goes to the next, Shift+Z back.
+    readonly property var viewModes: ["solid", "wireframe", "material"]
+    property string viewMode: "solid"
+    function cycleViewMode(step) {
+        const at = viewModes.indexOf(viewMode)
+        viewMode = viewModes[(at + step + viewModes.length) % viewModes.length]
+    }
+
+    // A line in the wireframe: the object's own colour, taken halfway to the
+    // theme's foreground when it is too near the background to see, as a
+    // light grey or yellow is on a light theme, so it keeps its hue.
+    function wireColor(color) {
+        const lightness = c => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+        if (Math.abs(lightness(color) - lightness(theme.background)) >= 0.3)
+            return color
+        return Qt.tint(color, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.55))
+    }
+
     function axisColor(axis) {
         return axis === "x" ? theme.colors.red : axis === "y" ? theme.colors.green
              : axis === "z" ? theme.colors.blue : theme.accent
@@ -111,6 +132,10 @@ Item {
     Shortcut { sequence: "Alt+3"; enabled: viewport.free; onActivated: orbit.view("right") }
     Shortcut { sequence: "Alt+7"; enabled: viewport.free; onActivated: orbit.view("top") }
     Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.reset() }
+    // Z locks the axis while a transform is on, so it changes the view mode
+    // only while the keyboard is free.
+    Shortcut { sequence: "Z"; enabled: viewport.free; onActivated: viewport.cycleViewMode(1) }
+    Shortcut { sequence: "Shift+Z"; enabled: viewport.free; onActivated: viewport.cycleViewMode(-1) }
     Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameSelected() }
 
     // Edit mode's own keys. Each key has one shortcut on at a time: X and
@@ -138,6 +163,18 @@ Item {
             backgroundMode: Q3D.SceneEnvironment.Color
             antialiasingMode: Q3D.SceneEnvironment.MSAA
             antialiasingQuality: Q3D.SceneEnvironment.High
+            // The material preview lights the scene with the studio image
+            // below as well as the lights, and metal reflects it. The
+            // background stays the theme's.
+            lightProbe: viewport.viewMode === "material" ? studio : null
+            probeExposure: 0.7
+        }
+
+        // The studio the material preview is lit by and metal reflects,
+        // made in code: see studioprobe.h.
+        Q3D.Texture {
+            id: studio
+            textureData: StudioProbe {}
         }
 
         Q3D.PerspectiveCamera {
@@ -149,17 +186,23 @@ Item {
             clipFar: 2000
 
             // A soft light from the eye, so the faces the key light misses
-            // still show their shape rather than going flat.
-            Q3D.DirectionalLight { brightness: 0.35 }
+            // still show their shape rather than going flat. The material
+            // preview has the studio image for that.
+            Q3D.DirectionalLight { brightness: 0.35; visible: viewport.viewMode !== "material" }
         }
 
         // The key light, from above and in front of the first view, with
         // ambient light so no face is ever black, on light themes or dark.
+        // In the material preview it is softer, with no ambient light of
+        // its own, as the studio image lights every side already.
         Q3D.DirectionalLight {
             eulerRotation: Qt.vector3d(-50, 20, 0)
-            brightness: 0.85
-            ambientColor: Qt.rgba(0.3, 0.3, 0.32, 1)
+            brightness: viewport.viewMode === "material" ? 0.9 : 0.85
+            ambientColor: viewport.viewMode === "material" ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(0.3, 0.3, 0.32, 1)
         }
+        // The scene's own lights, once it has them, belong to the material
+        // preview: there they take over from the studio lights above, which
+        // the solid and wireframe views keep.
 
         Q3D.Model {
             geometry: GroundGridGeometry {
@@ -185,17 +228,32 @@ Item {
                 required property bool itemSelected
                 required property bool itemActive
                 required property bool itemVisible
+                required property real itemMetallic
+                required property real itemRoughness
+                required property real itemEmission
+                required property string itemShading
 
                 visible: itemVisible
-                geometry: MeshGeometry { mesh: itemMesh }
+                geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
-                materials: Q3D.PrincipledMaterial {
-                    baseColor: itemColor
-                    roughness: 0.6
-                    // A plane is seen from below as well.
-                    cullMode: Q3D.Material.NoCulling
+                materials: ObjectMaterial {
+                    viewMode: viewport.viewMode
+                    color: itemColor
+                    metallic: itemMetallic
+                    roughness: itemRoughness
+                    emission: itemEmission
+                }
+
+                // The wireframe: the mesh's edges, where the surface was.
+                Q3D.Model {
+                    visible: viewport.viewMode === "wireframe"
+                    geometry: MeshWireGeometry { mesh: itemMesh }
+                    materials: Q3D.PrincipledMaterial {
+                        lighting: Q3D.PrincipledMaterial.NoLighting
+                        baseColor: viewport.wireColor(itemColor)
+                    }
                 }
 
                 // The selection: a box in the accent around each selected
@@ -240,7 +298,10 @@ Item {
                 selectedColor: theme.accent
                 // Dark lines on a light object and light ones on a dark
                 // one, whatever the theme; the accent stands out from both.
-                color: viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+                // In the wireframe there is no surface behind them, only the
+                // background.
+                color: viewport.viewMode === "wireframe" ? theme.foreground
+                     : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
             }
             materials: Q3D.PrincipledMaterial {
                 lighting: Q3D.PrincipledMaterial.NoLighting

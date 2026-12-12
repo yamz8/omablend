@@ -27,14 +27,17 @@ ApplicationWindow {
     // The keyboard belongs to a text field or a popup: the window's
     // single-key shortcuts, and the viewport's, are off, or typing a G in a
     // name would start a move.
-    readonly property bool typing: activeFocusItem instanceof TextInput
+    // A control that takes single keys itself (the shading choice) says so
+    // with a holdsKeys property, which no other item has.
+    function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
+    readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
         || addMenu.active || help.active || unsavedDialog.active || exportMenu.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
     // the object under the pointer mid-drag would pull it out from under it.
     // And while a save through the file dialog is out, so nothing replaces
     // what waits on it, or an open, which would replace what was made meanwhile.
-    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave && !awaitingOpen
+    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave && !awaitingOpen && !awaitingExport
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -87,13 +90,16 @@ ApplicationWindow {
     property var pending: null
     property bool awaitingSave: false
     property bool awaitingOpen: false
+    // An export's dialog is out: an edit made meanwhile would land in the
+    // file, which was asked for as the scene stood.
+    property bool awaitingExport: false
     property bool closeConfirmed: false
 
     // While a file dialog is out the window's content takes no clicks and
     // no keyboard, as its keys already wait: an edit made meanwhile would be
     // missing from the save, or replaced by the open. The keyboard goes back
     // to the viewport once the dialog answers.
-    readonly property bool awaitingDialog: awaitingSave || awaitingOpen
+    readonly property bool awaitingDialog: awaitingSave || awaitingOpen || awaitingExport
     onAwaitingDialogChanged: if (!awaitingDialog && !typing) viewport.forceActiveFocus()
 
     // Runs the action now when nothing would be lost, else asks first.
@@ -130,6 +136,8 @@ ApplicationWindow {
         function onFinished(action, ok) {
             if (action === "open" || action === "import")
                 win.awaitingOpen = false
+            if (action === "export")
+                win.awaitingExport = false
             if (action !== "save" || !win.awaitingSave)
                 return
             const next = win.pending
@@ -144,7 +152,7 @@ ApplicationWindow {
     // window is too short to show them all.
     onActiveFocusItemChanged: {
         const field = activeFocusItem
-        if (!(field instanceof TextInput))
+        if (!(field instanceof TextInput) && !holdsKeys(field))
             return
         for (let up = field; up; up = up.parent) {
             if (up === properties) {
@@ -200,7 +208,7 @@ ApplicationWindow {
                         // Nor while a save or an open is out: one would
                         // save an object halfway through a grab, the other
                         // drop it.
-                        keysEnabled: !win.typing && !win.awaitingSave && !win.awaitingOpen
+                        keysEnabled: !win.typing && !win.awaitingSave && !win.awaitingOpen && !win.awaitingExport
                         // The 3D view is the same in every language: only
                         // the panels around it mirror.
                         LayoutMirroring.enabled: false
@@ -333,6 +341,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 mode: viewport.mode
                 axis: viewport.axis
+                viewMode: viewport.viewMode
             }
         }
     }
@@ -350,6 +359,8 @@ ApplicationWindow {
         objectName: "exportMenu"
         rightToLeft: win.rightToLeft
         onChosen: format => {
+            // Set before asking: without a dialog it answers at once.
+            win.awaitingExport = true
             if (format === "glb")
                 backend.chooseExportGltf()
             else if (format === "stl")

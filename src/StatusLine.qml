@@ -6,7 +6,8 @@ import QtQuick.Layouts
 // changes, how many objects there are and how many are selected when that is
 // more than one, and either what went wrong or, while
 // a transform is being dragged out, the keys that steer it. In edit mode it
-// names the element mode and lists edit mode's keys.
+// names the element mode and lists edit mode's keys. It names the view mode
+// beside the mode, and says when an import is being read or left faces out.
 Rectangle {
     id: status
 
@@ -14,6 +15,8 @@ Rectangle {
     // it is locked to ("", "x", "y", "z").
     property string mode
     property string axis
+    // The viewport's view mode: "solid", "wireframe" or "material".
+    property string viewMode: "solid"
 
     implicitHeight: 28
     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05)
@@ -52,6 +55,11 @@ Rectangle {
         return qsTr("Edit mode: vertices")
     }
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+    readonly property string viewText: viewMode === "wireframe" ? qsTr("Wireframe")
+                                     : viewMode === "material" ? qsTr("Material preview") : qsTr("Solid")
+    // What is still worth saying when nothing has gone wrong: an import
+    // under way, which holds the keys, or what the last one left out.
+    readonly property string noticeText: backend.importing ? qsTr("Reading the OBJ file…") : backend.notice
 
     RowLayout {
         anchors.fill: parent
@@ -65,6 +73,12 @@ Rectangle {
             font.pixelSize: 12
             font.bold: backend.editing
             color: backend.editing ? theme.accent : status.muted
+        }
+        Label {
+            objectName: "statusView"
+            text: status.viewText
+            font.pixelSize: 12
+            color: status.muted
         }
 
         // During a transform the line is all about it.
@@ -113,12 +127,22 @@ Rectangle {
             font.pixelSize: 12
             color: theme.colors.red
         }
+        Label {
+            objectName: "statusNotice"
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            visible: status.mode === "" && backend.error === "" && status.noticeText !== ""
+            text: status.noticeText
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            color: theme.accent
+        }
         // Edit mode's keys, while there is nothing more pressing to say.
         Label {
             objectName: "statusEditHint"
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
-            visible: status.mode === "" && backend.error === "" && backend.editing
+            visible: status.mode === "" && backend.error === "" && status.noticeText === "" && backend.editing
             text: qsTr("1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done")
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -126,7 +150,7 @@ Rectangle {
         }
         Item {
             Layout.fillWidth: true
-            visible: status.mode === "" && backend.error === "" && !backend.editing
+            visible: status.mode === "" && backend.error === "" && status.noticeText === "" && !backend.editing
         }
         Label {
             visible: status.mode === ""
