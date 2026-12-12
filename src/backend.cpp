@@ -650,9 +650,9 @@ void Backend::chooseExportStl() { m_exportFormat = "stl", choose("export"); }
 void Backend::chooseImportObj() {
     // The window waits on an import, so this is only a guard: a second
     // would land its objects in the middle of the first's.
+    // The running one finishes for both, so the window's wait ends once.
     if (m_importing) {
         setError(SceneError::ImportBusy);
-        emit finished("import", false);
         return;
     }
     choose("import");

@@ -70,6 +70,10 @@ bool parseFloat(Span word, float *value) {
 // the same as Unix ones. The number is the line's first in the file.
 template <typename Take> void eachLine(const QByteArray &data, Take take) {
     const char *p = data.constData(), *end = p + data.size();
+    // A byte order mark, which some Windows tools write, would otherwise
+    // hide the first statement.
+    if (data.startsWith("\xEF\xBB\xBF"))
+        p += 3;
     QByteArray joined;
     int number = 0, first = 0;
     while (p < end) {

@@ -22,7 +22,7 @@
 struct SceneObject {
     int id = 0;
     QString name;
-    QString kind; // One of meshKinds().
+    QString kind; // One of meshKinds(), or importedKind.
     QVector3D position;
     QVector3D rotation;
     QVector3D scale{1, 1, 1};

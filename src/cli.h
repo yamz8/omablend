@@ -3,7 +3,7 @@
 #include <QStringList>
 
 // The command line, after Hype's src/cli.cpp: `omablend [open] [scene]` opens
-// the window, and check, export, skill, help, --help, and --version run
+// the window, and check, export, import, skill, help, --help, and --version run
 // without a display, for scripts and agents.
 
 // Whether these arguments (the program's name left out) open the window.

@@ -29,9 +29,11 @@
 // maxObjBytes, a `v` whose coordinates aren't three finite numbers, a face
 // naming a vertex that doesn't exist, and a file with no faces at all.
 
-// 64 MiB: a little over a million triangles as most tools write them,
-// already more than the window draws comfortably, and well inside what one
-// undo step and a save can hold.
+// 64 MiB. A grid written with texture coordinates and normals, as most
+// tools write, holds about a million triangles in that. Measured, importing
+// such a file and saving the scene took about 3 s and peaked near 900 MB,
+// and opening that scene again under a second. Larger files would make every
+// save of the scene, which runs on the window's thread, stall for longer.
 constexpr qint64 maxObjBytes = 64ll * 1024 * 1024;
 
 struct ObjImport {

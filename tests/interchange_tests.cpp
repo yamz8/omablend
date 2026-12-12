@@ -567,6 +567,15 @@ private slots:
         QCOMPARE(result.objects[0].position + result.objects[0].mesh.vertices[1], QVector3D(1, 0, 0));
     }
 
+    void importSkipsAByteOrderMark() {
+        // Left in, it would hide the first vertex and shift every face.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("bom.obj"), "\xEF\xBB\xBFv 0 0 0\nv 1 0 0\nv 0 1 0\nv 5 5 5\nf 1 2 3\n"));
+        const ObjImport result = readObj(dir.filePath("bom.obj"));
+        QVERIFY(result.ok());
+        QCOMPARE(result.objects[0].position, QVector3D(0.5f, 0.5f, 0));
+    }
+
     void importReadsPointsWhateverTheLocale() {
         // A Danish desktop writes 0,5; the file says 0.5 either way.
         QTemporaryDir dir;
@@ -987,7 +996,13 @@ private slots:
         QVERIFY(backend.importing());
         QCOMPARE(backend.count(), 1);
         QVERIFY(finished.isEmpty());
+        // A second asks nothing and says why; the first finishes for both.
+        backend.chooseImportObj();
+        QCOMPARE(picker.asked.size(), 1);
+        QCOMPARE(backend.errorKind().kind, SceneError::ImportBusy);
+        QVERIFY(finished.isEmpty());
         QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(backend.error().isEmpty());
         QCOMPARE(finished.last(), (QVariantList{"import", true}));
         QVERIFY(!backend.importing());
         QCOMPARE(importing.count(), 2);
