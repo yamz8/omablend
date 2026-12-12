@@ -26,10 +26,10 @@ add_executable(omablend src/main.cpp src/resources.qrc src/cli.qrc)
 target_link_libraries(omablend PRIVATE omablend_core)
 
 # One test binary per part of the app: the window with the theme, the
-# translator and the catalogs; the scene; and the viewport. Each loads the
-# real QML, so each carries the resources.
+# translator and the catalogs; the scene; the viewport; and the flows that
+# cross all three. Each loads the real QML, so each carries the resources.
 enable_testing()
-foreach(test omablend_tests scene_tests viewport_tests)
+foreach(test omablend_tests scene_tests viewport_tests flow_tests)
   add_executable(${test} tests/${test}.cpp src/resources.qrc)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_test(NAME ${test} COMMAND ${test})

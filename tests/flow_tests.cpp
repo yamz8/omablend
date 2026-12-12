@@ -1,0 +1,1107 @@
+// The flows that cross the scene, the viewport and the window: saving,
+// opening and exporting through the file dialog, the question before work is
+// lost, undo from the keyboard, and transforms in the viewport landing in the
+// scene's undo. The real Main.qml with the real Theme, Translator and
+// Backend, a fake file dialog answering in the desktop's place, and temp
+// folders for every file. Every test fails on any QML warning.
+//
+// Tests run on Qt Quick's software renderer, where Qt Quick 3D draws nothing,
+// so nothing here looks at pixels: picking and the transform maths are C++,
+// and the window's part is only to hand them the pointer and the keys.
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "backend.h"
+#include "filepicker.h"
+#include "orbitcamera.h"
+#include "qmltypes.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+QByteArray read(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Answers in place of the desktop's dialog: it keeps every request, and the
+// test answers the last one through the picker's signals.
+class FakePicker : public FilePicker {
+public:
+    using FilePicker::FilePicker;
+    void openScene(const QString &folder) override { asked << "open", suggested << folder; }
+    void saveScene(const QString &path) override { asked << "save", suggested << path; }
+    void exportObj(const QString &path) override { asked << "export", suggested << path; }
+
+    QString last() const { return asked.value(asked.size() - 1); }
+    void choose(const QString &path) { emit chosen(QUrl::fromLocalFile(path)); }
+    void dismiss() { emit canceled(); }
+
+    QStringList asked, suggested;
+};
+
+// The window's item with this objectName. What a Repeater, ListView or Loader
+// makes isn't a QObject child of the window, so walk the items.
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+QVector3D position(const Backend &backend, int id) { return backend.get(id).value("position").value<QVector3D>(); }
+
+// How many steps undo holds, counted by taking them all back and redoing
+// them, which leaves the scene as it was.
+int undoSteps(Backend &backend) {
+    int steps = 0;
+    for (; backend.canUndo(); ++steps)
+        backend.undo();
+    for (int i = 0; i < steps; ++i)
+        backend.redo();
+    return steps;
+}
+
+// The real window with a fake file dialog, as main.cpp wires it.
+struct Flow {
+    QTemporaryDir dir;
+    Translator translator;
+    Theme theme;
+    FakePicker picker;
+    Backend backend{&picker};
+    QQmlApplicationEngine engine;
+    QStringList warnings;
+    QQuickWindow *window = nullptr;
+
+    Flow()
+        : translator((write(dir.filePath("language"), "en\n"), dir.filePath("language"))),
+          theme(dir.filePath("omarchy")) {
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+        QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+    }
+    ~Flow() {
+        QCoreApplication::removeTranslator(&translator);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+    }
+
+    bool load() {
+        registerQmlTypes();
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return false;
+        window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window || !QTest::qWaitForWindowExposed(window))
+            return false;
+        window->requestActivate();
+        return QTest::qWaitForWindowActive(window);
+    }
+
+    QString path(const QString &name) const { return dir.filePath(name); }
+
+    QQuickItem *item(const QString &name) const {
+        if (auto *found = ::item(window->contentItem(), name))
+            return found;
+        auto *overlay = window->contentItem()->parentItem();
+        return overlay ? ::item(overlay, name) : nullptr;
+    }
+    QQuickItem *viewport() const { return item("viewport"); }
+    OrbitCamera *orbit() const { return viewport()->findChild<OrbitCamera *>("orbit"); }
+    QObject *dialog() const { return window->findChild<QObject *>("unsavedDialog"); }
+    QString mode() const { return viewport()->property("mode").toString(); }
+    QString text(const QString &name) const { return item(name)->property("text").toString(); }
+    bool idle() const { return window->property("idle").toBool(); }
+
+    // Where a point in the scene is on screen, in the window's pixels.
+    QPoint at(const QVector3D &point) const {
+        return viewport()->mapToScene(orbit()->project(point)).toPoint();
+    }
+
+    QPoint center(QQuickItem *target) const {
+        return target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
+    }
+    void click(QQuickItem *target) const {
+        QVERIFY(target);
+        // Layouts settle on the next frame.
+        QTest::qWait(50);
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(target));
+    }
+    void type(const char *text) const {
+        for (const char *c = text; *c; ++c)
+            QTest::keyClick(window, *c);
+    }
+    void key(Qt::Key key, Qt::KeyboardModifiers modifiers = {}) const { QTest::keyClick(window, key, modifiers); }
+
+    // Adds the kind with this digit through the menu Space opens, with the
+    // pointer over the side panel so it lands in the middle of the view, and
+    // waits for the menu to finish closing: until then it is modal, and
+    // takes the next click and the window's shortcuts.
+    bool addThroughMenu(Qt::Key digit) const {
+        QTest::mouseMove(window, center(item("objectList")));
+        const int before = backend.count();
+        key(Qt::Key_Space);
+        key(digit);
+        auto *menu = window->findChild<QObject *>("addMenu");
+        return QTest::qWaitFor([&] { return backend.count() == before + 1 && !menu->property("visible").toBool(); });
+    }
+
+    // The question about unsaved work, opened by a key and fully on screen.
+    bool asked() const {
+        return QTest::qWaitFor([this] { return dialog()->property("opened").toBool(); });
+    }
+    // Answered, and the answer acted on: the dialog acts once it has closed.
+    bool answered() const {
+        return QTest::qWaitFor([this] { return !dialog()->property("visible").toBool(); });
+    }
+
+    // Edits the field with this name: click, replace the text, Return.
+    void edit(const QString &field, const char *text) const {
+        click(item(field));
+        key(Qt::Key_A, Qt::ControlModifier);
+        type(text);
+        key(Qt::Key_Return);
+    }
+
+    bool clean() const {
+        if (!warnings.isEmpty())
+            qWarning().noquote() << warnings.join('\n');
+        return warnings.isEmpty();
+    }
+};
+
+// A scene file of a cube and a sphere, written by a backend of its own.
+bool writeScene(const QString &path) {
+    Backend other;
+    other.add("cube", {1, 0.5f, 0});
+    other.add("sphere", {-1, 0.5f, 0});
+    return other.saveAs(path);
+}
+
+} // namespace
+
+class FlowTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // Tests close the window; the next test still needs the application.
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+    }
+
+    // Saving, opening and exporting.
+
+    void saveAsksWhereOnlyTheFirstTime() {
+        Flow w;
+        QVERIFY(w.load());
+        QCOMPARE(w.window->title(), QString("Untitled — Omablend"));
+
+        // An edit through the window marks the scene in the title and the
+        // status line.
+        QVERIFY(w.addThroughMenu(Qt::Key_1));
+        QVERIFY(w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("Untitled ● — Omablend"));
+        QCOMPARE(w.text("statusFile"), QString("Untitled ●"));
+
+        // Ctrl+S on a scene with no file asks where, and the window's keys
+        // wait for the answer.
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked, QStringList{"save"});
+        QVERIFY(w.picker.suggested.last().endsWith("Untitled.omablend"));
+        QVERIFY(!w.idle());
+        w.picker.choose(w.path("chair"));
+        QVERIFY(w.idle());
+        QCOMPARE(w.backend.filePath(), w.path("chair.omablend"));
+        QVERIFY(QFile::exists(w.path("chair.omablend")));
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("chair.omablend — Omablend"));
+        QCOMPARE(w.text("statusFile"), QString("chair.omablend"));
+
+        // With a file, Ctrl+S saves in place without asking.
+        QVERIFY(w.addThroughMenu(Qt::Key_2));
+        QCOMPARE(w.window->title(), QString("chair.omablend ● — Omablend"));
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked.size(), 1);
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("chair.omablend — Omablend"));
+        QCOMPARE(read(w.path("chair.omablend")).count("\"kind\""), 2);
+
+        // Undo back past the save is unsaved; redo back to it is saved again.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+        QCOMPARE(w.text("statusFile"), QString("chair.omablend ●"));
+        w.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.text("statusFile"), QString("chair.omablend"));
+
+        // An edit, then undo back to the saved scene, is clean again.
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 3);
+        QVERIFY(w.backend.dirty());
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("chair.omablend — Omablend"));
+        QVERIFY(w.clean());
+    }
+
+    void saveAsAlwaysAsks() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("first.omablend")));
+        QVERIFY(w.backend.open(w.path("first.omablend")));
+        const QByteArray first = read(w.path("first.omablend"));
+        w.backend.add("cone");
+
+        w.key(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(w.picker.last(), QString("save"));
+        // It starts at the scene's own file.
+        QCOMPARE(w.picker.suggested.last(), w.path("first.omablend"));
+        w.picker.choose(w.path("second.omablend"));
+        QCOMPARE(w.backend.filePath(), w.path("second.omablend"));
+        QCOMPARE(w.window->title(), QString("second.omablend — Omablend"));
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(read(w.path("second.omablend")).count("\"kind\""), 3);
+        // The file it came from is untouched.
+        QCOMPARE(read(w.path("first.omablend")), first);
+
+        // Dismissed, it changes nothing.
+        w.backend.add("cone");
+        w.key(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+        w.picker.dismiss();
+        QCOMPARE(w.backend.filePath(), w.path("second.omablend"));
+        QVERIFY(w.backend.dirty());
+        QCOMPARE(w.text("statusError"), QString());
+        QVERIFY(w.clean());
+    }
+
+    void openReplacesTheScene() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked, QStringList{"open"});
+        w.picker.choose(w.path("room.omablend"));
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.backend.filePath(), w.path("room.omablend"));
+        QCOMPARE(w.window->title(), QString("room.omablend — Omablend"));
+        QVERIFY(!w.backend.dirty());
+        QVERIFY(!w.backend.canUndo());
+        QTRY_VERIFY(w.item("row1"));
+        QCOMPARE(w.text("statusCount"), QString("2 objects"));
+
+        // A file that isn't a scene is said so, and the scene stays.
+        QVERIFY(write(w.path("notes.omablend"), "hello"));
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        w.picker.choose(w.path("notes.omablend"));
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.backend.filePath(), w.path("room.omablend"));
+        QVERIFY(w.item("statusError")->isVisible());
+        QVERIFY(w.text("statusError").contains("notes.omablend"));
+        QVERIFY(w.clean());
+    }
+
+    void exportWritesAnObj() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+        QVERIFY(w.backend.open(w.path("room.omablend")));
+
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked, QStringList{"export"});
+        QCOMPARE(w.picker.suggested.last(), w.path("room.obj"));
+        w.picker.choose(w.path("room.obj"));
+        QVERIFY(read(w.path("room.obj")).contains("\nf "));
+        QVERIFY(QFile::exists(w.path("room.mtl")));
+        // Exporting is not saving: the scene keeps its file and its state.
+        QCOMPARE(w.backend.filePath(), w.path("room.omablend"));
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.text("statusError"), QString());
+
+        // Never over the scene itself.
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.picker.choose(w.path("room.omablend"));
+        QVERIFY(w.item("statusError")->isVisible());
+        QVERIFY(read(w.path("room.omablend")).startsWith("{"));
+        QVERIFY(w.clean());
+    }
+
+    void aFailedSaveSaysWhy() {
+        Flow w;
+        QVERIFY(w.load());
+        // A folder that is a file can't be written in, whoever runs the test.
+        QVERIFY(write(w.path("blocked"), "a file, not a folder"));
+        w.backend.add("cube");
+
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        w.picker.choose(w.path("blocked/scene.omablend"));
+        QVERIFY(w.idle());
+        QVERIFY(!w.backend.error().isEmpty());
+        QVERIFY(w.item("statusError")->isVisible());
+        QCOMPARE(w.text("statusError"), w.backend.error());
+        QVERIFY(w.text("statusError").contains("scene.omablend"));
+        QCOMPARE(w.backend.filePath(), QString());
+        QVERIFY(w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("Untitled ● — Omablend"));
+
+        // A save that works clears it.
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        w.picker.choose(w.path("scene.omablend"));
+        QCOMPARE(w.text("statusError"), QString());
+        QVERIFY(!w.item("statusError")->isVisible());
+
+        // Saving in place fails the same way once the folder has gone.
+        QVERIFY(QDir(w.path("sub")).mkpath("."));
+        QVERIFY(w.backend.saveAs(w.path("sub/scene.omablend")));
+        QVERIFY(QDir(w.path("sub")).removeRecursively());
+        QVERIFY(write(w.path("sub"), "now a file"));
+        w.backend.add("sphere");
+        const int asked = w.picker.asked.size();
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked.size(), asked);
+        QVERIFY(w.item("statusError")->isVisible());
+        QCOMPARE(w.text("statusError"), w.backend.error());
+        QVERIFY(w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("scene.omablend ● — Omablend"));
+        QVERIFY(w.clean());
+    }
+
+    // The question before work is lost.
+
+    void everyWayOutAsks() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        QVERIFY(w.backend.dirty());
+
+        // Q, Escape: everything stays.
+        w.key(Qt::Key_Q);
+        QVERIFY(w.asked());
+        QVERIFY(!w.idle());
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.answered());
+        QVERIFY(w.window->isVisible());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+        QVERIFY(w.idle());
+
+        // Closing the window, Cancel.
+        w.window->close();
+        QVERIFY(w.asked());
+        w.click(w.item("cancelButton"));
+        QVERIFY(w.answered());
+        QVERIFY(w.window->isVisible());
+        QCOMPARE(w.backend.count(), 1);
+
+        // Ctrl+N, Escape.
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.answered());
+        QCOMPARE(w.backend.count(), 1);
+
+        // Ctrl+O, Cancel: no dialog to open a file either.
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        QVERIFY(w.picker.asked.isEmpty());
+        w.click(w.item("cancelButton"));
+        QVERIFY(w.answered());
+        QVERIFY(w.picker.asked.isEmpty());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+
+        // The keys work again after all that.
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QVERIFY(w.clean());
+    }
+
+    void discardGoesAhead() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+
+        // Ctrl+N, Discard: a new scene.
+        w.backend.add("cube");
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("discardButton"));
+        QVERIFY(w.answered());
+        QCOMPARE(w.backend.count(), 0);
+        QVERIFY(!w.backend.dirty());
+
+        // Ctrl+O, Discard: the file dialog. Dismissing it keeps the scene.
+        w.backend.add("cube");
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("discardButton"));
+        QVERIFY(w.answered());
+        QCOMPARE(w.picker.asked, QStringList{"open"});
+        w.picker.dismiss();
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+        QVERIFY(w.idle());
+
+        // A file that doesn't open keeps it too.
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("discardButton"));
+        QVERIFY(w.answered());
+        w.picker.choose(w.path("missing.omablend"));
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+        QVERIFY(w.item("statusError")->isVisible());
+
+        // And one that does replaces it.
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("discardButton"));
+        QVERIFY(w.answered());
+        w.picker.choose(w.path("room.omablend"));
+        QCOMPARE(w.backend.count(), 2);
+        QVERIFY(!w.backend.dirty());
+
+        // Q, Discard: the window closes, and nothing is saved.
+        const QByteArray saved = read(w.path("room.omablend"));
+        w.backend.add("cone");
+        w.key(Qt::Key_Q);
+        QVERIFY(w.asked());
+        w.click(w.item("discardButton"));
+        QTRY_VERIFY(!w.window->isVisible());
+        QCOMPARE(read(w.path("room.omablend")), saved);
+        QVERIFY(w.clean());
+    }
+
+    void saveThenGoOnWithAFile() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+        QVERIFY(w.backend.open(w.path("room.omablend")));
+
+        // Ctrl+N, Save: saved in place, then the new scene.
+        w.backend.add("cone");
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.key(Qt::Key_Return);
+        QVERIFY(w.answered());
+        QVERIFY(w.picker.asked.isEmpty());
+        QCOMPARE(read(w.path("room.omablend")).count("\"kind\""), 3);
+        QCOMPARE(w.backend.count(), 0);
+        QCOMPARE(w.backend.filePath(), QString());
+
+        // A save that fails goes no further, and says why.
+        QVERIFY(QDir(w.path("sub")).mkpath("."));
+        QVERIFY(w.backend.open(w.path("room.omablend")));
+        QVERIFY(QFile::copy(w.path("room.omablend"), w.path("sub/room.omablend")));
+        QVERIFY(w.backend.open(w.path("sub/room.omablend")));
+        QVERIFY(QDir(w.path("sub")).removeRecursively());
+        QVERIFY(write(w.path("sub"), "now a file"));
+        w.backend.add("cone");
+        w.key(Qt::Key_Q);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        QTest::qWait(100);
+        QVERIFY(w.window->isVisible());
+        QCOMPARE(w.backend.count(), 4);
+        QVERIFY(w.backend.dirty());
+        QVERIFY(w.item("statusError")->isVisible());
+        QVERIFY(w.idle());
+
+        // Q, Save with a file that can be written: saved, then closed.
+        QVERIFY(w.backend.saveAs(w.path("room.omablend")));
+        w.backend.add("cube");
+        w.key(Qt::Key_Q);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QTRY_VERIFY(!w.window->isVisible());
+        QCOMPARE(read(w.path("room.omablend")).count("\"kind\""), 5);
+        QVERIFY(w.clean());
+    }
+
+    void saveThenGoOnWithoutAFile() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(write(w.path("blocked"), "a file, not a folder"));
+        w.backend.add("cube");
+
+        // Ctrl+N, Save, the dialog dismissed: nothing goes on.
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        QCOMPARE(w.picker.asked, QStringList{"save"});
+        QVERIFY(!w.idle());
+        // The new scene waits on the save.
+        QCOMPARE(w.backend.count(), 1);
+        w.picker.dismiss();
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+        QVERIFY(w.idle());
+        QVERIFY(w.window->property("pending").isNull());
+
+        // Ctrl+N, Save, a save that fails: nothing goes on.
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        w.picker.choose(w.path("blocked/scene.omablend"));
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.dirty());
+        QVERIFY(w.item("statusError")->isVisible());
+        QVERIFY(w.idle());
+
+        // Ctrl+N, Save, saved: then the new scene.
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        w.picker.choose(w.path("first.omablend"));
+        QCOMPARE(read(w.path("first.omablend")).count("\"kind\""), 1);
+        QCOMPARE(w.backend.count(), 0);
+        QCOMPARE(w.backend.filePath(), QString());
+        QCOMPARE(w.window->title(), QString("Untitled — Omablend"));
+
+        // Ctrl+O, Save, saved: then the dialog to open a file.
+        w.backend.add("sphere");
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        QCOMPARE(w.picker.last(), QString("save"));
+        w.picker.choose(w.path("second.omablend"));
+        QCOMPARE(w.picker.last(), QString("open"));
+        w.picker.choose(w.path("first.omablend"));
+        QCOMPARE(w.backend.filePath(), w.path("first.omablend"));
+        QCOMPARE(w.backend.count(), 1);
+
+        // Closing the window, Save, dismissed: it stays open.
+        w.backend.add("cone");
+        w.window->close();
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        // The scene has a file now, so it saved in place and closed.
+        QTRY_VERIFY(!w.window->isVisible());
+        QCOMPARE(read(w.path("first.omablend")).count("\"kind\""), 2);
+        QVERIFY(w.clean());
+    }
+
+    void quitWaitsOnTheSaveDialog() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+
+        // Q, Save, dismissed: the window stays.
+        w.key(Qt::Key_Q);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        QVERIFY(w.window->isVisible());
+        w.picker.dismiss();
+        QTest::qWait(100);
+        QVERIFY(w.window->isVisible());
+
+        // Q, Save, saved: it closes only then.
+        w.key(Qt::Key_Q);
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        QTest::qWait(100);
+        QVERIFY(w.window->isVisible());
+        w.picker.choose(w.path("scene.omablend"));
+        QTRY_VERIFY(!w.window->isVisible());
+        QVERIFY(QFile::exists(w.path("scene.omablend")));
+        QVERIFY(w.clean());
+    }
+
+    void aSaveDialogStillOutAnswersForTheClose() {
+        // A save dialog is out when the window is asked to close, and Save
+        // is chosen: the close goes on once that dialog saves, and only then.
+        for (const bool saveAs : {true, false}) {
+            Flow w;
+            QVERIFY(w.load());
+            w.backend.add("cube");
+            w.key(Qt::Key_S, saveAs ? Qt::ControlModifier | Qt::ShiftModifier : Qt::ControlModifier);
+            QCOMPARE(w.picker.asked, QStringList{"save"});
+            // The window's keys wait on it, Q among them.
+            w.key(Qt::Key_Q);
+            QTest::qWait(100);
+            QVERIFY(!w.dialog()->property("visible").toBool());
+
+            // The close button doesn't.
+            w.window->close();
+            QVERIFY(w.asked());
+            w.click(w.item("saveButton"));
+            QVERIFY(w.answered());
+            QVERIFY(w.window->isVisible());
+            w.picker.choose(w.path("scene.omablend"));
+            QVERIFY(QFile::exists(w.path("scene.omablend")));
+            QTRY_VERIFY(!w.window->isVisible());
+            QVERIFY(w.clean());
+        }
+
+        // Dismissed, the close doesn't go on, and the keys come back.
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        w.key(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+        w.window->close();
+        QVERIFY(w.asked());
+        w.click(w.item("saveButton"));
+        QVERIFY(w.answered());
+        w.picker.dismiss();
+        QTest::qWait(100);
+        QVERIFY(w.window->isVisible());
+        QVERIFY(w.idle());
+        QVERIFY(w.window->property("pending").isNull());
+        QCOMPARE(w.picker.asked, QStringList{"save"});
+        QVERIFY(w.clean());
+    }
+
+    void keysDuringTheClosingQuestionLoseNothing() {
+        // The dialog acts once its closing animation ends; keys pressed
+        // meanwhile must never discard the scene without an answer.
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(w.asked());
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_N, Qt::ControlModifier);
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        w.key(Qt::Key_Q);
+        QTest::qWait(400);
+        // Whatever reopened, cancel it.
+        if (w.dialog()->property("visible").toBool()) {
+            QVERIFY(w.asked());
+            w.key(Qt::Key_Escape);
+            QVERIFY(w.answered());
+        }
+        QVERIFY(w.window->isVisible());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.picker.asked.isEmpty());
+        QVERIFY(w.window->property("pending").isNull());
+        QVERIFY(w.clean());
+    }
+
+    // Undo and redo from the keyboard.
+
+    void undoAndRedoEveryKindOfEdit() {
+        Flow w;
+        QVERIFY(w.load());
+
+        // Add, through the menu.
+        QVERIFY(w.addThroughMenu(Qt::Key_1));
+        const int cube = w.backend.selectedId();
+        const float startX = position(w.backend, cube).x();
+        // A field.
+        w.edit("positionX", "2");
+        QCOMPARE(position(w.backend, cube).x(), 2.0f);
+        // A swatch.
+        w.click(w.item("swatch0"));
+        const QColor red = w.theme.colors().value("red").value<QColor>();
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), red);
+        // The name.
+        w.key(Qt::Key_F2);
+        w.type("Box");
+        w.key(Qt::Key_Return);
+        // Duplicate, then delete the copy.
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 2);
+        const int copy = w.backend.selectedId();
+        w.key(Qt::Key_Delete);
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(undoSteps(w.backend), 6);
+
+        // Back, one step at a time, the panel following.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.backend.selectedId(), copy);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 1);
+        w.backend.select(cube);
+        QCOMPARE(w.text("nameField"), QString("Box"));
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.text("nameField"), QString("Cube"));
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.backend.get(cube).value("color").value<QColor>() != red);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(position(w.backend, cube).x(), startX);
+        QCOMPARE(w.text("positionX"), QString::number(startX, 'f', 2));
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 0);
+        QVERIFY(!w.backend.dirty());
+        // Nothing more to undo.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 0);
+
+        // And forward again.
+        for (int i = 0; i < 6; ++i)
+            w.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 1);
+        w.backend.select(cube);
+        QCOMPARE(w.text("nameField"), QString("Box"));
+        QCOMPARE(w.text("positionX"), QString("2.00"));
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), red);
+        QVERIFY(!w.backend.canRedo());
+        QVERIFY(w.clean());
+    }
+
+    // The viewport and the scene.
+
+    void grabMoveReturnIsOneStep() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        const QPoint start = w.at({0, 0.5f, 0});
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        QVERIFY(!w.idle());
+        QVERIFY(w.item("statusHint")->isVisible());
+        QTest::mouseMove(w.window, start + QPoint(40, 0));
+        QTest::mouseMove(w.window, start + QPoint(80, 0));
+        const QVector3D moved = position(w.backend, cube);
+        QVERIFY(moved.x() > 0.2f);
+        // The properties follow the drag.
+        QCOMPARE(w.text("positionX"), QString::number(moved.x(), 'f', 2));
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), moved);
+        QCOMPARE(undoSteps(w.backend), 2);
+
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        QCOMPARE(w.backend.count(), 1);
+        w.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(position(w.backend, cube), moved);
+
+        // A left click confirms too.
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(80, 40));
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, start + QPoint(80, 40));
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(w.backend.selectedId(), cube);
+        QCOMPARE(undoSteps(w.backend), 3);
+        QVERIFY(w.clean());
+    }
+
+    void grabEscapeLeavesNoStep() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+        QVERIFY(w.backend.open(w.path("room.omablend")));
+        const int cube = w.backend.objects().first().id;
+        w.backend.select(cube);
+        const QVector3D was = position(w.backend, cube);
+        const QPoint start = w.at(was);
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(0, -60));
+        QVERIFY(position(w.backend, cube) != was);
+        QVERIFY(w.backend.dirty());
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), was);
+        QVERIFY(!w.backend.canUndo());
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.window->title(), QString("room.omablend — Omablend"));
+        // Escape belonged to the transform: the selection stays.
+        QCOMPARE(w.backend.selectedId(), cube);
+
+        // A right click cancels as well.
+        w.key(Qt::Key_R);
+        QTest::mouseMove(w.window, start + QPoint(60, 60));
+        QTest::mouseClick(w.window, Qt::RightButton, {}, start + QPoint(60, 60));
+        QCOMPARE(w.mode(), QString());
+        QVERIFY(!w.backend.canUndo());
+        QVERIFY(!w.backend.dirty());
+        QVERIFY(w.clean());
+    }
+
+    void grabReturnWithoutMovingAddsNoStep() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        for (const Qt::Key key : {Qt::Key_G, Qt::Key_R, Qt::Key_S}) {
+            w.key(key);
+            QVERIFY(w.mode() != QString());
+            w.key(Qt::Key_Return);
+            QCOMPARE(w.mode(), QString());
+        }
+        QCOMPARE(undoSteps(w.backend), 1);
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        QVERIFY(w.clean());
+    }
+
+    void undoDuringATransformTakesBackNothingElse() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        w.backend.setColor(cube, QColor("#123456"));
+        const QPoint start = w.at({0, 0.5f, 0});
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(70, 0));
+        QVERIFY(position(w.backend, cube) != QVector3D(0, 0.5f, 0));
+
+        // Ctrl+Z mid-transform touches nothing from before it.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
+        // Whatever it did to the transform, Escape leaves the object where it
+        // began and the history as it was.
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        QCOMPARE(undoSteps(w.backend), 2);
+        // And the pointer moves nothing any more.
+        QTest::mouseMove(w.window, start + QPoint(120, 30));
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        QVERIFY(w.clean());
+    }
+
+    void theStatusLineShowsTheAxis() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube", {0, 0.5f, 0});
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        QVERIFY(w.item("statusFile")->isVisible());
+        QVERIFY(!w.item("statusHint")->isVisible());
+
+        w.key(Qt::Key_G);
+        QVERIFY(w.text("statusHint").startsWith("Moving freely"));
+        QVERIFY(!w.item("statusFile")->isVisible());
+        w.key(Qt::Key_X);
+        QCOMPARE(w.viewport()->property("axis").toString(), QString("x"));
+        QVERIFY(w.text("statusHint").startsWith("Moving along X"));
+        w.key(Qt::Key_Y);
+        QVERIFY(w.text("statusHint").startsWith("Moving along Y"));
+        w.key(Qt::Key_Y);
+        QVERIFY(w.text("statusHint").startsWith("Moving freely"));
+        w.key(Qt::Key_R);
+        QVERIFY(w.text("statusHint").startsWith("Rotating freely"));
+        w.key(Qt::Key_Z);
+        QVERIFY(w.text("statusHint").startsWith("Rotating around Z"));
+        w.key(Qt::Key_S);
+        QVERIFY(w.text("statusHint").startsWith("Scaling evenly"));
+        w.key(Qt::Key_X);
+        QVERIFY(w.text("statusHint").startsWith("Scaling along X"));
+        w.key(Qt::Key_Escape);
+        QVERIFY(!w.item("statusHint")->isVisible());
+        QVERIFY(w.item("statusFile")->isVisible());
+        QVERIFY(!w.backend.canRedo());
+        QCOMPARE(undoSteps(w.backend), 1);
+        QVERIFY(w.clean());
+    }
+
+    void aClickInTheViewportSelects() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        QTRY_VERIFY(w.item("row1"));
+
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({-1.5f, 0.5f, 0}));
+        QCOMPARE(w.backend.selectedId(), cube);
+        QCOMPARE(w.text("nameField"), QString("Cube"));
+        QCOMPARE(w.text("positionX"), QString("-1.50"));
+        QTRY_VERIFY(w.item("row0")->property("itemSelected").toBool());
+        QVERIFY(!w.item("row1")->property("itemSelected").toBool());
+
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({1.5f, 0.5f, 0}));
+        QCOMPARE(w.backend.selectedId(), sphere);
+        QCOMPARE(w.text("nameField"), QString("Sphere"));
+        QTRY_VERIFY(w.item("row1")->property("itemSelected").toBool());
+
+        // Empty ground clears it, and the panel says so.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.viewport()->mapToScene({20, 20}).toPoint());
+        QCOMPARE(w.backend.selectedId(), -1);
+        QVERIFY(w.item("noSelection")->isVisible());
+        // Selecting is not an edit.
+        QCOMPARE(undoSteps(w.backend), 2);
+        QVERIFY(w.clean());
+    }
+
+    void aClickInTheViewportCommitsTheFieldBeingEdited() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        w.backend.select(cube);
+
+        // Typing in the cube's height, then a click on the sphere.
+        w.click(w.item("positionY"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        QVERIFY(w.window->property("typing").toBool());
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({1.5f, 0.5f, 0}));
+
+        // The edit lands on the cube, the sphere is selected, and the
+        // keyboard is the viewport's again.
+        QCOMPARE(position(w.backend, cube).y(), 3.0f);
+        QCOMPARE(position(w.backend, sphere).y(), 0.5f);
+        QCOMPARE(w.backend.selectedId(), sphere);
+        QCOMPARE(w.text("positionY"), QString("0.50"));
+        QCOMPARE(w.text("nameField"), QString("Sphere"));
+        QVERIFY(w.viewport()->hasActiveFocus());
+        QVERIFY(!w.window->property("typing").toBool());
+        QCOMPARE(undoSteps(w.backend), 3);
+
+        // So G works straight away, on the sphere.
+        QTest::mouseMove(w.window, w.at({1.5f, 0.5f, 0}));
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.clean());
+    }
+
+    void transformKeysAreDeadWhileTyping() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_F2);
+        QVERIFY(w.item("nameField")->hasActiveFocus());
+        w.key(Qt::Key_End);
+        w.type("gx");
+        w.key(Qt::Key_R);
+        w.key(Qt::Key_S);
+        QCOMPARE(w.mode(), QString());
+        // The window's Ctrl keys wait too.
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Cubegxrs"));
+        QVERIFY(w.picker.asked.isEmpty());
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(undoSteps(w.backend), 2);
+
+        // Ctrl+Z in a field takes back the typing, not the scene's last step.
+        w.key(Qt::Key_F2);
+        w.key(Qt::Key_End);
+        w.type("y");
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.text("nameField"), QString("Cubegxrs"));
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Cubegxrs"));
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(undoSteps(w.backend), 2);
+        QVERIFY(w.clean());
+    }
+
+    void aDialogMidTransformPutsTheObjectBack() {
+        // Closing the window mid-grab asks about the scene as it is without
+        // the grab, which the question cancels.
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+        QVERIFY(w.backend.open(w.path("room.omablend")));
+        const int cube = w.backend.objects().first().id;
+        w.backend.select(cube);
+        const QVector3D was = position(w.backend, cube);
+        QTest::mouseMove(w.window, w.at(was));
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, w.at(was) + QPoint(60, 0));
+        QVERIFY(w.backend.dirty());
+
+        w.window->close();
+        if (w.window->isVisible()) {
+            QVERIFY(w.asked());
+            QCOMPARE(w.mode(), QString());
+            QCOMPARE(position(w.backend, cube), was);
+            w.key(Qt::Key_Escape);
+            QVERIFY(w.answered());
+        }
+        QCOMPARE(position(w.backend, cube), was);
+        QVERIFY(!w.backend.canUndo());
+        QVERIFY(w.clean());
+    }
+
+    void aTransformDoesntStartWhileASaveIsOut() {
+        // What is saved is what the scene was when the save was asked for,
+        // never an object halfway through a grab.
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(w.picker.last(), QString("save"));
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}) + QPoint(80, 0));
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        w.picker.choose(w.path("scene.omablend"));
+        QVERIFY(!w.backend.dirty());
+        QVERIFY(w.clean());
+    }
+
+    void theSidePanelMidTransform() {
+        // A click in the list mid-grab selects another object and puts the
+        // grabbed one back; a swatch keeps the grab as a step of its own.
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        w.backend.select(cube);
+        QTRY_VERIFY(w.item("row1"));
+        const QPoint start = w.at({-1.5f, 0.5f, 0});
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(50, 0));
+        QVERIFY(position(w.backend, cube) != QVector3D(-1.5f, 0.5f, 0));
+        w.click(w.item("row1"));
+        QCOMPARE(w.backend.selectedId(), sphere);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
+        QCOMPARE(undoSteps(w.backend), 2);
+
+        // A field click mid-grab takes the keyboard, which ends the grab.
+        w.backend.select(cube);
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(50, 0));
+        w.click(w.item("positionZ"));
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
+        w.key(Qt::Key_Return);
+        QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
+        QCOMPARE(w.text("positionX"), QString("-1.50"));
+        QCOMPARE(undoSteps(w.backend), 2);
+        QVERIFY(w.clean());
+    }
+};
+
+QTEST_MAIN(FlowTests)
+#include "flow_tests.moc"
