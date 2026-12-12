@@ -33,8 +33,8 @@ ApplicationWindow {
     // transform: it owns Escape and Return then, and removing or swapping
     // the object under the pointer mid-drag would pull it out from under it.
     // And while a save through the file dialog is out, so nothing replaces
-    // what waits on it.
-    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave
+    // what waits on it, or an open, which would replace what was made meanwhile.
+    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave && !awaitingOpen
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -55,7 +55,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; enabled: win.idle; onActivated: backend.redo() }
     Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }
-    Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => backend.chooseOpen()) }
+    Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
     Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: { win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
     Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: backend.chooseExportObj() }
@@ -75,8 +75,10 @@ ApplicationWindow {
     // Unsaved work: `pending` is what to do once the user has answered, and
     // `awaitingSave` that a save through the file dialog is still out. A
     // save that fails or is dismissed drops what was waiting on it.
+    // `awaitingOpen` is the same for an open, which waits on nothing.
     property var pending: null
     property bool awaitingSave: false
+    property bool awaitingOpen: false
     property bool closeConfirmed: false
 
     // Runs the action now when nothing would be lost, else asks first.
@@ -111,6 +113,8 @@ ApplicationWindow {
     Connections {
         target: backend
         function onFinished(action, ok) {
+            if (action === "open")
+                win.awaitingOpen = false
             if (action !== "save" || !win.awaitingSave)
                 return
             const next = win.pending
@@ -176,9 +180,10 @@ ApplicationWindow {
                         objectName: "viewport"
                         anchors.fill: parent
                         focus: true
-                        // Nor while a save is out, which would save an
-                        // object halfway through a grab.
-                        keysEnabled: !win.typing && !win.awaitingSave
+                        // Nor while a save or an open is out: one would
+                        // save an object halfway through a grab, the other
+                        // drop it.
+                        keysEnabled: !win.typing && !win.awaitingSave && !win.awaitingOpen
                         // The 3D view is the same in every language: only
                         // the panels around it mirror.
                         LayoutMirroring.enabled: false
