@@ -101,11 +101,16 @@ QVariantMap Backend::get(int id) const {
 }
 
 void Backend::changed(int row) {
+    // The selection is fitted to a changed mesh before anyone hears of it,
+    // so nothing ever reads elements the mesh no longer has.
+    const bool edited = m_objects[row].id == editId();
+    if (edited)
+        trimElements();
     emit dataChanged(index(row), index(row));
     if (m_objects[row].id == m_selectedId)
         emit selectedChanged();
-    if (m_objects[row].id == editId())
-        checkElements();
+    if (edited)
+        emit elementsChanged();
 }
 
 // "Cube", then "Cube 2": the first number no object of the kind has.
@@ -150,6 +155,11 @@ void Backend::finishDrag() {
 // what came or went. Steps never reorder objects, so what stays is in the
 // same order on both sides; anything else falls back to a reset.
 void Backend::restore(const Snapshot &target) {
+    // In edit mode the elements go back to those the step was made from,
+    // when it was made on this mesh in this element mode, before the mesh
+    // changes under them.
+    if (m_editing)
+        m_elements = target.editId == m_selectedId && target.elementMode == m_elementMode ? target.elements : ElementSelection();
     const int countBefore = count();
     QSet<int> present;
     for (const SceneObject &object : m_objects)
@@ -190,14 +200,8 @@ void Backend::restore(const Snapshot &target) {
     // Selection isn't undone, but it follows what the step touched: an object
     // that comes back is selected, as it was when it went; otherwise the
     // selection stays, or goes back to the step's own if it no longer exists.
-    // In edit mode it stays on the mesh being edited, and the elements go
-    // back to those the step was made from, when it was made on this mesh
-    // in this element mode.
+    // In edit mode it stays on the mesh being edited.
     if (m_editing) {
-        if (target.editId == m_selectedId && target.elementMode == m_elementMode)
-            m_elements = target.elements;
-        else
-            m_elements = {};
         checkElements();
     } else if (restored >= 0) {
         select(restored);
@@ -211,6 +215,7 @@ void Backend::replaceAll(const QVector<SceneObject> &objects) {
     m_objects = objects;
     if (rowOf(m_selectedId) < 0)
         m_selectedId = -1;
+    trimElements();
     endResetModel();
     leaveEditIfGone();
 }
@@ -689,6 +694,11 @@ QVariantMap Backend::editCounts() const {
 // Keeps only elements the edited mesh still has, after anything that may
 // have changed it, and tells the window the counts may have moved.
 void Backend::checkElements() {
+    trimElements();
+    emit elementsChanged();
+}
+
+void Backend::trimElements() {
     const SceneObject *object = editObject();
     if (!object) {
         m_elements = {};
@@ -702,7 +712,6 @@ void Backend::checkElements() {
             m_elements.edges.removeIf([&](const MeshEdge &edge) { return !existing.contains(edge); });
         }
     }
-    emit elementsChanged();
 }
 
 void Backend::leaveEditIfGone() {
@@ -715,8 +724,10 @@ void Backend::setEditing(bool editing) {
         editing = false;
     if (editing == m_editing)
         return;
-    // A drag belongs to the mode it began in.
-    finishDrag();
+    // A drag belongs to the mode it began in, and one cut short by leaving
+    // that mode is taken back rather than kept half done.
+    if (m_dragId >= 0)
+        cancelTransform(m_dragId);
     m_editing = editing;
     m_elements = {};
     emit editingChanged();

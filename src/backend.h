@@ -269,6 +269,7 @@ private:
     void updateDirty();
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
     void checkElements();
+    void trimElements();
     void leaveEditIfGone();
     void setFilePath(const QString &path);
     void setError(SceneError::Kind kind, const QStringList &args = {});

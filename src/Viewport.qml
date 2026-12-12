@@ -40,6 +40,9 @@ Item {
     }
     function begin(mode) { tool.begin(mode, hover.point.position, hover.hovered) }
     function extrude() { tool.extrude(hover.point.position, hover.hovered) }
+    readonly property color editedColor: backend.selected.color !== undefined ? backend.selected.color : "#b8bcc4"
+    readonly property bool darkObject: 0.299 * editedColor.r + 0.587 * editedColor.g + 0.114 * editedColor.b < 0.4
+
     function axisColor(axis) {
         return axis === "x" ? theme.colors.red : axis === "y" ? theme.colors.green
              : axis === "z" ? theme.colors.blue : theme.accent
@@ -71,6 +74,9 @@ Item {
     // whenever the keyboard is free, doing nothing with nothing selected,
     // so it never falls through to moving the focus.
     Shortcut { sequence: "Tab"; enabled: viewport.free; onActivated: backend.toggleEditing() }
+    // Shift+Tab, which arrives as Backtab, does the same rather than move
+    // the focus into the properties out of the blue.
+    Shortcut { sequences: ["Shift+Tab", "Backtab"]; enabled: viewport.free; onActivated: backend.toggleEditing() }
 
     Shortcut { sequence: "G"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
     Shortcut { sequence: "R"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
@@ -217,9 +223,9 @@ Item {
                 scene: backend
                 camera: orbit
                 selectedColor: theme.accent
-                // Dark lines read on a lit object on a light theme or a
-                // dark one; the accent stands out from them either way.
-                color: Qt.rgba(0.05, 0.05, 0.06, 1)
+                // Dark lines on a light object and light ones on a dark
+                // one, whatever the theme; the accent stands out from both.
+                color: viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
             }
             materials: Q3D.PrincipledMaterial {
                 lighting: Q3D.PrincipledMaterial.NoLighting

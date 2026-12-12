@@ -51,9 +51,7 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicate(backend.selectedId) }
     Shortcut { sequence: "Down"; enabled: win.idle; onActivated: backend.selectNext() }
-    // Shift+Tab arrives as Backtab. It stays here rather than moving the
-    // focus into the properties out of the blue.
-    Shortcut { sequences: ["Shift+Tab", "Backtab", "Up"]; enabled: win.idle; onActivated: backend.selectPrevious() }
+    Shortcut { sequence: "Up"; enabled: win.idle; onActivated: backend.selectPrevious() }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
     Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }

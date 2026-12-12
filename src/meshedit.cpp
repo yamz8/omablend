@@ -99,10 +99,11 @@ QSet<MeshEdge> edgesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
     return edges;
 }
 
+// Faces a selection names that the mesh no longer has are passed over.
 QSet<int> verticesOf(const PolyMesh &mesh, const QSet<int> &faces) {
     QSet<int> vertices;
     for (int f : faces)
-        for (int corner : mesh.faces[f])
+        for (int corner : mesh.faces.value(f))
             vertices.insert(corner);
     return vertices;
 }
@@ -117,7 +118,7 @@ QSet<int> verticesOf(const QSet<MeshEdge> &edges) {
 QSet<MeshEdge> edgesOf(const PolyMesh &mesh, const QSet<int> &faces) {
     QSet<MeshEdge> edges;
     for (int f : faces) {
-        const QVector<int> &face = mesh.faces[f];
+        const QVector<int> face = mesh.faces.value(f);
         for (qsizetype i = 0; i < face.size(); ++i)
             edges.insert(makeEdge(face[i], face[(i + 1) % face.size()]));
     }

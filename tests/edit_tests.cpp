@@ -632,6 +632,81 @@ private slots:
         QVERIFY(backend.editObject()->mesh == moved);
     }
 
+    void theSelectionNeverOutlivesItsMesh() {
+        // Whoever hears of a change to the edited mesh (the overlay, the
+        // counts) finds only elements the mesh has, through undo and redo
+        // of steps that change how many there are.
+        OrbitCamera camera;
+        Backend backend;
+        EditOverlayGeometry wire, faces;
+        wire.setScene(&backend);
+        wire.setCamera(&camera);
+        faces.setScene(&backend);
+        faces.setCamera(&camera);
+        faces.setPart("faces");
+        QStringList problems;
+        auto check = [&] {
+            const SceneObject *object = backend.editObject();
+            if (!object)
+                return;
+            for (int f : backend.elements().faces)
+                if (f >= object->mesh.faces.size())
+                    problems << QString("face %1 of %2").arg(f).arg(object->mesh.faces.size());
+            for (int v : backend.elements().vertices)
+                if (v >= object->mesh.vertices.size())
+                    problems << QString("vertex %1 of %2").arg(v).arg(object->mesh.vertices.size());
+        };
+        connect(&backend, &QAbstractItemModel::dataChanged, this, check);
+        connect(&backend, &QAbstractItemModel::modelReset, this, check);
+        connect(&backend, &Backend::elementsChanged, this, check);
+
+        backend.add("cube");
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        backend.selectAllElements();
+        QVERIFY(backend.subdivideElements());
+        backend.undo();
+        backend.redo();
+        backend.undo();
+        backend.selectElement(5);
+        QVERIFY(backend.deleteElements());
+        backend.undo();
+        backend.redo();
+        backend.setElementMode("vertex");
+        backend.selectAllElements();
+        QVERIFY(backend.deleteElements());
+        backend.undo();
+        backend.redo();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(", ")));
+    }
+
+    void leavingEditModeMidMoveTakesItBack() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int cube = backend.add("cube", {0, 0.5f, 0});
+        const int other = backend.add("cone", {3, 0.5f, 0});
+        backend.select(cube);
+        backend.setEditing(true);
+        backend.setElementMode("face");
+        const PolyMesh before = backend.editObject()->mesh;
+        backend.selectElement(topFace(before));
+        const bool couldUndo = backend.canUndo();
+        const QPointF center = camera.project({0, 1, 0});
+        QVERIFY(tool.extrude(center));
+        tool.move(center + QPointF(0, -60));
+        // Picking another object in the list mid-move.
+        backend.select(other);
+        QCOMPARE(tool.mode(), QString(""));
+        QVERIFY(!backend.editing());
+        QVERIFY(backend.objects()[0].mesh == before);
+        QCOMPARE(backend.canUndo(), couldUndo);
+        backend.undo();
+        QCOMPARE(backend.count(), 1); // The cone's add was the last step.
+    }
+
     void dirtyFollowsTheMesh() {
         QTemporaryDir dir;
         Backend backend;
