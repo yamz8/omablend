@@ -2115,6 +2115,144 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void everyKeyHasOneShortcutInEveryMode() {
+        // Two enabled Shortcuts on one key make it ambiguous: Qt then runs
+        // neither, and logs nothing. So in each mode the window can be in,
+        // every key has at most one, and while a dialog is out none at all.
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1400);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        const int camera = w.backend.add("camera");
+        w.backend.setTransform(camera, {0, 2, 8}, {-10, 0, 0}, {1, 1, 1});
+        w.backend.select(-1);
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        QList<QObject *> shortcuts;
+        for (QObject *object : w.window->findChildren<QObject *>())
+            if (QByteArray(object->metaObject()->className()).startsWith("QQuickShortcut"))
+                shortcuts << object;
+        // Every popup's too.
+        QVERIFY2(shortcuts.size() > 80, qPrintable(QString::number(shortcuts.size())));
+        auto keysOf = [](QObject *shortcut) {
+            QSet<QKeySequence> keys;
+            auto add = [&](const QVariant &value) {
+                if (value.metaType().id() == QMetaType::Int) {
+                    for (const QKeySequence &key : QKeySequence::keyBindings(QKeySequence::StandardKey(value.toInt())))
+                        keys << key;
+                }
+                else if (!value.toString().isEmpty())
+                    keys << QKeySequence(value.toString());
+            };
+            add(shortcut->property("sequence"));
+            for (const QVariant &value : shortcut->property("sequences").toList())
+                add(value);
+            return keys;
+        };
+        auto enabled = [&] {
+            QHash<QString, int> count;
+            for (QObject *shortcut : std::as_const(shortcuts))
+                if (shortcut->property("enabled").toBool())
+                    for (const QKeySequence &key : keysOf(shortcut))
+                        ++count[key.toString(QKeySequence::PortableText)];
+            return count;
+        };
+        auto oneEach = [&](const char *mode) {
+            const QHash<QString, int> count = enabled();
+            QStringList twice;
+            for (auto it = count.begin(); it != count.end(); ++it)
+                if (it.value() > 1)
+                    twice << it.key();
+            if (!twice.isEmpty())
+                qWarning().noquote() << mode << "has more than one shortcut on" << twice.join(", ");
+            return twice.isEmpty() && !count.isEmpty();
+        };
+        auto has = [&](const char *key) { return enabled().value(key) == 1; };
+
+        QVERIFY(oneEach("idle"));
+        QVERIFY(has("Z") && has("0") && has("F12") && has("Ctrl+E") && has("1") && has("Space"));
+        w.backend.select(cube);
+        QVERIFY(oneEach("selected"));
+        QVERIFY(has("Ctrl+0"));
+        QVERIFY(has("Del"));
+        QVERIFY(has("G"));
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        QVERIFY(oneEach("grab"));
+        QVERIFY(has("Z") && has("Esc") && !has("F12") && !has("0"));
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        QVERIFY(oneEach("edit mode"));
+        QVERIFY(has("1") && has("Z") && has("0") && has("X") && has("Del") && !has("Ctrl+0"));
+        w.key(Qt::Key_A);
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        QVERIFY(oneEach("edit mode grab"));
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+
+        w.key(Qt::Key_0);
+        QVERIFY(w.orbit()->lookingThrough());
+        QVERIFY(oneEach("through the camera"));
+        w.key(Qt::Key_0);
+
+        w.key(Qt::Key_Space);
+        QTRY_VERIFY(w.window->findChild<QObject *>("addMenu")->property("opened").toBool());
+        QVERIFY(oneEach("add menu"));
+        QVERIFY(has("0") && has("7") && !has("Z") && !has("F12"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.window->findChild<QObject *>("addMenu")->property("visible").toBool());
+
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(w.window->findChild<QObject *>("exportMenu")->property("opened").toBool());
+        QVERIFY(oneEach("export menu"));
+        QVERIFY(has("1") && !has("0"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.window->findChild<QObject *>("exportMenu")->property("visible").toBool());
+
+        QTest::keyClick(w.window, '?');
+        QTRY_VERIFY(w.window->findChild<QObject *>("help")->property("opened").toBool());
+        QVERIFY(oneEach("help"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.window->findChild<QObject *>("help")->property("visible").toBool());
+        QTRY_VERIFY(w.idle());
+
+        // Typing, and the shading choice holding the keyboard: the field's
+        // own keys only, none of the window's single keys.
+        w.key(Qt::Key_F2);
+        QVERIFY(w.window->property("typing").toBool());
+        QVERIFY(!has("Z") && !has("0") && !has("G") && !has("1"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        w.item("shadingChoice")->forceActiveFocus();
+        QVERIFY(w.window->property("typing").toBool());
+        QVERIFY(!has("1") && !has("Z") && !has("Esc"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+
+        // While a dialog is out, whichever, no key of the window's is live:
+        // an export's waits on a render's keys, a render's on an export's.
+        for (const char *waiting : {"awaitingSave", "awaitingOpen", "awaitingExport", "awaitingRender"}) {
+            w.window->setProperty(waiting, true);
+            QVERIFY2(enabled().isEmpty(), waiting);
+            QVERIFY(!w.item("content")->isEnabled());
+            QVERIFY(!w.viewport()->property("keysEnabled").toBool());
+            w.key(Qt::Key_F12);
+            w.key(Qt::Key_0);
+            w.key(Qt::Key_0, Qt::ControlModifier);
+            w.key(Qt::Key_Z);
+            w.key(Qt::Key_E, Qt::ControlModifier);
+            QVERIFY(!w.orbit()->lookingThrough());
+            QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+            QVERIFY(!w.window->findChild<QObject *>("exportMenu")->property("visible").toBool());
+            QVERIFY(!w.item("renderJob")->property("busy").toBool());
+            w.window->setProperty(waiting, false);
+            QVERIFY(w.idle());
+        }
+        QVERIFY(w.clean());
+    }
+
     void theHelpListsTheNewKeys() {
         Flow w;
         QVERIFY(w.load());

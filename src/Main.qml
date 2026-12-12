@@ -222,9 +222,10 @@ ApplicationWindow {
                         objectName: "viewport"
                         anchors.fill: parent
                         focus: true
-                        // Nor while a save or an open is out: one would
-                        // save an object halfway through a grab, the other
-                        // drop it.
+                        // Nor while any dialog is out (a save, an open or
+                        // import, an export, a render): a save or an export
+                        // would write an object halfway through a grab, an
+                        // open drop it, and a render show it.
                         keysEnabled: !win.typing && !win.awaitingDialog
                         // The 3D view is the same in every language: only
                         // the panels around it mirror.
