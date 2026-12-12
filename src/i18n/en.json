@@ -1,5 +1,27 @@
 {
   "Add a cube": "Add a cube",
   "Quit": "Quit",
-  "Show or hide the shortcuts": "Show or hide the shortcuts"
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "Choose where to save the scene first.": "Choose where to save the scene first.",
+  "Could not open %1: %2": "Could not open %1: %2",
+  "%1 is not a scene file: %2": "%1 is not a scene file: %2",
+  "%1 is not an Omablend scene.": "%1 is not an Omablend scene.",
+  "%1 was saved by a newer version of Omablend.": "%1 was saved by a newer version of Omablend.",
+  "%1: object %2 is a %3, which Omablend doesn't know.": "%1: object %2 is a %3, which Omablend doesn't know.",
+  "%1: object %2 has no valid %3.": "%1: object %2 has no valid %3.",
+  "Could not save %1: %2": "Could not save %1: %2",
+  "Could not export %1: %2": "Could not export %1: %2",
+  "Export to a file other than the scene %1.": "Export to a file other than the scene %1.",
+  "The desktop's file dialog is not available.": "The desktop's file dialog is not available.",
+  "The desktop's file dialog failed: %1": "The desktop's file dialog failed: %1",
+  "Untitled": "Untitled",
+  "Omablend scenes": "Omablend scenes",
+  "All files": "All files",
+  "Open": "Open",
+  "Open Scene": "Open Scene",
+  "Save": "Save",
+  "Save Scene": "Save Scene",
+  "Wavefront OBJ": "Wavefront OBJ",
+  "Export": "Export",
+  "Export OBJ": "Export OBJ"
 }

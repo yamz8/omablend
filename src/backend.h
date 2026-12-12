@@ -2,7 +2,10 @@
 
 #include <QAbstractListModel>
 #include <QColor>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
+#include <QUrl>
 #include <QVariantMap>
 #include <QVector3D>
 #include <QVector>
@@ -24,6 +27,31 @@ struct SceneObject {
             && rotation == other.rotation && scale == other.scale && color == other.color;
     }
 };
+
+// What was wrong with the last file action, kept as a kind and its arguments
+// rather than a sentence, so Backend::error() builds the sentence in the
+// language of whoever reads it, even after a language switch.
+struct SceneError {
+    enum Kind {
+        None,
+        NoFile,          // Saving a scene that has no file yet.
+        ReadFailed,      // file, the system's reason
+        NotJson,         // file, the parser's reason
+        NotAScene,       // file
+        NewerVersion,    // file
+        UnknownKind,     // file, object number, kind
+        BadField,        // file, object number, field
+        SaveFailed,      // file, the system's reason
+        ExportFailed,    // file, the system's reason
+        ExportOverScene, // file
+        NoDialog,
+        DialogFailed,    // the system's reason
+    };
+    Kind kind = None;
+    QStringList args;
+};
+
+class FilePicker;
 
 // The scene: a list model of its objects for QML (`model: backend`), the
 // selection, undo, and the file it is saved in. Everything QML shows is a
@@ -52,7 +80,11 @@ class Backend : public QAbstractListModel {
 public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole };
 
+    // Without a picker the choose* actions finish as not ok with an error,
+    // so a test can never open a real dialog by accident; the app passes a
+    // PortalFilePicker, and tests a fake. The picker isn't taken over.
     explicit Backend(QObject *parent = nullptr);
+    explicit Backend(FilePicker *picker, QObject *parent = nullptr);
 
     // Roles: itemId, itemName, itemKind, itemPosition, itemRotation,
     // itemScale, itemColor, itemSelected. Prefixed so a delegate's required
@@ -65,12 +97,14 @@ public:
     int selectedId() const { return m_selectedId; }
     QVariantMap selected() const;
     QStringList kinds() const;
-    bool canUndo() const { return false; }
-    bool canRedo() const { return false; }
-    bool dirty() const { return false; }
-    QString filePath() const { return {}; }
-    QString fileName() const { return {}; }
-    QString error() const { return {}; }
+    bool canUndo() const { return !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_redo.isEmpty(); }
+    bool dirty() const { return m_dirty; }
+    QString filePath() const { return m_filePath; }
+    QString fileName() const;
+    QString error() const;
+    // The error as stored, for the command line and tests.
+    SceneError errorKind() const { return m_error; }
     const QVector<SceneObject> &objects() const { return m_objects; }
 
     // Objects. Each call that changes the scene is one undo step. add() names
@@ -131,11 +165,50 @@ signals:
     void finished(const QString &action, bool ok);
 
 private:
+    // The scene as an undo step keeps it: the objects, and the selection as a
+    // hint for where it lands, since selection itself isn't undone.
+    struct Snapshot {
+        QVector<SceneObject> objects;
+        int selectedId = -1;
+    };
+
     int rowOf(int id) const;
     QVariantMap toMap(const SceneObject &object) const;
     void changed(int row);
+    QString freshName(const QString &kind) const;
+    void insert(int row, const SceneObject &object);
+    Snapshot snapshot() const;
+    void record(const Snapshot &before);
+    void finishDrag();
+    void restore(const Snapshot &target);
+    void replaceAll(const QVector<SceneObject> &objects);
+    void updateDirty();
+    void setFilePath(const QString &path);
+    void setError(SceneError::Kind kind, const QStringList &args = {});
+    void clearError();
+    void choose(const QString &action);
+    void chosen(const QUrl &url);
+    void canceled();
+    void dialogFailed(const QString &detail);
+    QString dialogFolder() const;
 
     QVector<SceneObject> m_objects;
     int m_selectedId = -1;
     int m_nextId = 1;
+
+    QVector<Snapshot> m_undo;
+    QVector<Snapshot> m_redo;
+    // The object being dragged, or -1, and the scene from before the drag.
+    int m_dragId = -1;
+    Snapshot m_dragStart;
+
+    // The file's bytes as last saved or opened, to tell dirty by content.
+    QByteArray m_saved;
+    bool m_dirty = false;
+    QString m_filePath;
+    SceneError m_error;
+
+    QPointer<FilePicker> m_picker;
+    // The choose* action waiting on the dialog, or empty.
+    QString m_pendingAction;
 };
