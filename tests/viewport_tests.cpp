@@ -1,31 +1,58 @@
-// The viewport on its own: Viewport.qml in a window with the real Theme and
-// Backend, driven with QTest, failing on any QML warning.
+// The viewport: its camera, picking and transform math tested directly, and
+// Viewport.qml in a window with the real Theme and Backend, driven with QTest
+// mouse and key events, failing on any QML warning.
+//
+// Tests run on Qt Quick's software renderer, where Qt Quick 3D draws nothing
+// (and says so on stderr), as it does on CI, which has no GPU. So nothing
+// here depends on pixels or on View3D.pick(): what the viewport computes is
+// computed in C++ (OrbitCamera, TransformTool, picking.h), and the window's
+// part is only to hand it the pointer.
 
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWheelEvent>
+
+#include <memory>
 
 #include "backend.h"
+#include "orbitcamera.h"
+#include "picking.h"
 #include "qmltypes.h"
 #include "theme.h"
+#include "transformtool.h"
+#include "viewportgeometry.h"
 
-class ViewportTests : public QObject {
-    Q_OBJECT
+namespace {
 
-private slots:
-    void initTestCase() { registerQmlTypes(); }
+bool near(const QVector3D &a, const QVector3D &b, float tolerance = 1e-3f) { return (a - b).length() <= tolerance; }
+bool near(const QPointF &a, const QPointF &b, double tolerance = 0.01) { return QLineF(a, b).length() <= tolerance; }
+QString str(const QVector3D &v) { return QString("(%1, %2, %3)").arg(v.x()).arg(v.y()).arg(v.z()); }
 
-    void loadsAndDrawsTheScene() {
-        QTemporaryDir dir;
-        Theme theme(dir.path());
-        Backend backend;
+#define COMPARE_VECTOR(actual, expected)                                                                               \
+    QVERIFY2(near((actual), (expected)), qPrintable(QString("%1, expected %2").arg(str(actual), str(expected))))
 
-        QQuickView view;
-        QStringList warnings;
-        connect(view.engine(), &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+QVector3D position(const Backend &backend, int id) { return backend.get(id).value("position").value<QVector3D>(); }
+QVector3D rotation(const Backend &backend, int id) { return backend.get(id).value("rotation").value<QVector3D>(); }
+QVector3D scale(const Backend &backend, int id) { return backend.get(id).value("scale").value<QVector3D>(); }
+
+// Viewport.qml in an 800 by 600 window, with the real Theme and Backend.
+struct Window {
+    QTemporaryDir dir;
+    Theme theme{dir.path()};
+    Backend backend;
+    QQuickView view;
+    QStringList warnings;
+    QQuickItem *root = nullptr;
+    OrbitCamera *orbit = nullptr;
+    TransformTool *tool = nullptr;
+
+    bool load() {
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [this](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
                 warnings << error.toString();
         });
@@ -34,20 +61,680 @@ private slots:
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(800, 600);
         view.setSource(QUrl("qrc:/Viewport.qml"));
-        QCOMPARE(view.status(), QQuickView::Ready);
+        if (view.status() != QQuickView::Ready)
+            return false;
         view.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        view.requestActivate();
+        if (!QTest::qWaitForWindowActive(&view))
+            return false;
+        root = view.rootObject();
+        orbit = root->findChild<OrbitCamera *>("orbit");
+        tool = root->findChild<TransformTool *>("tool");
+        return orbit && tool && orbit->viewWidth() == 800 && orbit->viewHeight() == 600;
+    }
 
-        backend.add("torus", view.rootObject()->property("mode").toString().isEmpty() ? QVector3D(0, 0.5f, 0) : QVector3D());
+    QPoint at(const QVector3D &point) const { return orbit->project(point).toPoint(); }
+    QVector3D dropPoint() const {
         QVariant point;
-        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "dropPoint", Q_RETURN_ARG(QVariant, point)));
-        QVERIFY(point.canConvert<QVector3D>());
+        QMetaObject::invokeMethod(root, "dropPoint", Q_RETURN_ARG(QVariant, point));
+        return point.value<QVector3D>();
+    }
+    void wheel(const QPoint &at, int angle) {
+        QWheelEvent event(at, view.mapToGlobal(at), {}, {0, angle}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&view, &event);
+    }
+};
 
-        // Tests run on Qt Quick's software renderer, where Qt Quick 3D draws
-        // nothing (and says so on stderr), as it does on CI, which has no
-        // GPU. So nothing here may depend on pixels or on View3D.pick():
-        // what the viewport computes is computed in C++ and tested there.
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+} // namespace
+
+class ViewportTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { registerQmlTypes(); }
+
+    // The camera.
+
+    void theFirstViewLooksAtTheOriginFromAbove() {
+        OrbitCamera camera;
+        QVERIFY(camera.pitch() < -10 && camera.pitch() > -60);
+        QVERIFY(camera.position().y() > 1);
+        // The origin is near the middle of the view.
+        bool ok = false;
+        const QPointF origin = camera.project({0, 0, 0}, &ok);
+        QVERIFY(ok);
+        QVERIFY(QLineF(origin, QPointF(400, 300)).length() < 150);
+    }
+
+    void theRayThroughAPixelProjectsBackOntoIt() {
+        OrbitCamera camera;
+        camera.setViewWidth(1000);
+        camera.setViewHeight(500);
+        for (const QPointF pixel : {QPointF(500, 250), QPointF(0, 0), QPointF(1000, 500), QPointF(123, 456)}) {
+            const Ray ray = camera.ray(pixel);
+            QVERIFY(qFuzzyCompare(ray.direction.length(), 1.0f));
+            COMPARE_VECTOR(ray.origin, camera.position());
+            QVERIFY(near(camera.project(ray.origin + ray.direction * 7), pixel));
+        }
+        // The middle of the view looks straight at the target.
+        COMPARE_VECTOR(camera.ray({500, 250}).direction, camera.forward());
+        // A point behind the camera isn't in view.
+        bool ok = true;
+        camera.project(camera.position() - camera.forward(), &ok);
+        QVERIFY(!ok);
+    }
+
+    void theFieldOfViewIsVertical() {
+        // PerspectiveCamera's default orientation: the top edge of the view
+        // is half the field of view above the middle, whatever the width.
+        OrbitCamera camera;
+        camera.setViewWidth(1600);
+        const Ray top = camera.ray({800, 0});
+        const double angle = qRadiansToDegrees(std::acos(QVector3D::dotProduct(top.direction, camera.forward())));
+        QVERIFY(qAbs(angle - camera.fieldOfView() / 2) < 0.01);
+    }
+
+    void orbitingStopsAtThePoles() {
+        OrbitCamera camera;
+        camera.orbit(0, 10000);
+        QCOMPARE(camera.pitch(), -90.0);
+        camera.orbit(0, -10000);
+        QCOMPARE(camera.pitch(), 90.0);
+        // Yaw goes round and round without growing.
+        camera.orbit(100000, 0);
+        QVERIFY(qAbs(camera.yaw()) <= 180);
+        // The target stays put, at the same distance.
+        COMPARE_VECTOR(camera.target(), QVector3D(0, 0.5f, 0));
+        QVERIFY(qFuzzyCompare(float((camera.position() - camera.target()).length()), float(camera.distance())));
+    }
+
+    void zoomingNeverReachesTheTarget() {
+        OrbitCamera camera;
+        const double before = camera.distance();
+        camera.zoom(1);
+        QVERIFY(camera.distance() < before);
+        camera.zoom(1000);
+        QCOMPARE(camera.distance(), OrbitCamera::minDistance);
+        camera.zoom(-1000);
+        QCOMPARE(camera.distance(), OrbitCamera::maxDistance);
+    }
+
+    void panningKeepsThePointUnderThePointer() {
+        OrbitCamera camera;
+        const QPointF from(400, 300), to(460, 260);
+        const QVector3D target = camera.target();
+        const QPointF before = camera.project(target);
+        QVERIFY(near(before, from));
+        camera.pan(to.x() - from.x(), to.y() - from.y());
+        // The old target moved with the pointer.
+        QVERIFY(near(camera.project(target), to, 0.5));
+    }
+
+    void namedViewsLookAlongTheAxes() {
+        OrbitCamera camera;
+        camera.view("front");
+        COMPARE_VECTOR(camera.forward(), QVector3D(0, 0, -1));
+        camera.view("right");
+        COMPARE_VECTOR(camera.forward(), QVector3D(-1, 0, 0));
+        camera.view("top");
+        COMPARE_VECTOR(camera.forward(), QVector3D(0, -1, 0));
+        // From the top, X points right and -Z up, as in Blender.
+        COMPARE_VECTOR(camera.right(), QVector3D(1, 0, 0));
+        COMPARE_VECTOR(camera.up(), QVector3D(0, 0, -1));
+        camera.reset();
+        QCOMPARE(camera.pitch(), -25.0);
+    }
+
+    void framingFitsTheSphereInView() {
+        OrbitCamera camera;
+        camera.frame({3, 1, -2}, 2);
+        COMPARE_VECTOR(camera.target(), QVector3D(3, 1, -2));
+        // The sphere's edge, every way, is inside the view.
+        for (const QVector3D &edge : {camera.right(), camera.up(), -camera.right(), -camera.up()}) {
+            const QPointF p = camera.project(camera.target() + edge * 2);
+            QVERIFY(p.x() > 0 && p.x() < 800 && p.y() > 0 && p.y() < 600);
+        }
+    }
+
+    void theGroundUnderAPixel() {
+        OrbitCamera camera;
+        const QPointF pixel(300, 450);
+        const QVector3D ground = camera.groundPoint(pixel);
+        QVERIFY(qAbs(ground.y()) < 1e-4f);
+        QVERIFY(near(camera.project(ground), pixel, 0.05));
+        // Above the horizon the ray never meets the ground: the answer is
+        // still on the ground, not far away, in the direction looked.
+        const QVector3D sky = camera.groundPoint({400, 0});
+        QCOMPARE(sky.y(), 0.0f);
+        QVERIFY(QVector3D(sky.x(), 0, sky.z()).length() <= 1.5f * float(camera.distance()) + 0.01f);
+        QVERIFY(QVector3D::dotProduct(sky, camera.forward()) > 0);
+        // Looking straight down, the ground is right below.
+        camera.view("top");
+        COMPARE_VECTOR(camera.groundPoint({400, 300}), QVector3D(0, 0, 0));
+    }
+
+    // Picking.
+
+    void raysPickTheNearestObject() {
+        QVector<SceneObject> objects(2);
+        objects[0].id = 1, objects[0].kind = "cube", objects[0].position = {0, 0.5f, 0};
+        objects[1].id = 2, objects[1].kind = "sphere", objects[1].position = {0, 0.5f, -3};
+        const Ray ray{{0, 0.5f, 10}, {0, 0, -1}};
+        QCOMPARE(pickObject(objects, ray), 1);
+        QCOMPARE(rayHitsMesh(ray, cachedMesh("cube"), objectTransform(objects[0])), 9.5f);
+        // With the cube out of the way, the sphere behind it is hit.
+        objects[0].position = {2, 0.5f, 0};
+        QCOMPARE(pickObject(objects, ray), 2);
+        QCOMPARE(pickObject(objects, Ray{{0, 5, 10}, {0, 0, -1}}), -1);
+        QCOMPARE(pickObject({}, ray), -1);
+    }
+
+    void pickingFollowsTheObjectsTransform() {
+        SceneObject plane;
+        plane.id = 7, plane.kind = "plane", plane.position = {0, 0, 0};
+        // A plane lying flat is hit from above and from below.
+        QCOMPARE(pickObject({plane}, Ray{{0.2f, 3, 0.2f}, {0, -1, 0}}), 7);
+        QCOMPARE(pickObject({plane}, Ray{{0.2f, -3, 0.2f}, {0, 1, 0}}), 7);
+        // Edge on, it's nothing at all.
+        QCOMPARE(pickObject({plane}, Ray{{-5, 0.01f, 0}, {1, 0, 0}}), -1);
+        // Stood up by a quarter turn about X and stretched, it is hit where
+        // it now stands.
+        plane.rotation = {90, 0, 0};
+        plane.scale = {4, 1, 4};
+        QCOMPARE(pickObject({plane}, Ray{{1.8f, 1.8f, 5}, {0, 0, -1}}), 7);
+        QCOMPARE(pickObject({plane}, Ray{{2.2f, 0, 5}, {0, 0, -1}}), -1);
+        // Squashed to nothing, it can't be hit.
+        plane.scale = {0, 0, 0};
+        QCOMPARE(pickObject({plane}, Ray{{0, 0, 5}, {0, 0, -1}}), -1);
+    }
+
+    void aTorusHasAHole() {
+        SceneObject torus;
+        torus.id = 3, torus.kind = "torus";
+        QCOMPARE(pickObject({torus}, Ray{{0, 5, 0}, {0, -1, 0}}), -1);
+        QCOMPARE(pickObject({torus}, Ray{{0.38f, 5, 0}, {0, -1, 0}}), 3);
+    }
+
+    // Transforms, without a window.
+
+    void grabbingMovesInTheViewPlane() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+
+        QVERIFY(!tool.begin("grab", {400, 300}));
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        const QPointF center = camera.project({0, 0.5f, 0});
+        QVERIFY(tool.begin("grab", center));
+        QCOMPARE(tool.mode(), "grab");
+        COMPARE_VECTOR(tool.origin(), QVector3D(0, 0.5f, 0));
+
+        // The object follows the pointer across the screen, staying at the
+        // same depth.
+        const QPointF to = center + QPointF(80, -40);
+        tool.move(to);
+        const QVector3D moved = position(backend, id);
+        QVERIFY(near(camera.project(moved), to, 0.05));
+        QVERIFY(qAbs(QVector3D::dotProduct(moved - QVector3D(0, 0.5f, 0), camera.forward())) < 1e-4f);
+
+        // Locked to X, only X changes, and the object lands where the X
+        // axis passes closest under the pointer.
+        tool.toggleAxis("x");
+        QCOMPARE(tool.axis(), "x");
+        const QVector3D onX = position(backend, id);
+        QVERIFY(onX.x() > 0.3f);
+        QCOMPARE(onX.y(), 0.5f);
+        QCOMPARE(onX.z(), 0.0f);
+        // Y, too, and pressing it again unlocks.
+        tool.toggleAxis("y");
+        QCOMPARE(position(backend, id).x(), 0.0f);
+        QVERIFY(position(backend, id).y() > 0.5f);
+        tool.toggleAxis("y");
+        QCOMPARE(tool.axis(), "");
+        COMPARE_VECTOR(position(backend, id), moved);
+
+        // Snapping moves in quarter units.
+        tool.toggleAxis("x");
+        tool.move(to, true);
+        const float x = position(backend, id).x();
+        QCOMPARE(x, std::round(onX.x() * 4) / 4);
+
+        tool.confirm();
+        QCOMPARE(tool.mode(), "");
+        QCOMPARE(tool.axis(), "");
+        QCOMPARE(position(backend, id).x(), x);
+    }
+
+    void grabbingAlongTheLineOfSightStillMoves() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        camera.view("front");
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(tool.begin("grab", {400, 300}));
+        tool.toggleAxis("z");
+        tool.move({400, 250});
+        const QVector3D moved = position(backend, id);
+        // Pointer up brings it nearer, and nothing turns to NaN.
+        QVERIFY(moved.z() > 0.1f);
+        QCOMPARE(moved.x(), 0.0f);
+        QCOMPARE(moved.y(), 0.5f);
+    }
+
+    void rotatingTurnsAsThePointerCircles() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("cone", {0, 0.5f, 0});
+        const QPointF center = camera.project({0, 0.5f, 0});
+
+        QVERIFY(tool.begin("rotate", center + QPointF(100, 0)));
+        tool.toggleAxis("y");
+        // A quarter turn counterclockwise on screen, seen from above, is a
+        // quarter turn counterclockwise about Y.
+        tool.move(center + QPointF(70, -70));
+        tool.move(center + QPointF(0, -100));
+        COMPARE_VECTOR(rotation(backend, id), QVector3D(0, 90, 0));
+        // And on round, through the half turn and back to the start: a whole
+        // turn, not nothing.
+        tool.move(center + QPointF(-100, 0));
+        tool.move(center + QPointF(0, 100));
+        tool.move(center + QPointF(100, 1));
+        QVERIFY(qAbs(rotation(backend, id).y()) < 1);
+        // Snapping turns in steps of 15 degrees.
+        tool.move(center + QPointF(100, -20), true);
+        COMPARE_VECTOR(rotation(backend, id), QVector3D(0, 15, 0));
+        tool.cancel();
+        COMPARE_VECTOR(rotation(backend, id), QVector3D(0, 0, 0));
+
+        // Unlocked, it turns about the line of sight, keeping its center.
+        QVERIFY(tool.begin("rotate", center + QPointF(100, 0)));
+        tool.move(center + QPointF(0, -100));
+        const QQuaternion turned = QQuaternion::fromEulerAngles(rotation(backend, id));
+        const QVector3D toViewer = (camera.position() - QVector3D(0, 0.5f, 0)).normalized();
+        COMPARE_VECTOR(turned.rotatedVector(toViewer), toViewer);
+        QVERIFY(qAbs(QVector3D::dotProduct(turned.rotatedVector(camera.right()), camera.up()) - 1) < 1e-3f);
+        COMPARE_VECTOR(position(backend, id), QVector3D(0, 0.5f, 0));
+    }
+
+    void rotatingAboutXOrZKeepsOneAngle() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("cylinder", {0, 0.5f, 0});
+        const QPointF center = camera.project({0, 0.5f, 0});
+        QVERIFY(tool.begin("rotate", center + QPointF(100, 0)));
+        tool.toggleAxis("x");
+        tool.move(center + QPointF(0, 100), true);
+        const QVector3D r = rotation(backend, id);
+        QCOMPARE(r.y(), 0.0f);
+        QCOMPARE(r.z(), 0.0f);
+        QCOMPARE(qAbs(r.x()), 90.0f);
+    }
+
+    void scalingFollowsTheDistanceFromTheCenter() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("sphere", {0, 0.5f, 0});
+        const QPointF center = camera.project({0, 0.5f, 0});
+
+        QVERIFY(tool.begin("scale", center + QPointF(50, 0)));
+        tool.move(center + QPointF(100, 0));
+        COMPARE_VECTOR(scale(backend, id), QVector3D(2, 2, 2));
+        tool.move(center + QPointF(103, 0), true);
+        COMPARE_VECTOR(scale(backend, id), QVector3D(2.1f, 2.1f, 2.1f));
+        tool.toggleAxis("y");
+        COMPARE_VECTOR(scale(backend, id), QVector3D(1, 2.1f, 1));
+        // Right on the center the object shrinks a long way, but never to
+        // nothing.
+        tool.move(center);
+        QVERIFY(scale(backend, id).y() > 0.1f);
+        tool.cancel();
+        COMPARE_VECTOR(scale(backend, id), QVector3D(1, 1, 1));
+
+        // Starting right on the center divides by nothing without care.
+        QVERIFY(tool.begin("scale", center));
+        tool.move(center + QPointF(30, 0));
+        const QVector3D s = scale(backend, id);
+        QVERIFY(std::isfinite(s.x()) && s.x() >= 1);
+        tool.cancel();
+    }
+
+    void aTransformWithoutAPointerStartsAtTheFirstMove() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(tool.begin("grab", {}, false));
+        tool.move({700, 100});
+        COMPARE_VECTOR(position(backend, id), QVector3D(0, 0.5f, 0));
+        tool.move({710, 100});
+        QVERIFY(position(backend, id).x() > 0);
+    }
+
+    void switchingModeStartsOver() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        const QPointF center = camera.project({0, 0.5f, 0});
+        QVERIFY(tool.begin("grab", center + QPointF(40, 0)));
+        tool.move(center + QPointF(140, 0));
+        QVERIFY(tool.begin("scale", center + QPointF(140, 0)));
+        QCOMPARE(tool.mode(), "scale");
+        COMPARE_VECTOR(position(backend, id), QVector3D(0, 0.5f, 0));
+        tool.cancel();
+    }
+
+    void theTransformEndsWhenItsObjectGoes() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int first = backend.add("cube", {0, 0.5f, 0});
+        const int second = backend.add("cube", {3, 0.5f, 0});
+
+        // Selecting another object puts the first back.
+        QVERIFY(tool.begin("grab", {400, 300}));
+        tool.move({500, 300});
+        QVERIFY(position(backend, second) != QVector3D(3, 0.5f, 0));
+        backend.select(first);
+        QCOMPARE(tool.mode(), "");
+        COMPARE_VECTOR(position(backend, second), QVector3D(3, 0.5f, 0));
+
+        // Removing it just ends the transform.
+        QVERIFY(tool.begin("grab", {400, 300}));
+        backend.remove(first);
+        QCOMPARE(tool.mode(), "");
+        QVERIFY(!tool.begin("grab", {400, 300}));
+    }
+
+    void framingTheSelection() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        tool.frameSelected();
+        COMPARE_VECTOR(camera.target(), QVector3D(0, 0.5f, 0));
+
+        const int id = backend.add("sphere", {5, 0.5f, 5});
+        backend.setTransform(id, {5, 0.5f, 5}, {}, {4, 4, 4});
+        tool.frameSelected();
+        COMPARE_VECTOR(camera.target(), QVector3D(5, 0.5f, 5));
+        const double big = camera.distance();
+        backend.add("sphere", {5, 0.5f, 5});
+        tool.frameSelected();
+        QVERIFY(camera.distance() < big);
+
+        // With nothing selected, everything is framed.
+        backend.add("cube", {-5, 0.5f, -5});
+        backend.select(-1);
+        tool.frameSelected();
+        QVERIFY(near(camera.target(), QVector3D(0, 0.5f, 0), 1));
+    }
+
+    // The line drawings.
+
+    void theSelectionBoxSurroundsThePrimitive() {
+        SelectionBoxGeometry box;
+        box.setKind("cube");
+        QCOMPARE(box.primitiveType(), QQuick3DGeometry::PrimitiveType::Lines);
+        // Twelve edges.
+        QCOMPARE(box.vertexData().size(), qsizetype(24 * 3 * sizeof(float)));
+        QVERIFY(box.boundsMin().x() < -0.5f && box.boundsMax().y() > 0.5f);
+        GroundGridGeometry grid;
+        QCOMPARE(grid.primitiveType(), QQuick3DGeometry::PrimitiveType::Lines);
+        QVERIFY(!grid.vertexData().isEmpty());
+    }
+
+    // The real Viewport.qml.
+
+    void loadsWithoutWarnings() {
+        Window window;
+        QVERIFY(window.load());
+        // The software renderer can't draw Qt Quick 3D, and the viewport
+        // says so for the window to show.
+        QCOMPARE(window.root->property("canRender").toBool(), false);
+        QCOMPARE(window.root->property("mode").toString(), "");
+        QCOMPARE(window.root->property("axis").toString(), "");
+        window.backend.add("torus", {0, 0.5f, 0});
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void clickingSelects() {
+        Window window;
+        QVERIFY(window.load());
+        const int first = window.backend.add("cube", {0, 0.5f, 0});
+        const int second = window.backend.add("sphere", {2, 0.5f, 0});
+        QCOMPARE(window.backend.selectedId(), second);
+
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, window.at({0, 0.5f, 0}));
+        QCOMPARE(window.backend.selectedId(), first);
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, window.at({2, 0.5f, 0}));
+        QCOMPARE(window.backend.selectedId(), second);
+        // A click on nothing clears the selection.
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, QPoint(20, 20));
+        QCOMPARE(window.backend.selectedId(), -1);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void newObjectsLandUnderThePointer() {
+        Window window;
+        QVERIFY(window.load());
+        // Not over the view: the ground under its middle. (The pointer an
+        // earlier test left behind enters the new window.)
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(&window.view, &leave);
+        const QVector3D middle = window.orbit->groundPoint({400, 300});
+        COMPARE_VECTOR(window.dropPoint(), QVector3D(middle.x(), 0.5f, middle.z()));
+        // Over it: the ground under the pointer, raised half a unit.
+        QTest::mouseMove(&window.view, QPoint(200, 500));
+        const QVector3D under = window.orbit->groundPoint({200, 500});
+        COMPARE_VECTOR(window.dropPoint(), QVector3D(under.x(), 0.5f, under.z()));
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void grabbingFromTheKeyboard() {
+        Window window;
+        QVERIFY(window.load());
+        auto &backend = window.backend;
+        const QPoint center = window.at({0, 0.5f, 0});
+
+        // Nothing selected: G does nothing.
+        QTest::mouseMove(&window.view, center);
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QCOMPARE(window.root->property("mode").toString(), "");
+
+        const int id = backend.add("cube", {0, 0.5f, 0});
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QCOMPARE(window.root->property("mode").toString(), "grab");
+        // The pointer moves the object with no button held.
+        QTest::mouseMove(&window.view, center + QPoint(60, 0));
+        QVERIFY(position(backend, id).x() > 0.2f);
+        QTest::keyClick(&window.view, Qt::Key_X);
+        QCOMPARE(window.root->property("axis").toString(), "x");
+        QCOMPARE(position(backend, id).z(), 0.0f);
+        QTest::keyClick(&window.view, Qt::Key_X);
+        QCOMPARE(window.root->property("axis").toString(), "");
+        QTest::keyClick(&window.view, Qt::Key_Z);
+        QCOMPARE(window.root->property("axis").toString(), "z");
+        // Return confirms.
+        QTest::keyClick(&window.view, Qt::Key_Return);
+        QCOMPARE(window.root->property("mode").toString(), "");
+        const QVector3D placed = position(backend, id);
+        QVERIFY(placed.z() != 0);
+
+        // Escape cancels.
+        QTest::keyClick(&window.view, Qt::Key_R);
+        QCOMPARE(window.root->property("mode").toString(), "rotate");
+        QTest::mouseMove(&window.view, center + QPoint(0, -80));
+        QVERIFY(rotation(backend, id) != QVector3D());
+        QTest::keyClick(&window.view, Qt::Key_Escape);
+        QCOMPARE(window.root->property("mode").toString(), "");
+        COMPARE_VECTOR(rotation(backend, id), QVector3D());
+        COMPARE_VECTOR(position(backend, id), placed);
+
+        // The numpad's Enter confirms too.
+        QTest::keyClick(&window.view, Qt::Key_S);
+        QTest::mouseMove(&window.view, center + QPoint(0, -79));
+        QTest::mouseMove(&window.view, center + QPoint(0, -160));
+        const QVector3D s = scale(backend, id);
+        QVERIFY(s.x() > 1.5f);
+        QTest::keyClick(&window.view, Qt::Key_Enter, Qt::KeypadModifier);
+        QCOMPARE(window.root->property("mode").toString(), "");
+        COMPARE_VECTOR(scale(backend, id), s);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void clicksConfirmOrCancelATransform() {
+        Window window;
+        QVERIFY(window.load());
+        const int id = window.backend.add("cube", {0, 0.5f, 0});
+        const QPoint center = window.at({0, 0.5f, 0});
+        QTest::mouseMove(&window.view, center);
+
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QTest::mouseMove(&window.view, center + QPoint(50, 0));
+        const QVector3D moved = position(window.backend, id);
+        // A left click confirms, and doesn't pick what's under it.
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, center + QPoint(50, 0));
+        QCOMPARE(window.root->property("mode").toString(), "");
+        COMPARE_VECTOR(position(window.backend, id), moved);
+        QCOMPARE(window.backend.selectedId(), id);
+
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QTest::mouseMove(&window.view, center + QPoint(150, 0));
+        QVERIFY(!near(position(window.backend, id), moved));
+        QTest::mouseClick(&window.view, Qt::RightButton, {}, center + QPoint(150, 0));
+        QCOMPARE(window.root->property("mode").toString(), "");
+        COMPARE_VECTOR(position(window.backend, id), moved);
+
+        // Ctrl snaps the grab to the grid.
+        QTest::mouseMove(&window.view, center);
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QTest::keyClick(&window.view, Qt::Key_X);
+        QTest::mouseMove(&window.view, center + QPoint(90, 3));
+        QTest::mouseEvent(QTest::MouseMove, &window.view, Qt::NoButton, Qt::ControlModifier, center + QPoint(91, 3));
+        const float dx = position(window.backend, id).x() - moved.x();
+        QVERIFY(dx > 0.2f);
+        QCOMPARE(std::round(dx * 4) / 4, dx);
+        QTest::keyClick(&window.view, Qt::Key_Escape);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void keysOffMeansNoTransform() {
+        Window window;
+        QVERIFY(window.load());
+        const int id = window.backend.add("cube", {0, 0.5f, 0});
+        QTest::mouseMove(&window.view, window.at({0, 0.5f, 0}));
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QTest::mouseMove(&window.view, window.at({0, 0.5f, 0}) + QPoint(80, 0));
+        // A dialog taking the keyboard puts the object back.
+        window.root->setProperty("keysEnabled", false);
+        QCOMPARE(window.root->property("mode").toString(), "");
+        COMPARE_VECTOR(position(window.backend, id), QVector3D(0, 0.5f, 0));
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QCOMPARE(window.root->property("mode").toString(), "");
+        QTest::keyClick(&window.view, Qt::Key_7);
+        QCOMPARE(window.orbit->pitch(), -25.0);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void viewKeys() {
+        Window window;
+        QVERIFY(window.load());
+        OrbitCamera *orbit = window.orbit;
+        QTest::keyClick(&window.view, Qt::Key_7);
+        QCOMPARE(orbit->pitch(), -90.0);
+        QTest::keyClick(&window.view, Qt::Key_3);
+        QCOMPARE(orbit->yaw(), 90.0);
+        QTest::keyClick(&window.view, Qt::Key_1);
+        QCOMPARE(orbit->yaw(), 0.0);
+        QCOMPARE(orbit->pitch(), 0.0);
+        // The numpad's digits too.
+        QTest::keyClick(&window.view, Qt::Key_7, Qt::KeypadModifier);
+        QCOMPARE(orbit->pitch(), -90.0);
+        QTest::keyClick(&window.view, Qt::Key_3, Qt::KeypadModifier);
+        QCOMPARE(orbit->yaw(), 90.0);
+        QTest::keyClick(&window.view, Qt::Key_Home);
+        QCOMPARE(orbit->pitch(), -25.0);
+        QCOMPARE(orbit->yaw(), 35.0);
+
+        window.backend.add("cube", {6, 0.5f, 6});
+        QTest::keyClick(&window.view, Qt::Key_Period);
+        COMPARE_VECTOR(orbit->target(), QVector3D(6, 0.5f, 6));
+        QMetaObject::invokeMethod(window.root, "resetView");
+        COMPARE_VECTOR(orbit->target(), QVector3D(0, 0.5f, 0));
+        QMetaObject::invokeMethod(window.root, "frameSelected");
+        COMPARE_VECTOR(orbit->target(), QVector3D(6, 0.5f, 6));
+
+        // Mid-transform the view stays put.
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QTest::keyClick(&window.view, Qt::Key_7);
+        QCOMPARE(orbit->pitch(), -25.0);
+        QTest::keyClick(&window.view, Qt::Key_Escape);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void mouseMovesTheCamera() {
+        Window window;
+        QVERIFY(window.load());
+        OrbitCamera *orbit = window.orbit;
+        const QPoint middle(400, 300);
+
+        // Middle drag orbits.
+        QTest::mousePress(&window.view, Qt::MiddleButton, {}, middle);
+        QTest::mouseMove(&window.view, middle + QPoint(50, 20));
+        QTest::mouseRelease(&window.view, Qt::MiddleButton, {}, middle + QPoint(50, 20));
+        QCOMPARE(orbit->yaw(), 15.0);
+        QCOMPARE(orbit->pitch(), -33.0);
+        COMPARE_VECTOR(orbit->target(), QVector3D(0, 0.5f, 0));
+
+        // Alt and left drag orbits too, without selecting.
+        window.backend.add("cube", {0, 0.5f, 0});
+        const int selected = window.backend.selectedId();
+        QTest::mousePress(&window.view, Qt::LeftButton, Qt::AltModifier, QPoint(10, 10));
+        QTest::mouseMove(&window.view, QPoint(60, 10));
+        QTest::mouseRelease(&window.view, Qt::LeftButton, Qt::AltModifier, QPoint(60, 10));
+        QCOMPARE(orbit->yaw(), -5.0);
+        QCOMPARE(window.backend.selectedId(), selected);
+
+        // With Shift, either pans.
+        QTest::mousePress(&window.view, Qt::MiddleButton, Qt::ShiftModifier, middle);
+        QTest::mouseMove(&window.view, middle + QPoint(40, 0));
+        QTest::mouseRelease(&window.view, Qt::MiddleButton, Qt::ShiftModifier, middle + QPoint(40, 0));
+        QVERIFY(!near(orbit->target(), QVector3D(0, 0.5f, 0)));
+        const QVector3D panned = orbit->target();
+        QTest::mousePress(&window.view, Qt::LeftButton, Qt::AltModifier | Qt::ShiftModifier, middle);
+        QTest::mouseMove(&window.view, middle + QPoint(0, 40));
+        QTest::mouseRelease(&window.view, Qt::LeftButton, Qt::AltModifier | Qt::ShiftModifier, middle + QPoint(0, 40));
+        QVERIFY(!near(orbit->target(), panned));
+        QCOMPARE(orbit->yaw(), -5.0);
+
+        // The wheel zooms.
+        const double distance = orbit->distance();
+        window.wheel(middle, 120);
+        QVERIFY(orbit->distance() < distance);
+        window.wheel(middle, -240);
+        QVERIFY(orbit->distance() > distance);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
     }
 };
 

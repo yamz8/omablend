@@ -2,12 +2,17 @@ import QtQuick
 import QtQuick3D as Q3D
 import Omablend
 
-// The 3D view of the scene. QtQuick3D is imported under a name because its
-// Material type would otherwise shadow Qt Quick Controls' Material.
+// The 3D view of the scene: an orbit camera, the ground, the objects, and
+// the modal grab, rotate and scale. QtQuick3D is imported under a name
+// because its Material type would otherwise shadow Qt Quick Controls'
+// Material.
 //
-// This is the foundation's placeholder: it draws the objects from a fixed
-// camera so the window has something to show. The contract below is what the
-// window relies on.
+// The math lives in C++ (OrbitCamera and TransformTool), and the Qt Quick 3D
+// camera follows it, so picking and transforms work, and are tested, the same
+// with or without a GPU. This file only draws and forwards input.
+//
+// The contract the window relies on is the properties and functions on the
+// root below. The viewport writes no visible text of its own.
 Item {
     id: viewport
 
@@ -16,30 +21,110 @@ Item {
     property bool keysEnabled: true
     // The transform being dragged out: "", "grab", "rotate", or "scale", and
     // the axis it is locked to: "", "x", "y", or "z".
-    readonly property string mode: ""
-    readonly property string axis: ""
+    readonly property string mode: tool.mode
+    readonly property string axis: tool.axis
+    // Qt Quick 3D draws only on a scene graph built on Qt's RHI. On the
+    // software renderer it draws nothing, and the window says why. Unknown,
+    // before the scene graph starts, counts as able, so nothing flashes.
+    readonly property bool canRender: GraphicsInfo.api !== GraphicsInfo.Software
+                                      && GraphicsInfo.api !== GraphicsInfo.OpenVG
 
     // Where a new object lands, in scene coordinates: on the ground under
     // the pointer when it is over the viewport, else the middle of the view.
-    function dropPoint() { return Qt.vector3d(0, 0.5, 0) }
-    function frameSelected() {}
-    function resetView() {}
+    function dropPoint() { return tool.dropPoint(pointer()) }
+    function frameSelected() { tool.frameSelected() }
+    function resetView() { orbit.reset() }
+
+    function pointer() {
+        return hover.hovered ? hover.point.position : Qt.point(width / 2, height / 2)
+    }
+    function begin(mode) { tool.begin(mode, hover.point.position, hover.hovered) }
+    function axisColor(axis) {
+        return axis === "x" ? theme.colors.red : axis === "y" ? theme.colors.green : theme.colors.blue
+    }
+
+    // A transform belongs to the keyboard that started it: when a dialog
+    // takes the keyboard, the object goes back to where it was.
+    onKeysEnabledChanged: if (!keysEnabled) tool.cancel()
+
+    OrbitCamera {
+        id: orbit
+        objectName: "orbit"
+        viewWidth: viewport.width
+        viewHeight: viewport.height
+    }
+
+    TransformTool {
+        id: tool
+        objectName: "tool"
+        camera: orbit
+        scene: backend
+    }
+
+    Shortcut { sequence: "G"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
+    Shortcut { sequence: "R"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
+    Shortcut { sequence: "S"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
+    Shortcut { sequence: "X"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("x") }
+    Shortcut { sequence: "Y"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("y") }
+    Shortcut { sequence: "Z"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("z") }
+    Shortcut { sequence: "Return"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
+    Shortcut { sequence: "Enter"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
+    Shortcut { sequence: "Escape"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.cancel() }
+
+    // The view keys stay off mid-transform, where the pointer's movement is
+    // measured against the view it began in. The numpad's digits reach
+    // these too: a shortcut matches a keypad key when nothing claims it with
+    // the keypad modifier.
+    Shortcut { sequence: "1"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.view("front") }
+    Shortcut { sequence: "3"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.view("right") }
+    Shortcut { sequence: "7"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.view("top") }
+    Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.reset() }
+    Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameSelected() }
 
     Q3D.View3D {
+        id: view
         anchors.fill: parent
+        camera: sceneCamera
         environment: Q3D.SceneEnvironment {
             clearColor: theme.background
             backgroundMode: Q3D.SceneEnvironment.Color
             antialiasingMode: Q3D.SceneEnvironment.MSAA
+            antialiasingQuality: Q3D.SceneEnvironment.High
         }
 
         Q3D.PerspectiveCamera {
-            position: Qt.vector3d(4, 3.5, 6)
-            eulerRotation: Qt.vector3d(-25, 33, 0)
+            id: sceneCamera
+            position: orbit.position
+            rotation: orbit.rotation
+            fieldOfView: orbit.fieldOfView
             clipNear: 0.05
-            clipFar: 500
+            clipFar: 2000
+
+            // A soft light from the eye, so the faces the key light misses
+            // still show their shape rather than going flat.
+            Q3D.DirectionalLight { brightness: 0.35 }
         }
-        Q3D.DirectionalLight { eulerRotation: Qt.vector3d(-45, -30, 0) }
+
+        // The key light, from above and in front of the first view, with
+        // ambient light so no face is ever black, on light themes or dark.
+        Q3D.DirectionalLight {
+            eulerRotation: Qt.vector3d(-50, 20, 0)
+            brightness: 0.85
+            ambientColor: Qt.rgba(0.3, 0.3, 0.32, 1)
+        }
+
+        Q3D.Model {
+            geometry: GroundGridGeometry {
+                foreground: theme.foreground
+                background: theme.background
+                xColor: theme.colors.red
+                zColor: theme.colors.blue
+            }
+            materials: Q3D.PrincipledMaterial {
+                lighting: Q3D.PrincipledMaterial.NoLighting
+                vertexColorsEnabled: true
+            }
+        }
 
         Q3D.Repeater3D {
             model: backend
@@ -56,10 +141,83 @@ Item {
                 eulerRotation: itemRotation
                 scale: itemScale
                 materials: Q3D.PrincipledMaterial {
-                    baseColor: itemSelected ? theme.accent : itemColor
+                    baseColor: itemColor
+                    roughness: 0.6
+                    // A plane is seen from below as well.
                     cullMode: Q3D.Material.NoCulling
                 }
+
+                // The selection: a box in the accent around the object,
+                // which keeps its own color.
+                Q3D.Model {
+                    visible: itemSelected
+                    geometry: SelectionBoxGeometry { kind: itemKind }
+                    materials: Q3D.PrincipledMaterial {
+                        lighting: Q3D.PrincipledMaterial.NoLighting
+                        baseColor: theme.accent
+                    }
+                }
             }
+        }
+
+        // The axis a transform is locked to, through where the object began.
+        Q3D.Model {
+            visible: tool.axis !== ""
+            position: tool.origin
+            geometry: AxisLineGeometry { axis: tool.axis || "x" }
+            materials: Q3D.PrincipledMaterial {
+                lighting: Q3D.PrincipledMaterial.NoLighting
+                baseColor: viewport.axisColor(tool.axis)
+            }
+        }
+    }
+
+    // Left click selects, or with Alt orbits; middle drag orbits; Shift pans
+    // either. While a transform is on, the pointer drives it with no button
+    // held, a left click confirms it, and a right click cancels it.
+    MouseArea {
+        id: mouse
+        objectName: "viewportMouse"
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+        hoverEnabled: true
+        cursorShape: gesture !== "" ? Qt.ClosedHandCursor : tool.mode !== "" ? Qt.SizeAllCursor : Qt.ArrowCursor
+
+        property string gesture: ""
+        property point last
+
+        HoverHandler { id: hover }
+
+        onPressed: (event) => {
+            if (tool.mode !== "") {
+                if (event.button === Qt.LeftButton)
+                    tool.confirm()
+                else if (event.button === Qt.RightButton)
+                    tool.cancel()
+                return
+            }
+            const alt = (event.modifiers & Qt.AltModifier) !== 0
+            if (event.button === Qt.MiddleButton || (event.button === Qt.LeftButton && alt)) {
+                gesture = (event.modifiers & Qt.ShiftModifier) ? "pan" : "orbit"
+                last = Qt.point(event.x, event.y)
+            } else if (event.button === Qt.LeftButton) {
+                tool.pick(Qt.point(event.x, event.y))
+            }
+        }
+        onPositionChanged: (event) => {
+            if (gesture === "orbit")
+                orbit.orbit(event.x - last.x, event.y - last.y)
+            else if (gesture === "pan")
+                orbit.pan(event.x - last.x, event.y - last.y)
+            else if (tool.mode !== "")
+                tool.move(Qt.point(event.x, event.y), (event.modifiers & Qt.ControlModifier) !== 0)
+            last = Qt.point(event.x, event.y)
+        }
+        onReleased: gesture = ""
+        onCanceled: gesture = ""
+        onWheel: (event) => {
+            if (tool.mode === "")
+                orbit.zoom(event.angleDelta.y / 120)
         }
     }
 }
