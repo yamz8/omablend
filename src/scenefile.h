@@ -24,6 +24,10 @@
 // from outside. Version 1 had none, and its objects, or a version 2 object
 // written without one, get the primitive their kind names.
 //
+// An object can also say "visible": false, for one hidden in the viewport.
+// Without it an object is visible, which is how files from before it open,
+// so it needed no new version, and only hidden objects write it.
+//
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 

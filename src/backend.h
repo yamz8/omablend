@@ -28,11 +28,14 @@ struct SceneObject {
     QVector3D scale{1, 1, 1};
     QColor color{"#b8bcc4"};
     PolyMesh mesh;
+    // A hidden object isn't drawn or picked in the viewport, but is still
+    // saved, listed, and exported.
+    bool visible = true;
 
     // Everything but the id, which belongs to the running app.
     bool sameContent(const SceneObject &other) const {
         return name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
-            && scale == other.scale && color == other.color && mesh == other.mesh;
+            && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
 };
@@ -73,6 +76,12 @@ struct SceneError {
     QStringList args;
 };
 
+// Where one object is put by a transform being dragged out.
+struct ObjectPlacement {
+    int id = -1;
+    QVector3D position, rotation, scale;
+};
+
 class FilePicker;
 
 // The scene: a list model of its objects for QML (`model: backend`), the
@@ -81,10 +90,15 @@ class FilePicker;
 class Backend : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    // The selected object's id, or -1. One object is selected at a time.
+    // The active object's id, or -1: the one the properties and edit mode
+    // work on. Several objects can be selected, and the active one is always
+    // among them; with nothing selected there is none.
     Q_PROPERTY(int selectedId READ selectedId NOTIFY selectionChanged)
-    // The selected object as a map (id, name, kind, position, rotation, scale,
-    // color), empty with nothing selected. It notifies when the selection
+    // Every selected object's id, in list order, and how many there are.
+    Q_PROPERTY(QList<int> selectedIds READ selectedIds NOTIFY selectionChanged)
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    // The active object as a map (id, name, kind, position, rotation, scale,
+    // color, visible), empty with nothing selected. It notifies when the selection
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(QStringList kinds READ kinds CONSTANT)
@@ -109,7 +123,7 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(bool hasElements READ hasElements NOTIFY elementsChanged)
 
 public:
-    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole };
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -119,7 +133,8 @@ public:
     explicit Backend(FilePicker *picker, QObject *parent = nullptr);
 
     // Roles: itemId, itemName, itemKind, itemPosition, itemRotation,
-    // itemScale, itemColor, itemSelected, and itemMesh, the PolyMesh in a
+    // itemScale, itemColor, itemSelected (any selected object), itemActive
+    // (the active one alone), itemVisible, and itemMesh, the PolyMesh in a
     // QVariant for MeshGeometry. Prefixed so a delegate's required
     // properties never shadow a Node's own position, rotation, and scale.
     int rowCount(const QModelIndex &parent = {}) const override;
@@ -128,6 +143,9 @@ public:
 
     int count() const { return int(m_objects.size()); }
     int selectedId() const { return m_selectedId; }
+    QList<int> selectedIds() const;
+    int selectedCount() const { return int(m_selected.size()); }
+    bool isSelected(int id) const { return m_selected.contains(id); }
     QVariantMap selected() const;
     QStringList kinds() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
@@ -164,6 +182,19 @@ public:
     Q_INVOKABLE void remove(int id);
     Q_INVOKABLE void rename(int id, const QString &name);
     Q_INVOKABLE void setColor(int id, const QColor &color);
+    // The same for every selected object (or every listed one), each call
+    // one undo step for all of them, and none when nothing changes.
+    // duplicateSelected() selects the copies, the active object's copy
+    // active, and returns their ids.
+    Q_INVOKABLE QList<int> duplicateSelected();
+    Q_INVOKABLE void removeSelected();
+    Q_INVOKABLE void setColors(const QList<int> &ids, const QColor &color);
+    // Hiding and showing, each an undo step. What is hidden leaves the
+    // selection, so a key can't move what can't be seen; a click in the list
+    // can still select it.
+    Q_INVOKABLE void setVisible(int id, bool visible);
+    Q_INVOKABLE void hideSelected();
+    Q_INVOKABLE void showAll();
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The object as the map `selected` gives, empty for an unknown id.
     Q_INVOKABLE QVariantMap get(int id) const;
@@ -175,18 +206,32 @@ public:
     Q_INVOKABLE void previewTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     Q_INVOKABLE void commitTransform(int id);
     Q_INVOKABLE void cancelTransform(int id);
+    // The same for several objects dragged together: one drag, so one step
+    // or none, whichever objects each preview moves. commitTransforms() and
+    // cancelTransforms() end whatever drag is open, of one object or many.
+    void previewTransforms(const QVector<ObjectPlacement> &placements);
+    Q_INVOKABLE void commitTransforms();
+    Q_INVOKABLE void cancelTransforms();
 
-    // Selection, which is not part of undo. select(-1) clears it. The next
-    // and previous ones walk the list and wrap around.
+    // Selection, which is not part of undo. select() selects one object
+    // alone, and select(-1) clears it. The next and previous ones walk the
+    // list and wrap around, selecting one alone. toggleSelected() adds an
+    // object, making it active, or takes it out. selectObjects() selects
+    // several, adding them to the selection with extend; the active object
+    // stays active if it is still selected. selectAll() selects every visible
+    // object.
     Q_INVOKABLE void select(int id);
     Q_INVOKABLE void selectNext();
     Q_INVOKABLE void selectPrevious();
+    Q_INVOKABLE void toggleSelected(int id);
+    Q_INVOKABLE void selectObjects(const QList<int> &ids, bool extend = false);
+    Q_INVOKABLE void selectAll();
 
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
-    // Edit mode, for the selected object only. Selecting another object, or
-    // its going away, leaves it. The element selection is not an undo step,
+    // Edit mode, for the active object only, and not a hidden one. Another
+    // object becoming active, or its going away, leaves it. The element selection is not an undo step,
     // but a step puts back the selection it was made from.
     Q_INVOKABLE void setEditing(bool editing);
     Q_INVOKABLE void toggleEditing() { setEditing(!m_editing); }
@@ -254,6 +299,7 @@ private:
         int editId = -1;
         ElementMode elementMode = VertexMode;
         ElementSelection elements;
+        QSet<int> selectedIds;
     };
 
     int rowOf(int id) const;
@@ -264,6 +310,10 @@ private:
     Snapshot snapshot() const;
     void record(const Snapshot &before);
     void finishDrag();
+    void beginDrag(const QSet<int> &ids);
+    void cancelDrag();
+    void setSelection(const QSet<int> &ids, int active);
+    void pruneSelection();
     void restore(const Snapshot &target);
     void replaceAll(const QVector<SceneObject> &objects);
     void updateDirty();
@@ -282,12 +332,14 @@ private:
 
     QVector<SceneObject> m_objects;
     int m_selectedId = -1;
+    QSet<int> m_selected;
     int m_nextId = 1;
 
     QVector<Snapshot> m_undo;
     QVector<Snapshot> m_redo;
-    // The object being dragged, or -1, and the scene from before the drag.
-    int m_dragId = -1;
+    // The objects being dragged, none when no drag is open, and the scene
+    // from before the drag.
+    QSet<int> m_dragIds;
     Snapshot m_dragStart;
 
     // The objects as last saved or opened, to tell dirty by content. A

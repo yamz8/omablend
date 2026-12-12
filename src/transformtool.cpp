@@ -66,11 +66,13 @@ void TransformTool::setScene(QObject *scene) {
     finish();
     m_backend = backend;
     if (backend) {
-        // A transform belongs to the object it began on. Selecting another
-        // one puts it back; removing it (or opening another scene) just
-        // ends the transform, as there is nothing left to put back.
+        // A transform belongs to the objects it began on. Selecting others
+        // puts them back; removing one (or opening another scene) just ends
+        // the transform, as there is nothing left to put back.
         connect(backend, &Backend::selectionChanged, this, [this] {
-            if (!m_mode.isEmpty() && m_backend->selectedId() != m_id)
+            if (m_mode.isEmpty())
+                return;
+            if (m_edit ? m_backend->selectedId() != m_id : m_backend->selectedIds() != transformedIds())
                 cancel();
         });
         // A transform of elements ends with edit mode, and one of the
@@ -94,17 +96,44 @@ void TransformTool::setScene(QObject *scene) {
     emit sceneChanged();
 }
 
+QList<int> TransformTool::transformedIds() const {
+    QList<int> ids;
+    for (const ObjectPlacement &start : m_starts)
+        ids << start.id;
+    return ids;
+}
+
 void TransformTool::sceneChangedUnderneath() {
-    if (!m_mode.isEmpty() && !findObject(m_backend, m_id))
+    if (m_mode.isEmpty())
+        return;
+    const QList<int> ids = m_edit ? QList<int>{m_id} : transformedIds();
+    if (std::any_of(ids.cbegin(), ids.cend(), [this](int id) { return !findObject(m_backend, id); }))
         finish();
 }
 
-int TransformTool::pick(const QPointF &pixel) {
+int TransformTool::objectAt(const QPointF &pixel) const {
     if (!m_backend || !m_camera)
         return -1;
-    const int id = pickObject(m_backend->objects(), m_camera->ray(pixel));
-    m_backend->select(id);
+    return pickObject(m_backend->objects(), m_camera->ray(pixel));
+}
+
+int TransformTool::pick(const QPointF &pixel, bool toggle) {
+    if (!m_backend || !m_camera)
+        return -1;
+    const int id = objectAt(pixel);
+    if (!toggle)
+        m_backend->select(id);
+    else if (id >= 0)
+        m_backend->toggleSelected(id);
     return id;
+}
+
+int TransformTool::boxSelect(const QPointF &from, const QPointF &to, bool extend) {
+    if (!m_backend || !m_camera)
+        return 0;
+    const QList<int> ids = objectsInRect(m_backend->objects(), *m_camera, QRectF(from, to));
+    m_backend->selectObjects(ids, extend);
+    return int(ids.size());
 }
 
 QVector3D TransformTool::dropPoint(const QPointF &pixel) const {
@@ -151,19 +180,28 @@ void TransformTool::frameSelected() {
         m_camera->frame((low + high) / 2, qMax(0.25f, (high - low).length() / 2));
         return;
     }
-    if (const SceneObject *object = findObject(m_backend, m_backend->selectedId())) {
-        const auto [center, radius] = sphere(*object);
-        m_camera->frame(center, radius);
-        return;
+    // The selected objects, or failing those every one on show.
+    QVector<SceneObject> objects;
+    for (const SceneObject &object : m_backend->objects())
+        if (m_backend->isSelected(object.id))
+            objects << object;
+    if (objects.isEmpty()) {
+        for (const SceneObject &object : m_backend->objects())
+            if (object.visible)
+                objects << object;
     }
-    const auto &objects = m_backend->objects();
     if (objects.isEmpty()) {
         m_camera->frame({0, 0.5f, 0}, 2.5);
         return;
     }
+    if (objects.size() == 1) {
+        const auto [center, radius] = sphere(objects.first());
+        m_camera->frame(center, radius);
+        return;
+    }
     // Every object's sphere, inside one around the middle of their box.
     QVector3D low = sphere(objects.first()).first, high = low;
-    for (const SceneObject &object : objects) {
+    for (const SceneObject &object : std::as_const(objects)) {
         const auto [center, radius] = sphere(object);
         const QVector3D r(radius, radius, radius);
         low = QVector3D(qMin(low.x(), center.x() - r.x()), qMin(low.y(), center.y() - r.y()), qMin(low.z(), center.z() - r.z()));
@@ -171,7 +209,7 @@ void TransformTool::frameSelected() {
     }
     const QVector3D middle = (low + high) / 2;
     float radius = 0;
-    for (const SceneObject &object : objects) {
+    for (const SceneObject &object : std::as_const(objects)) {
         const auto [center, r] = sphere(object);
         radius = qMax(radius, (center - middle).length() + r);
     }
@@ -191,17 +229,18 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
     const QSet<int> vertices = edit ? m_backend->coveredVertices() : QSet<int>();
     if (edit && vertices.isEmpty())
         return false;
+    const QList<int> ids = m_backend->selectedIds();
 
-    if (!m_mode.isEmpty() && id == m_id && edit == m_edit) {
-        // Switching mode starts over from where the object was.
+    if (!m_mode.isEmpty() && edit == m_edit && (edit ? id == m_id : ids == transformedIds())) {
+        // Switching mode starts over from where the objects were.
         if (m_edit)
             m_backend->previewMesh(m_id, m_startMesh);
         else
-            m_backend->previewTransform(m_id, m_startPosition, m_startRotation, m_startScale);
+            m_backend->previewTransforms(m_starts);
     } else {
         if (!m_mode.isEmpty())
             cancel();
-        m_id = id;
+        m_id = edit ? id : -1;
         m_edit = edit;
         if (edit) {
             // The elements turn and scale about their centre in the scene.
@@ -214,9 +253,16 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
                 sum += m_placement.map(m_startMesh.vertices[v]);
             m_startPosition = sum / float(m_vertices.size());
         } else {
-            m_startPosition = object->position;
-            m_startRotation = object->rotation;
-            m_startScale = object->scale;
+            // The objects turn and scale about the middle of their
+            // positions, which for one object is its own.
+            m_starts.clear();
+            QVector3D sum;
+            for (int selected : ids) {
+                const SceneObject *o = findObject(m_backend, selected);
+                m_starts << ObjectPlacement{o->id, o->position, o->rotation, o->scale};
+                sum += o->position;
+            }
+            m_startPosition = m_starts.size() == 1 ? m_starts.first().position : sum / float(m_starts.size());
         }
     }
     m_mode = mode;
@@ -278,7 +324,7 @@ QVector3D TransformTool::axisVector() const {
 void TransformTool::apply() {
     if (!m_backend || !m_camera || m_mode.isEmpty())
         return;
-    QVector3D position = m_startPosition, rotation = m_startRotation, scale = m_startScale;
+    QVector<ObjectPlacement> placements = m_starts;
     const QVector3D axis = axisVector();
     const bool locked = !m_axis.isEmpty();
     const QVector3D forward = m_camera->forward();
@@ -316,7 +362,9 @@ void TransformTool::apply() {
             applyToMesh(delta, {}, 1);
             return;
         }
-        position = m_startPosition + delta;
+        if (!delta.isNull())
+            for (ObjectPlacement &placement : placements)
+                placement.position += delta;
     } else if (m_mode == "rotate") {
         float degrees = float(m_turned);
         if (m_snap)
@@ -332,23 +380,32 @@ void TransformTool::apply() {
             applyToMesh({}, QQuaternion::fromAxisAndAngle(around, degrees), 1);
             return;
         }
+        // Nothing turned leaves every object exactly where it began, so a
+        // transform confirmed without moving makes no step.
         if (degrees != 0) {
-            // Node.eulerRotation turns about Z, then X, then Y, all in the
-            // scene's axes. So a turn about Y is always just a change in the
-            // Y angle, a turn about X is one when the object isn't turned
-            // about Y, and a turn about Z when it is turned about Z alone.
-            // Keeping to one angle then keeps the numbers the user sees as
-            // they'd expect, rather than an equivalent but strange three.
-            const QVector3D &r = m_startRotation;
-            const int index = m_axis == "x" ? 0 : (m_axis == "y" ? 1 : 2);
-            const bool simple = locked
-                && (index == 1 || (index == 0 && r.y() == 0) || (index == 2 && r.x() == 0 && r.y() == 0));
-            if (simple) {
-                rotation[index] += degrees;
-                rotation = tidyAngles(rotation);
-            } else {
-                const QQuaternion turned = QQuaternion::fromAxisAndAngle(around, degrees) * QQuaternion::fromEulerAngles(m_startRotation);
-                rotation = tidyAngles(turned.toEulerAngles());
+            const QQuaternion turn = QQuaternion::fromAxisAndAngle(around, degrees);
+            for (ObjectPlacement &placement : placements) {
+                // Each object swings about the centre as well as turning.
+                if (placement.position != m_startPosition)
+                    placement.position = m_startPosition + turn.rotatedVector(placement.position - m_startPosition);
+                // Node.eulerRotation turns about Z, then X, then Y, all in
+                // the scene's axes. So a turn about Y is always just a change
+                // in the Y angle, a turn about X is one when the object isn't
+                // turned about Y, and a turn about Z when it is turned about
+                // Z alone. Keeping to one angle then keeps the numbers the
+                // user sees as they'd expect, rather than an equivalent but
+                // strange three.
+                QVector3D &rotation = placement.rotation;
+                const QVector3D r = rotation;
+                const int index = m_axis == "x" ? 0 : (m_axis == "y" ? 1 : 2);
+                const bool simple = locked
+                    && (index == 1 || (index == 0 && r.y() == 0) || (index == 2 && r.x() == 0 && r.y() == 0));
+                if (simple) {
+                    rotation[index] += degrees;
+                    rotation = tidyAngles(rotation);
+                } else {
+                    rotation = tidyAngles((turn * QQuaternion::fromEulerAngles(r)).toEulerAngles());
+                }
             }
         }
     } else if (m_mode == "scale") {
@@ -365,14 +422,24 @@ void TransformTool::apply() {
             applyToMesh({}, {}, factor);
             return;
         }
-        if (locked) {
+        if (factor != 1) {
             const int index = m_axis == "x" ? 0 : (m_axis == "y" ? 1 : 2);
-            scale[index] *= factor;
-        } else {
-            scale *= factor;
+            for (ObjectPlacement &placement : placements) {
+                // Each object's distance from the centre scales with it, along
+                // the locked axis only when one is.
+                if (placement.position != m_startPosition) {
+                    const QVector3D offset = placement.position - m_startPosition;
+                    placement.position = m_startPosition
+                        + (locked ? offset + axis * ((factor - 1) * QVector3D::dotProduct(offset, axis)) : offset * factor);
+                }
+                if (locked)
+                    placement.scale[index] *= factor;
+                else
+                    placement.scale *= factor;
+            }
         }
     }
-    m_backend->previewTransform(m_id, position, rotation, scale);
+    m_backend->previewTransforms(placements);
 }
 
 // Moves the selected vertices in the scene, about the centre they began at,
@@ -433,9 +500,14 @@ void TransformTool::confirm() {
     if (m_mode.isEmpty())
         return;
     const int id = m_id;
+    const bool edit = m_edit;
     finish();
-    if (m_backend)
+    if (!m_backend)
+        return;
+    if (edit)
         m_backend->commitTransform(id);
+    else
+        m_backend->commitTransforms();
 }
 
 void TransformTool::cancel() {
@@ -444,16 +516,19 @@ void TransformTool::cancel() {
     const int id = m_id;
     const bool edit = m_edit;
     const PolyMesh startMesh = m_startMesh;
+    const QVector<ObjectPlacement> starts = m_starts;
     finish();
     // Put back by hand first: cancelTransform() does the same, and showing
     // the start again keeps the scene right whatever state its undo is in.
     // An extrusion goes back further than the start, to before it.
-    if (m_backend && findObject(m_backend, id)) {
-        if (edit)
-            m_backend->previewMesh(id, startMesh);
-        else
-            m_backend->previewTransform(id, m_startPosition, m_startRotation, m_startScale);
+    if (!m_backend)
+        return;
+    if (edit && findObject(m_backend, id)) {
+        m_backend->previewMesh(id, startMesh);
         m_backend->cancelTransform(id);
+    } else if (!edit) {
+        m_backend->previewTransforms(starts);
+        m_backend->cancelTransforms();
     }
 }
 
@@ -462,6 +537,7 @@ void TransformTool::finish() {
     m_mode.clear();
     m_axis.clear();
     m_id = -1;
+    m_starts.clear();
     m_edit = false;
     m_startMesh = {};
     m_vertices.clear();

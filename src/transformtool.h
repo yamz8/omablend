@@ -7,16 +7,18 @@
 #include <QVector3D>
 #include <QVector>
 
+#include "backend.h"
 #include "meshes.h"
 #include "orbitcamera.h"
 
 class Backend;
 
-// What the viewport does to the scene: picking objects, the point a new one
-// lands on, framing, and the modal grab, rotate and scale. QML hands it
-// pointer positions in the view's logical pixels and it answers through
-// the scene's own calls (select, previewTransform, commitTransform,
-// cancelTransform).
+// What the viewport does to the scene: picking objects, alone, toggled, or
+// in a box, the point a new one lands on, framing, and the modal grab,
+// rotate and scale of every selected object together, about their shared
+// centre. QML hands it pointer positions in the view's logical pixels and
+// it answers through the scene's own calls (select, previewTransforms,
+// commitTransforms, cancelTransforms).
 //
 // In edit mode the same grab, rotate and scale move the selected elements
 // of the edited mesh instead, about their centre and along the scene's
@@ -30,9 +32,10 @@ class TransformTool : public QObject {
     // for the way extruded faces face.
     Q_PROPERTY(QString mode READ mode NOTIFY modeChanged)
     Q_PROPERTY(QString axis READ axis NOTIFY modeChanged)
-    // Where the object, or the selected elements' centre, was when the
-    // transform began: the line of a locked axis runs through it, along
-    // axisDirection (zero when no axis is locked).
+    // Where the selected objects' centre (the middle of their positions),
+    // or the selected elements' centre, was when the transform began: the
+    // line of a locked axis runs through it, along axisDirection (zero when
+    // no axis is locked).
     Q_PROPERTY(QVector3D origin READ origin NOTIFY modeChanged)
     Q_PROPERTY(QVector3D axisDirection READ axisVector NOTIFY modeChanged)
 
@@ -52,14 +55,21 @@ public:
     QVector3D origin() const { return m_startPosition; }
     QVector3D axisVector() const;
 
-    // Selects the object under a pixel, or clears the selection when there
-    // is none. Returns the id selected, or -1.
-    Q_INVOKABLE int pick(const QPointF &pixel);
+    // Selects the object under a pixel alone, or clears the selection when
+    // there is none; with toggle, adds it to the selection or takes it out,
+    // and a click on nothing changes nothing. Returns the object's id, or -1.
+    Q_INVOKABLE int pick(const QPointF &pixel, bool toggle = false);
+    // The visible object under a pixel, or -1, selecting nothing.
+    Q_INVOKABLE int objectAt(const QPointF &pixel) const;
+    // Selects what a box dragged between two pixels takes in (see
+    // objectsInRect()), alone or, with extend, added to the selection.
+    // Returns how many it took in.
+    Q_INVOKABLE int boxSelect(const QPointF &from, const QPointF &to, bool extend = false);
     // Where a new object lands for a pixel: on the ground under it, raised
     // half a unit so a primitive one unit across stands on the ground.
     Q_INVOKABLE QVector3D dropPoint(const QPointF &pixel) const;
-    // Brings the selected object into view, or every object when none is;
-    // in edit mode the selected elements, or the whole mesh.
+    // Brings the selected objects into view, or every visible object when
+    // none is; in edit mode the selected elements, or the whole mesh.
     Q_INVOKABLE void frameSelected();
     // Edit mode: selects the element under a pixel in the element mode, or,
     // with toggle, adds or removes it. A click on nothing clears the
@@ -70,7 +80,7 @@ public:
     // with nothing done, when there is nothing to extrude.
     Q_INVOKABLE bool extrude(const QPointF &pointer, bool pointerKnown = true);
 
-    // Starts transforming the selected object (in edit mode, the selected
+    // Starts transforming the selected objects (in edit mode, the selected
     // elements), or switches an active transform to another mode from where
     // it began. The pointer is where
     // the movement is measured from; when it isn't known (the pointer is
@@ -96,13 +106,17 @@ private:
     void finish();
     void sceneChangedUnderneath();
     void applyToMesh(const QVector3D &delta, const QQuaternion &turn, float factor);
+    QList<int> transformedIds() const;
 
     QPointer<OrbitCamera> m_camera;
     QPointer<Backend> m_backend;
     QString m_mode;
     QString m_axis;
+    // The object in edit mode, or the objects transformed together, in
+    // list order, each with where it began; and their centre.
     int m_id = -1;
-    QVector3D m_startPosition, m_startRotation, m_startScale;
+    QVector<ObjectPlacement> m_starts;
+    QVector3D m_startPosition;
     // An edit-mode transform: the mesh as it began, the vertices it moves,
     // and the object's placement, which can't change meanwhile.
     bool m_edit = false;

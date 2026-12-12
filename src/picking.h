@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMatrix4x4>
+#include <QRectF>
 #include <QVector>
 
 #include "backend.h"
@@ -25,8 +26,14 @@ QPair<QVector3D, float> boundingSphere(const SceneObject &object);
 // triangle it met, or -1.
 float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform, int *triangle = nullptr);
 
-// The id of the nearest object the ray meets, or -1.
+// The id of the nearest visible object the ray meets, or -1.
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray);
+
+// The ids of the visible objects any part of which is drawn inside the
+// rectangle, in the camera's view's pixels, in list order: a vertex in it, an
+// edge crossing it, or a face behind its middle, so a box drawn inside a
+// large object takes it too. Only what is in front of the camera counts.
+QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QRectF &rect);
 
 // Picking the parts of a mesh in edit mode. Pixels are the camera's view's;
 // a vertex or an edge is picked when it is drawn within tolerance pixels of

@@ -115,13 +115,18 @@ QByteArray tidy(const QByteArray &json) {
 QByteArray sceneToJson(const QVector<SceneObject> &objects) {
     QJsonArray list;
     for (const SceneObject &object : objects) {
-        list << QJsonObject{{"name", object.name},
-                            {"kind", object.kind},
-                            {"position", toArray(object.position)},
-                            {"rotation", toArray(object.rotation)},
-                            {"scale", toArray(object.scale)},
-                            {"color", colorName(object.color)},
-                            {"mesh", meshToJson(object.mesh)}};
+        QJsonObject entry{{"name", object.name},
+                          {"kind", object.kind},
+                          {"position", toArray(object.position)},
+                          {"rotation", toArray(object.rotation)},
+                          {"scale", toArray(object.scale)},
+                          {"color", colorName(object.color)},
+                          {"mesh", meshToJson(object.mesh)}};
+        // Only a hidden object says so, so a scene with nothing hidden is
+        // written as it always was.
+        if (!object.visible)
+            entry.insert("visible", false);
+        list << entry;
     }
     return tidy(QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}})
                     .toJson(QJsonDocument::Indented));
@@ -181,6 +186,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         if (!color.startsWith('#') || !QColor::isValidColorName(color))
             return bad("color");
         object.color = QColor::fromString(color);
+        if (entry.contains("visible") && !entry.value("visible").isBool())
+            return bad("visible");
+        object.visible = entry.value("visible").toBool(true);
         if (version.toDouble() < 2 || !entry.contains("mesh"))
             object.mesh = makePrimitive(object.kind);
         else if (!meshFromJson(entry.value("mesh"), &object.mesh))

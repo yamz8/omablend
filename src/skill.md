@@ -34,6 +34,10 @@ the object gets its kind's primitive, which is also how version 1 files (which
 had no meshes) open. A face that names a vertex that doesn't exist, or one
 vertex twice, makes the file fail to open.
 
+An object may also have `"visible": false`: it is hidden in the window's
+viewport, but is still part of the scene and of every export. Leave it out
+for a visible object.
+
 You may write or edit the file directly. Then:
 
 1. Check it: `omablend check scene.omablend --json` validates the file and lists

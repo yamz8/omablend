@@ -91,7 +91,7 @@ int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
     int picked = -1;
     float nearest = -1;
     for (const SceneObject &object : objects) {
-        if (object.mesh.isEmpty())
+        if (object.mesh.isEmpty() || !object.visible)
             continue;
         const float t = rayHitsMesh(ray, triangulate(object.mesh), objectTransform(object));
         if (t >= 0 && (nearest < 0 || t < nearest)) {
@@ -208,4 +208,70 @@ int pickFace(const SceneObject &object, const OrbitCamera &camera, const QPointF
     int triangle = -1;
     rayHitsMesh(camera.ray(pixel), mesh, objectTransform(object), &triangle);
     return triangle < 0 ? -1 : mesh.faceOf[triangle];
+}
+
+namespace {
+
+// Whether the segment a-b crosses the rectangle, by clipping it to each of
+// the rectangle's sides in turn (Liang and Barsky).
+bool segmentCrossesRect(const QPointF &a, const QPointF &b, const QRectF &rect) {
+    double from = 0, to = 1;
+    const double dx = b.x() - a.x(), dy = b.y() - a.y();
+    const double p[4] = {-dx, dx, -dy, dy};
+    const double q[4] = {a.x() - rect.left(), rect.right() - a.x(), a.y() - rect.top(), rect.bottom() - a.y()};
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] == 0) {
+            if (q[i] < 0)
+                return false;
+            continue;
+        }
+        const double t = q[i] / p[i];
+        if (p[i] < 0)
+            from = qMax(from, t);
+        else
+            to = qMin(to, t);
+        if (from > to)
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QRectF &rect) {
+    QList<int> inside;
+    const QRectF box = rect.normalized();
+    if (box.isEmpty())
+        return inside;
+    const Ray middle = camera.ray(box.center());
+    for (const SceneObject &object : objects) {
+        if (!object.visible || object.mesh.isEmpty())
+            continue;
+        const QMatrix4x4 transform = objectTransform(object);
+        QVector<QPointF> projected;
+        QVector<bool> inFront;
+        bool hit = false;
+        for (const QVector3D &vertex : object.mesh.vertices) {
+            bool ok = false;
+            projected << camera.project(transform.map(vertex), &ok);
+            inFront << ok;
+            if (ok && box.contains(projected.last())) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) {
+            for (const MeshEdge &edge : meshEdges(object.mesh)) {
+                if (inFront[edge.a] && inFront[edge.b] && segmentCrossesRect(projected[edge.a], projected[edge.b], box)) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if (!hit)
+            hit = rayHitsMesh(middle, triangulate(object.mesh), transform) >= 0;
+        if (hit)
+            inside << object.id;
+    }
+    return inside;
 }
