@@ -15,6 +15,13 @@ Popup {
     // The chosen kind, for the window to add.
     signal chosen(string kind)
 
+    // From the moment it starts to open until it starts to close. `opened`
+    // waits for the opening animation, and a key pressed meanwhile would
+    // reach the window, or the viewport, instead.
+    property bool active: false
+    onAboutToShow: active = true
+    onAboutToHide: active = false
+
     parent: Overlay.overlay
     modal: true
     dim: false
@@ -63,17 +70,17 @@ Popup {
 
     // Each key is its own Shortcut, enabled only while the menu is open, so
     // none of them collides with the window's own Up and Down.
-    Shortcut { sequence: "Up"; enabled: menu.opened; onActivated: menu.current = (menu.current + backend.kinds.length - 1) % backend.kinds.length }
-    Shortcut { sequence: "Down"; enabled: menu.opened; onActivated: menu.current = (menu.current + 1) % backend.kinds.length }
-    Shortcut { sequence: "Return"; enabled: menu.opened; onActivated: menu.choose(menu.current) }
-    Shortcut { sequence: "Enter"; enabled: menu.opened; onActivated: menu.choose(menu.current) }
-    Shortcut { sequence: "Space"; enabled: menu.opened; onActivated: menu.choose(menu.current) }
-    Shortcut { sequence: "1"; enabled: menu.opened; onActivated: menu.choose(0) }
-    Shortcut { sequence: "2"; enabled: menu.opened; onActivated: menu.choose(1) }
-    Shortcut { sequence: "3"; enabled: menu.opened; onActivated: menu.choose(2) }
-    Shortcut { sequence: "4"; enabled: menu.opened; onActivated: menu.choose(3) }
-    Shortcut { sequence: "5"; enabled: menu.opened; onActivated: menu.choose(4) }
-    Shortcut { sequence: "6"; enabled: menu.opened; onActivated: menu.choose(5) }
+    Shortcut { sequence: "Up"; enabled: menu.active; onActivated: menu.current = (menu.current + backend.kinds.length - 1) % backend.kinds.length }
+    Shortcut { sequence: "Down"; enabled: menu.active; onActivated: menu.current = (menu.current + 1) % backend.kinds.length }
+    Shortcut { sequence: "Return"; enabled: menu.active; onActivated: menu.choose(menu.current) }
+    Shortcut { sequence: "Enter"; enabled: menu.active; onActivated: menu.choose(menu.current) }
+    Shortcut { sequence: "Space"; enabled: menu.active; onActivated: menu.choose(menu.current) }
+    Shortcut { sequence: "1"; enabled: menu.active; onActivated: menu.choose(0) }
+    Shortcut { sequence: "2"; enabled: menu.active; onActivated: menu.choose(1) }
+    Shortcut { sequence: "3"; enabled: menu.active; onActivated: menu.choose(2) }
+    Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.choose(3) }
+    Shortcut { sequence: "5"; enabled: menu.active; onActivated: menu.choose(4) }
+    Shortcut { sequence: "6"; enabled: menu.active; onActivated: menu.choose(5) }
 
     ColumnLayout {
         spacing: 2
@@ -84,6 +91,7 @@ Popup {
 
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             Layout.leftMargin: 8
             Layout.rightMargin: 8
             Layout.topMargin: 4
@@ -124,6 +132,7 @@ Popup {
                     }
                     Label {
                         Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
                         Layout.minimumWidth: 110
                         text: menu.kindName(entry.modelData)
                         color: entry.current ? theme.accentForeground : theme.foreground

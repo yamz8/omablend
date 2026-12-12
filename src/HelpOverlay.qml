@@ -11,6 +11,16 @@ Popup {
 
     property bool rightToLeft: false
 
+    // From the moment it starts to open until it starts to close. `opened`
+    // waits for the opening animation, and a key pressed meanwhile would
+    // reach the window, or the viewport, instead.
+    property bool active: false
+    onAboutToShow: {
+        active = true
+        scroller.contentY = 0
+    }
+    onAboutToHide: active = false
+
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 980)
@@ -26,18 +36,17 @@ Popup {
         radius: theme.radius
     }
 
-    Shortcut { sequence: "?"; enabled: help.opened; onActivated: help.close() }
+    Shortcut { sequence: "?"; enabled: help.active; onActivated: help.close() }
     // The keyboard scrolls it too, when it doesn't fit.
-    Shortcut { sequence: "Down"; enabled: help.opened; onActivated: help.scrollBy(40) }
-    Shortcut { sequence: "Up"; enabled: help.opened; onActivated: help.scrollBy(-40) }
-    Shortcut { sequence: "PgDown"; enabled: help.opened; onActivated: help.scrollBy(scroller.height - 40) }
-    Shortcut { sequence: "PgUp"; enabled: help.opened; onActivated: help.scrollBy(40 - scroller.height) }
+    Shortcut { sequence: "Down"; enabled: help.active; onActivated: help.scrollBy(40) }
+    Shortcut { sequence: "Up"; enabled: help.active; onActivated: help.scrollBy(-40) }
+    Shortcut { sequence: "PgDown"; enabled: help.active; onActivated: help.scrollBy(scroller.height - 40) }
+    Shortcut { sequence: "PgUp"; enabled: help.active; onActivated: help.scrollBy(40 - scroller.height) }
 
     function scrollBy(delta) {
         scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, scroller.contentY + delta))
     }
 
-    onAboutToShow: scroller.contentY = 0
 
     FontMetrics {
         id: keyMetrics
@@ -107,6 +116,7 @@ Popup {
 
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             text: qsTr("Keys and mouse")
             font.pixelSize: 18
             font.bold: true
@@ -175,6 +185,7 @@ Popup {
                                 }
                                 Label {
                                     Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignLeft
                                     Layout.alignment: Qt.AlignTop
                                     text: line.modelData.action
                                     wrapMode: Text.Wrap

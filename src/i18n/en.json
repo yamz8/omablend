@@ -27,7 +27,7 @@
   "Keys and mouse": "Keys and mouse",
   "Lock to an axis": "Lock to an axis",
   "Middle drag": "Middle drag",
-  "Move the pointer, X, Y or Z locks an axis, Ctrl snaps, Return confirms, Escape cancels": "Move the pointer, X, Y or Z locks an axis, Ctrl snaps, Return confirms, Escape cancels",
+  "X, Y or Z locks an axis · Ctrl snaps · Return confirms · Escape cancels": "X, Y or Z locks an axis · Ctrl snaps · Return confirms · Escape cancels",
   "Move the selected object": "Move the selected object",
   "Move, rotate, scale": "Move, rotate, scale",
   "Moving along %1": "Moving along %1",

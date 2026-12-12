@@ -27,7 +27,7 @@
   "Keys and mouse": "Taster og mus",
   "Lock to an axis": "Lås til en akse",
   "Middle drag": "Midtertræk",
-  "Move the pointer, X, Y or Z locks an axis, Ctrl snaps, Return confirms, Escape cancels": "Flyt markøren, X, Y eller Z låser en akse, Ctrl fastgør, Return bekræfter, Escape annullerer",
+  "X, Y or Z locks an axis · Ctrl snaps · Return confirms · Escape cancels": "X, Y eller Z låser en akse · Ctrl fastgør · Return bekræfter · Escape annullerer",
   "Move the selected object": "Flyt det markerede objekt",
   "Move, rotate, scale": "Flyt, rotér, skalér",
   "Moving along %1": "Flytter langs %1",

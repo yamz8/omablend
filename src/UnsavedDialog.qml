@@ -31,8 +31,15 @@ Popup {
         radius: theme.radius
     }
 
-    onAboutToShow: choice = ""
-    onOpened: saveButton.forceActiveFocus()
+    // From the moment it starts to open until it starts to close. `opened`
+    // waits for the opening animation, and a key pressed meanwhile would
+    // reach the window instead.
+    property bool active: false
+    onAboutToShow: {
+        choice = ""
+        active = true
+    }
+    onAboutToHide: active = false
     onClosed: {
         if (choice === "save")
             saveChosen()
@@ -54,6 +61,7 @@ Popup {
 
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             Layout.maximumWidth: 420
             text: qsTr("Save the changes to %1?").arg(dialog.fileName)
             font.pixelSize: 18
@@ -62,6 +70,7 @@ Popup {
         }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             Layout.maximumWidth: 420
             text: qsTr("If you don't save, the changes are lost.")
             wrapMode: Text.Wrap
@@ -96,6 +105,8 @@ Popup {
             Button {
                 id: saveButton
                 objectName: "saveButton"
+                // The keyboard starts here, so Return saves.
+                focus: true
                 highlighted: true
                 Material.roundedScale: theme.radius
                 Keys.onReturnPressed: dialog.pick("save")

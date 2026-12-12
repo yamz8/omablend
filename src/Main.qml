@@ -28,11 +28,13 @@ ApplicationWindow {
     // single-key shortcuts, and the viewport's, are off, or typing a G in a
     // name would start a move.
     readonly property bool typing: activeFocusItem instanceof TextInput
-        || addMenu.opened || help.opened || unsavedDialog.opened
+        || addMenu.active || help.active || unsavedDialog.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
     // the object under the pointer mid-drag would pull it out from under it.
-    readonly property bool idle: !typing && viewport.mode === ""
+    // And while a save through the file dialog is out, so nothing replaces
+    // what waits on it.
+    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -110,6 +112,25 @@ ApplicationWindow {
             win.pending = null
             if (ok && next)
                 next()
+        }
+    }
+
+    // A field the keyboard moves into (Tab, F2) scrolls into view when the
+    // window is too short to show them all.
+    onActiveFocusItemChanged: {
+        const field = activeFocusItem
+        if (!(field instanceof TextInput))
+            return
+        for (let up = field; up; up = up.parent) {
+            if (up === properties) {
+                const top = field.mapToItem(properties, 0, 0).y
+                const view = propertiesScroller
+                if (top < view.contentY)
+                    view.contentY = Math.max(0, top - 8)
+                else if (top + field.height > view.contentY + view.height)
+                    view.contentY = Math.min(view.contentHeight - view.height, top + field.height - view.height + 8)
+                return
+            }
         }
     }
 

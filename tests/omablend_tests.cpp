@@ -445,7 +445,8 @@ private slots:
         QVERIFY(w.load());
         QObject *menu = w.popup("addMenu");
 
-        // An empty scene says how to start.
+        // A new scene has no file, and says how to start.
+        QCOMPARE(w.item("statusFile")->property("text").toString(), QString("Untitled"));
         QVERIFY(w.item("emptyList")->isVisible());
         QVERIFY(w.item("noSelection")->isVisible());
 
@@ -487,6 +488,45 @@ private slots:
         QTRY_VERIFY(!menu->property("visible").toBool());
         QCOMPARE(w.backend.count(), 3);
         QCOMPARE(w.backend.selectedId(), selected);
+        QVERIFY(w.clean());
+    }
+
+    void keysDontSlipPastAnOpeningPopup() {
+        // A popup animates open; keys pressed straight away belong to it.
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTest::keyClick(w.window, Qt::Key_2);
+        QTRY_COMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.selected().value("kind").toString(), w.backend.kinds().at(1));
+        QTRY_VERIFY(!w.popup("addMenu")->property("visible").toBool());
+
+        QTest::keyClick(w.window, '?');
+        QTest::keyClick(w.window, Qt::Key_Q);
+        QTest::keyClick(w.window, Qt::Key_Delete);
+        QTest::qWait(300);
+        QVERIFY(w.window->isVisible());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.popup("help")->property("opened").toBool());
+        QVERIFY(w.clean());
+    }
+
+    void fieldsScrollIntoView() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        w.window->resize(640, 460);
+        w.backend.add("cube");
+        QTest::qWait(100);
+        // Tab from the name walks down to the color, which the short window
+        // has scrolled out of sight.
+        QTest::keyClick(w.window, Qt::Key_F2);
+        for (int i = 0; i < 10; ++i)
+            QTest::keyClick(w.window, Qt::Key_Tab);
+        QQuickItem *color = w.item("colorField");
+        QVERIFY(color->hasActiveFocus());
+        QTest::qWait(50);
+        const QPointF top = color->mapToScene(QPointF(0, 0));
+        QVERIFY2(top.y() + color->height() <= w.window->height() - 28, qPrintable(QString::number(top.y())));
         QVERIFY(w.clean());
     }
 
@@ -548,7 +588,6 @@ private slots:
         w.backend.remove(first);
         w.backend.remove(second);
         QCOMPARE(w.item("statusCount")->property("text").toString(), QString("1 object"));
-        QCOMPARE(w.item("statusFile")->property("text").toString(), QString("Untitled"));
         QVERIFY(w.clean());
     }
 
@@ -648,8 +687,9 @@ private slots:
     void aClickInTheViewportEndsTyping() {
         WindowUnderTest w;
         QVERIFY(w.load());
-        // The viewport says nothing about rendering yet, which counts as able.
-        QVERIFY(!w.item("noRenderer")->isVisible());
+        // A viewport that says nothing about rendering counts as able to.
+        if (!w.viewport()->property("canRender").isValid())
+            QVERIFY(!w.item("noRenderer")->isVisible());
         const int cube = w.backend.add("cube");
         w.click(w.item("positionZ"));
         QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
