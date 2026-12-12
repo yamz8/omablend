@@ -210,5 +210,20 @@
   "PNG image": "PNG-billede",
   "Save Render": "Gem gengivelse",
   "Save the render to a file other than the scene %1.": "Gem gengivelsen i en anden fil end scenen %1.",
-  "Lights shine in the material preview: Z changes the view": "Lys skinner i materialevisningen: Z skifter visning"
+  "Lights shine in the material preview: Z changes the view": "Lys skinner i materialevisningen: Z skifter visning",
+  "%1: object %2 is its own parent, or its parents lead back to it.": "%1: objekt %2 er sin egen forælder, eller dets forældre fører tilbage til det.",
+  "Parented %n objects to %1.": {
+    "one": "%n objekt har nu %1 som forælder.",
+    "other": "%n objekter har nu %1 som forælder."
+  },
+  "Cleared the parent of %n objects.": {
+    "one": "Forælderen er fjernet fra %n objekt.",
+    "other": "Forælderen er fjernet fra %n objekter."
+  },
+  "Select the children, then the parent last, and press Ctrl+P.": "Markér børnene og til sidst forælderen, og tryk Ctrl+P.",
+  "%1 is below one of them already: parenting would make a loop.": "%1 ligger allerede under et af dem: det ville give en løkke.",
+  "Parent: %1": "Forælder: %1",
+  "Clear": "Fjern",
+  "Parent the selection to the active object": "Gør det aktive objekt til forælder for det markerede",
+  "Clear the selection's parents": "Fjern forælderen fra det markerede"
 }

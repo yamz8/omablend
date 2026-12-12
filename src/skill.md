@@ -42,6 +42,15 @@ An object may also have `"visible": false`: it is hidden in the window's
 viewport, but is still part of the scene and of every export. Leave it out
 for a visible object.
 
+An object may be parented to another with `"parent": 0`, the parent's place
+in `objects` counting from 0 (names needn't be unique); it may come before
+its parent in the list. Its `position`, `rotation` and `scale` are still its
+own place in the scene, not relative to the parent: the link only makes
+moving the parent in the window carry its children. Exports ignore links, as
+every object is already where it is. A parent that isn't in the list, an
+object its own parent, or parents that loop back make the file fail to
+check. Leave it out for an object with no parent.
+
 An object's material is four more optional fields, each left out for its
 default:
 
@@ -101,7 +110,8 @@ You may write or edit the file directly. Then:
    its objects, each with its transform and colour; a mesh with its vertex and
    face counts and its `metallic`, `roughness`, `emission` and `shading`; a
    light with `light` (`strength`, `shadows`, and a spot's `angle`); a camera
-   with `camera` (`fov`, and `active` for the one that renders); and the
+   with `camera` (`fov`, and `active` for the one that renders); a child
+   with `parent`, its parent's place in the list; and the
    scene's `render` settings. A problem names the object by its number,
    counting from 1.
 2. Export it when asked: `omablend export scene.omablend <out> --json`, the

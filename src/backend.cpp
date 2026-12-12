@@ -21,6 +21,7 @@
 #include "meshes.h"
 #include "objexport.h"
 #include "objimport.h"
+#include "picking.h"
 #include "scenefile.h"
 #include "stlexport.h"
 
@@ -78,6 +79,11 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case CastsShadowRole: return object.castsShadow;
     case FieldOfViewRole: return object.fieldOfView;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
+    case ParentRole: return parentOf(object.id);
+    case ParentNameRole: {
+        const int row = rowOf(object.parent);
+        return row < 0 ? QString() : m_objects[row].name;
+    }
     }
     return {};
 }
@@ -90,7 +96,8 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {MetallicRole, "itemMetallic"}, {RoughnessRole, "itemRoughness"}, {EmissionRole, "itemEmission"},
             {ShadingRole, "itemShading"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
-            {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"}};
+            {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
+            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}};
 }
 
 QStringList Backend::kinds() const { return meshKinds(); }
@@ -126,21 +133,40 @@ QString Backend::error() const {
     case SceneError::RenderSaveFailed: return tr("Could not save the render to %1: %2").arg(arg(0), arg(1));
     case SceneError::RenderBusy: return tr("The last render is still being saved.");
     case SceneError::BadRenderSetting: return tr("%1: the render settings have no valid %2.").arg(arg(0), arg(1));
+    case SceneError::ParentLoop: return tr("%1: object %2 is its own parent, or its parents lead back to it.").arg(arg(0), arg(1));
     }
     return {};
 }
 
 QString Backend::notice() const {
-    if (m_droppedFaces <= 0)
-        return {};
-    return tr("%n faces of %1 fold back on themselves and were left out.", "", m_droppedFaces).arg(m_noticeFile);
+    if (m_droppedFaces > 0)
+        return tr("%n faces of %1 fold back on themselves and were left out.", "", m_droppedFaces).arg(m_noticeFile);
+    switch (m_parentNotice) {
+    case ParentNotice::None: return {};
+    case ParentNotice::Parented: return tr("Parented %n objects to %1.", "", m_parentNoticeCount).arg(m_parentNoticeName);
+    case ParentNotice::Cleared: return tr("Cleared the parent of %n objects.", "", m_parentNoticeCount);
+    case ParentNotice::NeedsTwo: return tr("Select the children, then the parent last, and press Ctrl+P.");
+    case ParentNotice::Loop: return tr("%1 is below one of them already: parenting would make a loop.").arg(m_parentNoticeName);
+    }
+    return {};
+}
+
+void Backend::setParentNotice(ParentNotice kind, int count, const QString &name) {
+    // A parenting notice replaces an import's: it is about what was just done.
+    m_droppedFaces = 0;
+    m_noticeFile.clear();
+    m_parentNotice = kind;
+    m_parentNoticeCount = count;
+    m_parentNoticeName = name;
+    emit noticeChanged();
 }
 
 void Backend::setNotice(int droppedFaces, const QString &file) {
-    if (droppedFaces == m_droppedFaces && file == m_noticeFile)
+    if (droppedFaces == m_droppedFaces && file == m_noticeFile && m_parentNotice == ParentNotice::None)
         return;
     m_droppedFaces = droppedFaces;
     m_noticeFile = file;
+    m_parentNotice = ParentNotice::None;
     emit noticeChanged();
 }
 
@@ -165,7 +191,9 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
                     {"spotAngle", object.spotAngle},
                     {"castsShadow", object.castsShadow},
                     {"fieldOfView", object.fieldOfView},
-                    {"activeCamera", object.id == m_stage.activeCamera}};
+                    {"activeCamera", object.id == m_stage.activeCamera},
+                    {"parentId", parentOf(object.id)},
+                    {"parentName", rowOf(object.parent) >= 0 ? m_objects[rowOf(object.parent)].name : QString()}};
     // A light or a camera has no surface, so no material to show.
     if (object.hasMesh()) {
         map.insert("metallic", object.material.metallic);
@@ -218,6 +246,19 @@ void Backend::changed(int row) {
         emit selectedChanged();
     if (edited)
         emit elementsChanged();
+    notifyChildren(m_objects[row].id);
+}
+
+// A child shows its parent's name, so a change to the parent (a rename, or
+// an undo that brings back another name) repaints the children's rows too.
+void Backend::notifyChildren(int id) {
+    for (int row = 0; row < count(); ++row) {
+        if (m_objects[row].parent != id)
+            continue;
+        emit dataChanged(index(row), index(row), {ParentNameRole});
+        if (m_objects[row].id == m_selectedId)
+            emit selectedChanged();
+    }
 }
 
 // "Cube", then "Cube 2": the first number no object of the kind has. A point
@@ -387,10 +428,9 @@ void Backend::replaceAll(const QVector<SceneObject> &objects) {
 }
 
 void Backend::updateDirty() {
-    const bool dirty = m_objects.size() != m_saved.size()
-        || !std::equal(m_objects.cbegin(), m_objects.cend(), m_saved.cbegin(),
-                       [](const SceneObject &a, const SceneObject &b) { return a.sameContent(b); })
-        || m_render != m_savedRender;
+    // Links by row, so a parent removed and made again and the child linked
+    // to the new one is the same scene the file holds.
+    const bool dirty = !sameScene(m_objects, m_saved) || m_render != m_savedRender;
     if (dirty == m_dirty)
         return;
     m_dirty = dirty;
@@ -469,9 +509,17 @@ void Backend::remove(int id) {
     finishDrag();
     const Snapshot before = snapshot();
     const int row = rowOf(id);
+    // Its children stay where they are, now children of its own parent.
+    const int grandparent = m_objects[row].parent;
     beginRemoveRows({}, row, row);
     m_objects.remove(row);
     endRemoveRows();
+    for (int r = 0; r < count(); ++r) {
+        if (m_objects[r].parent == id) {
+            m_objects[r].parent = grandparent;
+            changed(r);
+        }
+    }
     emit countChanged();
     leaveEditIfGone();
     record(before);
@@ -511,12 +559,19 @@ QList<int> Backend::duplicateSelected() {
     const Snapshot before = snapshot();
     QList<int> copies;
     int active = -1;
+    // A copy keeps its original's parent, unless that was copied too: a
+    // copied child then belongs to the copied parent, so the copies hang
+    // together as the originals do.
+    QHash<int, int> copyOf;
+    for (int id : ids)
+        copyOf.insert(id, m_nextId++);
     for (int id : ids) {
         SceneObject object = m_objects[rowOf(id)];
-        object.id = m_nextId++;
+        object.id = copyOf.value(id);
         object.name = copyName(object.name);
         object.position += QVector3D(0.5f, 0, 0.5f);
         object.activeCamera = false;
+        object.parent = copyOf.value(object.parent, object.parent);
         insert(count(), object);
         copies << object.id;
         if (id == m_selectedId)
@@ -533,11 +588,25 @@ void Backend::removeSelected() {
         return;
     finishDrag();
     const Snapshot before = snapshot();
+    QHash<int, int> parents;
+    for (const SceneObject &object : std::as_const(m_objects))
+        parents.insert(object.id, object.parent);
     for (int row = count() - 1; row >= 0; --row) {
         if (m_selected.contains(m_objects[row].id)) {
             beginRemoveRows({}, row, row);
             m_objects.remove(row);
             endRemoveRows();
+        }
+    }
+    // What stays stays where it is, linked to its nearest ancestor that
+    // stays too, or to none.
+    for (int row = 0; row < count(); ++row) {
+        int parent = m_objects[row].parent;
+        while (m_selected.contains(parent))
+            parent = parents.value(parent);
+        if (parent != m_objects[row].parent) {
+            m_objects[row].parent = parent;
+            changed(row);
         }
     }
     emit countChanged();
@@ -715,7 +784,147 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
     object.rotation = rotation;
     object.scale = scaled;
     changed(row);
+    carry(before.objects, {{id, position, rotation, scaled}});
     record(before);
+}
+
+// After the placed objects have been put where the placements say, puts
+// every descendant that isn't placed itself where its nearest placed
+// ancestor's change takes it, from where it was in `from`: the scene before
+// the change, or the drag's start, so a drag's previews are each worked out
+// afresh and never drift. A descendant under an ancestor that didn't change
+// goes back to just as it was in `from`. Hidden descendants are carried
+// too, so showing one finds it with the rest.
+bool Backend::carry(const QVector<SceneObject> &from, const QVector<ObjectPlacement> &placements) {
+    bool any = false;
+    QSet<int> placed;
+    for (const ObjectPlacement &placement : placements)
+        placed.insert(placement.id);
+    QHash<int, int> startRow;
+    for (int row = 0; row < from.size(); ++row)
+        startRow.insert(from[row].id, row);
+    const QSet<int> below = descendantsOf(placed);
+    for (int row = 0; row < count(); ++row) {
+        const int id = m_objects[row].id;
+        if (!below.contains(id) || placed.contains(id) || !startRow.contains(id))
+            continue;
+        int ancestor = m_objects[row].parent;
+        while (ancestor > 0 && !placed.contains(ancestor))
+            ancestor = parentOf(ancestor) > 0 ? parentOf(ancestor) : 0;
+        const int ancestorRow = rowOf(ancestor);
+        if (ancestorRow < 0 || !startRow.contains(ancestor))
+            continue;
+        SceneObject moved = carried(from[startRow.value(id)], from[startRow.value(ancestor)], m_objects[ancestorRow]);
+        SceneObject &object = m_objects[row];
+        if (object.position == moved.position && object.rotation == moved.rotation && object.scale == moved.scale)
+            continue;
+        object.position = moved.position;
+        object.rotation = moved.rotation;
+        object.scale = moved.scale;
+        changed(row);
+        any = true;
+    }
+    return any;
+}
+
+int Backend::parentOf(int id) const {
+    const int row = rowOf(id);
+    return row >= 0 && rowOf(m_objects[row].parent) >= 0 ? m_objects[row].parent : -1;
+}
+
+QSet<int> Backend::descendantsOf(const QSet<int> &ids) const {
+    QSet<int> found;
+    // Each pass adds the children of what was found; a scene is small, and
+    // links never loop, so this ends after as many passes as the deepest
+    // chain is long.
+    QSet<int> frontier = ids;
+    while (!frontier.isEmpty()) {
+        QSet<int> next;
+        for (const SceneObject &object : m_objects)
+            if (frontier.contains(object.parent) && !found.contains(object.id) && !ids.contains(object.id))
+                next.insert(object.id);
+        found += next;
+        frontier = next;
+    }
+    return found;
+}
+
+// Whether linking child to parent would make a loop: the parent is the
+// child, or the child is one of the parent's ancestors.
+bool Backend::wouldLoop(int child, int parent) const {
+    for (int up = parent; up > 0; up = parentOf(up))
+        if (up == child)
+            return true;
+    return false;
+}
+
+bool Backend::setParent(const QList<int> &children, int parent) {
+    if (rowOf(parent) < 0)
+        return false;
+    QList<int> rows;
+    for (int id : children) {
+        const int row = rowOf(id);
+        if (row < 0)
+            continue;
+        if (wouldLoop(id, parent))
+            return false;
+        if (m_objects[row].parent != parent && !rows.contains(row))
+            rows << row;
+    }
+    if (rows.isEmpty())
+        return true;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row : std::as_const(rows)) {
+        m_objects[row].parent = parent;
+        changed(row);
+    }
+    record(before);
+    return true;
+}
+
+void Backend::clearParent(const QList<int> &ids) {
+    QList<int> rows;
+    for (int id : ids)
+        if (const int row = rowOf(id); row >= 0 && m_objects[row].parent != 0 && !rows.contains(row))
+            rows << row;
+    if (rows.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row : std::as_const(rows)) {
+        m_objects[row].parent = 0;
+        changed(row);
+    }
+    record(before);
+}
+
+bool Backend::parentSelectedToActive() {
+    QList<int> children = selectedIds();
+    children.removeAll(m_selectedId);
+    if (m_selectedId < 0 || children.isEmpty()) {
+        setParentNotice(ParentNotice::NeedsTwo);
+        return false;
+    }
+    const QString name = m_objects[rowOf(m_selectedId)].name;
+    if (!setParent(children, m_selectedId)) {
+        setParentNotice(ParentNotice::Loop, 0, name);
+        return false;
+    }
+    // Set after the step, which clears the notice before it.
+    setParentNotice(ParentNotice::Parented, int(children.size()), name);
+    return true;
+}
+
+void Backend::clearSelectedParents() {
+    int linked = 0;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (m_selected.contains(object.id) && object.parent != 0)
+            ++linked;
+    if (linked == 0)
+        return;
+    clearParent(selectedIds());
+    setParentNotice(ParentNotice::Cleared, linked);
 }
 
 void Backend::previewTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
@@ -729,7 +938,10 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
             ids.insert(placement.id);
     if (ids.isEmpty())
         return;
-    beginDrag(ids);
+    // The drag holds what the placements carry too, the same set on every
+    // preview of one drag, so cancelling it puts the descendants back with
+    // their ancestors.
+    beginDrag(ids + descendantsOf(ids));
     bool moved = false;
     for (const ObjectPlacement &placement : placements) {
         const int row = rowOf(placement.id);
@@ -745,6 +957,10 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
         changed(row);
         moved = true;
     }
+    // A copy, so nothing a change signal sets off can change it mid-way.
+    const QVector<SceneObject> start = m_dragStart.objects;
+    if (carry(start, placements))
+        moved = true;
     if (moved)
         updateDirty();
 }
@@ -910,8 +1126,15 @@ bool Backend::open(const QString &path) {
 
     // Ids go on from the running count, so no id ever comes back meaning a
     // different object.
-    for (SceneObject &object : objects)
+    // The file's links name objects by their place in it, which the reader
+    // gives as ids from 1; they follow their objects to the new ids.
+    QVector<int> fresh;
+    for (SceneObject &object : objects) {
+        fresh << m_nextId;
         object.id = m_nextId++;
+    }
+    for (SceneObject &object : objects)
+        object.parent = object.parent > 0 && object.parent <= fresh.size() ? fresh[object.parent - 1] : 0;
     setEditing(false);
     m_dragIds.clear();
     const int countBefore = count();
@@ -1050,8 +1273,11 @@ void Backend::addObjects(QVector<SceneObject> objects) {
         return;
     finishDrag();
     const Snapshot before = snapshot();
-    for (SceneObject &object : objects)
+    // Each is an object of its own: what is added is never linked.
+    for (SceneObject &object : objects) {
         object.id = m_nextId++;
+        object.parent = 0;
+    }
     beginInsertRows({}, count(), count() + int(objects.size()) - 1);
     m_objects += objects;
     endInsertRows();
@@ -1468,6 +1694,41 @@ void Backend::previewMesh(int id, const PolyMesh &mesh) {
 }
 
 // Lights, cameras and rendering.
+
+QVector<int> parentRows(const QVector<SceneObject> &objects) {
+    QHash<int, int> rows;
+    for (int row = 0; row < objects.size(); ++row)
+        rows.insert(objects[row].id, row);
+    QVector<int> parents;
+    parents.reserve(objects.size());
+    for (const SceneObject &object : objects)
+        parents << (object.parent > 0 ? rows.value(object.parent, -1) : -1);
+    return parents;
+}
+
+bool sameScene(const QVector<SceneObject> &a, const QVector<SceneObject> &b) {
+    if (a.size() != b.size())
+        return false;
+    // Nearly every comparison is between lists that share their ids, and the
+    // parent ids then say it all, with no need to look them up.
+    bool sameIds = true;
+    for (qsizetype i = 0; i < a.size() && sameIds; ++i)
+        sameIds = a[i].id == b[i].id;
+    const QVector<int> parentsA = sameIds ? QVector<int>() : parentRows(a);
+    const QVector<int> parentsB = sameIds ? QVector<int>() : parentRows(b);
+    for (qsizetype i = 0; i < a.size(); ++i) {
+        if (sameIds) {
+            if (!a[i].sameContent(b[i]))
+                return false;
+            continue;
+        }
+        SceneObject left = a[i];
+        left.parent = b[i].parent;
+        if (parentsA[i] != parentsB[i] || !left.sameContent(b[i]))
+            return false;
+    }
+    return true;
+}
 
 QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects) {
     QVector<SceneObject> meshes;

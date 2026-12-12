@@ -57,9 +57,15 @@ QByteArray read(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+// The scene's objects without their ids, which are the running app's. A
+// parent is an id too, so it becomes its row, counting from 1 (0 is none):
+// two scenes then compare equal however each numbered its objects.
 QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
-    for (SceneObject &object : objects)
-        object.id = 0;
+    const QVector<int> parents = parentRows(objects);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        objects[row].id = 0;
+        objects[row].parent = parents[row] + 1;
+    }
     return objects;
 }
 

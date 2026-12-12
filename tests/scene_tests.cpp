@@ -13,7 +13,9 @@
 #include <QTest>
 #include <climits>
 #include <cmath>
+#include <algorithm>
 #include <functional>
+#include <QMatrix4x4>
 
 #include "backend.h"
 #include "filepicker.h"
@@ -47,10 +49,15 @@ QByteArray read(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-// The scene's objects without their ids, which are the running app's.
+// The scene's objects without their ids, which are the running app's. A
+// parent is an id too, so it becomes its row, counting from 1 (0 is none):
+// two scenes then compare equal however each numbered its objects.
 QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
-    for (SceneObject &object : objects)
-        object.id = 0;
+    const QVector<int> parents = parentRows(objects);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        objects[row].id = 0;
+        objects[row].parent = parents[row] + 1;
+    }
     return objects;
 }
 
@@ -89,6 +96,9 @@ Obj parseObj(const QString &path) {
 }
 
 bool near(const QVector3D &a, const QVector3D &b) { return (a - b).length() < 1e-4f; }
+
+QVector3D position(const Backend &backend, int id) { return backend.get(id).value("position").value<QVector3D>(); }
+QVector3D rotation(const Backend &backend, int id) { return backend.get(id).value("rotation").value<QVector3D>(); }
 } // namespace
 
 class SceneTests : public QObject {
@@ -1381,6 +1391,494 @@ private slots:
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.last(), QVariantList({"open", false}));
         QCOMPARE(backend.errorKind().kind, SceneError::NoDialog);
+    }
+
+    // Parenting. Every object keeps its own place in the scene; a link only
+    // makes moving the parent carry the child, and its children, along.
+
+    void parentingIsALinkAndOneStep() {
+        Backend backend;
+        const int body = backend.add("cube", {0, 0.5f, 0});
+        const int wheel = backend.add("cylinder", {1, 0.2f, 0});
+        const int hub = backend.add("sphere", {1.2f, 0.2f, 0});
+        QSignalSpy undoChanged(&backend, &Backend::undoChanged);
+
+        QVERIFY(backend.setParent({wheel}, body));
+        QCOMPARE(undoChanged.count(), 1);
+        QVERIFY(backend.setParent({hub}, wheel));
+        QCOMPARE(backend.parentOf(hub), wheel);
+        QCOMPARE(backend.parentOf(body), -1);
+        // Nothing moves when a link is made.
+        QCOMPARE(position(backend, wheel), QVector3D(1, 0.2f, 0));
+        // The list and the panel see the link by id and by name.
+        const QModelIndex row = backend.index(1);
+        QCOMPARE(backend.data(row, Backend::ParentRole).toInt(), body);
+        QCOMPARE(backend.data(row, Backend::ParentNameRole).toString(), QString("Cube"));
+        QCOMPARE(backend.data(backend.index(0), Backend::ParentRole).toInt(), -1);
+        QCOMPARE(backend.get(hub).value("parentName").toString(), QString("Cylinder"));
+        QCOMPARE(backend.get(body).value("parentId").toInt(), -1);
+
+        // Renaming the parent repaints the child's row, which shows its name.
+        QSignalSpy dataChanged(&backend, &QAbstractItemModel::dataChanged);
+        backend.rename(body, "Body");
+        QVERIFY(std::any_of(dataChanged.cbegin(), dataChanged.cend(),
+                            [](const QList<QVariant> &args) { return args[0].toModelIndex().row() == 1; }));
+        QCOMPARE(backend.data(row, Backend::ParentNameRole).toString(), QString("Body"));
+
+        // Linking what is already linked, or unlinking what isn't, is no step.
+        undoChanged.clear();
+        QVERIFY(backend.setParent({wheel}, body));
+        backend.clearParent({body});
+        QCOMPARE(undoChanged.count(), 0);
+
+        // An object can't be its own parent, nor its descendant's: either
+        // would be a loop with no top. Refused, with no step and no change.
+        QVERIFY(!backend.setParent({body}, body));
+        QVERIFY(!backend.setParent({body}, hub));
+        QVERIFY(!backend.setParent({wheel, body}, hub));
+        QVERIFY(!backend.setParent({body}, 999));
+        QCOMPARE(undoChanged.count(), 0);
+        QCOMPARE(backend.parentOf(body), -1);
+        QCOMPARE(backend.parentOf(wheel), body);
+
+        // Clearing is one step for every listed object, and undone as one.
+        backend.clearParent({wheel, hub});
+        QCOMPARE(undoChanged.count(), 1);
+        QCOMPARE(backend.parentOf(wheel), -1);
+        QCOMPARE(backend.parentOf(hub), -1);
+        backend.undo();
+        QCOMPARE(backend.parentOf(wheel), body);
+        QCOMPARE(backend.parentOf(hub), wheel);
+    }
+
+    void theKeysParentToTheActiveObjectAndSaySo() {
+        Backend backend;
+        const int body = backend.add("cube");
+        const int wheel = backend.add("cylinder");
+        const int hub = backend.add("sphere");
+        QSignalSpy undoChanged(&backend, &Backend::undoChanged);
+
+        // One object alone has nothing to parent: the notice says how.
+        backend.select(body);
+        QVERIFY(!backend.parentSelectedToActive());
+        QCOMPARE(backend.notice(), QString("Select the children, then the parent last, and press Ctrl+P."));
+        QCOMPARE(undoChanged.count(), 0);
+
+        // The others go to the active one, the last clicked.
+        backend.selectObjects({wheel, hub});
+        backend.toggleSelected(body);
+        QCOMPARE(backend.selectedId(), body);
+        QVERIFY(backend.parentSelectedToActive());
+        QCOMPARE(backend.parentOf(wheel), body);
+        QCOMPARE(backend.parentOf(hub), body);
+        QCOMPARE(backend.notice(), QString("Parented 2 objects to Cube."));
+
+        // The other way round would be a loop: refused, saying so.
+        backend.selectObjects({body});
+        backend.toggleSelected(wheel);
+        QCOMPARE(backend.selectedId(), wheel);
+        undoChanged.clear();
+        QVERIFY(!backend.parentSelectedToActive());
+        QCOMPARE(backend.parentOf(body), -1);
+        QCOMPARE(undoChanged.count(), 0);
+        QCOMPARE(backend.notice(), QString("Cylinder is below one of them already: parenting would make a loop."));
+
+        // Alt+P's half clears every selected object's parent as one step.
+        backend.selectAll();
+        backend.clearSelectedParents();
+        QCOMPARE(backend.parentOf(wheel), -1);
+        QCOMPARE(backend.parentOf(hub), -1);
+        QCOMPARE(backend.notice(), QString("Cleared the parent of 2 objects."));
+        backend.undo();
+        QCOMPARE(backend.parentOf(hub), body);
+        // Undoing takes the notice with it, as it is about the step undone.
+        QVERIFY(backend.notice().isEmpty());
+    }
+
+    void movingAParentCarriesItsDescendants() {
+        Backend backend;
+        const int body = backend.add("cube", {0, 0.5f, 0});
+        const int wheel = backend.add("cylinder", {1, 0.2f, 0});
+        const int hub = backend.add("sphere", {1.5f, 0.2f, 0});
+        const int other = backend.add("cone", {-3, 0.5f, 0});
+        backend.setParent({wheel}, body);
+        backend.setParent({hub}, wheel);
+        // A hidden descendant is carried too, so showing it finds it in place.
+        backend.setVisible(hub, false);
+        QSignalSpy undoChanged(&backend, &Backend::undoChanged);
+
+        backend.setTransform(body, {2, 0.5f, -1}, {0, 0, 0}, {1, 1, 1});
+        QCOMPARE(undoChanged.count(), 1);
+        QCOMPARE(position(backend, wheel), QVector3D(3, 0.2f, -1));
+        QCOMPARE(position(backend, hub), QVector3D(3.5f, 0.2f, -1));
+        QCOMPARE(position(backend, other), QVector3D(-3, 0.5f, 0));
+        // Moving keeps every turn and size as it was, exactly.
+        QCOMPARE(rotation(backend, wheel), QVector3D(0, 0, 0));
+        QCOMPARE(backend.get(hub).value("scale").value<QVector3D>(), QVector3D(1, 1, 1));
+
+        // Moving the child carries the grandchild but not the parent.
+        backend.setTransform(wheel, {3, 1.2f, -1}, {0, 0, 0}, {1, 1, 1});
+        QCOMPARE(position(backend, hub), QVector3D(3.5f, 1.2f, -1));
+        QCOMPARE(position(backend, body), QVector3D(2, 0.5f, -1));
+
+        // One step each, parent and children together.
+        backend.undo();
+        QCOMPARE(position(backend, hub), QVector3D(3.5f, 0.2f, -1));
+        backend.undo();
+        QCOMPARE(position(backend, body), QVector3D(0, 0.5f, 0));
+        QCOMPARE(position(backend, wheel), QVector3D(1, 0.2f, 0));
+        QCOMPARE(position(backend, hub), QVector3D(1.5f, 0.2f, 0));
+    }
+
+    void turningAParentCarriesItsDescendants() {
+        Backend backend;
+        const int body = backend.add("cube", {0, 0, 0});
+        const int arm = backend.add("cube", {2, 0, 0});
+        const int hand = backend.add("cube", {2, 1, 0});
+        backend.setTransform(hand, {2, 1, 0}, {30, 0, 0}, {1, 1, 1});
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+
+        // A quarter turn about Y swings each child round the parent and
+        // adds the turn to its own Y angle: the numbers come out exactly as
+        // one would write them, not as an equivalent but strange three.
+        backend.setTransform(body, {0, 0, 0}, {0, 90, 0}, {1, 1, 1});
+        QCOMPARE(position(backend, arm), QVector3D(0, 0, -2));
+        QCOMPARE(rotation(backend, arm), QVector3D(0, 90, 0));
+        QCOMPARE(position(backend, hand), QVector3D(0, 1, -2));
+        QCOMPARE(rotation(backend, hand), QVector3D(30, 90, 0));
+        // A light turned by its parent turns with it.
+        const int lamp = backend.add("spot", {0, 3, 0});
+        backend.setTransform(lamp, {0, 3, 0}, {-90, 0, 0}, {1, 1, 1});
+        backend.setParent({lamp}, body);
+        backend.setTransform(body, {0, 0, 0}, {0, 180, 0}, {1, 1, 1});
+        QCOMPARE(position(backend, arm), QVector3D(-2, 0, 0));
+        QCOMPARE(rotation(backend, arm), QVector3D(0, 180, 0));
+        QCOMPARE(rotation(backend, lamp), QVector3D(-90, 90, 0));
+
+        // A turn about X has no such shortcut. What matters is that the
+        // child lands where its parent's turn takes it: every point of it
+        // maps as the turn times where it was, and its angles read back as
+        // the same turning.
+        backend.setTransform(body, {0, 0, 0}, {0, 0, 0}, {1, 1, 1});
+        const SceneObject armBefore = backend.objects()[1];
+        backend.setTransform(body, {0, 0, 0}, {90, 0, 0}, {1, 1, 1});
+        const SceneObject armAfter = backend.objects()[1];
+        QMatrix4x4 turn;
+        turn.rotate(QQuaternion::fromEulerAngles(90, 0, 0));
+        for (const QVector3D &corner : armBefore.mesh.vertices) {
+            QMatrix4x4 start;
+            start.translate(armBefore.position);
+            start.rotate(QQuaternion::fromEulerAngles(armBefore.rotation));
+            start.scale(armBefore.scale);
+            QMatrix4x4 now;
+            now.translate(armAfter.position);
+            now.rotate(QQuaternion::fromEulerAngles(armAfter.rotation));
+            now.scale(armAfter.scale);
+            QVERIFY(near(now.map(corner), (turn * start).map(corner)));
+        }
+        QCOMPARE(armAfter.position, QVector3D(2, 0, 0));
+        QVERIFY(near(armAfter.rotation, QVector3D(90, 0, 0)));
+        // The hand, turned 30° about X of its own, is now at 120° about X.
+        // The quaternion says that with pitch within ±90°, as the equivalent
+        // (60, 180, 180); the other way to say it is nearer the hand's own
+        // (30, 0, 0), so the hand reads as one would write it.
+        const SceneObject handAfter = backend.objects()[2];
+        const QQuaternion expected = QQuaternion::fromEulerAngles(120, 0, 0);
+        const QQuaternion got = QQuaternion::fromEulerAngles(handAfter.rotation);
+        QVERIFY(std::abs(QQuaternion::dotProduct(expected, got)) > 0.99999f);
+        QCOMPARE(handAfter.rotation, QVector3D(120, 0, 0));
+        QCOMPARE(handAfter.position, QVector3D(2, 0, 1));
+    }
+
+    void scalingAParentCarriesItsDescendants() {
+        Backend backend;
+        const int body = backend.add("cube", {0, 0, 0});
+        const int arm = backend.add("cube", {1, 1, 0});
+        backend.setTransform(arm, {1, 1, 0}, {0, 45, 0}, {1, 0.5f, 1});
+        const int lamp = backend.add("point");
+        backend.setTransform(lamp, {0, 2, 0}, {0, 0, 0}, {1, 1, 1});
+        backend.setParent({arm, lamp}, body);
+
+        // Twice the size: each child twice as far, and twice its own size,
+        // still turned as it was. A light has no size, and keeps its own.
+        backend.setTransform(body, {0, 0, 0}, {0, 0, 0}, {2, 2, 2});
+        QCOMPARE(position(backend, arm), QVector3D(2, 2, 0));
+        QCOMPARE(rotation(backend, arm), QVector3D(0, 45, 0));
+        QCOMPARE(backend.get(arm).value("scale").value<QVector3D>(), QVector3D(2, 1, 2));
+        QCOMPARE(position(backend, lamp), QVector3D(0, 4, 0));
+        QCOMPARE(backend.get(lamp).value("scale").value<QVector3D>(), QVector3D(1, 1, 1));
+
+        // Stretched along X alone, a child turned 45° against it would be
+        // sheared, which a scale can't say: it keeps its turn, and each of
+        // its axes grows by what the stretch does to it, here √2.5 for X and
+        // Z (half along the stretch) and nothing for Y.
+        backend.setTransform(body, {0, 0, 0}, {0, 0, 0}, {1, 1, 1});
+        QCOMPARE(backend.get(arm).value("scale").value<QVector3D>(), QVector3D(1, 0.5f, 1));
+        backend.setTransform(body, {0, 0, 0}, {0, 0, 0}, {2, 1, 1});
+        QVERIFY(near(backend.get(arm).value("scale").value<QVector3D>(), QVector3D(1.5811f, 0.5f, 1.5811f)));
+        QCOMPARE(rotation(backend, arm), QVector3D(0, 45, 0));
+        // Its place stretches with the parent's space all the same.
+        QCOMPARE(position(backend, arm), QVector3D(2, 1, 0));
+    }
+
+    void aDragCarriesFromWhereItBegan() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int body = backend.add("cube", {0, 0, 0});
+        const int arm = backend.add("cube", {2, 0, 0});
+        const int hand = backend.add("cube", {3, 0, 0});
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+        QVERIFY(backend.saveAs(dir.filePath("arm.omablend")));
+        QVERIFY(!backend.dirty());
+        const int steps = int(backend.canUndo());
+
+        // Every preview is worked out from where the drag began, so going
+        // back and forth many times lands the children exactly where one
+        // preview would.
+        for (int i = 0; i < 20; ++i) {
+            backend.previewTransforms({{body, {0, 0, 0}, {0, float(17 * i), 0}, {1, 1, 1}}});
+            backend.previewTransforms({{body, {1, 0, 0}, {0, 0, 0}, {1, 1, 1}}});
+        }
+        QCOMPARE(position(backend, arm), QVector3D(3, 0, 0));
+        QCOMPARE(position(backend, hand), QVector3D(4, 0, 0));
+        QCOMPARE(rotation(backend, hand), QVector3D(0, 0, 0));
+        QVERIFY(backend.dirty());
+
+        // Escape puts the children back with the parent, exactly.
+        backend.cancelTransforms();
+        QCOMPARE(position(backend, body), QVector3D(0, 0, 0));
+        QCOMPARE(position(backend, arm), QVector3D(2, 0, 0));
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+        QVERIFY(!backend.dirty());
+        // So does an undo in the middle of one.
+        backend.previewTransforms({{body, {0, 5, 0}, {0, 0, 0}, {1, 1, 1}}});
+        QCOMPARE(position(backend, hand), QVector3D(3, 5, 0));
+        backend.undo();
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+        QCOMPARE(int(backend.canUndo()), steps);
+
+        // Committed, the parent and every child it carried are one step,
+        // and undoing it is the saved scene again, so nothing is unsaved.
+        backend.previewTransforms({{body, {0, 0, 0}, {0, 90, 0}, {1, 1, 1}}});
+        backend.commitTransforms();
+        QCOMPARE(position(backend, hand), QVector3D(0, 0, -3));
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QCOMPARE(position(backend, arm), QVector3D(2, 0, 0));
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+        QVERIFY(!backend.dirty());
+        QCOMPARE(int(backend.canUndo()), steps);
+        backend.redo();
+        QCOMPARE(position(backend, hand), QVector3D(0, 0, -3));
+
+        // Placed back where it began, the drag changes nothing and is no step.
+        backend.undo();
+        backend.previewTransforms({{body, {4, 0, 0}, {0, 30, 0}, {1, 1, 1}}});
+        backend.previewTransforms({{body, {0, 0, 0}, {0, 0, 0}, {1, 1, 1}}});
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+        backend.commitTransforms();
+        QVERIFY(backend.canRedo());
+        QVERIFY(!backend.dirty());
+    }
+
+    void aDescendantFollowsItsNearestPlacedAncestor() {
+        Backend backend;
+        const int body = backend.add("cube", {0, 0, 0});
+        const int arm = backend.add("cube", {2, 0, 0});
+        const int hand = backend.add("cube", {3, 0, 0});
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+        // Both the parent and the child are placed, as when both are
+        // selected: the child goes where it is placed, not carried as well,
+        // and the grandchild follows the child alone.
+        backend.previewTransforms({{body, {0, 1, 0}, {0, 0, 0}, {1, 1, 1}}, {arm, {2, 0, 5}, {0, 0, 0}, {1, 1, 1}}});
+        QCOMPARE(position(backend, arm), QVector3D(2, 0, 5));
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 5));
+        backend.cancelTransforms();
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+    }
+
+    void removingAParentKeepsItsChildrenInPlace() {
+        Backend backend;
+        const int root = backend.add("cube", {0, 0, 0});
+        const int body = backend.add("cube", {1, 0, 0});
+        const int arm = backend.add("cube", {2, 0, 0});
+        const int hand = backend.add("cube", {3, 0, 0});
+        backend.setParent({body}, root);
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+
+        // The child of what goes takes its grandparent as parent, and stays
+        // where it is.
+        backend.remove(arm);
+        QCOMPARE(backend.parentOf(hand), body);
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+        backend.undo();
+        QCOMPARE(backend.parentOf(hand), arm);
+
+        // Removing a parent and its child together links what stays to the
+        // nearest ancestor that stays.
+        backend.selectObjects({body, arm});
+        backend.removeSelected();
+        QCOMPARE(backend.parentOf(hand), root);
+        backend.undo();
+        backend.selectObjects({root, body, arm});
+        backend.removeSelected();
+        QCOMPARE(backend.parentOf(hand), -1);
+        QCOMPARE(backend.objects().first().parent, 0);
+        backend.undo();
+        QCOMPARE(backend.parentOf(hand), arm);
+        QCOMPARE(backend.parentOf(body), root);
+    }
+
+    void copiesKeepTheirLinks() {
+        Backend backend;
+        const int body = backend.add("cube", {0, 0, 0});
+        const int arm = backend.add("cube", {2, 0, 0});
+        const int hand = backend.add("cube", {3, 0, 0});
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+
+        // A copy of a child is a child of the same parent.
+        const int armCopy = backend.duplicate(arm);
+        QCOMPARE(backend.parentOf(armCopy), body);
+        // A copy of a parent has no children: they stay the original's.
+        const int bodyCopy = backend.duplicate(body);
+        QCOMPARE(backend.parentOf(arm), body);
+        QCOMPARE(backend.parentOf(bodyCopy), -1);
+
+        // Copied together, the copied child belongs to the copied parent,
+        // and the copied grandchild to the copied child; a copy whose parent
+        // wasn't copied keeps the original's.
+        backend.selectObjects({arm, hand});
+        const QList<int> copies = backend.duplicateSelected();
+        QCOMPARE(copies.size(), 2);
+        QCOMPARE(backend.parentOf(copies[0]), body);
+        QCOMPARE(backend.parentOf(copies[1]), copies[0]);
+        QCOMPARE(backend.parentOf(hand), arm);
+        // And moving the copied parent carries the copied child, not the
+        // original.
+        backend.setTransform(copies[0], {2.5f, 5, 0.5f}, {0, 0, 0}, {1, 1, 1});
+        QCOMPARE(position(backend, copies[1]), QVector3D(3.5f, 5, 0.5f));
+        QCOMPARE(position(backend, hand), QVector3D(3, 0, 0));
+    }
+
+    void parentsRoundTrip() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("linked.omablend");
+        Backend backend;
+        // A removed object leaves the ids numbered unlike a fresh scene's,
+        // so the links have to follow their objects, not their numbers.
+        backend.remove(backend.add("torus"));
+        backend.remove(backend.add("torus"));
+        const int body = backend.add("cube", {0, 0, 0});
+        const int arm = backend.add("cube", {2, 0, 0});
+        const int hand = backend.add("cube", {3, 0, 0});
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+        QVERIFY(backend.saveAs(path));
+        const QJsonArray objects = QJsonDocument::fromJson(read(path)).object().value("objects").toArray();
+        // By place in the list, from 0, and only for a linked object.
+        QVERIFY(!objects[0].toObject().contains("parent"));
+        QCOMPARE(objects[1].toObject().value("parent"), QJsonValue(0));
+        QCOMPARE(objects[2].toObject().value("parent"), QJsonValue(1));
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 2);
+
+        Backend other;
+        other.add("cone");
+        QVERIFY(other.open(path));
+        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(other.objects()[0].id != body);
+        QCOMPARE(other.parentOf(other.objects()[2].id), other.objects()[1].id);
+        QVERIFY(!other.dirty());
+        // Opened, the links work: moving the parent carries both.
+        other.setTransform(other.objects()[0].id, {0, 1, 0}, {0, 0, 0}, {1, 1, 1});
+        QCOMPARE(other.objects()[2].position, QVector3D(3, 1, 0));
+    }
+
+    void aParentMadeAgainIsTheSavedScene() {
+        // Dirty compares links by place in the list, not by id: a parent
+        // removed and made again, just as it was, with the child linked to
+        // it again, is the scene the file holds.
+        QTemporaryDir dir;
+        Backend backend;
+        const int ball = backend.add("sphere", {2, 0, 0});
+        const int box = backend.add("cube", {0, 0.5f, 0});
+        backend.setParent({ball}, box);
+        QVERIFY(backend.saveAs(dir.filePath("again.omablend")));
+        backend.remove(box);
+        const int again = backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(again != box);
+        QVERIFY(backend.dirty());
+        backend.setParent({ball}, again);
+        QVERIFY(!backend.dirty());
+    }
+
+    void aChildMayComeBeforeItsParent() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("written.omablend");
+        auto entry = [](const QString &name, double x) {
+            return QJsonObject{{"name", name},        {"kind", "cube"},
+                               {"position", QJsonArray{x, 0, 0}}, {"rotation", QJsonArray{0, 0, 0}},
+                               {"scale", QJsonArray{1, 1, 1}},    {"color", "#b8bcc4"}};
+        };
+        QJsonObject hand = entry("Hand", 3), arm = entry("Arm", 2), body = entry("Body", 0);
+        hand.insert("parent", 1);
+        arm.insert("parent", 2);
+        const QJsonObject root{{"format", "omablend"}, {"version", 2}, {"objects", QJsonArray{hand, arm, body}}};
+        QVERIFY(write(path, QJsonDocument(root).toJson()));
+        Backend backend;
+        QVERIFY2(backend.open(path), qPrintable(backend.error()));
+        const QVector<SceneObject> &objects = backend.objects();
+        QCOMPARE(backend.parentOf(objects[0].id), objects[1].id);
+        QCOMPARE(backend.parentOf(objects[1].id), objects[2].id);
+        QCOMPARE(backend.parentOf(objects[2].id), -1);
+        backend.setTransform(objects[2].id, {0, 0, 1}, {0, 0, 0}, {1, 1, 1});
+        QCOMPARE(backend.objects()[0].position, QVector3D(3, 0, 1));
+    }
+
+    void badParentsAreRefused_data() {
+        QTest::addColumn<QJsonValue>("first");
+        QTest::addColumn<QJsonValue>("second");
+        QTest::addColumn<QString>("message");
+        const QString bad = "linked.omablend: object %1 has no valid parent.";
+        QTest::newRow("past the end") << QJsonValue(2) << QJsonValue() << bad.arg(1);
+        QTest::newRow("negative") << QJsonValue() << QJsonValue(-1) << bad.arg(2);
+        QTest::newRow("not whole") << QJsonValue(0.5) << QJsonValue() << bad.arg(1);
+        QTest::newRow("a name") << QJsonValue("Two") << QJsonValue() << bad.arg(1);
+        const QString loop = "linked.omablend: object %1 is its own parent, or its parents lead back to it.";
+        QTest::newRow("itself") << QJsonValue() << QJsonValue(1) << loop.arg(2);
+        QTest::newRow("each other's") << QJsonValue(1) << QJsonValue(0) << loop.arg(1);
+    }
+
+    void badParentsAreRefused() {
+        QFETCH(QJsonValue, first);
+        QFETCH(QJsonValue, second);
+        QFETCH(QString, message);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("linked.omablend");
+        QJsonArray objects;
+        for (const QJsonValue &parent : {first, second}) {
+            QJsonObject object{{"name", "Box"},
+                               {"kind", "cube"},
+                               {"position", QJsonArray{0, 0, 0}},
+                               {"rotation", QJsonArray{0, 0, 0}},
+                               {"scale", QJsonArray{1, 1, 1}},
+                               {"color", "#b8bcc4"}};
+            if (!parent.isUndefined() && !parent.isNull())
+                object.insert("parent", parent);
+            objects << object;
+        }
+        QVERIFY(write(path, QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", 2}, {"objects", objects}}).toJson()));
+        Backend backend;
+        const int kept = backend.add("cube");
+        QVERIFY(!backend.open(path));
+        QCOMPARE(backend.error(), message);
+        // Refused, the scene open before stays as it was.
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.objects()[0].id, kept);
     }
 };
 

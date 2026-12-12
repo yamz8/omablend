@@ -654,6 +654,77 @@ private slots:
         QVERIFY(backend.canRedo());
     }
 
+    void aSelectedParentAndChildAreEachTransformedOnce() {
+        // G, R and S turn the whole selection about one centre, each object
+        // placed by the tool itself. A selected child is placed with the
+        // rest and not carried by its selected parent as well, so it moves
+        // once; only what isn't selected is carried.
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int body = backend.add("cube", {-1, 0.5f, 0});
+        const int arm = backend.add("cube", {1, 0.5f, 0});
+        const int hand = backend.add("cube", {1, 1.5f, 0});
+        backend.setParent({arm}, body);
+        backend.setParent({hand}, arm);
+        backend.selectObjects({body, arm});
+        const QPointF center = camera.project({0, 0.5f, 0});
+
+        QVERIFY(tool.begin("grab", center));
+        tool.move(center + QPointF(60, -20));
+        const QVector3D delta = position(backend, body) - QVector3D(-1, 0.5f, 0);
+        QVERIFY(delta.length() > 0.2f);
+        COMPARE_VECTOR(position(backend, arm) - QVector3D(1, 0.5f, 0), delta);
+        COMPARE_VECTOR(position(backend, hand) - QVector3D(1, 1.5f, 0), delta);
+        tool.cancel();
+        QCOMPARE(position(backend, arm), QVector3D(1, 0.5f, 0));
+        QCOMPARE(position(backend, hand), QVector3D(1, 1.5f, 0));
+
+        // A quarter turn about Y: the child swings once round the centre,
+        // as it would unlinked, and the hand goes round with it.
+        QVERIFY(tool.begin("rotate", center + QPointF(100, 0)));
+        tool.toggleAxis("y");
+        tool.move(center + QPointF(70, -70));
+        tool.move(center + QPointF(0, -100));
+        COMPARE_VECTOR(position(backend, body), QVector3D(0, 0.5f, 1));
+        COMPARE_VECTOR(position(backend, arm), QVector3D(0, 0.5f, -1));
+        COMPARE_VECTOR(rotation(backend, arm), QVector3D(0, 90, 0));
+        COMPARE_VECTOR(position(backend, hand), QVector3D(0, 1.5f, -1));
+        COMPARE_VECTOR(rotation(backend, hand), QVector3D(0, 90, 0));
+        // Switching to scale starts over from where they were, the hand too.
+        QVERIFY(tool.begin("scale", center + QPointF(50, 0)));
+        QCOMPARE(position(backend, hand), QVector3D(1, 1.5f, 0));
+        QCOMPARE(rotation(backend, hand), QVector3D(0, 0, 0));
+
+        // Twice the size: the child twice as far from the centre and twice
+        // its size, not four times; the hand twice as far from the child.
+        tool.move(center + QPointF(100, 0));
+        COMPARE_VECTOR(position(backend, arm), QVector3D(2, 0.5f, 0));
+        COMPARE_VECTOR(scale(backend, arm), QVector3D(2, 2, 2));
+        COMPARE_VECTOR(position(backend, hand), QVector3D(2, 2.5f, 0));
+        COMPARE_VECTOR(scale(backend, hand), QVector3D(2, 2, 2));
+        tool.confirm();
+        // One step for all three.
+        backend.undo();
+        QCOMPARE(position(backend, arm), QVector3D(1, 0.5f, 0));
+        QCOMPARE(position(backend, hand), QVector3D(1, 1.5f, 0));
+        QCOMPARE(scale(backend, hand), QVector3D(1, 1, 1));
+
+        // Begun and confirmed without moving, the carried hand doesn't
+        // change by a rounding error either, so there is no step.
+        backend.selectObjects({body, arm});
+        QVERIFY(backend.canRedo());
+        for (const char *mode : {"grab", "rotate", "scale"}) {
+            QVERIFY(tool.begin(mode, center + QPointF(37, 23)));
+            tool.move(center + QPointF(37, 23));
+            tool.confirm();
+        }
+        QCOMPARE(position(backend, hand), QVector3D(1, 1.5f, 0));
+        QVERIFY(backend.canRedo());
+    }
+
     // Home: the first view's angle, backed off until the scene fits, whatever
     // is selected, and without what is hidden.
     void homeShowsTheWholeScene() {

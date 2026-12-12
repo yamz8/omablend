@@ -67,14 +67,19 @@ struct SceneObject {
     float fieldOfView = 50;  // Vertical, in degrees.
     // The camera chosen to render from; with none chosen, the first is.
     bool activeCamera = false;
+    // The id of the object this one is parented to, or 0 for none (ids
+    // start at 1). It is only a link: position, rotation and scale stay the
+    // object's own place in the scene, and moving the parent carries it.
+    int parent = 0;
 
     bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind); }
     bool isLight() const { return isLightKind(kind); }
     bool isCamera() const { return isCameraKind(kind); }
 
-    // Everything but the id, which belongs to the running app.
+    // Everything but the id, which belongs to the running app. The parent is
+    // an id too, so it compares equal only between objects of one scene.
     bool sameContent(const SceneObject &other) const {
-        return name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
+        return parent == other.parent && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && activeCamera == other.activeCamera;
@@ -126,6 +131,7 @@ struct SceneError {
         RenderBusy,
         BadRenderSetting, // file, the setting
         RenderOverScene, // the scene's file name
+        ParentLoop,      // file, object number: its parents lead back to it.
     };
     Kind kind = None;
     QStringList args;
@@ -154,7 +160,8 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(QList<int> selectedIds READ selectedIds NOTIFY selectionChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
     // The active object as a map (id, name, kind, position, rotation, scale,
-    // color, visible, metallic, roughness, emission, shading), empty with
+    // color, visible, parentId (-1 for none), parentName ("" for none),
+    // metallic, roughness, emission, shading), empty with
     // nothing selected. It notifies when the selection
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
@@ -211,7 +218,8 @@ class Backend : public QAbstractListModel {
 public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, ShadingRole,
-                StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole };
+                StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
+                ParentRole, ParentNameRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -229,6 +237,7 @@ public:
     // properties never shadow a Node's own position, rotation, and scale.
     // Lights and cameras add itemStrength, itemSpotAngle, itemCastsShadow,
     // itemFieldOfView, and itemActiveCamera (the camera renders come from).
+    // itemParent is the parent's id, -1 for none, and itemParentName its name.
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -295,9 +304,28 @@ public:
     Q_INVOKABLE void setVisible(int id, bool visible);
     Q_INVOKABLE void hideSelected();
     Q_INVOKABLE void showAll();
+    // Moving an object carries its descendants with it (see carry()).
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The object as the map `selected` gives, empty for an unknown id.
     Q_INVOKABLE QVariantMap get(int id) const;
+
+    // Parenting. setParent() links every listed object to parent, and
+    // clearParent() unlinks them; each is one undo step, and none when
+    // nothing changes. Nothing moves: a link only makes moving the parent
+    // carry the child. setParent() refuses, changing nothing and returning
+    // false, when the parent doesn't exist or any child is the parent itself
+    // or one of its ancestors, which would make a loop. The other two are the keys':
+    // Ctrl+P parents the other selected objects to the active one, Alt+P
+    // clears the selected objects' parents; each says in `notice` what it
+    // did, or why it did nothing.
+    Q_INVOKABLE bool setParent(const QList<int> &children, int parent);
+    Q_INVOKABLE void clearParent(const QList<int> &ids);
+    Q_INVOKABLE bool parentSelectedToActive();
+    Q_INVOKABLE void clearSelectedParents();
+    using QObject::setParent;
+    // The object's parent's id, or -1, and every object below it.
+    int parentOf(int id) const;
+    QSet<int> descendantsOf(const QSet<int> &ids) const;
 
     // Materials, for every listed object that has a mesh (lights and
     // cameras are passed over), each call one undo step for all of them and
@@ -509,6 +537,12 @@ private:
     void beginDrag(const QSet<int> &ids, bool material = false);
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
     void setNotice(int droppedFaces, const QString &file);
+    // What the last parenting key did, for `notice`.
+    enum class ParentNotice { None, Parented, Cleared, NeedsTwo, Loop };
+    void setParentNotice(ParentNotice kind, int count = 0, const QString &name = {});
+    bool wouldLoop(int child, int parent) const;
+    bool carry(const QVector<SceneObject> &from, const QVector<ObjectPlacement> &placements);
+    void notifyChildren(int id);
     void cancelDrag();
     void setSelection(const QSet<int> &ids, int active);
     void pruneSelection();
@@ -573,6 +607,9 @@ private:
     // The notice: faces an import dropped, and the file's name.
     int m_droppedFaces = 0;
     QString m_noticeFile;
+    ParentNotice m_parentNotice = ParentNotice::None;
+    int m_parentNoticeCount = 0;
+    QString m_parentNoticeName;
 
     // What the lights and cameras add up to, kept so a change notifies once.
     struct Stage {
@@ -595,3 +632,10 @@ private:
 
 // The objects that have a mesh, which is all an export writes.
 QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects);
+
+// Each object's parent as its row in the list, -1 for none. Ids are the
+// running app's, so two lists of the same scene compare their links this way.
+QVector<int> parentRows(const QVector<SceneObject> &objects);
+
+// Whether two lists hold the same scene, ids aside and links compared by row.
+bool sameScene(const QVector<SceneObject> &a, const QVector<SceneObject> &b);

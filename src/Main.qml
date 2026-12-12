@@ -56,6 +56,10 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicateSelected() }
     Shortcut { sequence: "H"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.hideSelected() }
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
+    // Ctrl+P parents the other selected objects to the active one, Alt+P
+    // unlinks the selected objects; each says what it did in the status line.
+    Shortcut { sequence: "Ctrl+P"; enabled: win.idle && !backend.editing; onActivated: backend.parentSelectedToActive() }
+    Shortcut { sequence: "Alt+P"; enabled: win.idle && !backend.editing; onActivated: backend.clearSelectedParents() }
     Shortcut { sequence: "Down"; enabled: win.idle; onActivated: backend.selectNext() }
     Shortcut { sequence: "Up"; enabled: win.idle; onActivated: backend.selectPrevious() }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }

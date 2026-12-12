@@ -15,6 +15,104 @@ QMatrix4x4 objectTransform(const SceneObject &object) {
     return matrix;
 }
 
+QVector3D tidyAngles(QVector3D angles) {
+    for (int i = 0; i < 3; ++i) {
+        float a = std::round(float(std::remainder(angles[i], 360.0f)) * 1000) / 1000;
+        angles[i] = a == -180 ? 180 : (a == 0 ? 0 : a);
+    }
+    return angles;
+}
+
+namespace {
+// A number that is a whole ten-thousandth but for float noise from a
+// matrix (cos 90° as 6e-8, 1 as 0.99999994) is put on it; any other is
+// left exactly as it is, so nothing typed loses a digit.
+float tidyNumber(float value) {
+    const double snapped = std::round(double(value) * 1e4) / 1e4;
+    return std::abs(snapped - value) <= 2e-6 * std::max(1.0, std::abs(snapped)) ? float(snapped) + 0.0f : value;
+}
+
+QVector3D tidyVector(const QVector3D &v) { return {tidyNumber(v.x()), tidyNumber(v.y()), tidyNumber(v.z())}; }
+
+// How far apart two sets of angles are, each angle the short way round.
+float angleDistance(const QVector3D &a, const QVector3D &b) {
+    float sum = 0;
+    for (int i = 0; i < 3; ++i)
+        sum += std::abs(float(std::remainder(a[i] - b[i], 360.0f)));
+    return sum;
+}
+} // namespace
+
+// Position goes through the matrix, so it is exact whatever the ancestor
+// did. Rotation and scale are exact for any mix of moving, turning and
+// even scaling by a positive factor of the ancestor, which is all G, R and
+// S without an axis do, and for uneven positive scaling along the
+// descendant's own axes. An ancestor's scale changing sign moves the
+// descendant through the mirror but doesn't mirror its shape, as a turn
+// and a positive scale can't.
+//
+// The one case they can't hold: scaling an ancestor unevenly (S then an
+// axis, or a typed scale) while a descendant is turned against it truly
+// shears the descendant, D * M with D a stretch along axes M's columns
+// don't follow, and position, rotation and scale have no shear. Then the
+// rotation is still composed (the ancestor's turn, if any, times the
+// descendant's own), and each of the descendant's axes is scaled by the
+// length D gives that axis: its own scale times |D * (R * e_i)|, which is
+// the length of column i of D * M over that of M. The descendant stays its
+// own shape, stretched along its own axes, rather than skewed.
+SceneObject carried(const SceneObject &start, const SceneObject &before, const SceneObject &after) {
+    SceneObject object = start;
+    const bool turned = before.rotation != after.rotation;
+    const bool scaled = before.scale != after.scale;
+    if (before.position == after.position && !turned && !scaled)
+        return object;
+    bool invertible = false;
+    const QMatrix4x4 back = objectTransform(before).inverted(&invertible);
+    // An ancestor scaled to nothing along an axis has squashed where its
+    // descendants were relative to it, so they can only follow its move.
+    if (!invertible) {
+        object.position = tidyVector(start.position + after.position - before.position);
+        return object;
+    }
+    const QMatrix4x4 change = objectTransform(after) * back;
+    object.position = tidyVector(change.map(start.position));
+
+    const QQuaternion own = QQuaternion::fromEulerAngles(start.rotation);
+    if (turned) {
+        const QVector3D a = before.rotation, b = after.rotation;
+        if (a.x() == b.x() && a.z() == b.z()) {
+            // Node.eulerRotation turns about Z, X, then Y, all in the scene's
+            // axes: a change in the Y angle alone is a turn about the
+            // scene's Y, which is only a change in the descendant's Y angle.
+            object.rotation = tidyAngles(start.rotation + QVector3D(0, b.y() - a.y(), 0));
+        } else {
+            const QQuaternion turn = QQuaternion::fromEulerAngles(b) * QQuaternion::fromEulerAngles(a).inverted();
+            // The quaternion gives one of the two triples for each turning
+            // (pitch within ±90°); the other, (180 - x, y + 180, z + 180), is
+            // taken when it is nearer what the descendant had, so its
+            // numbers change as little as the turn lets them.
+            const QVector3D first = tidyAngles((turn * own).normalized().toEulerAngles());
+            const QVector3D other = tidyAngles({180 - first.x(), first.y() + 180, first.z() + 180});
+            object.rotation = angleDistance(other, start.rotation) < angleDistance(first, start.rotation) ? other : first;
+        }
+    }
+    // Moving and turning keep every length, so the scale stays as it was
+    // unless the ancestor's own scale changed. A light or a camera keeps its
+    // own scale whatever happens.
+    if (scaled && start.hasMesh()) {
+        QVector3D stretched = start.scale;
+        for (int i = 0; i < 3; ++i) {
+            QVector3D axis;
+            axis[i] = 1;
+            // Multiplying keeps the sign of a mirrored axis, which a column's
+            // length alone would lose.
+            stretched[i] *= change.mapVector(own.rotatedVector(axis)).length();
+        }
+        object.scale = tidyVector(stretched);
+    }
+    return object;
+}
+
 QPair<QVector3D, float> boundingSphere(const SceneObject &object) {
     if (object.mesh.vertices.isEmpty())
         return {object.position, 0};

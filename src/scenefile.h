@@ -61,6 +61,17 @@
 // and an older Omablend refuses a light or a camera as a kind it doesn't
 // know rather than dropping it.
 //
+// An object may be parented to another, "parent": 1, by the parent's place
+// in "objects" counting from 0, as names needn't be unique; it may come
+// before its parent. Its own position, rotation and scale are still where
+// it is in the scene, not relative to the parent: the link only makes
+// moving the parent in the window carry it. A parent that isn't an object
+// in the list, or a chain of parents that comes back to where it began (an
+// object its own parent, or two each other's), makes the file fail to
+// open. Only a linked object writes it, so this needed no new version
+// either; an older Omablend opens such a file without the links, every
+// object still in its place.
+//
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 

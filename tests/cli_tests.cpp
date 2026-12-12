@@ -210,6 +210,31 @@ private slots:
         QCOMPARE(run({"check"}).code, 1);
     }
 
+    void checkListsTheParents() {
+        // The ball is the cube's child; the parent is its place in the list.
+        QVERIFY(write(path("linked.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#0000ff\"", "\"color\": \"#0000ff\", \"parent\": 0")));
+        const Result result = run({"check", "linked.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        const QJsonArray objects = result.json().value("objects").toArray();
+        QVERIFY(!objects[0].toObject().contains("parent"));
+        QCOMPARE(objects[1].toObject().value("parent"), QJsonValue(0));
+        const Result text = run({"check", "linked.omablend"});
+        QVERIFY2(text.out.contains("parent Cube (objects[0])"), qPrintable(text.out));
+
+        // A link that loops back is refused, naming the object.
+        QVERIFY(write(path("loop.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#ff0000\"", "\"color\": \"#ff0000\", \"parent\": 0")));
+        const Result loop = run({"check", "loop.omablend"});
+        QCOMPARE(loop.code, 1);
+        QVERIFY2(loop.err.contains("object 1 is its own parent"), qPrintable(loop.err));
+        QVERIFY(write(path("far.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#ff0000\"", "\"color\": \"#ff0000\", \"parent\": 7")));
+        const Result far = run({"check", "far.omablend"});
+        QCOMPARE(far.code, 1);
+        QVERIFY2(far.err.contains("object 1 has no valid parent"), qPrintable(far.err));
+    }
+
     void exportWritesObjAndMtl() {
         const Result result = run({"export", "scene.omablend", "out/scene.obj", "--json"});
         QCOMPARE(result.code, 0);

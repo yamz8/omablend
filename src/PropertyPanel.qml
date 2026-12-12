@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The active object's properties: its name, its transform as X/Y/Z fields,
 // its color, as swatches from the theme and a hex field, and its material.
 // With several objects selected it says how many: the name and transform
-// are the active object's, and a color or material goes to all of them. In edit mode what is selected
+// are the active object's, and a color or material goes to all of them. Under
+// the name, the object it is parented to, when it has one. In edit mode what is selected
 // of its mesh comes first. With nothing selected it says so.
 Item {
     id: panel
@@ -92,6 +94,37 @@ Item {
                 keyHome: panel.keyHome
                 shown: panel.hasSelection ? panel.selected.name : ""
                 onCommit: (id, text) => backend.rename(id, text)
+            }
+        }
+
+        // The object it is parented to, if any, and a way to unlink it.
+        // Nothing shows for an object with no parent.
+        RowLayout {
+            objectName: "parentRow"
+            Layout.fillWidth: true
+            visible: panel.hasSelection && panel.selected.parentName !== ""
+            spacing: 8
+            Label {
+                objectName: "parentLabel"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                elide: Text.ElideRight
+                font.pixelSize: 12
+                text: qsTr("Parent: %1").arg(panel.hasSelection ? panel.selected.parentName : "")
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+            }
+            Button {
+                objectName: "clearParentButton"
+                flat: true
+                Material.roundedScale: theme.radius
+                Layout.preferredHeight: 32
+                topInset: 0
+                bottomInset: 0
+                text: qsTr("Clear")
+                onClicked: {
+                    panel.keyHome.forceActiveFocus()
+                    backend.clearParent([panel.selected.id])
+                }
             }
         }
 

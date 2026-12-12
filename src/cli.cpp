@@ -95,9 +95,12 @@ int check(const QStringList &arguments) {
     Backend backend;
     if (!command.load(backend))
         return 1;
+    // A parent by its place in the list, from 0, as the file names it.
+    const QVector<int> parents = parentRows(backend.objects());
     if (command.parser.isSet("json")) {
         QJsonArray objects;
-        for (const SceneObject &object : backend.objects()) {
+        for (qsizetype row = 0; row < backend.objects().size(); ++row) {
+            const SceneObject &object = backend.objects()[row];
             QJsonObject entry{{"name", object.name},
                               {"kind", object.kind},
                               {"position", toJson(object.position)},
@@ -121,6 +124,8 @@ int check(const QStringList &arguments) {
                 entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
                                                    {"active", object.id == backend.activeCameraId()}});
             }
+            if (parents[row] >= 0)
+                entry.insert("parent", parents[row]);
             objects << entry;
         }
         print({{"ok", true},
@@ -134,7 +139,8 @@ int check(const QStringList &arguments) {
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
-    for (const SceneObject &object : backend.objects()) {
+    for (qsizetype row = 0; row < backend.objects().size(); ++row) {
+        const SceneObject &object = backend.objects()[row];
         QString line = QString("  %1 (%2)  position %3  rotation %4").arg(object.name, object.kind, toText(object.position),
                                                                        toText(object.rotation));
         if (object.isLight()) {
@@ -163,6 +169,8 @@ int check(const QStringList &arguments) {
         }
         if (!object.visible)
             line += "  hidden";
+        if (parents[row] >= 0)
+            line += QString("  parent %1 (objects[%2])").arg(backend.objects()[parents[row]].name).arg(parents[row]);
         print(stdout, line);
     }
     return 0;

@@ -16,6 +16,17 @@
 // Scale, then rotation, then position, as Qt Quick 3D places a Node.
 QMatrix4x4 objectTransform(const SceneObject &object);
 
+// Euler angles drift into float noise when they go through a quaternion;
+// a thousandth of a degree is finer than anyone can see or type. Each comes
+// back in (-180, 180].
+QVector3D tidyAngles(QVector3D angles);
+
+// A descendant carried by its ancestor's move: the ancestor went from
+// `before` to `after`, and the descendant began as `start`. The result has
+// the descendant's world matrix times after * before⁻¹, as position,
+// rotation and scale. See picking.cpp for what that can't hold.
+SceneObject carried(const SceneObject &start, const SceneObject &before, const SceneObject &after);
+
 // The smallest sphere around the object's centre of its box that holds the
 // whole placed mesh, as a centre and a radius; the object's position and
 // no radius for an empty mesh.

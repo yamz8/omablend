@@ -4,7 +4,8 @@ import QtQuick.Controls
 // The scene's objects, one row each: a mark for its kind, its name, and an
 // eye that hides or shows it. Every selected row is highlighted, and the
 // active one also has the accent bar and a bold name. A click selects one
-// object; Shift+click or Ctrl+click adds or removes one. A hidden object's
+// object; Shift+click or Ctrl+click adds or removes one. A child of another
+// object has a quiet hook before its name. A hidden object's
 // row is dimmed, and stays selectable. An empty scene says how to start one.
 ListView {
     id: list
@@ -35,6 +36,7 @@ ListView {
         required property bool itemSelected
         required property bool itemActive
         required property bool itemVisible
+        required property int itemParent
 
         objectName: "row" + index
         width: list.width
@@ -69,10 +71,25 @@ ListView {
             color: row.itemActive ? theme.accent : theme.foreground
             opacity: row.itemVisible ? 1 : 0.4
         }
+        // A child has a small hook before its name; the list keeps the
+        // scene's order, so the hook only says that it has a parent.
         Label {
+            id: link
+            objectName: "link" + row.index
             anchors.left: mark.right
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            visible: row.itemParent >= 0
+            // Pointing the way the row reads, as mirroring turns the row.
+            text: LayoutMirroring.enabled ? "↲" : "↳"
+            font.pixelSize: 12
+            color: theme.foreground
+            opacity: 0.4
+        }
+        Label {
+            anchors.left: link.visible ? link.right : mark.right
             anchors.right: eye.left
-            anchors.leftMargin: 10
+            anchors.leftMargin: link.visible ? 4 : 10
             anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             text: row.itemName

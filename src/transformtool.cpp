@@ -36,16 +36,6 @@ float renderAspect(const Backend *backend) { return float(backend->renderWidth()
 
 float roundTo(float value, float step) { return std::round(value / step) * step; }
 
-// Euler angles drift into float noise when they go through a quaternion;
-// a thousandth of a degree is finer than anyone can see or type.
-QVector3D tidyAngles(QVector3D angles) {
-    for (int i = 0; i < 3; ++i) {
-        float a = std::round(float(std::remainder(angles[i], 360.0f)) * 1000) / 1000;
-        angles[i] = a == -180 ? 180 : (a == 0 ? 0 : a);
-    }
-    return angles;
-}
-
 } // namespace
 
 TransformTool::TransformTool(QObject *parent) : QObject(parent) {}

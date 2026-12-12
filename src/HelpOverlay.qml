@@ -76,7 +76,9 @@ Popup {
                 { keys: "A", action: qsTr("Select all") },
                 { keys: qsTr("Alt+A, Esc"), action: qsTr("Select none") },
                 { keys: "H", action: qsTr("Hide the selection") },
-                { keys: "Alt+H", action: qsTr("Show every object") }
+                { keys: "Alt+H", action: qsTr("Show every object") },
+                { keys: "Ctrl+P", action: qsTr("Parent the selection to the active object") },
+                { keys: "Alt+P", action: qsTr("Clear the selection's parents") }
             ]
         },
         {

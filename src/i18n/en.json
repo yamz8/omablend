@@ -210,5 +210,20 @@
   "PNG image": "PNG image",
   "Save Render": "Save Render",
   "Save the render to a file other than the scene %1.": "Save the render to a file other than the scene %1.",
-  "Lights shine in the material preview: Z changes the view": "Lights shine in the material preview: Z changes the view"
+  "Lights shine in the material preview: Z changes the view": "Lights shine in the material preview: Z changes the view",
+  "%1: object %2 is its own parent, or its parents lead back to it.": "%1: object %2 is its own parent, or its parents lead back to it.",
+  "Parented %n objects to %1.": {
+    "one": "Parented %n object to %1.",
+    "other": "Parented %n objects to %1."
+  },
+  "Cleared the parent of %n objects.": {
+    "one": "Cleared the parent of %n object.",
+    "other": "Cleared the parent of %n objects."
+  },
+  "Select the children, then the parent last, and press Ctrl+P.": "Select the children, then the parent last, and press Ctrl+P.",
+  "%1 is below one of them already: parenting would make a loop.": "%1 is below one of them already: parenting would make a loop.",
+  "Parent: %1": "Parent: %1",
+  "Clear": "Clear",
+  "Parent the selection to the active object": "Parent the selection to the active object",
+  "Clear the selection's parents": "Clear the selection's parents"
 }

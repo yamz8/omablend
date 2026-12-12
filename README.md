@@ -20,6 +20,7 @@ It does:
   subdivide, delete.
 - Multi-selection by click, Shift+click and box; hiding and showing objects;
   undo and redo.
+- Parenting: an object linked to another moves, turns and scales with it.
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
   automatic shading.
 - Solid, wireframe and material preview views.
@@ -38,6 +39,16 @@ the same whatever the scene's lights do. The material preview (`Z` twice) and
 the render use the scene's own lights once it has a visible one, with a dim
 studio image behind them for metal to reflect, and the studio lighting when it
 has none, so a scene is never black. Emissive objects glow in both.
+
+## Parenting
+
+`Ctrl+P` links the other selected objects to the active one, its children;
+moving, turning or scaling a parent then carries its children, and theirs,
+along. Each object still keeps its own place in the scene, so a link never
+moves anything by itself, and removing a parent leaves its children where
+they are. The one limit: scaling a parent unevenly while a child is turned
+against it would shear the child, which an object's scale can't hold, so
+the child is stretched along its own axes instead.
 
 ## Keys
 
@@ -59,6 +70,8 @@ has none, so a scene is never black. Emissive objects glow in both.
 | `Alt+A`, `Esc` | Select none |
 | `H` | Hide the selection |
 | `Alt+H` | Show every object |
+| `Ctrl+P` | Parent the selection to the active object |
+| `Alt+P` | Clear the selection's parents |
 
 ### Move, rotate, scale
 

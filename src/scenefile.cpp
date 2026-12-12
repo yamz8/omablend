@@ -229,7 +229,9 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render) {
     QJsonArray list;
-    for (const SceneObject &object : objects) {
+    const QVector<int> parents = parentRows(objects);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        const SceneObject &object = objects[row];
         QJsonObject entry{{"name", object.name},
                           {"kind", object.kind},
                           {"position", toArray(object.position)},
@@ -257,6 +259,10 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
             entry.insert("shading", shadingName(material.shading));
         if (object.isLight() || object.isCamera())
             writeStaging(object, &entry);
+        // The parent by its place in the list, as names needn't be unique;
+        // only a linked object says so.
+        if (parents[row] >= 0)
+            entry.insert("parent", parents[row]);
         list << entry;
     }
     QJsonObject root{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}};
@@ -381,7 +387,28 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         } else if (!meshFromJson(entry.value("mesh"), &object.mesh)) {
             return bad("mesh");
         }
+        // The parent's place in the list, counting from 0. Kept for now as
+        // the id the parent is read with, which is one more; it is checked
+        // once every object is read, as a child may come before its parent.
+        if (entry.contains("parent")) {
+            const double parent = entry.value("parent").toDouble(-1);
+            if (!entry.value("parent").isDouble() || parent != std::floor(parent) || parent < 0 || parent >= list.size())
+                return bad("parent");
+            object.parent = int(parent) + 1;
+        }
         read << object;
+    }
+    // A loop of parents has no top for its objects to hang from: refused,
+    // naming the first object in it.
+    for (qsizetype i = 0; i < read.size(); ++i) {
+        int up = read[i].parent;
+        for (qsizetype steps = 0; up > 0 && steps < read.size(); ++steps) {
+            if (up == read[i].id) {
+                *error = {SceneError::ParentLoop, {QString::number(i + 1)}};
+                return false;
+            }
+            up = read[up - 1].parent;
+        }
     }
     *objects = read;
     if (render)

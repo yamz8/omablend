@@ -2143,6 +2143,124 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void ctrlPParentsAndAltPClears() {
+        Flow w;
+        QVERIFY(w.load());
+        const int body = w.backend.add("cube", {0, 0.5f, 0});
+        const int wheel = w.backend.add("cylinder", {2, 0.5f, 0});
+        const int hub = w.backend.add("sphere", {-2, 0.5f, 0});
+        QTRY_VERIFY(w.item("row2"));
+        // Whether the item is there and showing. A row's items can be
+        // remade as the list settles, so they are looked up afresh each time.
+        auto shown = [&](const char *name) {
+            QQuickItem *found = w.item(name);
+            return found && found->isVisible();
+        };
+
+        // With one object selected there is nothing to parent; the status
+        // line says how to go about it.
+        w.backend.select(body);
+        w.key(Qt::Key_P, Qt::ControlModifier);
+        QCOMPARE(w.backend.parentOf(body), -1);
+        QTRY_COMPARE(w.text("statusNotice"), QString("Select the children, then the parent last, and press Ctrl+P."));
+        QVERIFY(w.item("parentRow") && !w.item("parentRow")->isVisible());
+
+        // The children first, the parent last: it is the active one.
+        w.backend.selectObjects({wheel, hub});
+        w.backend.toggleSelected(body);
+        w.key(Qt::Key_P, Qt::ControlModifier);
+        QCOMPARE(w.backend.parentOf(wheel), body);
+        QCOMPARE(w.backend.parentOf(hub), body);
+        QTRY_COMPARE(w.text("statusNotice"), QString("Parented 2 objects to Cube."));
+        QCOMPARE(undoSteps(w.backend), 4);
+        // The children's rows have the hook; the parent's hasn't.
+        QTRY_VERIFY(shown("link1"));
+        QTRY_VERIFY(shown("link2"));
+        QTRY_VERIFY(w.item("link0"));
+        QVERIFY(!w.item("link0")->isVisible());
+
+        // The panel names the active object's parent, and follows a rename.
+        w.backend.select(wheel);
+        QTRY_VERIFY(shown("parentRow"));
+        QCOMPARE(w.text("parentLabel"), QString("Parent: Cube"));
+        w.backend.rename(body, "Body");
+        QCOMPARE(w.text("parentLabel"), QString("Parent: Body"));
+
+        // A G in the viewport carries the unselected hub with the body.
+        w.backend.select(body);
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}) + QPoint(80, 0));
+        QTRY_VERIFY(position(w.backend, body).x() > 0.2f);
+        const float moved = position(w.backend, body).x();
+        QVERIFY(std::abs(position(w.backend, hub).x() - (-2 + moved)) < 1e-4f);
+        // Escape puts both back.
+        w.key(Qt::Key_Escape);
+        QCOMPARE(position(w.backend, body), QVector3D(0, 0.5f, 0));
+        QCOMPARE(position(w.backend, hub), QVector3D(-2, 0.5f, 0));
+
+        // The panel's button clears the parent, as one step.
+        w.backend.select(wheel);
+        QTRY_VERIFY(shown("clearParentButton"));
+        w.click(w.item("clearParentButton"));
+        QCOMPARE(w.backend.parentOf(wheel), -1);
+        QTRY_VERIFY(w.item("parentRow") && !w.item("parentRow")->isVisible());
+        QVERIFY(w.viewport()->hasActiveFocus());
+        QCOMPARE(undoSteps(w.backend), 6);
+
+        // Alt+P clears every selected object's parent.
+        w.backend.selectAll();
+        w.key(Qt::Key_P, Qt::AltModifier);
+        QCOMPARE(w.backend.parentOf(hub), -1);
+        QTRY_COMPARE(w.text("statusNotice"), QString("Cleared the parent of 1 object."));
+        QCOMPARE(undoSteps(w.backend), 7);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.parentOf(hub), body);
+        QVERIFY(w.clean());
+    }
+
+    void parentKeysWaitWhileTyping() {
+        Flow w;
+        QVERIFY(w.load());
+        const int body = w.backend.add("cube", {0, 0.5f, 0});
+        const int wheel = w.backend.add("cylinder", {2, 0.5f, 0});
+        w.backend.setParent({wheel}, body);
+        w.backend.selectObjects({wheel, body});
+        QTRY_VERIFY(w.item("row1"));
+        const int steps = undoSteps(w.backend);
+        // undoSteps() leaves the active object alone selected.
+        w.backend.select(wheel);
+        w.backend.toggleSelected(body);
+        QCOMPARE(w.backend.selectedCount(), 2);
+
+        // In the name field Ctrl+P and Alt+P are the field's, not the scene's.
+        w.key(Qt::Key_F2);
+        QVERIFY(w.item("nameField")->hasActiveFocus());
+        w.key(Qt::Key_P, Qt::AltModifier);
+        QCOMPARE(w.backend.parentOf(wheel), body);
+        w.backend.clearParent({wheel});
+        QCOMPARE(w.backend.selectedCount(), 2);
+        QCOMPARE(w.backend.selectedId(), body);
+        w.key(Qt::Key_P, Qt::ControlModifier);
+        QCOMPARE(w.backend.parentOf(wheel), -1);
+        // Escape puts back what the keys typed into the name, if anything.
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        QCOMPARE(w.backend.get(body).value("name").toString(), QString("Cube"));
+        QCOMPARE(undoSteps(w.backend), steps + 1);
+
+        // Nor in edit mode, where the keys belong to the mesh.
+        w.backend.select(body);
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        w.backend.selectObjects({wheel}, true);
+        QCOMPARE(w.backend.selectedCount(), 2);
+        QVERIFY(w.backend.editing());
+        w.key(Qt::Key_P, Qt::ControlModifier);
+        QCOMPARE(w.backend.parentOf(wheel), -1);
+        QVERIFY(w.clean());
+    }
+
     void everyKeyHasOneShortcutInEveryMode() {
         // Two enabled Shortcuts on one key make it ambiguous: Qt then runs
         // neither, and logs nothing. So in each mode the window can be in,
@@ -2201,6 +2319,7 @@ private slots:
         w.backend.select(cube);
         QVERIFY(oneEach("selected"));
         QVERIFY(has("Ctrl+0"));
+        QVERIFY(has("Ctrl+P") && has("Alt+P"));
         QVERIFY(has("Del"));
         QVERIFY(has("G"));
         w.key(Qt::Key_G);
@@ -2212,6 +2331,7 @@ private slots:
         QVERIFY(w.backend.editing());
         QVERIFY(oneEach("edit mode"));
         QVERIFY(has("1") && has("Z") && has("0") && has("X") && has("Del") && !has("Ctrl+0"));
+        QVERIFY(!has("Ctrl+P") && !has("Alt+P"));
         w.key(Qt::Key_A);
         w.key(Qt::Key_G);
         QCOMPARE(w.mode(), QString("grab"));
@@ -2250,7 +2370,7 @@ private slots:
         // own keys only, none of the window's single keys.
         w.key(Qt::Key_F2);
         QVERIFY(w.window->property("typing").toBool());
-        QVERIFY(!has("Z") && !has("0") && !has("G") && !has("1"));
+        QVERIFY(!has("Z") && !has("0") && !has("G") && !has("1") && !has("Ctrl+P") && !has("Alt+P"));
         w.key(Qt::Key_Escape);
         QTRY_VERIFY(w.viewport()->hasActiveFocus());
         w.item("shadingChoice")->forceActiveFocus();
@@ -2313,7 +2433,7 @@ private slots:
         for (const QVariant &group : groups)
             for (const QVariant &entry : group.toMap().value("keys").toList())
                 keys << entry.toMap().value("keys").toString();
-        for (const char *key : {"F12", "0", "Ctrl+Alt+0", "Ctrl+0"})
+        for (const char *key : {"F12", "0", "Ctrl+Alt+0", "Ctrl+0", "Ctrl+P", "Alt+P"})
             QVERIFY2(keys.contains(key), key);
         QVERIFY(w.clean());
     }
