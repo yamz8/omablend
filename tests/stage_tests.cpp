@@ -582,8 +582,12 @@ private slots:
         QCOMPARE(finished.last(), (QVariantList{"render", false}));
         QVERIFY(picker.asked.isEmpty());
 
-        QImage image(64, 32, QImage::Format_ARGB32);
+        // The grab of a display scaled 1.6 comes back that much too large;
+        // the file is the size the scene asks for all the same.
+        backend.setRenderSize(64, 32);
+        QImage image(103, 52, QImage::Format_ARGB32);
         image.fill(QColor(255, 0, 0, 128));
+        image.setDevicePixelRatio(1.6);
         backend.chooseSaveRender(QVariant::fromValue(image));
         QCOMPARE(picker.asked, QString("render"));
         QCOMPARE(picker.suggested, dir.filePath("shot.png"));
@@ -595,7 +599,8 @@ private slots:
         QVERIFY(!backend.savingRender());
         const QImage saved(dir.filePath("out.png"));
         QCOMPARE(saved.size(), QSize(64, 32));
-        QCOMPARE(saved.pixelColor(3, 3).alpha(), 128);
+        QCOMPARE(saved.devicePixelRatio(), 1.0);
+        QVERIFY(qAbs(saved.pixelColor(3, 3).alpha() - 128) <= 1);
         QVERIFY(backend.error().isEmpty());
     }
 

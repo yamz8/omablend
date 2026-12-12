@@ -1682,7 +1682,13 @@ void Backend::chooseSaveRender(const QVariant &rendered) {
         emit finished("render", false);
         return;
     }
-    m_renderImage = image;
+    // The render is the size the scene asks for, whatever the display's
+    // scale made of the grab: a fractional scale rounds, and can come back
+    // a pixel or a whole factor off.
+    const QSize wanted(m_render.width, m_render.height);
+    m_renderImage = image.size() == wanted ? image
+                                           : image.scaled(wanted, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    m_renderImage.setDevicePixelRatio(1);
     choose("render");
 }
 

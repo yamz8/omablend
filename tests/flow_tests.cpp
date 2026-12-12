@@ -2003,7 +2003,8 @@ private slots:
         rendered();
         w.picker.choose(w.path("shot"));
         QVERIFY(QTest::qWaitFor([&] { return w.idle(); }));
-        QCOMPARE(QImage(w.path("shot.png")).size(), QSize(40, 30));
+        // The file is the size the scene asks for, whatever size was grabbed.
+        QCOMPARE(QImage(w.path("shot.png")).size(), QSize(w.backend.renderWidth(), w.backend.renderHeight()));
         QVERIFY(w.backend.error().isEmpty());
         QVERIFY(w.item("content")->isEnabled());
         QVERIFY(w.clean());
