@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <climits>
+#include <functional>
 
 #include "backend.h"
 #include "filepicker.h"
@@ -184,6 +185,31 @@ private slots:
             backend.redo();
         QCOMPARE(backend.objects(), done);
         QVERIFY(!backend.canRedo());
+    }
+
+    void oneUndoTakesBackEachChange() {
+        // Each change on its own, so a step that recorded the scene after
+        // the change instead of before can't hide behind its neighbours.
+        QTemporaryDir dir;
+        const QVector3D position(1, 2, 3), rotation(0, 45, 0), scale(2, 1, 1);
+        const QList<std::function<void(Backend &, int)>> changes{
+            [&](Backend &b, int id) { b.setTransform(id, position, rotation, scale); },
+            [](Backend &b, int id) { b.rename(id, "Box"); },
+            [](Backend &b, int id) { b.setColor(id, Qt::red); },
+            [](Backend &b, int id) { b.duplicate(id); },
+            [](Backend &b, int id) { b.remove(id); },
+        };
+        for (qsizetype i = 0; i < changes.size(); ++i) {
+            Backend backend;
+            const int id = backend.add("cube", {0.5f, 0, 0});
+            QVERIFY(backend.saveAs(dir.filePath("step.omablend")));
+            const QVector<SceneObject> saved = backend.objects();
+            changes[i](backend, id);
+            QVERIFY2(backend.objects() != saved, qPrintable(QString("change %1").arg(i)));
+            backend.undo();
+            QVERIFY2(backend.objects() == saved, qPrintable(QString("change %1").arg(i)));
+            QVERIFY(!backend.dirty());
+        }
     }
 
     void unchangingCallsAreNoSteps() {
@@ -621,6 +647,15 @@ private slots:
         QCOMPARE(read(dir.filePath("scene.mtl")), saved);
     }
 
+    void exportAfterTheSceneFileIsGone() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
+        QVERIFY(QFile::remove(dir.filePath("scene.omablend")));
+        QVERIFY(backend.exportObj(dir.filePath("out.obj")));
+    }
+
     void exportToAFolderThatIsntThereFails() {
         QTemporaryDir dir;
         Backend backend;
@@ -664,6 +699,26 @@ private slots:
         // An answer nobody asked for is ignored.
         emit picker.chosen(QUrl::fromLocalFile(path));
         QCOMPARE(finished.count(), 3);
+    }
+
+    void aNameTypedWithoutExtensionGetsOne() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.add("cube");
+        backend.chooseSaveAs();
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("plain")));
+        QCOMPARE(backend.filePath(), dir.filePath("plain.omablend"));
+        backend.chooseExportObj();
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("plain")));
+        QVERIFY(QFileInfo::exists(dir.filePath("plain.obj")));
+        QVERIFY(QFileInfo::exists(dir.filePath("plain.mtl")));
+        // Never onto a file the dialog didn't warn about.
+        QVERIFY(write(dir.filePath("other.omablend"), "keep"));
+        backend.chooseSaveAs();
+        emit picker.chosen(QUrl::fromLocalFile(dir.filePath("other")));
+        QCOMPARE(read(dir.filePath("other.omablend")), QByteArray("keep"));
+        QCOMPARE(backend.filePath(), dir.filePath("other"));
     }
 
     void aDismissedDialogFinishesWithoutAnError() {

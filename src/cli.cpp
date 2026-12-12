@@ -19,7 +19,7 @@
 // prints is read by scripts, not shown in the window.
 
 namespace {
-QString objects(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
+QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
 const QStringList commands{"check", "export", "skill", "help"};
 
@@ -99,7 +99,7 @@ int check(const QStringList &arguments) {
         print({{"ok", true}, {"file", backend.filePath()}, {"version", sceneVersion}, {"objects", objects}});
         return 0;
     }
-    print(stdout, command.argument(1) + ": " + objects(backend.count()));
+    print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
     for (const SceneObject &object : backend.objects()) {
         print(stdout, QString("  %1 (%2)  position %3  rotation %4  scale %5  %6")
                           .arg(object.name, object.kind, toText(object.position), toText(object.rotation),
@@ -135,7 +135,7 @@ int exportScene(const QStringList &arguments) {
                {"vertices", counts.vertices},
                {"triangles", counts.triangles}});
     } else {
-        print(stdout, QString("Exported %1 to %2 and %3").arg(objects(backend.count()), output, mtlPathFor(output)));
+        print(stdout, QString("Exported %1 to %2 and %3").arg(objectCount(backend.count()), output, mtlPathFor(output)));
     }
     return 0;
 }

@@ -5,7 +5,6 @@
 #include <QJsonObject>
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 
 #include "meshes.h"
 
@@ -14,9 +13,10 @@ namespace {
 // file says 0.1 rather than 0.10000000149011612 and still round-trips exactly.
 double shortest(float value) {
     char buffer[32];
-    const auto result = std::to_chars(buffer, buffer + sizeof buffer - 1, value);
-    *result.ptr = '\0';
-    return std::strtod(buffer, nullptr);
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    // Read back with Qt rather than strtod, which follows the C locale and
+    // would stop at the point under a Danish one.
+    return QByteArray(buffer, result.ptr - buffer).toDouble();
 }
 
 QJsonArray toArray(const QVector3D &vector) {

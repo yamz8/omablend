@@ -308,10 +308,13 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
     if (row < 0)
         return;
     finishDrag();
-    SceneObject &object = m_objects[row];
-    if (object.position == position && object.rotation == rotation && object.scale == scale)
+    const SceneObject &current = m_objects.at(row);
+    if (current.position == position && current.rotation == rotation && current.scale == scale)
         return;
+    // The snapshot shares the list until it is written to, so the object is
+    // only taken for writing after it, which gives the list its own copy.
     const Snapshot before = snapshot();
+    SceneObject &object = m_objects[row];
     object.position = position;
     object.rotation = rotation;
     object.scale = scale;
@@ -500,8 +503,8 @@ bool Backend::saveAs(const QString &path) {
 
 bool Backend::exportObj(const QString &path) {
     const QString name = QFileInfo(path).fileName();
-    if (!m_filePath.isEmpty()) {
-        const QString scene = QFileInfo(m_filePath).canonicalFilePath();
+    // A scene whose file has gone has nothing left to overwrite.
+    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath(); !scene.isEmpty()) {
         for (const QString &target : {path, mtlPathFor(path)}) {
             if (QFileInfo(target).canonicalFilePath() == scene) {
                 setError(SceneError::ExportOverScene, {fileName()});
@@ -555,7 +558,13 @@ void Backend::chosen(const QUrl &url) {
     const QString action = std::exchange(m_pendingAction, QString());
     if (action.isEmpty())
         return;
-    const QString path = url.toLocalFile();
+    QString path = url.toLocalFile();
+    // A name typed without an extension gets the one the dialog was for,
+    // unless that would land on a file the dialog never asked about.
+    const QString extension = action == "save" ? ".omablend" : action == "export" ? ".obj" : QString();
+    if (!path.isEmpty() && !extension.isEmpty() && QFileInfo(path).suffix().isEmpty()
+        && !QFileInfo::exists(path + extension))
+        path += extension;
     bool ok = false;
     if (path.isEmpty())
         setError(SceneError::DialogFailed, {url.toString()});
