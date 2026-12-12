@@ -12,14 +12,29 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "cli.h"
+#include "portalfilepicker.h"
 #include "qmltypes.h"
 #include "theme.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // Only `omablend [open] [scene]` opens the window. Every other command
+    // draws nothing and must work with no display, even where the desktop
+    // exports QT_QPA_PLATFORM=wayland, and QGuiApplication aborts without
+    // one before the app sees its arguments, so this is decided first.
+    QStringList arguments;
+    for (int i = 1; i < argc; ++i)
+        arguments << QString::fromLocal8Bit(argv[i]);
+    const bool window = wantsWindow(arguments);
+    if (!window)
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("omablend");
     app.setApplicationVersion("0.1.0");
+    if (!window)
+        return runCli(app.arguments());
 
     // Matches the window to omablend.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -35,7 +50,14 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend;
+    PortalFilePicker picker;
+    Backend backend(&picker);
+    // The error is kept in English and translated as it is read, so a
+    // language switch only has to ask the window to read it again.
+    QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+    // A scene that can't be opened still opens the window, which says why.
+    if (const QString scene = sceneArgument(arguments); !scene.isEmpty())
+        backend.open(scene);
 
     registerQmlTypes();
     QQmlApplicationEngine engine;
