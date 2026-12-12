@@ -27,6 +27,7 @@
 #include "picking.h"
 #include "qmltypes.h"
 #include "scenefile.h"
+#include "transformtool.h"
 
 namespace {
 class FakePicker : public FilePicker {
@@ -514,6 +515,8 @@ private slots:
         QImage image(16, 16, QImage::Format_RGB32);
         image.fill(Qt::blue);
         QVERIFY(!backend.saveRender(image, scene));
+        QCOMPARE(backend.errorKind().kind, SceneError::RenderOverScene);
+        QVERIFY(backend.error().contains("scene.omablend"));
         QCOMPARE(read(scene), before);
         QVERIFY(!backend.saveRender(QImage(), dir.filePath("empty.png")));
         QCOMPARE(backend.errorKind().kind, SceneError::RenderFailed);
@@ -690,6 +693,28 @@ private slots:
             move(camera);
             QVERIFY(!camera.lookingThrough());
         }
+    }
+
+    void framingTakesInLightsAndCameras() {
+        // . frames a light or a camera from a sensible distance, and a
+        // light with a mesh takes in both.
+        OrbitCamera camera;
+        setUp(camera);
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int sun = backend.add("sun", {});
+        backend.setTransform(sun, {5, 4, -3}, {}, {1, 1, 1});
+        backend.select(sun);
+        tool.frameSelected();
+        QCOMPARE(camera.target(), QVector3D(5, 4, -3));
+        QVERIFY(camera.distance() > 2 && camera.distance() < 6);
+        const int cube = backend.add("cube", {-5, 0.5f, 3});
+        backend.selectObjects({sun, cube});
+        tool.frameSelected();
+        QVERIFY(camera.distance() > 8);
+        QVERIFY((camera.target() - QVector3D(0, 2.25f, 0)).length() < 0.6f);
     }
 
     void unitsPerPixelIsTheViewsScale() {

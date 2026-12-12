@@ -179,12 +179,13 @@
   "Put the camera at this view": "Put the camera at this view",
   "Make the selected camera the one that renders": "Make the selected camera the one that renders",
   "Render the camera's view to a PNG": "Render the camera's view to a PNG",
-  "The scene has no camera. Add one with Space, or press Ctrl+Alt+0 to put one at this view.": "The scene has no camera. Add one with Space, or press Ctrl+Alt+0 to put one at this view.",
+  "No camera: Ctrl+Alt+0 adds one at this view.": "No camera: Ctrl+Alt+0 adds one at this view.",
   "Rendering needs a GPU renderer, and this display draws with Qt's software one.": "Rendering needs a GPU renderer, and this display draws with Qt's software one.",
   "The render came back empty.": "The render came back empty.",
   "Could not save the render to %1: %2": "Could not save the render to %1: %2",
   "The last render is still being saved.": "The last render is still being saved.",
   "%1: the render settings have no valid %2.": "%1: the render settings have no valid %2.",
   "PNG image": "PNG image",
-  "Save Render": "Save Render"
+  "Save Render": "Save Render",
+  "Save the render to a file other than the scene %1.": "Save the render to a file other than the scene %1."
 }

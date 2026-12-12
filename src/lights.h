@@ -44,8 +44,11 @@ float initialStrength(const QString &kind);
 // The background is the scene's own choice, not the theme's, so a render
 // looks the same whoever makes it.
 struct RenderSettings {
+    // 4096 on a side, enough for 4K. On an Intel UHD 620 a render of more
+    // than 2^25 pixels came back black without an error, so the limit
+    // keeps well below that rather than trust every GPU to say so.
     static constexpr int minSize = 16;
-    static constexpr int maxSize = 8192;
+    static constexpr int maxSize = 4096;
 
     int width = 1920;
     int height = 1080;

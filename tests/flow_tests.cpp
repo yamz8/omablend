@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -1641,6 +1642,46 @@ private slots:
         w.key(Qt::Key_Escape);
         w.key(Qt::Key_F12);
         QCOMPARE(w.backend.errorKind().kind, SceneError::NoCamera);
+        QVERIFY(w.clean());
+    }
+
+    void theWindowWaitsOnTheRendersDialog() {
+        // What F12 does once the GPU has drawn, which the software renderer
+        // never gets to: the image goes to the dialog, the window waits on
+        // it, and is back once it is answered or the file is written.
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("camera");
+        QVERIFY(w.backend.saveAs(w.path("shot.omablend")));
+        QImage image(40, 30, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        auto rendered = [&] {
+            w.window->setProperty("awaitingRender", true);
+            w.backend.chooseSaveRender(QVariant::fromValue(image));
+        };
+
+        rendered();
+        QCOMPARE(w.picker.last(), QString("render"));
+        QVERIFY(w.picker.suggested.last().endsWith("shot.png"));
+        QVERIFY(!w.idle());
+        QVERIFY(!w.item("content")->isEnabled());
+        w.picker.dismiss();
+        QVERIFY(w.idle());
+        QVERIFY(w.backend.error().isEmpty());
+
+        // Not over the scene.
+        rendered();
+        w.picker.choose(w.path("shot.omablend"));
+        QVERIFY(w.idle());
+        QCOMPARE(w.backend.errorKind().kind, SceneError::RenderOverScene);
+        QVERIFY(read(w.path("shot.omablend")).contains("\"camera\""));
+
+        rendered();
+        w.picker.choose(w.path("shot"));
+        QVERIFY(QTest::qWaitFor([&] { return w.idle(); }));
+        QCOMPARE(QImage(w.path("shot.png")).size(), QSize(40, 30));
+        QVERIFY(w.backend.error().isEmpty());
+        QVERIFY(w.item("content")->isEnabled());
         QVERIFY(w.clean());
     }
 

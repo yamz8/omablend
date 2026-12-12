@@ -167,9 +167,11 @@ void TransformTool::frameSelected() {
     if (!m_backend || !m_camera)
         return;
     auto sphere = [](const SceneObject &object) {
-        // An empty mesh still has a place, and is framed as a small one.
+        // An empty mesh still has a place, and is framed as a small one; a
+        // light or a camera as a little more, so there is room around it
+        // to see which way it points.
         const auto [center, radius] = boundingSphere(object);
-        return qMakePair(center, qMax(radius, 0.25f));
+        return qMakePair(center, qMax(radius, object.hasMesh() ? 0.25f : 1.0f));
     };
     if (const SceneObject *object = m_backend->editObject(); object && m_backend->hasElements()) {
         const QMatrix4x4 placement = objectTransform(*object);

@@ -102,6 +102,7 @@ struct SceneError {
         RenderSaveFailed, // file, the system's reason
         RenderBusy,
         BadRenderSetting, // file, the setting
+        RenderOverScene, // the scene's file name
     };
     Kind kind = None;
     QStringList args;

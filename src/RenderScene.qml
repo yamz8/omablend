@@ -29,10 +29,12 @@ Q3D.View3D {
         antialiasingMode: Q3D.SceneEnvironment.MSAA
         antialiasingQuality: Q3D.SceneEnvironment.VeryHigh
         // Ambient occlusion darkens creases and where objects meet the
-        // ground.
-        aoStrength: 45
-        aoDistance: 0.4
-        aoSoftness: 40
+        // ground. Its distance isn't in scene units: below about 1 it does
+        // nothing at this scene's scale, and above about 10 it rings
+        // objects with dark halos.
+        aoStrength: 70
+        aoDistance: 5
+        aoSoftness: 50
         aoSampleRate: 4
         aoDither: false
     }

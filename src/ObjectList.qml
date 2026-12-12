@@ -17,6 +17,15 @@ ListView {
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
 
+    // The properties below take the height a light's, or a camera's and the
+    // render's, need once it is selected, after the row has come into view:
+    // it is brought back as the list shrinks.
+    property int activeRow: -1
+    onHeightChanged: {
+        if (backend.selectedId >= 0 && activeRow >= 0 && activeRow < count)
+            positionViewAtIndex(activeRow, ListView.Contain)
+    }
+
     delegate: Rectangle {
         id: row
         required property int index
@@ -34,7 +43,10 @@ ListView {
         color: itemSelected ? theme.colors.selection : hover.hovered ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06) : "transparent"
 
         // The active row stays in view when the arrows walk past the bottom.
-        onItemActiveChanged: if (itemActive) list.positionViewAtIndex(index, ListView.Contain)
+        onItemActiveChanged: if (itemActive) {
+            list.activeRow = index
+            list.positionViewAtIndex(index, ListView.Contain)
+        }
 
         // A bar on the leading edge marks the active object in the accent,
         // which mirroring moves to the right in a right-to-left language.

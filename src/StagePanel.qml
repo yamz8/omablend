@@ -160,6 +160,7 @@ ColumnLayout {
         text: qsTr("Render")
         font.bold: true
     }
+    // Pixels, as plain digits: 1920 rather than 1,920.
     RowLayout {
         Layout.fillWidth: true
         visible: stage.camera
@@ -173,7 +174,7 @@ ColumnLayout {
                 objectName: "renderWidthField"
                 Layout.fillWidth: true
                 keyHome: stage.keyHome
-                shown: stage.format(backend.renderWidth, 0, translator.language)
+                shown: String(backend.renderWidth)
                 onCommit: (id, text) => {
                     const number = Math.round(stage.parse(text))
                     if (!isNaN(number))
@@ -190,7 +191,7 @@ ColumnLayout {
                 objectName: "renderHeightField"
                 Layout.fillWidth: true
                 keyHome: stage.keyHome
-                shown: stage.format(backend.renderHeight, 0, translator.language)
+                shown: String(backend.renderHeight)
                 onCommit: (id, text) => {
                     const number = Math.round(stage.parse(text))
                     if (!isNaN(number))

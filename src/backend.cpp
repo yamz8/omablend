@@ -94,6 +94,7 @@ QString Backend::error() const {
     case SceneError::SaveFailed: return tr("Could not save %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));
+    case SceneError::RenderOverScene: return tr("Save the render to a file other than the scene %1.").arg(arg(0));
     case SceneError::NoDialog: return tr("The desktop's file dialog is not available.");
     case SceneError::DialogFailed: return tr("The desktop's file dialog failed: %1").arg(arg(0));
     case SceneError::ImportTooLarge: return tr("%1 is larger than %2 MB, more than Omablend imports.").arg(arg(0), arg(1));
@@ -101,7 +102,7 @@ QString Backend::error() const {
     case SceneError::ImportBadIndex: return tr("%1: line %2 names a vertex the file doesn't have.").arg(arg(0), arg(1));
     case SceneError::ImportBadVertex: return tr("%1: line %2 is not a vertex Omablend can read.").arg(arg(0), arg(1));
     case SceneError::ImportBusy: return tr("An import is still under way.");
-    case SceneError::NoCamera: return tr("The scene has no camera. Add one with Space, or press Ctrl+Alt+0 to put one at this view.");
+    case SceneError::NoCamera: return tr("No camera: Ctrl+Alt+0 adds one at this view.");
     case SceneError::RenderNeedsGpu: return tr("Rendering needs a GPU renderer, and this display draws with Qt's software one.");
     case SceneError::RenderFailed: return tr("The render came back empty.");
     case SceneError::RenderSaveFailed: return tr("Could not save the render to %1: %2").arg(arg(0), arg(1));
@@ -1553,7 +1554,7 @@ bool Backend::saveRender(const QImage &image, const QString &path) {
     const QString name = QFileInfo(path).fileName();
     if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
         !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
-        setError(SceneError::ExportOverScene, {fileName()});
+        setError(SceneError::RenderOverScene, {fileName()});
         return false;
     }
     const QByteArray data = image.isNull() ? QByteArray() : pngBytes(image);
@@ -1577,7 +1578,7 @@ void Backend::startSaveRender(const QString &path) {
     const QString name = QFileInfo(path).fileName();
     if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
         !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
-        setError(SceneError::ExportOverScene, {fileName()});
+        setError(SceneError::RenderOverScene, {fileName()});
         emit finished("render", false);
         return;
     }

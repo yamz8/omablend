@@ -179,12 +179,13 @@
   "Put the camera at this view": "Sæt kameraet ved denne visning",
   "Make the selected camera the one that renders": "Gør det valgte kamera til det, der gengiver",
   "Render the camera's view to a PNG": "Gengiv kameraets udsyn som PNG",
-  "The scene has no camera. Add one with Space, or press Ctrl+Alt+0 to put one at this view.": "Scenen har intet kamera. Tilføj et med Space, eller tryk Ctrl+Alt+0 for at sætte et ved denne visning.",
+  "No camera: Ctrl+Alt+0 adds one at this view.": "Intet kamera: Ctrl+Alt+0 tilføjer et ved denne visning.",
   "Rendering needs a GPU renderer, and this display draws with Qt's software one.": "Gengivelse kræver en GPU-renderer, og denne skærm tegner med Qts softwarerenderer.",
   "The render came back empty.": "Gengivelsen kom tom tilbage.",
   "Could not save the render to %1: %2": "Kunne ikke gemme gengivelsen i %1: %2",
   "The last render is still being saved.": "Den sidste gengivelse er stadig ved at blive gemt.",
   "%1: the render settings have no valid %2.": "%1: gengivelsesindstillingerne har ingen gyldig %2.",
   "PNG image": "PNG-billede",
-  "Save Render": "Gem gengivelse"
+  "Save Render": "Gem gengivelse",
+  "Save the render to a file other than the scene %1.": "Gem gengivelsen i en anden fil end scenen %1."
 }

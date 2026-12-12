@@ -76,7 +76,7 @@ cameras are left out of every export.
 
 The render's settings sit at the root, all optional: `"render": {"width":
 1920, "height": 1080, "background": "#404040", "transparent": false}`
-(sizes 16 to 8192; a transparent background leaves the PNG's alpha clear).
+(sizes 16 to 4096; a transparent background leaves the PNG's alpha clear).
 
 You may write or edit the file directly. Then:
 
