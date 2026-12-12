@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Omablend
+Comment=Model small 3D scenes from the keyboard
+Comment[da]=Modellér små 3D-scener fra tastaturet
+Exec=omablend %f
+Icon=omablend
+Terminal=false
+Categories=Graphics;3DGraphics;
+StartupWMClass=omablend
