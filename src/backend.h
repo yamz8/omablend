@@ -500,6 +500,8 @@ private:
     QVariantMap toMap(const SceneObject &object) const;
     void changed(int row);
     QString freshName(const QString &kind) const;
+    QString copyName(const QString &name) const;
+    QString uniqueName(const QString &base) const;
     void insert(int row, const SceneObject &object);
     Snapshot snapshot() const;
     void record(const Snapshot &before);

@@ -654,6 +654,37 @@ private slots:
         QVERIFY(backend.canRedo());
     }
 
+    // Home: the first view's angle, backed off until the scene fits, whatever
+    // is selected, and without what is hidden.
+    void homeShowsTheWholeScene() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const double first = camera.distance();
+        const double yaw = camera.yaw();
+        camera.orbit(120, 40);
+        tool.frameAll();
+        QCOMPARE(camera.yaw(), yaw);
+        QCOMPARE(camera.distance(), first);
+
+        const int nearCube = backend.add("cube", {0, 0.5f, 0});
+        const int far = backend.add("cube", {30, 0.5f, 0});
+        backend.select(nearCube);
+        camera.orbit(120, 40);
+        tool.frameAll();
+        QCOMPARE(camera.yaw(), yaw);
+        COMPARE_VECTOR(camera.target(), QVector3D(15, 0.5f, 0));
+        QVERIFY(camera.distance() > first);
+        const double wide = camera.distance();
+
+        backend.setVisible(far, false);
+        tool.frameAll();
+        COMPARE_VECTOR(camera.target(), QVector3D(0, 0.5f, 0));
+        QVERIFY(camera.distance() < wide);
+    }
+
     void framingTheSelection() {
         OrbitCamera camera;
         Backend backend;

@@ -184,7 +184,7 @@ Item {
     Shortcut { sequence: "Alt+1"; enabled: viewport.free; onActivated: orbit.view("front") }
     Shortcut { sequence: "Alt+3"; enabled: viewport.free; onActivated: orbit.view("right") }
     Shortcut { sequence: "Alt+7"; enabled: viewport.free; onActivated: orbit.view("top") }
-    Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: orbit.reset() }
+    Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameAll() }
     // Z locks the axis while a transform is on, so it changes the view mode
     // only while the keyboard is free.
     Shortcut { sequence: "Z"; enabled: viewport.free; onActivated: viewport.cycleViewMode(1) }

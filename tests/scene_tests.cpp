@@ -239,6 +239,23 @@ private slots:
         QVERIFY(backend.canUndo() && !backend.canRedo());
     }
 
+    void aCopyIsNamedAfterItsOriginal() {
+        Backend backend;
+        const int leg = backend.add("cube");
+        backend.rename(leg, "Leg");
+        const int second = backend.duplicate(leg);
+        QCOMPARE(backend.objects().last().name, QString("Leg 2"));
+        // A copy of a copy counts on, and the selection's copies do too.
+        backend.duplicate(second);
+        QCOMPARE(backend.objects().last().name, QString("Leg 3"));
+        backend.select(leg);
+        backend.duplicateSelected();
+        QCOMPARE(backend.objects().last().name, QString("Leg 4"));
+        // An object still under its kind's name copies as it always did.
+        backend.duplicate(backend.add("sphere"));
+        QCOMPARE(backend.objects().last().name, QString("Sphere 2"));
+    }
+
     void everyChangeIsOneStep() {
         Backend backend;
         const int id = backend.add("cube");

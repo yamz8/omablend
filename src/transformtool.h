@@ -71,6 +71,7 @@ public:
     // Brings the selected objects into view, or every visible object when
     // none is; in edit mode the selected elements, or the whole mesh.
     Q_INVOKABLE void frameSelected();
+    Q_INVOKABLE void frameAll();
     // Edit mode: selects the element under a pixel in the element mode, or,
     // with toggle, adds or removes it. A click on nothing clears the
     // selection unless toggling. Returns the element's number or -1.
@@ -101,6 +102,7 @@ signals:
     void modeChanged();
 
 private:
+    void frameObjects(const QVector<SceneObject> &objects);
     Backend *backend() const;
     void apply();
     void finish();

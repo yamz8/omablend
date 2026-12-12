@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QRegularExpression>
 #include <QBuffer>
 #include <QDir>
 #include <QEventLoopLocker>
@@ -222,9 +223,20 @@ void Backend::changed(int row) {
 // "Cube", then "Cube 2": the first number no object of the kind has. A point
 // or spot light says it is a light.
 QString Backend::freshName(const QString &kind) const {
-    const QString base = kind == "point" ? QStringLiteral("Point light")
-        : kind == "spot"                 ? QStringLiteral("Spot light")
-                                         : kind.left(1).toUpper() + kind.mid(1);
+    return uniqueName(kind == "point" ? QStringLiteral("Point light")
+                      : kind == "spot" ? QStringLiteral("Spot light")
+                                       : kind.left(1).toUpper() + kind.mid(1));
+}
+
+// A copy is named after what it copies: Leg gives Leg 2, and Leg 2 gives
+// Leg 3 rather than Leg 2 2.
+QString Backend::copyName(const QString &name) const {
+    static const QRegularExpression numbered(QStringLiteral("^(.*\\S) \\d+$"));
+    const QRegularExpressionMatch match = numbered.match(name);
+    return uniqueName(match.hasMatch() ? match.captured(1) : name);
+}
+
+QString Backend::uniqueName(const QString &base) const {
     QString name = base;
     for (int n = 2; std::any_of(m_objects.cbegin(), m_objects.cend(), [&](const SceneObject &o) { return o.name == name; }); ++n)
         name = QString("%1 %2").arg(base).arg(n);
@@ -440,7 +452,7 @@ int Backend::duplicate(int id) {
     const Snapshot before = snapshot();
     SceneObject object = m_objects[rowOf(id)];
     object.id = m_nextId++;
-    object.name = freshName(object.kind);
+    object.name = copyName(object.name);
     object.position += QVector3D(0.5f, 0, 0.5f);
     // A copy of the active camera is another camera, not a second active one.
     object.activeCamera = false;
@@ -502,7 +514,7 @@ QList<int> Backend::duplicateSelected() {
     for (int id : ids) {
         SceneObject object = m_objects[rowOf(id)];
         object.id = m_nextId++;
-        object.name = freshName(object.kind);
+        object.name = copyName(object.name);
         object.position += QVector3D(0.5f, 0, 0.5f);
         object.activeCamera = false;
         insert(count(), object);

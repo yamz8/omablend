@@ -163,9 +163,8 @@ int TransformTool::pickElement(const QPointF &pixel, bool toggle) {
     return index;
 }
 
-void TransformTool::frameSelected() {
-    if (!m_backend || !m_camera)
-        return;
+// Fits these objects in the view, or the empty scene's middle.
+void TransformTool::frameObjects(const QVector<SceneObject> &objects) {
     auto sphere = [](const SceneObject &object) {
         // An empty mesh still has a place, and is framed as a small one; a
         // light or a camera as a little more, so there is room around it
@@ -173,28 +172,6 @@ void TransformTool::frameSelected() {
         const auto [center, radius] = boundingSphere(object);
         return qMakePair(center, qMax(radius, object.hasMesh() ? 0.25f : 1.0f));
     };
-    if (const SceneObject *object = m_backend->editObject(); object && m_backend->hasElements()) {
-        const QMatrix4x4 placement = objectTransform(*object);
-        const QSet<int> vertices = m_backend->coveredVertices();
-        QVector3D low = placement.map(object->mesh.vertices[*vertices.cbegin()]), high = low;
-        for (int v : vertices) {
-            const QVector3D p = placement.map(object->mesh.vertices[v]);
-            low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
-            high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
-        }
-        m_camera->frame((low + high) / 2, qMax(0.25f, (high - low).length() / 2));
-        return;
-    }
-    // The selected objects, or failing those every one on show.
-    QVector<SceneObject> objects;
-    for (const SceneObject &object : m_backend->objects())
-        if (m_backend->isSelected(object.id))
-            objects << object;
-    if (objects.isEmpty()) {
-        for (const SceneObject &object : m_backend->objects())
-            if (object.visible)
-                objects << object;
-    }
     if (objects.isEmpty()) {
         m_camera->frame({0, 0.5f, 0}, 2.5);
         return;
@@ -219,6 +196,48 @@ void TransformTool::frameSelected() {
         radius = qMax(radius, (center - middle).length() + r);
     }
     m_camera->frame(middle, radius);
+}
+
+// Home: the first view's angle again, backed off until every object on
+// show fits.
+void TransformTool::frameAll() {
+    if (!m_backend || !m_camera)
+        return;
+    m_camera->reset();
+    QVector<SceneObject> objects;
+    for (const SceneObject &object : m_backend->objects())
+        if (object.visible)
+            objects << object;
+    if (!objects.isEmpty())
+        frameObjects(objects);
+}
+
+void TransformTool::frameSelected() {
+    if (!m_backend || !m_camera)
+        return;
+    if (const SceneObject *object = m_backend->editObject(); object && m_backend->hasElements()) {
+        const QMatrix4x4 placement = objectTransform(*object);
+        const QSet<int> vertices = m_backend->coveredVertices();
+        QVector3D low = placement.map(object->mesh.vertices[*vertices.cbegin()]), high = low;
+        for (int v : vertices) {
+            const QVector3D p = placement.map(object->mesh.vertices[v]);
+            low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
+            high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
+        }
+        m_camera->frame((low + high) / 2, qMax(0.25f, (high - low).length() / 2));
+        return;
+    }
+    // The selected objects, or failing those every one on show.
+    QVector<SceneObject> objects;
+    for (const SceneObject &object : m_backend->objects())
+        if (m_backend->isSelected(object.id))
+            objects << object;
+    if (objects.isEmpty()) {
+        for (const SceneObject &object : m_backend->objects())
+            if (object.visible)
+                objects << object;
+    }
+    frameObjects(objects);
 }
 
 bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool pointerKnown) {
