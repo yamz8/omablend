@@ -22,7 +22,7 @@ ColumnLayout {
     Label {
         text: vector.title
         font.pixelSize: 12
-        color: theme.colors.muted
+        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     }
 
     RowLayout {

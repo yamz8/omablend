@@ -87,6 +87,6 @@ ListView {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         text: qsTr("The scene is empty. Press Space to add an object.")
-        color: theme.colors.muted
+        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     }
 }

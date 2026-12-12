@@ -27,6 +27,22 @@ Popup {
     }
 
     Shortcut { sequence: "?"; enabled: help.opened; onActivated: help.close() }
+    // The keyboard scrolls it too, when it doesn't fit.
+    Shortcut { sequence: "Down"; enabled: help.opened; onActivated: help.scrollBy(40) }
+    Shortcut { sequence: "Up"; enabled: help.opened; onActivated: help.scrollBy(-40) }
+    Shortcut { sequence: "PgDown"; enabled: help.opened; onActivated: help.scrollBy(scroller.height - 40) }
+    Shortcut { sequence: "PgUp"; enabled: help.opened; onActivated: help.scrollBy(40 - scroller.height) }
+
+    function scrollBy(delta) {
+        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, scroller.contentY + delta))
+    }
+
+    onAboutToShow: scroller.contentY = 0
+
+    FontMetrics {
+        id: keyMetrics
+        font.bold: true
+    }
 
     readonly property var groups: [
         {
@@ -106,11 +122,21 @@ Popup {
             contentHeight: flow.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            // Always shown when there is more, so it's clear there is.
+            readonly property bool scrolls: contentHeight > height + 1
+            ScrollBar.vertical: ScrollBar {
+                id: bar
+                objectName: "helpScrollBar"
+                policy: scroller.scrolls ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
 
             Flow {
                 id: flow
-                width: scroller.width
+                // Always clear of the scroll bar: making room only once it
+                // shows would narrow the columns, wrap more lines, and keep
+                // it showing for good.
+                x: bar.mirrored ? bar.width + 8 : 0
+                width: scroller.width - bar.width - 8
                 spacing: 24
 
                 Repeater {
@@ -122,6 +148,10 @@ Popup {
                         // at the smallest.
                         width: Math.max(260, Math.floor((flow.width - flow.spacing * (help.columns - 1)) / help.columns))
                         spacing: 6
+                        // The keys take the width of the widest in the group,
+                        // up to half of it; a longer one wraps.
+                        readonly property real keyWidth: Math.min(width * 0.5,
+                            Math.ceil(Math.max(...modelData.keys.map(line => keyMetrics.advanceWidth(line.keys)))) + 2)
 
                         Label {
                             text: group.modelData.title
@@ -137,13 +167,15 @@ Popup {
                                 spacing: 12
 
                                 Label {
-                                    Layout.preferredWidth: 104
+                                    Layout.preferredWidth: group.keyWidth
+                                    Layout.alignment: Qt.AlignTop
                                     text: line.modelData.keys
                                     font.bold: true
-                                    elide: Text.ElideRight
+                                    wrapMode: Text.Wrap
                                 }
                                 Label {
                                     Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignTop
                                     text: line.modelData.action
                                     wrapMode: Text.Wrap
                                 }

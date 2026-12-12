@@ -35,7 +35,7 @@ TextField {
     color: theme.foreground
     selectionColor: theme.accent
     selectedTextColor: theme.accentForeground
-    placeholderTextColor: theme.colors.muted
+    placeholderTextColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.5)
 
     // A compact box of its own: Material's field is 56 pixels tall, and the
     // whole panel has to fit a window at its minimum size.

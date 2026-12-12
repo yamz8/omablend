@@ -90,7 +90,7 @@ Popup {
             Layout.bottomMargin: 4
             text: qsTr("Add")
             font.pixelSize: 12
-            color: theme.colors.muted
+            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
         }
 
         Repeater {
@@ -116,7 +116,7 @@ Popup {
                     Label {
                         text: entry.index + 1
                         font.pixelSize: 12
-                        color: entry.current ? theme.accentForeground : theme.colors.muted
+                        color: entry.current ? theme.accentForeground : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
                     }
                     KindMark {
                         kind: entry.modelData

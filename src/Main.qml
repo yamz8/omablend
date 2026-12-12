@@ -60,6 +60,9 @@ ApplicationWindow {
     Shortcut { sequence: "?"; enabled: win.idle; onActivated: help.open() }
     Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
 
+    // Three rows of the object list stay visible however short the window.
+    readonly property int listMinimum: 104
+
     readonly property bool pointerOverView: pointer.hovered
 
     // At the pointer when it is over the viewport, else in the middle.
@@ -191,7 +194,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
                                 text: qsTr("This display draws with Qt's software renderer, which can't show the scene. You can still add, edit, save and export objects.")
-                                color: theme.colors.muted
+                                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
                             }
                         }
                     }
@@ -212,6 +215,7 @@ ApplicationWindow {
                     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03)
 
                     ColumnLayout {
+                        id: sideColumn
                         anchors.fill: parent
                         anchors.margins: 12
                         spacing: 8
@@ -224,7 +228,7 @@ ApplicationWindow {
                             objectName: "objectList"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.minimumHeight: 72
+                            Layout.minimumHeight: win.listMinimum
                             keyHome: viewport
                         }
 
@@ -241,19 +245,33 @@ ApplicationWindow {
                         Flickable {
                             id: propertiesScroller
                             Layout.fillWidth: true
-                            Layout.preferredHeight: properties.implicitHeight
+                            // All it needs when there is room; else what the
+                            // list leaves it, scrolling the rest.
+                            Layout.preferredHeight: Math.min(properties.implicitHeight, sideColumn.height - win.listMinimum - 80)
                             contentWidth: width
                             contentHeight: properties.implicitHeight
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
-                            ScrollBar.vertical: ScrollBar {}
+                            readonly property bool scrolls: contentHeight > height + 1
+                            ScrollBar.vertical: ScrollBar {
+                                id: propertiesBar
+                                policy: propertiesScroller.scrolls ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                            }
 
-                            PropertyPanel {
-                                id: properties
-                                objectName: "properties"
+                            // Room beside the fields for the scroll bar when
+                            // it shows.
+                            Item {
                                 width: propertiesScroller.width
-                                height: implicitHeight
-                                keyHome: viewport
+                                height: properties.implicitHeight
+                                PropertyPanel {
+                                    id: properties
+                                    objectName: "properties"
+                                    anchors.fill: parent
+                                    // Mirroring moves this margin to the left
+                                    // with the scroll bar.
+                                    anchors.rightMargin: propertiesScroller.scrolls ? propertiesBar.width + 4 : 0
+                                    keyHome: viewport
+                                }
                             }
                         }
                     }

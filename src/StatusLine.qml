@@ -54,7 +54,7 @@ Rectangle {
             objectName: "statusCount"
             text: qsTr("%Ln objects", "", backend.count)
             font.pixelSize: 12
-            color: theme.colors.muted
+            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
         }
 
         // While a transform is under way its keys matter most; otherwise the
@@ -84,7 +84,7 @@ Rectangle {
         Label {
             text: qsTr("? for shortcuts")
             font.pixelSize: 12
-            color: theme.colors.muted
+            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
         }
     }
 }

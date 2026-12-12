@@ -65,7 +65,7 @@ Popup {
             Layout.maximumWidth: 420
             text: qsTr("If you don't save, the changes are lost.")
             wrapMode: Text.Wrap
-            color: theme.colors.muted
+            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
         }
 
         RowLayout {

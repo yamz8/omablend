@@ -31,7 +31,7 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         text: qsTr("Nothing is selected. Click an object or press Tab.")
-        color: theme.colors.muted
+        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     }
 
     ColumnLayout {
@@ -48,7 +48,7 @@ Item {
             Label {
                 text: qsTr("Name")
                 font.pixelSize: 12
-                color: theme.colors.muted
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
             }
             PropertyField {
                 id: nameField
@@ -88,7 +88,7 @@ Item {
             Label {
                 text: qsTr("Color")
                 font.pixelSize: 12
-                color: theme.colors.muted
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
             }
 
             // The theme's own colors, so a scene made on one theme suits it.
@@ -141,7 +141,6 @@ Item {
                     Layout.fillWidth: true
                     keyHome: panel.keyHome
                     shown: panel.hasSelection ? String(panel.selected.color) : ""
-                    placeholderText: "#rrggbb"
                     onCommit: (id, text) => panel.applyColor(id, text)
                 }
             }
