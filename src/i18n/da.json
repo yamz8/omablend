@@ -209,5 +209,6 @@
   "%1: the render settings have no valid %2.": "%1: gengivelsesindstillingerne har ingen gyldig %2.",
   "PNG image": "PNG-billede",
   "Save Render": "Gem gengivelse",
-  "Save the render to a file other than the scene %1.": "Gem gengivelsen i en anden fil end scenen %1."
+  "Save the render to a file other than the scene %1.": "Gem gengivelsen i en anden fil end scenen %1.",
+  "Lights shine in the material preview: Z changes the view": "Lys skinner i materialevisningen: Z skifter visning"
 }

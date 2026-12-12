@@ -59,7 +59,13 @@ Rectangle {
                                      : viewMode === "material" ? qsTr("Material preview") : qsTr("Solid")
     // What is still worth saying when nothing has gone wrong: an import
     // under way, which holds the keys, or what the last one left out.
-    readonly property string noticeText: backend.importing ? qsTr("Reading the OBJ file…") : backend.notice
+    // A light shines only in the material preview, so one selected in
+    // another view says where to look, or it seems to do nothing.
+    readonly property bool lightUnseen: viewMode !== "material"
+                                        && ["sun", "point", "spot"].includes(backend.selected.kind)
+    readonly property string noticeText: backend.importing ? qsTr("Reading the OBJ file…")
+                                       : backend.notice !== "" ? backend.notice
+                                       : lightUnseen ? qsTr("Lights shine in the material preview: Z changes the view") : ""
 
     RowLayout {
         anchors.fill: parent

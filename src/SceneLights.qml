@@ -101,7 +101,11 @@ Q3D.Node {
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
                     shadowFactor: 75
-                    shadowBias: 0.03
+                    // A spot's shadow map measures depth on another scale than a
+                    // sun's or a point light's: at their 0.03 the whole cone
+                    // shadows itself and nothing casts. 1.5 holds from a spot
+                    // right over an object to one ten units off.
+                    shadowBias: 1.5
                     shadowMapFar: 60
                     pcfFactor: 0.03
                     softShadowQuality: Q3D.Light.PCF16

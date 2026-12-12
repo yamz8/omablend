@@ -209,5 +209,6 @@
   "%1: the render settings have no valid %2.": "%1: the render settings have no valid %2.",
   "PNG image": "PNG image",
   "Save Render": "Save Render",
-  "Save the render to a file other than the scene %1.": "Save the render to a file other than the scene %1."
+  "Save the render to a file other than the scene %1.": "Save the render to a file other than the scene %1.",
+  "Lights shine in the material preview: Z changes the view": "Lights shine in the material preview: Z changes the view"
 }
