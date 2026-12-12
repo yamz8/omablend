@@ -875,34 +875,227 @@ private slots:
         QVERIFY(w.clean());
     }
 
-    void undoDuringATransformTakesBackNothingElse() {
+    void severalObjectsThroughTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-2, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {0, 0.5f, 0});
+        const int cone = w.backend.add("cone", {2, 0.5f, 0});
+        QTRY_VERIFY(w.item("row2"));
+        auto rowSays = [&](int row, const char *role) { return w.item(QString("row%1").arg(row))->property(role).toBool(); };
+
+        // The list: a click selects one, Shift+click and Ctrl+click add.
+        w.click(w.item("row0"));
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.center(w.item("row2")));
+        QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
+        QCOMPARE(w.backend.selectedId(), cone);
+        QTRY_VERIFY(rowSays(0, "itemSelected") && rowSays(2, "itemSelected") && !rowSays(1, "itemSelected"));
+        QVERIFY(rowSays(2, "itemActive") && !rowSays(0, "itemActive"));
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ControlModifier, w.center(w.item("row1")));
+        QCOMPARE(w.backend.selectedCount(), 3);
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ControlModifier, w.center(w.item("row1")));
+        QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
+        QCOMPARE(w.backend.selectedId(), cube);
+        // The status line and the properties say how many, and the fields
+        // are the active object's.
+        QVERIFY(w.item("statusSelected")->isVisible());
+        QCOMPARE(w.text("statusSelected"), QString("2 selected"));
+        QVERIFY(w.item("selectionCount")->isVisible());
+        QCOMPARE(w.text("selectionCount"), QString("2 objects selected"));
+        QCOMPARE(w.text("nameField"), QString("Cube"));
+        QCOMPARE(w.text("positionX"), QString("-2.00"));
+
+        // G moves both, one step; Ctrl+Z takes back both.
+        const QPoint start = w.at({0, 0.5f, 0});
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(40, 0));
+        QTest::mouseMove(w.window, start + QPoint(80, 0));
+        const float dx = position(w.backend, cube).x() + 2;
+        QVERIFY(dx > 0.2f);
+        QCOMPARE(position(w.backend, cone).x() - 2, dx);
+        QCOMPARE(position(w.backend, sphere).x(), 0.0f);
+        w.key(Qt::Key_Return);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(position(w.backend, cube), QVector3D(-2, 0.5f, 0));
+        QCOMPARE(position(w.backend, cone), QVector3D(2, 0.5f, 0));
+        QCOMPARE(w.backend.count(), 3);
+        // Escape puts both back mid-scale.
+        w.key(Qt::Key_S);
+        QTest::mouseMove(w.window, start + QPoint(160, 0));
+        QVERIFY(position(w.backend, cone).x() > 2.5f);
+        w.key(Qt::Key_Escape);
+        QCOMPARE(position(w.backend, cube), QVector3D(-2, 0.5f, 0));
+        QCOMPARE(position(w.backend, cone), QVector3D(2, 0.5f, 0));
+        QCOMPARE(w.backend.get(cone).value("scale").value<QVector3D>(), QVector3D(1, 1, 1));
+        QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
+
+        // A swatch colors both, one step.
+        w.click(w.item("swatch5"));
+        const QColor blue = w.theme.colors().value("blue").value<QColor>();
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), blue);
+        QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), blue);
+        QVERIFY(w.backend.get(sphere).value("color").value<QColor>() != blue);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.backend.get(cube).value("color").value<QColor>() != blue);
+        QVERIFY(w.backend.get(cone).value("color").value<QColor>() != blue);
+        // So does the hex field.
+        w.edit("colorField", "123456");
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
+        QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), QColor("#123456"));
+        // A color typed and left by a click on another row goes to the
+        // objects selected when the typing began.
+        w.click(w.item("colorField"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("abcdef");
+        w.click(w.item("row1"));
+        QCOMPARE(w.backend.selectedIds(), QList<int>{sphere});
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#abcdef"));
+        QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), QColor("#abcdef"));
+        QVERIFY(w.backend.get(sphere).value("color").value<QColor>() != QColor("#abcdef"));
+        // The same when the selection changes under the field first.
+        w.backend.selectObjects({cube, cone});
+        w.click(w.item("colorField"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("fedcba");
+        w.backend.select(sphere);
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#fedcba"));
+        QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), QColor("#fedcba"));
+        QVERIFY(w.backend.get(sphere).value("color").value<QColor>() != QColor("#fedcba"));
+        w.backend.selectObjects({cube, cone});
+        // A name edits the active object alone.
+        w.edit("nameField", "Box");
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Box"));
+        QCOMPARE(w.backend.get(cone).value("name").toString(), QString("Cone"));
+
+        // Shift+D copies both, and the copies are selected; Delete takes
+        // them both away again, each one step.
+        const int stepsBefore = undoSteps(w.backend);
+        w.backend.selectObjects({cube, cone});
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 5);
+        QCOMPARE(w.backend.selectedCount(), 2);
+        QVERIFY(!w.backend.selectedIds().contains(cube));
+        w.key(Qt::Key_Delete);
+        QCOMPARE(w.backend.count(), 3);
+        QCOMPARE(w.backend.selectedCount(), 0);
+        w.backend.selectObjects({cube, cone});
+        w.key(Qt::Key_Delete);
+        QCOMPARE(w.backend.count(), 1);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 3);
+        QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
+        QCOMPARE(undoSteps(w.backend), stepsBefore + 2);
+
+        // Tab edits the active object's mesh, the others staying selected;
+        // taking another out keeps edit mode, and a new active object ends it.
+        w.backend.selectObjects({cube, cone});
+        w.backend.toggleSelected(cone);
+        w.backend.toggleSelected(cone);
+        QCOMPARE(w.backend.selectedId(), cone);
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        QCOMPARE(w.backend.editId(), cone);
+        QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.center(w.item("row0")));
+        QVERIFY(w.backend.editing());
+        QCOMPARE(w.backend.selectedIds(), QList<int>{cone});
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.center(w.item("row1")));
+        QVERIFY(!w.backend.editing());
+        QCOMPARE(w.backend.selectedId(), sphere);
+
+        // Down walks on from the active object, selecting one alone.
+        w.backend.selectObjects({cube, cone});
+        w.key(Qt::Key_Down);
+        QCOMPARE(w.backend.selectedIds(), QList<int>{sphere});
+        QVERIFY(!w.item("statusSelected")->isVisible());
+        QVERIFY(!w.item("selectionCount")->isVisible());
+        QVERIFY(w.clean());
+    }
+
+    void hidingAndShowingThroughTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-2, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {0, 0.5f, 0});
+        const int cone = w.backend.add("cone", {2, 0.5f, 0});
+        QTRY_VERIFY(w.item("row2"));
+        w.backend.selectObjects({cube, sphere});
+
+        // H hides the selection, which is then empty; the rows show it.
+        w.key(Qt::Key_H);
+        QVERIFY(!w.backend.get(cube).value("visible").toBool());
+        QVERIFY(!w.backend.get(sphere).value("visible").toBool());
+        QVERIFY(w.backend.get(cone).value("visible").toBool());
+        QCOMPARE(w.backend.selectedCount(), 0);
+        QTRY_VERIFY(!w.item("row0")->property("itemVisible").toBool());
+        QVERIFY(w.item("row2")->property("itemVisible").toBool());
+        QVERIFY(w.backend.dirty());
+        // A click where a hidden object is selects nothing.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({0, 0.5f, 0}));
+        QCOMPARE(w.backend.selectedId(), -1);
+        // The list still selects it.
+        w.click(w.item("row1"));
+        QCOMPARE(w.backend.selectedId(), sphere);
+
+        // The eye shows it again, without changing the selection.
+        w.click(w.item("eye0"));
+        QVERIFY(w.backend.get(cube).value("visible").toBool());
+        QCOMPARE(w.backend.selectedIds(), QList<int>{sphere});
+        // And hides one, which leaves the selection.
+        w.click(w.item("eye1"));
+        QVERIFY(w.backend.get(sphere).value("visible").toBool());
+        w.click(w.item("eye1"));
+        QVERIFY(!w.backend.get(sphere).value("visible").toBool());
+        QCOMPARE(w.backend.selectedCount(), 0);
+
+        // Alt+H shows everything; Ctrl+Z hides them again.
+        w.key(Qt::Key_H, Qt::AltModifier);
+        QVERIFY(w.backend.get(sphere).value("visible").toBool());
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(!w.backend.get(sphere).value("visible").toBool());
+        QVERIFY(w.backend.get(cube).value("visible").toBool());
+
+        // It is saved, and reads back hidden.
+        QVERIFY(w.backend.saveAs(w.path("hidden.omablend")));
+        Backend other;
+        QVERIFY(other.open(w.path("hidden.omablend")));
+        QVERIFY(!other.objects()[1].visible);
+        QVERIFY(other.objects()[0].visible);
+        QVERIFY(w.clean());
+    }
+
+    void undoDuringATransformTakesBackOnlyTheTransform() {
         Flow w;
         QVERIFY(w.load());
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         w.backend.setColor(cube, QColor("#123456"));
         const QPoint start = w.at({0, 0.5f, 0});
-        QTest::mouseMove(w.window, start);
-        w.key(Qt::Key_G);
-        QTest::mouseMove(w.window, start + QPoint(70, 0));
-        QVERIFY(position(w.backend, cube) != QVector3D(0, 0.5f, 0));
+        const QVariantMap before = w.backend.get(cube);
+        for (const Qt::Key key : {Qt::Key_G, Qt::Key_R, Qt::Key_S}) {
+            QTest::mouseMove(w.window, start + QPoint(30, 0));
+            w.key(key);
+            QTest::mouseMove(w.window, start + QPoint(70, 40));
+            QVERIFY(w.backend.get(cube) != before);
 
-        // Ctrl+Z mid-transform does nothing: the window's undo waits while
-        // the viewport owns the keys, and Escape is how a transform is
-        // taken back. Nothing from before it is touched.
-        const QVector3D moved = position(w.backend, cube);
+            // Ctrl+Z mid-transform cancels it, as Escape does: the object
+            // goes back to where it began, and nothing from before the
+            // transform is touched.
+            w.key(Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(w.mode(), QString());
+            QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(0, 0.5f, 0));
+            QCOMPARE(w.backend.get(cube).value("rotation").value<QVector3D>(), QVector3D(0, 0, 0));
+            QCOMPARE(w.backend.get(cube).value("scale").value<QVector3D>(), QVector3D(1, 1, 1));
+            QCOMPARE(w.backend.count(), 1);
+            QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
+            QCOMPARE(undoSteps(w.backend), 2);
+            // And the pointer moves nothing any more.
+            QTest::mouseMove(w.window, start + QPoint(120, 30));
+            QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        }
+        // With the transform over, Ctrl+Z is the window's undo again.
         w.key(Qt::Key_Z, Qt::ControlModifier);
-        QCOMPARE(w.mode(), QString("grab"));
-        QCOMPARE(position(w.backend, cube), moved);
-        QCOMPARE(w.backend.count(), 1);
-        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
-        // Escape leaves the object where it began and the history as it was.
-        w.key(Qt::Key_Escape);
-        QCOMPARE(w.mode(), QString());
-        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
-        QCOMPARE(undoSteps(w.backend), 2);
-        // And the pointer moves nothing any more.
-        QTest::mouseMove(w.window, start + QPoint(120, 30));
-        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        QVERIFY(w.backend.get(cube).value("color").value<QColor>() != QColor("#123456"));
         QVERIFY(w.clean());
     }
 
@@ -1090,6 +1283,66 @@ private slots:
         QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
         w.picker.choose(w.path("scene.omablend"));
         QVERIFY(!w.backend.dirty());
+        QVERIFY(w.clean());
+    }
+
+    void theMouseWaitsOnAFileDialog() {
+        // While a save is out, nothing the mouse or Tab can reach changes
+        // the scene: a swatch, a field, a row, the viewport. What is saved is
+        // the scene as it was when the save was asked for.
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        QTRY_VERIFY(w.item("row1"));
+        const QVector<SceneObject> before = w.backend.objects();
+        QTest::mouseMove(w.window, w.center(w.item("objectList")));
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(w.picker.last(), QString("save"));
+        QVERIFY(w.window->property("awaitingSave").toBool());
+
+        w.click(w.item("swatch0"));
+        w.click(w.item("row0"));
+        w.click(w.item("eye0"));
+        w.click(w.item("positionX"));
+        w.type("9");
+        w.key(Qt::Key_Return);
+        w.key(Qt::Key_Tab);
+        w.type("7");
+        w.key(Qt::Key_Return);
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.at({-1.5f, 0.5f, 0}));
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.viewport()->mapToScene({20, 20}).toPoint());
+        QVERIFY(!w.window->property("typing").toBool());
+        QCOMPARE(w.backend.objects(), before);
+        QCOMPARE(w.backend.selectedId(), sphere);
+
+        w.picker.choose(w.path("scene.omablend"));
+        QVERIFY(!w.backend.dirty());
+        Backend saved;
+        QVERIFY(saved.open(w.path("scene.omablend")));
+        QCOMPARE(saved.objects().first().position, QVector3D(-1.5f, 0.5f, 0));
+        QCOMPARE(saved.objects().first().color, before.first().color);
+
+        // Once it answers, the window is the mouse's and the keyboard's again.
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        w.click(w.item("row0"));
+        QCOMPARE(w.backend.selectedId(), cube);
+        QTest::mouseMove(w.window, w.at({-1.5f, 0.5f, 0}));
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_Escape);
+
+        // The same while an open is out: nothing is made only to be lost.
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QVERIFY(w.window->property("awaitingOpen").toBool());
+        w.click(w.item("swatch1"));
+        w.click(w.item("eye1"));
+        QCOMPARE(w.backend.objects(), before);
+        QVERIFY(!w.backend.dirty());
+        w.picker.dismiss();
+        QVERIFY(w.idle());
+        w.click(w.item("swatch1"));
+        QVERIFY(w.backend.dirty());
         QVERIFY(w.clean());
     }
 

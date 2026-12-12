@@ -44,8 +44,10 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case RotationRole: return object.rotation;
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
-    case SelectedRole: return object.id == m_selectedId;
+    case SelectedRole: return m_selected.contains(object.id);
     case MeshRole: return QVariant::fromValue(object.mesh);
+    case ActiveRole: return object.id == m_selectedId;
+    case VisibleRole: return object.visible;
     }
     return {};
 }
@@ -53,7 +55,8 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> Backend::roleNames() const {
     return {{IdRole, "itemId"},       {NameRole, "itemName"},         {KindRole, "itemKind"},
             {PositionRole, "itemPosition"}, {RotationRole, "itemRotation"}, {ScaleRole, "itemScale"},
-            {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"}};
+            {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"},
+            {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"}};
 }
 
 QStringList Backend::kinds() const { return meshKinds(); }
@@ -101,10 +104,19 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
             {"position", object.position},
             {"rotation", object.rotation},
             {"scale", object.scale},
-            {"color", object.color}};
+            {"color", object.color},
+            {"visible", object.visible}};
 }
 
 QVariantMap Backend::selected() const { return get(m_selectedId); }
+
+QList<int> Backend::selectedIds() const {
+    QList<int> ids;
+    for (const SceneObject &object : m_objects)
+        if (m_selected.contains(object.id))
+            ids << object.id;
+    return ids;
+}
 
 QVariantMap Backend::get(int id) const {
     const int row = rowOf(id);
@@ -141,7 +153,7 @@ void Backend::insert(int row, const SceneObject &object) {
 
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
-Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, editId(), m_elementMode, m_elements}; }
+Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected}; }
 
 // Called after a change, with the scene from before it, to make it a step.
 void Backend::record(const Snapshot &before) {
@@ -154,11 +166,42 @@ void Backend::record(const Snapshot &before) {
 // A drag still open when something else changes the scene becomes its own
 // step first, so the two never merge into one.
 void Backend::finishDrag() {
-    if (m_dragId < 0)
+    if (m_dragIds.isEmpty())
         return;
-    m_dragId = -1;
+    m_dragIds.clear();
     if (m_objects != m_dragStart.objects)
         record(m_dragStart);
+}
+
+// Opens a drag of these objects, unless one of the same objects is open
+// already; a drag of others is finished first.
+void Backend::beginDrag(const QSet<int> &ids) {
+    if (ids == m_dragIds)
+        return;
+    finishDrag();
+    m_dragIds = ids;
+    m_dragStart = snapshot();
+}
+
+// Puts every dragged object back as the drag found it, with no step.
+void Backend::cancelDrag() {
+    if (m_dragIds.isEmpty())
+        return;
+    const QSet<int> ids = std::exchange(m_dragIds, {});
+    const int edited = editId();
+    // An extrusion changed the selection with the mesh; it goes back too.
+    if (ids.contains(edited) && m_dragStart.editId == edited && m_dragStart.elementMode == m_elementMode)
+        m_elements = m_dragStart.elements;
+    for (const SceneObject &object : std::as_const(m_dragStart.objects)) {
+        const int row = ids.contains(object.id) ? rowOf(object.id) : -1;
+        if (row >= 0 && !(m_objects[row] == object)) {
+            m_objects[row] = object;
+            changed(row);
+        }
+    }
+    if (ids.contains(edited))
+        checkElements();
+    updateDirty();
 }
 
 // Puts the scene back as it was in target with the fewest model changes, so
@@ -172,9 +215,12 @@ void Backend::restore(const Snapshot &target) {
     if (m_editing)
         m_elements = target.editId == m_selectedId && target.elementMode == m_elementMode ? target.elements : ElementSelection();
     const int countBefore = count();
-    QSet<int> present;
-    for (const SceneObject &object : m_objects)
+    QSet<int> present, shown;
+    for (const SceneObject &object : m_objects) {
         present.insert(object.id);
+        if (object.visible)
+            shown.insert(object.id);
+    }
     QSet<int> wanted;
     for (const SceneObject &object : target.objects)
         wanted.insert(object.id);
@@ -186,7 +232,7 @@ void Backend::restore(const Snapshot &target) {
             endRemoveRows();
         }
     }
-    int restored = -1;
+    QSet<int> restored;
     bool inOrder = true;
     for (int row = 0; row < target.objects.size() && inOrder; ++row) {
         const SceneObject &object = target.objects[row];
@@ -197,7 +243,7 @@ void Backend::restore(const Snapshot &target) {
             }
         } else if (!present.contains(object.id)) {
             insert(row, object);
-            restored = object.id;
+            restored.insert(object.id);
         } else {
             inOrder = false;
         }
@@ -208,27 +254,32 @@ void Backend::restore(const Snapshot &target) {
         emit countChanged();
     leaveEditIfGone();
 
-    // Selection isn't undone, but it follows what the step touched: an object
-    // that comes back is selected, as it was when it went; otherwise the
-    // selection stays, or goes back to the step's own if it no longer exists.
-    // In edit mode it stays on the mesh being edited.
+    // Selection isn't undone, but it follows what the step touched: objects
+    // that come back are selected, as they were when they went; otherwise
+    // the selection keeps what still exists, or goes back to the step's own
+    // if none of it does. In edit mode it stays on the mesh being edited.
+    // What the step hides leaves it, as hiding does.
+    QSet<int> hidden;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (!object.visible && shown.contains(object.id))
+            hidden.insert(object.id);
+    setSelection(m_selected - hidden, m_selectedId);
     if (m_editing) {
         checkElements();
-    } else if (restored >= 0) {
-        select(restored);
-    } else if (rowOf(m_selectedId) < 0) {
-        select(target.selectedId);
+    } else if (!restored.isEmpty()) {
+        setSelection(restored, target.selectedId);
+    } else if (m_selected.isEmpty()) {
+        setSelection(target.selectedIds - hidden, target.selectedId);
     }
 }
 
 void Backend::replaceAll(const QVector<SceneObject> &objects) {
     beginResetModel();
     m_objects = objects;
-    if (rowOf(m_selectedId) < 0)
-        m_selectedId = -1;
     trimElements();
     endResetModel();
     leaveEditIfGone();
+    pruneSelection();
 }
 
 void Backend::updateDirty() {
@@ -308,8 +359,7 @@ void Backend::remove(int id) {
     emit countChanged();
     leaveEditIfGone();
     record(before);
-    if (id == m_selectedId)
-        select(-1);
+    pruneSelection();
 }
 
 void Backend::rename(int id, const QString &name) {
@@ -337,6 +387,113 @@ void Backend::setColor(int id, const QColor &color) {
     record(before);
 }
 
+QList<int> Backend::duplicateSelected() {
+    const QList<int> ids = selectedIds();
+    if (ids.isEmpty())
+        return {};
+    finishDrag();
+    const Snapshot before = snapshot();
+    QList<int> copies;
+    int active = -1;
+    for (int id : ids) {
+        SceneObject object = m_objects[rowOf(id)];
+        object.id = m_nextId++;
+        object.name = freshName(object.kind);
+        object.position += QVector3D(0.5f, 0, 0.5f);
+        insert(count(), object);
+        copies << object.id;
+        if (id == m_selectedId)
+            active = object.id;
+    }
+    emit countChanged();
+    record(before);
+    setSelection(QSet<int>(copies.cbegin(), copies.cend()), active);
+    return copies;
+}
+
+void Backend::removeSelected() {
+    if (m_selected.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row = count() - 1; row >= 0; --row) {
+        if (m_selected.contains(m_objects[row].id)) {
+            beginRemoveRows({}, row, row);
+            m_objects.remove(row);
+            endRemoveRows();
+        }
+    }
+    emit countChanged();
+    leaveEditIfGone();
+    record(before);
+    pruneSelection();
+}
+
+void Backend::setColors(const QList<int> &ids, const QColor &color) {
+    const QColor rgb = color.toRgb();
+    if (!color.isValid())
+        return;
+    QList<int> rows;
+    for (int id : ids)
+        if (const int row = rowOf(id); row >= 0 && m_objects[row].color != rgb && !rows.contains(row))
+            rows << row;
+    if (rows.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row : std::as_const(rows)) {
+        m_objects[row].color = rgb;
+        changed(row);
+    }
+    record(before);
+}
+
+void Backend::setVisible(int id, bool visible) {
+    const int row = rowOf(id);
+    if (row < 0 || m_objects[row].visible == visible)
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    m_objects[row].visible = visible;
+    changed(row);
+    record(before);
+    if (!visible && m_selected.contains(id))
+        setSelection(m_selected - QSet<int>{id}, m_selectedId);
+}
+
+void Backend::hideSelected() {
+    QList<int> rows;
+    for (int row = 0; row < count(); ++row)
+        if (m_selected.contains(m_objects[row].id) && m_objects[row].visible)
+            rows << row;
+    if (rows.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row : std::as_const(rows)) {
+        m_objects[row].visible = false;
+        changed(row);
+    }
+    record(before);
+    select(-1);
+}
+
+void Backend::showAll() {
+    QList<int> rows;
+    for (int row = 0; row < count(); ++row)
+        if (!m_objects[row].visible)
+            rows << row;
+    if (rows.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row : std::as_const(rows)) {
+        m_objects[row].visible = true;
+        changed(row);
+    }
+    record(before);
+}
+
 void Backend::setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
     const int row = rowOf(id);
     if (row < 0)
@@ -357,62 +514,109 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
 }
 
 void Backend::previewTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
-    const int row = rowOf(id);
-    if (row < 0)
+    previewTransforms({{id, position, rotation, scale}});
+}
+
+void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
+    QSet<int> ids;
+    for (const ObjectPlacement &placement : placements)
+        if (rowOf(placement.id) >= 0)
+            ids.insert(placement.id);
+    if (ids.isEmpty())
         return;
-    if (m_dragId != id) {
-        finishDrag();
-        m_dragId = id;
-        m_dragStart = snapshot();
+    beginDrag(ids);
+    bool moved = false;
+    for (const ObjectPlacement &placement : placements) {
+        const int row = rowOf(placement.id);
+        if (row < 0)
+            continue;
+        SceneObject &object = m_objects[row];
+        if (object.position == placement.position && object.rotation == placement.rotation && object.scale == placement.scale)
+            continue;
+        object.position = placement.position;
+        object.rotation = placement.rotation;
+        object.scale = placement.scale;
+        changed(row);
+        moved = true;
     }
-    SceneObject &object = m_objects[row];
-    if (object.position == position && object.rotation == rotation && object.scale == scale)
-        return;
-    object.position = position;
-    object.rotation = rotation;
-    object.scale = scale;
-    changed(row);
-    updateDirty();
+    if (moved)
+        updateDirty();
 }
 
 void Backend::commitTransform(int id) {
-    if (id == m_dragId)
+    if (m_dragIds.contains(id))
         finishDrag();
 }
 
 void Backend::cancelTransform(int id) {
-    if (id != m_dragId)
-        return;
-    m_dragId = -1;
-    const int row = rowOf(id);
-    // An extrusion changed the selection with the mesh; it goes back too.
-    if (id == editId() && m_dragStart.editId == id && m_dragStart.elementMode == m_elementMode)
-        m_elements = m_dragStart.elements;
-    for (const SceneObject &object : std::as_const(m_dragStart.objects)) {
-        if (object.id == id && row >= 0 && !(m_objects[row] == object)) {
-            m_objects[row] = object;
-            changed(row);
-        }
-    }
-    if (id == editId())
-        checkElements();
-    updateDirty();
+    if (m_dragIds.contains(id))
+        cancelDrag();
 }
 
-void Backend::select(int id) {
-    if (rowOf(id) < 0)
-        id = -1;
-    if (id == m_selectedId)
+void Backend::commitTransforms() { finishDrag(); }
+
+void Backend::cancelTransforms() { cancelDrag(); }
+
+void Backend::select(int id) { setSelection(id >= 0 ? QSet<int>{id} : QSet<int>(), id); }
+
+// The one place the selection changes. Only objects that exist are kept,
+// and the active one is always among them: the one asked for if it is,
+// else the first selected in list order, or none.
+void Backend::setSelection(const QSet<int> &ids, int active) {
+    QSet<int> kept;
+    int first = -1;
+    for (const SceneObject &object : std::as_const(m_objects)) {
+        if (ids.contains(object.id)) {
+            kept.insert(object.id);
+            if (first < 0)
+                first = object.id;
+        }
+    }
+    if (!kept.contains(active))
+        active = first;
+    if (kept == m_selected && active == m_selectedId)
         return;
-    setEditing(false);
-    const int before = rowOf(m_selectedId);
-    m_selectedId = id;
-    if (before >= 0)
-        emit dataChanged(index(before), index(before), {SelectedRole});
-    if (const int row = rowOf(id); row >= 0)
-        emit dataChanged(index(row), index(row), {SelectedRole});
+    // Edit mode belongs to the active object.
+    if (active != m_selectedId)
+        setEditing(false);
+    const QSet<int> touched = m_selected + kept + QSet<int>{m_selectedId, active};
+    const int before = m_selectedId;
+    m_selected = kept;
+    m_selectedId = active;
+    for (int id : touched)
+        if (const int row = rowOf(id); row >= 0)
+            emit dataChanged(index(row), index(row), {SelectedRole, ActiveRole});
     emit selectionChanged();
-    emit selectedChanged();
+    if (active != before)
+        emit selectedChanged();
+}
+
+// Drops what no longer exists from the selection.
+void Backend::pruneSelection() { setSelection(m_selected, m_selectedId); }
+
+void Backend::toggleSelected(int id) {
+    if (rowOf(id) < 0)
+        return;
+    QSet<int> ids = m_selected;
+    if (ids.remove(id))
+        setSelection(ids, m_selectedId);
+    else
+        setSelection(ids + QSet<int>{id}, id);
+}
+
+void Backend::selectObjects(const QList<int> &ids, bool extend) {
+    QSet<int> chosen(ids.cbegin(), ids.cend());
+    if (extend)
+        chosen += m_selected;
+    setSelection(chosen, m_selectedId);
+}
+
+void Backend::selectAll() {
+    QSet<int> all;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (object.visible)
+            all.insert(object.id);
+    setSelection(all, m_selectedId);
 }
 
 void Backend::selectNext() {
@@ -427,8 +631,8 @@ void Backend::selectPrevious() {
 
 void Backend::undo() {
     // Undo in the middle of a drag takes back the drag, and only that.
-    if (m_dragId >= 0) {
-        cancelTransform(m_dragId);
+    if (!m_dragIds.isEmpty()) {
+        cancelDrag();
         return;
     }
     if (m_undo.isEmpty())
@@ -441,7 +645,7 @@ void Backend::undo() {
 }
 
 void Backend::redo() {
-    if (m_dragId >= 0 || m_redo.isEmpty())
+    if (!m_dragIds.isEmpty() || m_redo.isEmpty())
         return;
     m_undo << snapshot();
     const Snapshot target = m_redo.takeLast();
@@ -452,12 +656,13 @@ void Backend::redo() {
 
 void Backend::newScene() {
     setEditing(false);
-    m_dragId = -1;
+    m_dragIds.clear();
     const int countBefore = count();
     const int selectedBefore = m_selectedId;
     beginResetModel();
     m_objects.clear();
     m_selectedId = -1;
+    m_selected.clear();
     endResetModel();
     if (countBefore)
         emit countChanged();
@@ -494,12 +699,13 @@ bool Backend::open(const QString &path) {
     for (SceneObject &object : objects)
         object.id = m_nextId++;
     setEditing(false);
-    m_dragId = -1;
+    m_dragIds.clear();
     const int countBefore = count();
     const int selectedBefore = m_selectedId;
     beginResetModel();
     m_objects = objects;
     m_selectedId = -1;
+    m_selected.clear();
     endResetModel();
     if (count() != countBefore)
         emit countChanged();
@@ -820,20 +1026,22 @@ void Backend::trimElements() {
     }
 }
 
+// Edit mode ends with its object, or when an undo hides it.
 void Backend::leaveEditIfGone() {
-    if (m_editing && rowOf(m_selectedId) < 0)
+    const int row = rowOf(m_selectedId);
+    if (m_editing && (row < 0 || !m_objects[row].visible))
         setEditing(false);
 }
 
 void Backend::setEditing(bool editing) {
-    if (editing && rowOf(m_selectedId) < 0)
+    // A hidden mesh can't be seen to be edited.
+    if (editing && (rowOf(m_selectedId) < 0 || !m_objects[rowOf(m_selectedId)].visible))
         editing = false;
     if (editing == m_editing)
         return;
     // A drag belongs to the mode it began in, and one cut short by leaving
     // that mode is taken back rather than kept half done.
-    if (m_dragId >= 0)
-        cancelTransform(m_dragId);
+    cancelDrag();
     m_editing = editing;
     m_elements = {};
     emit editingChanged();
@@ -995,11 +1203,7 @@ bool Backend::extrude(QVector3D *normal) {
         return false;
     }
     const int id = object->id;
-    if (m_dragId != id) {
-        finishDrag();
-        m_dragId = id;
-        m_dragStart = snapshot();
-    }
+    beginDrag({id});
     ElementSelection elements;
     if (m_elementMode == VertexMode)
         elements.vertices = extrusion.vertices;
@@ -1021,11 +1225,7 @@ void Backend::previewMesh(int id, const PolyMesh &mesh) {
     const int row = rowOf(id);
     if (row < 0)
         return;
-    if (m_dragId != id) {
-        finishDrag();
-        m_dragId = id;
-        m_dragStart = snapshot();
-    }
+    beginDrag({id});
     if (m_objects[row].mesh == mesh)
         return;
     m_objects[row].mesh = mesh;

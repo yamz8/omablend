@@ -1214,6 +1214,17 @@ private slots:
         QCOMPARE(w.tool()->mode(), QString(""));
         QVERIFY(w.backend.editObject()->mesh == before);
         QVERIFY(w.backend.hasElements());
+        // So does Ctrl+Z, leaving edit mode on and the history as it was.
+        QTest::keyClick(w.window, Qt::Key_E);
+        QTest::mouseMove(w.window, top + QPoint(0, -50));
+        QVERIFY(!(w.backend.editObject()->mesh == before));
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.tool()->mode(), QString(""));
+        QVERIFY(w.backend.editing());
+        QVERIFY(w.backend.editObject()->mesh == before);
+        QVERIFY(w.backend.hasElements());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.canUndo());
 
         QTest::keyClick(w.window, Qt::Key_E);
         QTest::mouseMove(w.window, top + QPoint(0, -50));

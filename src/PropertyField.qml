@@ -17,6 +17,8 @@ TextField {
     // in the list or the viewport can move the selection while the field
     // still has it, and the edit belongs to the object it started on.
     property int editId: -1
+    // Every object selected then, for a field that edits them all.
+    property var editIds: []
     // The text when editing started. Only a text the user changed commits, so
     // leaving a field untouched never makes an empty undo step or rounds the
     // value to the decimals it is shown with.
@@ -52,10 +54,13 @@ TextField {
     onActiveFocusChanged: {
         if (activeFocus) {
             editId = backend.selectedId
+            // A copy, so it stays the selection editing began with.
+            editIds = Array.from(backend.selectedIds)
             startText = text
         } else {
             finish()
             editId = -1
+            editIds = []
             text = shown
         }
     }

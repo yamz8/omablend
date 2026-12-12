@@ -2,9 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The selected object's properties: its name, its transform as X/Y/Z fields,
-// and its color, as swatches from the theme and a hex field. In edit mode
-// what is selected of its mesh comes first. With nothing selected it says so.
+// The active object's properties: its name, its transform as X/Y/Z fields,
+// and its color, as swatches from the theme and a hex field. With several
+// objects selected it says how many: the name and transform are the active
+// object's, and a color goes to all of them. In edit mode what is selected
+// of its mesh comes first. With nothing selected it says so.
 Item {
     id: panel
 
@@ -47,6 +49,26 @@ Item {
             Layout.fillWidth: true
             Layout.bottomMargin: 6
             visible: backend.editing
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            visible: backend.selectedCount > 1
+            Label {
+                objectName: "selectionCount"
+                Layout.fillWidth: true
+                text: qsTr("%Ln objects selected", "", backend.selectedCount)
+                font.bold: true
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                wrapMode: Text.Wrap
+                text: qsTr("Name and transform edit %1. A color goes to all of them.").arg(panel.hasSelection ? panel.selected.name : "")
+                font.pixelSize: 12
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+            }
         }
 
         ColumnLayout {
@@ -125,7 +147,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 panel.keyHome.forceActiveFocus()
-                                backend.setColor(backend.selectedId, swatch.modelData)
+                                backend.setColors(backend.selectedIds, swatch.modelData)
                             }
                         }
                     }
@@ -144,11 +166,12 @@ Item {
                     border.color: theme.colors.selection
                 }
                 PropertyField {
+                    id: colorField
                     objectName: "colorField"
                     Layout.fillWidth: true
                     keyHome: panel.keyHome
                     shown: panel.hasSelection ? String(panel.selected.color) : ""
-                    onCommit: (id, text) => panel.applyColor(id, text)
+                    onCommit: (id, text) => panel.applyColor(colorField.editIds, text)
                 }
             }
         }
@@ -156,13 +179,13 @@ Item {
 
     // A hex color with or without its #, six digits or three. Anything else
     // is ignored and the field shows the color it had.
-    function applyColor(id, text) {
+    function applyColor(ids, text) {
         let hex = text.trim().replace(/^#/, "")
         if (/^[0-9a-fA-F]{3}$/.test(hex))
             hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2]
         if (!/^[0-9a-fA-F]{6}$/.test(hex))
             return
         const channel = at => parseInt(hex.substr(at, 2), 16) / 255
-        backend.setColor(id, Qt.rgba(channel(0), channel(2), channel(4), 1))
+        backend.setColors(ids, Qt.rgba(channel(0), channel(2), channel(4), 1))
     }
 }

@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The slim line at the bottom: the mode, the file and whether it has unsaved
-// changes, how many objects there are, and either what went wrong or, while
+// changes, how many objects there are and how many are selected when that is
+// more than one, and either what went wrong or, while
 // a transform is being dragged out, the keys that steer it. In edit mode it
 // names the element mode and lists edit mode's keys.
 Rectangle {
@@ -81,6 +82,13 @@ Rectangle {
             text: qsTr("%Ln objects", "", backend.count)
             font.pixelSize: 12
             color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+        }
+        Label {
+            objectName: "statusSelected"
+            visible: status.mode === "" && backend.selectedCount > 1
+            text: qsTr("%Ln selected", "", backend.selectedCount)
+            font.pixelSize: 12
+            color: theme.accent
         }
 
         // While a transform is under way its keys matter most; otherwise the

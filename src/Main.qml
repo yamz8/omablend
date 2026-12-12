@@ -47,9 +47,11 @@ ApplicationWindow {
     Shortcut {
         sequences: ["Delete", "Backspace"]
         enabled: win.idle && backend.selectedId >= 0 && !backend.editing
-        onActivated: backend.remove(backend.selectedId)
+        onActivated: backend.removeSelected()
     }
-    Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicate(backend.selectedId) }
+    Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicateSelected() }
+    Shortcut { sequence: "H"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.hideSelected() }
+    Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
     Shortcut { sequence: "Down"; enabled: win.idle; onActivated: backend.selectNext() }
     Shortcut { sequence: "Up"; enabled: win.idle; onActivated: backend.selectPrevious() }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
@@ -86,6 +88,13 @@ ApplicationWindow {
     property bool awaitingSave: false
     property bool awaitingOpen: false
     property bool closeConfirmed: false
+
+    // While a file dialog is out the window's content takes no clicks and
+    // no keyboard, as its keys already wait: an edit made meanwhile would be
+    // missing from the save, or replaced by the open. The keyboard goes back
+    // to the viewport once the dialog answers.
+    readonly property bool awaitingDialog: awaitingSave || awaitingOpen
+    onAwaitingDialogChanged: if (!awaitingDialog && !typing) viewport.forceActiveFocus()
 
     // Runs the action now when nothing would be lost, else asks first.
     function whenSaved(action) {
@@ -164,7 +173,9 @@ ApplicationWindow {
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
     Item {
+        objectName: "content"
         anchors.fill: parent
+        enabled: !win.awaitingDialog
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
