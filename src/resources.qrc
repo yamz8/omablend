@@ -24,6 +24,7 @@
         <file alias="StatusLine.qml">StatusLine.qml</file>
         <file alias="StudioEnvironment.qml">StudioEnvironment.qml</file>
         <file alias="StudioLight.qml">StudioLight.qml</file>
+        <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="UnsavedDialog.qml">UnsavedDialog.qml</file>
         <file alias="VectorFields.qml">VectorFields.qml</file>
         <file alias="omablend.svg">../share/omablend.svg</file>

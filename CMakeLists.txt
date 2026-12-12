@@ -54,6 +54,15 @@ target_link_libraries(subdivision_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME subdivision_tests COMMAND subdivision_tests)
 set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Animation: tracks and keys on their own; the timeline strip against a fake
+# model; rendering a frame sequence and encoding it; and glTF animation.
+foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests)
+  add_executable(${test} tests/${test}.cpp src/resources.qrc)
+  target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
+  add_test(NAME ${test} COMMAND ${test})
+  set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endforeach()
+
 # The command line as an agent uses it: the built binary, run with no display
 # and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
 add_executable(cli_tests tests/cli_tests.cpp)
