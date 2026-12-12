@@ -1443,6 +1443,292 @@ private slots:
         QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
         QVERIFY(w.clean());
     }
+
+    // Exports, materials and the view.
+
+    void anExportWaitsOnItsDialog() {
+        // The scene is exported as it was when the export was asked for:
+        // while the dialog is out, nothing the keys or the mouse can reach
+        // changes it, as for a save.
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+        QVERIFY(w.backend.open(w.path("room.omablend")));
+        const int cube = w.backend.objects().first().id;
+        w.backend.select(cube);
+        QTRY_VERIFY(w.item("swatch0"));
+        const QVector<SceneObject> before = w.backend.objects();
+        QTest::mouseMove(w.window, w.center(w.item("objectList")));
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_2);
+        QCOMPARE(w.picker.last(), QString("export"));
+        // The menu is gone, so nothing but the wait holds the keys.
+        QTRY_VERIFY(!w.window->findChild<QObject *>("exportMenu")->property("visible").toBool());
+        QVERIFY(w.window->property("awaitingExport").toBool());
+        QVERIFY(!w.idle());
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        w.key(Qt::Key_H);
+        w.key(Qt::Key_Z);
+        w.click(w.item("swatch0"));
+        w.click(w.item("eye1"));
+        QCOMPARE(w.backend.objects(), before);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+
+        w.picker.choose(w.path("room.glb"));
+        QVERIFY(QFile::exists(w.path("room.glb")));
+        QVERIFY(w.idle());
+        QVERIFY(!w.window->property("awaitingExport").toBool());
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 3);
+
+        // Dismissed, the wait ends too.
+        QTRY_VERIFY(w.idle());
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_1);
+        QTRY_VERIFY(!w.window->findChild<QObject *>("exportMenu")->property("visible").toBool());
+        QVERIFY(!w.idle());
+        w.picker.dismiss();
+        QVERIFY(w.idle());
+        QVERIFY(w.clean());
+    }
+
+    void zCyclesTheViewAndChangesNothing() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(w.backend.saveAs(w.path("scene.omablend")));
+        auto view = [&] { return w.viewport()->property("viewMode").toString(); };
+        QCOMPARE(view(), QString("solid"));
+        QCOMPARE(w.text("statusView"), QString("Solid"));
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("wireframe"));
+        QCOMPARE(w.text("statusView"), QString("Wireframe"));
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("material"));
+        QCOMPARE(w.text("statusView"), QString("Material preview"));
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("solid"));
+        w.key(Qt::Key_Z, Qt::ShiftModifier);
+        QCOMPARE(view(), QString("material"));
+        // A view, not an edit: no step, nothing unsaved, nothing in the file.
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(undoSteps(w.backend), 1);
+        QVERIFY(w.backend.save());
+        QVERIFY(!read(w.path("scene.omablend")).contains("material"));
+
+        // Mid-grab, Z locks the axis and leaves the view alone.
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_Z);
+        QCOMPARE(w.viewport()->property("axis").toString(), QString("z"));
+        QCOMPARE(view(), QString("material"));
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.mode(), QString());
+
+        // In edit mode it works the same, and edit mode stays.
+        w.backend.select(cube);
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("solid"));
+        QVERIFY(w.backend.editing());
+        w.key(Qt::Key_Z);
+        QCOMPARE(view(), QString("wireframe"));
+        w.key(Qt::Key_A);
+        QCOMPARE(w.backend.editCounts().value("selectedVertices").toInt(), 8);
+        w.key(Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+
+        // While typing, Z is a letter.
+        w.edit("nameField", "Zed");
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Zed"));
+        QCOMPARE(view(), QString("wireframe"));
+        QVERIFY(w.clean());
+    }
+
+    void theMaterialFieldsEditEverySelectedObject() {
+        Flow w;
+        QVERIFY(w.load());
+        const int a = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int b = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        w.backend.selectAll();
+        QTRY_VERIFY(w.item("metallicField"));
+        QTest::qWait(50);
+        auto value = [&](int id, const char *field) { return w.backend.get(id).value(field).toDouble(); };
+        // Counting the steps leaves the active object selected alone; the
+        // test goes on with both.
+        auto steps = [&] {
+            const int counted = undoSteps(w.backend);
+            w.backend.selectAll();
+            return counted;
+        };
+        // The keyboard reaches the numbers from the name, past the color.
+        auto reach = [&](const char *field, int tabs) {
+            w.key(Qt::Key_F2);
+            for (int i = 0; i < tabs; ++i)
+                w.key(Qt::Key_Tab);
+            return w.item(field)->hasActiveFocus();
+        };
+        QVERIFY(reach("metallicField", 11));
+        QCOMPARE(w.text("metallicField"), QString("0.00"));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("0.5");
+        w.key(Qt::Key_Return);
+        QVERIFY(qFuzzyCompare(value(a, "metallic"), 0.5) && qFuzzyCompare(value(b, "metallic"), 0.5));
+        QCOMPARE(steps(), 3);
+        QVERIFY(w.viewport()->hasActiveFocus());
+
+        // Up and Down nudge it, and Return commits the lot as one step.
+        QVERIFY(reach("roughnessField", 12));
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Up);
+        QCOMPARE(w.text("roughnessField"), QString("0.70"));
+        QCOMPARE(value(a, "roughness"), double(0.6f));
+        w.key(Qt::Key_Return);
+        QCOMPARE(value(a, "roughness"), double(0.7f));
+        QCOMPARE(value(b, "roughness"), double(0.7f));
+        QCOMPARE(steps(), 4);
+
+        // The window's keys are dead while typing, and Escape puts it back.
+        QVERIFY(reach("emissionField", 13));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("3z");
+        w.key(Qt::Key_Delete);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+        QCOMPARE(w.backend.count(), 2);
+        w.key(Qt::Key_Escape);
+        QCOMPARE(value(a, "emission"), 0.0);
+        QCOMPARE(w.text("emissionField"), QString("0.00"));
+        QCOMPARE(steps(), 4);
+        // A glow can go past the slider's end, but not below nothing.
+        QVERIFY(reach("emissionField", 13));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("12");
+        w.key(Qt::Key_Return);
+        QCOMPARE(value(b, "emission"), 12.0);
+        QCOMPARE(w.text("emissionField"), QString("12.00"));
+        QVERIFY(reach("emissionField", 13));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("-4");
+        w.key(Qt::Key_Return);
+        QCOMPARE(value(a, "emission"), 0.0);
+        QVERIFY(w.clean());
+    }
+
+    void theMaterialFieldsReadTheLocale() {
+        Flow w;
+        QVERIFY(write(w.path("language"), "da\n"));
+        QTRY_COMPARE(w.translator.language(), QString("da"));
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("metallicField"));
+        QTest::qWait(50);
+        QCOMPARE(w.text("roughnessField"), QString("0,60"));
+        QCOMPARE(w.text("statusView"), QString("Massiv"));
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 11; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("0,25");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("metallic").toFloat(), 0.25f);
+        QVERIFY(w.clean());
+    }
+
+    void aSliderDragIsOneStepForEverySelectedObject() {
+        Flow w;
+        QVERIFY(w.load());
+        const int a = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int b = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        w.backend.selectAll();
+        QTRY_VERIFY(w.item("metallicSlider"));
+        QTest::qWait(50);
+        // Bring the section into view the way the keyboard does.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 11; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_Escape);
+        QTest::qWait(50);
+        QQuickItem *slider = w.item("metallicSlider");
+        const int y = int(slider->height() / 2);
+        const QPoint from = slider->mapToScene(QPointF(slider->width() * 0.2, y)).toPoint();
+        const QPoint to = slider->mapToScene(QPointF(slider->width() - 2, y)).toPoint();
+        QVERIFY(from.y() > 0 && from.y() < w.window->height() - 28);
+        QTest::mousePress(w.window, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(w.window, from + (to - from) * i / 8);
+        // Live in the scene while it moves, before any step.
+        QVERIFY(w.backend.get(a).value("metallic").toDouble() > 0.5);
+        QVERIFY(w.backend.dirty());
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, to);
+        QCOMPARE(w.backend.get(a).value("metallic").toDouble(), 1.0);
+        QCOMPARE(w.backend.get(b).value("metallic").toDouble(), 1.0);
+        QCOMPARE(w.text("metallicField"), QString("1.00"));
+        QCOMPARE(undoSteps(w.backend), 3);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.get(a).value("metallic").toDouble(), 0.0);
+        QCOMPARE(w.backend.get(b).value("metallic").toDouble(), 0.0);
+        QCOMPARE(w.backend.count(), 2);
+        QVERIFY(w.clean());
+    }
+
+    void theShadingChoiceTakesClicksAndKeys() {
+        Flow w;
+        QVERIFY(w.load());
+        const int a = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int b = w.backend.add("sphere", {1.5f, 0.5f, 0});
+        w.backend.selectAll();
+        QTRY_VERIFY(w.item("shadingChoice"));
+        QTest::qWait(50);
+        auto shading = [&](int id) { return w.backend.get(id).value("shading").toString(); };
+        // Tab brings the keyboard to it, after the numbers; the window's
+        // single keys wait while it has it.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 14; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("shadingChoice")->hasActiveFocus());
+        QVERIFY(w.window->property("typing").toBool());
+        w.key(Qt::Key_Right);
+        QCOMPARE(shading(a), QString("flat"));
+        QCOMPARE(shading(b), QString("flat"));
+        w.key(Qt::Key_Right);
+        QCOMPARE(shading(b), QString("smooth"));
+        w.key(Qt::Key_Right); // Already the last.
+        w.key(Qt::Key_1);
+        QCOMPARE(shading(a), QString("auto"));
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_Z);
+        w.key(Qt::Key_G);
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(undoSteps(w.backend), 5);
+        w.backend.selectAll();
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        QVERIFY(!w.window->property("typing").toBool());
+
+        // A click picks one for every selected object, as one step. The
+        // keyboard brings it into view first, as it is below the fold.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 14; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_Escape);
+        QTest::qWait(50);
+        QVERIFY(w.center(w.item("shading_smooth")).y() < w.window->height() - 28);
+        w.click(w.item("shading_smooth"));
+        QCOMPARE(shading(a), QString("smooth"));
+        QCOMPARE(shading(b), QString("smooth"));
+        QCOMPARE(undoSteps(w.backend), 6);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(shading(a), QString("auto"));
+        QVERIFY(w.clean());
+    }
 };
 
 QTEST_MAIN(FlowTests)

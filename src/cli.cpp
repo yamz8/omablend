@@ -50,6 +50,10 @@ QString usage() {
 
 QJsonArray toJson(const QVector3D &vector) { return {vector.x(), vector.y(), vector.z()}; }
 
+// A material value as the short number it was set to: 0.6, not the
+// 0.6000000238 a float widens to.
+double toJson(float value) { return QString::number(value).toDouble(); }
+
 QString toText(const QVector3D &vector) {
     return QString("%1 %2 %3").arg(vector.x()).arg(vector.y()).arg(vector.z());
 }
@@ -101,9 +105,9 @@ int check(const QStringList &arguments) {
                                                                                            : QColor::HexArgb)},
                                    {"vertices", int(object.mesh.vertices.size())},
                                    {"faces", int(object.mesh.faces.size())},
-                                   {"metallic", object.material.metallic},
-                                   {"roughness", object.material.roughness},
-                                   {"emission", object.material.emission},
+                                   {"metallic", toJson(object.material.metallic)},
+                                   {"roughness", toJson(object.material.roughness)},
+                                   {"emission", toJson(object.material.emission)},
                                    {"shading", shadingName(object.material.shading)}};
         }
         print({{"ok", true}, {"file", backend.filePath()}, {"version", sceneVersion}, {"objects", objects}});

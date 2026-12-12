@@ -129,11 +129,39 @@ private slots:
         QCOMPARE(objects[0].toObject().value("vertices").toInt(), 8);
         QCOMPARE(objects[0].toObject().value("faces").toInt(), 6);
 
+        // A plain material is listed as the defaults it has.
+        QCOMPARE(objects[0].toObject().value("metallic").toDouble(), 0.0);
+        QCOMPARE(objects[0].toObject().value("roughness").toDouble(), 0.6);
+        QCOMPARE(objects[0].toObject().value("emission").toDouble(), 0.0);
+        QCOMPARE(objects[0].toObject().value("shading").toString(), QString("auto"));
+
         const Result text = run({"check", "scene.omablend"});
         QCOMPARE(text.code, 0);
         QVERIFY(text.out.contains("2 objects"));
         QVERIFY(text.out.contains("Ball (sphere)"));
         QVERIFY(text.out.contains("8 vertices, 6 faces"));
+        QVERIFY(!text.out.contains("metallic"));
+    }
+
+    void checkListsTheMaterial() {
+        QVERIFY(write(path("shiny.omablend"),
+                      QByteArray(scene).replace(R"("color": "#0000ff")",
+                                                R"("color": "#0000ff", "metallic": 1, "roughness": 0.2, "emission": 1.5, "shading": "flat")")));
+        const Result result = run({"check", "shiny.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        const QJsonObject ball = result.json().value("objects").toArray()[1].toObject();
+        QCOMPARE(ball.value("metallic").toDouble(), 1.0);
+        QCOMPARE(ball.value("roughness").toDouble(), 0.2);
+        QCOMPARE(ball.value("emission").toDouble(), 1.5);
+        QCOMPARE(ball.value("shading").toString(), QString("flat"));
+        const Result text = run({"check", "shiny.omablend"});
+        QVERIFY(text.out.contains("metallic 1  roughness 0.2  emission 1.5  flat shading"));
+
+        // Out of range, it is refused, naming the field.
+        QVERIFY(write(path("wrong.omablend"), QByteArray(scene).replace(R"("color": "#0000ff")", R"("color": "#0000ff", "roughness": 2)")));
+        const Result wrong = run({"check", "wrong.omablend"});
+        QCOMPARE(wrong.code, 1);
+        QVERIFY(wrong.err.contains("roughness"));
     }
 
     void checkSaysWhatIsWrong() {
@@ -259,6 +287,23 @@ private slots:
         const Result text = run({"import", "boxes.obj", "text.omablend"});
         QCOMPARE(text.code, 0);
         QVERIFY(text.out.contains("Imported 2 objects"));
+        QCOMPARE(json.value("droppedFaces").toInt(-1), 0);
+        QVERIFY(text.err.isEmpty());
+    }
+
+    void importSaysWhichFacesItLeftOut() {
+        // Faces that fold back on themselves can't be kept; the import goes
+        // ahead without them and says how many, on stderr and in the JSON.
+        QVERIFY(write(path("folds.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\nf 1 2 2\nf 1 3 1\n"));
+        const Result result = run({"import", "folds.obj", "folds.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        QVERIFY(result.json().value("ok").toBool());
+        QCOMPARE(result.json().value("droppedFaces").toInt(), 2);
+        QCOMPARE(result.err, QByteArray("Left out 2 faces of folds.obj that fold back on themselves.\n"));
+        QVERIFY(write(path("fold.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\nf 1 2 2\n"));
+        const Result one = run({"import", "fold.obj", "fold.omablend"});
+        QCOMPARE(one.code, 0);
+        QCOMPARE(one.err, QByteArray("Left out 1 face of fold.obj that folds back on itself.\n"));
     }
 
     void importSaysWhatIsWrong() {

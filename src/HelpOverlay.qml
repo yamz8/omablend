@@ -94,6 +94,8 @@ Popup {
                 { keys: "Alt+1  3  7", action: qsTr("The same, in edit mode too") },
                 { keys: "Home", action: qsTr("Show the whole scene") },
                 { keys: ".", action: qsTr("Frame the selection") },
+                { keys: "Z", action: qsTr("Next view: solid, wireframe, material") },
+                { keys: "Shift+Z", action: qsTr("Previous view") },
                 { keys: qsTr("Middle drag"), action: qsTr("Orbit") },
                 { keys: qsTr("Alt+drag"), action: qsTr("Orbit") },
                 { keys: qsTr("Shift+middle drag"), action: qsTr("Pan") },

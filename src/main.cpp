@@ -52,9 +52,11 @@ int main(int argc, char *argv[]) {
     Theme theme;
     PortalFilePicker picker;
     Backend backend(&picker);
-    // The error is kept in English and translated as it is read, so a
-    // language switch only has to ask the window to read it again.
+    // The error and the notice are kept in English and translated as they
+    // are read, so a language switch only has to ask the window to read
+    // them again.
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+    QObject::connect(&translator, &Translator::changed, &backend, &Backend::noticeChanged);
     // A scene that can't be opened still opens the window, which says why.
     if (const QString scene = sceneArgument(arguments); !scene.isEmpty())
         backend.open(scene);

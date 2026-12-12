@@ -399,6 +399,7 @@ struct Window {
         QCoreApplication::installTranslator(&translator);
         QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
         QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+        QObject::connect(&translator, &Translator::changed, &backend, &Backend::noticeChanged);
         QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
                 warnings << error.toString();
@@ -1224,6 +1225,36 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void anImportSaysWhatItLeftOut() {
+        // Faces that fold back on themselves are left out of an import;
+        // the status line says how many, until the next change.
+        Window w;
+        QVERIFY(w.load());
+        QVERIFY(write(w.path("folds.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\nf 1 2 2\nf 1 3 1\n"));
+        w.key(Qt::Key_I, Qt::ControlModifier);
+        w.picker.choose(w.path("folds.obj"));
+        QTRY_VERIFY(w.idle());
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.droppedFaces(), 2);
+        QVERIFY(w.item("statusNotice")->isVisible());
+        QVERIFY(!w.item("statusError")->isVisible());
+        QCOMPARE(w.item("statusNotice")->property("text").toString(),
+                 QString("2 faces of folds.obj fold back on themselves and were left out."));
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QVERIFY(!w.item("statusNotice")->isVisible());
+        QVERIFY(w.backend.notice().isEmpty());
+
+        // One, in Danish.
+        QVERIFY(write(w.path("fold.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\nf 1 2 2\n"));
+        QVERIFY(w.backend.importObj(w.path("fold.obj")));
+        QCOMPARE(w.backend.notice(), QString("1 face of fold.obj folds back on itself and was left out."));
+        QVERIFY(write(w.path("language"), "da\n"));
+        QTRY_COMPARE(w.item("statusNotice")->property("text").toString(),
+                     QString("1 flade i fold.obj folder sig om sig selv og blev udeladt."));
+        QVERIFY(w.clean());
+    }
+
     void ctrlIImportsAndWaits() {
         Window w;
         QVERIFY(w.load());
@@ -1244,10 +1275,14 @@ private slots:
         QVERIFY(!w.menu()->property("visible").toBool());
         QCOMPARE(w.backend.count(), 1);
         w.picker.choose(w.path("boxes.obj"));
-        // And on while the file is read.
+        // And on while the file is read, which the status line says, so the
+        // keys aren't dead for no reason anyone can see.
         QVERIFY(w.backend.importing());
         QVERIFY(!w.idle());
+        QVERIFY(w.item("statusNotice")->isVisible());
+        QCOMPARE(w.item("statusNotice")->property("text").toString(), QString("Reading the OBJ file…"));
         QTRY_VERIFY(w.idle());
+        QVERIFY(!w.item("statusNotice")->isVisible());
         QCOMPARE(w.backend.count(), 3);
         QCOMPARE(w.backend.selected().value("name").toString(), QString("Right"));
         QTRY_VERIFY(w.item("row2"));

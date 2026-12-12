@@ -17,6 +17,8 @@
 #include <QTest>
 #include <QWheelEvent>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "backend.h"
@@ -26,6 +28,8 @@
 #include "theme.h"
 #include "transformtool.h"
 #include "viewportgeometry.h"
+#include "meshgeometry.h"
+#include "studioprobe.h"
 
 namespace {
 
@@ -1046,6 +1050,59 @@ private slots:
         window.wheel(middle, -240);
         QVERIFY(orbit->distance() > distance);
         QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    // The material preview's light and the views' geometry, which tests
+    // can check as data though nothing here can see them drawn.
+
+    void theStudioLightsFromAbove() {
+        StudioProbe probe;
+        QCOMPARE(probe.size(), QSize(StudioProbe::width, StudioProbe::height));
+        QCOMPARE(probe.format(), QQuick3DTextureData::RGBA32F);
+        QCOMPARE(probe.textureData().size(), qsizetype(StudioProbe::width * StudioProbe::height * 4 * sizeof(float)));
+        // The first row looks straight up and the last straight down.
+        QVERIFY(StudioProbe::direction(0, 0).y() > 0.99f);
+        QVERIFY(StudioProbe::direction(0, StudioProbe::height - 1).y() < -0.99f);
+        QVERIFY(std::abs(StudioProbe::direction(17, 40).length() - 1) < 1e-5f);
+        // Brighter above than below, grey rather than tinted away from the
+        // key light, and nowhere black or out of range.
+        const QVector3D up = StudioProbe::radiance({0, 1, 0}), down = StudioProbe::radiance({0, -1, 0});
+        QVERIFY(up.x() > 2 * down.x());
+        QVERIFY(std::abs(up.x() - up.z()) < 0.1f);
+        const auto *pixels = reinterpret_cast<const float *>(probe.textureData().constData());
+        float brightest = 0;
+        for (int i = 0; i < StudioProbe::width * StudioProbe::height * 4; ++i) {
+            QVERIFY(std::isfinite(pixels[i]) && pixels[i] > 0);
+            brightest = std::max(brightest, pixels[i]);
+        }
+        // The key light stands out, as reflections of it need.
+        QVERIFY(brightest > 4 * up.x());
+    }
+
+    void theWireframeDrawsEveryEdgeOnce() {
+        MeshWireGeometry wire;
+        wire.setMesh(QVariant::fromValue(makePrimitive("cube")));
+        QCOMPARE(wire.lineCount(), 12);
+        QCOMPARE(wire.primitiveType(), QQuick3DGeometry::PrimitiveType::Lines);
+        // A quad's sides only: no diagonal where it would be cut in two.
+        wire.setMesh(QVariant::fromValue(makePrimitive("plane")));
+        QCOMPARE(wire.lineCount(), 4);
+    }
+
+    void theDrawnMeshFollowsTheShading() {
+        MeshGeometry geometry;
+        auto vertices = [&] { return geometry.vertexData().size() / geometry.stride(); };
+        QSignalSpy shadingChanged(&geometry, &MeshGeometry::shadingChanged);
+        geometry.setShading("smooth"); // Before the mesh: kept for it.
+        geometry.setMesh(QVariant::fromValue(makePrimitive("cube")));
+        QCOMPARE(vertices(), 8);
+        geometry.setShading("auto");
+        QCOMPARE(vertices(), 24);
+        geometry.setShading("flat");
+        QCOMPARE(vertices(), 24);
+        geometry.setShading("glossy"); // Not a shading: no change.
+        QCOMPARE(geometry.shading(), QString("flat"));
+        QCOMPARE(shadingChanged.count(), 3);
     }
 };
 
