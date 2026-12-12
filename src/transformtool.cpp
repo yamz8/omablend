@@ -73,7 +73,9 @@ void TransformTool::setScene(QObject *scene) {
                 cancel();
         });
         connect(backend, &QAbstractItemModel::rowsRemoved, this, &TransformTool::sceneChangedUnderneath);
-        connect(backend, &QAbstractItemModel::modelReset, this, &TransformTool::sceneChangedUnderneath);
+        // A whole new scene may reuse the id for another object, which must
+        // not be given this one's old transform.
+        connect(backend, &QAbstractItemModel::modelReset, this, &TransformTool::finish);
     }
     emit sceneChanged();
 }

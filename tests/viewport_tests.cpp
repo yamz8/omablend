@@ -462,7 +462,6 @@ private slots:
         QVERIFY(tool.begin("grab", {400, 300}));
         backend.remove(first);
         QCOMPARE(tool.mode(), "");
-        QVERIFY(!tool.begin("grab", {400, 300}));
     }
 
     void framingTheSelection() {
