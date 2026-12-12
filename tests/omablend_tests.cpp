@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -161,6 +162,85 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
     }
     return found;
 }
+
+// The real window: Main.qml with the real Theme, Translator (reading a temp
+// language file, so a desktop set to another language doesn't change what
+// the tests see) and Backend, collecting every QML warning.
+struct WindowUnderTest {
+    QTemporaryDir dir;
+    Translator translator;
+    Theme theme;
+    Backend backend;
+    QQmlApplicationEngine engine;
+    QStringList warnings;
+    QQuickWindow *window = nullptr;
+
+    explicit WindowUnderTest(const QByteArray &language = "en")
+        : translator((write(dir.filePath("language"), language + "\n"), dir.filePath("language"))),
+          theme(dir.path()) {
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+    }
+    ~WindowUnderTest() {
+        QCoreApplication::removeTranslator(&translator);
+        // The Translator sets the default locale and the layout direction;
+        // the next test starts from English again.
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+    }
+
+    bool load() {
+        registerQmlTypes();
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return false;
+        window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window || !QTest::qWaitForWindowExposed(window))
+            return false;
+        window->requestActivate();
+        return QTest::qWaitForWindowActive(window);
+    }
+
+    QQuickItem *item(const QString &name) const { return ::item(window->contentItem(), name) ? ::item(window->contentItem(), name) : overlayItem(name); }
+    // Popups' content lives in the window's overlay, not under contentItem.
+    QQuickItem *overlayItem(const QString &name) const {
+        auto *overlay = window->contentItem()->parentItem();
+        return overlay ? ::item(overlay, name) : nullptr;
+    }
+    QQuickItem *viewport() const { return item("viewport"); }
+    QObject *popup(const QString &name) const { return window->findChild<QObject *>(name); }
+
+    QPoint center(QQuickItem *target) const {
+        return target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
+    }
+    void click(QQuickItem *target) const {
+        QVERIFY(target);
+        // Layouts settle on the next frame: let a change made just before
+        // (a selection that shows the properties) be laid out first.
+        QTest::qWait(50);
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(target));
+    }
+
+    // QTest types into widgets only; a window takes its keys one at a time.
+    void type(const char *text) const {
+        for (const char *c = text; *c; ++c)
+            QTest::keyClick(window, *c);
+    }
+
+    // No QML warning, printed when there is one.
+    bool clean() const {
+        if (!warnings.isEmpty())
+            qWarning().noquote() << warnings.join('\n');
+        return warnings.isEmpty();
+    }
+};
 
 } // namespace
 
@@ -357,47 +437,374 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
-    void windowLoadsAndAnswersTheKeyboard() {
-        // A temp language and theme, so the test never depends on the desktop's.
-        QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        Backend backend;
+    // The window tests share a window: the real Main.qml with the real
+    // Theme, Translator and Backend, each a fresh one per test.
 
-        registerQmlTypes();
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
+    void windowAddsThroughTheMenu() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QObject *menu = w.popup("addMenu");
 
-        // Space adds an object, selected, and the viewport draws it.
-        QVERIFY(item(window->contentItem(), "viewport"));
-        QTest::keyClick(window, Qt::Key_Space);
-        QCOMPARE(backend.count(), 1);
-        QCOMPARE(backend.selected().value("kind").toString(), QString("cube"));
+        // An empty scene says how to start.
+        QVERIFY(w.item("emptyList")->isVisible());
+        QVERIFY(w.item("noSelection")->isVisible());
 
-        auto *help = window->findChild<QObject *>("help");
-        QTest::keyClick(window, '?');
+        // Space opens the menu; Down twice and Return picks the third kind.
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(w.window->property("typing").toBool(), true);
+        QCOMPARE(w.viewport()->property("keysEnabled").toBool(), false);
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.selected().value("kind").toString(), w.backend.kinds().at(2));
+        QVERIFY(!w.item("emptyList")->isVisible());
+        QVERIFY(w.viewport()->property("keysEnabled").toBool());
+
+        // A digit picks straight away.
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(w.window, Qt::Key_5);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.backend.selected().value("kind").toString(), w.backend.kinds().at(4));
+
+        // A click on an entry picks it.
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        w.click(w.item("add_" + w.backend.kinds().at(0)));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 3);
+        QCOMPARE(w.backend.selected().value("kind").toString(), w.backend.kinds().at(0));
+
+        // Escape closes it, adding nothing and keeping the selection.
+        const int selected = w.backend.selectedId();
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 3);
+        QCOMPARE(w.backend.selectedId(), selected);
+        QVERIFY(w.clean());
+    }
+
+    void addMenuOpensAtThePointer() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QObject *menu = w.popup("addMenu");
+
+        // Over the viewport, the menu opens where the pointer is.
+        QTest::mouseMove(w.window, QPoint(120, 140));
+        QTRY_VERIFY(w.window->property("pointerOverView").toBool());
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("x").toReal(), 120.0);
+        QCOMPARE(menu->property("y").toReal(), 140.0);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // Anywhere else, in the middle of the window.
+        QTest::mouseMove(w.window, w.center(w.item("objectList")));
+        QTRY_VERIFY(!w.window->property("pointerOverView").toBool());
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        const qreal width = menu->property("width").toReal(), height = menu->property("height").toReal();
+        QVERIFY(qAbs(menu->property("x").toReal() - (w.window->width() - width) / 2) < 1);
+        QVERIFY(qAbs(menu->property("y").toReal() - (w.window->height() - height) / 2) < 1);
+        QVERIFY(w.clean());
+    }
+
+    void windowSelectsFromTheListAndTheKeyboard() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int first = w.backend.add("cube");
+        const int second = w.backend.add("sphere");
+        const int third = w.backend.add("cone");
+
+        QTRY_VERIFY(w.item("row0"));
+        w.click(w.item("row0"));
+        QCOMPARE(w.backend.selectedId(), first);
+        QVERIFY(!w.item("noSelection")->isVisible());
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QCOMPARE(w.backend.selectedId(), second);
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QCOMPARE(w.backend.selectedId(), third);
+        QTest::keyClick(w.window, Qt::Key_Up);
+        QCOMPARE(w.backend.selectedId(), second);
+        QTest::keyClick(w.window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(w.backend.selectedId(), first);
+        w.click(w.item("row2"));
+        QCOMPARE(w.backend.selectedId(), third);
+
+        // Escape clears the selection, and the properties say so.
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.backend.selectedId(), -1);
+        QVERIFY(w.item("noSelection")->isVisible());
+
+        // The status line counts the objects.
+        QCOMPARE(w.item("statusCount")->property("text").toString(), QString("3 objects"));
+        w.backend.remove(first);
+        w.backend.remove(second);
+        QCOMPARE(w.item("statusCount")->property("text").toString(), QString("1 object"));
+        QCOMPARE(w.item("statusFile")->property("text").toString(), QString("Untitled"));
+        QVERIFY(w.clean());
+    }
+
+    void windowDuplicatesAndRemoves() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube");
+        w.backend.setColor(cube, QColor("#123456"));
+
+        QTest::keyClick(w.window, Qt::Key_D, Qt::ShiftModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QVERIFY(w.backend.selectedId() != cube);
+        QCOMPARE(w.backend.selected().value("color").value<QColor>(), QColor("#123456"));
+
+        QTest::keyClick(w.window, Qt::Key_Delete);
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.selectedId(), -1);
+        // With nothing selected there is nothing to remove.
+        QTest::keyClick(w.window, Qt::Key_Delete);
+        QCOMPARE(w.backend.count(), 1);
+        w.backend.select(cube);
+        QTest::keyClick(w.window, Qt::Key_Backspace);
+        QCOMPARE(w.backend.count(), 0);
+        QTRY_VERIFY(w.item("emptyList")->isVisible());
+        QVERIFY(w.clean());
+    }
+
+    void editingAFieldChangesTheBackend() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", QVector3D(1, 0.5f, 0));
+        QQuickItem *x = w.item("positionX");
+        QCOMPARE(x->property("text").toString(), QString("1.00"));
+
+        // Return commits the number and gives the keyboard back.
+        w.click(x);
+        QVERIFY(x->hasActiveFocus());
+        QVERIFY(w.window->property("typing").toBool());
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("2.5");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(2.5f, 0.5f, 0));
+        QVERIFY(!x->hasActiveFocus());
+        QVERIFY(!w.window->property("typing").toBool());
+        QCOMPARE(x->property("text").toString(), QString("2.50"));
+
+        // Leaving a field commits it too.
+        QQuickItem *scaleZ = w.item("scaleZ");
+        w.click(scaleZ);
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        w.click(w.item("rotationY"));
+        QCOMPARE(w.backend.get(cube).value("scale").value<QVector3D>(), QVector3D(1, 1, 3));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("45");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("rotation").value<QVector3D>(), QVector3D(0, 45, 0));
+
+        // Something that isn't a number changes nothing.
+        w.click(x);
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("abc");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(2.5f, 0.5f, 0));
+        QCOMPARE(x->property("text").toString(), QString("2.50"));
+
+        // F2 puts the keyboard in the name, all of it selected.
+        QTest::keyClick(w.window, Qt::Key_F2);
+        QVERIFY(w.item("nameField")->hasActiveFocus());
+        w.type("Box");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Box"));
+
+        // The color, as hex and from a swatch.
+        w.click(w.item("colorField"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("#ff8000");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#ff8000"));
+        w.click(w.item("swatch0"));
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), w.theme.colors().value("red").value<QColor>());
+
+        // An edit belongs to the object it started on, even when a click in
+        // the list selects another before it is committed.
+        const int sphere = w.backend.add("sphere");
+        w.click(w.item("positionY"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("7");
+        w.click(w.item("row0"));
+        QCOMPARE(w.backend.selectedId(), cube);
+        QCOMPARE(w.backend.get(sphere).value("position").value<QVector3D>().y(), 7.0f);
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>().y(), 0.5f);
+        QCOMPARE(w.item("positionY")->property("text").toString(), QString("0.50"));
+        QVERIFY(w.clean());
+    }
+
+    void aClickInTheViewportEndsTyping() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        // The viewport says nothing about rendering yet, which counts as able.
+        QVERIFY(!w.item("noRenderer")->isVisible());
+        const int cube = w.backend.add("cube");
+        w.click(w.item("positionZ"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("4");
+        QVERIFY(w.window->property("typing").toBool());
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, QPoint(100, 100));
+        QVERIFY(w.viewport()->hasActiveFocus());
+        QVERIFY(!w.window->property("typing").toBool());
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>().z(), 4.0f);
+        QVERIFY(w.clean());
+    }
+
+    void escapeRestoresAField() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube");
+        QQuickItem *y = w.item("positionY");
+        w.click(y);
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("9");
+        QCOMPARE(y->property("text").toString(), QString("9"));
+
+        // Escape puts the old value back, changes nothing, and gives the
+        // keyboard back to the window, keeping the selection.
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(y->property("text").toString(), QString("0.00"));
+        QVERIFY(!y->hasActiveFocus());
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D());
+        QCOMPARE(w.backend.selectedId(), cube);
+        // And the window's keys work again: the next Escape clears it.
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.backend.selectedId(), -1);
+
+        w.backend.select(cube);
+        QTest::keyClick(w.window, Qt::Key_F2);
+        w.type("Gone");
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.item("nameField")->property("text").toString(), QString("Cube"));
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Cube"));
+        QVERIFY(w.clean());
+    }
+
+    void shortcutsAreDeadWhileTyping() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube");
+        QTest::keyClick(w.window, Qt::Key_F2);
+        QQuickItem *name = w.item("nameField");
+        QVERIFY(name->hasActiveFocus());
+        QCOMPARE(w.viewport()->property("keysEnabled").toBool(), false);
+
+        // Every key goes into the name: none quits, opens a menu, or removes.
+        QTest::keyClick(w.window, Qt::Key_End);
+        w.type("q? gsrx");
+        QTest::keyClick(w.window, Qt::Key_D, Qt::ShiftModifier);
+        QTest::keyClick(w.window, Qt::Key_Backspace);
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QVERIFY(w.window->isVisible());
+        QVERIFY(!w.popup("help")->property("opened").toBool());
+        QVERIFY(!w.popup("addMenu")->property("opened").toBool());
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.selectedId(), cube);
+        // Tab moved on to the next field, committing the name.
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Cubeq? gsrx"));
+        QVERIFY(w.item("positionX")->hasActiveFocus());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QVERIFY(w.viewport()->property("keysEnabled").toBool());
+        QVERIFY(w.clean());
+    }
+
+    void helpOpensAndCloses() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QObject *help = w.popup("help");
+        QTest::keyClick(w.window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
+        QVERIFY(!w.viewport()->property("keysEnabled").toBool());
+        // At the smallest window it still fits, scrolling what doesn't.
+        QCOMPARE(help->property("height").toReal() <= w.window->height(), true);
         // A Material popup animates out: `opened` drops at once, `visible` after.
-        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QTest::keyClick(w.window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(w.window, '?');
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
+        w.window->resize(640, 460);
+        QTest::keyClick(w.window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        QVERIFY(help->property("height").toReal() <= 460 - 32);
+        QVERIFY(help->property("width").toReal() <= 640 - 32);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QVERIFY(w.clean());
+    }
+
+    void unsavedWorkIsAskedAbout() {
+        // The foundation's backend is never dirty, so the window's own
+        // `unsaved` stands in for it here.
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QObject *dialog = w.popup("unsavedDialog");
+        w.backend.add("cube");
+        w.window->setProperty("unsaved", true);
+
+        // Escape keeps the scene.
+        QTest::keyClick(w.window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 1);
+
+        // So does Cancel, and closing the window asks too.
+        w.window->close();
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(w.window->isVisible());
+        w.click(w.item("cancelButton"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(w.window->isVisible());
+
+        // Discard goes ahead.
+        QTest::keyClick(w.window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        w.click(w.item("discardButton"));
+        QTRY_COMPARE(w.backend.count(), 0);
+
+        // Nothing unsaved, nothing asked.
+        w.backend.add("cube");
+        w.window->setProperty("unsaved", false);
+        QTest::keyClick(w.window, Qt::Key_N, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 0);
+        QVERIFY(!dialog->property("opened").toBool());
+        QVERIFY(w.clean());
+    }
+
+    void numbersFollowTheLanguage() {
+        WindowUnderTest w("da");
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", QVector3D(1.5f, 0, 0));
+        QQuickItem *x = w.item("positionX");
+        QCOMPARE(x->property("text").toString(), QString("1,50"));
+        QCOMPARE(w.item("statusCount")->property("text").toString(), QString("1 objekt"));
+
+        w.click(x);
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("-2,25");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>().x(), -2.25f);
+        QCOMPARE(x->property("text").toString(), QString("-2,25"));
+
+        // A switch to English re-renders the numbers.
+        QVERIFY(write(w.dir.filePath("language"), "en\n"));
+        QTRY_COMPARE(x->property("text").toString(), QString("-2.25"));
+        QVERIFY(w.clean());
     }
 };
 

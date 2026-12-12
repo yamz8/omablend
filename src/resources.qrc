@@ -2,6 +2,15 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="Viewport.qml">Viewport.qml</file>
+        <file alias="AddMenu.qml">AddMenu.qml</file>
+        <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="KindMark.qml">KindMark.qml</file>
+        <file alias="ObjectList.qml">ObjectList.qml</file>
+        <file alias="PropertyField.qml">PropertyField.qml</file>
+        <file alias="PropertyPanel.qml">PropertyPanel.qml</file>
+        <file alias="StatusLine.qml">StatusLine.qml</file>
+        <file alias="UnsavedDialog.qml">UnsavedDialog.qml</file>
+        <file alias="VectorFields.qml">VectorFields.qml</file>
         <file alias="omablend.svg">../share/omablend.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

@@ -1,0 +1,162 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// The selected object's properties: its name, its transform as X/Y/Z fields,
+// and its color, as swatches from the theme and a hex field. With nothing
+// selected it says so.
+Item {
+    id: panel
+
+    property Item keyHome
+    readonly property var selected: backend.selected
+    readonly property bool hasSelection: selected.id !== undefined
+    // The height the properties want, so the panel can give the list the rest.
+    implicitHeight: hasSelection ? form.implicitHeight : empty.implicitHeight + 32
+
+    // F2: put the keyboard in the name field with the name selected.
+    function rename() {
+        if (!hasSelection)
+            return
+        nameField.forceActiveFocus()
+        nameField.selectAll()
+    }
+
+    Label {
+        id: empty
+        objectName: "noSelection"
+        anchors.centerIn: parent
+        width: parent.width - 32
+        visible: !panel.hasSelection
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        text: qsTr("Nothing is selected. Click an object or press Tab.")
+        color: theme.colors.muted
+    }
+
+    ColumnLayout {
+        id: form
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        visible: panel.hasSelection
+        spacing: 10
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 4
+            Label {
+                text: qsTr("Name")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            PropertyField {
+                id: nameField
+                objectName: "nameField"
+                Layout.fillWidth: true
+                keyHome: panel.keyHome
+                shown: panel.hasSelection ? panel.selected.name : ""
+                onCommit: (id, text) => backend.rename(id, text)
+            }
+        }
+
+        VectorFields {
+            Layout.fillWidth: true
+            which: "position"
+            title: qsTr("Position")
+            value: panel.selected.position
+            keyHome: panel.keyHome
+        }
+        VectorFields {
+            Layout.fillWidth: true
+            which: "rotation"
+            title: qsTr("Rotation (degrees)")
+            value: panel.selected.rotation
+            keyHome: panel.keyHome
+        }
+        VectorFields {
+            Layout.fillWidth: true
+            which: "scale"
+            title: qsTr("Scale")
+            value: panel.selected.scale
+            keyHome: panel.keyHome
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Label {
+                text: qsTr("Color")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+
+            // The theme's own colors, so a scene made on one theme suits it.
+            // A swatch sets the color it shows now; switching themes later
+            // doesn't repaint the scene.
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: [theme.colors.red, theme.colors.orange, theme.colors.yellow, theme.colors.green,
+                        theme.colors.cyan, theme.colors.blue, theme.colors.magenta, theme.foreground]
+                    delegate: Rectangle {
+                        id: swatch
+                        required property color modelData
+                        required property int index
+                        readonly property bool current: panel.hasSelection && Qt.colorEqual(panel.selected.color, modelData)
+                        objectName: "swatch" + index
+                        width: 22
+                        height: 22
+                        radius: Math.min(4, theme.radius)
+                        color: modelData
+                        border.width: current ? 2 : 1
+                        border.color: current ? theme.foreground : theme.colors.selection
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                panel.keyHome.forceActiveFocus()
+                                backend.setColor(backend.selectedId, swatch.modelData)
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Rectangle {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    radius: Math.min(4, theme.radius)
+                    color: panel.hasSelection ? panel.selected.color : "transparent"
+                    border.width: 1
+                    border.color: theme.colors.selection
+                }
+                PropertyField {
+                    objectName: "colorField"
+                    Layout.fillWidth: true
+                    keyHome: panel.keyHome
+                    shown: panel.hasSelection ? String(panel.selected.color) : ""
+                    placeholderText: "#rrggbb"
+                    onCommit: (id, text) => panel.applyColor(id, text)
+                }
+            }
+        }
+    }
+
+    // A hex color with or without its #, six digits or three. Anything else
+    // is ignored and the field shows the color it had.
+    function applyColor(id, text) {
+        let hex = text.trim().replace(/^#/, "")
+        if (/^[0-9a-fA-F]{3}$/.test(hex))
+            hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2]
+        if (!/^[0-9a-fA-F]{6}$/.test(hex))
+            return
+        const channel = at => parseInt(hex.substr(at, 2), 16) / 255
+        backend.setColor(id, Qt.rgba(channel(0), channel(2), channel(4), 1))
+    }
+}

@@ -1,0 +1,141 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// The menu Space opens: the kinds of object there are, chosen with Up, Down
+// and Return, a digit, or a click. It opens where the pointer is, or in the
+// middle of the window.
+Popup {
+    id: menu
+
+    property bool rightToLeft: false
+    property int current: 0
+
+    // The chosen kind, for the window to add.
+    signal chosen(string kind)
+
+    parent: Overlay.overlay
+    modal: true
+    dim: false
+    focus: true
+    padding: 6
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    background: Rectangle {
+        color: theme.background
+        border.color: theme.colors.selection
+        radius: theme.radius
+    }
+
+    // At a point in the window when one is given, else in the middle; kept
+    // inside the window either way.
+    function openAt(point) {
+        current = 0
+        const w = implicitWidth, h = implicitHeight
+        const area = parent
+        const x = point ? point.x : (area.width - w) / 2
+        const y = point ? point.y : (area.height - h) / 2
+        menu.x = Math.max(8, Math.min(x, area.width - w - 8))
+        menu.y = Math.max(8, Math.min(y, area.height - h - 8))
+        open()
+    }
+
+    function choose(index) {
+        if (index < 0 || index >= backend.kinds.length)
+            return
+        const kind = backend.kinds[index]
+        close()
+        chosen(kind)
+    }
+
+    function kindName(kind) {
+        const names = {
+            cube: qsTr("Cube"),
+            sphere: qsTr("Sphere"),
+            cylinder: qsTr("Cylinder"),
+            cone: qsTr("Cone"),
+            torus: qsTr("Torus"),
+            plane: qsTr("Plane")
+        }
+        return names[kind] || kind
+    }
+
+    // Each key is its own Shortcut, enabled only while the menu is open, so
+    // none of them collides with the window's own Up and Down.
+    Shortcut { sequence: "Up"; enabled: menu.opened; onActivated: menu.current = (menu.current + backend.kinds.length - 1) % backend.kinds.length }
+    Shortcut { sequence: "Down"; enabled: menu.opened; onActivated: menu.current = (menu.current + 1) % backend.kinds.length }
+    Shortcut { sequence: "Return"; enabled: menu.opened; onActivated: menu.choose(menu.current) }
+    Shortcut { sequence: "Enter"; enabled: menu.opened; onActivated: menu.choose(menu.current) }
+    Shortcut { sequence: "Space"; enabled: menu.opened; onActivated: menu.choose(menu.current) }
+    Shortcut { sequence: "1"; enabled: menu.opened; onActivated: menu.choose(0) }
+    Shortcut { sequence: "2"; enabled: menu.opened; onActivated: menu.choose(1) }
+    Shortcut { sequence: "3"; enabled: menu.opened; onActivated: menu.choose(2) }
+    Shortcut { sequence: "4"; enabled: menu.opened; onActivated: menu.choose(3) }
+    Shortcut { sequence: "5"; enabled: menu.opened; onActivated: menu.choose(4) }
+    Shortcut { sequence: "6"; enabled: menu.opened; onActivated: menu.choose(5) }
+
+    ColumnLayout {
+        spacing: 2
+        // A popup is not an Item and doesn't inherit the window's
+        // mirroring, so its content opts in.
+        LayoutMirroring.enabled: menu.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.topMargin: 4
+            Layout.bottomMargin: 4
+            text: qsTr("Add")
+            font.pixelSize: 12
+            color: theme.colors.muted
+        }
+
+        Repeater {
+            model: backend.kinds
+            delegate: Rectangle {
+                id: entry
+                required property string modelData
+                required property int index
+                readonly property bool current: menu.current === index
+                objectName: "add_" + modelData
+                Layout.fillWidth: true
+                implicitWidth: entryRow.implicitWidth + 24
+                implicitHeight: 32
+                radius: Math.min(4, theme.radius)
+                color: current ? theme.accent : "transparent"
+
+                RowLayout {
+                    id: entryRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 14
+                    spacing: 10
+                    Label {
+                        text: entry.index + 1
+                        font.pixelSize: 12
+                        color: entry.current ? theme.accentForeground : theme.colors.muted
+                    }
+                    KindMark {
+                        kind: entry.modelData
+                        color: entry.current ? theme.accentForeground : theme.foreground
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 110
+                        text: menu.kindName(entry.modelData)
+                        color: entry.current ? theme.accentForeground : theme.foreground
+                    }
+                }
+                HoverHandler {
+                    onHoveredChanged: if (hovered) menu.current = entry.index
+                }
+                TapHandler {
+                    onTapped: menu.choose(entry.index)
+                }
+            }
+        }
+    }
+}
