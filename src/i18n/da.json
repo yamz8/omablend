@@ -57,7 +57,7 @@
   "Material": "Materiale",
   "Material preview": "Materialvisning",
   "Metallic": "Metallisk",
-  "Name and transform edit %1. A color or material goes to all of them.": "Navn og transformation gælder %1. En farve eller et materiale gælder dem alle.",
+  "Name and transform edit %1. A color goes to all of them, a material to those with a surface.": "Navn og transformation gælder %1. En farve gælder dem alle, et materiale dem med en overflade.",
   "Next view: solid, wireframe, material": "Næste visning: massiv, trådmodel, materiale",
   "Nudge the number being typed": "Skub tallet, der skrives, lidt",
   "Pick the shading, once Tab is on it": "Vælg skygningen, når Tab står på den",

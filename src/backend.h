@@ -407,9 +407,11 @@ public:
     // Lights and cameras.
     QStringList lightAndCameraKindList() const { return lightAndCameraKinds(); }
     int lightCount() const { return m_stage.lights; }
-    // The scene is lit by its own lights once it has a visible one; until
-    // then the viewport and renders use the built-in studio lighting, so a
-    // scene is never black. A hidden light doesn't count.
+    // The scene has a visible light of its own. The viewport's material
+    // preview and renders are then lit by the scene's lights; until then
+    // they use the built-in studio lighting, so a scene is never black. The
+    // solid and wireframe views always use the studio lighting (see
+    // Viewport.qml's sceneLights). A hidden light doesn't count.
     bool sceneLit() const { return m_stage.lights > 0; }
     int cameraCount() const { return m_stage.cameras; }
     // The camera marked active, or else the first in the list, or -1.

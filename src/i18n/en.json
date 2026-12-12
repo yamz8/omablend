@@ -57,7 +57,7 @@
   "Material": "Material",
   "Material preview": "Material preview",
   "Metallic": "Metallic",
-  "Name and transform edit %1. A color or material goes to all of them.": "Name and transform edit %1. A color or material goes to all of them.",
+  "Name and transform edit %1. A color goes to all of them, a material to those with a surface.": "Name and transform edit %1. A color goes to all of them, a material to those with a surface.",
   "Next view: solid, wireframe, material": "Next view: solid, wireframe, material",
   "Nudge the number being typed": "Nudge the number being typed",
   "Pick the shading, once Tab is on it": "Pick the shading, once Tab is on it",

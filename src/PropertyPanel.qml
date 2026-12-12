@@ -71,7 +71,7 @@ Item {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
-                text: qsTr("Name and transform edit %1. A color or material goes to all of them.").arg(panel.hasSelection ? panel.selected.name : "")
+                text: qsTr("Name and transform edit %1. A color goes to all of them, a material to those with a surface.").arg(panel.hasSelection ? panel.selected.name : "")
                 font.pixelSize: 12
                 color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
             }

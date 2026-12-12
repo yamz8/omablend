@@ -1681,11 +1681,18 @@ private slots:
 
         // While it is held the window's single keys wait, and Escape takes
         // the drag back; the rest of it, to the release, changes nothing.
-        // (Taking the step back can move the panel; find the slider again.)
+        // (Taking the step back can move the panel; bring the section into
+        // view again and find the slider there.)
         w.backend.selectAll();
+        QTest::qWait(50);
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 11; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_Escape);
         QTest::qWait(50);
         const QPoint start = slider->mapToScene(QPointF(slider->width() * 0.2, y)).toPoint();
         const QPoint end = slider->mapToScene(QPointF(slider->width() - 2, y)).toPoint();
+        QVERIFY(start.y() > 0 && start.y() < w.window->height() - 28);
         QTest::mousePress(w.window, Qt::LeftButton, {}, start);
         for (int i = 1; i <= 4; ++i)
             QTest::mouseMove(w.window, start + (end - start) * i / 8);
@@ -2255,8 +2262,9 @@ private slots:
 
     void theGridGivesWayToTheGround() {
         // A plane on the ground hides the grid rather than tying with it in
-        // depth: the grid is drawn a step beyond the ground, growing with
-        // the distance. Only the GPU draws it, so this checks it is wired.
+        // depth: the grid is pushed back along the line of sight, more with
+        // the distance and at grazing angles. Only the GPU draws it, so this
+        // checks it is wired.
         Flow w;
         QVERIFY(w.load());
         auto *material = w.viewport()->findChild<QObject *>("gridMaterial");
@@ -2267,7 +2275,9 @@ private slots:
         QFile shader(":/grid.vert");
         QVERIFY(shader.open(QIODevice::ReadOnly));
         const QByteArray code = shader.readAll();
-        QVERIFY(code.contains("groundStep * distance(CAMERA_POSITION"));
+        QVERIFY(code.contains("groundStep * length(sight)"));
+        // Along the line of sight, so the lines stay on their pixels.
+        QVERIFY(code.contains("CAMERA_POSITION + sight * (1.0 + push)"));
         QVERIFY(QFile::exists(":/grid.frag"));
         QVERIFY(w.clean());
     }
