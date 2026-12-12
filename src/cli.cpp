@@ -307,9 +307,10 @@ QString objectName(const Backend &backend, int id) {
 
 int render(const QStringList &arguments) {
     Command command("render",
-                    "Render the scene from its active camera to a PNG, at the scene's render size and background, with "
-                    "the scene's lights (or the window's studio lighting when it has none), shadows, ambient "
-                    "occlusion and antialiasing. Hidden objects aren't drawn. Needs a GPU: Qt Quick 3D draws nothing "
+                    "Render the scene from its active camera to a PNG, at the scene's render size and background, as "
+                    "the window's material preview shows it: each object's material, metal reflecting a studio image "
+                    "and emission glowing, lit by the scene's lights (or the studio's key light when it has none), "
+                    "with shadows, ambient occlusion and antialiasing. Hidden objects aren't drawn. Needs a GPU: Qt Quick 3D draws nothing "
                     "on the software renderer, and the command says so rather than writing a blank image.");
     command.scene();
     command.parser.addPositionalArgument("output", "The image to write, ending in .png", "<out.png>");

@@ -1,0 +1,172 @@
+![Omablend showing a few primitives with metal, clay and glowing materials under a sun, in the material preview](docs/screenshot.png)
+
+# Omablend
+
+Omablend is a small 3D modeler for Omarchy, driven from the keyboard the way
+Blender is: add primitives, move, rotate and scale them with G, R and S, shape
+their meshes in edit mode, give them materials, light the scene, and render a
+camera's view to a PNG. A scene is one readable `.omablend` JSON file, and a
+command line checks, exports, imports and renders scenes without opening the
+window, so coding agents can work with them too. It follows the Omarchy theme
+and language live.
+
+## What it does, and doesn't
+
+It does:
+
+- Primitives (cube, sphere, cylinder, cone, torus, plane), each with its own
+  polygon mesh.
+- Edit mode on vertices, edges and faces: move, rotate, scale, extrude,
+  subdivide, delete.
+- Multi-selection by click, Shift+click and box; hiding and showing objects;
+  undo and redo.
+- Materials: colour, metallic, roughness, emission, and flat, smooth or
+  automatic shading.
+- Solid, wireframe and material preview views.
+- Sun, point and spot lights, and cameras; looking through the active camera.
+- Rendering the camera's view to PNG, with the materials, shadows, ambient
+  occlusion and a glow around emissive objects.
+- OBJ import, and export to OBJ (with its `.mtl`), glTF (`.glb`) and STL.
+
+It doesn't do modifiers, animation, textures or UV mapping, sculpting,
+booleans, or any rendering beyond the real-time one above.
+
+## Lights and the views
+
+Solid and wireframe always use a built-in studio lighting, so modelling looks
+the same whatever the scene's lights do. The material preview (`Z` twice) and
+the render use the scene's own lights once it has a visible one, with a dim
+studio image behind them for metal to reflect, and the studio lighting when it
+has none, so a scene is never black. Emissive objects glow in both.
+
+## Keys
+
+`?` shows all of these in the window.
+
+### Objects
+
+| Key | Action |
+| --- | --- |
+| `Space` | Add an object |
+| `Shift+D` | Duplicate the selection |
+| `Delete` | Remove the selection |
+| `↓` / `↑` | Select the next / previous object |
+| `Tab` | Edit the active object's mesh |
+| `F2` | Rename the active object |
+| Click / Shift+click | Select an object / add or remove one |
+| Drag / Shift+drag | Select / add what a box takes in |
+| `A` | Select all |
+| `Alt+A`, `Esc` | Select none |
+| `H` | Hide the selection |
+| `Alt+H` | Show every object |
+
+### Move, rotate, scale
+
+| Key | Action |
+| --- | --- |
+| `G` / `R` / `S` | Move / rotate / scale the selection |
+| `X` `Y` `Z` | Lock to an axis |
+| `Ctrl` | Snap while held |
+| `Return`, click | Confirm |
+| `Esc`, right click, `Ctrl+Z` | Cancel |
+
+### View
+
+| Key | Action |
+| --- | --- |
+| `1` `3` `7` | Front, side, and top view |
+| `Alt+1` `3` `7` | The same, in edit mode too |
+| `Home` | Show the whole scene |
+| `.` | Frame the selection |
+| `Z` / `Shift+Z` | Next / previous view: solid, wireframe, material preview |
+| Middle drag, Alt+drag | Orbit |
+| Shift+middle drag | Pan |
+| Wheel | Zoom |
+
+### Lights and camera
+
+| Key | Action |
+| --- | --- |
+| `Space`, then `7` `8` `9` `0` | Add a sun, point light, spot light, or camera |
+| `0` | Look through the camera, or back |
+| `Ctrl+Alt+0` | Put the camera at this view |
+| `Ctrl+0` | Make the selected camera the one that renders |
+| `F12` | Render the camera's view to a PNG |
+
+### Properties
+
+| Key | Action |
+| --- | --- |
+| `F2`, `Tab` | Into the fields, and on to the next |
+| `↑` `↓` | Nudge the number being typed |
+| `←` `→`, `1` `2` `3` | Pick the shading, once Tab is on it |
+| `Esc` | Put back what was typed, or a slider's drag |
+
+### Edit mode
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Back to object mode |
+| `1` `2` `3` | Pick vertices, edges, or faces |
+| Click / Shift+click | Select a vertex, edge, or face / add or remove one |
+| `A` | Select all |
+| `Alt+A`, `Esc` | Select none |
+| `G` `R` `S` | Move, rotate, or scale the selection |
+| `E` | Extrude, then move along the normal |
+| `W` | Subdivide the selected faces |
+| `X`, `Delete` | Delete the selection |
+
+### Scene
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+N` | New scene |
+| `Ctrl+O` | Open a scene |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
+| `Ctrl+E` | Export as OBJ, glTF, or STL |
+| `Ctrl+I` | Import an OBJ |
+| `?` | Show or hide the shortcuts |
+| `Q` | Quit |
+
+## Command line
+
+```sh
+omablend scene.omablend                        # open the window
+omablend check scene.omablend --json           # validate and list the objects
+omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
+omablend import model.obj model.omablend       # an OBJ as a new scene
+omablend render scene.omablend out.png         # the active camera's view
+omablend skill install                         # the skill for coding agents
+```
+
+Every command takes `--json`, exits 0 or 1, and writes errors to stderr;
+`omablend help <command>` lists its options. `omablend skill` prints the
+scene format for agents.
+
+## Building and testing
+
+Omablend is C++ with Qt 6 (Quick, Quick Controls, Quick 3D) and CMake.
+
+```sh
+bin/build                                 # into build/
+bin/test                                  # builds, then runs every suite offscreen
+cmake --install build --prefix ~/.local   # the binary, launcher entry and icon
+```
+
+The tests run on Qt's software renderer, where Qt Quick 3D draws nothing, so
+they check the scene, the window and its keys rather than pixels.
+
+## Limits worth knowing
+
+- Rendering needs a GPU. In the window F12 says so when it can't draw; the
+  command line reaches the GPU through an X display (XWayland on a Wayland
+  desktop), so `DISPLAY` must be set, and it fails rather than write a blank
+  picture.
+- A render is at most 4096 pixels on a side.
+- An OBJ import is at most 64 MiB.
+- Translations are English and Danish.
+
+## License
+
+MIT; see [LICENSE](LICENSE).
