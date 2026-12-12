@@ -6,8 +6,23 @@ void MeshGeometry::setMesh(const QVariant &value) {
         return;
     m_mesh = mesh;
     m_built = true;
+    rebuild();
+    emit meshChanged();
+}
 
-    const Mesh triangles = triangulate(mesh);
+void MeshGeometry::setShading(const QString &name) {
+    Shading shading = Shading::Auto;
+    if (!shadingFromName(name, &shading) || shading == m_shading)
+        return;
+    m_shading = shading;
+    // Before the mesh arrives there is nothing to shade yet.
+    if (m_built)
+        rebuild();
+    emit shadingChanged();
+}
+
+void MeshGeometry::rebuild() {
+    const Mesh triangles = triangulate(m_mesh, m_shading);
     clear();
 
     // Position then normal, three floats each, for every vertex.
@@ -33,5 +48,4 @@ void MeshGeometry::setMesh(const QVariant &value) {
     addAttribute(Attribute::NormalSemantic, 3 * sizeof(float), Attribute::F32Type);
     addAttribute(Attribute::IndexSemantic, 0, Attribute::U32Type);
     update();
-    emit meshChanged();
 }

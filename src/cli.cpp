@@ -100,18 +100,31 @@ int check(const QStringList &arguments) {
                                    {"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb
                                                                                            : QColor::HexArgb)},
                                    {"vertices", int(object.mesh.vertices.size())},
-                                   {"faces", int(object.mesh.faces.size())}};
+                                   {"faces", int(object.mesh.faces.size())},
+                                   {"metallic", object.material.metallic},
+                                   {"roughness", object.material.roughness},
+                                   {"emission", object.material.emission},
+                                   {"shading", shadingName(object.material.shading)}};
         }
         print({{"ok", true}, {"file", backend.filePath()}, {"version", sceneVersion}, {"objects", objects}});
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
     for (const SceneObject &object : backend.objects()) {
-        print(stdout, QString("  %1 (%2)  position %3  rotation %4  scale %5  %6  %7 vertices, %8 faces")
-                          .arg(object.name, object.kind, toText(object.position), toText(object.rotation),
-                               toText(object.scale), object.color.name())
-                          .arg(object.mesh.vertices.size())
-                          .arg(object.mesh.faces.size()));
+        QString line = QString("  %1 (%2)  position %3  rotation %4  scale %5  %6  %7 vertices, %8 faces")
+                           .arg(object.name, object.kind, toText(object.position), toText(object.rotation),
+                                toText(object.scale), object.color.name())
+                           .arg(object.mesh.vertices.size())
+                           .arg(object.mesh.faces.size());
+        // The material only when it isn't the plain default, as the file does.
+        const SurfaceMaterial &material = object.material;
+        if (!material.isDefault())
+            line += QString("  metallic %1  roughness %2  emission %3  %4 shading")
+                        .arg(material.metallic)
+                        .arg(material.roughness)
+                        .arg(material.emission)
+                        .arg(shadingName(material.shading));
+        print(stdout, line);
     }
     return 0;
 }
@@ -213,8 +226,15 @@ int importObj(const QStringList &arguments) {
     if (!backend.importObj(input))
         return refuse(backend.error());
     QDir().mkpath(QFileInfo(output).absolutePath());
+    const int dropped = backend.droppedFaces();
     if (!backend.saveAs(output))
         return refuse(backend.error());
+    // Faces left out aren't a failure, but whoever runs it should hear of it.
+    if (dropped > 0)
+        print(stderr, QString(dropped == 1 ? "Left out %1 face of %2 that folds back on itself."
+                                           : "Left out %1 faces of %2 that fold back on themselves.")
+                          .arg(dropped)
+                          .arg(QFileInfo(input).fileName()));
     if (json) {
         QJsonArray objects;
         for (const SceneObject &object : backend.objects()) {
@@ -228,7 +248,8 @@ int importObj(const QStringList &arguments) {
         print({{"ok", true},
                {"input", QFileInfo(input).absoluteFilePath()},
                {"file", backend.filePath()},
-               {"objects", objects}});
+               {"objects", objects},
+               {"droppedFaces", dropped}});
     } else {
         print(stdout, QString("Imported %1 from %2 into %3").arg(objectCount(backend.count()), input, output));
     }

@@ -39,6 +39,7 @@ constexpr qint64 maxObjBytes = 64ll * 1024 * 1024;
 struct ObjImport {
     QVector<SceneObject> objects; // Ids left at 0 for the scene to give.
     int droppedFaces = 0;         // Faces that folded back on themselves.
+    QString file;                 // The file's name, for saying so.
     SceneError error;             // The file's name first, then the details.
     bool ok() const { return error.kind == SceneError::None; }
 };

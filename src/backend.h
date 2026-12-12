@@ -13,6 +13,28 @@
 #include "meshedit.h"
 #include "meshes.h"
 
+// How an object's surface looks beyond its colour: how metallic it is and
+// how rough, from 0 to 1, how strongly it glows in its own colour, from 0
+// up, and how its faces are shaded. The defaults look as objects did before
+// there were materials.
+struct SurfaceMaterial {
+    static constexpr float defaultRoughness = 0.6f;
+    // Far brighter than anything needs; a guard against a typo of a few
+    // extra digits rather than a limit anyone should meet.
+    static constexpr float maxEmission = 1000;
+    float metallic = 0;
+    float roughness = defaultRoughness;
+    float emission = 0;
+    Shading shading = Shading::Auto;
+
+    bool isDefault() const { return *this == SurfaceMaterial(); }
+    bool operator==(const SurfaceMaterial &other) const {
+        return metallic == other.metallic && roughness == other.roughness && emission == other.emission
+            && shading == other.shading;
+    }
+    bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
+};
+
 // One object in the scene. Rotation is Euler angles in degrees, applied the
 // way Qt Quick 3D's Node.eulerRotation and QQuaternion::fromEulerAngles(x, y, z)
 // apply them. The scene is Y up, and a primitive at scale 1 is one unit across.
@@ -31,11 +53,13 @@ struct SceneObject {
     // A hidden object isn't drawn or picked in the viewport, but is still
     // saved, listed, and exported.
     bool visible = true;
+    SurfaceMaterial material;
 
     // Everything but the id, which belongs to the running app.
     bool sameContent(const SceneObject &other) const {
         return name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
-            && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible;
+            && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
+            && material == other.material;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
 };
@@ -104,7 +128,8 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(QList<int> selectedIds READ selectedIds NOTIFY selectionChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
     // The active object as a map (id, name, kind, position, rotation, scale,
-    // color, visible), empty with nothing selected. It notifies when the selection
+    // color, visible, metallic, roughness, emission, shading), empty with
+    // nothing selected. It notifies when the selection
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(QStringList kinds READ kinds CONSTANT)
@@ -129,9 +154,14 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(bool hasElements READ hasElements NOTIFY elementsChanged)
     // Whether an OBJ chosen in the file dialog is still being read.
     Q_PROPERTY(bool importing READ importing NOTIFY importingChanged)
+    // Something the last file action did that the user should know of but
+    // that isn't an error, in the user's language, or empty: an import that
+    // left faces out. It goes with the next change to the scene.
+    Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
 
 public:
-    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole };
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
+                MetallicRole, RoughnessRole, EmissionRole, ShadingRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -143,7 +173,9 @@ public:
     // Roles: itemId, itemName, itemKind, itemPosition, itemRotation,
     // itemScale, itemColor, itemSelected (any selected object), itemActive
     // (the active one alone), itemVisible, and itemMesh, the PolyMesh in a
-    // QVariant for MeshGeometry. Prefixed so a delegate's required
+    // QVariant for MeshGeometry; and the material as itemMetallic,
+    // itemRoughness, itemEmission, and itemShading ("auto", "flat",
+    // "smooth"). Prefixed so a delegate's required
     // properties never shadow a Node's own position, rotation, and scale.
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -182,6 +214,10 @@ public:
     QSet<int> coveredFaces() const;
 
     bool importing() const { return m_importing; }
+    QString notice() const;
+    // Faces the last OBJ import left out because they fold back on
+    // themselves; 0 when it left none, or before any import.
+    int droppedFaces() const { return m_droppedFaces; }
 
     // Objects. Each call that changes the scene is one undo step. add() names
     // the object after its kind ("Cube", "Cube 2"), selects it, and returns
@@ -208,6 +244,21 @@ public:
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The object as the map `selected` gives, empty for an unknown id.
     Q_INVOKABLE QVariantMap get(int id) const;
+
+    // Materials, for every listed object, each call one undo step for all of
+    // them and none when nothing changes. field is "metallic", "roughness"
+    // or "emission"; metallic and roughness are held to 0 to 1 and emission
+    // to 0 and up, and anything that isn't a number changes nothing.
+    // shading is "auto", "flat" or "smooth".
+    Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
+    Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
+    // A material value being dragged out on a slider, shown live with no
+    // undo step, any number of times; commitMaterial() makes the whole drag
+    // one step, and cancelMaterial() puts every object back as it began.
+    // It never joins a transform's drag: one still open becomes its own step.
+    Q_INVOKABLE void previewMaterial(const QList<int> &ids, const QString &field, double value);
+    Q_INVOKABLE void commitMaterial();
+    Q_INVOKABLE void cancelMaterial();
 
     // A transform being dragged out in the viewport: previewTransform() shows
     // it live without an undo step, any number of times; commitTransform()
@@ -311,6 +362,7 @@ signals:
     void elementModeChanged();
     void elementsChanged();
     void importingChanged();
+    void noticeChanged();
 
 private:
     // The scene as an undo step keeps it: the objects, and the selection as a
@@ -333,7 +385,9 @@ private:
     Snapshot snapshot() const;
     void record(const Snapshot &before);
     void finishDrag();
-    void beginDrag(const QSet<int> &ids);
+    void beginDrag(const QSet<int> &ids, bool material = false);
+    void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
+    void setNotice(int droppedFaces, const QString &file);
     void cancelDrag();
     void setSelection(const QSet<int> &ids, int active);
     void pruneSelection();
@@ -369,6 +423,8 @@ private:
     // from before the drag.
     QSet<int> m_dragIds;
     Snapshot m_dragStart;
+    // Whether the open drag is a material slider's rather than a transform's.
+    bool m_materialDrag = false;
 
     // The objects as last saved or opened, to tell dirty by content. A
     // mesh shares its data with the saved copy until it changes, so the
@@ -388,4 +444,7 @@ private:
     // What an "export" through the dialog writes: "obj", "glb" or "stl".
     QString m_exportFormat = QStringLiteral("obj");
     bool m_importing = false;
+    // The notice: faces an import dropped, and the file's name.
+    int m_droppedFaces = 0;
+    QString m_noticeFile;
 };

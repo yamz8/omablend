@@ -36,6 +36,14 @@ struct Mesh {
 // caps stay flat with no setting on the object.
 constexpr float smoothAngle = 40;
 
+// How an object's faces are shaded: Auto smooths across edges gentler than
+// smoothAngle, Flat leaves every face faceted, and Smooth blends across
+// every edge. Written in files as "auto", "flat" and "smooth".
+enum class Shading { Auto, Flat, Smooth };
+QString shadingName(Shading shading);
+// False for a name that is none of the three.
+bool shadingFromName(const QString &name, Shading *shading);
+
 // "cube", "sphere", "cylinder", "cone", "torus", "plane", in the order the
 // app offers them.
 QStringList meshKinds();
@@ -57,12 +65,14 @@ QVector3D faceCenter(const PolyMesh &mesh, int face);
 
 // The normal at each corner of each face (normals[face][corner]): the mean
 // of the faces around the corner's vertex that lie within smoothAngle of
-// this one, each weighted by its angle at the vertex.
-QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh);
+// this one, each weighted by its angle at the vertex. Flat shading gives
+// every corner its face's own normal, and Smooth takes in every face around
+// the vertex.
+QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading = Shading::Auto);
 
 // Each face cut into triangles, with the corner normals. A corner keeps one
 // position for every distinct normal at its vertex.
-Mesh triangulate(const PolyMesh &mesh);
+Mesh triangulate(const PolyMesh &mesh, Shading shading = Shading::Auto);
 
 // triangulate(makePrimitive(kind)).
 Mesh makeMesh(const QString &kind);

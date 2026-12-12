@@ -235,7 +235,7 @@ QVector3D faceCenter(const PolyMesh &mesh, int face) {
     return corners.isEmpty() ? sum : sum / float(corners.size());
 }
 
-QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh) {
+QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading) {
     const qsizetype faceCount = mesh.faces.size();
     QVector<QVector3D> normals(faceCount);
     for (int f = 0; f < faceCount; ++f)
@@ -257,7 +257,9 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh) {
         }
     }
 
-    const float limit = std::cos(smoothAngle * Pi / 180);
+    // How alike two faces' directions must be to share a normal: exactly
+    // alike for flat, anything at all for smooth.
+    const float limit = shading == Shading::Flat ? 2.0f : shading == Shading::Smooth ? -2.0f : std::cos(smoothAngle * Pi / 180);
     QVector<QVector<QVector3D>> result(faceCount);
     for (int f = 0; f < faceCount; ++f) {
         const QVector<int> &face = mesh.faces[f];
@@ -266,7 +268,7 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh) {
         for (qsizetype c = 0; c < face.size(); ++c) {
             QVector3D sum;
             for (const Corner &corner : std::as_const(around[face[c]]))
-                if (QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit)
+                if (corner.face == f || QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit)
                     sum += normals[corner.face] * corner.angle;
             // A face with no area has no direction of its own to share.
             out[c] = sum.lengthSquared() > 1e-24f ? sum.normalized() : normals[f];
@@ -275,9 +277,9 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh) {
     return result;
 }
 
-Mesh triangulate(const PolyMesh &mesh) {
+Mesh triangulate(const PolyMesh &mesh, Shading shading) {
     Mesh out;
-    const QVector<QVector<QVector3D>> normals = cornerNormals(mesh);
+    const QVector<QVector<QVector3D>> normals = cornerNormals(mesh, shading);
     // The drawn vertices made so far for each mesh vertex, to share one
     // between corners that have the same normal.
     QHash<int, QVector<quint32>> made;
@@ -303,6 +305,25 @@ Mesh triangulate(const PolyMesh &mesh) {
         }
     }
     return out;
+}
+
+QString shadingName(Shading shading) {
+    switch (shading) {
+    case Shading::Flat: return QStringLiteral("flat");
+    case Shading::Smooth: return QStringLiteral("smooth");
+    case Shading::Auto: break;
+    }
+    return QStringLiteral("auto");
+}
+
+bool shadingFromName(const QString &name, Shading *shading) {
+    for (Shading each : {Shading::Auto, Shading::Flat, Shading::Smooth}) {
+        if (name == shadingName(each)) {
+            *shading = each;
+            return true;
+        }
+    }
+    return false;
 }
 
 Mesh makeMesh(const QString &kind) { return triangulate(makePrimitive(kind)); }

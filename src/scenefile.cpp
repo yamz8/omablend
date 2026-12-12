@@ -126,6 +126,18 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects) {
         // written as it always was.
         if (!object.visible)
             entry.insert("visible", false);
+        // The same for the material: only what differs from the default is
+        // written, so a scene with plain objects is written as it always was.
+        const SurfaceMaterial &material = object.material;
+        const SurfaceMaterial plain;
+        if (material.metallic != plain.metallic)
+            entry.insert("metallic", shortest(material.metallic));
+        if (material.roughness != plain.roughness)
+            entry.insert("roughness", shortest(material.roughness));
+        if (material.emission != plain.emission)
+            entry.insert("emission", shortest(material.emission));
+        if (material.shading != plain.shading)
+            entry.insert("shading", shadingName(material.shading));
         list << entry;
     }
     return tidy(QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}})
@@ -193,6 +205,28 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         if (entry.contains("visible") && !entry.value("visible").isBool())
             return bad("visible");
         object.visible = entry.value("visible").toBool(true);
+        // A material field is a number in its range, or left out for the
+        // default; one out of range is refused rather than quietly clamped.
+        auto readNumber = [&](const char *field, float low, float high, float *out) {
+            if (!entry.contains(field))
+                return true;
+            const QJsonValue value = entry.value(field);
+            const double number = value.toDouble();
+            if (!value.isDouble() || !std::isfinite(number) || number < low || number > high)
+                return false;
+            *out = float(number);
+            return true;
+        };
+        if (!readNumber("metallic", 0, 1, &object.material.metallic))
+            return bad("metallic");
+        if (!readNumber("roughness", 0, 1, &object.material.roughness))
+            return bad("roughness");
+        if (!readNumber("emission", 0, SurfaceMaterial::maxEmission, &object.material.emission))
+            return bad("emission");
+        if (entry.contains("shading")
+            && (!entry.value("shading").isString()
+                || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
+            return bad("shading");
         if (version.toDouble() < 2 || !entry.contains("mesh"))
             object.mesh = makePrimitive(object.kind);
         else if (!meshFromJson(entry.value("mesh"), &object.mesh))

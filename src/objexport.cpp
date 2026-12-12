@@ -62,6 +62,15 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         mtl += QString("\nnewmtl %1\nKa 0 0 0\nKd %2 %3 %4\nKs 0 0 0\nd %5\nillum 1\n")
                    .arg(name, number(color.redF()), number(color.greenF()), number(color.blueF()),
                         number(color.alphaF()));
+        // The material as far as MTL goes: roughness and metallic in the
+        // PBR extension's Pr and Pm, which Blender and others read, and a
+        // glow as Ke, the colour it gives off.
+        const SurfaceMaterial &surface = object.material;
+        mtl += QString("Pr %1\nPm %2\n").arg(number(surface.roughness), number(surface.metallic));
+        if (surface.emission > 0)
+            mtl += QString("Ke %1 %2 %3\n")
+                       .arg(number(color.redF() * surface.emission), number(color.greenF() * surface.emission),
+                            number(color.blueF() * surface.emission));
 
         // Scale, then rotate, then translate, as Qt Quick 3D's Node does.
         const QQuaternion rotation = QQuaternion::fromEulerAngles(object.rotation);
@@ -87,8 +96,8 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             obj += "v " + number(v.x()) + ' ' + number(v.y()) + ' ' + number(v.z()) + '\n';
         }
         // A normal for each corner, as drawn: shared along smooth faces and
-        // split along sharp edges. Each distinct one is written once.
-        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh);
+        // split along sharp edges, as the object's shading chooses. Each distinct one is written once.
+        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, object.material.shading);
         QVector<QVector<int>> normalOf(mesh.faces.size());
         QHash<QString, int> written;
         for (qsizetype f = 0; f < mesh.faces.size(); ++f) {

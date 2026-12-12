@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <climits>
+#include <cmath>
 #include <functional>
 
 #include "backend.h"
@@ -726,6 +727,14 @@ private slots:
         QTest::newRow("named color") << scene(QByteArray(cube).replace("#ffffff", "red")) << int(SceneError::BadField);
         QTest::newRow("text visible") << scene(QByteArray(cube) + R"(, "visible": "no")") << int(SceneError::BadField);
         QTest::newRow("object not an object") << QByteArray(R"({"format": "omablend", "version": 1, "objects": [3]})") << int(SceneError::BadField);
+        QTest::newRow("text metallic") << scene(QByteArray(cube) + R"(, "metallic": "1")") << int(SceneError::BadField);
+        QTest::newRow("metallic over 1") << scene(QByteArray(cube) + R"(, "metallic": 1.5)") << int(SceneError::BadField);
+        QTest::newRow("negative roughness") << scene(QByteArray(cube) + R"(, "roughness": -0.1)") << int(SceneError::BadField);
+        QTest::newRow("negative emission") << scene(QByteArray(cube) + R"(, "emission": -1)") << int(SceneError::BadField);
+        QTest::newRow("huge emission") << scene(QByteArray(cube) + R"(, "emission": 1e9)") << int(SceneError::BadField);
+        QTest::newRow("null emission") << scene(QByteArray(cube) + R"(, "emission": null)") << int(SceneError::BadField);
+        QTest::newRow("unknown shading") << scene(QByteArray(cube) + R"(, "shading": "glossy")") << int(SceneError::BadField);
+        QTest::newRow("number shading") << scene(QByteArray(cube) + R"(, "shading": 1)") << int(SceneError::BadField);
     }
 
     void openRejectsWhatIsNotAScene() {
@@ -1053,6 +1062,298 @@ private slots:
         QCOMPARE(finished.last(), QVariantList({"open", false}));
         emit picker.canceled();
         QCOMPARE(finished.last(), QVariantList({"save", false}));
+    }
+
+    // Materials.
+
+    void newObjectsHaveThePlainMaterial() {
+        Backend backend;
+        const int id = backend.add("cube");
+        const QVariantMap object = backend.get(id);
+        QCOMPARE(object.value("metallic").toFloat(), 0.0f);
+        QCOMPARE(object.value("roughness").toFloat(), 0.6f);
+        QCOMPARE(object.value("emission").toFloat(), 0.0f);
+        QCOMPARE(object.value("shading").toString(), QString("auto"));
+        const QModelIndex row = backend.index(0);
+        QCOMPARE(backend.data(row, Backend::RoughnessRole).toFloat(), 0.6f);
+        QCOMPARE(backend.data(row, Backend::ShadingRole).toString(), QString("auto"));
+        QVERIFY(backend.roleNames().values().contains("itemMetallic"));
+        QVERIFY(backend.roleNames().values().contains("itemEmission"));
+        QVERIFY(backend.roleNames().values().contains("itemShading"));
+    }
+
+    void materialsGoToEveryListedObjectAsOneStep() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone");
+        const int steps = 3;
+        QSignalSpy dataChanged(&backend, &QAbstractItemModel::dataChanged);
+        backend.setMaterial({a, b}, "metallic", 0.8);
+        QCOMPARE(backend.get(a).value("metallic").toFloat(), 0.8f);
+        QCOMPARE(backend.get(b).value("metallic").toFloat(), 0.8f);
+        QCOMPARE(backend.get(c).value("metallic").toFloat(), 0.0f);
+        QCOMPARE(dataChanged.count(), 2);
+        backend.setMaterial({a, b, c}, "roughness", 0.25);
+        backend.setMaterial({c}, "emission", 3);
+        backend.setShading({a, c}, "flat");
+        QCOMPARE(backend.get(a).value("shading").toString(), QString("flat"));
+        QCOMPARE(backend.get(b).value("shading").toString(), QString("auto"));
+        QCOMPARE(backend.get(c).value("emission").toFloat(), 3.0f);
+
+        // Each call is one step for all of them.
+        backend.undo();
+        QCOMPARE(backend.get(a).value("shading").toString(), QString("auto"));
+        QCOMPARE(backend.get(c).value("shading").toString(), QString("auto"));
+        backend.undo();
+        backend.undo();
+        QCOMPARE(backend.get(a).value("roughness").toFloat(), 0.6f);
+        QCOMPARE(backend.get(c).value("roughness").toFloat(), 0.6f);
+        backend.undo();
+        QCOMPARE(backend.get(a).value("metallic").toFloat(), 0.0f);
+        QCOMPARE(backend.get(b).value("metallic").toFloat(), 0.0f);
+        QCOMPARE(backend.count(), steps);
+        backend.redo();
+        QCOMPARE(backend.get(b).value("metallic").toFloat(), 0.8f);
+    }
+
+    void unchangingMaterialsAreNoSteps() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere");
+        backend.setMaterial({a, b}, "roughness", 0.3);
+        QSignalSpy undoChanged(&backend, &Backend::undoChanged);
+        QSignalSpy dataChanged(&backend, &QAbstractItemModel::dataChanged);
+        backend.setMaterial({a, b}, "roughness", 0.3);
+        backend.setMaterial({a}, "metallic", 0);
+        backend.setShading({a, b}, "auto");
+        // What isn't a field, a shading or a number changes nothing.
+        backend.setMaterial({a}, "shininess", 0.5);
+        backend.setShading({a}, "glossy");
+        backend.setMaterial({a}, "metallic", qQNaN());
+        backend.setMaterial({a}, "emission", qInf());
+        backend.setMaterial({}, "metallic", 1);
+        backend.setMaterial({999}, "metallic", 1);
+        QCOMPARE(undoChanged.count(), 0);
+        QCOMPARE(dataChanged.count(), 0);
+        // Only the object that changes is touched.
+        backend.setMaterial({a, b}, "metallic", 0.5);
+        backend.setMaterial({a, b}, "emission", 0);
+        backend.setMaterial({a}, "metallic", 1);
+        QCOMPARE(dataChanged.count(), 3);
+    }
+
+    void materialsAreHeldToTheirRange() {
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.setMaterial({id}, "metallic", 1.7);
+        QCOMPARE(backend.get(id).value("metallic").toFloat(), 1.0f);
+        backend.setMaterial({id}, "roughness", -3);
+        QCOMPARE(backend.get(id).value("roughness").toFloat(), 0.0f);
+        backend.setMaterial({id}, "emission", -2);
+        QCOMPARE(backend.get(id).value("emission").toFloat(), 0.0f);
+        backend.setMaterial({id}, "emission", 12.5);
+        QCOMPARE(backend.get(id).value("emission").toFloat(), 12.5f);
+        backend.setMaterial({id}, "emission", 1e12);
+        QCOMPARE(backend.get(id).value("emission").toFloat(), SurfaceMaterial::maxEmission);
+    }
+
+    void aSliderDragIsOneStep() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere");
+        for (int i = 1; i <= 10; ++i)
+            backend.previewMaterial({a, b}, "roughness", i / 10.0);
+        QCOMPARE(backend.get(b).value("roughness").toFloat(), 1.0f);
+        QVERIFY(backend.dirty());
+        backend.commitMaterial();
+        backend.undo();
+        QCOMPARE(backend.get(a).value("roughness").toFloat(), 0.6f);
+        QCOMPARE(backend.get(b).value("roughness").toFloat(), 0.6f);
+        QCOMPARE(backend.count(), 2); // Only the drag came back, not the adds.
+        backend.redo();
+        QCOMPARE(backend.get(a).value("roughness").toFloat(), 1.0f);
+
+        // Cancelled, it leaves no step; dragged back to where it began, none.
+        backend.previewMaterial({a}, "metallic", 0.9);
+        QSignalSpy undoChanged(&backend, &Backend::undoChanged);
+        backend.cancelMaterial();
+        QCOMPARE(backend.get(a).value("metallic").toFloat(), 0.0f);
+        backend.previewMaterial({a}, "metallic", 0.9);
+        backend.previewMaterial({a}, "metallic", 0);
+        backend.commitMaterial();
+        QCOMPARE(undoChanged.count(), 0);
+        // Ending a material drag leaves a transform alone, and the other way.
+        backend.commitTransforms();
+        backend.cancelTransforms();
+    }
+
+    void aSliderDragNeverJoinsAGrab() {
+        // A grab still open when a slider is dragged becomes its own step,
+        // and the slider's drag another.
+        Backend backend;
+        const int id = backend.add("cube");
+        backend.previewTransform(id, {2, 0, 0}, {}, {1, 1, 1});
+        backend.previewMaterial({id}, "metallic", 1);
+        backend.previewMaterial({id}, "metallic", 0.5);
+        backend.commitMaterial();
+        backend.undo();
+        QCOMPARE(backend.get(id).value("metallic").toFloat(), 0.0f);
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(2, 0, 0));
+        backend.undo();
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(0, 0, 0));
+        QCOMPARE(backend.count(), 1);
+
+        // And a grab after a slider drag left open ends that drag first.
+        backend.redo();
+        backend.redo();
+        backend.previewMaterial({id}, "roughness", 0.1);
+        backend.previewTransform(id, {4, 0, 0}, {}, {1, 1, 1});
+        backend.commitTransform(id);
+        backend.undo();
+        QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(2, 0, 0));
+        QCOMPARE(backend.get(id).value("roughness").toFloat(), 0.1f);
+        backend.undo();
+        QCOMPARE(backend.get(id).value("roughness").toFloat(), 0.6f);
+    }
+
+    void materialsAreContentForDirty() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int id = backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
+        backend.setMaterial({id}, "emission", 2);
+        QVERIFY(backend.dirty());
+        backend.setMaterial({id}, "emission", 0);
+        QVERIFY(!backend.dirty());
+        backend.setShading({id}, "smooth");
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(!backend.dirty());
+    }
+
+    void duplicatesKeepTheMaterial() {
+        Backend backend;
+        const int a = backend.add("cube");
+        backend.setMaterial({a}, "metallic", 0.75);
+        backend.setMaterial({a}, "emission", 4);
+        backend.setShading({a}, "flat");
+        const int copy = backend.duplicate(a);
+        QCOMPARE(backend.objects().last().material, backend.objects().first().material);
+        backend.select(a);
+        const QList<int> copies = backend.duplicateSelected();
+        QCOMPARE(copies.size(), 1);
+        QVERIFY(copies.first() != copy);
+        QCOMPARE(backend.objects().last().material.shading, Shading::Flat);
+        QCOMPARE(backend.objects().last().material.emission, 4.0f);
+    }
+
+    void materialsRoundTrip() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("scene.omablend");
+        Backend backend;
+        const int plain = backend.add("cube");
+        const int metal = backend.add("sphere");
+        const int glow = backend.add("torus");
+        backend.setMaterial({metal}, "metallic", 1);
+        backend.setMaterial({metal}, "roughness", 0.15);
+        backend.setMaterial({glow}, "emission", 2.5);
+        backend.setShading({glow}, "smooth");
+        backend.setShading({plain}, "flat");
+        QVERIFY(backend.saveAs(path));
+
+        // Only what differs from the default is written, as the shortest
+        // number that reads back the same.
+        const QJsonArray objects = QJsonDocument::fromJson(read(path)).object().value("objects").toArray();
+        const QJsonObject first = objects[0].toObject(), second = objects[1].toObject(), third = objects[2].toObject();
+        QCOMPARE(first.value("shading").toString(), QString("flat"));
+        for (const char *field : {"metallic", "roughness", "emission"})
+            QVERIFY(!first.contains(field));
+        QCOMPARE(second.value("metallic").toDouble(), 1.0);
+        QVERIFY(read(path).contains("\"roughness\": 0.15,"));
+        QVERIFY(!second.contains("emission") && !second.contains("shading"));
+        QCOMPARE(third.value("emission").toDouble(), 2.5);
+        QCOMPARE(third.value("shading").toString(), QString("smooth"));
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 2);
+
+        Backend other;
+        QVERIFY(other.open(path));
+        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(!other.dirty());
+        QCOMPARE(other.get(other.objects()[1].id).value("roughness").toFloat(), 0.15f);
+    }
+
+    void plainScenesAreWrittenAsBefore() {
+        // A scene of plain objects, as written before there were materials,
+        // opens and saves again byte for byte, and naming the defaults is
+        // the same as leaving them out.
+        QTemporaryDir dir;
+        const QByteArray before = R"({
+    "format": "omablend",
+    "objects": [
+        {
+            "color": "#b8bcc4",
+            "kind": "plane",
+            "mesh": {
+                "faces": [
+                    [0, 1, 2, 3]
+                ],
+                "vertices": [
+                    [-0.5, 0, 0.5],
+                    [0.5, 0, 0.5],
+                    [0.5, 0, -0.5],
+                    [-0.5, 0, -0.5]
+                ]
+            },
+            "name": "Plane",
+            "position": [0, 0, 0],
+            "rotation": [0, 0, 0],
+            "scale": [1, 1, 1]
+        }
+    ],
+    "version": 2
+}
+)";
+        const QString path = dir.filePath("plain.omablend");
+        QVERIFY(write(path, before));
+        Backend backend;
+        QVERIFY(backend.open(path));
+        QVERIFY(backend.objects().first().material.isDefault());
+        QVERIFY(backend.saveAs(dir.filePath("again.omablend")));
+        QCOMPARE(read(dir.filePath("again.omablend")), before);
+
+        QByteArray named = before;
+        named.replace(R"("name": "Plane",)", R"("name": "Plane", "metallic": 0, "roughness": 0.6, "emission": 0, "shading": "auto",)");
+        QVERIFY(write(path, named));
+        QVERIFY(backend.open(path));
+        QVERIFY(backend.objects().first().material.isDefault());
+        QVERIFY(backend.saveAs(dir.filePath("again.omablend")));
+        QCOMPARE(read(dir.filePath("again.omablend")), before);
+    }
+
+    void shadingChoosesTheNormals() {
+        const PolyMesh cube = makePrimitive("cube");
+        const PolyMesh sphere = makePrimitive("sphere");
+        // Auto keeps the cube's corners crisp and the sphere round.
+        QCOMPARE(triangulate(cube).positions.size(), 24);
+        QCOMPARE(triangulate(sphere).positions.size(), sphere.vertices.size());
+        // Flat facets everything: every face its own corners, all with its
+        // own normal.
+        const Mesh flatSphere = triangulate(sphere, Shading::Flat);
+        QVERIFY(flatSphere.positions.size() > sphere.vertices.size());
+        const auto flat = cornerNormals(sphere, Shading::Flat);
+        for (int f = 0; f < sphere.faces.size(); ++f)
+            for (const QVector3D &normal : flat[f])
+                QVERIFY((normal - faceNormal(sphere, f)).length() < 1e-5f);
+        // Smooth blends across every edge: a cube's corner has one normal,
+        // pointing out along its diagonal.
+        QCOMPARE(triangulate(cube, Shading::Smooth).positions.size(), 8);
+        const auto smooth = cornerNormals(cube, Shading::Smooth);
+        for (const QVector3D &normal : smooth[0]) {
+            QCOMPARE(std::abs(normal.x()), std::abs(normal.y()));
+            QVERIFY(std::abs(std::abs(normal.x()) - 1 / std::sqrt(3.0f)) < 1e-5f);
+        }
+        Shading shading = Shading::Auto;
+        QVERIFY(shadingFromName("smooth", &shading));
+        QCOMPARE(shading, Shading::Smooth);
+        QVERIFY(!shadingFromName("Smooth", &shading));
+        QCOMPARE(shadingName(Shading::Flat), QString("flat"));
     }
 
     void withoutAPickerTheDialogFinishesAtOnce() {

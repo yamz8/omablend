@@ -295,6 +295,25 @@ QString checkGltf(const Glb &glb) {
             }
         }
     }
+    // Factors are 0 to 1, and an extension a material uses is declared.
+    const QJsonArray used = root.value("extensionsUsed").toArray();
+    auto unit = [](const QJsonValue &value) { return value.isDouble() && value.toDouble() >= 0 && value.toDouble() <= 1; };
+    for (const QJsonValue &m : materials) {
+        const QJsonObject material = m.toObject();
+        const QJsonObject pbr = material.value("pbrMetallicRoughness").toObject();
+        if (!unit(pbr.value("metallicFactor")) || !unit(pbr.value("roughnessFactor")))
+            return "a metallic or roughness factor outside 0 to 1";
+        if (material.contains("emissiveFactor")) {
+            const QJsonArray emissive = material.value("emissiveFactor").toArray();
+            if (emissive.size() != 3 || !unit(emissive[0]) || !unit(emissive[1]) || !unit(emissive[2]))
+                return "an emissive factor that isn't three numbers from 0 to 1";
+        }
+        const QJsonObject extensions = material.value("extensions").toObject();
+        for (auto it = extensions.begin(); it != extensions.end(); ++it) {
+            if (!used.contains(QJsonValue(it.key())))
+                return "an extension used but not declared: " + it.key();
+        }
+    }
     const QJsonArray nodes = root.value("nodes").toArray();
     for (const QJsonValue &n : nodes) {
         const QJsonObject node = n.toObject();
@@ -832,6 +851,110 @@ private slots:
         QCOMPARE(meshes[0].toObject().value("primitives").toArray()[0].toObject().value("material").toInt(), 0);
         QCOMPARE(meshes[2].toObject().value("primitives").toArray()[0].toObject().value("material").toInt(), 0);
         QCOMPARE(meshes[1].toObject().value("primitives").toArray()[0].toObject().value("material").toInt(), 1);
+    }
+
+    void glbCarriesEachMaterial() {
+        // A material for each distinct colour and material together: two
+        // red objects alike share one, a red metal one has its own.
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone"), d = backend.add("torus");
+        backend.setColors({a, b, c, d}, QColor("#ff0000"));
+        backend.setMaterial({c}, "metallic", 1);
+        backend.setMaterial({c}, "roughness", 0.2);
+        backend.setMaterial({d}, "emission", 0.5);
+        const int e = backend.add("plane");
+        backend.setColors({e}, QColor("#ff0000"));
+        backend.setMaterial({e}, "emission", 4);
+        GltfCounts counts;
+        const Glb glb = parseGlb(glbBytes(backend.objects(), &counts));
+        QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
+        const QJsonArray materials = glb.json.value("materials").toArray();
+        QCOMPARE(materials.size(), 4);
+        QCOMPARE(counts.materials, 4);
+        auto materialOf = [&](int object) {
+            const QJsonObject mesh = glb.json.value("meshes").toArray()[object].toObject();
+            return materials[mesh.value("primitives").toArray()[0].toObject().value("material").toInt()].toObject();
+        };
+        QCOMPARE(materialOf(0), materialOf(1));
+
+        // Plain, as the viewport draws it: not metal, fairly rough, no glow,
+        // the roughness written as 0.6 and not a float's long tail.
+        const QJsonObject plain = materialOf(0).value("pbrMetallicRoughness").toObject();
+        QCOMPARE(plain.value("metallicFactor").toDouble(), 0.0);
+        QCOMPARE(plain.value("roughnessFactor").toDouble(), 0.6);
+        QVERIFY(!materialOf(0).contains("emissiveFactor"));
+        const QJsonObject metal = materialOf(2).value("pbrMetallicRoughness").toObject();
+        QCOMPARE(metal.value("metallicFactor").toDouble(), 1.0);
+        QCOMPARE(metal.value("roughnessFactor").toDouble(), 0.2);
+
+        // A glow of the object's own colour, linear; up to 1 in the factor.
+        QCOMPARE(materialOf(3).value("emissiveFactor").toArray(), (QJsonArray{0.5, 0.0, 0.0}));
+        QVERIFY(!materialOf(3).contains("extensions"));
+        // Stronger, the factor keeps the colour and the extension the rest.
+        QCOMPARE(materialOf(4).value("emissiveFactor").toArray(), (QJsonArray{1.0, 0.0, 0.0}));
+        QCOMPARE(materialOf(4).value("extensions").toObject().value("KHR_materials_emissive_strength").toObject()
+                     .value("emissiveStrength").toDouble(), 4.0);
+        QCOMPARE(glb.json.value("extensionsUsed").toArray(), (QJsonArray{"KHR_materials_emissive_strength"}));
+
+        // A scene with no strong glow declares no extension.
+        QVERIFY(!parseGlb(glbBytes(sampleScene())).json.contains("extensionsUsed"));
+    }
+
+    void exportedNormalsFollowTheShading() {
+        // glTF splits a vertex where its normals differ: a cube has 24 as
+        // drawn by default, 8 smooth; a sphere many more flat.
+        Backend backend;
+        const int cube = backend.add("cube"), sphere = backend.add("sphere");
+        auto vertices = [&] {
+            GltfCounts counts;
+            glbBytes(backend.objects(), &counts);
+            return counts.vertices;
+        };
+        const int sphereVertices = int(makePrimitive("sphere").vertices.size());
+        QCOMPARE(vertices(), 24 + sphereVertices);
+        backend.setShading({cube}, "smooth");
+        backend.setShading({sphere}, "flat");
+        int sphereCorners = 0;
+        for (const QVector<int> &face : makePrimitive("sphere").faces)
+            sphereCorners += int(face.size());
+        QCOMPARE(vertices(), 8 + sphereCorners);
+        const Glb glb = parseGlb(glbBytes(backend.objects()));
+        QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
+
+        // OBJ writes each distinct normal once: a smooth cube has eight,
+        // one per corner, where by default it has six.
+        QTemporaryDir dir;
+        auto normals = [&](const QString &name) {
+            int count = 0;
+            for (const QByteArray &line : read(dir.filePath(name)).split('\n'))
+                count += line.startsWith("vn ");
+            return count;
+        };
+        backend.remove(sphere);
+        QVERIFY(backend.exportObj(dir.filePath("smooth.obj")));
+        QCOMPARE(normals("smooth.obj"), 8);
+        backend.setShading({cube}, "auto");
+        QVERIFY(backend.exportObj(dir.filePath("auto.obj")));
+        QCOMPARE(normals("auto.obj"), 6);
+    }
+
+    void mtlCarriesWhatItCan() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int plain = backend.add("cube"), glow = backend.add("sphere");
+        backend.rename(plain, "Plain");
+        backend.rename(glow, "Glow");
+        backend.setColors({glow}, QColor("#ff8000"));
+        backend.setMaterial({glow}, "metallic", 0.25);
+        backend.setMaterial({glow}, "roughness", 0.5);
+        backend.setMaterial({glow}, "emission", 2);
+        QVERIFY(backend.exportObj(dir.filePath("out.obj")));
+        const QString mtl = QString::fromUtf8(read(dir.filePath("out.mtl")));
+        const QString plainPart = mtl.section("newmtl Glow", 0, 0), glowPart = mtl.section("newmtl Glow", 1);
+        QVERIFY(plainPart.contains("\nPr 0.600000\nPm 0.000000\n"));
+        QVERIFY(!plainPart.contains("Ke "));
+        QVERIFY(glowPart.contains("\nPr 0.500000\nPm 0.250000\n"));
+        QVERIFY(glowPart.contains(QString("\nKe 2.000000 %1 0.000000\n").arg(QString::number(2 * (128 / 255.0), 'f', 6))));
     }
 
     void glbOfNothingIsStillWellFormed() {

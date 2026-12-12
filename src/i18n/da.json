@@ -13,6 +13,10 @@
     "one": "%Ln markeret",
     "other": "%Ln markeret"
   },
+  "%n faces of %1 fold back on themselves and were left out.": {
+    "one": "%n flade i %1 folder sig om sig selv og blev udeladt.",
+    "other": "%n flader i %1 folder sig om sig selv og blev udeladt."
+  },
   "1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done": "1 2 3 punkter, kanter, flader · A alle · E ekstrudér · W underdel · X slet · Tab færdig",
   "3D needs a GPU renderer": "3D kræver en GPU-renderer",
   "? for shortcuts": "? for genveje",

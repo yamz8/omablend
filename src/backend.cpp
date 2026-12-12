@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -48,6 +49,10 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case MeshRole: return QVariant::fromValue(object.mesh);
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
+    case MetallicRole: return object.material.metallic;
+    case RoughnessRole: return object.material.roughness;
+    case EmissionRole: return object.material.emission;
+    case ShadingRole: return shadingName(object.material.shading);
     }
     return {};
 }
@@ -56,7 +61,9 @@ QHash<int, QByteArray> Backend::roleNames() const {
     return {{IdRole, "itemId"},       {NameRole, "itemName"},         {KindRole, "itemKind"},
             {PositionRole, "itemPosition"}, {RotationRole, "itemRotation"}, {ScaleRole, "itemScale"},
             {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"},
-            {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"}};
+            {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"},
+            {MetallicRole, "itemMetallic"}, {RoughnessRole, "itemRoughness"}, {EmissionRole, "itemEmission"},
+            {ShadingRole, "itemShading"}};
 }
 
 QStringList Backend::kinds() const { return meshKinds(); }
@@ -89,6 +96,20 @@ QString Backend::error() const {
     return {};
 }
 
+QString Backend::notice() const {
+    if (m_droppedFaces <= 0)
+        return {};
+    return tr("%n faces of %1 fold back on themselves and were left out.", "", m_droppedFaces).arg(m_noticeFile);
+}
+
+void Backend::setNotice(int droppedFaces, const QString &file) {
+    if (droppedFaces == m_droppedFaces && file == m_noticeFile)
+        return;
+    m_droppedFaces = droppedFaces;
+    m_noticeFile = file;
+    emit noticeChanged();
+}
+
 int Backend::rowOf(int id) const {
     for (int row = 0; row < count(); ++row) {
         if (m_objects[row].id == id)
@@ -105,7 +126,11 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
             {"rotation", object.rotation},
             {"scale", object.scale},
             {"color", object.color},
-            {"visible", object.visible}};
+            {"visible", object.visible},
+            {"metallic", object.material.metallic},
+            {"roughness", object.material.roughness},
+            {"emission", object.material.emission},
+            {"shading", shadingName(object.material.shading)}};
 }
 
 QVariantMap Backend::selected() const { return get(m_selectedId); }
@@ -157,6 +182,8 @@ Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, e
 
 // Called after a change, with the scene from before it, to make it a step.
 void Backend::record(const Snapshot &before) {
+    // A notice is about the change before this one.
+    setNotice(0, {});
     m_undo << before;
     m_redo.clear();
     emit undoChanged();
@@ -169,17 +196,19 @@ void Backend::finishDrag() {
     if (m_dragIds.isEmpty())
         return;
     m_dragIds.clear();
+    m_materialDrag = false;
     if (m_objects != m_dragStart.objects)
         record(m_dragStart);
 }
 
 // Opens a drag of these objects, unless one of the same objects is open
 // already; a drag of others is finished first.
-void Backend::beginDrag(const QSet<int> &ids) {
-    if (ids == m_dragIds)
+void Backend::beginDrag(const QSet<int> &ids, bool material) {
+    if (ids == m_dragIds && material == m_materialDrag)
         return;
     finishDrag();
     m_dragIds = ids;
+    m_materialDrag = material;
     m_dragStart = snapshot();
 }
 
@@ -188,6 +217,7 @@ void Backend::cancelDrag() {
     if (m_dragIds.isEmpty())
         return;
     const QSet<int> ids = std::exchange(m_dragIds, {});
+    m_materialDrag = false;
     const int edited = editId();
     // An extrusion changed the selection with the mesh; it goes back too.
     if (ids.contains(edited) && m_dragStart.editId == edited && m_dragStart.elementMode == m_elementMode)
@@ -448,6 +478,89 @@ void Backend::setColors(const QList<int> &ids, const QColor &color) {
     record(before);
 }
 
+namespace {
+// The material with field set to value, held to the field's range, or
+// false for a field that isn't one or a value that isn't a number.
+bool withField(SurfaceMaterial material, const QString &field, const QVariant &value, SurfaceMaterial *out) {
+    if (field == "shading") {
+        if (!shadingFromName(value.toString(), &material.shading))
+            return false;
+    } else {
+        bool ok = false;
+        const double number = value.toDouble(&ok);
+        if (!ok || !std::isfinite(number))
+            return false;
+        if (field == "metallic")
+            material.metallic = float(std::clamp(number, 0.0, 1.0));
+        else if (field == "roughness")
+            material.roughness = float(std::clamp(number, 0.0, 1.0));
+        else if (field == "emission")
+            material.emission = float(std::clamp(number, 0.0, double(SurfaceMaterial::maxEmission)));
+        else
+            return false;
+    }
+    *out = material;
+    return true;
+}
+} // namespace
+
+void Backend::setMaterial(const QList<int> &ids, const QString &field, double value) {
+    applyMaterial(ids, field, value, false);
+}
+
+void Backend::setShading(const QList<int> &ids, const QString &shading) { applyMaterial(ids, "shading", shading, false); }
+
+void Backend::previewMaterial(const QList<int> &ids, const QString &field, double value) {
+    applyMaterial(ids, field, value, true);
+}
+
+void Backend::commitMaterial() {
+    if (m_materialDrag)
+        finishDrag();
+}
+
+void Backend::cancelMaterial() {
+    if (m_materialDrag)
+        cancelDrag();
+}
+
+// One field of every listed object's material: as a step of its own, or
+// as part of a slider's drag, which a transform still open ends first.
+void Backend::applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview) {
+    QList<int> rows;
+    QSet<int> present;
+    QVector<SurfaceMaterial> materials;
+    for (int id : ids) {
+        const int row = rowOf(id);
+        SurfaceMaterial changed;
+        if (row < 0 || present.contains(id) || !withField(m_objects[row].material, field, value, &changed))
+            continue;
+        present.insert(id);
+        if (changed == m_objects[row].material)
+            continue;
+        rows << row;
+        materials << changed;
+    }
+    if (preview) {
+        if (present.isEmpty())
+            return;
+        beginDrag(present, true);
+    } else {
+        if (rows.isEmpty())
+            return;
+        finishDrag();
+    }
+    const Snapshot before = preview ? Snapshot() : snapshot();
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        m_objects[rows[i]].material = materials[i];
+        changed(rows[i]);
+    }
+    if (preview)
+        updateDirty();
+    else
+        record(before);
+}
+
 void Backend::setVisible(int id, bool visible) {
     const int row = rowOf(id);
     if (row < 0 || m_objects[row].visible == visible)
@@ -677,6 +790,7 @@ void Backend::newScene() {
     updateDirty();
     setFilePath({});
     clearError();
+    setNotice(0, {});
 }
 
 bool Backend::open(const QString &path) {
@@ -720,6 +834,7 @@ bool Backend::open(const QString &path) {
     updateDirty();
     setFilePath(path);
     clearError();
+    setNotice(0, {});
     return true;
 }
 
@@ -820,6 +935,8 @@ bool Backend::applyImport(const ObjImport &result) {
     }
     addObjects(result.objects);
     clearError();
+    // Set once the objects are in, as the step they make clears it.
+    setNotice(result.droppedFaces, result.file);
     return true;
 }
 

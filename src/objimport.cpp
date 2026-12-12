@@ -157,6 +157,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     ObjImport result;
     const QFileInfo info(path);
     const QString name = info.fileName().isEmpty() ? path : info.fileName();
+    result.file = name;
     auto fail = [&](SceneError::Kind kind, const QStringList &args = {}) {
         result.objects.clear();
         result.error = {kind, QStringList{name} + args};

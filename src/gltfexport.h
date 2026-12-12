@@ -9,9 +9,11 @@
 // glTF 2.0 export as one self-contained binary .glb: a node per object
 // carrying its translation, rotation and scale as they are (not baked into
 // the mesh), and a mesh per object with its positions, the normals the
-// viewport draws with, and its triangles. Each distinct colour is one
-// material. glTF is Y up and in metres, as the scene is, so nothing is
-// converted.
+// viewport draws with (smooth or flat as the object's shading chooses), and
+// its triangles. Each distinct colour and material together is one glTF
+// material, with its metallic and roughness factors and its emission; a
+// glow stronger than 1 uses KHR_materials_emissive_strength. glTF is Y up
+// and in metres, as the scene is, so nothing is converted.
 
 struct GltfCounts {
     int objects = 0;

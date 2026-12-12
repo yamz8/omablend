@@ -30,6 +30,13 @@
 // Without it an object is visible, which is how files from before it open,
 // so it needed no new version, and only hidden objects write it.
 //
+// An object's material is four more optional fields, added the same way:
+// "metallic" and "roughness" from 0 to 1, "emission" from 0 up (to 1000),
+// and "shading", one of "auto", "flat" and "smooth". Each is written only
+// when it differs from the default (0, 0.6, 0 and "auto"), so a scene with
+// plain objects is written byte for byte as before. A value of the wrong
+// type or out of range makes the file fail to open.
+//
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 

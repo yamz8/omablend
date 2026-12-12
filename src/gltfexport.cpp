@@ -7,6 +7,7 @@
 #include <QQuaternion>
 #include <QSaveFile>
 #include <QtEndian>
+#include <charconv>
 #include <cmath>
 
 #include "meshes.h"
@@ -35,6 +36,14 @@ QJsonArray toArray(const QVector3D &v) { return {double(v.x()), double(v.y()), d
 // glTF's colours are linear, and the scene's are sRGB as picked.
 double linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 
+// A float as the shortest decimal that reads back as it, so a roughness of
+// 0.6 is written 0.6 and not 0.6000000238418579.
+double shortest(float value) {
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    return QByteArray(buffer, result.ptr - buffer).toDouble();
+}
+
 // Pads to glTF's four-byte alignment.
 void pad(QByteArray *bytes, char with) {
     while (bytes->size() % 4)
@@ -46,7 +55,9 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
     GltfCounts counted;
     QByteArray bin;
     QJsonArray nodes, meshes, accessors, views, materials, roots;
-    QHash<QRgb, int> materialOf;
+    // One material for each distinct colour and material together.
+    QHash<QString, int> materialOf;
+    bool emissiveStrength = false;
 
     // A buffer view over what was just appended to the buffer.
     auto view = [&](qsizetype from, int target) {
@@ -67,7 +78,7 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
 
         // A mirroring scale needs nothing here: glTF has the viewer wind a
         // node's triangles the other way when its transform mirrors them.
-        const Mesh mesh = triangulate(object.mesh);
+        const Mesh mesh = triangulate(object.mesh, object.material.shading);
         if (!mesh.indices.isEmpty()) {
             const int vertexCount = int(mesh.positions.size());
             qsizetype from = bin.size();
@@ -105,21 +116,39 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
             const int indices = int(accessors.size() - 1);
 
             const QColor color = object.color.toRgb();
-            auto found = materialOf.constFind(color.rgba());
+            const SurfaceMaterial &surface = object.material;
+            const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission);
+            auto found = materialOf.constFind(key);
             if (found == materialOf.constEnd()) {
-                // Matched to the viewport: not metal, fairly rough, and both
-                // sides drawn, so an open mesh doesn't vanish from behind.
+                // As the viewport draws it, with both sides drawn, so an open
+                // mesh doesn't vanish from behind.
+                const QJsonArray linearColor{linear(color.redF()), linear(color.greenF()), linear(color.blueF())};
                 QJsonObject material{{"name", color.name(color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
                                      {"pbrMetallicRoughness",
-                                      QJsonObject{{"baseColorFactor", QJsonArray{linear(color.redF()), linear(color.greenF()),
-                                                                                 linear(color.blueF()), color.alphaF()}},
-                                                  {"metallicFactor", 0},
-                                                  {"roughnessFactor", 0.6}}},
+                                      QJsonObject{{"baseColorFactor", QJsonArray{linearColor[0], linearColor[1],
+                                                                                 linearColor[2], color.alphaF()}},
+                                                  {"metallicFactor", shortest(surface.metallic)},
+                                                  {"roughnessFactor", shortest(surface.roughness)}}},
                                      {"doubleSided", true}};
                 if (color.alpha() < 255)
                     material.insert("alphaMode", "BLEND");
+                // The object glows in its own colour. glTF holds the factor
+                // to 1, so a stronger glow keeps the colour there and says
+                // how much stronger with the emissive strength extension.
+                if (surface.emission > 0) {
+                    const double factor = std::min(double(surface.emission), 1.0);
+                    material.insert("emissiveFactor", QJsonArray{linearColor[0].toDouble() * factor,
+                                                                 linearColor[1].toDouble() * factor,
+                                                                 linearColor[2].toDouble() * factor});
+                    if (surface.emission > 1) {
+                        material.insert("extensions",
+                                        QJsonObject{{"KHR_materials_emissive_strength",
+                                                     QJsonObject{{"emissiveStrength", shortest(surface.emission)}}}});
+                        emissiveStrength = true;
+                    }
+                }
                 materials << material;
-                found = materialOf.insert(color.rgba(), int(materials.size() - 1));
+                found = materialOf.insert(key, int(materials.size() - 1));
             }
 
             meshes << QJsonObject{{"name", object.name},
@@ -153,6 +182,8 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
     put("materials", materials);
     put("accessors", accessors);
     put("bufferViews", views);
+    if (emissiveStrength)
+        root.insert("extensionsUsed", QJsonArray{"KHR_materials_emissive_strength"});
     if (!bin.isEmpty())
         root.insert("buffers", QJsonArray{QJsonObject{{"byteLength", int(bin.size())}}});
 
