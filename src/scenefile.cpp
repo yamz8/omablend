@@ -117,7 +117,7 @@ void writeStaging(const SceneObject &object, QJsonObject *entry) {
     const SceneObject fresh;
     if (object.isLight()) {
         QJsonObject light;
-        if (object.strength != initialStrength(object.kind))
+        if (object.strength != fileStrength(object.kind))
             light.insert("strength", shortest(object.strength));
         if (object.kind == "spot" && object.spotAngle != fresh.spotAngle)
             light.insert("angle", shortest(object.spotAngle));
@@ -153,7 +153,7 @@ bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) 
         *field = light ? "camera" : "light";
         return false;
     }
-    object->strength = initialStrength(object->kind);
+    object->strength = fileStrength(object->kind);
     if (!entry.contains(key))
         return true;
     *field = key;

@@ -133,7 +133,7 @@ private slots:
         QVERIFY(backend.get(spot).value("rotation").value<QVector3D>().x() < -80);
         QCOMPARE(backend.get(sun).value("color").value<QColor>(), QColor(Qt::white));
         QCOMPARE(number(backend, sun, "strength"), 1.0f);
-        QCOMPARE(number(backend, spot, "strength"), 10.0f);
+        QCOMPARE(number(backend, spot, "strength"), 4.0f);
         QCOMPARE(number(backend, spot, "spotAngle"), 45.0f);
         QVERIFY(backend.get(spot).value("castsShadow").toBool());
         QCOMPARE(number(backend, camera, "fieldOfView"), 50.0f);
@@ -174,7 +174,7 @@ private slots:
         QVERIFY(backend.canUndo());
         backend.undo();
         QCOMPARE(number(backend, sun, "strength"), 1.0f);
-        QCOMPARE(number(backend, spot, "strength"), 10.0f);
+        QCOMPARE(number(backend, spot, "strength"), 4.0f);
         backend.redo();
 
         // Out of range is brought in; not a number changes nothing.
@@ -317,8 +317,8 @@ private slots:
         for (int i = 1; i < objects.size(); ++i)
             QVERIFY(!objects[i].toObject().contains("mesh"));
         QCOMPARE(objects[1].toObject().value("light").toObject(), (QJsonObject{{"strength", 2.5}}));
-        QCOMPARE(objects[2].toObject().value("light").toObject(), (QJsonObject{{"angle", 30}}));
-        QCOMPARE(objects[3].toObject().value("light").toObject(), (QJsonObject{{"shadows", false}}));
+        QCOMPARE(objects[2].toObject().value("light").toObject(), (QJsonObject{{"angle", 30}, {"strength", 4}}));
+        QCOMPARE(objects[3].toObject().value("light").toObject(), (QJsonObject{{"shadows", false}, {"strength", 4}}));
         QVERIFY(!objects[4].toObject().contains("camera"));
         QCOMPARE(objects[5].toObject().value("camera").toObject(), (QJsonObject{{"fov", 35}, {"active", true}}));
         QCOMPARE(root.value("render").toObject(),
@@ -565,6 +565,31 @@ private slots:
         // A hidden camera still renders: only its gizmo hides.
         backend.setVisible(backend.activeCameraId(), false);
         QVERIFY(backend.startRender(true));
+    }
+
+    // New lamps start dimmer than the format's first ones did, and a file
+    // that gives a lamp no strength still means what it meant then.
+    void aFileWithoutAStrengthKeepsItsLook() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int lamp = backend.add("point");
+        QCOMPARE(number(backend, lamp, "strength"), 4.0f);
+        const QString path = dir.filePath("lamp.omablend");
+        QVERIFY(backend.saveAs(path));
+        QVERIFY(read(path).contains("\"strength\""));
+
+        Backend again;
+        QVERIFY(again.open(path));
+        QCOMPARE(again.objects().first().strength, 4.0f);
+
+        const QString old = dir.filePath("old.omablend");
+        QFile file(old);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"format\": \"omablend\", \"version\": 2, \"objects\": [{\"name\": \"Lamp\", \"kind\": \"point\","
+                   " \"position\": [0, 2, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1], \"color\": \"#ffffff\"}]}");
+        file.close();
+        QVERIFY2(again.open(old), qPrintable(again.error()));
+        QCOMPARE(again.objects().first().strength, 10.0f);
     }
 
     void aRenderIsSavedWhereTheDialogSays() {

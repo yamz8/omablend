@@ -34,7 +34,11 @@ void initialPlacement(const QString &kind, const QVector3D &dropPoint, QVector3D
     }
 }
 
-float initialStrength(const QString &kind) { return kind == "sun" ? 1 : 10; }
+// Only a point or spot light's start has changed; everything else reads as
+// it is made.
+float initialStrength(const QString &kind) { return kind == "point" || kind == "spot" ? 4 : fileStrength(kind); }
+
+float fileStrength(const QString &kind) { return kind == "sun" ? 1 : 10; }
 
 namespace {
 

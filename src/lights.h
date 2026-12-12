@@ -15,7 +15,9 @@
 // brightness everywhere; a point or spot light's falls off with the
 // distance d as strength / (1 + d²), so one of strength 10 two units above
 // the ground lights it as a sun of strength 2 would. New suns start at 1,
-// point and spot lights at 10. A spot's angle is its cone, edge to edge.
+// point and spot lights at 4: at 10, a lamp hung a unit and a half over a
+// table washed it out to white beside one sun. A spot's angle is its cone,
+// edge to edge.
 
 // "sun", "point", "spot", in the order the app offers them.
 QStringList lightKinds();
@@ -39,6 +41,9 @@ constexpr float minFieldOfView = 5, maxFieldOfView = 150;
 void initialPlacement(const QString &kind, const QVector3D &dropPoint, QVector3D *position, QVector3D *rotation);
 // A new light's strength.
 float initialStrength(const QString &kind);
+// The strength a file means when it gives a light none: what new lights
+// started with when the format was made, so old files keep their look.
+float fileStrength(const QString &kind);
 
 // The render: its size in pixels, and its background, a colour or nothing.
 // The background is the scene's own choice, not the theme's, so a render
