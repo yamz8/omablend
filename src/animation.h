@@ -22,14 +22,19 @@ struct Key {
     int frame = 1;
     QVector3D value;
     Ease ease = Ease::Smooth;
-    bool operator==(const Key &other) const = default;
+    // Spelled out, as the project is C++17 and can't default these.
+    bool operator==(const Key &other) const {
+        return frame == other.frame && value == other.value && ease == other.ease;
+    }
+    bool operator!=(const Key &other) const { return !(*this == other); }
 };
 
 // Keys are kept sorted by frame, one per frame.
 struct Track {
     Channel channel = Channel::Position;
     QVector<Key> keys;
-    bool operator==(const Track &other) const = default;
+    bool operator==(const Track &other) const { return channel == other.channel && keys == other.keys; }
+    bool operator!=(const Track &other) const { return !(*this == other); }
 };
 
 // The scene's frame range and speed.
@@ -41,7 +46,10 @@ struct Timing {
     int first = 1;
     int last = 120;
     int fps = 24;
-    bool operator==(const Timing &other) const = default;
+    bool operator==(const Timing &other) const {
+        return first == other.first && last == other.last && fps == other.fps;
+    }
+    bool operator!=(const Timing &other) const { return !(*this == other); }
 };
 
 inline constexpr int maxKeysPerTrack = 10000;
@@ -81,12 +89,21 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera);
 bool valueAt(const Track &track, double frame, QVector3D *value);
 // The pose with every track's value at the frame written over it.
 Pose posed(const Pose &rest, const QVector<Track> &tracks, double frame);
-// One channel of a pose, read and written the way keys hold it.
+// One channel of a pose, read and written the way keys hold it. Color is
+// red, green, blue in 0..1 (an invalid colour reads as black) and is clamped
+// to 0..1 when written, keeping the pose colour's alpha; Visible reads 0 or
+// 1 and is written true for x >= 0.5.
 QVector3D channelValue(const Pose &pose, Channel channel);
 void setChannelValue(Pose *pose, Channel channel, const QVector3D &value);
 
 // Key editing. Each returns whether anything changed, keeps keys sorted and
-// one per frame, and drops a track left without keys.
+// one per frame, and drops a track left without keys. A new track goes in
+// channel order, so equal edits give equal track lists. A key's frame must
+// lie in Timing::minFrame..maxFrame and its value be finite; a one-number
+// channel keeps only x (y and z are stored as 0), and Visible stores 1 for
+// x >= 0.5 and 0 otherwise. A track holds at most maxKeysPerTrack keys: a
+// new key past that is refused, replacing one is not, and a copy that would
+// overfill any track changes nothing at all.
 bool setKey(QVector<Track> *tracks, Channel channel, int frame, const QVector3D &value, Ease ease = Ease::Smooth);
 bool removeKey(QVector<Track> *tracks, Channel channel, int frame);
 bool removeKeysAt(QVector<Track> *tracks, int frame);
@@ -102,3 +119,13 @@ QVector<int> keyFrames(const QVector<Track> &tracks);
 // The nearest key frame strictly after or before `frame`, or -1.
 int nextKeyFrame(const QVector<Track> &tracks, int frame);
 int previousKeyFrame(const QVector<Track> &tracks, int frame);
+
+// Frames and seconds: frame `first` is at time 0, and each frame lasts
+// 1 / fps seconds. An fps below 1 counts as 1.
+double frameAtTime(const Timing &timing, double seconds);
+double timeAtFrame(const Timing &timing, double frame);
+// How many whole frames the range holds, last - first + 1, and at least 1.
+int frameCount(const Timing &timing);
+// The timing with fps and both ends forced into their limits; a last frame
+// before the first is moved up to it.
+Timing clamped(Timing timing);
