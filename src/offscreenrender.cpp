@@ -62,6 +62,14 @@ QImage renderOffscreen(Backend *scene, SceneError::Kind *problem, QString *detai
         return {};
     }
     view->setParentItem(window.contentItem());
+    // Where there is no GPU at all the scene graph can't start, and Qt ends
+    // the program unless someone takes the error.
+    bool failed = false;
+    QObject::connect(&window, &QQuickWindow::sceneGraphError, &window,
+                     [&](QQuickWindow::SceneGraphError, const QString &message) {
+                         failed = true;
+                         *detail = message;
+                     });
     // Each frame asks for the next, as the scene graph only draws a window
     // that changed.
     int frames = 0;
@@ -78,7 +86,11 @@ QImage renderOffscreen(Backend *scene, SceneError::Kind *problem, QString *detai
     const auto drawsInSoftware = [&] {
         return window.rendererInterface() && software(window.rendererInterface()->graphicsApi());
     };
-    if (!waitFor([&] { return frames >= 3 || drawsInSoftware(); }, 20000)) {
+    if (!waitFor([&] { return frames >= 3 || drawsInSoftware() || failed; }, 20000) || failed) {
+        if (failed) {
+            *problem = SceneError::RenderNeedsGpu;
+            return {};
+        }
         *problem = software(window.rendererInterface()->graphicsApi()) ? SceneError::RenderNeedsGpu
                                                                          : SceneError::RenderFailed;
         return {};

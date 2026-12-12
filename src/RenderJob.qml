@@ -48,7 +48,8 @@ Item {
             if (++count !== 3)
                 return
             const size = Qt.size(backend.renderWidth, backend.renderHeight)
-            if (!loader.item.grabToImage(result => backend.chooseSaveRender(result.image), size))
+            const view = loader.item as Item
+            if (!view || !view.grabToImage(result => backend.chooseSaveRender(result.image), size))
                 backend.chooseSaveRender(undefined)
         }
     }

@@ -1444,6 +1444,220 @@ private slots:
         QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
         QVERIFY(w.clean());
     }
+
+    // Lights, cameras and the render.
+
+    void lightsAndACameraFromTheAddMenu() {
+        Flow w;
+        QVERIFY(w.load());
+        // 7, 8, 9 and 0 are the second group's.
+        QVERIFY(w.addThroughMenu(Qt::Key_7));
+        QCOMPARE(w.backend.selected().value("kind").toString(), QString("sun"));
+        QVERIFY(w.addThroughMenu(Qt::Key_8));
+        QCOMPARE(w.backend.selected().value("kind").toString(), QString("point"));
+        QVERIFY(w.addThroughMenu(Qt::Key_9));
+        QCOMPARE(w.backend.selected().value("kind").toString(), QString("spot"));
+        QVERIFY(w.addThroughMenu(Qt::Key_0));
+        QCOMPARE(w.backend.selected().value("kind").toString(), QString("camera"));
+        QCOMPARE(w.backend.lightCount(), 3);
+        QCOMPARE(w.backend.cameraCount(), 1);
+        // The 0 that chose the camera went to the menu, not the view.
+        QVERIFY(!w.orbit()->lookingThrough());
+        QVERIFY(w.clean());
+    }
+
+    void aLightsPropertiesAreItsOwn() {
+        Flow w;
+        QVERIFY(w.load());
+        // Tall enough for the camera's and the render's fields together.
+        w.window->resize(w.window->width(), 1400);
+        const int cube = w.backend.add("cube");
+        const int spot = w.backend.add("spot");
+        QTest::qWait(50);
+        QVERIFY(w.item("stagePanel")->isVisible());
+        QVERIFY(w.item("spotAngleField")->isVisible());
+        QVERIFY(!w.item("scaleX")->isVisible());
+        w.edit("strengthField", "4");
+        QCOMPARE(w.backend.get(spot).value("strength").toFloat(), 4.0f);
+        w.edit("spotAngleField", "60");
+        QCOMPARE(w.backend.get(spot).value("spotAngle").toFloat(), 60.0f);
+        w.click(w.item("shadowSwitch"));
+        QVERIFY(!w.backend.get(spot).value("castsShadow").toBool());
+        QVERIFY(w.viewport()->hasActiveFocus());
+
+        // With a mesh and lights selected, strength goes to the lights.
+        const int sun = w.backend.add("sun");
+        w.backend.selectObjects({cube, sun, spot});
+        w.backend.select(spot);
+        w.backend.selectObjects({cube, sun, spot});
+        QTest::qWait(50);
+        w.edit("strengthField", "7");
+        QCOMPARE(w.backend.get(spot).value("strength").toFloat(), 7.0f);
+        QCOMPARE(w.backend.get(sun).value("strength").toFloat(), 7.0f);
+
+        // S does nothing with only lights selected, and Tab doesn't edit one.
+        w.backend.select(sun);
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        w.key(Qt::Key_S);
+        QCOMPARE(w.mode(), QString());
+        w.key(Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+        // G still moves it.
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.mode(), QString());
+
+        // A camera has its field of view and the render's settings.
+        const int camera = w.backend.add("camera");
+        QTest::qWait(50);
+        QVERIFY(!w.item("spotAngleField")->isVisible());
+        QVERIFY(w.item("fieldOfViewField")->isVisible());
+        w.edit("fieldOfViewField", "35");
+        QCOMPARE(w.backend.get(camera).value("fieldOfView").toFloat(), 35.0f);
+        w.edit("renderWidthField", "800");
+        w.edit("renderHeightField", "600");
+        QCOMPARE(w.backend.renderWidth(), 800);
+        QCOMPARE(w.backend.renderHeight(), 600);
+        w.edit("renderBackgroundField", "#123");
+        QCOMPARE(w.backend.renderBackground(), QColor("#112233"));
+        w.click(w.item("transparentSwitch"));
+        QVERIFY(w.backend.renderTransparent());
+        QVERIFY(w.text("activeCameraLabel").contains("this camera"));
+        QVERIFY(w.clean());
+    }
+
+    void zeroLooksThroughTheCamera() {
+        Flow w;
+        QVERIFY(w.load());
+        auto *frame = w.item("cameraFrame");
+        QVERIFY(frame);
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+
+        // With no camera, it says so and stays.
+        w.key(Qt::Key_0);
+        QVERIFY(!w.orbit()->lookingThrough());
+        QCOMPARE(w.backend.errorKind().kind, SceneError::NoCamera);
+
+        const int camera = w.backend.add("camera");
+        w.backend.setTransform(camera, {1, 2, 5}, {-10, 5, 0}, {1, 1, 1});
+        w.key(Qt::Key_0);
+        QVERIFY(w.orbit()->lookingThrough());
+        QVERIFY(w.backend.error().isEmpty());
+        QCOMPARE(w.orbit()->position(), QVector3D(1, 2, 5));
+        QVERIFY(frame->isVisible());
+        const QRectF area = w.orbit()->frameRect();
+        QVERIFY(qAbs(area.width() / area.height() - 16.0 / 9) < 1e-6);
+
+        // It follows the camera as it moves, and the render's shape.
+        w.backend.setTransform(camera, {1, 3, 5}, {-10, 5, 0}, {1, 1, 1});
+        QCOMPARE(w.orbit()->position(), QVector3D(1, 3, 5));
+        w.backend.setRenderSize(1000, 1000);
+        QVERIFY(qAbs(w.orbit()->frameRect().width() - w.orbit()->frameRect().height()) < 1e-6);
+
+        // Back out with 0, and on the numpad.
+        w.key(Qt::Key_0);
+        QVERIFY(!w.orbit()->lookingThrough());
+        QVERIFY(!frame->isVisible());
+        w.key(Qt::Key_0, Qt::KeypadModifier);
+        QVERIFY(w.orbit()->lookingThrough());
+        // Orbiting with the mouse leaves it too.
+        const QPoint middle = w.center(w.viewport());
+        QTest::mousePress(w.window, Qt::MiddleButton, {}, middle);
+        QTest::mouseMove(w.window, middle + QPoint(30, 0));
+        QTest::mouseRelease(w.window, Qt::MiddleButton, {}, middle + QPoint(30, 0));
+        QVERIFY(!w.orbit()->lookingThrough());
+
+        // Deleting the camera leaves the view.
+        w.key(Qt::Key_0);
+        QVERIFY(w.orbit()->lookingThrough());
+        w.backend.remove(camera);
+        QVERIFY(!w.orbit()->lookingThrough());
+        QVERIFY(w.clean());
+    }
+
+    void ctrlAltZeroPutsTheCameraAtTheView() {
+        Flow w;
+        QVERIFY(w.load());
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        const QVector3D eye = w.orbit()->position();
+        // With none, a camera is added where the view is, and looked through.
+        w.key(Qt::Key_0, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(w.backend.cameraCount(), 1);
+        const int camera = w.backend.activeCameraId();
+        QVERIFY((w.backend.get(camera).value("position").value<QVector3D>() - eye).length() < 1e-4f);
+        QVERIFY(w.orbit()->lookingThrough());
+        // One step; undoing it takes the camera away, and the view with it.
+        QCOMPARE(undoSteps(w.backend), 1);
+        QVERIFY(!w.orbit()->lookingThrough());
+
+        // With one, it moves to the free view.
+        w.orbit()->orbit(120, 0);
+        const QVector3D moved = w.orbit()->position();
+        w.key(Qt::Key_0, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(w.backend.cameraCount(), 1);
+        QVERIFY((w.backend.get(camera).value("position").value<QVector3D>() - moved).length() < 1e-4f);
+        QVERIFY(w.orbit()->lookingThrough());
+
+        // Ctrl+0 makes the selected camera the one that renders.
+        const int other = w.backend.add("camera");
+        QCOMPARE(w.backend.activeCameraId(), camera);
+        w.key(Qt::Key_0, Qt::ControlModifier);
+        QCOMPARE(w.backend.activeCameraId(), other);
+        QVERIFY(w.orbit()->lookingThrough());
+        QVERIFY(w.clean());
+    }
+
+    void f12SaysWhyItCantRender() {
+        Flow w;
+        QVERIFY(w.load());
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        // No camera first.
+        w.key(Qt::Key_F12);
+        QCOMPARE(w.backend.errorKind().kind, SceneError::NoCamera);
+        QVERIFY(w.idle());
+        QVERIFY(w.picker.asked.isEmpty());
+
+        // Then the software renderer the tests draw with, said in the
+        // window, and nothing waits.
+        w.backend.add("camera");
+        QVERIFY(!w.window->property("canRender").toBool());
+        w.key(Qt::Key_F12);
+        QCOMPARE(w.backend.errorKind().kind, SceneError::RenderNeedsGpu);
+        QVERIFY(w.text("statusError").contains("GPU"));
+        QVERIFY(w.idle());
+        QVERIFY(!w.window->property("awaitingRender").toBool());
+        QVERIFY(!w.item("renderJob")->property("busy").toBool());
+        QVERIFY(w.picker.asked.isEmpty());
+
+        // And not mid-grab: F12 then belongs to nothing, so it doesn't say
+        // the camera it would now find missing.
+        w.backend.remove(w.backend.activeCameraId());
+        w.backend.add("cube");
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_F12);
+        QCOMPARE(w.backend.errorKind().kind, SceneError::RenderNeedsGpu);
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_F12);
+        QCOMPARE(w.backend.errorKind().kind, SceneError::NoCamera);
+        QVERIFY(w.clean());
+    }
+
+    void theHelpListsTheNewKeys() {
+        Flow w;
+        QVERIFY(w.load());
+        auto *help = w.window->findChild<QObject *>("help");
+        QVERIFY(help);
+        const QVariantList groups = help->property("groups").toList();
+        QStringList keys;
+        for (const QVariant &group : groups)
+            for (const QVariant &entry : group.toMap().value("keys").toList())
+                keys << entry.toMap().value("keys").toString();
+        for (const char *key : {"F12", "0", "Ctrl+Alt+0", "Ctrl+0"})
+            QVERIFY2(keys.contains(key), key);
+        QVERIFY(w.clean());
+    }
 };
 
 QTEST_MAIN(FlowTests)

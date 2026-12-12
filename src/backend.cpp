@@ -1463,8 +1463,10 @@ void Backend::setRenderSettings(const RenderSettings &settings) {
     RenderSettings next = settings;
     next.width = qBound(RenderSettings::minSize, next.width, RenderSettings::maxSize);
     next.height = qBound(RenderSettings::minSize, next.height, RenderSettings::maxSize);
-    // Kept as RGB, as object colours are, so it compares equal read back.
+    // Opaque RGB, as the file writes it, so it compares equal read back:
+    // see-through is the transparent setting's.
     next.background = next.background.isValid() ? next.background.toRgb() : m_render.background;
+    next.background.setAlpha(255);
     if (next == m_render)
         return;
     finishDrag();

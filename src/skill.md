@@ -1,10 +1,11 @@
 ---
 name: omablend
 description: |
-  Check, export and import Omablend 3D scenes (.omablend files) from the
-  command line. Use for ANY request to inspect, validate, or convert an
+  Check, export, import and render Omablend 3D scenes (.omablend files) from
+  the command line. Use for ANY request to inspect, validate, or convert an
   .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
-  another 3D tool or a 3D printer, or to turn an OBJ into a scene.
+  another 3D tool or a 3D printer, to turn an OBJ into a scene, or to render
+  a scene's camera view to a PNG.
 ---
 
 # Omablend
@@ -41,6 +42,42 @@ An object may also have `"visible": false`: it is hidden in the window's
 viewport, but is still part of the scene and of every export. Leave it out
 for a visible object.
 
+### Lights, cameras and the render
+
+Objects of kind `sun`, `point` and `spot` are lights and `camera` is a
+camera. They have a position and rotation but no mesh (don't give them one)
+and no scale (it is read as 1). A light's `color` is the colour it shines; a
+sun shines along its local -Z, as does a spot, so a spot pointing straight
+down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too.
+
+```json
+{"name": "Key", "kind": "sun", "position": [0, 4, 0], "rotation": [-50, 20, 0],
+ "scale": [1, 1, 1], "color": "#fff4e0", "light": {"strength": 1.5}},
+{"name": "Lamp", "kind": "spot", "position": [2, 3, 1], "rotation": [-90, 0, 0],
+ "scale": [1, 1, 1], "color": "#ffffff", "light": {"strength": 20, "angle": 50, "shadows": false}},
+{"name": "Camera", "kind": "camera", "position": [4, 3, 6], "rotation": [-20, 33, 0],
+ "scale": [1, 1, 1], "color": "#ffffff", "camera": {"fov": 40, "active": true}}
+```
+
+Every field of `light` and `camera` is optional:
+
+- `light.strength`, 0 to 1000: a sun's brightness (default 1); a point or
+  spot light's at one unit away, falling off as 1 / (1 + distance²) (default
+  10).
+- `light.angle`: a spot's cone, edge to edge, 1 to 170 degrees (default 45).
+- `light.shadows`: whether it casts shadows (default true).
+- `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
+- `camera.active`: the camera renders come from; at most one. With none
+  marked, the first camera renders.
+
+A scene with at least one visible light is lit by its lights alone; one with
+none gets a built-in studio lighting, so it is never black. Lights and
+cameras are left out of every export.
+
+The render's settings sit at the root, all optional: `"render": {"width":
+1920, "height": 1080, "background": "#404040", "transparent": false}`
+(sizes 16 to 8192; a transparent background leaves the PNG's alpha clear).
+
 You may write or edit the file directly. Then:
 
 1. Check it: `omablend check scene.omablend --json` validates the file and lists
@@ -56,6 +93,15 @@ You may write or edit the file directly. Then:
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
      slicers read as a millimetre, so scale the scene first if that matters.
+
+To render: `omablend render scene.omablend out.png --json` draws the active
+camera's view at the scene's render size (or `--size 640x360`), with
+shadows, ambient occlusion and antialiasing and without hidden objects, and
+writes the PNG atomically. It needs a GPU, which it reaches through an X
+display (XWayland on a Wayland desktop), so `DISPLAY` must be set; where Qt
+can only draw in software (no GPU or display, or `QT_QUICK_BACKEND=software`)
+it fails saying so, and a scene with no camera fails too. Look at the PNG to
+check the framing.
 
 To bring a model in: `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object

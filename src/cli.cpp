@@ -94,17 +94,34 @@ int check(const QStringList &arguments) {
     if (command.parser.isSet("json")) {
         QJsonArray objects;
         for (const SceneObject &object : backend.objects()) {
-            objects << QJsonObject{{"name", object.name},
-                                   {"kind", object.kind},
-                                   {"position", toJson(object.position)},
-                                   {"rotation", toJson(object.rotation)},
-                                   {"scale", toJson(object.scale)},
-                                   {"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb
-                                                                                           : QColor::HexArgb)},
-                                   {"vertices", int(object.mesh.vertices.size())},
-                                   {"faces", int(object.mesh.faces.size())}};
+            QJsonObject entry{{"name", object.name},
+                              {"kind", object.kind},
+                              {"position", toJson(object.position)},
+                              {"rotation", toJson(object.rotation)},
+                              {"scale", toJson(object.scale)},
+                              {"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb
+                                                                                      : QColor::HexArgb)},
+                              {"vertices", int(object.mesh.vertices.size())},
+                              {"faces", int(object.mesh.faces.size())}};
+            if (object.isLight()) {
+                QJsonObject light{{"strength", object.strength}, {"shadows", object.castsShadow}};
+                if (object.kind == "spot")
+                    light.insert("angle", object.spotAngle);
+                entry.insert("light", light);
+            } else if (object.isCamera()) {
+                entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
+                                                   {"active", object.id == backend.activeCameraId()}});
+            }
+            objects << entry;
         }
-        print({{"ok", true}, {"file", backend.filePath()}, {"version", sceneVersion}, {"objects", objects}});
+        print({{"ok", true},
+               {"file", backend.filePath()},
+               {"version", sceneVersion},
+               {"objects", objects},
+               {"render", QJsonObject{{"width", backend.renderWidth()},
+                                      {"height", backend.renderHeight()},
+                                      {"background", backend.renderBackground().name()},
+                                      {"transparent", backend.renderTransparent()}}}});
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
@@ -122,7 +139,8 @@ int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing.");
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights and cameras are "
+                    "left out.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb or .stl", "<out>");
     command.json();
@@ -135,6 +153,8 @@ int exportScene(const QStringList &arguments) {
     if (!command.load(backend))
         return 1;
     QDir().mkpath(QFileInfo(output).absolutePath());
+    // Lights and cameras aren't exported, so they aren't counted.
+    const QVector<SceneObject> exported = meshObjects(backend.objects());
     if (format != "obj") {
         const bool glb = format == "glb";
         if (!(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
@@ -145,16 +165,16 @@ int exportScene(const QStringList &arguments) {
         GltfCounts counts;
         int triangles = 0;
         if (glb) {
-            glbBytes(backend.objects(), &counts);
+            glbBytes(exported, &counts);
             triangles = counts.triangles;
         } else {
-            stlBytes(backend.objects(), &triangles);
+            stlBytes(exported, &triangles);
         }
         if (command.parser.isSet("json")) {
             QJsonObject result{{"ok", true},
                                {"format", format},
                                {format, QFileInfo(output).absoluteFilePath()},
-                               {"objects", backend.count()},
+                               {"objects", int(exported.size())},
                                {"triangles", triangles}};
             if (glb) {
                 result.insert("vertices", counts.vertices);
@@ -162,7 +182,7 @@ int exportScene(const QStringList &arguments) {
             }
             print(result);
         } else {
-            print(stdout, QString("Exported %1 to %2").arg(objectCount(backend.count()), output));
+            print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
         }
         return 0;
     }
@@ -171,18 +191,18 @@ int exportScene(const QStringList &arguments) {
             print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
         return fail(backend.error());
     }
-    const ObjCounts counts = countObj(backend.objects());
+    const ObjCounts counts = countObj(exported);
     if (command.parser.isSet("json")) {
         print({{"ok", true},
                {"format", "obj"},
                {"obj", QFileInfo(output).absoluteFilePath()},
                {"mtl", QFileInfo(mtlPathFor(output)).absoluteFilePath()},
-               {"objects", backend.count()},
+               {"objects", int(exported.size())},
                {"vertices", counts.vertices},
                {"faces", counts.faces},
                {"triangles", counts.triangles}});
     } else {
-        print(stdout, QString("Exported %1 to %2 and %3").arg(objectCount(backend.count()), output, mtlPathFor(output)));
+        print(stdout, QString("Exported %1 to %2 and %3").arg(objectCount(int(exported.size())), output, mtlPathFor(output)));
     }
     return 0;
 }
@@ -284,6 +304,11 @@ int render(const QStringList &arguments) {
     // The window's own advice is about keys; here it is about the file.
     if (problem == SceneError::NoCamera)
         return refuse("The scene has no camera to render from: add an object of kind \"camera\".");
+    if (problem == SceneError::RenderNeedsGpu)
+        return refuse("Rendering needs a GPU, and Qt found no GPU renderer here"
+                      + (detail.isEmpty() ? QString(".") : " (" + detail.trimmed().chopped(detail.trimmed().endsWith('.') ? 1 : 0) + ").")
+                      + " Offscreen, Qt reaches the GPU through an X display (XWayland on a Wayland desktop), so "
+                        "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.");
     if (image.isNull()) {
         backend.setRenderError(problem == SceneError::None ? SceneError::RenderFailed : problem);
         return refuse(detail.isEmpty() ? backend.error() : backend.error() + " " + detail.trimmed());
