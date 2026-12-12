@@ -72,6 +72,23 @@
 // either; an older Omablend opens such a file without the links, every
 // object still in its place.
 //
+// An object with a mesh may carry modifiers (see modifiers.h), applied in
+// the order listed:
+//
+//   "modifiers": [{"type": "mirror", "axes": [true, false, false]},
+//                 {"type": "array", "count": 4, "offset": [2.2, 0, 0],
+//                  "enabled": false}]
+//
+// A mirror needs its three axes, X, Y and Z, and an array its count (1 to
+// 100, the original included) and its offset (in scene units along the
+// object's own axes, each at most 10000 either way). "enabled" may be left
+// out for true, and only a disabled modifier writes it. An unknown type, a
+// field missing, out of range or belonging to the other type, more than 16
+// modifiers, or modifiers on a light or a camera make the file fail to
+// open. Only an object with modifiers writes the field, so this needed no
+// new version either; an older Omablend opens such a file without them,
+// each object's own mesh as it is.
+//
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 

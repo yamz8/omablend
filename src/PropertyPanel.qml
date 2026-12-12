@@ -4,7 +4,8 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The active object's properties: its name, its transform as X/Y/Z fields,
-// its color, as swatches from the theme and a hex field, and its material.
+// its color, as swatches from the theme and a hex field, its material, and
+// its modifiers.
 // With several objects selected it says how many: the name and transform
 // are the active object's, and a color or material goes to all of them. Under
 // the name, the object it is parented to, when it has one. In edit mode what is selected
@@ -225,6 +226,13 @@ Item {
         MaterialSection {
             id: materialSection
             objectName: "materialSection"
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            keyHome: panel.keyHome
+        }
+
+        ModifierSection {
+            objectName: "modifierSection"
             Layout.fillWidth: true
             Layout.topMargin: 4
             keyHome: panel.keyHome

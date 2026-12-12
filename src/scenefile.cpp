@@ -96,7 +96,8 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
 QByteArray tidy(const QByteArray &json) {
     // A list opens with a line break, which a string can't hold unescaped,
     // so a name that looks like a list is never touched.
-    static const QRegularExpression numbers(QStringLiteral("\\[\\n\\s*(-?[0-9][-+0-9.eE]*(?:,\\s*-?[0-9][-+0-9.eE]*)*)?\\s*\\]"));
+    static const QRegularExpression numbers(QStringLiteral(
+        "\\[\\n\\s*((?:-?[0-9][-+0-9.eE]*|true|false)(?:,\\s*(?:-?[0-9][-+0-9.eE]*|true|false))*)?\\s*\\]"));
     static const QRegularExpression space(QStringLiteral(",\\s*"));
     const QString text = QString::fromUtf8(json);
     QString out;
@@ -180,6 +181,84 @@ bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) 
     return true;
 }
 
+QJsonArray modifiersToJson(const QVector<Modifier> &modifiers) {
+    QJsonArray list;
+    for (const Modifier &modifier : modifiers) {
+        QJsonObject entry{{"type", modifierTypeName(modifier.type)}};
+        if (modifier.type == Modifier::Mirror) {
+            entry.insert("axes", QJsonArray{modifier.axes[0], modifier.axes[1], modifier.axes[2]});
+        } else {
+            entry.insert("count", modifier.count);
+            entry.insert("offset", toArray(modifier.offset));
+        }
+        if (!modifier.enabled)
+            entry.insert("enabled", false);
+        list << entry;
+    }
+    return list;
+}
+
+// The object's "modifiers", each checked, or false with what was wrong.
+bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<Modifier> *modifiers, SceneError *error) {
+    if (!value.isArray()) {
+        *error = {SceneError::BadField, {number, "modifiers"}};
+        return false;
+    }
+    const QJsonArray list = value.toArray();
+    if (list.size() > maxModifiers) {
+        *error = {SceneError::TooManyModifiers, {number, QString::number(maxModifiers)}};
+        return false;
+    }
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        const QString place = QString::number(i + 1);
+        auto bad = [&](const QString &field) {
+            *error = {SceneError::BadModifier, {number, place, field}};
+            return false;
+        };
+        if (!list[i].isObject())
+            return bad("type");
+        const QJsonObject entry = list[i].toObject();
+        Modifier modifier;
+        if (!entry.value("type").isString())
+            return bad("type");
+        if (!modifierTypeFromName(entry.value("type").toString(), &modifier.type)) {
+            *error = {SceneError::UnknownModifier, {number, place, entry.value("type").toString()}};
+            return false;
+        }
+        if (entry.contains("enabled") && !entry.value("enabled").isBool())
+            return bad("enabled");
+        modifier.enabled = entry.value("enabled").toBool(true);
+        if (modifier.type == Modifier::Mirror) {
+            // The other type's fields are refused rather than dropped.
+            for (const char *field : {"count", "offset"})
+                if (entry.contains(field))
+                    return bad(field);
+            const QJsonArray axes = entry.value("axes").toArray();
+            if (!entry.value("axes").isArray() || axes.size() != 3)
+                return bad("axes");
+            for (int a = 0; a < 3; ++a) {
+                if (!axes[a].isBool())
+                    return bad("axes");
+                modifier.axes[a] = axes[a].toBool();
+            }
+        } else {
+            if (entry.contains("axes"))
+                return bad("axes");
+            const double count = entry.value("count").toDouble(-1);
+            if (!entry.value("count").isDouble() || count != std::floor(count) || count < 1 || count > maxArrayCount)
+                return bad("count");
+            modifier.count = int(count);
+            if (!fromArray(entry.value("offset"), &modifier.offset))
+                return bad("offset");
+            for (int a = 0; a < 3; ++a)
+                if (std::abs(modifier.offset[a]) > maxArrayOffset)
+                    return bad("offset");
+        }
+        *modifiers << modifier;
+    }
+    return true;
+}
+
 QJsonObject renderToJson(const RenderSettings &render) {
     QJsonObject json;
     const RenderSettings defaults;
@@ -259,6 +338,9 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
             entry.insert("shading", shadingName(material.shading));
         if (object.isLight() || object.isCamera())
             writeStaging(object, &entry);
+        // Only an object with modifiers says so.
+        if (object.hasMesh() && !object.modifiers.isEmpty())
+            entry.insert("modifiers", modifiersToJson(object.modifiers));
         // The parent by its place in the list, as names needn't be unique;
         // only a linked object says so.
         if (parents[row] >= 0)
@@ -386,6 +468,15 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             object.mesh = makePrimitive(object.kind);
         } else if (!meshFromJson(entry.value("mesh"), &object.mesh)) {
             return bad("mesh");
+        }
+        if (entry.contains("modifiers")) {
+            // A light or a camera has no mesh to modify.
+            if (staged) {
+                *error = {SceneError::StagedModifiers, {number}};
+                return false;
+            }
+            if (!modifiersFromJson(entry.value("modifiers"), number, &object.modifiers, error))
+                return false;
         }
         // The parent's place in the list, counting from 0. Kept for now as
         // the id the parent is read with, which is one more; it is checked

@@ -461,6 +461,37 @@ class InterchangeTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void everyExportWritesTheModifiersCopies() {
+        // A cube mirrored and arrayed is drawn as four cubes, so every
+        // format writes four: 32 vertices and 24 faces in OBJ, 48 triangles
+        // in glTF and STL. The scene itself keeps its one cube.
+        Backend backend;
+        const int cube = backend.add("cube", {0, 0.5f, 0});
+        backend.addModifier(cube, "mirror");
+        backend.addModifier(cube, "array");
+        backend.setArrayOffset(cube, 1, {0, 0, 3});
+        const QVector<SceneObject> objects = meshObjects(backend.objects());
+        const ObjCounts obj = countObj(objects);
+        QCOMPARE(obj.vertices, 32);
+        QCOMPARE(obj.faces, 24);
+        QCOMPARE(obj.triangles, 48);
+        GltfCounts glb;
+        glbBytes(objects, &glb);
+        QCOMPARE(glb.triangles, 48);
+        int stl = 0;
+        stlBytes(objects, &stl);
+        QCOMPARE(stl, 48);
+        QCOMPARE(backend.objects()[0].mesh.faces.size(), qsizetype(6));
+        // The OBJ written holds what countObj() says.
+        QTemporaryDir dir;
+        QVERIFY(backend.exportObj(dir.filePath("four.obj")));
+        QFile file(dir.filePath("four.obj"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray text = file.readAll();
+        QCOMPARE(text.count("\nv "), qsizetype(32));
+        QCOMPARE(text.count("\nf "), qsizetype(24));
+    }
+
     void initTestCase() {
         QQuickStyle::setStyle("Material");
         QGuiApplication::setQuitOnLastWindowClosed(false);

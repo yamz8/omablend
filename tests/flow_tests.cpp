@@ -1770,6 +1770,128 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void theModifiersSectionEditsTheStack() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1000);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("addArray"));
+        QTest::qWait(50);
+        auto modifiers = [&] { return w.backend.get(cube).value("modifiers").toList(); };
+        auto modifier = [&](int index) { return modifiers().value(index).toMap(); };
+        const int start = undoSteps(w.backend);
+        // The keyboard reaches the add buttons by Tab, after the shading.
+        // While one holds it the window's single keys wait.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 16; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("addArray")->hasActiveFocus());
+        QVERIFY(w.window->property("typing").toBool());
+        w.key(Qt::Key_G);
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_Z);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+        // Return adds an array, and the keyboard stays to go on.
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifiers().size(), qsizetype(1));
+        QCOMPARE(modifier(0).value("type").toString(), QString("array"));
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QVERIFY(w.item("addArray")->hasActiveFocus());
+
+        // On past the card's switch, Apply and Remove to the count.
+        for (int i = 0; i < 4; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("modifier0Count")->hasActiveFocus());
+        QCOMPARE(w.text("modifier0Count"), QString("2"));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("4");
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("count").toInt(), 4);
+        QCOMPARE(w.backend.get(cube).value("evaluatedFaces").toInt(), 24);
+        QCOMPARE(undoSteps(w.backend), start + 2);
+        QVERIFY(w.viewport()->hasActiveFocus());
+
+        // Up and Down nudge the count, one step with the Return; the
+        // window's keys stay dead while typing, and Escape puts it back.
+        QVERIFY(w.item("modifier0Count")->property("visible").toBool());
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 20; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("modifier0Count")->hasActiveFocus());
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Up);
+        QCOMPARE(w.text("modifier0Count"), QString("6"));
+        QCOMPARE(modifier(0).value("count").toInt(), 4);
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("count").toInt(), 6);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 20; ++i)
+            w.key(Qt::Key_Tab);
+        w.type("9x");
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_H);
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.backend.get(cube).value("visible").toBool());
+        w.key(Qt::Key_Escape);
+        QCOMPARE(modifier(0).value("count").toInt(), 6);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+
+        // The offset, in the next three fields.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 22; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("2.5");
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("offset").value<QVector3D>(), QVector3D(1, 2.5f, 0));
+        QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
+        // Up and Down nudge an offset by a tenth, one step with the Return.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 22; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        QCOMPARE(w.text("modifier0OffsetY"), QString("2.70"));
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("offset").value<QVector3D>(), QVector3D(1, 2.7f, 0));
+        QCOMPARE(undoSteps(w.backend), start + 5);
+
+        // Clicks: a mirror added, its Y switched on, the array switched
+        // off, each a step, then the array removed.
+        w.click(w.item("addMirror"));
+        QCOMPARE(modifiers().size(), qsizetype(2));
+        QTRY_VERIFY(w.item("modifier1AxisY"));
+        w.click(w.item("modifier1AxisY"));
+        QCOMPARE(modifier(1).value("axes").toList(), (QVariantList{true, true, false}));
+        w.click(w.item("modifier0Enabled"));
+        QVERIFY(!modifier(0).value("enabled").toBool());
+        QVERIFY(!w.item("modifier0Apply")->isEnabled());
+        QCOMPARE(undoSteps(w.backend), start + 8);
+        QVERIFY(w.viewport()->hasActiveFocus());
+        w.click(w.item("modifier0Remove"));
+        QCOMPARE(modifiers().size(), qsizetype(1));
+        QCOMPARE(modifier(0).value("type").toString(), QString("mirror"));
+        // Apply bakes the mirror into the mesh: twice the faces, none left
+        // to apply.
+        QTRY_VERIFY(w.item("modifier0Apply"));
+        w.click(w.item("modifier0Apply"));
+        QVERIFY(modifiers().isEmpty());
+        QCOMPARE(w.backend.objects()[0].mesh.faces.size(), qsizetype(24));
+        QCOMPARE(undoSteps(w.backend), start + 10);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(modifiers().size(), qsizetype(1));
+        // Nothing for a light.
+        w.backend.add("sun");
+        QTRY_VERIFY(!w.item("modifierSection")->isVisible());
+        QVERIFY(w.clean());
+    }
+
     // Lights, cameras and the render.
 
     // The open menu takes the pointer from the viewport, so where the new
@@ -2376,6 +2498,13 @@ private slots:
         w.item("shadingChoice")->forceActiveFocus();
         QVERIFY(w.window->property("typing").toBool());
         QVERIFY(!has("1") && !has("Z") && !has("Esc"));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        // A modifier's button or switch holding the keyboard: Space and
+        // Return are its own.
+        w.item("addArray")->forceActiveFocus();
+        QVERIFY(w.window->property("typing").toBool());
+        QVERIFY(!has("1") && !has("Z") && !has("Esc") && !has("Space") && !has("Del"));
         w.key(Qt::Key_Escape);
         QTRY_VERIFY(w.viewport()->hasActiveFocus());
 

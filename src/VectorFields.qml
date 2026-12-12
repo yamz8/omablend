@@ -5,7 +5,9 @@ import QtQuick.Layouts
 // One of the selected object's transforms (position, rotation, or scale) as
 // three number fields, X, Y and Z. Numbers are written and read in the
 // user's locale, and a change goes to the backend as one setTransform(), a
-// single undo step.
+// single undo step. With `custom` set it goes to `edited` instead, for a
+// vector that isn't a transform (an array's offset), and a nudgeStep above
+// zero lets Up and Down nudge the number being typed, committed with it.
 ColumnLayout {
     id: vector
 
@@ -16,6 +18,11 @@ ColumnLayout {
     property Item keyHome
     // The fields' objectNames start with this: positionX, positionY, ...
     property string namePrefix: which
+    property bool custom: false
+    property real nudgeStep: 0
+
+    // A number typed into the field for axis (0 to 2), when `custom`.
+    signal edited(int id, int axis, real number)
 
     spacing: 4
 
@@ -47,6 +54,7 @@ ColumnLayout {
                     color: [theme.colors.red, theme.colors.green, theme.colors.blue][axisRow.index]
                 }
                 PropertyField {
+                    id: axisField
                     objectName: vector.namePrefix + axisRow.modelData
                     Layout.fillWidth: true
                     Layout.minimumWidth: 40
@@ -54,6 +62,8 @@ ColumnLayout {
                     shown: vector.value === undefined ? ""
                         : vector.format(vector.component(vector.value, axisRow.index), translator.language)
                     onCommit: (id, text) => vector.apply(id, axisRow.index, text)
+                    Keys.onUpPressed: event => vector.nudge(axisField, 1, event)
+                    Keys.onDownPressed: event => vector.nudge(axisField, -1, event)
                 }
             }
         }
@@ -85,8 +95,23 @@ ColumnLayout {
         }
     }
 
+    function nudge(field, direction, event) {
+        if (nudgeStep <= 0) {
+            event.accepted = false
+            return
+        }
+        const typed = parse(field.text)
+        const from = isNaN(typed) ? 0 : typed
+        field.text = format(Math.round((from + direction * nudgeStep) * 100) / 100, translator.language)
+    }
+
     function apply(id, axis, text) {
         const number = parse(text)
+        if (custom) {
+            if (!isNaN(number))
+                edited(id, axis, number)
+            return
+        }
         const object = backend.get(id)
         if (isNaN(number) || object.id === undefined)
             return

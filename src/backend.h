@@ -10,10 +10,12 @@
 #include <QVariantMap>
 #include <QVector3D>
 #include <QVector>
+#include <functional>
 
 #include "lights.h"
 #include "meshedit.h"
 #include "meshes.h"
+#include "modifiers.h"
 
 // How an object's surface looks beyond its colour: how metallic it is and
 // how rough, from 0 to 1, how strongly it glows in its own colour, from 0
@@ -71,6 +73,13 @@ struct SceneObject {
     // start at 1). It is only a link: position, rotation and scale stay the
     // object's own place in the scene, and moving the parent carries it.
     int parent = 0;
+    // The modifiers on its mesh, first to last (see modifiers.h); only an
+    // object with a mesh has any. `mesh` stays the base that edit mode
+    // edits, and evaluatedMesh() is what is drawn, picked and exported.
+    QVector<Modifier> modifiers;
+    // evaluatedMesh()'s result, kept with the object. Not part of its
+    // content: it is checked against the mesh, modifiers and scale on use.
+    mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
 
     bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind); }
     bool isLight() const { return isLightKind(kind); }
@@ -82,7 +91,8 @@ struct SceneObject {
         return parent == other.parent && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
-            && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && activeCamera == other.activeCamera;
+            && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && activeCamera == other.activeCamera
+            && modifiers == other.modifiers;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
 };
@@ -132,6 +142,11 @@ struct SceneError {
         BadRenderSetting, // file, the setting
         RenderOverScene, // the scene's file name
         ParentLoop,      // file, object number: its parents lead back to it.
+        // Modifiers.
+        UnknownModifier,  // file, object number, modifier number, type
+        BadModifier,      // file, object number, modifier number, field
+        TooManyModifiers, // file, object number, the limit
+        StagedModifiers,  // file, object number: a light or a camera has modifiers.
     };
     Kind kind = None;
     QStringList args;
@@ -335,6 +350,32 @@ public:
     // shading is "auto", "flat" or "smooth".
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
+    // Modifiers (see modifiers.h), on an object with a mesh only. Each call
+    // is one undo step, and none when it changes nothing or names no such
+    // object or modifier (or one of the other type). addModifier() adds one
+    // of a type, "mirror" or "array", at the end, and returns its place in
+    // the list, or -1 when it can't: a light or a camera, an unknown type,
+    // or maxModifiers already. A new mirror mirrors along X; a new array
+    // makes two, the second one object-width along the object's own X, so
+    // it shows at once. The setters clamp: an array's count to 1 to
+    // maxArrayCount, its offset to ±maxArrayOffset. applyModifier() bakes
+    // the stack up to and including this modifier into the mesh, as
+    // evaluatedMesh() would make it, and removes those modifiers (a
+    // disabled one among them contributed nothing, and goes too), so what
+    // is drawn doesn't change; it refuses a disabled modifier. The active
+    // object's modifiers are in `selected` as "modifiers", each a map of
+    // type, enabled, axes ([x, y, z]), count and offset, with
+    // "evaluatedVertices", "evaluatedFaces" and "modifiersCut" (whether a
+    // limit cut the result short).
+    Q_INVOKABLE int addModifier(int id, const QString &type);
+    Q_INVOKABLE void removeModifier(int id, int index);
+    Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
+    Q_INVOKABLE void setMirrorAxes(int id, int index, bool x, bool y, bool z);
+    Q_INVOKABLE void setMirrorAxis(int id, int index, int axis, bool on);
+    Q_INVOKABLE void setArrayCount(int id, int index, int count);
+    Q_INVOKABLE void setArrayOffset(int id, int index, const QVector3D &offset);
+    Q_INVOKABLE bool applyModifier(int id, int index);
+
     // A material value being dragged out on a slider, shown live with no
     // undo step, any number of times; commitMaterial() makes the whole drag
     // one step, and cancelMaterial() puts every object back as it began.
@@ -570,6 +611,9 @@ private:
     void restoreRender(const RenderSettings &render);
     using ObjectEdit = bool (*)(SceneObject &object, double value);
     void editObjects(const QList<int> &ids, double value, ObjectEdit edit);
+    // One object's modifiers changed by edit(), which says whether it did,
+    // as one step.
+    bool editModifiers(int id, const std::function<bool(SceneObject &)> &edit);
     void startSaveRender(const QString &path);
 
     QVector<SceneObject> m_objects;

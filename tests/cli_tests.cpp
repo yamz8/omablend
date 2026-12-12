@@ -235,6 +235,54 @@ private slots:
         QVERIFY2(far.err.contains("object 1 has no valid parent"), qPrintable(far.err));
     }
 
+    void checkListsTheModifiers() {
+        // The cube gets two arrays of two: four cubes, as the base's 8
+        // vertices and 6 faces become 32 and 24. Both counts are listed,
+        // the base's as the file holds it and what the modifiers make.
+        const QByteArray stack = "\"modifiers\": [{\"type\": \"array\", \"count\": 2, \"offset\": [-2.2, 0, 0]}, "
+                                 "{\"type\": \"array\", \"count\": 2, \"offset\": [0, 0, -1.2]}, "
+                                 "{\"type\": \"mirror\", \"axes\": [false, true, false], \"enabled\": false}]";
+        QVERIFY(write(path("legs.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#ff0000\"", "\"color\": \"#ff0000\", " + stack)));
+        const Result result = run({"check", "legs.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        const QJsonObject cube = result.json().value("objects").toArray()[0].toObject();
+        QCOMPARE(cube.value("vertices").toInt(), 8);
+        QCOMPARE(cube.value("faces").toInt(), 6);
+        QCOMPARE(cube.value("evaluated").toObject().value("vertices").toInt(), 32);
+        QCOMPARE(cube.value("evaluated").toObject().value("faces").toInt(), 24);
+        QVERIFY(!cube.value("evaluated").toObject().value("cut").toBool());
+        const QJsonArray modifiers = cube.value("modifiers").toArray();
+        QCOMPARE(modifiers.size(), 3);
+        QCOMPARE(modifiers[0].toObject().value("offset").toArray(), QJsonArray({-2.2, 0, 0}));
+        QCOMPARE(modifiers[2].toObject().value("axes").toArray(), QJsonArray({false, true, false}));
+        QVERIFY(!modifiers[2].toObject().value("enabled").toBool());
+        // An object without modifiers lists none.
+        QVERIFY(!result.json().value("objects").toArray()[1].toObject().contains("modifiers"));
+        const Result text = run({"check", "legs.omablend"});
+        QVERIFY2(text.out.contains("8 vertices, 6 faces  modifiers array 2 × (-2.2 0 0), array 2 × (0 0 -1.2), mirror Y (off) "
+                                   "make 32 vertices, 24 faces"),
+                 qPrintable(text.out));
+
+        // Every export writes the copies: three more cubes than the same
+        // scene without the modifiers, 18 faces and 36 triangles.
+        for (const char *format : {"obj", "stl", "glb"}) {
+            const Result plain = run({"export", "scene.omablend", QString("plain/scene.") + format, "--json"});
+            const Result legs = run({"export", "legs.omablend", QString("legs/legs.") + format, "--json"});
+            QCOMPARE(legs.code, 0);
+            QCOMPARE(legs.json().value("triangles").toInt() - plain.json().value("triangles").toInt(), 36);
+            if (QByteArray(format) == "obj")
+                QCOMPARE(legs.json().value("faces").toInt() - plain.json().value("faces").toInt(), 18);
+        }
+
+        // A bad modifier is refused, naming the object and the modifier.
+        QVERIFY(write(path("bad-legs.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#ff0000\"", "\"color\": \"#ff0000\", \"modifiers\": [{\"type\": \"array\", \"count\": 0, \"offset\": [1, 0, 0]}]")));
+        const Result bad = run({"check", "bad-legs.omablend"});
+        QCOMPARE(bad.code, 1);
+        QVERIFY2(bad.err.contains("object 1's modifier 1 has no valid count"), qPrintable(bad.err));
+    }
+
     void exportWritesObjAndMtl() {
         const Result result = run({"export", "scene.omablend", "out/scene.obj", "--json"});
         QCOMPARE(result.code, 0);

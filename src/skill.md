@@ -65,6 +65,40 @@ A value of the wrong type or out of range makes the file fail to check,
 naming the field. Only objects with a mesh have a material: on a light or a
 camera these fields make the file fail to check too.
 
+An object with a mesh may carry `"modifiers"`, applied in the order listed,
+which change how its mesh is drawn, exported and rendered without changing
+the `mesh` the file holds:
+
+```json
+"modifiers": [
+  {"type": "mirror", "axes": [true, false, false]},
+  {"type": "array", "count": 4, "offset": [2.2, 0, 0], "enabled": false}
+]
+```
+
+- `mirror` adds a copy reflected about the object's own origin along each
+  axis that is `true` (X, then Y, then Z, each mirroring what the ones before
+  made). Vertices lying on the mirror plane are shared, not doubled, so half
+  a shape whose open side lies on the plane mirrors into a closed one.
+- `array` makes `count` copies in all (1 to 100, the original included),
+  copy *i* moved *i* × `offset`. The offset is in scene units along the
+  object's own axes, whatever its scale: a leg scaled to 0.1 across with
+  offset `[2.2, 0, 0]` has its copy 2.2 units away.
+- `"enabled": false` keeps a modifier without applying it; leave it out
+  for true.
+
+Arrays stacked on arrays multiply; past 250,000 faces (or 1,000,000
+vertices) an object's copies stop there. An unknown `type`, a missing field
+or one of the other type's, a count outside 1 to 100, an offset beyond
+10,000, more than 16 modifiers, or modifiers on a light or a camera make
+the file fail to check, naming the object and the modifier (both counted
+from 1).
+
+Four legs of a table from one: a leg at `[1.1, 0.48, 0.6]` scaled
+`[0.1, 0.96, 0.1]` with `{"type": "array", "count": 2, "offset": [-2.2, 0, 0]}`
+then `{"type": "array", "count": 2, "offset": [0, 0, -1.2]}` stands at
+x = ±1.1, z = ±0.6.
+
 ### Lights, cameras and the render
 
 Objects of kind `sun`, `point` and `spot` are lights and `camera` is a
@@ -110,7 +144,11 @@ You may write or edit the file directly. Then:
    its objects, each with its transform and colour; a mesh with its vertex and
    face counts and its `metallic`, `roughness`, `emission` and `shading`; a
    light with `light` (`strength`, `shadows`, and a spot's `angle`); a camera
-   with `camera` (`fov`, and `active` for the one that renders); a child
+   with `camera` (`fov`, and `active` for the one that renders); an object
+   with modifiers with `modifiers` (each with `enabled` spelled out) and
+   `evaluated` (`vertices` and `faces` with the modifiers applied, and `cut`
+   when a limit stopped the copies), its own `vertices` and `faces` being
+   the mesh's before them; a child
    with `parent`, its parent's place in the list; and the
    scene's `render` settings. A problem names the object by its number,
    counting from 1.

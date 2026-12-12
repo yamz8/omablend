@@ -1,0 +1,18 @@
+{
+  "format": "omablend",
+  "version": 2,
+  "objects": [
+    {
+      "name": "Leg",
+      "kind": "cube",
+      "position": [1.1, 0.48, 0.6],
+      "rotation": [0, 0, 0],
+      "scale": [0.1, 0.96, 0.1],
+      "color": "#b8bcc4",
+      "modifiers": [
+        {"type": "array", "count": 2, "offset": [-2.2, 0, 0]},
+        {"type": "array", "count": 2, "offset": [0, 0, -1.2]}
+      ]
+    }
+  ]
+}

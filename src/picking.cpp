@@ -114,12 +114,13 @@ SceneObject carried(const SceneObject &start, const SceneObject &before, const S
 }
 
 QPair<QVector3D, float> boundingSphere(const SceneObject &object) {
-    if (object.mesh.vertices.isEmpty())
+    const PolyMesh mesh = evaluatedMesh(object);
+    if (mesh.vertices.isEmpty())
         return {object.position, 0};
     const QMatrix4x4 transform = objectTransform(object);
     QVector<QVector3D> points;
-    points.reserve(object.mesh.vertices.size());
-    for (const QVector3D &vertex : object.mesh.vertices)
+    points.reserve(mesh.vertices.size());
+    for (const QVector3D &vertex : mesh.vertices)
         points << transform.map(vertex);
     QVector3D low = points.first(), high = low;
     for (const QVector3D &p : std::as_const(points)) {
@@ -191,7 +192,7 @@ int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
     for (const SceneObject &object : objects) {
         if (object.mesh.isEmpty() || !object.visible)
             continue;
-        const float t = rayHitsMesh(ray, triangulate(object.mesh), objectTransform(object));
+        const float t = rayHitsMesh(ray, triangulate(evaluatedMesh(object)), objectTransform(object));
         if (t >= 0 && (nearest < 0 || t < nearest)) {
             nearest = t;
             picked = object.id;
@@ -249,7 +250,7 @@ int pickObject(const QVector<SceneObject> &objects, const OrbitCamera &camera, c
     float meshDistance = -1;
     for (const SceneObject &object : objects)
         if (object.id == mesh)
-            meshDistance = rayHitsMesh(ray, triangulate(object.mesh), objectTransform(object));
+            meshDistance = rayHitsMesh(ray, triangulate(evaluatedMesh(object)), objectTransform(object));
     int picked = -1;
     float nearest = -1;
     for (const SceneObject &object : objects) {
@@ -420,11 +421,13 @@ QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera 
         }
         if (!object.visible || object.mesh.isEmpty())
             continue;
+        // What is drawn, copies and all.
+        const PolyMesh mesh = evaluatedMesh(object);
         const QMatrix4x4 transform = objectTransform(object);
         QVector<QPointF> projected;
         QVector<bool> inFront;
         bool hit = false;
-        for (const QVector3D &vertex : object.mesh.vertices) {
+        for (const QVector3D &vertex : mesh.vertices) {
             bool ok = false;
             projected << camera.project(transform.map(vertex), &ok);
             inFront << ok;
@@ -434,7 +437,7 @@ QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera 
             }
         }
         if (!hit) {
-            for (const MeshEdge &edge : meshEdges(object.mesh)) {
+            for (const MeshEdge &edge : meshEdges(mesh)) {
                 if (inFront[edge.a] && inFront[edge.b] && segmentCrossesRect(projected[edge.a], projected[edge.b], box)) {
                     hit = true;
                     break;
@@ -442,7 +445,7 @@ QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera 
             }
         }
         if (!hit)
-            hit = rayHitsMesh(middle, triangulate(object.mesh), transform) >= 0;
+            hit = rayHitsMesh(middle, triangulate(mesh), transform) >= 0;
         if (hit)
             inside << object.id;
     }

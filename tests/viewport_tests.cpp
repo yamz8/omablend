@@ -330,6 +330,51 @@ private slots:
         QCOMPARE(objectsInRect(objects, camera, QRectF(camera.project({0, 0.5f, 0}), camera.project({0, 0.5f, 0}))), QList<int>());
     }
 
+    void theModifiersCopiesArePickedFramedAndBoxed() {
+        // An array puts a copy of the cube 3 units over, where the cube
+        // itself isn't: a ray, a box, and framing all find the copy, as it
+        // is drawn there.
+        QVector<SceneObject> objects(1);
+        objects[0].id = 4, objects[0].kind = "cube", objects[0].mesh = makePrimitive("cube");
+        objects[0].scale = {0.5f, 1, 1};
+        Modifier array;
+        array.type = Modifier::Array;
+        array.offset = {3, 0, 0};
+        objects[0].modifiers = {array};
+        const Ray atCopy{{3, 0, 10}, {0, 0, -1}};
+        QCOMPARE(pickObject(objects, atCopy), 4);
+        QCOMPARE(pickObject(objects, Ray{{1.5f, 0, 10}, {0, 0, -1}}), -1);
+        OrbitCamera camera;
+        camera.view("front");
+        const QRectF aroundCopy(camera.project({2.8f, 0.2f, 0}), camera.project({3.2f, -0.2f, 0}));
+        QCOMPARE(objectsInRect(objects, camera, aroundCopy), QList<int>{4});
+        // Without the array, nothing is there.
+        objects[0].modifiers[0].enabled = false;
+        QCOMPARE(pickObject(objects, atCopy), -1);
+        QCOMPARE(objectsInRect(objects, camera, aroundCopy), QList<int>());
+        objects[0].modifiers[0].enabled = true;
+        // The bounding sphere takes in both: its middle halfway.
+        const auto [center, radius] = boundingSphere(objects[0]);
+        QVERIFY(near(center, QVector3D(1.5f, 0, 0)));
+        QVERIFY(radius > 1.6f);
+
+        // Through the window's tool: Home and framing the selection.
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int cube = backend.add("cube", {0, 0.5f, 0});
+        backend.addModifier(cube, "array");
+        backend.setArrayOffset(cube, 0, {6, 0, 0});
+        tool.frameSelected();
+        COMPARE_VECTOR(camera.target(), QVector3D(3, 0.5f, 0));
+        backend.select(-1);
+        tool.frameAll();
+        COMPARE_VECTOR(camera.target(), QVector3D(3, 0.5f, 0));
+        const QPointF copy = camera.project({6.5f, 0.5f, 0});
+        QVERIFY(copy.x() > 0 && copy.x() < 800);
+    }
+
     // Transforms, without a window.
 
     void grabbingMovesInTheViewPlane() {

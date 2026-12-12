@@ -10,6 +10,7 @@
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="KindMark.qml">KindMark.qml</file>
         <file alias="MaterialSection.qml">MaterialSection.qml</file>
+        <file alias="ModifierSection.qml">ModifierSection.qml</file>
         <file alias="ObjectList.qml">ObjectList.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>

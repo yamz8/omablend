@@ -20,7 +20,9 @@
 #include "backend.h"
 #include "filepicker.h"
 #include "meshes.h"
+#include "modifiers.h"
 #include "objexport.h"
+#include "picking.h"
 #include "translator.h"
 
 namespace {
@@ -59,6 +61,67 @@ QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
         objects[row].parent = parents[row] + 1;
     }
     return objects;
+}
+
+// A cube one unit across with its middle at `middle`, in its own space.
+PolyMesh cubeAt(const QVector3D &middle) {
+    PolyMesh mesh = makePrimitive("cube");
+    for (QVector3D &v : mesh.vertices)
+        v += middle;
+    return mesh;
+}
+
+Modifier mirrorOf(bool x, bool y, bool z) {
+    Modifier m;
+    m.type = Modifier::Mirror;
+    m.axes[0] = x, m.axes[1] = y, m.axes[2] = z;
+    return m;
+}
+
+Modifier arrayOf(int count, const QVector3D &offset) {
+    Modifier m;
+    m.type = Modifier::Array;
+    m.count = count;
+    m.offset = offset;
+    return m;
+}
+
+// Whether every edge of every face is met by exactly one other face going
+// the other way: a closed surface, every face wound outward with the rest.
+bool closed(const PolyMesh &mesh) {
+    QHash<QPair<int, int>, int> directed;
+    for (const QVector<int> &face : mesh.faces)
+        for (qsizetype c = 0; c < face.size(); ++c)
+            ++directed[{face[c], face[(c + 1) % face.size()]}];
+    for (auto it = directed.cbegin(); it != directed.cend(); ++it)
+        if (it.value() != 1 || directed.value({it.key().second, it.key().first}) != 1)
+            return false;
+    return true;
+}
+
+// How many steps undo holds, counted by taking them all back and redoing
+// them, which leaves the scene as it was.
+int undoSteps(Backend &backend) {
+    int steps = 0;
+    for (; backend.canUndo(); ++steps)
+        backend.undo();
+    for (int i = 0; i < steps; ++i)
+        backend.redo();
+    return steps;
+}
+
+QVector<Modifier> modifiersOf(const Backend &backend, int id) {
+    for (const SceneObject &object : backend.objects())
+        if (object.id == id)
+            return object.modifiers;
+    return {};
+}
+
+const SceneObject &objectOf(const Backend &backend, int id) {
+    for (const SceneObject &object : backend.objects())
+        if (object.id == id)
+            return object;
+    return backend.objects().first();
 }
 
 struct Obj {
@@ -1851,6 +1914,550 @@ private slots:
         const QString loop = "linked.omablend: object %1 is its own parent, or its parents lead back to it.";
         QTest::newRow("itself") << QJsonValue() << QJsonValue(1) << loop.arg(2);
         QTest::newRow("each other's") << QJsonValue(1) << QJsonValue(0) << loop.arg(1);
+    }
+
+    // Modifiers: the evaluated mesh.
+
+    void aMirrorReflectsAboutTheOrigin() {
+        // A cube two units out along X mirrors into a second at -2: twice
+        // the vertices and faces, the original's first and in their order,
+        // so its numbers still name the same elements.
+        const PolyMesh base = cubeAt({2, 0, 0});
+        const PolyMesh mirrored = applyModifiers(base, {mirrorOf(true, false, false)}, {1, 1, 1});
+        QCOMPARE(mirrored.vertices.size(), qsizetype(16));
+        QCOMPARE(mirrored.faces.size(), qsizetype(12));
+        QCOMPARE(mirrored.vertices.mid(0, 8), base.vertices);
+        QCOMPARE(mirrored.faces.mid(0, 6), base.faces);
+        for (int v = 0; v < 8; ++v)
+            QCOMPARE(mirrored.vertices[8 + v], QVector3D(-base.vertices[v].x(), base.vertices[v].y(), base.vertices[v].z()));
+        // The copy of the face looking along +X looks along -X, out of
+        // the mirrored cube, from its far side at -2.5.
+        int outward = -1;
+        for (int f = 0; f < 6; ++f)
+            if (faceNormal(base, f).x() > 0.9f)
+                outward = f;
+        QVERIFY(outward >= 0);
+        const QVector3D normal = faceNormal(mirrored, 6 + outward).normalized();
+        QVERIFY((normal - QVector3D(-1, 0, 0)).length() < 1e-5f);
+        QVERIFY((faceCenter(mirrored, 6 + outward) - QVector3D(-2.5f, 0, 0)).length() < 1e-5f);
+        // Every face of the copy faces out of it.
+        for (int f = 6; f < 12; ++f)
+            QVERIFY(QVector3D::dotProduct(faceNormal(mirrored, f), faceCenter(mirrored, f) - QVector3D(-2, 0, 0)) > 0);
+        QVERIFY(closed(mirrored));
+    }
+
+    void aMirrorWeldsWhatLiesOnItsPlane() {
+        // Half a box: a cube from x = 0 to 1 with its face on x = 0
+        // removed, 8 vertices and 5 faces. Its four vertices on the plane
+        // are shared with the mirrored half rather than doubled, so the two
+        // halves make one closed box from -1 to 1 with no seam: 8 + 4 = 12
+        // vertices, 5 + 5 = 10 faces (the top, bottom, front and back each
+        // in two halves), every edge shared by two faces.
+        PolyMesh half = cubeAt({0.5f, 0, 0});
+        for (int f = 0; f < half.faces.size(); ++f)
+            if (faceNormal(half, f).x() < -0.9f)
+                half = deleteFaces(half, {f});
+        QCOMPARE(half.vertices.size(), qsizetype(8));
+        QCOMPARE(half.faces.size(), qsizetype(5));
+        QVERIFY(!closed(half));
+        const PolyMesh whole = applyModifiers(half, {mirrorOf(true, false, false)}, {1, 1, 1});
+        QCOMPARE(whole.vertices.size(), qsizetype(12));
+        QCOMPARE(whole.faces.size(), qsizetype(10));
+        QVERIFY(closed(whole));
+        QVERIFY(isValidMesh(whole));
+        // No two vertices in one place.
+        for (int a = 0; a < whole.vertices.size(); ++a)
+            for (int b = a + 1; b < whole.vertices.size(); ++b)
+                QVERIFY(whole.vertices[a] != whole.vertices[b]);
+        // Within the weld's reach counts as on the plane, and stays put.
+        PolyMesh nudged = half;
+        for (QVector3D &v : nudged.vertices)
+            if (v.x() == 0)
+                v.setX(mirrorWeld / 2);
+        const PolyMesh welded = applyModifiers(nudged, {mirrorOf(true, false, false)}, {1, 1, 1});
+        QCOMPARE(welded.vertices.size(), qsizetype(12));
+        QCOMPARE(welded.vertices.mid(0, 8), nudged.vertices);
+        // A face lying wholly on the plane isn't copied: a plane mirrored
+        // across itself is still the one plane.
+        const PolyMesh plane = makePrimitive("plane");
+        QCOMPARE(applyModifiers(plane, {mirrorOf(false, true, false)}, {1, 1, 1}), plane);
+    }
+
+    void aMirrorAlongSeveralAxes() {
+        // Each axis mirrors what the ones before it made: two axes give
+        // four cubes, three give eight, one in each octant.
+        const PolyMesh base = cubeAt({2, 2, 2});
+        const PolyMesh two = applyModifiers(base, {mirrorOf(true, false, true)}, {1, 1, 1});
+        QCOMPARE(two.vertices.size(), qsizetype(32));
+        QCOMPARE(two.faces.size(), qsizetype(24));
+        const PolyMesh three = applyModifiers(base, {mirrorOf(true, true, true)}, {1, 1, 1});
+        QCOMPARE(three.vertices.size(), qsizetype(64));
+        QCOMPARE(three.faces.size(), qsizetype(48));
+        QVERIFY(closed(three));
+        QSet<QString> octants;
+        for (const QVector3D &v : three.vertices)
+            octants.insert(QString("%1%2%3").arg(v.x() > 0).arg(v.y() > 0).arg(v.z() > 0));
+        QCOMPARE(octants.size(), 8);
+        // Every face still faces out of its own cube.
+        for (int f = 0; f < three.faces.size(); f += 1) {
+            const QVector3D c = faceCenter(three, f);
+            const QVector3D cube(c.x() > 0 ? 2 : -2, c.y() > 0 ? 2 : -2, c.z() > 0 ? 2 : -2);
+            QVERIFY(QVector3D::dotProduct(faceNormal(three, f), c - cube) > 0);
+        }
+        // No axis at all changes nothing.
+        QCOMPARE(applyModifiers(base, {mirrorOf(false, false, false)}, {1, 1, 1}), base);
+    }
+
+    void anArrayStepsAlongItsOffset() {
+        const PolyMesh base = makePrimitive("cube");
+        const PolyMesh three = applyModifiers(base, {arrayOf(3, {2, 0, 1})}, {1, 1, 1});
+        QCOMPARE(three.vertices.size(), qsizetype(24));
+        QCOMPARE(three.faces.size(), qsizetype(18));
+        QCOMPARE(three.vertices.mid(0, 8), base.vertices);
+        QCOMPARE(three.faces.mid(0, 6), base.faces);
+        for (int v = 0; v < 8; ++v) {
+            QCOMPARE(three.vertices[8 + v], base.vertices[v] + QVector3D(2, 0, 1));
+            QCOMPARE(three.vertices[16 + v], base.vertices[v] + QVector3D(4, 0, 2));
+        }
+        for (int f = 0; f < 6; ++f)
+            for (int c = 0; c < base.faces[f].size(); ++c)
+                QCOMPARE(three.faces[12 + f][c], base.faces[f][c] + 16);
+        // A count of one is the original alone.
+        QCOMPARE(applyModifiers(base, {arrayOf(1, {2, 0, 0})}, {1, 1, 1}), base);
+    }
+
+    void anArraysOffsetIsInSceneUnits() {
+        // A table leg: scaled thin, its copy 2.2 units over is 2.2 units
+        // over in the scene, not 0.22, whichever way the leg is turned.
+        SceneObject leg;
+        leg.kind = "cube";
+        leg.mesh = makePrimitive("cube");
+        leg.position = {1.1f, 0.48f, 0.6f};
+        leg.scale = {0.1f, 0.96f, 0.1f};
+        leg.modifiers = {arrayOf(2, {-2.2f, 0, 0})};
+        for (const QVector3D &rotation : {QVector3D(), QVector3D(0, 90, 0)}) {
+            leg.rotation = rotation;
+            const PolyMesh mesh = evaluatedMesh(leg);
+            const QMatrix4x4 placed = objectTransform(leg);
+            const QVector3D along = QQuaternion::fromEulerAngles(rotation).rotatedVector({-2.2f, 0, 0});
+            for (int v = 0; v < 8; ++v)
+                QVERIFY((placed.map(mesh.vertices[8 + v]) - placed.map(mesh.vertices[v]) - along).length() < 1e-4f);
+        }
+        // An axis scaled to nothing moves nothing, rather than dividing by
+        // zero; the others still move as asked.
+        leg.rotation = {};
+        leg.scale = {0, 2, 1};
+        leg.modifiers = {arrayOf(2, {3, 1, 0})};
+        const PolyMesh flat = evaluatedMesh(leg);
+        QCOMPARE(flat.vertices[8], leg.mesh.vertices[0] + QVector3D(0, 0.5f, 0));
+        for (const QVector3D &v : flat.vertices)
+            QVERIFY(std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()));
+    }
+
+    void theStackRunsInOrder() {
+        // Mirror then array: the pair is repeated. Array then mirror: the
+        // row is mirrored. The same two modifiers make different shapes.
+        const PolyMesh base = cubeAt({2, 0, 0});
+        const Modifier mirror = mirrorOf(true, false, false), array = arrayOf(2, {10, 0, 0});
+        auto middles = [](const PolyMesh &mesh) {
+            QSet<float> xs;
+            for (int f = 0; f < mesh.faces.size(); ++f)
+                xs.insert(std::round(faceCenter(mesh, f).x()));
+            QList<float> sorted(xs.cbegin(), xs.cend());
+            std::sort(sorted.begin(), sorted.end());
+            return sorted;
+        };
+        const PolyMesh mirrorFirst = applyModifiers(base, {mirror, array}, {1, 1, 1});
+        const PolyMesh arrayFirst = applyModifiers(base, {array, mirror}, {1, 1, 1});
+        QCOMPARE(mirrorFirst.faces.size(), qsizetype(24));
+        QCOMPARE(arrayFirst.faces.size(), qsizetype(24));
+        QVERIFY(middles(mirrorFirst).contains(8) && middles(mirrorFirst).contains(12) && !middles(mirrorFirst).contains(-12));
+        QVERIFY(middles(arrayFirst).contains(-12) && middles(arrayFirst).contains(12) && !middles(arrayFirst).contains(8));
+        // Either way the base comes first, its numbers unchanged.
+        for (const PolyMesh &mesh : {mirrorFirst, arrayFirst}) {
+            QCOMPARE(mesh.vertices.mid(0, base.vertices.size()), base.vertices);
+            QCOMPARE(mesh.faces.mid(0, base.faces.size()), base.faces);
+        }
+        // A disabled modifier is passed over.
+        Modifier off = mirror;
+        off.enabled = false;
+        QCOMPARE(applyModifiers(base, {off, array}, {1, 1, 1}), applyModifiers(base, {array}, {1, 1, 1}));
+    }
+
+    void withNothingEnabledTheMeshIsItsOwn() {
+        // No modifier, or none enabled: the evaluated mesh is the object's
+        // own, sharing its data, so comparing the two is instant.
+        SceneObject object;
+        object.kind = "cube";
+        object.mesh = makePrimitive("cube");
+        QVERIFY(evaluatedMesh(object).vertices.constData() == object.mesh.vertices.constData());
+        Modifier off = arrayOf(5, {1, 0, 0});
+        off.enabled = false;
+        object.modifiers = {off};
+        QVERIFY(evaluatedMesh(object).vertices.constData() == object.mesh.vertices.constData());
+        QVERIFY(!object.evaluated);
+        // Once worked out, it is kept until the mesh, the modifiers or the
+        // scale change.
+        object.modifiers[0].enabled = true;
+        const PolyMesh first = evaluatedMesh(object);
+        QCOMPARE(first.faces.size(), qsizetype(30));
+        QVERIFY(evaluatedMesh(object).vertices.constData() == first.vertices.constData());
+        object.scale = {2, 1, 1};
+        QCOMPARE(evaluatedMesh(object).vertices[8], object.mesh.vertices[0] + QVector3D(0.5f, 0, 0));
+        object.mesh.vertices[0] = {-1, -1, -1};
+        QCOMPARE(evaluatedMesh(object).vertices[8], QVector3D(-0.5f, -1, -1));
+        // A copy keeps the result, and a change to the copy is its own.
+        SceneObject copy = object;
+        copy.modifiers[0].count = 2;
+        QCOMPARE(evaluatedMesh(copy).faces.size(), qsizetype(12));
+        QCOMPARE(evaluatedMesh(object).faces.size(), qsizetype(30));
+    }
+
+    void stackedArraysStopAtTheCap() {
+        // Three arrays of 100 would make a million cubes. The first two make
+        // 10,000 (60,000 faces, 80,000 vertices); the third then has room
+        // for three more copies of that under the face cap, 240,000 faces,
+        // and stops there, saying so, rather than hanging.
+        const PolyMesh base = makePrimitive("cube");
+        const QVector<Modifier> stack{arrayOf(100, {1, 0, 0}), arrayOf(100, {0, 1, 0}), arrayOf(100, {0, 0, 1})};
+        bool cut = false;
+        const PolyMesh two = applyModifiers(base, stack.mid(0, 2), {1, 1, 1}, &cut);
+        QVERIFY(!cut);
+        QCOMPARE(two.faces.size(), qsizetype(60000));
+        const PolyMesh three = applyModifiers(base, stack, {1, 1, 1}, &cut);
+        QVERIFY(cut);
+        QCOMPARE(three.faces.size(), qsizetype(240000));
+        QVERIFY(three.faces.size() <= maxEvaluatedFaces && three.vertices.size() <= maxEvaluatedVertices);
+        // A mirror that wouldn't fit is left out whole.
+        const PolyMesh mirrored = applyModifiers(three, {mirrorOf(true, false, false)}, {1, 1, 1}, &cut);
+        QVERIFY(cut);
+        QCOMPARE(mirrored.faces.size(), three.faces.size());
+    }
+
+    // Modifiers in the scene.
+
+    void modifiersAreStepsThatUndoExactly() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int cube = backend.add("cube", {0, 0.5f, 0});
+        backend.setTransform(cube, {0, 0.5f, 0}, {}, {2, 1, 1});
+        QVERIFY(backend.saveAs(dir.filePath("plain.omablend")));
+        QVERIFY(!backend.dirty());
+        const int before = undoSteps(backend);
+        QVector<QVector<Modifier>> history{modifiersOf(backend, cube)};
+        auto step = [&](const std::function<void()> &call) {
+            call();
+            history << modifiersOf(backend, cube);
+            return undoSteps(backend) == before + int(history.size()) - 1 && history.last() != history[history.size() - 2];
+        };
+        QVERIFY(step([&] { QCOMPARE(backend.addModifier(cube, "mirror"), 0); }));
+        // A new mirror mirrors along X.
+        QVERIFY(history.last()[0].axes[0] && !history.last()[0].axes[1] && !history.last()[0].axes[2]);
+        QVERIFY(backend.dirty());
+        QVERIFY(step([&] { backend.setMirrorAxes(cube, 0, false, true, true); }));
+        QVERIFY(step([&] { backend.setMirrorAxis(cube, 0, 0, true); }));
+        QVERIFY(history.last()[0].axes[0] && history.last()[0].axes[1]);
+        QVERIFY(step([&] { backend.setModifierEnabled(cube, 0, false); }));
+        QVERIFY(step([&] { QCOMPARE(backend.addModifier(cube, "array"), 1); }));
+        // A new array's copy is one object-width along its X: the cube is
+        // one unit across, scaled 2.
+        QCOMPARE(history.last()[1].count, 2);
+        QCOMPARE(history.last()[1].offset, QVector3D(2, 0, 0));
+        QVERIFY(step([&] { backend.setArrayCount(cube, 1, 5); }));
+        QVERIFY(step([&] { backend.setArrayOffset(cube, 1, {0, 1.5f, 0}); }));
+        QVERIFY(step([&] { backend.removeModifier(cube, 0); }));
+        QCOMPARE(modifiersOf(backend, cube).size(), qsizetype(1));
+        QCOMPARE(modifiersOf(backend, cube)[0].count, 5);
+        // Each undo puts back exactly the list before it, and back at the
+        // saved scene it is clean again.
+        for (qsizetype i = history.size() - 2; i >= 0; --i) {
+            backend.undo();
+            QCOMPARE(modifiersOf(backend, cube), history[i]);
+        }
+        QVERIFY(!backend.dirty());
+        backend.redo();
+        QCOMPARE(modifiersOf(backend, cube), history[1]);
+        QVERIFY(backend.dirty());
+    }
+
+    void unchangingModifiersAreNoSteps() {
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.addModifier(cube, "mirror");
+        backend.addModifier(cube, "array");
+        const int steps = undoSteps(backend);
+        const QVector<Modifier> start = modifiersOf(backend, cube);
+        backend.setMirrorAxes(cube, 0, true, false, false); // As it is.
+        backend.setMirrorAxis(cube, 0, 1, false);
+        backend.setModifierEnabled(cube, 1, true);
+        backend.setArrayCount(cube, 1, 2);
+        backend.setArrayOffset(cube, 1, start[1].offset);
+        // The wrong type, no such modifier, no such object.
+        backend.setArrayCount(cube, 0, 4);
+        backend.setMirrorAxes(cube, 1, true, true, true);
+        backend.setArrayCount(cube, 2, 4);
+        backend.removeModifier(cube, -1);
+        backend.removeModifier(cube, 2);
+        backend.setArrayCount(999, 1, 4);
+        QCOMPARE(backend.addModifier(cube, "lattice"), -1);
+        backend.setArrayOffset(cube, 1, {float(qQNaN()), 0, 0});
+        QCOMPARE(undoSteps(backend), steps);
+        QCOMPARE(modifiersOf(backend, cube), start);
+        // Counts and offsets are held to their range; once there, asking
+        // for more is no step.
+        backend.setArrayCount(cube, 1, 500);
+        QCOMPARE(modifiersOf(backend, cube)[1].count, maxArrayCount);
+        backend.setArrayCount(cube, 1, 1000);
+        backend.setArrayCount(cube, 1, 0);
+        QCOMPARE(modifiersOf(backend, cube)[1].count, 1);
+        backend.setArrayOffset(cube, 1, {1e9f, -1e9f, 0});
+        QCOMPARE(modifiersOf(backend, cube)[1].offset, QVector3D(maxArrayOffset, -maxArrayOffset, 0));
+        QCOMPARE(undoSteps(backend), steps + 3);
+        // An object holds at most maxModifiers.
+        while (modifiersOf(backend, cube).size() < maxModifiers)
+            QVERIFY(backend.addModifier(cube, "mirror") >= 0);
+        QCOMPARE(backend.addModifier(cube, "mirror"), -1);
+    }
+
+    void lightsAndCamerasHaveNoModifiers() {
+        Backend backend;
+        const int sun = backend.add("sun");
+        const int camera = backend.add("camera");
+        const int steps = undoSteps(backend);
+        QCOMPARE(backend.addModifier(sun, "mirror"), -1);
+        QCOMPARE(backend.addModifier(camera, "array"), -1);
+        QCOMPARE(undoSteps(backend), steps);
+        QVERIFY(modifiersOf(backend, sun).isEmpty());
+        QVERIFY(!backend.get(sun).contains("modifiers"));
+    }
+
+    void duplicatesKeepTheModifiers() {
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.addModifier(cube, "array");
+        backend.setArrayCount(cube, 0, 3);
+        backend.addModifier(cube, "mirror");
+        backend.setModifierEnabled(cube, 1, false);
+        const int copy = backend.duplicate(cube);
+        QCOMPARE(modifiersOf(backend, copy), modifiersOf(backend, cube));
+        backend.add("sphere");
+        backend.selectAll();
+        for (int id : backend.duplicateSelected())
+            if (objectOf(backend, id).kind == "cube")
+                QCOMPARE(modifiersOf(backend, id), modifiersOf(backend, cube));
+    }
+
+    void applyBakesTheEvaluatedMesh() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.setTransform(cube, {}, {}, {0.5f, 1, 1});
+        backend.addModifier(cube, "mirror");
+        backend.setMirrorAxes(cube, 0, false, true, false);
+        backend.addModifier(cube, "array");
+        backend.setArrayOffset(cube, 1, {0, 0, 3});
+        backend.addModifier(cube, "array");
+        const PolyMesh base = objectOf(backend, cube).mesh;
+        const PolyMesh drawn = evaluatedMesh(objectOf(backend, cube));
+        const QVariant role = backend.data(backend.index(0), Backend::MeshRole);
+        QCOMPARE(role.value<PolyMesh>(), drawn);
+        const int steps = undoSteps(backend);
+
+        // Applying the second bakes the first two into the mesh and leaves
+        // the third: what is drawn doesn't change, in one step.
+        QVERIFY(backend.applyModifier(cube, 1));
+        QCOMPARE(objectOf(backend, cube).mesh,
+                 applyModifiers(base, {mirrorOf(false, true, false), arrayOf(2, {0, 0, 3})}, {0.5f, 1, 1}));
+        QCOMPARE(modifiersOf(backend, cube).size(), qsizetype(1));
+        QCOMPARE(modifiersOf(backend, cube)[0].offset, QVector3D(0.5f, 0, 0));
+        QCOMPARE(evaluatedMesh(objectOf(backend, cube)), drawn);
+        QCOMPARE(undoSteps(backend), steps + 1);
+        // The baked mesh is a mesh like any other: saved, it reads back
+        // the same.
+        QVERIFY(isValidMesh(objectOf(backend, cube).mesh));
+        QVERIFY(backend.saveAs(dir.filePath("baked.omablend")));
+        Backend reopened;
+        QVERIFY(reopened.open(dir.filePath("baked.omablend")));
+        QVERIFY(sameScene(reopened.objects(), backend.objects()));
+        // A disabled one can't be applied, as it shows nothing to bake.
+        backend.setModifierEnabled(cube, 0, false);
+        QVERIFY(!backend.applyModifier(cube, 0));
+        QVERIFY(!backend.applyModifier(cube, 5));
+        backend.setModifierEnabled(cube, 0, true);
+        QVERIFY(backend.applyModifier(cube, 0));
+        QVERIFY(modifiersOf(backend, cube).isEmpty());
+        QCOMPARE(objectOf(backend, cube).mesh, drawn);
+        // Undo takes the bakes back one at a time.
+        backend.undo();
+        backend.undo();
+        backend.undo();
+        QCOMPARE(modifiersOf(backend, cube).size(), qsizetype(1));
+        backend.undo();
+        QCOMPARE(objectOf(backend, cube).mesh, base);
+        QCOMPARE(modifiersOf(backend, cube).size(), qsizetype(3));
+    }
+
+    void theDrawnMeshFollowsScaleAndEdits() {
+        // The array's copies depend on the scale, so a new scale repaints
+        // the mesh role, and so does a change to the base or the stack.
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.addModifier(cube, "array");
+        auto drawn = [&] { return backend.data(backend.index(0), Backend::MeshRole).value<PolyMesh>(); };
+        QSignalSpy spy(&backend, &QAbstractItemModel::dataChanged);
+        auto repainted = [&] {
+            for (const QList<QVariant> &signal : std::as_const(spy)) {
+                const QList<int> roles = signal.value(2).value<QList<int>>();
+                if (roles.isEmpty() || roles.contains(Backend::MeshRole))
+                    return true;
+            }
+            return false;
+        };
+        const QVector3D before = drawn().vertices[8];
+        backend.setTransform(cube, {}, {}, {2, 2, 2});
+        QVERIFY(repainted());
+        QCOMPARE(drawn().vertices[8], before - QVector3D(0.5f, 0, 0));
+        spy.clear();
+        backend.setArrayCount(cube, 0, 3);
+        QVERIFY(repainted());
+        QCOMPARE(drawn().faces.size(), qsizetype(18));
+        // An edit in edit mode shows in every copy at once.
+        spy.clear();
+        backend.setEditing(true);
+        backend.selectElement(0);
+        PolyMesh moved = objectOf(backend, cube).mesh;
+        moved.vertices[0] += QVector3D(0, -1, 0);
+        backend.previewMesh(cube, moved);
+        QVERIFY(repainted());
+        QCOMPARE(drawn().vertices[8], moved.vertices[0] + QVector3D(0.5f, 0, 0));
+        QCOMPARE(drawn().vertices[16], moved.vertices[0] + QVector3D(1, 0, 0));
+        backend.commitTransform(cube);
+        // Deleting a face from the base deletes it from every copy, and
+        // the base's own numbers still lead the drawn mesh.
+        backend.setElementMode("face");
+        backend.selectElement(0);
+        QVERIFY(backend.deleteElements());
+        QCOMPARE(drawn().faces.size(), qsizetype(15));
+        QCOMPARE(drawn().faces.mid(0, 5), objectOf(backend, cube).mesh.faces);
+        // Edit mode counts the base, which is what it edits.
+        QCOMPARE(backend.editCounts().value("faces").toInt(), 5);
+    }
+
+    void theSelectedMapListsTheModifiers() {
+        Backend backend;
+        const int cube = backend.add("cube");
+        QVERIFY(backend.selected().value("modifiers").toList().isEmpty());
+        QCOMPARE(backend.selected().value("evaluatedFaces").toInt(), 6);
+        backend.addModifier(cube, "mirror");
+        backend.addModifier(cube, "array");
+        backend.setArrayCount(cube, 1, 3);
+        const QVariantList modifiers = backend.selected().value("modifiers").toList();
+        QCOMPARE(modifiers.size(), qsizetype(2));
+        QCOMPARE(modifiers[0].toMap().value("type").toString(), QString("mirror"));
+        QCOMPARE(modifiers[0].toMap().value("axes").toList(), (QVariantList{true, false, false}));
+        QCOMPARE(modifiers[1].toMap().value("type").toString(), QString("array"));
+        QCOMPARE(modifiers[1].toMap().value("count").toInt(), 3);
+        QCOMPARE(modifiers[1].toMap().value("offset").value<QVector3D>(), QVector3D(1, 0, 0));
+        QVERIFY(modifiers[1].toMap().value("enabled").toBool());
+        // The centred cube's mirror doesn't weld (no vertex lies on the
+        // plane), so 16 vertices, then three of those.
+        QCOMPARE(backend.selected().value("evaluatedVertices").toInt(), 48);
+        QCOMPARE(backend.selected().value("evaluatedFaces").toInt(), 36);
+        QVERIFY(!backend.selected().value("modifiersCut").toBool());
+        backend.setArrayCount(cube, 1, 100);
+        backend.addModifier(cube, "array");
+        backend.setArrayCount(cube, 2, 100);
+        backend.addModifier(cube, "array");
+        backend.setArrayCount(cube, 3, 100);
+        QVERIFY(backend.selected().value("modifiersCut").toBool());
+    }
+
+    void modifiersRoundTrip() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int leg = backend.add("cube");
+        backend.setTransform(leg, {1.1f, 0.48f, 0.6f}, {}, {0.1f, 0.96f, 0.1f});
+        backend.addModifier(leg, "array");
+        backend.setArrayOffset(leg, 0, {-2.2f, 0, 0});
+        backend.addModifier(leg, "array");
+        backend.setArrayOffset(leg, 1, {0, 0, -1.2f});
+        backend.setArrayCount(leg, 1, 4);
+        backend.addModifier(leg, "mirror");
+        backend.setMirrorAxes(leg, 2, false, true, true);
+        backend.setModifierEnabled(leg, 2, false);
+        backend.add("sphere");
+        QVERIFY(backend.saveAs(dir.filePath("legs.omablend")));
+        const QByteArray file = read(dir.filePath("legs.omablend"));
+        // Written as the format says, a list of numbers or switches on one
+        // line, and "enabled" only where it is false.
+        QVERIFY2(file.contains("\"offset\": [-2.2, 0, 0]"), file.constData());
+        QVERIFY(file.contains("\"axes\": [false, true, true]"));
+        QCOMPARE(file.count("\"enabled\""), qsizetype(1));
+        QCOMPARE(file.count("\"modifiers\""), qsizetype(1));
+        Backend reopened;
+        QVERIFY(reopened.open(dir.filePath("legs.omablend")));
+        QVERIFY(sameScene(reopened.objects(), backend.objects()));
+        QCOMPARE(reopened.objects()[0].modifiers, backend.objects()[0].modifiers);
+        QVERIFY(!reopened.dirty());
+        // Saved again, byte for byte the same.
+        QVERIFY(reopened.saveAs(dir.filePath("again.omablend")));
+        QCOMPARE(read(dir.filePath("again.omablend")), file);
+    }
+
+    void badModifiersAreRefused_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QByteArray>("modifiers");
+        QTest::addColumn<QString>("message");
+        const QString two = "bad.omablend: object 1's modifier 2 ";
+        QTest::newRow("unknown type") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false, false]}, {\"type\": \"lattice\"}]")
+                                      << two + "is a lattice, which Omablend doesn't know.";
+        QTest::newRow("no type") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 2, \"offset\": [1, 0, 0]}, {}]")
+                                 << two + "has no valid type.";
+        QTest::newRow("count 0") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 0, \"offset\": [1, 0, 0]}]")
+                                 << "bad.omablend: object 1's modifier 1 has no valid count.";
+        QTest::newRow("count 101") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 101, \"offset\": [1, 0, 0]}]")
+                                   << "bad.omablend: object 1's modifier 1 has no valid count.";
+        QTest::newRow("count 2.5") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 2.5, \"offset\": [1, 0, 0]}]")
+                                   << "bad.omablend: object 1's modifier 1 has no valid count.";
+        QTest::newRow("no offset") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 2}]")
+                                   << "bad.omablend: object 1's modifier 1 has no valid offset.";
+        QTest::newRow("far offset") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 2, \"offset\": [1e6, 0, 0]}]")
+                                    << "bad.omablend: object 1's modifier 1 has no valid offset.";
+        QTest::newRow("two axes") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false]}]")
+                                  << "bad.omablend: object 1's modifier 1 has no valid axes.";
+        QTest::newRow("axes as numbers") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [1, 0, 0]}]")
+                                         << "bad.omablend: object 1's modifier 1 has no valid axes.";
+        QTest::newRow("a mirror's count") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false, false], \"count\": 2}]")
+                                          << "bad.omablend: object 1's modifier 1 has no valid count.";
+        QTest::newRow("enabled as text") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false, false], \"enabled\": \"no\"}]")
+                                         << "bad.omablend: object 1's modifier 1 has no valid enabled.";
+        QTest::newRow("not a list") << "cube" << QByteArray("{\"type\": \"mirror\"}") << "bad.omablend: object 1 has no valid modifiers.";
+        QByteArray many = "[";
+        for (int i = 0; i <= maxModifiers; ++i)
+            many += QByteArray(i ? "," : "") + "{\"type\": \"mirror\", \"axes\": [true, false, false]}";
+        QTest::newRow("too many") << "cube" << many + "]" << "bad.omablend: object 1 has more than 16 modifiers.";
+        QTest::newRow("on a light") << "sun" << QByteArray("[]")
+                                    << "bad.omablend: object 1 is a light or a camera, which can't have modifiers.";
+        QTest::newRow("on a camera") << "camera" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false, false]}]")
+                                     << "bad.omablend: object 1 is a light or a camera, which can't have modifiers.";
+    }
+
+    void badModifiersAreRefused() {
+        QFETCH(QString, kind);
+        QFETCH(QByteArray, modifiers);
+        QFETCH(QString, message);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("bad.omablend");
+        const QByteArray scene = "{\"format\": \"omablend\", \"version\": 2, \"objects\": [{\"name\": \"Thing\", \"kind\": \"" + kind.toUtf8()
+            + "\", \"position\": [0, 0, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1], \"color\": \"#ffffff\", \"modifiers\": "
+            + modifiers + "}]}";
+        QVERIFY(write(path, scene));
+        Backend backend;
+        const int kept = backend.add("cube");
+        QVERIFY(!backend.open(path));
+        QCOMPARE(backend.error(), message);
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.objects()[0].id, kept);
     }
 
     void badParentsAreRefused() {

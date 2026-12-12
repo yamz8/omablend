@@ -56,6 +56,46 @@ QJsonArray toJson(const QVector3D &vector) { return {vector.x(), vector.y(), vec
 // 0.6000000238 a float widens to.
 double toJson(float value) { return QString::number(value).toDouble(); }
 
+// The modifiers as the file writes them, and the mesh they make.
+QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
+    QJsonArray list;
+    for (const Modifier &modifier : modifiers) {
+        QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
+        if (modifier.type == Modifier::Mirror) {
+            entry.insert("axes", QJsonArray{modifier.axes[0], modifier.axes[1], modifier.axes[2]});
+        } else {
+            entry.insert("count", modifier.count);
+            entry.insert("offset", QJsonArray{toJson(modifier.offset.x()), toJson(modifier.offset.y()), toJson(modifier.offset.z())});
+        }
+        list << entry;
+    }
+    return list;
+}
+
+// "mirror X Z", "array 4 × (2.2 0 0)", with "(off)" after a disabled one.
+QString modifiersText(const QVector<Modifier> &modifiers) {
+    QStringList parts;
+    for (const Modifier &modifier : modifiers) {
+        QString part;
+        if (modifier.type == Modifier::Mirror) {
+            part = "mirror";
+            for (int a = 0; a < 3; ++a)
+                if (modifier.axes[a])
+                    part += QString(" ") + "XYZ"[a];
+        } else {
+            part = QString("array %1 × (%2 %3 %4)")
+                       .arg(modifier.count)
+                       .arg(modifier.offset.x())
+                       .arg(modifier.offset.y())
+                       .arg(modifier.offset.z());
+        }
+        if (!modifier.enabled)
+            part += " (off)";
+        parts << part;
+    }
+    return parts.join(", ");
+}
+
 QString toText(const QVector3D &vector) {
     return QString("%1 %2 %3").arg(vector.x()).arg(vector.y()).arg(vector.z());
 }
@@ -124,6 +164,16 @@ int check(const QStringList &arguments) {
                 entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
                                                    {"active", object.id == backend.activeCameraId()}});
             }
+            // The base mesh's counts above; with modifiers, what they make
+            // of it too, as drawn and exported.
+            if (!object.modifiers.isEmpty()) {
+                bool cut = false;
+                const PolyMesh evaluated = evaluatedMesh(object, &cut);
+                entry.insert("modifiers", modifiersJson(object.modifiers));
+                entry.insert("evaluated", QJsonObject{{"vertices", int(evaluated.vertices.size())},
+                                                      {"faces", int(evaluated.faces.size())},
+                                                      {"cut", cut}});
+            }
             if (parents[row] >= 0)
                 entry.insert("parent", parents[row]);
             objects << entry;
@@ -158,6 +208,15 @@ int check(const QStringList &arguments) {
                         .arg(toText(object.scale), object.color.name())
                         .arg(object.mesh.vertices.size())
                         .arg(object.mesh.faces.size());
+            if (!object.modifiers.isEmpty()) {
+                bool cut = false;
+                const PolyMesh evaluated = evaluatedMesh(object, &cut);
+                line += QString("  modifiers %1 make %2 vertices, %3 faces%4")
+                            .arg(modifiersText(object.modifiers))
+                            .arg(evaluated.vertices.size())
+                            .arg(evaluated.faces.size())
+                            .arg(cut ? " (cut short at the limit)" : "");
+            }
             // The material only when it isn't the plain default, as the file does.
             const SurfaceMaterial &material = object.material;
             if (!material.isDefault())

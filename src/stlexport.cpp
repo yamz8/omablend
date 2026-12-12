@@ -38,7 +38,7 @@ QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles) {
         // A mirroring scale turns the triangles inside out, so they are
         // wound the other way to keep their fronts outside.
         const bool mirrored = object.scale.x() * object.scale.y() * object.scale.z() < 0;
-        const Mesh mesh = triangulate(object.mesh);
+        const Mesh mesh = triangulate(evaluatedMesh(object));
         for (qsizetype t = 0; t + 2 < mesh.indices.size(); t += 3) {
             QVector3D corners[3];
             for (int c = 0; c < 3; ++c)

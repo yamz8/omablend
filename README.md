@@ -21,6 +21,7 @@ It does:
 - Multi-selection by click, Shift+click and box; hiding and showing objects;
   undo and redo.
 - Parenting: an object linked to another moves, turns and scales with it.
+- Mirror and Array modifiers, which repeat a mesh without changing it.
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
   automatic shading.
 - Solid, wireframe and material preview views.
@@ -29,7 +30,7 @@ It does:
   occlusion and a glow around emissive objects.
 - OBJ import, and export to OBJ (with its `.mtl`), glTF (`.glb`) and STL.
 
-It doesn't do modifiers, animation, textures or UV mapping, sculpting,
+It doesn't do other modifiers (subdivision surfaces, booleans), animation, textures or UV mapping, sculpting,
 booleans, or any rendering beyond the real-time one above.
 
 ## Lights and the views
@@ -49,6 +50,28 @@ moves anything by itself, and removing a parent leaves its children where
 they are. The one limit: scaling a parent unevenly while a child is turned
 against it would shear the child, which an object's scale can't hold, so
 the child is stretched along its own axes instead.
+
+## Modifiers
+
+The properties panel's Modifiers part adds a Mirror or an Array to the
+active object, and shows each as a card, applied first to last. They change
+what is drawn, picked, rendered and exported, not the object's own mesh,
+which edit mode goes on editing: an edit shows in every copy at once.
+
+- **Mirror** adds a copy reflected about the object's own origin along each
+  axis switched on (X to start with). Vertices on the mirror plane are
+  shared, so half a shape mirrors into a whole one with no seam.
+- **Array** makes a count of copies in all, each the offset further on.
+  The offset is in scene units along the object's own axes, whatever its
+  scale: a table leg scaled to 0.1 across with an offset of 2.2 has its copy
+  2.2 units away. A new array's offset is the object's width along X, so the
+  copy shows at once, just touching it.
+
+The switch on a card turns a modifier off and on; Apply bakes it, with any
+before it, into the mesh; Remove drops it. Each is a step to undo. Arrays
+of arrays multiply, so an object's copies stop at 250,000 faces, and the
+panel says when they did. `docs/table-legs.omablend` makes a table's four
+legs from one.
 
 ## Keys
 
@@ -113,6 +136,7 @@ the child is stretched along its own axes instead.
 | `F2`, `Tab` | Into the fields, and on to the next |
 | `↑` `↓` | Nudge the number being typed |
 | `←` `→`, `1` `2` `3` | Pick the shading, once Tab is on it |
+| `Space`, `Return` | Press a modifier's button, once Tab is on it |
 | `Esc` | Put back what was typed, or a slider's drag |
 
 ### Edit mode

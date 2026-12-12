@@ -67,7 +67,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
     case SelectedRole: return m_selected.contains(object.id);
-    case MeshRole: return QVariant::fromValue(object.mesh);
+    case MeshRole: return QVariant::fromValue(evaluatedMesh(object));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case MetallicRole: return object.material.metallic;
@@ -134,6 +134,11 @@ QString Backend::error() const {
     case SceneError::RenderBusy: return tr("The last render is still being saved.");
     case SceneError::BadRenderSetting: return tr("%1: the render settings have no valid %2.").arg(arg(0), arg(1));
     case SceneError::ParentLoop: return tr("%1: object %2 is its own parent, or its parents lead back to it.").arg(arg(0), arg(1));
+    case SceneError::UnknownModifier:
+        return tr("%1: object %2's modifier %3 is a %4, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::BadModifier: return tr("%1: object %2's modifier %3 has no valid %4.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::TooManyModifiers: return tr("%1: object %2 has more than %3 modifiers.").arg(arg(0), arg(1), arg(2));
+    case SceneError::StagedModifiers: return tr("%1: object %2 is a light or a camera, which can't have modifiers.").arg(arg(0), arg(1));
     }
     return {};
 }
@@ -200,6 +205,19 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
         map.insert("roughness", object.material.roughness);
         map.insert("emission", object.material.emission);
         map.insert("shading", shadingName(object.material.shading));
+        QVariantList modifiers;
+        for (const Modifier &modifier : object.modifiers)
+            modifiers << QVariantMap{{"type", modifierTypeName(modifier.type)},
+                                     {"enabled", modifier.enabled},
+                                     {"axes", QVariantList{modifier.axes[0], modifier.axes[1], modifier.axes[2]}},
+                                     {"count", modifier.count},
+                                     {"offset", modifier.offset}};
+        map.insert("modifiers", modifiers);
+        bool cut = false;
+        const PolyMesh evaluated = evaluatedMesh(object, &cut);
+        map.insert("evaluatedVertices", int(evaluated.vertices.size()));
+        map.insert("evaluatedFaces", int(evaluated.faces.size()));
+        map.insert("modifiersCut", cut);
     }
     return map;
 }
@@ -718,6 +736,123 @@ void Backend::applyMaterial(const QList<int> &ids, const QString &field, const Q
         updateDirty();
     else
         record(before);
+}
+
+// Modifiers.
+
+bool Backend::editModifiers(int id, const std::function<bool(SceneObject &)> &edit) {
+    const int row = rowOf(id);
+    if (row < 0 || !m_objects[row].hasMesh())
+        return false;
+    SceneObject changed = m_objects[row];
+    if (!edit(changed) || changed.sameContent(m_objects[row]))
+        return false;
+    finishDrag();
+    const Snapshot before = snapshot();
+    m_objects[row] = changed;
+    this->changed(row);
+    record(before);
+    return true;
+}
+
+int Backend::addModifier(int id, const QString &type) {
+    Modifier modifier;
+    if (!modifierTypeFromName(type, &modifier.type))
+        return -1;
+    int index = -1;
+    editModifiers(id, [&](SceneObject &object) {
+        if (object.modifiers.size() >= maxModifiers)
+            return false;
+        if (modifier.type == Modifier::Array) {
+            // One object-width along its own X, as drawn so far, so the
+            // copy shows at once, just touching the original.
+            const PolyMesh mesh = evaluatedMesh(object);
+            float low = 0, high = 0;
+            for (qsizetype v = 0; v < mesh.vertices.size(); ++v) {
+                const float x = mesh.vertices[v].x();
+                low = v ? qMin(low, x) : x;
+                high = v ? qMax(high, x) : x;
+            }
+            const float width = (high - low) * std::abs(object.scale.x());
+            modifier.offset = {width > 0 ? float(std::round(double(width) * 1e4) / 1e4) : 1.0f, 0, 0};
+        }
+        object.modifiers << modifier;
+        index = int(object.modifiers.size()) - 1;
+        return true;
+    });
+    return index;
+}
+
+void Backend::removeModifier(int id, int index) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size())
+            return false;
+        object.modifiers.remove(index);
+        return true;
+    });
+}
+
+void Backend::setModifierEnabled(int id, int index, bool enabled) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size())
+            return false;
+        object.modifiers[index].enabled = enabled;
+        return true;
+    });
+}
+
+void Backend::setMirrorAxes(int id, int index, bool x, bool y, bool z) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Mirror)
+            return false;
+        Modifier &modifier = object.modifiers[index];
+        modifier.axes[0] = x, modifier.axes[1] = y, modifier.axes[2] = z;
+        return true;
+    });
+}
+
+void Backend::setMirrorAxis(int id, int index, int axis, bool on) {
+    const int row = rowOf(id);
+    if (row < 0 || axis < 0 || axis > 2 || index < 0 || index >= m_objects[row].modifiers.size())
+        return;
+    const Modifier &modifier = m_objects[row].modifiers[index];
+    bool axes[3] = {modifier.axes[0], modifier.axes[1], modifier.axes[2]};
+    axes[axis] = on;
+    setMirrorAxes(id, index, axes[0], axes[1], axes[2]);
+}
+
+void Backend::setArrayCount(int id, int index, int count) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Array)
+            return false;
+        object.modifiers[index].count = qBound(1, count, maxArrayCount);
+        return true;
+    });
+}
+
+void Backend::setArrayOffset(int id, int index, const QVector3D &offset) {
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(offset[i]))
+            return;
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Array)
+            return false;
+        QVector3D clamped;
+        for (int i = 0; i < 3; ++i)
+            clamped[i] = qBound(-maxArrayOffset, offset[i], maxArrayOffset);
+        object.modifiers[index].offset = clamped;
+        return true;
+    });
+}
+
+bool Backend::applyModifier(int id, int index) {
+    return editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || !object.modifiers[index].enabled)
+            return false;
+        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale);
+        object.modifiers.remove(0, index + 1);
+        return true;
+    });
 }
 
 void Backend::setVisible(int id, bool visible) {

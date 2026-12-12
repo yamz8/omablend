@@ -40,9 +40,10 @@ QString mtlPathFor(const QString &objPath) {
 ObjCounts countObj(const QVector<SceneObject> &objects) {
     ObjCounts counts;
     for (const SceneObject &object : objects) {
-        counts.vertices += int(object.mesh.vertices.size());
-        counts.faces += int(object.mesh.faces.size());
-        for (const QVector<int> &face : object.mesh.faces)
+        const PolyMesh mesh = evaluatedMesh(object);
+        counts.vertices += int(mesh.vertices.size());
+        counts.faces += int(mesh.faces.size());
+        for (const QVector<int> &face : mesh.faces)
             counts.triangles += int(face.size()) - 2;
     }
     return counts;
@@ -89,7 +90,8 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         const float sign = determinant < 0 ? -1.0f : 1.0f;
         const QVector3D cofactor(s.y() * s.z() * sign, s.x() * s.z() * sign, s.x() * s.y() * sign);
 
-        const PolyMesh &mesh = object.mesh;
+        // What the window draws: the mesh with its modifiers applied.
+        const PolyMesh mesh = evaluatedMesh(object);
         obj += "\no " + name + "\nusemtl " + name + "\n";
         for (const QVector3D &p : mesh.vertices) {
             const QVector3D v = model.map(p);

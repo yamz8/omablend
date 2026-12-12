@@ -125,6 +125,7 @@ Popup {
                 { keys: "F2, Tab", action: qsTr("Into the fields, and on to the next") },
                 { keys: "↑  ↓", action: qsTr("Nudge the number being typed") },
                 { keys: "←  →, 1  2  3", action: qsTr("Pick the shading, once Tab is on it") },
+                { keys: "Space, Return", action: qsTr("Press a modifier's button, once Tab is on it") },
                 { keys: "Esc", action: qsTr("Put back what was typed, or a slider's drag") }
             ]
         },
