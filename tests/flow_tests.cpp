@@ -71,13 +71,15 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
 QVector3D position(const Backend &backend, int id) { return backend.get(id).value("position").value<QVector3D>(); }
 
 // How many steps undo holds, counted by taking them all back and redoing
-// them, which leaves the scene as it was.
+// them, which leaves the scene and its selection as they were.
 int undoSteps(Backend &backend) {
+    const int selected = backend.selectedId();
     int steps = 0;
     for (; backend.canUndo(); ++steps)
         backend.undo();
     for (int i = 0; i < steps; ++i)
         backend.redo();
+    backend.select(selected);
     return steps;
 }
 
@@ -604,13 +606,13 @@ private slots:
         QCOMPARE(w.backend.filePath(), w.path("first.omablend"));
         QCOMPARE(w.backend.count(), 1);
 
-        // Closing the window, Save, dismissed: it stays open.
+        // Closing the window, Save: the scene has a file now, so it saves in
+        // place and closes.
         w.backend.add("cone");
         w.window->close();
         QVERIFY(w.asked());
         w.click(w.item("saveButton"));
         QVERIFY(w.answered());
-        // The scene has a file now, so it saved in place and closed.
         QTRY_VERIFY(!w.window->isVisible());
         QCOMPARE(read(w.path("first.omablend")).count("\"kind\""), 2);
         QVERIFY(w.clean());
@@ -876,12 +878,16 @@ private slots:
         QTest::mouseMove(w.window, start + QPoint(70, 0));
         QVERIFY(position(w.backend, cube) != QVector3D(0, 0.5f, 0));
 
-        // Ctrl+Z mid-transform touches nothing from before it.
+        // Ctrl+Z mid-transform does nothing: the window's undo waits while
+        // the viewport owns the keys, and Escape is how a transform is
+        // taken back. Nothing from before it is touched.
+        const QVector3D moved = position(w.backend, cube);
         w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.mode(), QString("grab"));
+        QCOMPARE(position(w.backend, cube), moved);
         QCOMPARE(w.backend.count(), 1);
         QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
-        // Whatever it did to the transform, Escape leaves the object where it
-        // began and the history as it was.
+        // Escape leaves the object where it began and the history as it was.
         w.key(Qt::Key_Escape);
         QCOMPARE(w.mode(), QString());
         QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
@@ -1022,8 +1028,9 @@ private slots:
     }
 
     void aDialogMidTransformPutsTheObjectBack() {
-        // Closing the window mid-grab asks about the scene as it is without
-        // the grab, which the question cancels.
+        // Closing the window mid-grab asks, since the grab is unsaved; the
+        // question takes the keyboard, which cancels the grab, so the scene
+        // is clean again by the time it is answered.
         Flow w;
         QVERIFY(w.load());
         QVERIFY(writeScene(w.path("room.omablend")));
@@ -1037,15 +1044,26 @@ private slots:
         QVERIFY(w.backend.dirty());
 
         w.window->close();
-        if (w.window->isVisible()) {
-            QVERIFY(w.asked());
-            QCOMPARE(w.mode(), QString());
-            QCOMPARE(position(w.backend, cube), was);
-            w.key(Qt::Key_Escape);
-            QVERIFY(w.answered());
-        }
+        QVERIFY(w.asked());
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(position(w.backend, cube), was);
+        QVERIFY(!w.backend.dirty());
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.answered());
+        QVERIFY(w.window->isVisible());
         QCOMPARE(position(w.backend, cube), was);
         QVERIFY(!w.backend.canUndo());
+
+        // Discard then closes without touching the file.
+        const QByteArray saved = read(w.path("room.omablend"));
+        QTest::mouseMove(w.window, w.at(was));
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, w.at(was) + QPoint(60, 0));
+        w.window->close();
+        QVERIFY(w.asked());
+        w.click(w.item("discardButton"));
+        QTRY_VERIFY(!w.window->isVisible());
+        QCOMPARE(read(w.path("room.omablend")), saved);
         QVERIFY(w.clean());
     }
 
@@ -1067,9 +1085,47 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void nothingMadeWhileAnOpenIsOutIsLost() {
+        // Ctrl+O on a clean scene asks nothing, and the dialog is out a
+        // while: what is made meanwhile would be replaced unasked, so the
+        // keys wait on it as they do on a save.
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(writeScene(w.path("room.omablend")));
+        w.backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(w.backend.saveAs(w.path("mine.omablend")));
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked, QStringList{"open"});
+        QVERIFY(!w.idle());
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        w.key(Qt::Key_Space);
+        w.key(Qt::Key_G);
+        QCOMPARE(w.mode(), QString());
+        QTest::qWait(100);
+        QVERIFY(!w.window->findChild<QObject *>("addMenu")->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(!w.backend.dirty());
+        w.picker.choose(w.path("room.omablend"));
+        QCOMPARE(w.backend.filePath(), w.path("room.omablend"));
+        QVERIFY(w.idle());
+
+        // Dismissed, or failing, the keys come back too.
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        w.picker.dismiss();
+        QVERIFY(w.idle());
+        w.key(Qt::Key_O, Qt::ControlModifier);
+        w.picker.choose(w.path("missing.omablend"));
+        QVERIFY(w.idle());
+        QVERIFY(w.item("statusError")->isVisible());
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        QVERIFY(w.clean());
+    }
+
     void theSidePanelMidTransform() {
         // A click in the list mid-grab selects another object and puts the
-        // grabbed one back; a swatch keeps the grab as a step of its own.
+        // grabbed one back; a field takes the keyboard, which does the same;
+        // a swatch keeps the grab so far as a step of its own.
         Flow w;
         QVERIFY(w.load());
         const int cube = w.backend.add("cube", {-1.5f, 0.5f, 0});
@@ -1092,6 +1148,7 @@ private slots:
         QTest::mouseMove(w.window, start);
         w.key(Qt::Key_G);
         QTest::mouseMove(w.window, start + QPoint(50, 0));
+        QVERIFY(position(w.backend, cube) != QVector3D(-1.5f, 0.5f, 0));
         w.click(w.item("positionZ"));
         QCOMPARE(w.mode(), QString());
         QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
@@ -1099,6 +1156,30 @@ private slots:
         QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
         QCOMPARE(w.text("positionX"), QString("-1.50"));
         QCOMPARE(undoSteps(w.backend), 2);
+
+        // A swatch mid-grab: the grab so far becomes a step, the color
+        // another, and the grab ends there, so Escape and the pointer have
+        // nothing left to move.
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(40, 0));
+        QTest::mouseMove(w.window, start + QPoint(50, 0));
+        const QVector3D moved = position(w.backend, cube);
+        QVERIFY(moved != QVector3D(-1.5f, 0.5f, 0));
+        w.click(w.item("swatch0"));
+        const QColor red = w.theme.colors().value("red").value<QColor>();
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), red);
+        QCOMPARE(w.mode(), QString());
+        QTest::mouseMove(w.window, start + QPoint(90, 0));
+        QCOMPARE(position(w.backend, cube), moved);
+        w.key(Qt::Key_Escape);
+        QCOMPARE(position(w.backend, cube), moved);
+        QCOMPARE(undoSteps(w.backend), 4);
+        w.backend.undo();
+        QCOMPARE(position(w.backend, cube), moved);
+        QVERIFY(w.backend.get(cube).value("color").value<QColor>() != red);
+        w.backend.undo();
+        QCOMPARE(position(w.backend, cube), QVector3D(-1.5f, 0.5f, 0));
         QVERIFY(w.clean());
     }
 };
