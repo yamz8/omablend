@@ -58,26 +58,31 @@ Popup {
             title: qsTr("Objects"),
             keys: [
                 { keys: "Space", action: qsTr("Add an object") },
-                { keys: "Shift+D", action: qsTr("Duplicate the selected object") },
-                { keys: "Delete", action: qsTr("Remove the selected object") },
+                { keys: "Shift+D", action: qsTr("Duplicate the selection") },
+                { keys: "Delete", action: qsTr("Remove the selection") },
                 { keys: "↓", action: qsTr("Select the next object") },
                 { keys: "↑", action: qsTr("Select the previous object") },
-                { keys: "Tab", action: qsTr("Edit the selected object's mesh") },
-                { keys: "F2", action: qsTr("Rename the selected object") },
-                { keys: "Esc", action: qsTr("Clear the selection") },
-                { keys: qsTr("Click"), action: qsTr("Select an object") }
+                { keys: "Tab", action: qsTr("Edit the active object's mesh") },
+                { keys: "F2", action: qsTr("Rename the active object") },
+                { keys: qsTr("Click"), action: qsTr("Select an object") },
+                { keys: qsTr("Shift+click"), action: qsTr("Add or remove an object") },
+                { keys: qsTr("Drag"), action: qsTr("Select what a box takes in") },
+                { keys: "A", action: qsTr("Select all") },
+                { keys: qsTr("Alt+A, Esc"), action: qsTr("Select none") },
+                { keys: "H", action: qsTr("Hide the selection") },
+                { keys: "Alt+H", action: qsTr("Show every object") }
             ]
         },
         {
             title: qsTr("Move, rotate, scale"),
             keys: [
-                { keys: "G", action: qsTr("Move the selected object") },
-                { keys: "R", action: qsTr("Rotate the selected object") },
-                { keys: "S", action: qsTr("Scale the selected object") },
+                { keys: "G", action: qsTr("Move the selection") },
+                { keys: "R", action: qsTr("Rotate the selection") },
+                { keys: "S", action: qsTr("Scale the selection") },
                 { keys: "X  Y  Z", action: qsTr("Lock to an axis") },
                 { keys: "Ctrl", action: qsTr("Snap while held") },
                 { keys: qsTr("Return, click"), action: qsTr("Confirm") },
-                { keys: qsTr("Esc, right click"), action: qsTr("Cancel") }
+                { keys: qsTr("Esc, Ctrl+Z, right click"), action: qsTr("Cancel") }
             ]
         },
         {
@@ -86,7 +91,7 @@ Popup {
                 { keys: "1  3  7", action: qsTr("Front, side, and top view") },
                 { keys: "Alt+1  3  7", action: qsTr("The same, in edit mode too") },
                 { keys: "Home", action: qsTr("Show the whole scene") },
-                { keys: ".", action: qsTr("Frame the selected object") },
+                { keys: ".", action: qsTr("Frame the selection") },
                 { keys: qsTr("Middle drag"), action: qsTr("Orbit") },
                 { keys: qsTr("Alt+drag"), action: qsTr("Orbit") },
                 { keys: qsTr("Shift+middle drag"), action: qsTr("Pan") },

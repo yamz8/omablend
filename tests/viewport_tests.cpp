@@ -275,6 +275,57 @@ private slots:
         QCOMPARE(pickObject({cube}, down), -1);
     }
 
+    void hiddenObjectsAreNeverPicked() {
+        QVector<SceneObject> objects(2);
+        objects[0].id = 1, objects[0].kind = "cube", objects[0].position = {0, 0.5f, 0};
+        objects[0].mesh = makePrimitive("cube");
+        objects[1].id = 2, objects[1].kind = "sphere", objects[1].position = {0, 0.5f, -3};
+        objects[1].mesh = makePrimitive("sphere");
+        const Ray ray{{0, 0.5f, 10}, {0, 0, -1}};
+        // The hidden cube neither is picked nor hides the sphere behind it.
+        objects[0].visible = false;
+        QCOMPARE(pickObject(objects, ray), 2);
+        objects[1].visible = false;
+        QCOMPARE(pickObject(objects, ray), -1);
+    }
+
+    void aBoxTakesWhatItTouches() {
+        OrbitCamera camera;
+        camera.view("front");
+        QVector<SceneObject> objects(3);
+        for (int i = 0; i < 3; ++i) {
+            objects[i].id = i + 1, objects[i].kind = "cube", objects[i].mesh = makePrimitive("cube");
+            objects[i].position = {float(i - 1) * 3, 0.5f, 0};
+        }
+        auto box = [&](const QVector3D &a, const QVector3D &b) { return QRectF(camera.project(a), camera.project(b)); };
+
+        // Around the middle cube alone, whichever way the box was dragged.
+        QCOMPARE(objectsInRect(objects, camera, box({-1, 1.5f, 0}, {1, -0.5f, 0})), QList<int>{2});
+        QCOMPARE(objectsInRect(objects, camera, box({1, -0.5f, 0}, {-1, 1.5f, 0})), QList<int>{2});
+        // Touching is enough: a box over only a corner of the left cube and
+        // across the middle cube's left edge, with none of its corners in.
+        QCOMPARE(objectsInRect(objects, camera, box({-2.4f, 1.2f, 0}, {-1.2f, 0.9f, 0})), QList<int>{1});
+        QCOMPARE(objectsInRect(objects, camera, box({-0.7f, 0.6f, 0}, {-0.3f, 0.4f, 0})), QList<int>{2});
+        // A box well inside a large object's face takes it, by the face
+        // behind its middle.
+        objects[1].scale = {2, 2, 2};
+        QCOMPARE(objectsInRect(objects, camera, box({-0.1f, 0.6f, 0}, {0.1f, 0.4f, 0})), QList<int>{2});
+        objects[1].scale = {1, 1, 1};
+        // A box over all of them takes all, in list order.
+        QCOMPARE(objectsInRect(objects, camera, box({-5, 2, 0}, {5, -1, 0})), (QList<int>{1, 2, 3}));
+        // Hidden objects and empty meshes are never taken.
+        objects[0].visible = false;
+        objects[2].mesh = {};
+        QCOMPARE(objectsInRect(objects, camera, box({-5, 2, 0}, {5, -1, 0})), QList<int>{2});
+        // Nor what is behind the camera, though it projects into the box.
+        objects[0].visible = true;
+        objects[0].mesh = makePrimitive("cube");
+        objects[0].position = camera.position() - camera.forward() * 3;
+        QCOMPARE(objectsInRect(objects, camera, QRectF(0, 0, 800, 600)), QList<int>{2});
+        // An empty box takes nothing.
+        QCOMPARE(objectsInRect(objects, camera, QRectF(camera.project({0, 0.5f, 0}), camera.project({0, 0.5f, 0}))), QList<int>());
+    }
+
     // Transforms, without a window.
 
     void grabbingMovesInTheViewPlane() {
@@ -484,6 +535,121 @@ private slots:
         QCOMPARE(tool.mode(), "");
     }
 
+    void severalObjectsMoveTogether() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int left = backend.add("cube", {-1, 0.5f, 0});
+        const int right = backend.add("sphere", {1, 0.5f, 2});
+        const int other = backend.add("cone", {4, 0.5f, 0});
+        backend.selectObjects({left, right});
+        QCOMPARE(backend.selectedCount(), 2);
+
+        // They move by the same amount, from the middle of their positions.
+        const QPointF center = camera.project({0, 0.5f, 1});
+        QVERIFY(tool.begin("grab", center));
+        COMPARE_VECTOR(tool.origin(), QVector3D(0, 0.5f, 1));
+        tool.move(center + QPointF(60, -20));
+        const QVector3D delta = position(backend, left) - QVector3D(-1, 0.5f, 0);
+        QVERIFY(delta.length() > 0.2f);
+        COMPARE_VECTOR(position(backend, right) - QVector3D(1, 0.5f, 2), delta);
+        COMPARE_VECTOR(position(backend, other), QVector3D(4, 0.5f, 0));
+        tool.toggleAxis("x");
+        QCOMPARE(position(backend, left).z(), 0.0f);
+        QCOMPARE(position(backend, right).z(), 2.0f);
+        tool.confirm();
+
+        // One step for both: undo takes both back.
+        QCOMPARE(backend.selectedIds(), (QList<int>{left, right}));
+        backend.undo();
+        COMPARE_VECTOR(position(backend, left), QVector3D(-1, 0.5f, 0));
+        COMPARE_VECTOR(position(backend, right), QVector3D(1, 0.5f, 2));
+        backend.undo();
+        QCOMPARE(backend.count(), 2);
+
+        // Cancelling puts both back exactly, with no step.
+        backend.redo();
+        backend.selectObjects({left, right});
+        QVERIFY(tool.begin("grab", center));
+        tool.move(center + QPointF(80, 30));
+        tool.cancel();
+        QCOMPARE(position(backend, left), QVector3D(-1, 0.5f, 0));
+        QCOMPARE(position(backend, right), QVector3D(1, 0.5f, 2));
+        backend.undo();
+        QCOMPARE(backend.count(), 2);
+
+        // Selecting something else mid-transform puts them back too.
+        backend.redo();
+        backend.selectObjects({left, right});
+        QVERIFY(tool.begin("grab", center));
+        tool.move(center + QPointF(80, 30));
+        backend.toggleSelected(other);
+        QCOMPARE(tool.mode(), "");
+        QCOMPARE(position(backend, left), QVector3D(-1, 0.5f, 0));
+        QCOMPARE(position(backend, right), QVector3D(1, 0.5f, 2));
+    }
+
+    void severalObjectsTurnAndScaleAboutTheirCentre() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int left = backend.add("cube", {-1, 0.5f, 0});
+        const int right = backend.add("cube", {1, 0.5f, 0});
+        backend.setTransform(right, {1, 0.5f, 0}, {0, 0, 30}, {1, 1, 1});
+        backend.selectAll();
+        const QPointF center = camera.project({0, 0.5f, 0});
+
+        // A quarter turn about Y swings them round the centre between them,
+        // and turns each the same.
+        QVERIFY(tool.begin("rotate", center + QPointF(100, 0)));
+        tool.toggleAxis("y");
+        tool.move(center + QPointF(70, -70));
+        tool.move(center + QPointF(0, -100));
+        COMPARE_VECTOR(position(backend, left), QVector3D(0, 0.5f, 1));
+        COMPARE_VECTOR(position(backend, right), QVector3D(0, 0.5f, -1));
+        COMPARE_VECTOR(rotation(backend, left), QVector3D(0, 90, 0));
+        COMPARE_VECTOR(rotation(backend, right), QVector3D(0, 90, 30));
+        tool.cancel();
+        QCOMPARE(position(backend, left), QVector3D(-1, 0.5f, 0));
+        QCOMPARE(rotation(backend, right), QVector3D(0, 0, 30));
+
+        // Twice the size, from the centre: each twice as far from it.
+        QVERIFY(tool.begin("scale", center + QPointF(50, 0)));
+        tool.move(center + QPointF(100, 0));
+        COMPARE_VECTOR(position(backend, left), QVector3D(-2, 0.5f, 0));
+        COMPARE_VECTOR(position(backend, right), QVector3D(2, 0.5f, 0));
+        COMPARE_VECTOR(scale(backend, left), QVector3D(2, 2, 2));
+        // Locked to Y, the centre and the objects lie along X, so only
+        // their height grows.
+        tool.toggleAxis("y");
+        COMPARE_VECTOR(position(backend, left), QVector3D(-1, 0.5f, 0));
+        COMPARE_VECTOR(scale(backend, right), QVector3D(1, 2, 1));
+        tool.confirm();
+        backend.undo();
+        QCOMPARE(scale(backend, left), QVector3D(1, 1, 1));
+        QCOMPARE(scale(backend, right), QVector3D(1, 1, 1));
+        QCOMPARE(rotation(backend, right), QVector3D(0, 0, 30));
+
+        // Begun and confirmed without moving, nothing changes by even a
+        // rounding error, so there is no step: the scale undone above can
+        // still be redone.
+        backend.selectAll();
+        QVERIFY(backend.canRedo());
+        for (const char *mode : {"grab", "rotate", "scale"}) {
+            QVERIFY(tool.begin(mode, center + QPointF(37, 23)));
+            tool.move(center + QPointF(37, 23));
+            tool.confirm();
+        }
+        QCOMPARE(position(backend, left), QVector3D(-1, 0.5f, 0));
+        QCOMPARE(position(backend, right), QVector3D(1, 0.5f, 0));
+        QCOMPARE(rotation(backend, right), QVector3D(0, 0, 30));
+        QVERIFY(backend.canRedo());
+    }
+
     void framingTheSelection() {
         OrbitCamera camera;
         Backend backend;
@@ -507,6 +673,30 @@ private slots:
         backend.select(-1);
         tool.frameSelected();
         QVERIFY(near(camera.target(), QVector3D(0, 0.5f, 0), 1));
+    }
+
+    void framingSeveral() {
+        OrbitCamera camera;
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int a = backend.add("cube", {-4, 0.5f, 0});
+        const int b = backend.add("cube", {4, 0.5f, 0});
+        const int far = backend.add("cube", {40, 0.5f, 40});
+        backend.selectObjects({a, b});
+        tool.frameSelected();
+        COMPARE_VECTOR(camera.target(), QVector3D(0, 0.5f, 0));
+        // Both are in view.
+        for (const QVector3D &p : {QVector3D(-4.5f, 0.5f, 0), QVector3D(4.5f, 0.5f, 0)}) {
+            const QPointF at = camera.project(p);
+            QVERIFY(at.x() > 0 && at.x() < 800 && at.y() > 0 && at.y() < 600);
+        }
+        // With nothing selected, a hidden object isn't part of everything.
+        backend.setVisible(far, false);
+        backend.select(-1);
+        tool.frameSelected();
+        COMPARE_VECTOR(camera.target(), QVector3D(0, 0.5f, 0));
     }
 
     // The line drawings.
@@ -551,6 +741,105 @@ private slots:
         // A click on nothing clears the selection.
         QTest::mouseClick(&window.view, Qt::LeftButton, {}, QPoint(20, 20));
         QCOMPARE(window.backend.selectedId(), -1);
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void shiftClickAndBoxSelect() {
+        Window window;
+        QVERIFY(window.load());
+        auto &backend = window.backend;
+        window.orbit->view("front");
+        const int first = backend.add("cube", {-2, 0.5f, 0});
+        const int second = backend.add("sphere", {0, 0.5f, 0});
+        const int third = backend.add("cone", {2, 0.5f, 0});
+
+        // Shift+click adds an object, making it the active one, and takes
+        // it out again; Shift+click on nothing changes nothing.
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, window.at({-2, 0.5f, 0}));
+        QTest::mouseClick(&window.view, Qt::LeftButton, Qt::ShiftModifier, window.at({2, 0.5f, 0}));
+        QCOMPARE(backend.selectedIds(), (QList<int>{first, third}));
+        QCOMPARE(backend.selectedId(), third);
+        QTest::mouseClick(&window.view, Qt::LeftButton, Qt::ShiftModifier, QPoint(20, 20));
+        QCOMPARE(backend.selectedIds(), (QList<int>{first, third}));
+        QTest::mouseClick(&window.view, Qt::LeftButton, Qt::ShiftModifier, window.at({2, 0.5f, 0}));
+        QCOMPARE(backend.selectedIds(), QList<int>{first});
+        QCOMPARE(backend.selectedId(), first);
+
+        // A drag on empty space draws a box and selects what it takes in.
+        auto *box = window.root->findChild<QQuickItem *>("selectionBox");
+        QVERIFY(box);
+        const QPoint from = window.at({-0.9f, 1.6f, 0}) + QPoint(0, -20);
+        const QPoint to = window.at({2.8f, -0.4f, 0}) + QPoint(0, 20);
+        QTest::mousePress(&window.view, Qt::LeftButton, {}, from);
+        QTest::mouseMove(&window.view, (from + to) / 2);
+        QVERIFY(box->isVisible());
+        QTest::mouseMove(&window.view, to);
+        QTest::mouseRelease(&window.view, Qt::LeftButton, {}, to);
+        QVERIFY(!box->isVisible());
+        QCOMPARE(backend.selectedIds(), (QList<int>{second, third}));
+        // With Shift it adds; the active object stays.
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, window.at({0, 0.5f, 0}));
+        const QPoint left = window.at({-2.9f, 1.6f, 0}) + QPoint(0, -20);
+        const QPoint leftEnd = window.at({-1.1f, -0.4f, 0}) + QPoint(0, 20);
+        QTest::mousePress(&window.view, Qt::LeftButton, Qt::ShiftModifier, left);
+        QTest::mouseMove(&window.view, leftEnd);
+        QTest::mouseRelease(&window.view, Qt::LeftButton, Qt::ShiftModifier, leftEnd);
+        QCOMPARE(backend.selectedIds(), (QList<int>{first, second}));
+        QCOMPARE(backend.selectedId(), second);
+
+        // A drag that starts on an object selects it and draws no box.
+        QTest::mousePress(&window.view, Qt::LeftButton, {}, window.at({2, 0.5f, 0}));
+        QTest::mouseMove(&window.view, window.at({2, 0.5f, 0}) + QPoint(-200, 40));
+        QVERIFY(!box->isVisible());
+        QTest::mouseRelease(&window.view, Qt::LeftButton, {}, window.at({2, 0.5f, 0}) + QPoint(-200, 40));
+        QCOMPARE(backend.selectedIds(), QList<int>{third});
+
+        // A drag on empty space that takes in nothing clears, as a click does.
+        QTest::mousePress(&window.view, Qt::LeftButton, {}, QPoint(10, 10));
+        QTest::mouseMove(&window.view, QPoint(60, 40));
+        QTest::mouseRelease(&window.view, Qt::LeftButton, {}, QPoint(60, 40));
+        QCOMPARE(backend.selectedCount(), 0);
+
+        // A hidden object is passed over by a click and a box alike.
+        backend.setVisible(second, false);
+        QTest::mouseClick(&window.view, Qt::LeftButton, {}, window.at({0, 0.5f, 0}));
+        QCOMPARE(backend.selectedId(), -1);
+        QTest::mousePress(&window.view, Qt::LeftButton, {}, from);
+        QTest::mouseMove(&window.view, to);
+        QTest::mouseRelease(&window.view, Qt::LeftButton, {}, to);
+        QCOMPARE(backend.selectedIds(), QList<int>{third});
+        QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
+    }
+
+    void selectAllAndNoneFromTheKeyboard() {
+        Window window;
+        QVERIFY(window.load());
+        auto &backend = window.backend;
+        const int a = backend.add("cube", {-2, 0.5f, 0});
+        const int b = backend.add("sphere", {0, 0.5f, 0});
+        const int c = backend.add("cube", {2, 0.5f, 0});
+        backend.setVisible(b, false);
+        backend.select(c);
+        // A selects every visible object, keeping the active one.
+        QTest::keyClick(&window.view, Qt::Key_A);
+        QCOMPARE(backend.selectedIds(), (QList<int>{a, c}));
+        QCOMPARE(backend.selectedId(), c);
+        // . frames them all.
+        QTest::keyClick(&window.view, Qt::Key_Period);
+        COMPARE_VECTOR(window.orbit->target(), QVector3D(0, 0.5f, 0));
+        // Alt+A selects none.
+        QTest::keyClick(&window.view, Qt::Key_A, Qt::AltModifier);
+        QCOMPARE(backend.selectedCount(), 0);
+        QCOMPARE(backend.selectedId(), -1);
+        // In edit mode A is the mesh's: the object selection stays.
+        backend.select(a);
+        backend.setEditing(true);
+        QTest::keyClick(&window.view, Qt::Key_A);
+        QCOMPARE(backend.selectedIds(), QList<int>{a});
+        QVERIFY(backend.hasElements());
+        QTest::keyClick(&window.view, Qt::Key_A, Qt::AltModifier);
+        QVERIFY(!backend.hasElements());
+        QCOMPARE(backend.selectedIds(), QList<int>{a});
         QVERIFY2(window.warnings.isEmpty(), qPrintable(window.warnings.join('\n')));
     }
 

@@ -867,34 +867,37 @@ private slots:
         QVERIFY(w.clean());
     }
 
-    void undoDuringATransformTakesBackNothingElse() {
+    void undoDuringATransformTakesBackOnlyTheTransform() {
         Flow w;
         QVERIFY(w.load());
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         w.backend.setColor(cube, QColor("#123456"));
         const QPoint start = w.at({0, 0.5f, 0});
-        QTest::mouseMove(w.window, start);
-        w.key(Qt::Key_G);
-        QTest::mouseMove(w.window, start + QPoint(70, 0));
-        QVERIFY(position(w.backend, cube) != QVector3D(0, 0.5f, 0));
+        const QVariantMap before = w.backend.get(cube);
+        for (const Qt::Key key : {Qt::Key_G, Qt::Key_R, Qt::Key_S}) {
+            QTest::mouseMove(w.window, start + QPoint(30, 0));
+            w.key(key);
+            QTest::mouseMove(w.window, start + QPoint(70, 40));
+            QVERIFY(w.backend.get(cube) != before);
 
-        // Ctrl+Z mid-transform does nothing: the window's undo waits while
-        // the viewport owns the keys, and Escape is how a transform is
-        // taken back. Nothing from before it is touched.
-        const QVector3D moved = position(w.backend, cube);
+            // Ctrl+Z mid-transform cancels it, as Escape does: the object
+            // goes back to where it began, and nothing from before the
+            // transform is touched.
+            w.key(Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(w.mode(), QString());
+            QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(0, 0.5f, 0));
+            QCOMPARE(w.backend.get(cube).value("rotation").value<QVector3D>(), QVector3D(0, 0, 0));
+            QCOMPARE(w.backend.get(cube).value("scale").value<QVector3D>(), QVector3D(1, 1, 1));
+            QCOMPARE(w.backend.count(), 1);
+            QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
+            QCOMPARE(undoSteps(w.backend), 2);
+            // And the pointer moves nothing any more.
+            QTest::mouseMove(w.window, start + QPoint(120, 30));
+            QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        }
+        // With the transform over, Ctrl+Z is the window's undo again.
         w.key(Qt::Key_Z, Qt::ControlModifier);
-        QCOMPARE(w.mode(), QString("grab"));
-        QCOMPARE(position(w.backend, cube), moved);
-        QCOMPARE(w.backend.count(), 1);
-        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
-        // Escape leaves the object where it began and the history as it was.
-        w.key(Qt::Key_Escape);
-        QCOMPARE(w.mode(), QString());
-        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
-        QCOMPARE(undoSteps(w.backend), 2);
-        // And the pointer moves nothing any more.
-        QTest::mouseMove(w.window, start + QPoint(120, 30));
-        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 0));
+        QVERIFY(w.backend.get(cube).value("color").value<QColor>() != QColor("#123456"));
         QVERIFY(w.clean());
     }
 

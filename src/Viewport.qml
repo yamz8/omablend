@@ -87,6 +87,15 @@ Item {
     Shortcut { sequence: "Return"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
     Shortcut { sequence: "Enter"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
     Shortcut { sequence: "Escape"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.cancel() }
+    // Undo mid-transform takes back the transform, as Escape does; the
+    // window's own undo is off until it ends, so one shortcut has the key.
+    Shortcut { sequences: [StandardKey.Undo]; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.cancel() }
+
+    // Object mode's selection keys, on the same keys as edit mode's, which
+    // has them for elements.
+    readonly property bool objectKeys: free && !backend.editing
+    Shortcut { sequence: "A"; enabled: viewport.objectKeys; onActivated: backend.selectAll() }
+    Shortcut { sequence: "Alt+A"; enabled: viewport.objectKeys; onActivated: backend.select(-1) }
 
     // The view keys stay off mid-transform, where the pointer's movement is
     // measured against the view it began in. The numpad's digits reach
@@ -173,7 +182,10 @@ Item {
                 required property vector3d itemScale
                 required property color itemColor
                 required property bool itemSelected
+                required property bool itemActive
+                required property bool itemVisible
 
+                visible: itemVisible
                 geometry: MeshGeometry { mesh: itemMesh }
                 position: itemPosition
                 eulerRotation: itemRotation
@@ -185,15 +197,17 @@ Item {
                     cullMode: Q3D.Material.NoCulling
                 }
 
-                // The selection: a box in the accent around the object,
-                // which keeps its own color. In edit mode its edges and
-                // vertices show instead.
+                // The selection: a box in the accent around each selected
+                // object, which keeps its own color, the active one's full
+                // and the others' toned down toward the background. In edit
+                // mode its edges and vertices show instead.
                 Q3D.Model {
                     visible: itemSelected && !backend.editing
                     geometry: SelectionBoxGeometry { mesh: itemMesh }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
-                        baseColor: theme.accent
+                        baseColor: itemActive ? theme.accent
+                            : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45))
                     }
                 }
             }
@@ -247,19 +261,44 @@ Item {
         }
     }
 
-    // Left click selects, or with Alt orbits; middle drag orbits; Shift pans
-    // either. In edit mode Shift+click adds to the selection instead. While a transform is on, the pointer drives it with no button
-    // held, a left click confirms it, and a right click cancels it.
+    // The box a left drag on empty space draws, in the view's pixels.
+    Rectangle {
+        objectName: "selectionBox"
+        visible: mouse.gesture === "box" && mouse.boxDragged
+        x: Math.min(mouse.boxFrom.x, mouse.boxTo.x)
+        y: Math.min(mouse.boxFrom.y, mouse.boxTo.y)
+        width: Math.abs(mouse.boxTo.x - mouse.boxFrom.x)
+        height: Math.abs(mouse.boxTo.y - mouse.boxFrom.y)
+        color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.12)
+        border.width: 1
+        border.color: theme.accent
+    }
+
+    // Left click selects an object, Shift+click adds or removes it, and a
+    // left drag from empty space selects what a box takes in, Shift adding
+    // it; a click on nothing clears the selection. Alt+left drag or middle
+    // drag orbits; Shift pans either. In edit mode a click picks the mesh's
+    // elements, Shift adding instead. While a transform is on, the pointer
+    // drives it with no button held, a left click confirms it, and a right
+    // click cancels it.
     MouseArea {
         id: mouse
         objectName: "viewportMouse"
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         hoverEnabled: true
-        cursorShape: gesture !== "" ? Qt.ClosedHandCursor : tool.mode !== "" ? Qt.SizeAllCursor : Qt.ArrowCursor
+        cursorShape: gesture === "box" ? Qt.CrossCursor : gesture !== "" ? Qt.ClosedHandCursor
+                   : tool.mode !== "" ? Qt.SizeAllCursor : Qt.ArrowCursor
 
         property string gesture: ""
         property point last
+        // A box from where the press was to the pointer, and whether it adds
+        // to the selection. It counts as a box once it has moved a few
+        // pixels; less is a click on nothing.
+        property point boxFrom
+        property point boxTo
+        property bool boxExtend: false
+        readonly property bool boxDragged: Math.abs(boxTo.x - boxFrom.x) > 3 || Math.abs(boxTo.y - boxFrom.y) > 3
 
         HoverHandler { id: hover }
 
@@ -278,10 +317,19 @@ Item {
             } else if (event.button === Qt.LeftButton) {
                 // In edit mode a click picks the edited mesh's elements,
                 // Shift adding or removing one; other objects stay put.
-                if (backend.editing)
-                    tool.pickElement(Qt.point(event.x, event.y), (event.modifiers & Qt.ShiftModifier) !== 0)
-                else
-                    tool.pick(Qt.point(event.x, event.y))
+                const at = Qt.point(event.x, event.y)
+                const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+                if (backend.editing) {
+                    tool.pickElement(at, shift)
+                } else if (tool.objectAt(at) >= 0) {
+                    tool.pick(at, shift)
+                } else {
+                    // Empty space: a box, or on release a click on nothing.
+                    gesture = "box"
+                    boxFrom = at
+                    boxTo = at
+                    boxExtend = shift
+                }
             }
         }
         onPositionChanged: (event) => {
@@ -289,11 +337,22 @@ Item {
                 orbit.orbit(event.x - last.x, event.y - last.y)
             else if (gesture === "pan")
                 orbit.pan(event.x - last.x, event.y - last.y)
+            else if (gesture === "box")
+                boxTo = Qt.point(event.x, event.y)
             else if (tool.mode !== "")
                 tool.move(Qt.point(event.x, event.y), (event.modifiers & Qt.ControlModifier) !== 0)
             last = Qt.point(event.x, event.y)
         }
-        onReleased: gesture = ""
+        onReleased: (event) => {
+            if (gesture === "box") {
+                boxTo = Qt.point(event.x, event.y)
+                if (boxDragged)
+                    tool.boxSelect(boxFrom, boxTo, boxExtend)
+                else if (!boxExtend)
+                    backend.select(-1)
+            }
+            gesture = ""
+        }
         onCanceled: gesture = ""
         onWheel: (event) => {
             if (tool.mode === "")

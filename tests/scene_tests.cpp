@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQuaternion>
@@ -144,6 +145,68 @@ private slots:
         QVERIFY(backend.selected().isEmpty());
     }
 
+    void severalObjectsCanBeSelected() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone");
+        QSignalSpy selection(&backend, &Backend::selectionChanged);
+        QSignalSpy active(&backend, &Backend::selectedChanged);
+        auto role = [&](int row, int role) { return backend.data(backend.index(row), role).toBool(); };
+
+        // Toggling adds an object and makes it active; the rows say which
+        // are selected and which is active.
+        backend.select(a);
+        backend.toggleSelected(c);
+        QCOMPARE(backend.selectedIds(), (QList<int>{a, c}));
+        QCOMPARE(backend.selectedCount(), 2);
+        QCOMPARE(backend.selectedId(), c);
+        QCOMPARE(backend.selected().value("name").toString(), QString("Cone"));
+        QVERIFY(role(0, Backend::SelectedRole) && !role(1, Backend::SelectedRole) && role(2, Backend::SelectedRole));
+        QVERIFY(!role(0, Backend::ActiveRole) && role(2, Backend::ActiveRole));
+        QCOMPARE(backend.roleNames().value(Backend::ActiveRole), QByteArray("itemActive"));
+        QCOMPARE(backend.roleNames().value(Backend::VisibleRole), QByteArray("itemVisible"));
+        QVERIFY(selection.count() >= 2 && active.count() >= 2);
+
+        // Toggling the active one out leaves the first of the rest active.
+        backend.toggleSelected(c);
+        QCOMPARE(backend.selectedIds(), QList<int>{a});
+        QCOMPARE(backend.selectedId(), a);
+        backend.toggleSelected(a);
+        QCOMPARE(backend.selectedCount(), 0);
+        QCOMPARE(backend.selectedId(), -1);
+
+        // Several at once, replacing or added; the active one stays when it
+        // is still selected. Unknown ids are passed over.
+        backend.select(b);
+        backend.selectObjects({c, 99}, true);
+        QCOMPARE(backend.selectedIds(), (QList<int>{b, c}));
+        QCOMPARE(backend.selectedId(), b);
+        backend.selectObjects({a, c});
+        QCOMPARE(backend.selectedIds(), (QList<int>{a, c}));
+        QCOMPARE(backend.selectedId(), a);
+        backend.selectObjects({});
+        QCOMPARE(backend.selectedId(), -1);
+
+        // All, or one alone again.
+        backend.select(c);
+        backend.selectAll();
+        QCOMPARE(backend.selectedIds(), (QList<int>{a, b, c}));
+        QCOMPARE(backend.selectedId(), c);
+        backend.selectNext();
+        QCOMPARE(backend.selectedIds(), QList<int>{a});
+        backend.selectAll();
+        backend.select(b);
+        QCOMPARE(backend.selectedIds(), QList<int>{b});
+
+        // Removing what is selected leaves the rest.
+        backend.selectAll();
+        backend.remove(a);
+        QCOMPARE(backend.selectedIds(), (QList<int>{b, c}));
+        // None of it is an undo step.
+        backend.undo();
+        backend.undo();
+        QCOMPARE(backend.count(), 2);
+    }
+
     void transformReachesTheModel() {
         Backend backend;
         const int id = backend.add("cone");
@@ -259,6 +322,46 @@ private slots:
         QCOMPARE(backend.get(id).value("position").value<QVector3D>(), QVector3D(5, 0, 0));
     }
 
+    void aDragOfSeveralIsOneStep() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere");
+        const QVector<SceneObject> before = backend.objects();
+        backend.previewTransforms({{a, {1, 0, 0}, {}, {1, 1, 1}}, {b, {2, 0, 0}, {}, {1, 1, 1}}});
+        QVERIFY(backend.dirty());
+        backend.previewTransforms({{a, {3, 0, 0}, {}, {1, 1, 1}}, {b, {4, 0, 0}, {}, {2, 2, 2}}});
+        backend.commitTransforms();
+        QCOMPARE(backend.get(b).value("scale").value<QVector3D>(), QVector3D(2, 2, 2));
+        backend.undo();
+        QCOMPARE(backend.objects(), before);
+        backend.redo();
+        QCOMPARE(backend.get(a).value("position").value<QVector3D>(), QVector3D(3, 0, 0));
+        backend.undo();
+
+        // Cancelled, both go back and no step is left.
+        backend.previewTransforms({{a, {1, 0, 0}, {}, {1, 1, 1}}, {b, {2, 0, 0}, {}, {1, 1, 1}}});
+        backend.cancelTransforms();
+        QCOMPARE(backend.objects(), before);
+        QVERIFY(backend.canRedo());
+        // Cancelling by either object's id does the same.
+        backend.previewTransforms({{a, {1, 0, 0}, {}, {1, 1, 1}}, {b, {2, 0, 0}, {}, {1, 1, 1}}});
+        backend.cancelTransform(b);
+        QCOMPARE(backend.objects(), before);
+        // Undo mid-drag takes back the drag alone.
+        backend.previewTransforms({{a, {1, 0, 0}, {}, {1, 1, 1}}, {b, {2, 0, 0}, {}, {1, 1, 1}}});
+        backend.undo();
+        QCOMPARE(backend.objects(), before);
+        QVERIFY(backend.canRedo());
+        // A drag of other objects ends the first as a step of its own.
+        backend.previewTransforms({{a, {1, 0, 0}, {}, {1, 1, 1}}, {b, {2, 0, 0}, {}, {1, 1, 1}}});
+        backend.previewTransform(a, {5, 0, 0}, {}, {1, 1, 1});
+        backend.commitTransform(a);
+        backend.undo();
+        QCOMPARE(backend.get(a).value("position").value<QVector3D>(), QVector3D(1, 0, 0));
+        QCOMPARE(backend.get(b).value("position").value<QVector3D>(), QVector3D(2, 0, 0));
+        backend.undo();
+        QCOMPARE(backend.objects(), before);
+    }
+
     void cancelingADragLeavesNoStep() {
         Backend backend;
         const int id = backend.add("cube", {1, 1, 1});
@@ -313,6 +416,131 @@ private slots:
         backend.redo();
         QCOMPARE(backend.count(), 2);
         QCOMPARE(backend.selectedId(), c);
+    }
+
+    void removingDuplicatingAndColoringSeveral() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone");
+        backend.select(a);
+        backend.toggleSelected(c);
+
+        // A color for all of them is one step; one already that color, or
+        // none selected, changes nothing.
+        backend.setColors(backend.selectedIds(), QColor("#ff0000"));
+        QCOMPARE(backend.get(a).value("color").value<QColor>(), QColor("#ff0000"));
+        QCOMPARE(backend.get(c).value("color").value<QColor>(), QColor("#ff0000"));
+        QVERIFY(backend.get(b).value("color").value<QColor>() != QColor("#ff0000"));
+        backend.undo();
+        QVERIFY(backend.get(a).value("color").value<QColor>() != QColor("#ff0000"));
+        QVERIFY(backend.get(c).value("color").value<QColor>() != QColor("#ff0000"));
+        backend.redo();
+        QVERIFY(!backend.canRedo());
+        backend.setColors(backend.selectedIds(), QColor("#ff0000"));
+        backend.setColors({}, QColor("#00ff00"));
+        QVERIFY(!backend.canRedo());
+        backend.undo();
+        QVERIFY(backend.get(a).value("color").value<QColor>() != QColor("#ff0000"));
+        backend.redo();
+
+        // Duplicating copies each, as one step, and the copies are selected,
+        // the active one's copy active.
+        const QList<int> copies = backend.duplicateSelected();
+        QCOMPARE(copies.size(), 2);
+        QCOMPARE(backend.count(), 5);
+        QCOMPARE(backend.selectedIds(), copies);
+        QCOMPARE(backend.selectedId(), copies[1]);
+        QCOMPARE(backend.get(copies[0]).value("kind").toString(), QString("cube"));
+        QCOMPARE(backend.get(copies[1]).value("color").value<QColor>(), QColor("#ff0000"));
+        backend.undo();
+        QCOMPARE(backend.count(), 3);
+        // The originals are selected again, as they were.
+        QCOMPARE(backend.selectedIds(), (QList<int>{a, c}));
+        QCOMPARE(backend.selectedId(), c);
+
+        // Removing them is one step, and undo brings them all back, selected,
+        // where they were in the list.
+        backend.removeSelected();
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.selectedCount(), 0);
+        backend.undo();
+        QCOMPARE(backend.count(), 3);
+        QCOMPARE(backend.objects()[0].id, a);
+        QCOMPARE(backend.objects()[2].id, c);
+        QCOMPARE(backend.selectedIds(), (QList<int>{a, c}));
+        QCOMPARE(backend.selectedId(), c);
+        backend.redo();
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.selectedCount(), 0);
+
+        // With nothing selected none of them does anything.
+        QVERIFY(backend.duplicateSelected().isEmpty());
+        backend.removeSelected();
+        QCOMPARE(backend.count(), 1);
+        QVERIFY(!backend.canRedo());
+    }
+
+    void hidingAndShowing() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone");
+        backend.selectAll();
+        backend.toggleSelected(b);
+        QVERIFY(backend.data(backend.index(0), Backend::VisibleRole).toBool());
+        QVERIFY(backend.get(a).value("visible").toBool());
+
+        // Hiding the selection is one step, and leaves nothing selected.
+        backend.hideSelected();
+        QVERIFY(!backend.get(a).value("visible").toBool());
+        QVERIFY(backend.get(b).value("visible").toBool());
+        QVERIFY(!backend.get(c).value("visible").toBool());
+        QVERIFY(!backend.data(backend.index(0), Backend::VisibleRole).toBool());
+        QCOMPARE(backend.selectedCount(), 0);
+        // A hidden object can still be selected, but A passes over it, and
+        // edit mode won't take it.
+        backend.select(a);
+        QCOMPARE(backend.selectedId(), a);
+        backend.setEditing(true);
+        QVERIFY(!backend.editing());
+        backend.selectAll();
+        QCOMPARE(backend.selectedIds(), QList<int>{b});
+        backend.undo();
+        QVERIFY(backend.get(a).value("visible").toBool());
+        QVERIFY(backend.get(c).value("visible").toBool());
+        backend.redo();
+
+        // Showing everything is one step; with nothing hidden, none.
+        backend.showAll();
+        QVERIFY(backend.get(a).value("visible").toBool() && backend.get(c).value("visible").toBool());
+        backend.showAll();
+        backend.undo();
+        QVERIFY(!backend.get(a).value("visible").toBool());
+        backend.redo();
+
+        // One at a time, as the list's eye does. Hiding the edited object
+        // leaves edit mode.
+        backend.select(b);
+        backend.setEditing(true);
+        backend.setVisible(b, false);
+        QVERIFY(!backend.editing());
+        QCOMPARE(backend.selectedCount(), 0);
+        backend.setVisible(b, false);
+        backend.undo();
+        QVERIFY(backend.get(b).value("visible").toBool());
+        backend.undo();
+        QVERIFY(!backend.get(a).value("visible").toBool());
+    }
+
+    void hidingMarksTheSceneUnsaved() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int id = backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("a.omablend")));
+        backend.hideSelected();
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(!backend.dirty());
+        backend.setVisible(id, false);
+        backend.setVisible(id, true);
+        QVERIFY(!backend.dirty());
     }
 
     void undoingAnAddGoesBackToTheSelectionBefore() {
@@ -399,6 +627,36 @@ private slots:
         QVERIFY(other.objects().first().id > 1);
     }
 
+    void hiddenObjectsRoundTrip() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("scene.omablend");
+        Backend backend;
+        backend.add("cube");
+        const int hidden = backend.add("sphere");
+        QVERIFY(backend.saveAs(path));
+        // A scene with nothing hidden doesn't mention it.
+        QVERIFY(!read(path).contains("visible"));
+        backend.setVisible(hidden, false);
+        QVERIFY(backend.save());
+        const QJsonArray objects = QJsonDocument::fromJson(read(path)).object().value("objects").toArray();
+        QVERIFY(!objects[0].toObject().contains("visible"));
+        QCOMPARE(objects[1].toObject().value("visible"), QJsonValue(false));
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 2);
+
+        Backend other;
+        QVERIFY(other.open(path));
+        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(other.objects()[0].visible);
+        QVERIFY(!other.objects()[1].visible);
+        QVERIFY(!other.dirty());
+
+        // Saying it is visible is the same as saying nothing.
+        QByteArray shown = read(path).replace("\"visible\": false", "\"visible\": true");
+        QVERIFY(write(path, shown));
+        QVERIFY(other.open(path));
+        QVERIFY(other.objects()[1].visible);
+    }
+
     void saveNeedsAFile() {
         QTemporaryDir dir;
         Backend backend;
@@ -457,6 +715,7 @@ private slots:
         QTest::newRow("text scale") << scene(QByteArray(cube).replace("[1, 1, 1]", "[1, \"1\", 1]")) << int(SceneError::BadField);
         QTest::newRow("bad color") << scene(QByteArray(cube).replace("#ffffff", "#ggg")) << int(SceneError::BadField);
         QTest::newRow("named color") << scene(QByteArray(cube).replace("#ffffff", "red")) << int(SceneError::BadField);
+        QTest::newRow("text visible") << scene(QByteArray(cube) + R"(, "visible": "no")") << int(SceneError::BadField);
         QTest::newRow("object not an object") << QByteArray(R"({"format": "omablend", "version": 1, "objects": [3]})") << int(SceneError::BadField);
     }
 
@@ -610,6 +869,17 @@ private slots:
         QVERIFY(mtl.contains("newmtl Round_thing"));
         QVERIFY(mtl.contains("Kd 0.000000 0.000000 1.000000"));
         QVERIFY(mtl.contains("d 0.200000"));
+    }
+
+    void exportIncludesHiddenObjects() {
+        // Hidden is how the scene is shown, not what it is made of.
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        const int sphere = backend.add("sphere");
+        backend.setVisible(sphere, false);
+        QVERIFY(backend.exportObj(dir.filePath("out.obj")));
+        QCOMPARE(parseObj(dir.filePath("out.obj")).groups, QStringList({"Cube", "Sphere"}));
     }
 
     void exportKeepsMirroredFacesOutside() {
