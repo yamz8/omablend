@@ -121,7 +121,7 @@ Rectangle {
             objectName: "statusError"
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
-            visible: status.mode === "" && backend.error !== ""
+            visible: status.mode === "" && backend.error !== "" && !backend.importing
             text: backend.error
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -131,7 +131,7 @@ Rectangle {
             objectName: "statusNotice"
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
-            visible: status.mode === "" && backend.error === "" && status.noticeText !== ""
+            visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText !== ""
             text: status.noticeText
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -142,7 +142,7 @@ Rectangle {
             objectName: "statusEditHint"
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
-            visible: status.mode === "" && backend.error === "" && status.noticeText === "" && backend.editing
+            visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText === "" && backend.editing
             text: qsTr("1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done")
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -150,7 +150,7 @@ Rectangle {
         }
         Item {
             Layout.fillWidth: true
-            visible: status.mode === "" && backend.error === "" && status.noticeText === "" && !backend.editing
+            visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText === "" && !backend.editing
         }
         Label {
             visible: status.mode === ""

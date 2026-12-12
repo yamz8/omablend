@@ -17,8 +17,20 @@ ColumnLayout {
     property Item keyHome
     readonly property var selected: backend.selected
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+    // A slider is being dragged. The window's single keys wait meanwhile,
+    // as they do for a field, and Escape takes the drag back.
+    readonly property bool dragging: metallicRow.pressed || roughnessRow.pressed || emissionRow.pressed
 
     spacing: 6
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: section.dragging
+        onActivated: {
+            for (const row of [metallicRow, roughnessRow, emissionRow])
+                row.cancel()
+        }
+    }
 
     // The language is an argument so a binding that formats re-renders when
     // it changes, even though only Qt.locale() reads it.
@@ -58,6 +70,14 @@ ColumnLayout {
         // further, as emission does.
         property real to: 1
         readonly property real value: section.selected[field] !== undefined ? section.selected[field] : 0
+        readonly property bool pressed: slider.pressed
+        function cancel() {
+            if (!slider.pressed || slider.cancelled)
+                return
+            slider.cancelled = true
+            backend.cancelMaterial()
+            slider.value = Qt.binding(() => row.value)
+        }
 
         Layout.fillWidth: true
         spacing: 6
@@ -86,18 +106,24 @@ ColumnLayout {
             // The objects the drag edits, taken as it starts, as a field
             // takes them when it gets the keyboard.
             property var dragIds: []
+            // Escape took the drag back; the rest of it, to the release,
+            // changes nothing.
+            property bool cancelled: false
             onPressedChanged: {
                 if (pressed) {
                     // A field being typed in commits first, as for a swatch.
                     section.keyHome.forceActiveFocus()
+                    cancelled = false
                     dragIds = Array.from(backend.selectedIds)
                     backend.previewMaterial(dragIds, row.field, value)
                 } else {
-                    backend.commitMaterial()
+                    if (!cancelled)
+                        backend.commitMaterial()
                     dragIds = []
+                    value = Qt.binding(() => row.value)
                 }
             }
-            onMoved: if (pressed) backend.previewMaterial(dragIds, row.field, value)
+            onMoved: if (pressed && !cancelled) backend.previewMaterial(dragIds, row.field, value)
         }
         PropertyField {
             id: number
@@ -124,14 +150,17 @@ ColumnLayout {
     }
 
     MaterialRow {
+        id: metallicRow
         field: "metallic"
         title: qsTr("Metallic")
     }
     MaterialRow {
+        id: roughnessRow
         field: "roughness"
         title: qsTr("Roughness")
     }
     MaterialRow {
+        id: emissionRow
         field: "emission"
         title: qsTr("Emission")
         to: 5

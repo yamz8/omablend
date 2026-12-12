@@ -527,6 +527,18 @@ private slots:
         QTest::qWait(50);
         const QPointF top = color->mapToScene(QPointF(0, 0));
         QVERIFY2(top.y() + color->height() <= w.window->height() - 28, qPrintable(QString::number(top.y())));
+        // On through the material, to the shading at the very bottom.
+        for (int i = 0; i < 4; ++i)
+            QTest::keyClick(w.window, Qt::Key_Tab);
+        QQuickItem *shading = w.item("shadingChoice");
+        QVERIFY(shading->hasActiveFocus());
+        QTest::qWait(50);
+        const QPointF corner = shading->mapToScene(QPointF(0, 0));
+        QVERIFY2(corner.y() >= 0 && corner.y() + shading->height() <= w.window->height() - 28,
+                 qPrintable(QString::number(corner.y())));
+        // And it stays clear of the scroll bar.
+        QVERIFY(corner.x() + shading->width() <= w.window->width() - 12);
+        QTest::keyClick(w.window, Qt::Key_Escape);
         QVERIFY(w.clean());
     }
 

@@ -13,6 +13,8 @@ Item {
     property Item keyHome
     readonly property var selected: backend.selected
     readonly property bool hasSelection: selected.id !== undefined
+    // A material slider is held; the window's single keys wait.
+    readonly property bool materialDragging: materialSection.dragging
     // The height the properties want, so the panel can give the list the rest.
     implicitHeight: hasSelection ? form.implicitHeight : empty.implicitHeight + 32
 
@@ -177,6 +179,7 @@ Item {
         }
 
         MaterialSection {
+            id: materialSection
             objectName: "materialSection"
             Layout.fillWidth: true
             Layout.topMargin: 4

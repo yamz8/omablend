@@ -333,6 +333,9 @@ void Backend::setFilePath(const QString &path) {
 void Backend::setError(SceneError::Kind kind, const QStringList &args) {
     m_error = {kind, args};
     emit errorChanged();
+    // An error says what matters now; an older notice would come back
+    // once it clears, about something long past.
+    setNotice(0, {});
 }
 
 void Backend::clearError() {
@@ -750,6 +753,9 @@ void Backend::undo() {
     }
     if (m_undo.isEmpty())
         return;
+    // A notice is about the step before; once steps are taken back or
+    // redone it says nothing about the scene in front of the user.
+    setNotice(0, {});
     m_redo << snapshot();
     const Snapshot target = m_undo.takeLast();
     restore(target);
@@ -760,6 +766,7 @@ void Backend::undo() {
 void Backend::redo() {
     if (!m_dragIds.isEmpty() || m_redo.isEmpty())
         return;
+    setNotice(0, {});
     m_undo << snapshot();
     const Snapshot target = m_redo.takeLast();
     restore(target);
@@ -910,6 +917,7 @@ bool Backend::importObj(const QString &path) { return applyImport(readObj(path))
 // Reads the file on a thread of its own, so a large one doesn't stop the
 // window, and adds what it read once it is done.
 void Backend::startImport(const QString &path) {
+    setNotice(0, {});
     m_importing = true;
     emit importingChanged();
     auto result = std::make_shared<ObjImport>();

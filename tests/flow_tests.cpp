@@ -1674,6 +1674,35 @@ private slots:
         QCOMPARE(w.backend.get(a).value("metallic").toDouble(), 0.0);
         QCOMPARE(w.backend.get(b).value("metallic").toDouble(), 0.0);
         QCOMPARE(w.backend.count(), 2);
+
+        // While it is held the window's single keys wait, and Escape takes
+        // the drag back; the rest of it, to the release, changes nothing.
+        // (Taking the step back can move the panel; find the slider again.)
+        w.backend.selectAll();
+        QTest::qWait(50);
+        const QPoint start = slider->mapToScene(QPointF(slider->width() * 0.2, y)).toPoint();
+        const QPoint end = slider->mapToScene(QPointF(slider->width() - 2, y)).toPoint();
+        QTest::mousePress(w.window, Qt::LeftButton, {}, start);
+        for (int i = 1; i <= 4; ++i)
+            QTest::mouseMove(w.window, start + (end - start) * i / 8);
+        QVERIFY(w.backend.get(a).value("metallic").toDouble() > 0.3);
+        QVERIFY(w.window->property("typing").toBool());
+        w.key(Qt::Key_G);
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_Z);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.backend.get(a).value("metallic").toDouble(), 0.0);
+        QCOMPARE(w.backend.get(b).value("metallic").toDouble(), 0.0);
+        QCOMPARE(w.backend.selectedCount(), 2);
+        QTest::mouseMove(w.window, end);
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, end);
+        QCOMPARE(w.backend.get(a).value("metallic").toDouble(), 0.0);
+        QCOMPARE(w.text("metallicField"), QString("0.00"));
+        QVERIFY(!w.window->property("typing").toBool());
+        QCOMPARE(undoSteps(w.backend), 2);
         QVERIFY(w.clean());
     }
 

@@ -1060,9 +1060,10 @@ private slots:
         QCOMPARE(probe.size(), QSize(StudioProbe::width, StudioProbe::height));
         QCOMPARE(probe.format(), QQuick3DTextureData::RGBA32F);
         QCOMPARE(probe.textureData().size(), qsizetype(StudioProbe::width * StudioProbe::height * 4 * sizeof(float)));
-        // The first row looks straight up and the last straight down.
-        QVERIFY(StudioProbe::direction(0, 0).y() > 0.99f);
-        QVERIFY(StudioProbe::direction(0, StudioProbe::height - 1).y() < -0.99f);
+        // The first row of the data is the image's bottom, as Qt Quick 3D
+        // reads it: it looks straight down, and the last straight up.
+        QVERIFY(StudioProbe::direction(0, 0).y() < -0.99f);
+        QVERIFY(StudioProbe::direction(0, StudioProbe::height - 1).y() > 0.99f);
         QVERIFY(std::abs(StudioProbe::direction(17, 40).length() - 1) < 1e-5f);
         // Brighter above than below, grey rather than tinted away from the
         // key light, and nowhere black or out of range.

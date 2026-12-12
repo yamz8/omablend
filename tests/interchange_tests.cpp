@@ -1252,6 +1252,14 @@ private slots:
         QVERIFY(write(w.path("language"), "da\n"));
         QTRY_COMPARE(w.item("statusNotice")->property("text").toString(),
                      QString("1 flade i fold.obj folder sig om sig selv og blev udeladt."));
+        // Taken back, the import's notice goes with it, and an error
+        // afterwards doesn't bring it back when it clears.
+        w.backend.undo();
+        QVERIFY(w.backend.notice().isEmpty());
+        QVERIFY(w.backend.importObj(w.path("fold.obj")));
+        QVERIFY(!w.backend.notice().isEmpty());
+        QVERIFY(!w.backend.open(w.path("missing.omablend")));
+        QVERIFY(w.backend.notice().isEmpty());
         QVERIFY(w.clean());
     }
 
@@ -1306,6 +1314,16 @@ private slots:
         QVERIFY(w.item("statusError")->isVisible());
         QCOMPARE(w.item("statusError")->property("text").toString(),
                  QString("bad.obj: line 2 names a vertex the file doesn't have."));
+        // The next import says it is reading over that error, which only
+        // goes once the import is done.
+        w.key(Qt::Key_I, Qt::ControlModifier);
+        w.picker.choose(w.path("boxes.obj"));
+        QVERIFY(w.item("statusNotice")->isVisible());
+        QVERIFY(!w.item("statusError")->isVisible());
+        QTRY_VERIFY(w.idle());
+        QVERIFY(!w.item("statusNotice")->isVisible());
+        QVERIFY(!w.item("statusError")->isVisible());
+        QCOMPARE(w.backend.count(), 3);
         QVERIFY(w.clean());
     }
 };

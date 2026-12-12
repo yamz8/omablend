@@ -167,7 +167,7 @@ Item {
             // below as well as the lights, and metal reflects it. The
             // background stays the theme's.
             lightProbe: viewport.viewMode === "material" ? studio : null
-            probeExposure: 0.7
+            probeExposure: 0.55
         }
 
         // The studio the material preview is lit by and metal reflects,

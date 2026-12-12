@@ -11,8 +11,8 @@
 //   SceneEnvironment { lightProbe: Texture { textureData: StudioProbe {} } }
 //
 // It is an equirectangular image in linear light, 32-bit floats: x goes once
-// around, and y from straight up in the first row to straight down in the
-// last.
+// around, and y from straight down in the first row of the data to straight
+// up in the last, as Qt Quick 3D reads a texture's rows bottom first.
 class StudioProbe : public QQuick3DTextureData {
     Q_OBJECT
 

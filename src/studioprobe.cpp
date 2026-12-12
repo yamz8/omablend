@@ -39,7 +39,8 @@ StudioProbe::StudioProbe(QQuick3DObject *parent) : QQuick3DTextureData(parent) {
 
 QVector3D StudioProbe::direction(int x, int y) {
     const float around = float((x + 0.5) / width * 2 * M_PI);
-    const float up = float((0.5 - (y + 0.5) / height) * M_PI);
+    // Qt Quick 3D takes the first row of the data as the image's bottom.
+    const float up = float(((y + 0.5) / height - 0.5) * M_PI);
     return {std::cos(up) * std::sin(around), std::sin(up), std::cos(up) * std::cos(around)};
 }
 

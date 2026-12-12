@@ -31,7 +31,7 @@ ApplicationWindow {
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || addMenu.active || help.active || unsavedDialog.active || exportMenu.active
+        || properties.materialDragging || addMenu.active || help.active || unsavedDialog.active || exportMenu.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
     // the object under the pointer mid-drag would pull it out from under it.
