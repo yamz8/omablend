@@ -57,7 +57,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }
     Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => backend.chooseOpen()) }
     Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: backend.chooseSaveAs() }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: { win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
     Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: backend.chooseExportObj() }
     Shortcut { sequence: "?"; enabled: win.idle; onActivated: help.open() }
     Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
@@ -92,6 +92,12 @@ ApplicationWindow {
     // Saves to the scene's file, or asks for one when it has none yet, then
     // runs `then` (which may be null) only if the save went through.
     function save(then) {
+        // A save dialog already out answers for this one too: a second would
+        // replace it, and the first one's end would be taken for this one's.
+        if (awaitingSave) {
+            pending = then
+            return
+        }
         pending = null
         if (backend.filePath === "") {
             pending = then
@@ -170,7 +176,9 @@ ApplicationWindow {
                         objectName: "viewport"
                         anchors.fill: parent
                         focus: true
-                        keysEnabled: !win.typing
+                        // Nor while a save is out, which would save an
+                        // object halfway through a grab.
+                        keysEnabled: !win.typing && !win.awaitingSave
                         // The 3D view is the same in every language: only
                         // the panels around it mirror.
                         LayoutMirroring.enabled: false
