@@ -1472,6 +1472,7 @@ private slots:
         w.key(Qt::Key_Z);
         w.click(w.item("swatch0"));
         w.click(w.item("eye1"));
+        w.click(w.item("shading_flat"));
         QCOMPARE(w.backend.objects(), before);
         QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
 

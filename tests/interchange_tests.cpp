@@ -1231,6 +1231,12 @@ private slots:
         Window w;
         QVERIFY(w.load());
         QVERIFY(write(w.path("folds.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\nf 1 2 2\nf 1 3 1\n"));
+        // After a failed one, too.
+        QVERIFY(write(w.path("bad.obj"), "v 0 0 0\nf 1 2 3\n"));
+        w.key(Qt::Key_I, Qt::ControlModifier);
+        w.picker.choose(w.path("bad.obj"));
+        QTRY_VERIFY(w.idle());
+        QVERIFY(w.item("statusError")->isVisible());
         w.key(Qt::Key_I, Qt::ControlModifier);
         w.picker.choose(w.path("folds.obj"));
         QTRY_VERIFY(w.idle());
