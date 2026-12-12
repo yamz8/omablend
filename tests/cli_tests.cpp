@@ -4,6 +4,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -50,7 +52,9 @@ class CliTests : public QObject {
 
     QString path(const QString &name) const { return m_dir.filePath(name); }
 
-    Result run(const QStringList &arguments) {
+    // extra is set in its environment after the rest: how a render is told
+    // which renderer to draw with, and given a display to reach the GPU by.
+    Result run(const QStringList &arguments, const QHash<QString, QString> &extra = {}) {
         QProcess process;
         // No display, on a desktop that asks Qt for Wayland: the commands
         // must choose offscreen themselves.
@@ -60,6 +64,8 @@ class CliTests : public QObject {
         environment.insert("QT_QPA_PLATFORM", "wayland");
         environment.insert("HOME", path("home"));
         environment.insert("XDG_CONFIG_HOME", path("home/.config"));
+        for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+            environment.insert(it.key(), it.value());
         process.setProcessEnvironment(environment);
         process.setWorkingDirectory(m_dir.path());
         process.start(qEnvironmentVariable("OMABLEND"), arguments);
@@ -73,6 +79,29 @@ class CliTests : public QObject {
         result.out = process.readAllStandardOutput();
         result.err = process.readAllStandardError();
         return result;
+    }
+
+    // A scene with a light and a camera looking at a red cube in front of a
+    // hidden green ball, on a transparent background.
+    static QByteArray litScene(bool withCamera) {
+        QJsonArray objects{
+            QJsonObject{{"name", "Cube"}, {"kind", "cube"}, {"position", QJsonArray{0, 0, 0}},
+                        {"rotation", QJsonArray{0, 0, 0}}, {"scale", QJsonArray{1, 1, 1}}, {"color", "#ff0000"}},
+            QJsonObject{{"name", "Ball"}, {"kind", "sphere"}, {"position", QJsonArray{0, 0, -0.5}},
+                        {"rotation", QJsonArray{0, 0, 0}}, {"scale", QJsonArray{3, 3, 1}}, {"color", "#00ff00"},
+                        {"visible", false}},
+            QJsonObject{{"name", "Sun"}, {"kind", "sun"}, {"position", QJsonArray{0, 3, 3}},
+                        {"rotation", QJsonArray{-30, 0, 0}}, {"scale", QJsonArray{1, 1, 1}}, {"color", "#ffffff"},
+                        {"light", QJsonObject{{"strength", 2}}}}};
+        if (withCamera)
+            objects << QJsonObject{{"name", "Eye"}, {"kind", "camera"}, {"position", QJsonArray{0, 0, 4}},
+                                   {"rotation", QJsonArray{0, 0, 0}}, {"scale", QJsonArray{1, 1, 1}},
+                                   {"color", "#ffffff"}, {"camera", QJsonObject{{"fov", 40}}}};
+        return QJsonDocument(QJsonObject{{"format", "omablend"},
+                                         {"version", 2},
+                                         {"objects", objects},
+                                         {"render", QJsonObject{{"width", 320}, {"height", 240}, {"transparent", true}}}})
+            .toJson();
     }
 
 private slots:
@@ -340,6 +369,99 @@ private slots:
                      QFileInfo(path("home/.agents/skills/omablend/SKILL.md")).canonicalFilePath());
         }
         QCOMPARE(run({"skill", "remove"}).code, 1);
+    }
+
+    // Lights, cameras and rendering.
+
+    void checkListsLightsCamerasAndTheRender() {
+        QVERIFY(write(path("lit.omablend"), litScene(true)));
+        const Result result = run({"check", "lit.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        const QJsonObject json = result.json();
+        const QJsonArray objects = json.value("objects").toArray();
+        QCOMPARE(objects.size(), 4);
+        QCOMPARE(objects[2].toObject().value("light").toObject().value("strength").toDouble(), 2.0);
+        QCOMPARE(objects[3].toObject().value("camera").toObject(), (QJsonObject{{"fov", 40}, {"active", true}}));
+        QCOMPARE(json.value("render").toObject().value("width").toInt(), 320);
+        QVERIFY(json.value("render").toObject().value("transparent").toBool());
+
+        // Exports count only what they write.
+        const Result exported = run({"export", "lit.omablend", "lit.stl", "--json"});
+        QCOMPARE(exported.code, 0);
+        QCOMPARE(exported.json().value("objects").toInt(), 2);
+        const Result plain = run({"export", "scene.omablend", "plain.stl", "--json"});
+        QCOMPARE(exported.json().value("triangles").toInt(), plain.json().value("triangles").toInt());
+    }
+
+    void renderSaysWhatItNeeds() {
+        QVERIFY(write(path("blind.omablend"), litScene(false)));
+        QVERIFY(write(path("lit.omablend"), litScene(true)));
+        const Result help = run({"help"});
+        QVERIFY(help.out.contains("render <scene> <out.png>"));
+
+        // No camera, whatever draws.
+        const Result blind = run({"render", "blind.omablend", "blind.png", "--json"});
+        QCOMPARE(blind.code, 1);
+        QVERIFY(blind.err.contains("no camera"));
+        QVERIFY(!blind.json().value("ok").toBool());
+        QVERIFY(!QFile::exists(path("blind.png")));
+
+        // Qt's software renderer draws no 3D: said, not a blank picture.
+        const Result software = run({"render", "lit.omablend", "soft.png"}, {{"QT_QUICK_BACKEND", "software"}});
+        QCOMPARE(software.code, 1);
+        QVERIFY2(software.err.contains("GPU"), software.err.constData());
+        QVERIFY(!QFile::exists(path("soft.png")));
+
+        // Only a PNG, and a size that makes sense.
+        QCOMPARE(run({"render", "lit.omablend", "lit.jpg"}).code, 1);
+        const Result size = run({"render", "lit.omablend", "x.png", "--size", "10x10"});
+        QCOMPARE(size.code, 1);
+        QVERIFY(size.err.contains("--size"));
+        QCOMPARE(run({"render", "lit.omablend", "x.png", "--size", "wide"}).code, 1);
+        QVERIFY(!QFile::exists(path("x.png")));
+    }
+
+    void renderDrawsTheCamerasView() {
+        // The one test that looks at pixels, so it needs a GPU renderer (or
+        // Mesa's software OpenGL, which is one too). Where Qt has none it
+        // skips, saying so, and only then.
+        QVERIFY(write(path("lit.omablend"), litScene(true)));
+        // Offscreen, Qt reaches the GPU through an X display, so the one
+        // this runs under, if any, is passed on.
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        const Result result = run({"render", "lit.omablend", "shots/lit.png", "--json", "--size", "160x120"}, gpu);
+        if (result.code == 1 && result.err.contains("GPU"))
+            QSKIP(qPrintable("No GPU renderer here, so the render's pixels aren't checked: " + result.err.trimmed()));
+        QVERIFY2(result.code == 0, result.err.constData());
+        const QJsonObject json = result.json();
+        QCOMPARE(json.value("width").toInt(), 160);
+        QCOMPARE(json.value("height").toInt(), 120);
+        QCOMPARE(json.value("camera").toString(), QString("Eye"));
+        QCOMPARE(json.value("lights").toString(), QString("scene"));
+        QCOMPARE(canonical(json.value("png").toString()), canonical(path("shots/lit.png")));
+
+        const QImage image(path("shots/lit.png"));
+        QCOMPARE(image.size(), QSize(160, 120));
+        QVERIFY(image.hasAlphaChannel());
+        // The background is see-through; the cube in the middle is red and
+        // lit; the hidden green ball behind it is nowhere.
+        QCOMPARE(image.pixelColor(2, 2).alpha(), 0);
+        const QColor middle = image.pixelColor(80, 60);
+        QCOMPARE(middle.alpha(), 255);
+        QVERIFY2(middle.red() > 60 && middle.red() > 2 * middle.green() && middle.red() > 2 * middle.blue(),
+                 qPrintable(middle.name()));
+        for (int y = 0; y < image.height(); y += 2)
+            for (int x = 0; x < image.width(); x += 2) {
+                const QColor c = image.pixelColor(x, y);
+                QVERIFY2(!(c.alpha() > 0 && c.green() > 2 * c.red() && c.green() > 40), "the hidden ball was drawn");
+            }
+        // Never over the scene, whatever it is called.
+        QVERIFY(write(path("odd.png"), litScene(true)));
+        const Result over = run({"render", "odd.png", "odd.png"}, gpu);
+        QCOMPARE(over.code, 1);
+        QCOMPARE(read(path("odd.png")), litScene(true));
     }
 };
 

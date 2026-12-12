@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <charconv>
 #include <cmath>
+#include <utility>
 
 #include "meshedit.h"
 #include "meshes.h"
@@ -110,9 +111,123 @@ QByteArray tidy(const QByteArray &json) {
     out += QStringView(text).mid(from);
     return out.toUtf8();
 }
+// A light's or camera's own settings, only those that differ from a new
+// one's, so a file says no more than it must.
+void writeStaging(const SceneObject &object, QJsonObject *entry) {
+    const SceneObject fresh;
+    if (object.isLight()) {
+        QJsonObject light;
+        if (object.strength != initialStrength(object.kind))
+            light.insert("strength", shortest(object.strength));
+        if (object.kind == "spot" && object.spotAngle != fresh.spotAngle)
+            light.insert("angle", shortest(object.spotAngle));
+        if (!object.castsShadow)
+            light.insert("shadows", false);
+        if (!light.isEmpty())
+            entry->insert("light", light);
+    } else {
+        QJsonObject camera;
+        if (object.fieldOfView != fresh.fieldOfView)
+            camera.insert("fov", shortest(object.fieldOfView));
+        if (object.activeCamera)
+            camera.insert("active", true);
+        if (!camera.isEmpty())
+            entry->insert("camera", camera);
+    }
+}
+
+// A number in a range, or false.
+bool numberIn(const QJsonValue &value, float low, float high, float *out) {
+    if (!value.isDouble() || !std::isfinite(value.toDouble()) || value.toDouble() < low || value.toDouble() > high)
+        return false;
+    *out = float(value.toDouble());
+    return true;
+}
+
+// The settings a light or camera entry has, each checked, or false with the
+// field that is wrong.
+bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) {
+    const bool light = object->isLight();
+    const QString key = light ? "light" : "camera";
+    if (entry.contains(light ? "camera" : "light")) {
+        *field = light ? "camera" : "light";
+        return false;
+    }
+    object->strength = initialStrength(object->kind);
+    if (!entry.contains(key))
+        return true;
+    *field = key;
+    if (!entry.value(key).isObject())
+        return false;
+    const QJsonObject settings = entry.value(key).toObject();
+    if (light) {
+        if (settings.contains("strength") && !numberIn(settings.value("strength"), 0, maxStrength, &object->strength))
+            return false;
+        if (settings.contains("angle")
+            && (object->kind != "spot" || !numberIn(settings.value("angle"), minSpotAngle, maxSpotAngle, &object->spotAngle)))
+            return false;
+        if (settings.contains("shadows") && !settings.value("shadows").isBool())
+            return false;
+        object->castsShadow = settings.value("shadows").toBool(true);
+    } else {
+        if (settings.contains("fov")
+            && !numberIn(settings.value("fov"), minFieldOfView, maxFieldOfView, &object->fieldOfView))
+            return false;
+        if (settings.contains("active") && !settings.value("active").isBool())
+            return false;
+        object->activeCamera = settings.value("active").toBool(false);
+    }
+    return true;
+}
+
+QJsonObject renderToJson(const RenderSettings &render) {
+    QJsonObject json;
+    const RenderSettings defaults;
+    if (render.width != defaults.width || render.height != defaults.height)
+        json.insert("width", render.width), json.insert("height", render.height);
+    if (render.background != defaults.background)
+        json.insert("background", colorName(render.background));
+    if (render.transparent)
+        json.insert("transparent", true);
+    return json;
+}
+
+bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *field) {
+    *field = "render";
+    if (!value.isObject())
+        return false;
+    const QJsonObject json = value.toObject();
+    for (const char *size : {"width", "height"}) {
+        if (!json.contains(size))
+            continue;
+        const double number = json.value(size).toDouble(-1);
+        if (!json.value(size).isDouble() || number != std::floor(number) || number < RenderSettings::minSize
+            || number > RenderSettings::maxSize) {
+            *field = size;
+            return false;
+        }
+        (qstrcmp(size, "width") == 0 ? render->width : render->height) = int(number);
+    }
+    if (json.contains("background")) {
+        const QString color = json.value("background").toString();
+        if (!color.startsWith('#') || !QColor::isValidColorName(color)) {
+            *field = "background";
+            return false;
+        }
+        render->background = QColor::fromString(color);
+    }
+    if (json.contains("transparent")) {
+        if (!json.value("transparent").isBool()) {
+            *field = "transparent";
+            return false;
+        }
+        render->transparent = json.value("transparent").toBool();
+    }
+    return true;
+}
 } // namespace
 
-QByteArray sceneToJson(const QVector<SceneObject> &objects) {
+QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render) {
     QJsonArray list;
     for (const SceneObject &object : objects) {
         QJsonObject entry{{"name", object.name},
@@ -120,8 +235,9 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects) {
                           {"position", toArray(object.position)},
                           {"rotation", toArray(object.rotation)},
                           {"scale", toArray(object.scale)},
-                          {"color", colorName(object.color)},
-                          {"mesh", meshToJson(object.mesh)}};
+                          {"color", colorName(object.color)}};
+        if (object.hasMesh())
+            entry.insert("mesh", meshToJson(object.mesh));
         // Only a hidden object says so, so a scene with nothing hidden is
         // written as it always was.
         if (!object.visible)
@@ -138,13 +254,17 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects) {
             entry.insert("emission", shortest(material.emission));
         if (material.shading != plain.shading)
             entry.insert("shading", shadingName(material.shading));
+        if (object.isLight() || object.isCamera())
+            writeStaging(object, &entry);
         list << entry;
     }
-    return tidy(QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}})
-                    .toJson(QJsonDocument::Indented));
+    QJsonObject root{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}};
+    if (render != RenderSettings())
+        root.insert("render", renderToJson(render));
+    return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
 
-bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error) {
+bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render) {
     QJsonParseError parse;
     const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
     if (parse.error != QJsonParseError::NoError) {
@@ -164,7 +284,17 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         return false;
     }
 
+    RenderSettings settings;
+    if (root.contains("render")) {
+        QString field;
+        if (!renderFromJson(root.value("render"), &settings, &field)) {
+            *error = {SceneError::BadRenderSetting, {field}};
+            return false;
+        }
+    }
+
     QVector<SceneObject> read;
+    bool activeSeen = false;
     const QJsonArray list = root.value("objects").toArray();
     for (qsizetype i = 0; i < list.size(); ++i) {
         const QString number = QString::number(i + 1);
@@ -181,7 +311,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad("kind");
         object.kind = entry.value("kind").toString();
         const bool imported = object.kind == importedKind;
-        if (!meshKinds().contains(object.kind) && !imported) {
+        const bool staged = isLightKind(object.kind) || isCameraKind(object.kind);
+        if (!meshKinds().contains(object.kind) && !imported && !staged) {
             *error = {SceneError::UnknownKind, {number, object.kind}};
             return false;
         }
@@ -227,12 +358,27 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             && (!entry.value("shading").isString()
                 || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
             return bad("shading");
-        if (version.toDouble() < 2 || !entry.contains("mesh"))
+        if (staged) {
+            // A light or a camera has no shape to carry, and no scale.
+            if (entry.contains("mesh"))
+                return bad("mesh");
+            object.scale = {1, 1, 1};
+            QString field;
+            if (!readStaging(entry, &object, &field))
+                return bad(field);
+            if (object.activeCamera && std::exchange(activeSeen, true))
+                return bad("camera");
+        } else if (entry.contains("light") || entry.contains("camera")) {
+            return bad(entry.contains("light") ? "light" : "camera");
+        } else if (version.toDouble() < 2 || !entry.contains("mesh")) {
             object.mesh = makePrimitive(object.kind);
-        else if (!meshFromJson(entry.value("mesh"), &object.mesh))
+        } else if (!meshFromJson(entry.value("mesh"), &object.mesh)) {
             return bad("mesh");
+        }
         read << object;
     }
     *objects = read;
+    if (render)
+        *render = settings;
     return true;
 }

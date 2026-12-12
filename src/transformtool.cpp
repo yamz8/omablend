@@ -31,6 +31,9 @@ std::optional<QVector3D> hitPlane(const Ray &ray, const QVector3D &point, const 
     return ray.origin + ray.direction * t;
 }
 
+// A camera's gizmo is as wide as the render.
+float renderAspect(const Backend *backend) { return float(backend->renderWidth()) / float(backend->renderHeight()); }
+
 float roundTo(float value, float step) { return std::round(value / step) * step; }
 
 // Euler angles drift into float noise when they go through a quaternion;
@@ -114,7 +117,7 @@ void TransformTool::sceneChangedUnderneath() {
 int TransformTool::objectAt(const QPointF &pixel) const {
     if (!m_backend || !m_camera)
         return -1;
-    return pickObject(m_backend->objects(), m_camera->ray(pixel));
+    return pickObject(m_backend->objects(), *m_camera, pixel, renderAspect(m_backend));
 }
 
 int TransformTool::pick(const QPointF &pixel, bool toggle) {
@@ -131,7 +134,7 @@ int TransformTool::pick(const QPointF &pixel, bool toggle) {
 int TransformTool::boxSelect(const QPointF &from, const QPointF &to, bool extend) {
     if (!m_backend || !m_camera)
         return 0;
-    const QList<int> ids = objectsInRect(m_backend->objects(), *m_camera, QRectF(from, to));
+    const QList<int> ids = objectsInRect(m_backend->objects(), *m_camera, QRectF(from, to), renderAspect(m_backend));
     m_backend->selectObjects(ids, extend);
     return int(ids.size());
 }
@@ -164,9 +167,11 @@ void TransformTool::frameSelected() {
     if (!m_backend || !m_camera)
         return;
     auto sphere = [](const SceneObject &object) {
-        // An empty mesh still has a place, and is framed as a small one.
+        // An empty mesh still has a place, and is framed as a small one; a
+        // light or a camera as a little more, so there is room around it
+        // to see which way it points.
         const auto [center, radius] = boundingSphere(object);
-        return qMakePair(center, qMax(radius, 0.25f));
+        return qMakePair(center, qMax(radius, object.hasMesh() ? 0.25f : 1.0f));
     };
     if (const SceneObject *object = m_backend->editObject(); object && m_backend->hasElements()) {
         const QMatrix4x4 placement = objectTransform(*object);
@@ -230,6 +235,13 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
     if (edit && vertices.isEmpty())
         return false;
     const QList<int> ids = m_backend->selectedIds();
+    // Scaling means nothing to lights and cameras: S on those alone is
+    // inert, and among meshes they only keep their distance.
+    if (mode == "scale" && !edit && std::none_of(ids.cbegin(), ids.cend(), [this](int selected) {
+            const SceneObject *o = findObject(m_backend, selected);
+            return o && o->hasMesh();
+        }))
+        return false;
 
     if (!m_mode.isEmpty() && edit == m_edit && (edit ? id == m_id : ids == transformedIds())) {
         // Switching mode starts over from where the objects were.

@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QPointF>
 #include <QQuaternion>
+#include <QRectF>
 #include <QVector3D>
 
 // A half-line in scene coordinates: origin + t * direction for t >= 0.
@@ -24,16 +25,26 @@ class OrbitCamera : public QObject {
     Q_PROPERTY(double pitch READ pitch WRITE setPitch NOTIFY changed)
     Q_PROPERTY(double distance READ distance WRITE setDistance NOTIFY changed)
     // The vertical field of view in degrees, as PerspectiveCamera takes it.
-    Q_PROPERTY(double fieldOfView READ fieldOfView CONSTANT)
+    // Looking through a scene camera it is wider than the camera's own, so
+    // the render's frame fits in the view with a margin.
+    Q_PROPERTY(double fieldOfView READ fieldOfView NOTIFY changed)
     // The size of the view in logical pixels, which rays and panning need.
     Q_PROPERTY(double viewWidth READ viewWidth WRITE setViewWidth NOTIFY viewSizeChanged)
     Q_PROPERTY(double viewHeight READ viewHeight WRITE setViewHeight NOTIFY viewSizeChanged)
     Q_PROPERTY(QVector3D position READ position NOTIFY changed)
     Q_PROPERTY(QQuaternion rotation READ rotation NOTIFY changed)
+    // Looking through a scene camera: the view is the camera's, and frameRect
+    // is the render's rectangle in the view's pixels (empty otherwise).
+    Q_PROPERTY(bool lookingThrough READ lookingThrough NOTIFY changed)
+    Q_PROPERTY(QRectF frameRect READ frameRect NOTIFY changed)
 
 public:
     static constexpr double minDistance = 0.5;
     static constexpr double maxDistance = 200;
+    static constexpr double freeFieldOfView = 50;
+    // How much of the view the render's frame fills, at most, looking
+    // through a camera, so its edges show.
+    static constexpr double frameFill = 0.9;
 
     explicit OrbitCamera(QObject *parent = nullptr);
 
@@ -45,7 +56,7 @@ public:
     void setPitch(double pitch);
     double distance() const { return m_distance; }
     void setDistance(double distance);
-    double fieldOfView() const { return 50; }
+    double fieldOfView() const;
     double viewWidth() const { return m_width; }
     void setViewWidth(double width);
     double viewHeight() const { return m_height; }
@@ -80,6 +91,20 @@ public:
     // Looks at a sphere so all of it is in view, keeping the direction.
     Q_INVOKABLE void frame(const QVector3D &center, double radius);
 
+    // Looks through a camera at a place and turning (Euler degrees, as a
+    // Node's), with its vertical field of view, rendering at an aspect of
+    // width over height. Called again as the camera moves. Anything that
+    // moves the view (orbit, pan, zoom, the views, framing) leaves it, and
+    // the free view carries on from where the camera was, looking the same
+    // way at a point as far off as the free view's target was.
+    Q_INVOKABLE void lookThrough(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double aspect);
+    Q_INVOKABLE void leave();
+    bool lookingThrough() const { return m_looking; }
+    QRectF frameRect() const;
+    // How long a scene unit at a point is on screen, in pixels' worth of
+    // scene units: what a thing of a constant size on screen is scaled by.
+    Q_INVOKABLE double unitsPerPixel(const QVector3D &point) const;
+
 signals:
     void changed();
     void viewSizeChanged();
@@ -91,4 +116,15 @@ private:
     double m_distance = 10;
     double m_width = 800;
     double m_height = 600;
+
+    // The camera looked through.
+    bool m_looking = false;
+    QVector3D m_lookPosition;
+    QQuaternion m_lookRotation;
+    double m_lookFieldOfView = freeFieldOfView;
+    double m_lookAspect = 16.0 / 9;
+    // The tangent of half the camera's own vertical field of view, and of
+    // the view's, which is wider when the frame needs room.
+    double lookHalfTangent() const;
+    double viewHalfTangent() const;
 };

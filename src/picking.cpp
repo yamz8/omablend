@@ -102,6 +102,70 @@ int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
     return picked;
 }
 
+QMatrix4x4 gizmoTransform(const SceneObject &object, const OrbitCamera &camera) {
+    QMatrix4x4 matrix;
+    matrix.translate(object.position);
+    matrix.rotate(QQuaternion::fromEulerAngles(object.rotation));
+    matrix.scale(float(camera.unitsPerPixel(object.position) * gizmoPixels));
+    return matrix;
+}
+
+namespace {
+double distanceToSegment(const QPointF &p, const QPointF &a, const QPointF &b);
+bool segmentCrossesRect(const QPointF &a, const QPointF &b, const QRectF &rect);
+
+// The gizmo's lines on screen, those wholly in front of the camera.
+QVector<QLineF> gizmoOnScreen(const SceneObject &object, const OrbitCamera &camera, float aspect) {
+    const QMatrix4x4 transform = gizmoTransform(object, camera);
+    const QVector<QVector3D> lines = gizmoLines(object.kind, object.spotAngle, object.fieldOfView, aspect);
+    QVector<QLineF> projected;
+    for (qsizetype i = 0; i + 1 < lines.size(); i += 2) {
+        bool a = false, b = false;
+        const QPointF from = camera.project(transform.map(lines[i]), &a);
+        const QPointF to = camera.project(transform.map(lines[i + 1]), &b);
+        if (a && b)
+            projected << QLineF(from, to);
+    }
+    return projected;
+}
+} // namespace
+
+bool gizmoUnder(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel, float aspect) {
+    if (object.hasMesh() || !object.visible)
+        return false;
+    bool inFront = false;
+    const QPointF middle = camera.project(object.position, &inFront);
+    if (!inFront)
+        return false;
+    if (QLineF(middle, pixel).length() <= gizmoCenterTolerance)
+        return true;
+    const QVector<QLineF> lines = gizmoOnScreen(object, camera, aspect);
+    return std::any_of(lines.cbegin(), lines.cend(), [&](const QLineF &line) {
+        return distanceToSegment(pixel, line.p1(), line.p2()) <= gizmoLineTolerance;
+    });
+}
+
+int pickObject(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QPointF &pixel, float aspect) {
+    const Ray ray = camera.ray(pixel);
+    const int mesh = pickObject(objects, ray);
+    float meshDistance = -1;
+    for (const SceneObject &object : objects)
+        if (object.id == mesh)
+            meshDistance = rayHitsMesh(ray, triangulate(object.mesh), objectTransform(object));
+    int picked = -1;
+    float nearest = -1;
+    for (const SceneObject &object : objects) {
+        if (!gizmoUnder(object, camera, pixel, aspect))
+            continue;
+        const float distance = (object.position - camera.position()).length();
+        if (nearest < 0 || distance < nearest)
+            nearest = distance, picked = object.id;
+    }
+    if (picked >= 0 && (meshDistance < 0 || nearest < meshDistance))
+        return picked;
+    return mesh;
+}
+
 namespace {
 
 // Whether nothing of the mesh lies between the camera and a point on it.
@@ -238,13 +302,24 @@ bool segmentCrossesRect(const QPointF &a, const QPointF &b, const QRectF &rect) 
 
 } // namespace
 
-QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QRectF &rect) {
+QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera &camera, const QRectF &rect,
+                         float aspect) {
     QList<int> inside;
     const QRectF box = rect.normalized();
     if (box.isEmpty())
         return inside;
     const Ray middle = camera.ray(box.center());
     for (const SceneObject &object : objects) {
+        if (object.visible && !object.hasMesh()) {
+            bool inFront = false;
+            const QPointF center = camera.project(object.position, &inFront);
+            const QVector<QLineF> lines = gizmoOnScreen(object, camera, aspect);
+            if ((inFront && box.contains(center)) || std::any_of(lines.cbegin(), lines.cend(), [&](const QLineF &line) {
+                    return segmentCrossesRect(line.p1(), line.p2(), box);
+                }))
+                inside << object.id;
+            continue;
+        }
         if (!object.visible || object.mesh.isEmpty())
             continue;
         const QMatrix4x4 transform = objectTransform(object);

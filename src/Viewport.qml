@@ -64,6 +64,57 @@ Item {
         return Qt.tint(color, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.55))
     }
 
+    // Lights and cameras. The scene's own lights take over from the studio
+    // lighting once it has a visible one (Backend::sceneLit()), so a scene
+    // with none is never black.
+    // Hook for a material view mode: AND this with that mode to keep the
+    // studio lighting in the others.
+    readonly property bool sceneLights: backend.sceneLit
+    readonly property bool lookingThrough: orbit.lookingThrough
+    readonly property real renderAspect: backend.renderWidth / backend.renderHeight
+
+    // 0: looks through the active camera, or back out to the free view.
+    function toggleCameraView() {
+        if (orbit.lookingThrough)
+            orbit.leave()
+        else if (backend.lookThroughCamera())
+            followCamera(true)
+    }
+    // Keeps the view on the active camera as it moves or changes, but not
+    // while a transform is dragged out, which measures the pointer against
+    // the view it began in; it catches up when the transform ends.
+    function followCamera(start) {
+        if ((!start && !orbit.lookingThrough) || tool.mode !== "")
+            return
+        const camera = backend.activeCamera
+        if (camera.id === undefined)
+            orbit.leave()
+        else
+            orbit.lookThrough(camera.position, camera.rotation, camera.fieldOfView, renderAspect)
+    }
+    // Ctrl+Alt+0: the active camera takes the free view's place and turning
+    // (a camera is added there when the scene has none), and the view looks
+    // through it.
+    function placeCameraAtView() {
+        if (!orbit.lookingThrough)
+            backend.placeCamera(orbit.position, Qt.vector3d(orbit.pitch, orbit.yaw, 0))
+        followCamera(true)
+    }
+    // Ctrl+0: the selected camera becomes the active one, looked through.
+    function makeSelectedCameraActive() {
+        if (backend.selected.kind !== "camera")
+            return
+        backend.setActiveCamera(backend.selectedId)
+        followCamera(true)
+    }
+    Connections {
+        target: backend
+        function onStageChanged() { viewport.followCamera(false) }
+        function onRenderSettingsChanged() { viewport.followCamera(false) }
+    }
+    readonly property string toolMode: tool.mode
+    onToolModeChanged: followCamera(false)
+
     function axisColor(axis) {
         return axis === "x" ? theme.colors.red : axis === "y" ? theme.colors.green
              : axis === "z" ? theme.colors.blue : theme.accent
@@ -136,6 +187,11 @@ Item {
     // only while the keyboard is free.
     Shortcut { sequence: "Z"; enabled: viewport.free; onActivated: viewport.cycleViewMode(1) }
     Shortcut { sequence: "Shift+Z"; enabled: viewport.free; onActivated: viewport.cycleViewMode(-1) }
+    // The camera keys. 0 is no element mode, so it works in edit mode too;
+    // the numpad's 0 reaches it as the other digits do.
+    Shortcut { sequence: "0"; enabled: viewport.free; onActivated: viewport.toggleCameraView() }
+    Shortcut { sequence: "Ctrl+0"; enabled: viewport.objectKeys; onActivated: viewport.makeSelectedCameraActive() }
+    Shortcut { sequence: "Ctrl+Alt+0"; enabled: viewport.objectKeys; onActivated: viewport.placeCameraAtView() }
     Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameSelected() }
 
     // Edit mode's own keys. Each key has one shortcut on at a time: X and
@@ -186,9 +242,8 @@ Item {
             clipFar: 2000
 
             // A soft light from the eye, so the faces the key light misses
-            // still show their shape rather than going flat. The material
-            // preview has the studio image for that.
-            Q3D.DirectionalLight { brightness: 0.35; visible: viewport.viewMode !== "material" }
+            // still show their shape rather than going flat.
+            Q3D.DirectionalLight { brightness: 0.35; visible: !viewport.sceneLights }
         }
 
         // The key light, from above and in front of the first view, with
@@ -196,6 +251,7 @@ Item {
         // In the material preview it is softer, with no ambient light of
         // its own, as the studio image lights every side already.
         Q3D.DirectionalLight {
+            visible: !viewport.sceneLights
             eulerRotation: Qt.vector3d(-50, 20, 0)
             brightness: viewport.viewMode === "material" ? 0.9 : 0.85
             ambientColor: viewport.viewMode === "material" ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(0.3, 0.3, 0.32, 1)
@@ -204,7 +260,13 @@ Item {
         // preview: there they take over from the studio lights above, which
         // the solid and wireframe views keep.
 
+        SceneLights {
+            visible: viewport.sceneLights
+            scene: backend
+        }
+
         Q3D.Model {
+            castsShadows: false
             geometry: GroundGridGeometry {
                 foreground: theme.foreground
                 background: theme.background
@@ -262,6 +324,7 @@ Item {
                 // mode its edges and vertices show instead.
                 Q3D.Model {
                     visible: itemSelected && !backend.editing
+                    castsShadows: false
                     geometry: SelectionBoxGeometry { mesh: itemMesh }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
@@ -276,6 +339,7 @@ Item {
         // its edges and vertices, the selected ones in the accent.
         Q3D.Model {
             visible: backend.editing
+            castsShadows: false
             geometry: EditOverlayGeometry {
                 part: "faces"
                 scene: backend
@@ -291,6 +355,7 @@ Item {
         }
         Q3D.Model {
             visible: backend.editing
+            castsShadows: false
             geometry: EditOverlayGeometry {
                 part: "wire"
                 scene: backend
@@ -312,8 +377,14 @@ Item {
 
         // The axis a transform is locked to, through where the object, or
         // the selected elements' centre, began.
+        SceneGizmos {
+            camera: orbit
+            aspect: viewport.renderAspect
+        }
+
         Q3D.Model {
             visible: tool.axis !== ""
+            castsShadows: false
             position: tool.origin
             geometry: AxisLineGeometry { direction: tool.axisDirection }
             materials: Q3D.PrincipledMaterial {
@@ -321,6 +392,13 @@ Item {
                 baseColor: viewport.axisColor(tool.axis)
             }
         }
+    }
+
+    // Looking through the camera, the render's frame.
+    CameraFrame {
+        objectName: "cameraFrame"
+        anchors.fill: parent
+        area: orbit.frameRect
     }
 
     // The box a left drag on empty space draws, in the view's pixels.

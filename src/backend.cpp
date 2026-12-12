@@ -1,9 +1,11 @@
 #include "backend.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageWriter>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
@@ -29,6 +31,12 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(paren
         connect(m_picker, &FilePicker::canceled, this, &Backend::canceled);
         connect(m_picker, &FilePicker::failed, this, &Backend::dialogFailed);
     }
+    // The lights and cameras are counted again after any change to the
+    // list, from whichever path it came.
+    connect(this, &QAbstractItemModel::rowsInserted, this, &Backend::updateStage);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &Backend::updateStage);
+    connect(this, &QAbstractItemModel::modelReset, this, &Backend::updateStage);
+    connect(this, &QAbstractItemModel::dataChanged, this, &Backend::updateStage);
 }
 
 int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : count(); }
@@ -53,6 +61,11 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case RoughnessRole: return object.material.roughness;
     case EmissionRole: return object.material.emission;
     case ShadingRole: return shadingName(object.material.shading);
+    case StrengthRole: return object.strength;
+    case SpotAngleRole: return object.spotAngle;
+    case CastsShadowRole: return object.castsShadow;
+    case FieldOfViewRole: return object.fieldOfView;
+    case ActiveCameraRole: return object.id == m_stage.activeCamera;
     }
     return {};
 }
@@ -63,7 +76,9 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"},
             {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"},
             {MetallicRole, "itemMetallic"}, {RoughnessRole, "itemRoughness"}, {EmissionRole, "itemEmission"},
-            {ShadingRole, "itemShading"}};
+            {ShadingRole, "itemShading"},
+            {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
+            {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"}};
 }
 
 QStringList Backend::kinds() const { return meshKinds(); }
@@ -85,6 +100,7 @@ QString Backend::error() const {
     case SceneError::SaveFailed: return tr("Could not save %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));
+    case SceneError::RenderOverScene: return tr("Save the render to a file other than the scene %1.").arg(arg(0));
     case SceneError::NoDialog: return tr("The desktop's file dialog is not available.");
     case SceneError::DialogFailed: return tr("The desktop's file dialog failed: %1").arg(arg(0));
     case SceneError::ImportTooLarge: return tr("%1 is larger than %2 MB, more than Omablend imports.").arg(arg(0), arg(1));
@@ -92,6 +108,12 @@ QString Backend::error() const {
     case SceneError::ImportBadIndex: return tr("%1: line %2 names a vertex the file doesn't have.").arg(arg(0), arg(1));
     case SceneError::ImportBadVertex: return tr("%1: line %2 is not a vertex Omablend can read.").arg(arg(0), arg(1));
     case SceneError::ImportBusy: return tr("An import is still under way.");
+    case SceneError::NoCamera: return tr("No camera: Ctrl+Alt+0 adds one at this view.");
+    case SceneError::RenderNeedsGpu: return tr("Rendering needs a GPU renderer, and this display draws with Qt's software one.");
+    case SceneError::RenderFailed: return tr("The render came back empty.");
+    case SceneError::RenderSaveFailed: return tr("Could not save the render to %1: %2").arg(arg(0), arg(1));
+    case SceneError::RenderBusy: return tr("The last render is still being saved.");
+    case SceneError::BadRenderSetting: return tr("%1: the render settings have no valid %2.").arg(arg(0), arg(1));
     }
     return {};
 }
@@ -130,7 +152,12 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
             {"metallic", object.material.metallic},
             {"roughness", object.material.roughness},
             {"emission", object.material.emission},
-            {"shading", shadingName(object.material.shading)}};
+            {"shading", shadingName(object.material.shading)},
+            {"strength", object.strength},
+            {"spotAngle", object.spotAngle},
+            {"castsShadow", object.castsShadow},
+            {"fieldOfView", object.fieldOfView},
+            {"activeCamera", object.id == m_stage.activeCamera}};
 }
 
 QVariantMap Backend::selected() const { return get(m_selectedId); }
@@ -161,9 +188,12 @@ void Backend::changed(int row) {
         emit elementsChanged();
 }
 
-// "Cube", then "Cube 2": the first number no object of the kind has.
+// "Cube", then "Cube 2": the first number no object of the kind has. A point
+// or spot light says it is a light.
 QString Backend::freshName(const QString &kind) const {
-    const QString base = kind.left(1).toUpper() + kind.mid(1);
+    const QString base = kind == "point" ? QStringLiteral("Point light")
+        : kind == "spot"                 ? QStringLiteral("Spot light")
+                                         : kind.left(1).toUpper() + kind.mid(1);
     QString name = base;
     for (int n = 2; std::any_of(m_objects.cbegin(), m_objects.cend(), [&](const SceneObject &o) { return o.name == name; }); ++n)
         name = QString("%1 %2").arg(base).arg(n);
@@ -178,7 +208,7 @@ void Backend::insert(int row, const SceneObject &object) {
 
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
-Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected}; }
+Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render}; }
 
 // Called after a change, with the scene from before it, to make it a step.
 void Backend::record(const Snapshot &before) {
@@ -283,6 +313,7 @@ void Backend::restore(const Snapshot &target) {
     if (count() != countBefore)
         emit countChanged();
     leaveEditIfGone();
+    restoreRender(target.render);
 
     // Selection isn't undone, but it follows what the step touched: objects
     // that come back are selected, as they were when they went; otherwise
@@ -315,7 +346,8 @@ void Backend::replaceAll(const QVector<SceneObject> &objects) {
 void Backend::updateDirty() {
     const bool dirty = m_objects.size() != m_saved.size()
         || !std::equal(m_objects.cbegin(), m_objects.cend(), m_saved.cbegin(),
-                       [](const SceneObject &a, const SceneObject &b) { return a.sameContent(b); });
+                       [](const SceneObject &a, const SceneObject &b) { return a.sameContent(b); })
+        || m_render != m_savedRender;
     if (dirty == m_dirty)
         return;
     m_dirty = dirty;
@@ -346,7 +378,8 @@ void Backend::clearError() {
 }
 
 int Backend::add(const QString &kind, const QVector3D &position) {
-    if (!meshKinds().contains(kind))
+    const bool staged = isLightKind(kind) || isCameraKind(kind);
+    if (!meshKinds().contains(kind) && !staged)
         return -1;
     finishDrag();
     const Snapshot before = snapshot();
@@ -356,6 +389,11 @@ int Backend::add(const QString &kind, const QVector3D &position) {
     object.position = position;
     object.name = freshName(kind);
     object.mesh = makePrimitive(kind);
+    if (staged) {
+        initialPlacement(kind, position, &object.position, &object.rotation);
+        object.color = Qt::white;
+        object.strength = initialStrength(kind);
+    }
     insert(count(), object);
     emit countChanged();
     record(before);
@@ -373,6 +411,8 @@ int Backend::duplicate(int id) {
     object.id = m_nextId++;
     object.name = freshName(object.kind);
     object.position += QVector3D(0.5f, 0, 0.5f);
+    // A copy of the active camera is another camera, not a second active one.
+    object.activeCamera = false;
     insert(count(), object);
     emit countChanged();
     record(before);
@@ -433,6 +473,7 @@ QList<int> Backend::duplicateSelected() {
         object.id = m_nextId++;
         object.name = freshName(object.kind);
         object.position += QVector3D(0.5f, 0, 0.5f);
+        object.activeCamera = false;
         insert(count(), object);
         copies << object.id;
         if (id == m_selectedId)
@@ -616,7 +657,9 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
         return;
     finishDrag();
     const SceneObject &current = m_objects.at(row);
-    if (current.position == position && current.rotation == rotation && current.scale == scale)
+    // Scale means nothing to a light or a camera, which keeps its own.
+    const QVector3D scaled = current.hasMesh() ? scale : current.scale;
+    if (current.position == position && current.rotation == rotation && current.scale == scaled)
         return;
     // The snapshot shares the list until it is written to, so the object is
     // only taken for writing after it, which gives the list its own copy.
@@ -624,7 +667,7 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
     SceneObject &object = m_objects[row];
     object.position = position;
     object.rotation = rotation;
-    object.scale = scale;
+    object.scale = scaled;
     changed(row);
     record(before);
 }
@@ -647,11 +690,12 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
         if (row < 0)
             continue;
         SceneObject &object = m_objects[row];
-        if (object.position == placement.position && object.rotation == placement.rotation && object.scale == placement.scale)
+        const QVector3D scale = object.hasMesh() ? placement.scale : object.scale;
+        if (object.position == placement.position && object.rotation == placement.rotation && object.scale == scale)
             continue;
         object.position = placement.position;
         object.rotation = placement.rotation;
-        object.scale = placement.scale;
+        object.scale = scale;
         changed(row);
         moved = true;
     }
@@ -794,6 +838,8 @@ void Backend::newScene() {
     m_redo.clear();
     emit undoChanged();
     m_saved = m_objects;
+    restoreRender({});
+    m_savedRender = m_render;
     updateDirty();
     setFilePath({});
     clearError();
@@ -809,8 +855,9 @@ bool Backend::open(const QString &path) {
     }
     const QByteArray data = file.readAll();
     QVector<SceneObject> objects;
+    RenderSettings render;
     SceneError problem;
-    if (!sceneFromJson(data, &objects, &problem)) {
+    if (!sceneFromJson(data, &objects, &problem, &render)) {
         setError(problem.kind, QStringList{name} + problem.args);
         return false;
     }
@@ -838,6 +885,8 @@ bool Backend::open(const QString &path) {
     m_redo.clear();
     emit undoChanged();
     m_saved = m_objects;
+    restoreRender(render);
+    m_savedRender = m_render;
     updateDirty();
     setFilePath(path);
     clearError();
@@ -854,7 +903,7 @@ bool Backend::save() {
 }
 
 bool Backend::saveAs(const QString &path) {
-    const QByteArray data = sceneToJson(m_objects);
+    const QByteArray data = sceneToJson(m_objects, m_render);
     // Written beside the file and renamed over it, so a failure halfway
     // leaves the last good save; never rewritten in place.
     QSaveFile file(path);
@@ -865,6 +914,7 @@ bool Backend::saveAs(const QString &path) {
         return false;
     }
     m_saved = m_objects;
+    m_savedRender = m_render;
     updateDirty();
     setFilePath(path);
     clearError();
@@ -883,7 +933,7 @@ bool Backend::exportObj(const QString &path) {
         }
     }
     QString detail;
-    if (!writeObj(m_objects, path, &detail)) {
+    if (!writeObj(meshObjects(m_objects), path, &detail)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -904,7 +954,7 @@ bool Backend::exportWith(const QString &path, SceneWriter write) {
         return false;
     }
     QString detail;
-    if (!write(m_objects, path, &detail)) {
+    if (!write(meshObjects(m_objects), path, &detail)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -1008,6 +1058,8 @@ void Backend::choose(const QString &action) {
         m_picker->saveScene(m_filePath.isEmpty() ? QDir(dialogFolder()).filePath(base + ".omablend") : m_filePath);
     else if (action == "import")
         m_picker->importObj(dialogFolder());
+    else if (action == "render")
+        m_picker->saveRender(QDir(dialogFolder()).filePath(base + ".png"));
     else if (m_exportFormat == "glb")
         m_picker->exportGltf(QDir(dialogFolder()).filePath(base + ".glb"));
     else if (m_exportFormat == "stl")
@@ -1023,7 +1075,10 @@ void Backend::chosen(const QUrl &url) {
     QString path = url.toLocalFile();
     // A name typed without an extension gets the one the dialog was for,
     // unless that would land on a file the dialog never asked about.
-    const QString extension = action == "save" ? ".omablend" : action == "export" ? "." + m_exportFormat : QString();
+    const QString extension = action == "save" ? ".omablend"
+        : action == "export"                   ? "." + m_exportFormat
+        : action == "render"                   ? QStringLiteral(".png")
+                                               : QString();
     if (!path.isEmpty() && !extension.isEmpty() && QFileInfo(path).suffix().isEmpty()
         && !QFileInfo::exists(path + extension))
         path += extension;
@@ -1036,6 +1091,8 @@ void Backend::chosen(const QUrl &url) {
         ok = saveAs(path);
     else if (action == "import")
         return startImport(path); // Finishes once the file is read.
+    else if (action == "render")
+        return startSaveRender(path); // Finishes once the file is written.
     else if (m_exportFormat == "glb")
         ok = exportGltf(path);
     else if (m_exportFormat == "stl")
@@ -1049,6 +1106,8 @@ void Backend::canceled() {
     const QString action = std::exchange(m_pendingAction, QString());
     if (action.isEmpty())
         return;
+    if (action == "render")
+        m_renderImage = {};
     clearError();
     emit finished(action, false);
 }
@@ -1057,6 +1116,8 @@ void Backend::dialogFailed(const QString &detail) {
     const QString action = std::exchange(m_pendingAction, QString());
     if (action.isEmpty())
         return;
+    if (action == "render")
+        m_renderImage = {};
     if (detail.isEmpty())
         setError(SceneError::NoDialog);
     else
@@ -1159,8 +1220,10 @@ void Backend::leaveEditIfGone() {
 }
 
 void Backend::setEditing(bool editing) {
-    // A hidden mesh can't be seen to be edited.
-    if (editing && (rowOf(m_selectedId) < 0 || !m_objects[rowOf(m_selectedId)].visible))
+    // A hidden mesh can't be seen to be edited, and a light or a camera has
+    // none.
+    if (editing && (rowOf(m_selectedId) < 0 || !m_objects[rowOf(m_selectedId)].visible
+                    || !m_objects[rowOf(m_selectedId)].hasMesh()))
         editing = false;
     if (editing == m_editing)
         return;
@@ -1356,4 +1419,319 @@ void Backend::previewMesh(int id, const PolyMesh &mesh) {
     m_objects[row].mesh = mesh;
     changed(row);
     updateDirty();
+}
+
+// Lights, cameras and rendering.
+
+QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects) {
+    QVector<SceneObject> meshes;
+    for (const SceneObject &object : objects)
+        if (object.hasMesh())
+            meshes << object;
+    return meshes;
+}
+
+void Backend::updateStage() {
+    Stage stage;
+    int first = -1, marked = -1;
+    for (const SceneObject &object : std::as_const(m_objects)) {
+        if (object.isLight() && object.visible)
+            ++stage.lights;
+        if (object.isCamera()) {
+            ++stage.cameras;
+            if (first < 0)
+                first = object.id;
+            if (object.activeCamera && marked < 0)
+                marked = object.id;
+        }
+    }
+    stage.activeCamera = marked >= 0 ? marked : first;
+    const int before = m_stage.activeCamera;
+    m_stage.activeCamera = stage.activeCamera;
+    stage.activeCameraMap = get(stage.activeCamera);
+    m_stage.activeCamera = before;
+    if (stage == m_stage)
+        return;
+    m_stage = stage;
+    // The cameras' rows say which is active; a change of it repaints both.
+    if (before != stage.activeCamera) {
+        for (int id : {before, stage.activeCamera})
+            if (const int row = rowOf(id); row >= 0)
+                emit dataChanged(index(row), index(row), {ActiveCameraRole});
+        if (m_selectedId == before || m_selectedId == stage.activeCamera)
+            emit selectedChanged();
+    }
+    emit stageChanged();
+}
+
+// One setting applied to every listed object it means something to, as one
+// step. edit() changes the object and says whether it did.
+void Backend::editObjects(const QList<int> &ids, double value, ObjectEdit edit) {
+    if (!std::isfinite(value))
+        return;
+    QVector<SceneObject> changedObjects = m_objects;
+    QList<int> rows;
+    for (int id : ids) {
+        const int row = rowOf(id);
+        if (row >= 0 && !rows.contains(row) && edit(changedObjects[row], value))
+            rows << row;
+    }
+    if (rows.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (int row : std::as_const(rows)) {
+        m_objects[row] = changedObjects[row];
+        changed(row);
+    }
+    record(before);
+}
+
+void Backend::setStrength(const QList<int> &ids, double strength) {
+    editObjects(ids, strength, [](SceneObject &object, double value) {
+        const float clamped = qBound(0.0f, float(value), maxStrength);
+        if (!object.isLight() || object.strength == clamped)
+            return false;
+        object.strength = clamped;
+        return true;
+    });
+}
+
+void Backend::setSpotAngle(const QList<int> &ids, double degrees) {
+    editObjects(ids, degrees, [](SceneObject &object, double value) {
+        const float clamped = qBound(minSpotAngle, float(value), maxSpotAngle);
+        if (object.kind != "spot" || object.spotAngle == clamped)
+            return false;
+        object.spotAngle = clamped;
+        return true;
+    });
+}
+
+void Backend::setCastsShadow(const QList<int> &ids, bool casts) {
+    editObjects(ids, casts ? 1 : 0, [](SceneObject &object, double value) {
+        if (!object.isLight() || object.castsShadow == (value != 0))
+            return false;
+        object.castsShadow = value != 0;
+        return true;
+    });
+}
+
+void Backend::setFieldOfView(const QList<int> &ids, double degrees) {
+    editObjects(ids, degrees, [](SceneObject &object, double value) {
+        const float clamped = qBound(minFieldOfView, float(value), maxFieldOfView);
+        if (!object.isCamera() || object.fieldOfView == clamped)
+            return false;
+        object.fieldOfView = clamped;
+        return true;
+    });
+}
+
+bool Backend::lookThroughCamera() {
+    if (m_stage.activeCamera < 0) {
+        setError(SceneError::NoCamera);
+        return false;
+    }
+    if (m_error.kind == SceneError::NoCamera)
+        clearError();
+    return true;
+}
+
+void Backend::setActiveCamera(int id) {
+    const int row = rowOf(id);
+    if (row < 0 || !m_objects[row].isCamera() || (m_stage.activeCamera == id && m_objects[row].activeCamera))
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    // One camera carries the mark; the rest lose it.
+    for (int r = 0; r < count(); ++r) {
+        SceneObject &object = m_objects[r];
+        const bool active = object.id == id;
+        if (object.isCamera() && object.activeCamera != active) {
+            object.activeCamera = active;
+            changed(r);
+        }
+    }
+    record(before);
+}
+
+int Backend::placeCamera(const QVector3D &position, const QVector3D &rotation) {
+    const int id = m_stage.activeCamera;
+    if (id < 0) {
+        finishDrag();
+        const Snapshot before = snapshot();
+        SceneObject object;
+        object.id = m_nextId++;
+        object.kind = cameraKind;
+        object.name = freshName(cameraKind);
+        object.position = position;
+        object.rotation = rotation;
+        object.color = Qt::white;
+        insert(count(), object);
+        emit countChanged();
+        record(before);
+        select(object.id);
+        return object.id;
+    }
+    const SceneObject &camera = m_objects[rowOf(id)];
+    setTransform(id, position, rotation, camera.scale);
+    return id;
+}
+
+void Backend::restoreRender(const RenderSettings &render) {
+    if (render == m_render)
+        return;
+    m_render = render;
+    emit renderSettingsChanged();
+}
+
+void Backend::setRenderSettings(const RenderSettings &settings) {
+    RenderSettings next = settings;
+    next.width = qBound(RenderSettings::minSize, next.width, RenderSettings::maxSize);
+    next.height = qBound(RenderSettings::minSize, next.height, RenderSettings::maxSize);
+    // Opaque RGB, as the file writes it, so it compares equal read back:
+    // see-through is the transparent setting's.
+    next.background = next.background.isValid() ? next.background.toRgb() : m_render.background;
+    next.background.setAlpha(255);
+    if (next == m_render)
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    restoreRender(next);
+    record(before);
+}
+
+void Backend::setRenderSize(int width, int height) {
+    RenderSettings next = m_render;
+    next.width = width;
+    next.height = height;
+    setRenderSettings(next);
+}
+
+void Backend::setRenderBackground(const QColor &color) {
+    if (!color.isValid())
+        return;
+    RenderSettings next = m_render;
+    next.background = color;
+    setRenderSettings(next);
+}
+
+void Backend::setRenderTransparent(bool transparent) {
+    RenderSettings next = m_render;
+    next.transparent = transparent;
+    setRenderSettings(next);
+}
+
+bool Backend::startRender(bool gpu) {
+    // No camera is said first: it is the one the user can do something
+    // about on any machine.
+    if (m_stage.activeCamera < 0) {
+        setError(SceneError::NoCamera);
+        return false;
+    }
+    if (!gpu) {
+        setError(SceneError::RenderNeedsGpu);
+        return false;
+    }
+    if (m_savingRender) {
+        setError(SceneError::RenderBusy);
+        return false;
+    }
+    clearError();
+    return true;
+}
+
+// A variant, as QML passes a grab's image, or null when the grab failed.
+void Backend::chooseSaveRender(const QVariant &rendered) {
+    const QImage image = rendered.value<QImage>();
+    if (image.isNull()) {
+        setError(SceneError::RenderFailed);
+        emit finished("render", false);
+        return;
+    }
+    m_renderImage = image;
+    choose("render");
+}
+
+namespace {
+// The PNG's bytes, or empty.
+QByteArray pngBytes(const QImage &image) {
+    QByteArray data;
+    QBuffer buffer(&data);
+    buffer.open(QIODevice::WriteOnly);
+    QImageWriter writer(&buffer, "png");
+    return writer.write(image) ? data : QByteArray();
+}
+
+// Written beside the file and renamed over it, as a scene is.
+bool writeFile(const QString &path, const QByteArray &data, QString *detail) {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        *detail = file.errorString();
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+bool Backend::saveRender(const QImage &image, const QString &path) {
+    const QString name = QFileInfo(path).fileName();
+    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
+        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
+        setError(SceneError::RenderOverScene, {fileName()});
+        return false;
+    }
+    const QByteArray data = image.isNull() ? QByteArray() : pngBytes(image);
+    QString detail;
+    if (data.isEmpty()) {
+        setError(SceneError::RenderFailed);
+        return false;
+    }
+    if (!writeFile(path, data, &detail)) {
+        setError(SceneError::RenderSaveFailed, {name.isEmpty() ? path : name, detail});
+        return false;
+    }
+    clearError();
+    return true;
+}
+
+// Encodes and writes the render on a thread of its own, so a large one
+// doesn't stop the window, and finishes once it is on disk.
+void Backend::startSaveRender(const QString &path) {
+    const QImage image = std::exchange(m_renderImage, QImage());
+    const QString name = QFileInfo(path).fileName();
+    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
+        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
+        setError(SceneError::RenderOverScene, {fileName()});
+        emit finished("render", false);
+        return;
+    }
+    m_savingRender = true;
+    emit savingRenderChanged();
+    struct Outcome {
+        bool encoded = false, written = false;
+        QString detail;
+    };
+    auto outcome = std::make_shared<Outcome>();
+    QThread *thread = QThread::create([image, path, outcome] {
+        const QByteArray data = pngBytes(image);
+        outcome->encoded = !data.isEmpty();
+        outcome->written = outcome->encoded && writeFile(path, data, &outcome->detail);
+    });
+    // As an import does, the app outlives its window until the file is done.
+    auto locker = std::make_shared<QEventLoopLocker>();
+    connect(thread, &QThread::finished, this, [this, outcome, path, name, locker]() mutable {
+        if (!outcome->encoded)
+            setError(SceneError::RenderFailed);
+        else if (!outcome->written)
+            setError(SceneError::RenderSaveFailed, {name.isEmpty() ? path : name, outcome->detail});
+        else
+            clearError();
+        m_savingRender = false;
+        emit savingRenderChanged();
+        emit finished("render", outcome->written);
+        locker.reset();
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
 }

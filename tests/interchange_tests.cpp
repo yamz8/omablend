@@ -1332,6 +1332,47 @@ private slots:
         QCOMPARE(w.backend.count(), 3);
         QVERIFY(w.clean());
     }
+
+    // ---- Lights and cameras.
+
+    void exportsLeaveOutLightsAndCameras() {
+        // Each format gets the meshes only, as if the lights and cameras
+        // weren't there; a scene of nothing else exports as an empty one.
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        backend.add("sun");
+        backend.add("spot");
+        backend.add("camera");
+        backend.add("sphere");
+        QVERIFY(backend.exportObj(dir.filePath("lit.obj")));
+        const QString obj = QString::fromUtf8(read(dir.filePath("lit.obj")));
+        QCOMPARE(obj.count("\no "), 2);
+        QVERIFY(!obj.contains("Sun") && !obj.contains("Camera") && !obj.contains("Spot"));
+
+        QVERIFY(backend.exportGltf(dir.filePath("lit.glb")));
+        const Glb glb = parseGlb(read(dir.filePath("lit.glb")));
+        QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
+        QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
+        const QJsonArray nodes = glb.json.value("nodes").toArray();
+        QCOMPARE(nodes.size(), 2);
+        QCOMPARE(nodes[0].toObject().value("name").toString(), QString("Cube"));
+        QCOMPARE(nodes[1].toObject().value("name").toString(), QString("Sphere"));
+        QVERIFY(!glb.json.contains("extensionsUsed"));
+
+        QVERIFY(backend.exportStl(dir.filePath("lit.stl")));
+        int triangles = 0;
+        stlBytes(meshObjects(backend.objects()), &triangles);
+        QCOMPARE(parseStl(read(dir.filePath("lit.stl"))).count, quint32(triangles));
+
+        Backend lightsOnly;
+        lightsOnly.add("point");
+        lightsOnly.add("camera");
+        QVERIFY(lightsOnly.exportStl(dir.filePath("none.stl")));
+        QCOMPARE(parseStl(read(dir.filePath("none.stl"))).count, quint32(0));
+        QVERIFY(lightsOnly.exportGltf(dir.filePath("none.glb")));
+        QVERIFY(parseGlb(read(dir.filePath("none.glb"))).json.value("nodes").toArray().isEmpty());
+    }
 };
 
 QTEST_MAIN(InterchangeTests)

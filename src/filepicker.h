@@ -23,6 +23,12 @@ public:
     virtual void importObj(const QString &folder) = 0;
     virtual void exportGltf(const QString &suggestedPath) = 0;
     virtual void exportStl(const QString &suggestedPath) = 0;
+    // Where to save a rendered image, as PNG. A picker that can't ask
+    // answers that there is no dialog.
+    virtual void saveRender(const QString &suggestedPath) {
+        Q_UNUSED(suggestedPath);
+        emit failed(QString());
+    }
 
 signals:
     void chosen(const QUrl &url);

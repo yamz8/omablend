@@ -1,5 +1,6 @@
 #include "orbitcamera.h"
 
+#include <QVector2D>
 #include <QtMath>
 
 #include <cmath>
@@ -7,6 +8,7 @@
 OrbitCamera::OrbitCamera(QObject *parent) : QObject(parent) { reset(); }
 
 void OrbitCamera::setTarget(const QVector3D &target) {
+    leave();
     if (target == m_target)
         return;
     m_target = target;
@@ -16,6 +18,7 @@ void OrbitCamera::setTarget(const QVector3D &target) {
 void OrbitCamera::setYaw(double yaw) {
     // Kept within one turn so it never grows without bound while orbiting.
     yaw = std::remainder(yaw, 360.0);
+    leave();
     if (qFuzzyCompare(yaw, m_yaw))
         return;
     m_yaw = yaw;
@@ -26,6 +29,7 @@ void OrbitCamera::setPitch(double pitch) {
     // Straight up or down at most: past the pole the view would turn upside
     // down and orbiting would feel reversed.
     pitch = qBound(-90.0, pitch, 90.0);
+    leave();
     if (qFuzzyCompare(pitch, m_pitch))
         return;
     m_pitch = pitch;
@@ -35,6 +39,7 @@ void OrbitCamera::setPitch(double pitch) {
 void OrbitCamera::setDistance(double distance) {
     // Never through the target, and never so far the scene is a speck.
     distance = qBound(minDistance, distance, maxDistance);
+    leave();
     if (qFuzzyCompare(distance, m_distance))
         return;
     m_distance = distance;
@@ -47,6 +52,9 @@ void OrbitCamera::setViewWidth(double width) {
         return;
     m_width = width;
     emit viewSizeChanged();
+    // The frame, and the view's angle around it, follow the view's shape.
+    if (m_looking)
+        emit changed();
 }
 
 void OrbitCamera::setViewHeight(double height) {
@@ -55,13 +63,21 @@ void OrbitCamera::setViewHeight(double height) {
         return;
     m_height = height;
     emit viewSizeChanged();
+    if (m_looking)
+        emit changed();
 }
 
 // Built from yaw and pitch alone, the way Node.eulerRotation would apply
 // (pitch, yaw, 0), so looking straight down is as well defined as any view.
-QQuaternion OrbitCamera::rotation() const { return QQuaternion::fromEulerAngles(float(m_pitch), float(m_yaw), 0); }
+QQuaternion OrbitCamera::rotation() const {
+    return m_looking ? m_lookRotation : QQuaternion::fromEulerAngles(float(m_pitch), float(m_yaw), 0);
+}
 
-QVector3D OrbitCamera::position() const { return m_target - forward() * float(m_distance); }
+QVector3D OrbitCamera::position() const { return m_looking ? m_lookPosition : m_target - forward() * float(m_distance); }
+
+double OrbitCamera::fieldOfView() const {
+    return m_looking ? qRadiansToDegrees(2 * std::atan(viewHalfTangent())) : freeFieldOfView;
+}
 
 Ray OrbitCamera::ray(const QPointF &pixel) const {
     // PerspectiveCamera's field of view is vertical and its aspect is the
@@ -105,6 +121,7 @@ QVector3D OrbitCamera::groundPoint(const QPointF &pixel) const {
 }
 
 void OrbitCamera::orbit(double dx, double dy) {
+    leave();
     // Dragging right swings the scene right; dragging down tips it toward
     // the viewer, as in Blender.
     setYaw(m_yaw - dx * 0.4);
@@ -112,6 +129,7 @@ void OrbitCamera::orbit(double dx, double dy) {
 }
 
 void OrbitCamera::pan(double dx, double dy) {
+    leave();
     // The point at the target's depth stays under the pointer.
     const double perPixel = 2 * m_distance * std::tan(qDegreesToRadians(fieldOfView()) / 2) / m_height;
     setTarget(m_target - right() * float(dx * perPixel) + up() * float(dy * perPixel));
@@ -120,6 +138,7 @@ void OrbitCamera::pan(double dx, double dy) {
 void OrbitCamera::zoom(double notches) { setDistance(m_distance * std::pow(0.85, notches)); }
 
 void OrbitCamera::reset() {
+    m_looking = false;
     m_target = QVector3D(0, 0.5f, 0);
     m_yaw = 35;
     m_pitch = -25;
@@ -128,6 +147,8 @@ void OrbitCamera::reset() {
 }
 
 void OrbitCamera::view(const QString &name) {
+    if (name == "front" || name == "right" || name == "top")
+        leave();
     if (name == "front") {
         m_yaw = 0;
         m_pitch = 0;
@@ -144,10 +165,66 @@ void OrbitCamera::view(const QString &name) {
 }
 
 void OrbitCamera::frame(const QVector3D &center, double radius) {
+    leave();
     // The sphere fits the narrower of the view's two angles, with a margin.
     const double half = qDegreesToRadians(fieldOfView()) / 2;
     const double narrowest = qMin(half, std::atan(std::tan(half) * m_width / m_height));
     m_target = center;
     m_distance = qBound(minDistance, qMax(radius, 0.1) * 1.25 / std::sin(narrowest), maxDistance);
     emit changed();
+}
+
+// Looking through a camera.
+
+void OrbitCamera::lookThrough(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double aspect) {
+    const QQuaternion turn = QQuaternion::fromEulerAngles(rotation);
+    fieldOfView = qBound(1.0, fieldOfView, 179.0);
+    aspect = qBound(0.01, aspect, 100.0);
+    if (m_looking && m_lookPosition == position && m_lookRotation == turn && m_lookFieldOfView == fieldOfView
+        && m_lookAspect == aspect)
+        return;
+    m_looking = true;
+    m_lookPosition = position;
+    m_lookRotation = turn;
+    m_lookFieldOfView = fieldOfView;
+    m_lookAspect = aspect;
+    emit changed();
+}
+
+void OrbitCamera::leave() {
+    if (!m_looking)
+        return;
+    // The free view takes over looking the same way from the same place:
+    // its yaw and pitch are the camera's way, any roll dropped, and its
+    // target that far ahead.
+    const QVector3D ahead = m_lookRotation.rotatedVector({0, 0, -1}).normalized();
+    m_looking = false;
+    m_pitch = qBound(-90.0, qRadiansToDegrees(std::asin(qBound(-1.0f, ahead.y(), 1.0f))), 90.0);
+    if (QVector2D(ahead.x(), ahead.z()).length() > 1e-5f)
+        m_yaw = qRadiansToDegrees(std::atan2(-ahead.x(), -ahead.z()));
+    m_target = m_lookPosition + ahead * float(m_distance);
+    emit changed();
+}
+
+double OrbitCamera::lookHalfTangent() const { return std::tan(qDegreesToRadians(m_lookFieldOfView) / 2); }
+
+// The camera's frame, as wide as the render is, fills frameFill of the
+// view's height or width, whichever it reaches first.
+double OrbitCamera::viewHalfTangent() const {
+    const double camera = lookHalfTangent();
+    const double viewAspect = m_width / m_height;
+    return qMax(camera, camera * m_lookAspect / viewAspect) / frameFill;
+}
+
+QRectF OrbitCamera::frameRect() const {
+    if (!m_looking)
+        return {};
+    const double height = m_height * lookHalfTangent() / viewHalfTangent();
+    const double width = height * m_lookAspect;
+    return {(m_width - width) / 2, (m_height - height) / 2, width, height};
+}
+
+double OrbitCamera::unitsPerPixel(const QVector3D &point) const {
+    const float depth = qMax(1e-3f, QVector3D::dotProduct(point - position(), forward()));
+    return 2 * depth * std::tan(qDegreesToRadians(fieldOfView()) / 2) / m_height;
 }

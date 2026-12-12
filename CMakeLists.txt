@@ -29,7 +29,7 @@ target_link_libraries(omablend PRIVATE omablend_core)
 # translator and the catalogs; the scene; the viewport; and the flows that
 # cross all three. Each loads the real QML, so each carries the resources.
 enable_testing()
-foreach(test omablend_tests scene_tests viewport_tests flow_tests)
+foreach(test omablend_tests scene_tests viewport_tests flow_tests stage_tests)
   add_executable(${test} tests/${test}.cpp src/resources.qrc)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_test(NAME ${test} COMMAND ${test})

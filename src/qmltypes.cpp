@@ -16,6 +16,7 @@ void registerQmlTypes() {
     qmlRegisterType<EditOverlayGeometry>("Omablend", 1, 0, "EditOverlayGeometry");
     qmlRegisterType<MeshWireGeometry>("Omablend", 1, 0, "MeshWireGeometry");
     qmlRegisterType<StudioProbe>("Omablend", 1, 0, "StudioProbe");
+    qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
 }

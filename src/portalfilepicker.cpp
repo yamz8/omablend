@@ -164,6 +164,19 @@ void PortalFilePicker::exportAs(const QString &suggestedPath, const QString &kin
     requestFile(QStringLiteral("SaveFile"), title, options);
 }
 
+void PortalFilePicker::saveRender(const QString &suggestedPath) {
+    const QFileInfo target(suggestedPath);
+    const PortalFileFilter png{tr("PNG image"), {{0, QStringLiteral("*.png")}}};
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Save"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
+    options.insert(QStringLiteral("current_name"), target.fileName());
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{png}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(png));
+    requestFile(QStringLiteral("SaveFile"), tr("Save Render"), options);
+}
+
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
     m_pendingPath = path;
     return QDBusConnection::sessionBus().connect(
