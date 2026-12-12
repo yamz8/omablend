@@ -1772,6 +1772,26 @@ private slots:
 
     // Lights, cameras and the render.
 
+    // The open menu takes the pointer from the viewport, so where the new
+    // object lands is settled when Space opens it, not when a kind is picked.
+    void theAddMenuPlacesWhereThePointerWas() {
+        Flow w;
+        QVERIFY(w.load());
+        auto *menu = w.window->findChild<QObject *>("addMenu");
+        const QVector3D spots[] = {{2, 0, 1}, {-2, 0, -1}};
+        for (const QVector3D &spot : spots) {
+            QTest::mouseMove(w.window, w.at(spot) + QPoint(3, 3));
+            QTest::mouseMove(w.window, w.at(spot));
+            const int before = w.backend.count();
+            w.key(Qt::Key_Space);
+            w.key(Qt::Key_1);
+            QVERIFY(QTest::qWaitFor([&] { return w.backend.count() == before + 1 && !menu->property("visible").toBool(); }));
+            const QVector3D landed = w.backend.objects().last().position;
+            QVERIFY2(qAbs(landed.x() - spot.x()) < 0.2f && qAbs(landed.z() - spot.z()) < 0.2f,
+                     qPrintable(QString("%1 %2 %3").arg(landed.x()).arg(landed.y()).arg(landed.z())));
+        }
+    }
+
     void lightsAndACameraFromTheAddMenu() {
         Flow w;
         QVERIFY(w.load());

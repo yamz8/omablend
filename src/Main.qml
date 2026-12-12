@@ -80,8 +80,12 @@ ApplicationWindow {
 
     readonly property bool pointerOverView: pointer.hovered
 
+    // Where the pointer was when the add menu opened: once it is open the
+    // menu has the pointer, and the viewport no longer knows where it is.
+    property vector3d addPoint
     // At the pointer when it is over the viewport, else in the middle.
     function openAddMenu() {
+        addPoint = viewport.dropPoint()
         addMenu.openAt(pointerOverView ? viewport.mapToItem(null, pointer.point.position) : null)
     }
 
@@ -368,7 +372,7 @@ ApplicationWindow {
         id: addMenu
         objectName: "addMenu"
         rightToLeft: win.rightToLeft
-        onChosen: kind => backend.add(kind, viewport.dropPoint())
+        onChosen: kind => backend.add(kind, win.addPoint)
         onClosed: viewport.forceActiveFocus()
     }
 
