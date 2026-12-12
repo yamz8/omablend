@@ -53,7 +53,8 @@ default:
   `"flat"` (every face faceted) or `"smooth"` (smoothed across every edge).
 
 A value of the wrong type or out of range makes the file fail to check,
-naming the field.
+naming the field. Only objects with a mesh have a material: on a light or a
+camera these fields make the file fail to check too.
 
 ### Lights, cameras and the render
 
@@ -83,9 +84,12 @@ Every field of `light` and `camera` is optional:
 - `camera.active`: the camera renders come from; at most one. With none
   marked, the first camera renders.
 
-A scene with at least one visible light is lit by its lights alone; one with
-none gets a built-in studio lighting, so it is never black. Lights and
-cameras are left out of every export.
+A render is lit by the scene's own lights once it has at least one visible
+light, with a built-in studio image dimly behind them for metal to reflect;
+a scene with no visible light gets the studio's own key light instead, so it
+is never black. (The window's material preview is lit the same way; its
+solid and wireframe views always use the studio lighting.) Lights and cameras
+are left out of every export.
 
 The render's settings sit at the root, all optional: `"render": {"width":
 1920, "height": 1080, "background": "#404040", "transparent": false}`
@@ -94,7 +98,12 @@ The render's settings sit at the root, all optional: `"render": {"width":
 You may write or edit the file directly. Then:
 
 1. Check it: `omablend check scene.omablend --json` validates the file and lists
-   its objects. A problem names the object by its number, counting from 1.
+   its objects, each with its transform and colour; a mesh with its vertex and
+   face counts and its `metallic`, `roughness`, `emission` and `shading`; a
+   light with `light` (`strength`, `shadows`, and a spot's `angle`); a camera
+   with `camera` (`fov`, and `active` for the one that renders); and the
+   scene's `render` settings. A problem names the object by its number,
+   counting from 1.
 2. Export it when asked: `omablend export scene.omablend <out> --json`, the
    format named by the output's extension:
    - `.obj` writes each object as its own group, its transform applied and its
@@ -112,7 +121,8 @@ You may write or edit the file directly. Then:
      slicers read as a millimetre, so scale the scene first if that matters.
 
 To render: `omablend render scene.omablend out.png --json` draws the active
-camera's view at the scene's render size (or `--size 640x360`), with
+camera's view at the scene's render size (or `--size 640x360`), with each
+object's material (metal reflecting the studio image, emission glowing),
 shadows, ambient occlusion and antialiasing and without hidden objects, and
 writes the PNG atomically. It needs a GPU, which it reaches through an X
 display (XWayland on a Wayland desktop), so `DISPLAY` must be set; where Qt
