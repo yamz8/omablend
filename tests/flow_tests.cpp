@@ -19,6 +19,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QtQuick3D/QQuick3DObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -1998,6 +1999,66 @@ private slots:
         QCOMPARE(QImage(w.path("shot.png")).size(), QSize(40, 30));
         QVERIFY(w.backend.error().isEmpty());
         QVERIFY(w.item("content")->isEnabled());
+        QVERIFY(w.clean());
+    }
+
+    // Where the two features meet.
+
+    void theMaterialSectionIsTheMeshesAlone() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1400);
+        const int cube = w.backend.add("cube", {-1.5f, 0.5f, 0});
+        const int sun = w.backend.add("sun");
+        const int camera = w.backend.add("camera");
+        QTest::qWait(50);
+        auto *section = w.item("materialSection");
+        QVERIFY(section);
+
+        // A light or a camera alone: no material to show.
+        QVERIFY(!section->isVisible());
+        w.backend.select(sun);
+        QTest::qWait(50);
+        QVERIFY(!section->isVisible());
+        QVERIFY(w.item("stagePanel")->isVisible());
+        w.backend.selectObjects({sun, camera});
+        QTest::qWait(50);
+        QVERIFY(!section->isVisible());
+
+        // With a mesh among them, even with a light active, it shows the
+        // mesh's material and an edit goes to the mesh alone.
+        w.backend.setMaterial({cube}, "roughness", 0.3);
+        w.backend.select(sun);
+        w.backend.selectObjects({sun, cube, camera});
+        QTest::qWait(50);
+        QCOMPARE(w.backend.selectedId(), sun);
+        QVERIFY(section->isVisible());
+        QCOMPARE(w.text("roughnessField"), QString("0.30"));
+        w.edit("metallicField", "0.8");
+        QCOMPARE(w.backend.get(cube).value("metallic").toFloat(), 0.8f);
+        QCOMPARE(w.text("metallicField"), QString("0.80"));
+        w.click(w.item("shading_flat"));
+        QCOMPARE(w.backend.get(cube).value("shading").toString(), QString("flat"));
+        for (int id : {sun, camera})
+            QVERIFY(!w.backend.get(id).contains("metallic"));
+
+        // The viewport draws no surface or wireframe for a light or a
+        // camera, in any view: their gizmos stand in for them.
+        auto *meshes = w.viewport()->findChild<QObject *>("meshObjects");
+        QVERIFY(meshes);
+        auto delegate = [&](int row) {
+            QQuick3DObject *object = nullptr;
+            QMetaObject::invokeMethod(meshes, "objectAt", Q_RETURN_ARG(QQuick3DObject *, object), Q_ARG(int, row));
+            return object;
+        };
+        w.key(Qt::Key_Z);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("wireframe"));
+        QVERIFY(delegate(0) && delegate(0)->property("visible").toBool());
+        for (int row : {1, 2}) {
+            QVERIFY(delegate(row));
+            QVERIFY(!delegate(row)->property("visible").toBool());
+            QVERIFY(!delegate(row)->property("hasMesh").toBool());
+        }
         QVERIFY(w.clean());
     }
 

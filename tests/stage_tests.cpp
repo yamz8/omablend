@@ -23,6 +23,7 @@
 #include "backend.h"
 #include "filepicker.h"
 #include "lights.h"
+#include "meshes.h"
 #include "orbitcamera.h"
 #include "picking.h"
 #include "qmltypes.h"
@@ -388,6 +389,11 @@ private slots:
             << bad;
         QTest::newRow("camera on a light") << one(object("sun", {{"camera", QJsonObject{{"fov", 40}}}})) << bad;
         QTest::newRow("light on a cube") << one(object("cube", {{"light", QJsonObject{{"strength", 2}}}})) << bad;
+        // A light or a camera has no surface, so no material either.
+        QTest::newRow("metallic sun") << one(object("sun", {{"metallic", 1}})) << bad;
+        QTest::newRow("rough spot") << one(object("spot", {{"roughness", 0.2}})) << bad;
+        QTest::newRow("glowing point") << one(object("point", {{"emission", 2}})) << bad;
+        QTest::newRow("smooth camera") << one(object("camera", {{"shading", "smooth"}})) << bad;
         QTest::newRow("small render") << sceneOf({object("cube")}, {{"width", 8}, {"height", 8}}) << badRender;
         QTest::newRow("huge render") << sceneOf({object("cube")}, {{"width", 100000}, {"height", 8}}) << badRender;
         QTest::newRow("fractional render") << sceneOf({object("cube")}, {{"width", 640.5}, {"height", 480}}) << badRender;
@@ -409,6 +415,92 @@ private slots:
         // What was open stays.
         QCOMPARE(backend.count(), 1);
         QCOMPARE(backend.objects().first().id, kept);
+    }
+
+    void materialsAreTheMeshesAlone() {
+        // Lights and cameras have no surface: a material edit over a mixed
+        // selection reaches the meshes only, as one step, and one over
+        // lights and cameras alone changes nothing and makes no step.
+        Backend backend;
+        const int cube = backend.add("cube");
+        const int sun = backend.add("sun");
+        const int camera = backend.add("camera");
+        const QList<int> all{cube, sun, camera};
+        backend.setMaterial(all, "metallic", 1);
+        backend.setMaterial(all, "emission", 3);
+        backend.setShading(all, "flat");
+        auto material = [&](int id) {
+            for (const SceneObject &object : backend.objects())
+                if (object.id == id)
+                    return object.material;
+            return SurfaceMaterial();
+        };
+        QCOMPARE(material(cube).metallic, 1.0f);
+        QCOMPARE(material(cube).emission, 3.0f);
+        QCOMPARE(material(cube).shading, Shading::Flat);
+        for (int id : {sun, camera}) {
+            QVERIFY(material(id).isDefault());
+            // Nor do they show one.
+            QVERIFY(!backend.get(id).contains("metallic"));
+            QVERIFY(!backend.get(id).contains("shading"));
+        }
+        backend.undo();
+        QCOMPARE(material(cube).shading, Shading::Auto);
+        backend.redo();
+
+        // Lights alone: no step, nothing unsaved, no drag left open.
+        const QVector<SceneObject> before = backend.objects();
+        QSignalSpy steps(&backend, &Backend::undoChanged);
+        backend.setMaterial({sun, camera}, "roughness", 0.1);
+        backend.setShading({sun}, "smooth");
+        backend.previewMaterial({sun, camera}, "metallic", 0.5);
+        backend.commitMaterial();
+        QCOMPARE(backend.objects(), before);
+        QCOMPARE(steps.count(), 0);
+
+        // The panel's material is the active mesh's, else the first selected
+        // mesh's, and none with only lights and cameras selected.
+        backend.selectObjects({sun, camera});
+        QVERIFY(backend.selectedMaterial().isEmpty());
+        QSignalSpy shown(&backend, &Backend::selectedMaterialChanged);
+        backend.selectObjects({sun, cube, camera});
+        backend.select(sun);
+        backend.selectObjects({sun, cube, camera});
+        QCOMPARE(backend.selectedId(), sun);
+        QCOMPARE(backend.selectedMaterial().value("id").toInt(), cube);
+        QCOMPARE(backend.selectedMaterial().value("metallic").toFloat(), 1.0f);
+        QVERIFY(shown.count() > 0);
+        // It follows an edit to that mesh even though it isn't the active one.
+        shown.clear();
+        backend.setMaterial(backend.selectedIds(), "metallic", 0.25);
+        QVERIFY(shown.count() > 0);
+        QCOMPARE(backend.selectedMaterial().value("metallic").toFloat(), 0.25f);
+        backend.select(cube);
+        QCOMPARE(backend.selectedMaterial().value("id").toInt(), cube);
+    }
+
+    void lightsAndCamerasNeverWriteAMaterial() {
+        // Even a light that somehow carries one writes none, so the file
+        // always opens again.
+        SceneObject sun;
+        sun.name = "Sun";
+        sun.kind = "sun";
+        sun.material.metallic = 1;
+        sun.material.shading = Shading::Smooth;
+        SceneObject cube;
+        cube.name = "Cube";
+        cube.kind = "cube";
+        cube.mesh = makePrimitive("cube");
+        cube.material.metallic = 1;
+        const QJsonArray objects =
+            QJsonDocument::fromJson(sceneToJson({sun, cube}, RenderSettings())).object().value("objects").toArray();
+        QVERIFY(!objects[0].toObject().contains("metallic"));
+        QVERIFY(!objects[0].toObject().contains("shading"));
+        QCOMPARE(objects[1].toObject().value("metallic").toDouble(), 1.0);
+        QVector<SceneObject> read;
+        SceneError error;
+        QVERIFY(sceneFromJson(sceneToJson({sun, cube}, RenderSettings()), &read, &error));
+        QVERIFY(read[0].material.isDefault());
     }
 
     void aLightsScaleInAFileIsIgnored() {

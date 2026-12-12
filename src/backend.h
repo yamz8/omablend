@@ -158,6 +158,10 @@ class Backend : public QAbstractListModel {
     // nothing selected. It notifies when the selection
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
+    // The object whose material the panel shows, like `selected`: the active
+    // object when it has a mesh, else the first selected one that has, and
+    // empty when the selection holds no mesh (only lights and cameras).
+    Q_PROPERTY(QVariantMap selectedMaterial READ selectedMaterial NOTIFY selectedMaterialChanged)
     Q_PROPERTY(QStringList kinds READ kinds CONSTANT)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY undoChanged)
@@ -235,6 +239,8 @@ public:
     int selectedCount() const { return int(m_selected.size()); }
     bool isSelected(int id) const { return m_selected.contains(id); }
     QVariantMap selected() const;
+    QVariantMap selectedMaterial() const;
+    int materialSourceId() const;
     QStringList kinds() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
@@ -293,8 +299,9 @@ public:
     // The object as the map `selected` gives, empty for an unknown id.
     Q_INVOKABLE QVariantMap get(int id) const;
 
-    // Materials, for every listed object, each call one undo step for all of
-    // them and none when nothing changes. field is "metallic", "roughness"
+    // Materials, for every listed object that has a mesh (lights and
+    // cameras are passed over), each call one undo step for all of them and
+    // none when nothing changes. field is "metallic", "roughness"
     // or "emission"; metallic and roughness are held to 0 to 1 and emission
     // to 0 and up, and anything that isn't a number changes nothing.
     // shading is "auto", "flat" or "smooth".
@@ -467,6 +474,7 @@ signals:
     void elementModeChanged();
     void elementsChanged();
     void importingChanged();
+    void selectedMaterialChanged();
     void noticeChanged();
     void stageChanged();
     void renderSettingsChanged();

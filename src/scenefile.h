@@ -35,7 +35,9 @@
 // and "shading", one of "auto", "flat" and "smooth". Each is written only
 // when it differs from the default (0, 0.6, 0 and "auto"), so a scene with
 // plain objects is written byte for byte as before. A value of the wrong
-// type or out of range makes the file fail to open.
+// type or out of range makes the file fail to open. Only an object with a
+// mesh has a material: a light or a camera that names one of these fields
+// fails to open, as one with a mesh does.
 //
 // Lights and cameras are objects too, of kind "sun", "point", "spot" or
 // "camera", with no mesh, a scale of [1, 1, 1], and their colour the

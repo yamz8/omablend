@@ -37,6 +37,17 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(paren
     connect(this, &QAbstractItemModel::rowsRemoved, this, &Backend::updateStage);
     connect(this, &QAbstractItemModel::modelReset, this, &Backend::updateStage);
     connect(this, &QAbstractItemModel::dataChanged, this, &Backend::updateStage);
+    // The material the panel shows follows the selection, and any change to
+    // a selected object, whichever path it came from.
+    connect(this, &Backend::selectionChanged, this, &Backend::selectedMaterialChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &Backend::selectedMaterialChanged);
+    connect(this, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &top, const QModelIndex &bottom) {
+        for (int row = top.row(); row <= bottom.row() && row < count(); ++row)
+            if (m_selected.contains(m_objects[row].id)) {
+                emit selectedMaterialChanged();
+                return;
+            }
+    });
 }
 
 int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : count(); }
@@ -141,26 +152,46 @@ int Backend::rowOf(int id) const {
 }
 
 QVariantMap Backend::toMap(const SceneObject &object) const {
-    return {{"id", object.id},
-            {"name", object.name},
-            {"kind", object.kind},
-            {"position", object.position},
-            {"rotation", object.rotation},
-            {"scale", object.scale},
-            {"color", object.color},
-            {"visible", object.visible},
-            {"metallic", object.material.metallic},
-            {"roughness", object.material.roughness},
-            {"emission", object.material.emission},
-            {"shading", shadingName(object.material.shading)},
-            {"strength", object.strength},
-            {"spotAngle", object.spotAngle},
-            {"castsShadow", object.castsShadow},
-            {"fieldOfView", object.fieldOfView},
-            {"activeCamera", object.id == m_stage.activeCamera}};
+    QVariantMap map{{"id", object.id},
+                    {"name", object.name},
+                    {"kind", object.kind},
+                    {"position", object.position},
+                    {"rotation", object.rotation},
+                    {"scale", object.scale},
+                    {"color", object.color},
+                    {"visible", object.visible},
+                    {"strength", object.strength},
+                    {"spotAngle", object.spotAngle},
+                    {"castsShadow", object.castsShadow},
+                    {"fieldOfView", object.fieldOfView},
+                    {"activeCamera", object.id == m_stage.activeCamera}};
+    // A light or a camera has no surface, so no material to show.
+    if (object.hasMesh()) {
+        map.insert("metallic", object.material.metallic);
+        map.insert("roughness", object.material.roughness);
+        map.insert("emission", object.material.emission);
+        map.insert("shading", shadingName(object.material.shading));
+    }
+    return map;
 }
 
 QVariantMap Backend::selected() const { return get(m_selectedId); }
+
+// The active object when it has a mesh, else the first selected object in
+// list order that has one.
+int Backend::materialSourceId() const {
+    if (const int row = rowOf(m_selectedId); row >= 0 && m_objects[row].hasMesh())
+        return m_selectedId;
+    for (const SceneObject &object : m_objects)
+        if (m_selected.contains(object.id) && object.hasMesh())
+            return object.id;
+    return -1;
+}
+
+QVariantMap Backend::selectedMaterial() const {
+    const int id = materialSourceId();
+    return id < 0 ? QVariantMap() : get(id);
+}
 
 QList<int> Backend::selectedIds() const {
     QList<int> ids;
@@ -577,7 +608,10 @@ void Backend::applyMaterial(const QList<int> &ids, const QString &field, const Q
     for (int id : ids) {
         const int row = rowOf(id);
         SurfaceMaterial changed;
-        if (row < 0 || present.contains(id) || !withField(m_objects[row].material, field, value, &changed))
+        // Only an object with a surface has a material: a light or a camera
+        // in the selection is passed over.
+        if (row < 0 || present.contains(id) || !m_objects[row].hasMesh()
+            || !withField(m_objects[row].material, field, value, &changed))
             continue;
         present.insert(id);
         if (changed == m_objects[row].material)

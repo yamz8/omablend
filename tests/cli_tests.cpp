@@ -384,6 +384,27 @@ private slots:
         QCOMPARE(objects[3].toObject().value("camera").toObject(), (QJsonObject{{"fov", 40}, {"active", true}}));
         QCOMPARE(json.value("render").toObject().value("width").toInt(), 320);
         QVERIFY(json.value("render").toObject().value("transparent").toBool());
+        // A mesh has a material; a light and a camera have none.
+        QCOMPARE(objects[0].toObject().value("roughness").toDouble(), 0.6);
+        for (int i : {2, 3}) {
+            for (const char *field : {"metallic", "roughness", "emission", "shading"})
+                QVERIFY2(!objects[i].toObject().contains(field), field);
+        }
+        // The list without --json says what each is.
+        const Result text = run({"check", "lit.omablend"});
+        QCOMPARE(text.code, 0);
+        QVERIFY2(text.out.contains("Sun (sun)  position 0 3 3  rotation -30 0 0  #ffffff  strength 2  shadows"),
+                 qPrintable(text.out));
+        QVERIFY(text.out.contains("Eye (camera)  position 0 0 4  rotation 0 0 0  field of view 40  renders"));
+        QVERIFY(text.out.contains("Ball (sphere)") && text.out.contains("hidden"));
+
+        // A file that gives a light a material is refused, naming the field.
+        QByteArray shiny = litScene(true);
+        shiny.replace("\"light\":", "\"metallic\": 1, \"light\":");
+        QVERIFY(write(path("shiny-sun.omablend"), shiny));
+        const Result refused = run({"check", "shiny-sun.omablend"});
+        QCOMPARE(refused.code, 1);
+        QVERIFY2(refused.err.contains("metallic"), qPrintable(refused.err));
 
         // Exports count only what they write.
         const Result exported = run({"export", "lit.omablend", "lit.stl", "--json"});

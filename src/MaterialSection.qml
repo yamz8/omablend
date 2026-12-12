@@ -5,22 +5,25 @@ import QtQuick.Layouts
 
 // The material in the properties panel: metallic, roughness and emission
 // as a slider each with its number beside it, and the shading as a choice
-// of three. They show the active object's material and edit every selected
-// object's. A slider's drag is one undo step however far it goes; a number
-// is typed in the user's locale and commits on Return or on leaving the
-// field, Up and Down nudging it first, Escape putting it back. The shading
-// takes Left and Right, or 1, 2 and 3, once Tab has brought the keyboard to
-// it.
+// of three. They show the active object's material (or, when that is a
+// light or a camera, the first selected mesh's) and edit every selected
+// mesh's: lights and cameras have no surface, and with nothing but them
+// selected the section isn't shown. A slider's drag is one undo step
+// however far it goes; a number is typed in the user's locale and commits
+// on Return or on leaving the field, Up and Down nudging it first, Escape
+// putting it back. The shading takes Left and Right, or 1, 2 and 3, once
+// Tab has brought the keyboard to it.
 ColumnLayout {
     id: section
 
     property Item keyHome
-    readonly property var selected: backend.selected
+    readonly property var selected: backend.selectedMaterial
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     // A slider is being dragged. The window's single keys wait meanwhile,
     // as they do for a field, and Escape takes the drag back.
     readonly property bool dragging: metallicRow.pressed || roughnessRow.pressed || emissionRow.pressed
 
+    visible: selected.id !== undefined
     spacing: 6
 
     Shortcut {
@@ -63,7 +66,7 @@ ColumnLayout {
     component MaterialRow: RowLayout {
         id: row
 
-        // "metallic", "roughness" or "emission": the key in backend.selected.
+        // "metallic", "roughness" or "emission": the key in section.selected.
         property string field
         property string title
         // The slider's end. The field takes more where the value may go

@@ -135,19 +135,34 @@ int check(const QStringList &arguments) {
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
     for (const SceneObject &object : backend.objects()) {
-        QString line = QString("  %1 (%2)  position %3  rotation %4  scale %5  %6  %7 vertices, %8 faces")
-                           .arg(object.name, object.kind, toText(object.position), toText(object.rotation),
-                                toText(object.scale), object.color.name())
-                           .arg(object.mesh.vertices.size())
-                           .arg(object.mesh.faces.size());
-        // The material only when it isn't the plain default, as the file does.
-        const SurfaceMaterial &material = object.material;
-        if (!material.isDefault())
-            line += QString("  metallic %1  roughness %2  emission %3  %4 shading")
-                        .arg(material.metallic)
-                        .arg(material.roughness)
-                        .arg(material.emission)
-                        .arg(shadingName(material.shading));
+        QString line = QString("  %1 (%2)  position %3  rotation %4").arg(object.name, object.kind, toText(object.position),
+                                                                       toText(object.rotation));
+        if (object.isLight()) {
+            // A light: its colour is the light's, then how it shines.
+            line += QString("  %1  strength %2").arg(object.color.name()).arg(object.strength);
+            if (object.kind == "spot")
+                line += QString("  cone %1").arg(object.spotAngle);
+            line += object.castsShadow ? "  shadows" : "  no shadows";
+        } else if (object.isCamera()) {
+            line += QString("  field of view %1").arg(object.fieldOfView);
+            if (object.id == backend.activeCameraId())
+                line += "  renders";
+        } else {
+            line += QString("  scale %1  %2  %3 vertices, %4 faces")
+                        .arg(toText(object.scale), object.color.name())
+                        .arg(object.mesh.vertices.size())
+                        .arg(object.mesh.faces.size());
+            // The material only when it isn't the plain default, as the file does.
+            const SurfaceMaterial &material = object.material;
+            if (!material.isDefault())
+                line += QString("  metallic %1  roughness %2  emission %3  %4 shading")
+                            .arg(material.metallic)
+                            .arg(material.roughness)
+                            .arg(material.emission)
+                            .arg(shadingName(material.shading));
+        }
+        if (!object.visible)
+            line += "  hidden";
         print(stdout, line);
     }
     return 0;

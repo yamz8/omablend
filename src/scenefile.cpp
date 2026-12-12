@@ -244,7 +244,8 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
             entry.insert("visible", false);
         // The same for the material: only what differs from the default is
         // written, so a scene with plain objects is written as it always was.
-        const SurfaceMaterial &material = object.material;
+        // A light or a camera has no surface and never writes one.
+        const SurfaceMaterial &material = object.hasMesh() ? object.material : SurfaceMaterial();
         const SurfaceMaterial plain;
         if (material.metallic != plain.metallic)
             entry.insert("metallic", shortest(material.metallic));
@@ -359,9 +360,14 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
                 || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
             return bad("shading");
         if (staged) {
-            // A light or a camera has no shape to carry, and no scale.
+            // A light or a camera has no shape to carry, no scale, and no
+            // surface for a material: a file that gives it one is refused,
+            // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
                 return bad("mesh");
+            for (const char *field : {"metallic", "roughness", "emission", "shading"})
+                if (entry.contains(field))
+                    return bad(field);
             object.scale = {1, 1, 1};
             QString field;
             if (!readStaging(entry, &object, &field))

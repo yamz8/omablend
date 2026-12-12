@@ -279,9 +279,15 @@ Item {
             }
         }
 
+        // The objects with a surface. Lights and cameras are rows too, but
+        // have no mesh: their delegate is never shown, so no material,
+        // wireframe or selection box is ever drawn for them; SceneGizmos
+        // draws them instead.
         Q3D.Repeater3D {
+            objectName: "meshObjects"
             model: backend
             delegate: Q3D.Model {
+                required property string itemKind
                 required property var itemMesh
                 required property vector3d itemPosition
                 required property vector3d itemRotation
@@ -295,7 +301,10 @@ Item {
                 required property real itemEmission
                 required property string itemShading
 
-                visible: itemVisible
+                readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+                                                && itemKind !== "camera"
+
+                visible: itemVisible && hasMesh
                 geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
                 position: itemPosition
                 eulerRotation: itemRotation
@@ -310,6 +319,7 @@ Item {
 
                 // The wireframe: the mesh's edges, where the surface was.
                 Q3D.Model {
+                    objectName: "wire"
                     visible: viewport.viewMode === "wireframe"
                     geometry: MeshWireGeometry { mesh: itemMesh }
                     materials: Q3D.PrincipledMaterial {
