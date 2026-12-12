@@ -204,9 +204,12 @@ void Backend::restore(const Snapshot &target) {
     if (m_editing)
         m_elements = target.editId == m_selectedId && target.elementMode == m_elementMode ? target.elements : ElementSelection();
     const int countBefore = count();
-    QSet<int> present;
-    for (const SceneObject &object : m_objects)
+    QSet<int> present, shown;
+    for (const SceneObject &object : m_objects) {
         present.insert(object.id);
+        if (object.visible)
+            shown.insert(object.id);
+    }
     QSet<int> wanted;
     for (const SceneObject &object : target.objects)
         wanted.insert(object.id);
@@ -244,13 +247,18 @@ void Backend::restore(const Snapshot &target) {
     // that come back are selected, as they were when they went; otherwise
     // the selection keeps what still exists, or goes back to the step's own
     // if none of it does. In edit mode it stays on the mesh being edited.
-    pruneSelection();
+    // What the step hides leaves it, as hiding does.
+    QSet<int> hidden;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (!object.visible && shown.contains(object.id))
+            hidden.insert(object.id);
+    setSelection(m_selected - hidden, m_selectedId);
     if (m_editing) {
         checkElements();
     } else if (!restored.isEmpty()) {
         setSelection(restored, target.selectedId);
     } else if (m_selected.isEmpty()) {
-        setSelection(target.selectedIds, target.selectedId);
+        setSelection(target.selectedIds - hidden, target.selectedId);
     }
 }
 

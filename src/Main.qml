@@ -90,7 +90,7 @@ ApplicationWindow {
     // missing from the save, or replaced by the open. The keyboard goes back
     // to the viewport once the dialog answers.
     readonly property bool awaitingDialog: awaitingSave || awaitingOpen
-    onAwaitingDialogChanged: if (!awaitingDialog) viewport.forceActiveFocus()
+    onAwaitingDialogChanged: if (!awaitingDialog && !typing) viewport.forceActiveFocus()
 
     // Runs the action now when nothing would be lost, else asks first.
     function whenSaved(action) {

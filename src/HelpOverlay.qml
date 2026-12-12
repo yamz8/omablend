@@ -67,6 +67,7 @@ Popup {
                 { keys: qsTr("Click"), action: qsTr("Select an object") },
                 { keys: qsTr("Shift+click"), action: qsTr("Add or remove an object") },
                 { keys: qsTr("Drag"), action: qsTr("Select what a box takes in") },
+                { keys: qsTr("Shift+drag"), action: qsTr("Add what a box takes in") },
                 { keys: "A", action: qsTr("Select all") },
                 { keys: qsTr("Alt+A, Esc"), action: qsTr("Select none") },
                 { keys: "H", action: qsTr("Hide the selection") },

@@ -935,6 +935,26 @@ private slots:
         w.edit("colorField", "123456");
         QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#123456"));
         QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), QColor("#123456"));
+        // A color typed and left by a click on another row goes to the
+        // objects selected when the typing began.
+        w.click(w.item("colorField"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("abcdef");
+        w.click(w.item("row1"));
+        QCOMPARE(w.backend.selectedIds(), QList<int>{sphere});
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#abcdef"));
+        QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), QColor("#abcdef"));
+        QVERIFY(w.backend.get(sphere).value("color").value<QColor>() != QColor("#abcdef"));
+        // The same when the selection changes under the field first.
+        w.backend.selectObjects({cube, cone});
+        w.click(w.item("colorField"));
+        QTest::keyClick(w.window, Qt::Key_A, Qt::ControlModifier);
+        w.type("fedcba");
+        w.backend.select(sphere);
+        QCOMPARE(w.backend.get(cube).value("color").value<QColor>(), QColor("#fedcba"));
+        QCOMPARE(w.backend.get(cone).value("color").value<QColor>(), QColor("#fedcba"));
+        QVERIFY(w.backend.get(sphere).value("color").value<QColor>() != QColor("#fedcba"));
+        w.backend.selectObjects({cube, cone});
         // A name edits the active object alone.
         w.edit("nameField", "Box");
         QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Box"));
@@ -958,6 +978,23 @@ private slots:
         QCOMPARE(w.backend.count(), 3);
         QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
         QCOMPARE(undoSteps(w.backend), stepsBefore + 2);
+
+        // Tab edits the active object's mesh, the others staying selected;
+        // taking another out keeps edit mode, and a new active object ends it.
+        w.backend.selectObjects({cube, cone});
+        w.backend.toggleSelected(cone);
+        w.backend.toggleSelected(cone);
+        QCOMPARE(w.backend.selectedId(), cone);
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        QCOMPARE(w.backend.editId(), cone);
+        QCOMPARE(w.backend.selectedIds(), (QList<int>{cube, cone}));
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.center(w.item("row0")));
+        QVERIFY(w.backend.editing());
+        QCOMPARE(w.backend.selectedIds(), QList<int>{cone});
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, w.center(w.item("row1")));
+        QVERIFY(!w.backend.editing());
+        QCOMPARE(w.backend.selectedId(), sphere);
 
         // Down walks on from the active object, selecting one alone.
         w.backend.selectObjects({cube, cone});

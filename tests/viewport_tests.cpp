@@ -773,6 +773,9 @@ private slots:
         QTest::mousePress(&window.view, Qt::LeftButton, {}, from);
         QTest::mouseMove(&window.view, (from + to) / 2);
         QVERIFY(box->isVisible());
+        // Mid-box, G starts nothing.
+        QTest::keyClick(&window.view, Qt::Key_G);
+        QCOMPARE(window.root->property("mode").toString(), "");
         QTest::mouseMove(&window.view, to);
         QTest::mouseRelease(&window.view, Qt::LeftButton, {}, to);
         QVERIFY(!box->isVisible());

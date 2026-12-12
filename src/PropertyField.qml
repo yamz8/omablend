@@ -54,7 +54,8 @@ TextField {
     onActiveFocusChanged: {
         if (activeFocus) {
             editId = backend.selectedId
-            editIds = backend.selectedIds
+            // A copy, so it stays the selection editing began with.
+            editIds = Array.from(backend.selectedIds)
             startText = text
         } else {
             finish()

@@ -66,9 +66,10 @@ Item {
         scene: backend
     }
 
-    // The keyboard is free for a new action: no field or dialog has it, and
-    // no transform is being dragged out.
-    readonly property bool free: keysEnabled && tool.mode === ""
+    // The keyboard is free for a new action: no field or dialog has it, no
+    // transform is being dragged out, and no selection box.
+    readonly property bool boxing: mouse.gesture === "box"
+    readonly property bool free: keysEnabled && tool.mode === "" && !boxing
 
     // Tab enters and leaves edit mode for the selected object. It is on
     // whenever the keyboard is free, doing nothing with nothing selected,
@@ -78,9 +79,9 @@ Item {
     // the focus into the properties out of the blue.
     Shortcut { sequences: ["Shift+Tab", "Backtab"]; enabled: viewport.free; onActivated: backend.toggleEditing() }
 
-    Shortcut { sequence: "G"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
-    Shortcut { sequence: "R"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
-    Shortcut { sequence: "S"; enabled: viewport.keysEnabled && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
+    Shortcut { sequence: "G"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
+    Shortcut { sequence: "R"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
+    Shortcut { sequence: "S"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
     Shortcut { sequence: "X"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("x") }
     Shortcut { sequence: "Y"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("y") }
     Shortcut { sequence: "Z"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("z") }

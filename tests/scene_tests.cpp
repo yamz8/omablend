@@ -505,14 +505,20 @@ private slots:
         backend.undo();
         QVERIFY(backend.get(a).value("visible").toBool());
         QVERIFY(backend.get(c).value("visible").toBool());
+        // Redo hides them again, and takes them out of the selection as
+        // hiding did.
+        backend.selectObjects({a, b, c});
         backend.redo();
+        QCOMPARE(backend.selectedIds(), QList<int>{b});
 
         // Showing everything is one step; with nothing hidden, none.
         backend.showAll();
         QVERIFY(backend.get(a).value("visible").toBool() && backend.get(c).value("visible").toBool());
         backend.showAll();
+        backend.select(a);
         backend.undo();
         QVERIFY(!backend.get(a).value("visible").toBool());
+        QVERIFY(!backend.selectedIds().contains(a));
         backend.redo();
 
         // One at a time, as the list's eye does. Hiding the edited object
