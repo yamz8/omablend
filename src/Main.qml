@@ -301,15 +301,23 @@ ApplicationWindow {
                         anchors.margins: 12
                         spacing: 8
 
+                        // What the list keeps when the properties want the
+                        // room: all its rows, up to nearly half the panel.
+                        // With less, picking another object meant scrolling
+                        // a list four rows tall.
+                        readonly property int listShare: Math.max(win.listMinimum,
+                                                                  Math.min(objectList.contentHeight, Math.round(height * 0.45)))
+
                         Label {
                             text: qsTr("Objects")
                             font.bold: true
                         }
                         ObjectList {
+                            id: objectList
                             objectName: "objectList"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.minimumHeight: win.listMinimum
+                            Layout.minimumHeight: sideColumn.listShare
                             keyHome: viewport
                         }
 
@@ -328,7 +336,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             // All it needs when there is room; else what the
                             // list leaves it, scrolling the rest.
-                            Layout.preferredHeight: Math.min(properties.implicitHeight, sideColumn.height - win.listMinimum - 80)
+                            Layout.preferredHeight: Math.min(properties.implicitHeight, sideColumn.height - sideColumn.listShare - 80)
                             contentWidth: width
                             contentHeight: properties.implicitHeight
                             clip: true
