@@ -20,6 +20,9 @@ public:
     virtual void openScene(const QString &folder) = 0;
     virtual void saveScene(const QString &suggestedPath) = 0;
     virtual void exportObj(const QString &suggestedPath) = 0;
+    virtual void importObj(const QString &folder) = 0;
+    virtual void exportGltf(const QString &suggestedPath) = 0;
+    virtual void exportStl(const QString &suggestedPath) = 0;
 
 signals:
     void chosen(const QUrl &url);

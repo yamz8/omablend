@@ -22,7 +22,9 @@
 // Version 2 added the mesh: the object's vertices in its own space, and its
 // faces as lists of vertex numbers counting from 0, counter-clockwise seen
 // from outside. Version 1 had none, and its objects, or a version 2 object
-// written without one, get the primitive their kind names.
+// written without one, get the primitive their kind names. An object
+// imported from another tool has the kind "mesh", which has no primitive,
+// so it must carry its mesh.
 //
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;

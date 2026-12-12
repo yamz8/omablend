@@ -129,6 +129,41 @@ void PortalFilePicker::exportObj(const QString &suggestedPath) {
     requestFile(QStringLiteral("SaveFile"), tr("Export OBJ"), options);
 }
 
+void PortalFilePicker::importObj(const QString &folder) {
+    const PortalFileFilter obj{tr("Wavefront OBJ"), {{0, QStringLiteral("*.obj")}, {0, QStringLiteral("*.OBJ")}}};
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Import"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(folder));
+    options.insert(QStringLiteral("filters"),
+                   QVariant::fromValue(PortalFileFilters{obj, {tr("All files"), {{0, QStringLiteral("*")}}}}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(obj));
+    requestFile(QStringLiteral("OpenFile"), tr("Import OBJ"), options);
+}
+
+void PortalFilePicker::exportGltf(const QString &suggestedPath) {
+    exportAs(suggestedPath, tr("glTF binary"), QStringLiteral("*.glb"), tr("Export glTF"));
+}
+
+void PortalFilePicker::exportStl(const QString &suggestedPath) {
+    exportAs(suggestedPath, QStringLiteral("STL"), QStringLiteral("*.stl"), tr("Export STL"));
+}
+
+void PortalFilePicker::exportAs(const QString &suggestedPath, const QString &kind, const QString &pattern,
+                                const QString &title) {
+    const QFileInfo target(suggestedPath);
+    const PortalFileFilter filter{kind, {{0, pattern}}};
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Export"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
+    options.insert(QStringLiteral("current_name"), target.fileName());
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{filter}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(filter));
+    requestFile(QStringLiteral("SaveFile"), title, options);
+}
+
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
     m_pendingPath = path;
     return QDBusConnection::sessionBus().connect(

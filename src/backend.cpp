@@ -1,18 +1,24 @@
 #include "backend.h"
 
 #include <QDir>
+#include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
+#include <QThread>
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 #include "filepicker.h"
+#include "gltfexport.h"
 #include "meshes.h"
 #include "objexport.h"
+#include "objimport.h"
 #include "scenefile.h"
+#include "stlexport.h"
 
 Backend::Backend(QObject *parent) : Backend(nullptr, parent) {}
 
@@ -71,6 +77,11 @@ QString Backend::error() const {
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));
     case SceneError::NoDialog: return tr("The desktop's file dialog is not available.");
     case SceneError::DialogFailed: return tr("The desktop's file dialog failed: %1").arg(arg(0));
+    case SceneError::ImportTooLarge: return tr("%1 is larger than %2 MB, more than Omablend imports.").arg(arg(0), arg(1));
+    case SceneError::ImportNoFaces: return tr("%1 has no faces to import.").arg(arg(0));
+    case SceneError::ImportBadIndex: return tr("%1: line %2 names a vertex the file doesn't have.").arg(arg(0), arg(1));
+    case SceneError::ImportBadVertex: return tr("%1: line %2 is not a vertex Omablend can read.").arg(arg(0), arg(1));
+    case SceneError::ImportBusy: return tr("An import is still under way.");
     }
     return {};
 }
@@ -552,6 +563,76 @@ bool Backend::exportObj(const QString &path) {
     return true;
 }
 
+bool Backend::exportGltf(const QString &path) { return exportWith(path, writeGlb); }
+bool Backend::exportStl(const QString &path) { return exportWith(path, writeStl); }
+
+// One file written by a writer that takes the whole scene, never over the
+// scene's own file.
+bool Backend::exportWith(const QString &path, SceneWriter write) {
+    const QString name = QFileInfo(path).fileName();
+    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
+        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
+        setError(SceneError::ExportOverScene, {fileName()});
+        return false;
+    }
+    QString detail;
+    if (!write(m_objects, path, &detail)) {
+        setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
+        return false;
+    }
+    clearError();
+    return true;
+}
+
+bool Backend::importObj(const QString &path) { return applyImport(readObj(path)); }
+
+// Reads the file on a thread of its own, so a large one doesn't stop the
+// window, and adds what it read once it is done.
+void Backend::startImport(const QString &path) {
+    m_importing = true;
+    emit importingChanged();
+    auto result = std::make_shared<ObjImport>();
+    QThread *thread = QThread::create([path, result] { *result = readObj(path); });
+    // Closing the window quits the event loop; the app stays up, windowless,
+    // until the thread is done, rather than ending with it still running.
+    auto locker = std::make_shared<QEventLoopLocker>();
+    connect(thread, &QThread::finished, this, [this, result, locker]() mutable {
+        const bool ok = applyImport(*result);
+        m_importing = false;
+        emit importingChanged();
+        emit finished("import", ok);
+        locker.reset();
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
+}
+
+bool Backend::applyImport(const ObjImport &result) {
+    if (!result.ok()) {
+        setError(result.error.kind, result.error.args);
+        return false;
+    }
+    addObjects(result.objects);
+    clearError();
+    return true;
+}
+
+// Objects from elsewhere, added at the end as one step, the last selected.
+void Backend::addObjects(QVector<SceneObject> objects) {
+    if (objects.isEmpty())
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    for (SceneObject &object : objects)
+        object.id = m_nextId++;
+    beginInsertRows({}, count(), count() + int(objects.size()) - 1);
+    m_objects += objects;
+    endInsertRows();
+    emit countChanged();
+    record(before);
+    select(objects.last().id);
+}
+
 // Where a dialog starts: beside the scene, or in Documents for a new one.
 QString Backend::dialogFolder() const {
     if (!m_filePath.isEmpty())
@@ -562,7 +643,20 @@ QString Backend::dialogFolder() const {
 
 void Backend::chooseOpen() { choose("open"); }
 void Backend::chooseSaveAs() { choose("save"); }
-void Backend::chooseExportObj() { choose("export"); }
+void Backend::chooseExportObj() { m_exportFormat = "obj", choose("export"); }
+void Backend::chooseExportGltf() { m_exportFormat = "glb", choose("export"); }
+void Backend::chooseExportStl() { m_exportFormat = "stl", choose("export"); }
+
+void Backend::chooseImportObj() {
+    // The window waits on an import, so this is only a guard: a second
+    // would land its objects in the middle of the first's.
+    if (m_importing) {
+        setError(SceneError::ImportBusy);
+        emit finished("import", false);
+        return;
+    }
+    choose("import");
+}
 
 void Backend::choose(const QString &action) {
     // A new dialog replaces one still open, which then never answers, so its
@@ -581,6 +675,12 @@ void Backend::choose(const QString &action) {
         m_picker->openScene(dialogFolder());
     else if (action == "save")
         m_picker->saveScene(m_filePath.isEmpty() ? QDir(dialogFolder()).filePath(base + ".omablend") : m_filePath);
+    else if (action == "import")
+        m_picker->importObj(dialogFolder());
+    else if (m_exportFormat == "glb")
+        m_picker->exportGltf(QDir(dialogFolder()).filePath(base + ".glb"));
+    else if (m_exportFormat == "stl")
+        m_picker->exportStl(QDir(dialogFolder()).filePath(base + ".stl"));
     else
         m_picker->exportObj(QDir(dialogFolder()).filePath(base + ".obj"));
 }
@@ -592,7 +692,7 @@ void Backend::chosen(const QUrl &url) {
     QString path = url.toLocalFile();
     // A name typed without an extension gets the one the dialog was for,
     // unless that would land on a file the dialog never asked about.
-    const QString extension = action == "save" ? ".omablend" : action == "export" ? ".obj" : QString();
+    const QString extension = action == "save" ? ".omablend" : action == "export" ? "." + m_exportFormat : QString();
     if (!path.isEmpty() && !extension.isEmpty() && QFileInfo(path).suffix().isEmpty()
         && !QFileInfo::exists(path + extension))
         path += extension;
@@ -603,6 +703,12 @@ void Backend::chosen(const QUrl &url) {
         ok = open(path);
     else if (action == "save")
         ok = saveAs(path);
+    else if (action == "import")
+        return startImport(path); // Finishes once the file is read.
+    else if (m_exportFormat == "glb")
+        ok = exportGltf(path);
+    else if (m_exportFormat == "stl")
+        ok = exportStl(path);
     else
         ok = exportObj(path);
     emit finished(action, ok);

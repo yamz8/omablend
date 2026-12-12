@@ -50,6 +50,12 @@ Canvas {
         } else if (kind === "plane") {
             g.moveTo(w * .3, h * .3); g.lineTo(w * .95, h * .3); g.lineTo(w * .7, h * .7); g.lineTo(w * .05, h * .7)
             g.closePath()
+        } else if (kind === "mesh") {
+            // An imported mesh: a few triangles of a surface.
+            g.moveTo(w * .1, h * .8); g.lineTo(w * .35, h * .2); g.lineTo(w * .65, h * .3)
+            g.lineTo(w * .9, h * .75); g.closePath()
+            g.moveTo(w * .35, h * .2); g.lineTo(w * .5, h * .78)
+            g.lineTo(w * .65, h * .3)
         } else {
             g.rect(w * .2, h * .2, w * .6, h * .6)
         }

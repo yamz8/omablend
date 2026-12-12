@@ -163,7 +163,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         if (!entry.value("kind").isString())
             return bad("kind");
         object.kind = entry.value("kind").toString();
-        if (!meshKinds().contains(object.kind)) {
+        const bool imported = object.kind == importedKind;
+        if (!meshKinds().contains(object.kind) && !imported) {
             *error = {SceneError::UnknownKind, {number, object.kind}};
             return false;
         }
@@ -181,6 +182,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         if (!color.startsWith('#') || !QColor::isValidColorName(color))
             return bad("color");
         object.color = QColor::fromString(color);
+        // An imported mesh has no primitive to stand in for it.
+        if (imported && (version.toDouble() < 2 || !entry.contains("mesh")))
+            return bad("mesh");
         if (version.toDouble() < 2 || !entry.contains("mesh"))
             object.mesh = makePrimitive(object.kind);
         else if (!meshFromJson(entry.value("mesh"), &object.mesh))

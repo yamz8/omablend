@@ -48,6 +48,9 @@ public:
     void openScene(const QString &folder) override { asked << "open", suggested << folder; }
     void saveScene(const QString &path) override { asked << "save", suggested << path; }
     void exportObj(const QString &path) override { asked << "export", suggested << path; }
+    void importObj(const QString &folder) override { asked << "import", suggested << folder; }
+    void exportGltf(const QString &path) override { asked << "export", suggested << path; }
+    void exportStl(const QString &path) override { asked << "export", suggested << path; }
 
     QString last() const { return asked.value(asked.size() - 1); }
     void choose(const QString &path) { emit chosen(QUrl::fromLocalFile(path)); }
@@ -338,7 +341,9 @@ private slots:
         QVERIFY(writeScene(w.path("room.omablend")));
         QVERIFY(w.backend.open(w.path("room.omablend")));
 
+        // Ctrl+E offers the formats; OBJ is the first.
         w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_1);
         QCOMPARE(w.picker.asked, QStringList{"export"});
         QCOMPARE(w.picker.suggested.last(), w.path("room.obj"));
         w.picker.choose(w.path("room.obj"));
@@ -349,8 +354,11 @@ private slots:
         QVERIFY(!w.backend.dirty());
         QCOMPARE(w.text("statusError"), QString());
 
-        // Never over the scene itself.
+        // Never over the scene itself, once the menu has finished closing:
+        // until then it is modal and holds the window's keys.
+        QTRY_VERIFY(!w.window->findChild<QObject *>("exportMenu")->property("visible").toBool());
         w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_1);
         w.picker.choose(w.path("room.omablend"));
         QVERIFY(w.item("statusError")->isVisible());
         QVERIFY(read(w.path("room.omablend")).startsWith("{"));

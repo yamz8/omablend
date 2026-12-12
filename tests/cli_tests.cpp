@@ -94,7 +94,8 @@ private slots:
             const Result result = run(arguments);
             QCOMPARE(result.code, 0);
             QVERIFY(result.out.contains("check <scene>"));
-            QVERIFY(result.out.contains("export <scene> <out.obj>"));
+            QVERIFY(result.out.contains("export <scene> <out>"));
+            QVERIFY(result.out.contains("import <in.obj> <out.omablend>"));
         }
         const Result command = run({"help", "export"});
         QCOMPARE(command.code, 0);
@@ -185,6 +186,97 @@ private slots:
         QVERIFY(!over.err.isEmpty());
         QCOMPARE(read(path("model.obj")), scene);
         QVERIFY(!QFileInfo::exists(path("model.mtl")));
+    }
+
+    void exportPicksTheFormatFromTheExtension() {
+        const Result glb = run({"export", "scene.omablend", "out/scene.glb", "--json"});
+        QCOMPARE(glb.code, 0);
+        QJsonObject json = glb.json();
+        QVERIFY(json.value("ok").toBool());
+        QCOMPARE(json.value("format").toString(), QString("glb"));
+        QCOMPARE(canonical(json.value("glb").toString()), canonical(path("out/scene.glb")));
+        QCOMPARE(json.value("objects").toInt(), 2);
+        QCOMPARE(json.value("materials").toInt(), 2);
+        const QByteArray bytes = read(path("out/scene.glb"));
+        QVERIFY(bytes.startsWith("glTF"));
+        QCOMPARE(json.value("triangles").toInt() > 12, true);
+
+        const Result stl = run({"export", "scene.omablend", "scene.STL", "--json"});
+        QCOMPARE(stl.code, 0);
+        json = stl.json();
+        QCOMPARE(json.value("format").toString(), QString("stl"));
+        // 84 bytes of header and count, then 50 a triangle.
+        QCOMPARE(read(path("scene.STL")).size(), 84 + 50 * json.value("triangles").toInt());
+
+        const Result text = run({"export", "scene.omablend", "scene.glb"});
+        QCOMPARE(text.code, 0);
+        QVERIFY(text.out.contains("Exported 2 objects to scene.glb"));
+        QCOMPARE(run({"help", "export"}).out.contains(".stl"), true);
+
+        // Over the scene itself, never, whatever it is called.
+        for (const QString &name : {QString("model.glb"), QString("model.stl")}) {
+            QVERIFY(write(path(name), scene));
+            const Result over = run({"export", name, name, "--json"});
+            QCOMPARE(over.code, 1);
+            QVERIFY(over.err.contains("other than the scene"));
+            QCOMPARE(read(path(name)), scene);
+        }
+    }
+
+    void importTurnsAnObjIntoAScene() {
+        QVERIFY(write(path("boxes.obj"), "mtllib boxes.mtl\no Left\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+                                         "usemtl red\nf 1 2 3 4\no Right\nv 2 0 0\nv 4 0 0\nv 4 2 0\nf -3 -2 -1\n"));
+        QVERIFY(write(path("boxes.mtl"), "newmtl red\nKd 1 0 0\n"));
+        const Result result = run({"import", "boxes.obj", "boxes.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        QVERIFY(result.err.isEmpty());
+        QJsonObject json = result.json();
+        QVERIFY(json.value("ok").toBool());
+        QCOMPARE(canonical(json.value("file").toString()), canonical(path("boxes.omablend")));
+        const QJsonArray objects = json.value("objects").toArray();
+        QCOMPARE(objects.size(), 2);
+        QCOMPARE(objects[0].toObject().value("name").toString(), QString("Left"));
+        QCOMPARE(objects[0].toObject().value("color").toString(), QString("#ff0000"));
+        QCOMPARE(objects[0].toObject().value("position").toArray(), QJsonArray({0.5, 0.5, 0}));
+        QCOMPARE(objects[1].toObject().value("faces").toInt(), 1);
+
+        // The scene it wrote checks, with the meshes as imported.
+        const Result checked = run({"check", "boxes.omablend", "--json"});
+        QCOMPARE(checked.code, 0);
+        QCOMPARE(checked.json().value("objects").toArray()[0].toObject().value("kind").toString(), QString("mesh"));
+        QCOMPARE(checked.json().value("objects").toArray()[1].toObject().value("vertices").toInt(), 3);
+
+        // A scene already there is someone's work: kept unless --force.
+        const QByteArray scene = read(path("boxes.omablend"));
+        const Result again = run({"import", "boxes.obj", "boxes.omablend", "--json"});
+        QCOMPARE(again.code, 1);
+        QVERIFY(again.err.contains("--force"));
+        QVERIFY(!again.json().value("ok").toBool(true));
+        QCOMPARE(read(path("boxes.omablend")), scene);
+        QCOMPARE(run({"import", "boxes.obj", "boxes.omablend", "--force"}).code, 0);
+        QCOMPARE(run({"import", "boxes.obj", "boxes.txt"}).code, 1);
+
+        const Result text = run({"import", "boxes.obj", "text.omablend"});
+        QCOMPARE(text.code, 0);
+        QVERIFY(text.out.contains("Imported 2 objects"));
+    }
+
+    void importSaysWhatIsWrong() {
+        QVERIFY(write(path("broken.obj"), "v 0 0 0\nv 1 0 0\nf 1 2 3\n"));
+        const Result result = run({"import", "broken.obj", "broken.omablend", "--json"});
+        QCOMPARE(result.code, 1);
+        QVERIFY(result.err.contains("broken.obj: line 3"));
+        QVERIFY(!result.json().value("ok").toBool(true));
+        QVERIFY(result.json().value("error").toString().contains("line 3"));
+        QVERIFY(!QFileInfo::exists(path("broken.omablend")));
+        const Result missing = run({"import", "nothing.obj", "nothing.omablend"});
+        QCOMPARE(missing.code, 1);
+        QVERIFY(missing.err.contains("nothing.obj"));
+        QVERIFY(missing.out.isEmpty());
+        // With no arguments it says so, and never opens the window.
+        const Result bare = run({"import"});
+        QCOMPARE(bare.code, 1);
+        QVERIFY(!bare.err.isEmpty());
     }
 
     void skillPrintsAndInstalls() {

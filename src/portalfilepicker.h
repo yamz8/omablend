@@ -21,12 +21,16 @@ public:
     void openScene(const QString &folder) override;
     void saveScene(const QString &suggestedPath) override;
     void exportObj(const QString &suggestedPath) override;
+    void importObj(const QString &folder) override;
+    void exportGltf(const QString &suggestedPath) override;
+    void exportStl(const QString &suggestedPath) override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
 
 private:
     void requestFile(const QString &method, const QString &title, QVariantMap options);
+    void exportAs(const QString &suggestedPath, const QString &kind, const QString &pattern, const QString &title);
     bool connectToRequestPath(const QString &path);
     void clearPending();
     // Best-effort Close of the pending portal request, if there is one.

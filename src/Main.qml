@@ -28,7 +28,7 @@ ApplicationWindow {
     // single-key shortcuts, and the viewport's, are off, or typing a G in a
     // name would start a move.
     readonly property bool typing: activeFocusItem instanceof TextInput
-        || addMenu.active || help.active || unsavedDialog.active
+        || addMenu.active || help.active || unsavedDialog.active || exportMenu.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
     // the object under the pointer mid-drag would pull it out from under it.
@@ -60,7 +60,10 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
     Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: { win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
-    Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: backend.chooseExportObj() }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: exportMenu.openMenu() }
+    // An import waits on its dialog and then on reading the file, as an open
+    // does, and adds to the scene, so there is nothing to ask first.
+    Shortcut { sequence: "Ctrl+I"; enabled: win.idle; onActivated: { win.awaitingOpen = true; backend.chooseImportObj() } }
     Shortcut { sequence: "?"; enabled: win.idle; onActivated: help.open() }
     Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
 
@@ -77,7 +80,8 @@ ApplicationWindow {
     // Unsaved work: `pending` is what to do once the user has answered, and
     // `awaitingSave` that a save through the file dialog is still out. A
     // save that fails or is dismissed drops what was waiting on it.
-    // `awaitingOpen` is the same for an open, which waits on nothing.
+    // `awaitingOpen` is the same for an open, which waits on nothing, and
+    // for an import, until its objects have landed.
     property var pending: null
     property bool awaitingSave: false
     property bool awaitingOpen: false
@@ -115,7 +119,7 @@ ApplicationWindow {
     Connections {
         target: backend
         function onFinished(action, ok) {
-            if (action === "open")
+            if (action === "open" || action === "import")
                 win.awaitingOpen = false
             if (action !== "save" || !win.awaitingSave)
                 return
@@ -327,6 +331,21 @@ ApplicationWindow {
         objectName: "addMenu"
         rightToLeft: win.rightToLeft
         onChosen: kind => backend.add(kind, viewport.dropPoint())
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    ExportMenu {
+        id: exportMenu
+        objectName: "exportMenu"
+        rightToLeft: win.rightToLeft
+        onChosen: format => {
+            if (format === "glb")
+                backend.chooseExportGltf()
+            else if (format === "stl")
+                backend.chooseExportStl()
+            else
+                backend.chooseExportObj()
+        }
         onClosed: viewport.forceActiveFocus()
     }
 

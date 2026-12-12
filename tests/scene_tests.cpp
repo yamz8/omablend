@@ -28,6 +28,9 @@ public:
     void openScene(const QString &folder) override { asked = "open", suggested = folder; }
     void saveScene(const QString &path) override { asked = "save", suggested = path; }
     void exportObj(const QString &path) override { asked = "export", suggested = path; }
+    void importObj(const QString &folder) override { asked = "import", suggested = folder; }
+    void exportGltf(const QString &path) override { asked = "export", suggested = path; }
+    void exportStl(const QString &path) override { asked = "export", suggested = path; }
     QString asked, suggested;
 };
 

@@ -68,12 +68,18 @@ struct SceneError {
         ExportOverScene, // file
         NoDialog,
         DialogFailed,    // the system's reason
+        ImportTooLarge,  // file, the limit in MB
+        ImportNoFaces,   // file
+        ImportBadIndex,  // file, line number
+        ImportBadVertex, // file, line number
+        ImportBusy,
     };
     Kind kind = None;
     QStringList args;
 };
 
 class FilePicker;
+struct ObjImport;
 
 // The scene: a list model of its objects for QML (`model: backend`), the
 // selection, undo, and the file it is saved in. Everything QML shows is a
@@ -107,6 +113,8 @@ class Backend : public QAbstractListModel {
     // Empty outside edit mode.
     Q_PROPERTY(QVariantMap editCounts READ editCounts NOTIFY elementsChanged)
     Q_PROPERTY(bool hasElements READ hasElements NOTIFY elementsChanged)
+    // Whether an OBJ chosen in the file dialog is still being read.
+    Q_PROPERTY(bool importing READ importing NOTIFY importingChanged)
 
 public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole };
@@ -154,6 +162,8 @@ public:
     QSet<int> coveredVertices() const;
     QSet<MeshEdge> coveredEdges() const;
     QSet<int> coveredFaces() const;
+
+    bool importing() const { return m_importing; }
 
     // Objects. Each call that changes the scene is one undo step. add() names
     // the object after its kind ("Cube", "Cube 2"), selects it, and returns
@@ -222,14 +232,26 @@ public:
     Q_INVOKABLE bool save();
     Q_INVOKABLE bool saveAs(const QString &path);
     Q_INVOKABLE bool exportObj(const QString &path);
+    // glTF as one binary .glb, and binary STL; see gltfexport.h and
+    // stlexport.h. Like exportObj, never over the scene's own file.
+    Q_INVOKABLE bool exportGltf(const QString &path);
+    Q_INVOKABLE bool exportStl(const QString &path);
+    // Adds the objects of a Wavefront OBJ file to the scene, as one undo
+    // step, and selects the last; see objimport.h. A file it refuses
+    // changes nothing. It reads the file before returning, so the window
+    // goes through chooseImportObj(), which reads it on another thread.
+    Q_INVOKABLE bool importObj(const QString &path);
 
     // The same through the desktop's file dialog, which answers later:
-    // finished() carries which action it was ("open", "save", "export") and
-    // whether it worked; a dialog the user dismissed finishes as not ok with
-    // no error.
+    // finished() carries which action it was ("open", "save", "export",
+    // "import") and whether it worked; a dialog the user dismissed finishes
+    // as not ok with no error. An import finishes once the file is read.
     Q_INVOKABLE void chooseOpen();
     Q_INVOKABLE void chooseSaveAs();
     Q_INVOKABLE void chooseExportObj();
+    Q_INVOKABLE void chooseExportGltf();
+    Q_INVOKABLE void chooseExportStl();
+    Q_INVOKABLE void chooseImportObj();
 
 signals:
     void countChanged();
@@ -243,6 +265,7 @@ signals:
     void editingChanged();
     void elementModeChanged();
     void elementsChanged();
+    void importingChanged();
 
 private:
     // The scene as an undo step keeps it: the objects, and the selection as a
@@ -279,6 +302,11 @@ private:
     void canceled();
     void dialogFailed(const QString &detail);
     QString dialogFolder() const;
+    using SceneWriter = bool (*)(const QVector<SceneObject> &, const QString &, QString *);
+    bool exportWith(const QString &path, SceneWriter write);
+    void startImport(const QString &path);
+    bool applyImport(const ObjImport &result);
+    void addObjects(QVector<SceneObject> objects);
 
     QVector<SceneObject> m_objects;
     int m_selectedId = -1;
@@ -305,4 +333,7 @@ private:
     QPointer<FilePicker> m_picker;
     // The choose* action waiting on the dialog, or empty.
     QString m_pendingAction;
+    // What an "export" through the dialog writes: "obj", "glb" or "stl".
+    QString m_exportFormat = QStringLiteral("obj");
+    bool m_importing = false;
 };

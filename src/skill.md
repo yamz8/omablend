@@ -1,16 +1,18 @@
 ---
 name: omablend
 description: |
-  Check and export Omablend 3D scenes (.omablend files) from the command line.
-  Use for ANY request to inspect, validate, or convert an .omablend scene, or to
-  turn one into a Wavefront OBJ for another 3D tool.
+  Check, export and import Omablend 3D scenes (.omablend files) from the
+  command line. Use for ANY request to inspect, validate, or convert an
+  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
+  another 3D tool or a 3D printer, or to turn an OBJ into a scene.
 ---
 
 # Omablend
 
 Omablend is a small keyboard-driven 3D modeler. A scene is one `.omablend`
 file: JSON listing objects, each with a name, the primitive it started as
-(`kind`: cube, sphere, cylinder, cone, torus, plane), a position, a rotation in
+(`kind`: cube, sphere, cylinder, cone, torus, plane, or `mesh` for one imported
+from another tool), a position, a rotation in
 degrees (Euler X, Y, Z), a scale, a colour, and its own polygon mesh. The scene
 is Y up, and a primitive at scale 1 is one unit across.
 
@@ -31,17 +33,33 @@ The mesh is in the object's own space, before its transform. Each face lists
 three or more vertex numbers, counting from 0, counter-clockwise as seen from
 outside; quads and larger polygons are kept as they are. Leave `mesh` out and
 the object gets its kind's primitive, which is also how version 1 files (which
-had no meshes) open. A face that names a vertex that doesn't exist, or one
-vertex twice, makes the file fail to open.
+had no meshes) open; a `mesh` object has no primitive and must carry its
+mesh. A face that names a vertex that doesn't exist, or one vertex twice,
+makes the file fail to open.
 
 You may write or edit the file directly. Then:
 
 1. Check it: `omablend check scene.omablend --json` validates the file and lists
    its objects. A problem names the object by its number, counting from 1.
-2. Export it when asked: `omablend export scene.omablend scene.obj --json`
-   writes the OBJ, with each object as its own group, its transform applied and
-   its faces as the polygons they are, and `scene.mtl` beside it with the
-   colours. `--json` reports the vertices, faces, and the triangles they make.
+2. Export it when asked: `omablend export scene.omablend <out> --json`, the
+   format named by the output's extension:
+   - `.obj` writes each object as its own group, its transform applied and its
+     faces as the polygons they are, and `scene.mtl` beside it with the
+     colours. `--json` reports the vertices, faces, and triangles.
+   - `.glb` writes binary glTF 2.0 in one file: a node per object keeping its
+     position, rotation and scale (not baked), triangles with smooth normals,
+     and a material per colour. Y up, metres, as the scene is.
+   - `.stl` writes binary STL for printing: the whole scene as one solid,
+     transforms baked in, turned Z up. One scene unit is one STL unit, which
+     slicers read as a millimetre, so scale the scene first if that matters.
+
+To bring a model in: `omablend import model.obj model.omablend --json` reads a
+Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
+named after it, centred on its own middle, coloured by its material's `Kd`
+when the `.mtl` is beside it. Texture coordinates, normals, lines and curves
+are left out. It refuses a file with no faces, a face naming a missing
+vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
+replace an existing scene unless given `--force`.
 
 ## Working with the person
 

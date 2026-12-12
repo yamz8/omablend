@@ -42,6 +42,12 @@ target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME edit_tests COMMAND edit_tests)
 set_tests_properties(edit_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Interchange: OBJ import, glTF and STL export, and the window's keys for them.
+add_executable(interchange_tests tests/interchange_tests.cpp src/resources.qrc)
+target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME interchange_tests COMMAND interchange_tests)
+set_tests_properties(interchange_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The command line as an agent uses it: the built binary, run with no display
 # and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
 add_executable(cli_tests tests/cli_tests.cpp)

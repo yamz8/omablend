@@ -1,0 +1,46 @@
+#pragma once
+
+#include <QString>
+#include <QVector>
+
+#include "backend.h"
+
+// Wavefront OBJ import: what Omablend can hold of a file another tool wrote.
+//
+// Read: `v` positions, `f` faces in every index form (`1`, `1/2`, `1/2/3`,
+// `1//3`, and negative indices counting back from the last vertex),
+// polygons of any size, `o` and `g` names, and `usemtl` with the `Kd`
+// colour (and `d` opacity) of the material in the file's `mtllib`, or in
+// the .mtl of the same name beside it.
+//
+// Ignored without failing: texture coordinates and normals (Omablend
+// works out its own), points, lines, curves and surfaces, smoothing groups,
+// and every other statement. A face that folds back on itself (fewer than
+// three distinct corners, or a corner twice) can't be a polygon and is
+// dropped. An object that uses several materials takes the colour of the
+// first.
+//
+// Each `o`, and each `g` after faces, starts an object named after it; a
+// file with neither is one object named after the file. An object's mesh
+// is in its own space, centred on its bounding box, with that centre as its
+// position, so it moves, rotates and scales about its middle.
+//
+// Refused, with nothing read: a file that can't be read, one larger than
+// maxObjBytes, a `v` whose coordinates aren't three finite numbers, a face
+// naming a vertex that doesn't exist, and a file with no faces at all.
+
+// 64 MiB: a little over a million triangles as most tools write them,
+// already more than the window draws comfortably, and well inside what one
+// undo step and a save can hold.
+constexpr qint64 maxObjBytes = 64ll * 1024 * 1024;
+
+struct ObjImport {
+    QVector<SceneObject> objects; // Ids left at 0 for the scene to give.
+    int droppedFaces = 0;         // Faces that folded back on themselves.
+    SceneError error;             // The file's name first, then the details.
+    bool ok() const { return error.kind == SceneError::None; }
+};
+
+// Reads the file. Touches nothing but the file and its .mtl, so it may run
+// on any thread.
+ObjImport readObj(const QString &path, qint64 limit = maxObjBytes);

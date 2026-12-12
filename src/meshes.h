@@ -40,6 +40,11 @@ constexpr float smoothAngle = 40;
 // app offers them.
 QStringList meshKinds();
 
+// The kind of an object whose mesh came from another tool's file rather
+// than from a primitive. It has no primitive to fall back on, so a scene
+// file must carry its mesh, and it isn't offered among meshKinds().
+inline const QString importedKind = QStringLiteral("mesh");
+
 // The primitive a new object of a kind starts as: one unit across, centered
 // on the origin, Y up. Empty for a kind that isn't one of meshKinds().
 PolyMesh makePrimitive(const QString &kind);

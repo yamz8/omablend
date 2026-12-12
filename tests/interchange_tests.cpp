@@ -1,0 +1,1141 @@
+// Interchange with other tools: Wavefront OBJ import, glTF and STL export,
+// each through the Backend, the file dialog and the window. The readers and
+// writers are checked against what their formats require, by reading what
+// they wrote back byte by byte, never against another tool.
+//
+// Tests run on Qt Quick's software renderer, where Qt Quick 3D draws nothing,
+// so the window tests only press keys and read the scene. Every window test
+// fails on any QML warning.
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMatrix4x4>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuaternion>
+#include <QVector4D>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtEndian>
+#include <QtTest>
+#include <clocale>
+#include <cmath>
+#include <cstring>
+
+#include "backend.h"
+#include "filepicker.h"
+#include "gltfexport.h"
+#include "meshedit.h"
+#include "meshes.h"
+#include "objexport.h"
+#include "objimport.h"
+#include "qmltypes.h"
+#include "scenefile.h"
+#include "stlexport.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+bool write(const QString &path, const QByteArray &data) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+
+QByteArray read(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Answers in place of the desktop's dialog: it keeps every request, named
+// for the format asked about, and the test answers the last one.
+class FakePicker : public FilePicker {
+public:
+    using FilePicker::FilePicker;
+    void openScene(const QString &folder) override { asked << "open", suggested << folder; }
+    void saveScene(const QString &path) override { asked << "save", suggested << path; }
+    void exportObj(const QString &path) override { asked << "obj", suggested << path; }
+    void importObj(const QString &folder) override { asked << "import", suggested << folder; }
+    void exportGltf(const QString &path) override { asked << "glb", suggested << path; }
+    void exportStl(const QString &path) override { asked << "stl", suggested << path; }
+
+    void choose(const QString &path) { emit chosen(QUrl::fromLocalFile(path)); }
+    void dismiss() { emit canceled(); }
+
+    QStringList asked, suggested;
+};
+
+bool near(const QVector3D &a, const QVector3D &b, float within = 1e-4f) { return (a - b).length() < within; }
+
+// Scale, then rotate, then translate, as Qt Quick 3D's Node does.
+QMatrix4x4 modelOf(const SceneObject &object) {
+    QMatrix4x4 model;
+    model.translate(object.position);
+    model.rotate(QQuaternion::fromEulerAngles(object.rotation));
+    model.scale(object.scale);
+    return model;
+}
+
+// How many steps undo holds, counted by taking them all back and redoing
+// them, which leaves the scene as it was.
+int undoSteps(Backend &backend) {
+    const int selected = backend.selectedId();
+    int steps = 0;
+    for (; backend.canUndo(); ++steps)
+        backend.undo();
+    for (int i = 0; i < steps; ++i)
+        backend.redo();
+    backend.select(selected);
+    return steps;
+}
+
+// The scene as the user sees it, to tell that a refusal changed nothing.
+struct State {
+    QVector<SceneObject> objects;
+    int selected = -1;
+    int steps = 0;
+    bool dirty = false;
+    explicit State(Backend &backend)
+        : objects(backend.objects()), selected(backend.selectedId()), steps(undoSteps(backend)), dirty(backend.dirty()) {}
+    bool operator==(const State &other) const {
+        return objects == other.objects && selected == other.selected && steps == other.steps && dirty == other.dirty;
+    }
+};
+
+// A scene with something of everything a writer must get right: a turned,
+// stretched cube, a mirrored sphere, and a mesh edited down to polygons of
+// several sizes.
+QVector<SceneObject> sampleScene() {
+    Backend backend;
+    const int cube = backend.add("cube");
+    backend.setTransform(cube, {1, 2, 3}, {10, 20, 30}, {1, 2, 0.5f});
+    backend.setColor(cube, QColor("#ff8000"));
+    const int sphere = backend.add("sphere");
+    backend.setTransform(sphere, {-2, 0, 1}, {0, 45, 0}, {-1, 1, 1});
+    backend.setColor(sphere, QColor("#0000ff"));
+    const int cylinder = backend.add("cylinder");
+    backend.setTransform(cylinder, {0, 1, -3}, {90, 0, 0}, {0.5f, 3, 0.5f});
+    backend.setColor(cylinder, QColor("#ff8000"));
+    return backend.objects();
+}
+
+// ---- glTF: the container as the specification lays it out.
+
+struct Glb {
+    QString problem; // Empty when the container is sound.
+    QJsonObject json;
+    QByteArray bin;
+    bool hasBin = false;
+};
+
+quint32 word(const QByteArray &bytes, qsizetype at) {
+    quint32 value = 0;
+    if (at >= 0 && at + 4 <= bytes.size())
+        memcpy(&value, bytes.constData() + at, 4);
+    return qFromLittleEndian(value);
+}
+
+float floatAt(const QByteArray &bytes, qsizetype at) {
+    const quint32 bits = word(bytes, at);
+    float value;
+    memcpy(&value, &bits, 4);
+    return value;
+}
+
+Glb parseGlb(const QByteArray &bytes) {
+    Glb glb;
+    auto fail = [&](const QString &why) {
+        glb.problem = why;
+        return glb;
+    };
+    if (bytes.size() < 20)
+        return fail("shorter than a header");
+    if (word(bytes, 0) != 0x46546C67)
+        return fail("no glTF magic");
+    if (word(bytes, 4) != 2)
+        return fail("not version 2");
+    if (word(bytes, 8) != quint32(bytes.size()))
+        return fail("header length is not the file's");
+    const quint32 jsonLength = word(bytes, 12);
+    if (word(bytes, 16) != 0x4E4F534A)
+        return fail("the first chunk is not JSON");
+    if (jsonLength % 4 || 20 + qsizetype(jsonLength) > bytes.size())
+        return fail("JSON chunk length unaligned or past the end");
+    const QByteArray json = bytes.mid(20, jsonLength);
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        return fail("JSON chunk doesn't parse: " + error.errorString());
+    // Padding is spaces, which the parser skips; anything else would be data.
+    for (qsizetype i = json.lastIndexOf('}') + 1; i < json.size(); ++i) {
+        if (json[i] != ' ')
+            return fail("JSON chunk padded with something other than spaces");
+    }
+    glb.json = document.object();
+    const qsizetype next = 20 + jsonLength;
+    if (next == bytes.size())
+        return glb;
+    if (next + 8 > bytes.size())
+        return fail("a partial chunk header after the JSON");
+    const quint32 binLength = word(bytes, next);
+    if (word(bytes, next + 4) != 0x004E4942)
+        return fail("the second chunk is not BIN");
+    if (binLength % 4 || next + 8 + qsizetype(binLength) != bytes.size())
+        return fail("BIN chunk length unaligned or not to the end");
+    glb.bin = bytes.mid(next + 8, binLength);
+    glb.hasBin = true;
+    return glb;
+}
+
+// Everything the specification asks of what this writer writes; empty when
+// it all holds.
+QString checkGltf(const Glb &glb) {
+    const QJsonObject &root = glb.json;
+    if (root.value("asset").toObject().value("version").toString() != "2.0")
+        return "asset.version is not 2.0";
+    for (auto it = root.begin(); it != root.end(); ++it) {
+        if (it.value().isArray() && it.value().toArray().isEmpty())
+            return "empty top-level array " + it.key();
+    }
+    const QJsonArray buffers = root.value("buffers").toArray();
+    if (buffers.size() > 1)
+        return "more than one buffer";
+    if (buffers.isEmpty() != !glb.hasBin)
+        return "a buffer without a BIN chunk, or the other way";
+    const qint64 bufferLength = buffers.isEmpty() ? 0 : buffers[0].toObject().value("byteLength").toInteger();
+    if (glb.hasBin && (bufferLength > glb.bin.size() || glb.bin.size() - bufferLength >= 4))
+        return "buffer length doesn't match the BIN chunk";
+    const QJsonArray views = root.value("bufferViews").toArray();
+    for (const QJsonValue &v : views) {
+        const QJsonObject view = v.toObject();
+        const qint64 offset = view.value("byteOffset").toInteger(), length = view.value("byteLength").toInteger();
+        if (view.value("buffer").toInt(-1) != 0 || offset % 4 || length < 1 || offset + length > bufferLength)
+            return "a buffer view out of its buffer";
+    }
+    const QJsonArray accessors = root.value("accessors").toArray();
+    const QHash<QString, int> components{{"SCALAR", 1}, {"VEC3", 3}};
+    for (const QJsonValue &a : accessors) {
+        const QJsonObject accessor = a.toObject();
+        const int viewIndex = accessor.value("bufferView").toInt(-1);
+        const int type = accessor.value("componentType").toInt();
+        const int count = accessor.value("count").toInt();
+        if (viewIndex < 0 || viewIndex >= views.size() || (type != 5126 && type != 5125) || count < 1
+            || !components.contains(accessor.value("type").toString()))
+            return "an accessor that isn't whole";
+        // Each accessor has its view to itself, packed tight.
+        if (qint64(count) * components.value(accessor.value("type").toString()) * 4
+            != views[viewIndex].toObject().value("byteLength").toInteger())
+            return "an accessor's count doesn't fill its view";
+    }
+    auto data = [&](int accessor, int element, int component) {
+        const QJsonObject a = accessors[accessor].toObject();
+        const qint64 offset = views[a.value("bufferView").toInt()].toObject().value("byteOffset").toInteger();
+        return offset + (qint64(element) * components.value(a.value("type").toString()) + component) * 4;
+    };
+    const QJsonArray materials = root.value("materials").toArray();
+    const QJsonArray meshes = root.value("meshes").toArray();
+    for (const QJsonValue &m : meshes) {
+        const QJsonArray primitives = m.toObject().value("primitives").toArray();
+        if (primitives.isEmpty())
+            return "a mesh with no primitives";
+        for (const QJsonValue &p : primitives) {
+            const QJsonObject primitive = p.toObject();
+            const QJsonObject attributes = primitive.value("attributes").toObject();
+            const int position = attributes.value("POSITION").toInt(-1);
+            const int normal = attributes.value("NORMAL").toInt(-1);
+            const int indices = primitive.value("indices").toInt(-1);
+            if (position < 0 || normal < 0 || indices < 0 || position >= accessors.size() || normal >= accessors.size()
+                || indices >= accessors.size())
+                return "a primitive without its accessors";
+            if (primitive.value("mode").toInt(4) != 4)
+                return "a primitive that isn't triangles";
+            const int material = primitive.value("material").toInt(-1);
+            if (material < 0 || material >= materials.size())
+                return "a primitive without a material";
+            const QJsonObject positions = accessors[position].toObject();
+            const int vertices = positions.value("count").toInt();
+            if (accessors[normal].toObject().value("count").toInt() != vertices)
+                return "normals and positions differ in count";
+            if (positions.value("componentType").toInt() != 5126 || positions.value("type").toString() != "VEC3")
+                return "positions aren't float triples";
+            // min and max are required on positions, and must be exact.
+            const QJsonArray low = positions.value("min").toArray(), high = positions.value("max").toArray();
+            if (low.size() != 3 || high.size() != 3)
+                return "positions without min and max";
+            for (int c = 0; c < 3; ++c) {
+                float lo = INFINITY, hi = -INFINITY;
+                for (int v = 0; v < vertices; ++v) {
+                    const float x = floatAt(glb.bin, data(position, v, c));
+                    lo = std::min(lo, x);
+                    hi = std::max(hi, x);
+                }
+                if (float(low[c].toDouble()) != lo || float(high[c].toDouble()) != hi)
+                    return "positions' min or max isn't the data's";
+            }
+            for (int v = 0; v < vertices; ++v) {
+                const QVector3D n(floatAt(glb.bin, data(normal, v, 0)), floatAt(glb.bin, data(normal, v, 1)),
+                                  floatAt(glb.bin, data(normal, v, 2)));
+                if (std::abs(n.length() - 1) > 1e-4f)
+                    return "a normal that isn't unit length";
+            }
+            const QJsonObject index = accessors[indices].toObject();
+            if (index.value("componentType").toInt() != 5125 || index.value("type").toString() != "SCALAR"
+                || index.value("count").toInt() % 3)
+                return "indices that aren't whole triangles";
+            for (int i = 0; i < index.value("count").toInt(); ++i) {
+                if (word(glb.bin, data(indices, i, 0)) >= quint32(vertices))
+                    return "an index past the vertices";
+            }
+        }
+    }
+    const QJsonArray nodes = root.value("nodes").toArray();
+    for (const QJsonValue &n : nodes) {
+        const QJsonObject node = n.toObject();
+        if (node.contains("mesh") && (node.value("mesh").toInt(-1) < 0 || node.value("mesh").toInt() >= meshes.size()))
+            return "a node with a mesh that isn't there";
+        const QJsonArray r = node.value("rotation").toArray();
+        if (r.size() != 4 || std::abs(QVector4D(r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble()).length() - 1) > 1e-5f)
+            return "a rotation that isn't a unit quaternion";
+    }
+    const QJsonArray scenes = root.value("scenes").toArray();
+    if (root.value("scene").toInt(-1) < 0 || root.value("scene").toInt() >= scenes.size())
+        return "no default scene";
+    for (const QJsonValue &s : scenes) {
+        for (const QJsonValue &n : s.toObject().value("nodes").toArray()) {
+            if (n.toInt(-1) < 0 || n.toInt() >= nodes.size())
+                return "a scene naming a node that isn't there";
+        }
+    }
+    return {};
+}
+
+double linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+
+// ---- STL.
+
+struct Stl {
+    QByteArray header;
+    quint32 count = 0;
+    QVector<QVector3D> normals;
+    QVector<std::array<QVector3D, 3>> triangles;
+};
+
+Stl parseStl(const QByteArray &bytes) {
+    Stl stl;
+    if (bytes.size() < 84)
+        return stl;
+    stl.header = bytes.left(80);
+    stl.count = word(bytes, 80);
+    for (qsizetype at = 84; at + 50 <= bytes.size(); at += 50) {
+        auto vector = [&](qsizetype from) {
+            return QVector3D(floatAt(bytes, from), floatAt(bytes, from + 4), floatAt(bytes, from + 8));
+        };
+        stl.normals << vector(at);
+        stl.triangles << std::array<QVector3D, 3>{vector(at + 12), vector(at + 24), vector(at + 36)};
+    }
+    return stl;
+}
+
+// The volume the triangles enclose, positive when they all face outward.
+double signedVolume(const Stl &stl) {
+    double volume = 0;
+    for (const auto &t : stl.triangles)
+        volume += QVector3D::dotProduct(t[0], QVector3D::crossProduct(t[1], t[2])) / 6.0;
+    return volume;
+}
+
+// ---- The window.
+
+QQuickItem *findItem(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = findItem(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// The real window with a fake file dialog, as main.cpp wires it.
+struct Window {
+    QTemporaryDir dir;
+    Translator translator;
+    Theme theme;
+    FakePicker picker;
+    Backend backend{&picker};
+    QQmlApplicationEngine engine;
+    QStringList warnings;
+    QQuickWindow *window = nullptr;
+
+    Window()
+        : translator((write(dir.filePath("language"), "en\n"), dir.filePath("language"))),
+          theme(dir.filePath("omarchy")) {
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+        QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+    }
+    ~Window() {
+        QCoreApplication::removeTranslator(&translator);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+    }
+
+    bool load() {
+        registerQmlTypes();
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return false;
+        window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window || !QTest::qWaitForWindowExposed(window))
+            return false;
+        window->requestActivate();
+        return QTest::qWaitForWindowActive(window);
+    }
+
+    QString path(const QString &name) const { return dir.filePath(name); }
+    QQuickItem *item(const QString &name) const {
+        if (auto *found = findItem(window->contentItem(), name))
+            return found;
+        auto *overlay = window->contentItem()->parentItem();
+        return overlay ? findItem(overlay, name) : nullptr;
+    }
+    QObject *menu() const { return window->findChild<QObject *>("exportMenu"); }
+    bool idle() const { return window->property("idle").toBool(); }
+    void key(Qt::Key key, Qt::KeyboardModifiers modifiers = {}) const { QTest::keyClick(window, key, modifiers); }
+    bool menuGone() const { return QTest::qWaitFor([this] { return !menu()->property("visible").toBool(); }); }
+    bool clean() const {
+        if (!warnings.isEmpty())
+            qWarning().noquote() << warnings.join('\n');
+        return warnings.isEmpty();
+    }
+};
+
+const QByteArray twoBoxes = "# Two boxes\n"
+                            "mtllib boxes.mtl\n"
+                            "o Left\n"
+                            "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+                            "usemtl red\n"
+                            "f 1 2 3 4\n"
+                            "o Right\n"
+                            "v 2 0 0\nv 4 0 0\nv 4 2 0\n"
+                            "usemtl blue\n"
+                            "f -3 -2 -1\n";
+const QByteArray boxesMtl = "newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1\nd 0.5\n";
+} // namespace
+
+class InterchangeTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+    }
+
+    // ---- OBJ import.
+
+    void importReadsEveryIndexForm() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("forms.obj");
+        QVERIFY(write(path, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0.5 1.5 0\n"
+                            "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\n"
+                            "f 1 2 3\n"
+                            "f 1/1 2/2 3/3\n"
+                            "f 1/1/1 2/2/1 3/3/1\n"
+                            "f 1//1 2//1 3//1\n"
+                            "f -5 -4 -3\n"
+                            "f 1 2 3 5 4\n"
+                            "f +1 +2 +3\n"));
+        const ObjImport result = readObj(path);
+        QVERIFY(result.ok());
+        QCOMPARE(result.objects.size(), 1);
+        const PolyMesh &mesh = result.objects[0].mesh;
+        QCOMPARE(mesh.vertices.size(), 5);
+        QCOMPARE(mesh.faces.size(), 7);
+        for (int f = 0; f < 5; ++f)
+            QCOMPARE(mesh.faces[f], (QVector<int>{0, 1, 2}));
+        QCOMPARE(mesh.faces[5], (QVector<int>{0, 1, 2, 4, 3}));
+        QCOMPARE(mesh.faces[6], (QVector<int>{0, 1, 2}));
+        QVERIFY(isValidMesh(mesh));
+        QCOMPARE(result.objects[0].kind, importedKind);
+    }
+
+    void importMakesAnObjectPerGroup() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));
+        QVERIFY(write(dir.filePath("boxes.mtl"), boxesMtl));
+        ObjImport result = readObj(dir.filePath("boxes.obj"));
+        QVERIFY(result.ok());
+        QCOMPARE(result.objects.size(), 2);
+        QCOMPARE(result.objects[0].name, QString("Left"));
+        QCOMPARE(result.objects[1].name, QString("Right"));
+        // Each takes only its own vertices, numbered from 0.
+        QCOMPARE(result.objects[0].mesh.vertices.size(), 4);
+        QCOMPARE(result.objects[1].mesh.vertices.size(), 3);
+        QCOMPARE(result.objects[1].mesh.faces, (QVector<QVector<int>>{{0, 1, 2}}));
+        QCOMPARE(result.objects[0].color, QColor(255, 0, 0));
+        QCOMPARE(result.objects[1].color, QColor(0, 0, 255, 128));
+
+        // `o` then `g` with no faces between names one object, after the
+        // `o`; a `g` after faces starts another.
+        QVERIFY(write(dir.filePath("named.obj"), "o Chair\ng Chair_wood\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+                                                 "g Seat\nf 3 2 1\n"));
+        result = readObj(dir.filePath("named.obj"));
+        QCOMPARE(result.objects.size(), 2);
+        QCOMPARE(result.objects[0].name, QString("Chair"));
+        QCOMPARE(result.objects[1].name, QString("Seat"));
+
+        // Neither: one object, named after the file. No .mtl: the default
+        // colour.
+        QVERIFY(write(dir.filePath("plain shape.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl gone\nf 1 2 3\n"));
+        result = readObj(dir.filePath("plain shape.obj"));
+        QCOMPARE(result.objects.size(), 1);
+        QCOMPARE(result.objects[0].name, QString("plain shape"));
+        QCOMPARE(result.objects[0].color, SceneObject().color);
+    }
+
+    void importFindsTheMtlBesideTheFile() {
+        // No mtllib line: the .mtl of the same name beside it.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("tri.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl green\nf 1 2 3\n"));
+        QVERIFY(write(dir.filePath("tri.mtl"), "newmtl green\r\nKa 0 0 0\r\nKd 0 0.5 0\r\n"));
+        const ObjImport result = readObj(dir.filePath("tri.obj"));
+        QCOMPARE(result.objects[0].color, QColor(0, 128, 0));
+    }
+
+    void importCentresEachObject() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));
+        const ObjImport result = readObj(dir.filePath("boxes.obj"));
+        QCOMPARE(result.objects[0].position, QVector3D(0.5f, 0.5f, 0));
+        QCOMPARE(result.objects[0].mesh.vertices[0], QVector3D(-0.5f, -0.5f, 0));
+        QCOMPARE(result.objects[1].position, QVector3D(3, 1, 0));
+        QCOMPARE(result.objects[1].mesh.vertices[2], QVector3D(1, 1, 0));
+        for (const SceneObject &object : result.objects) {
+            QCOMPARE(object.rotation, QVector3D());
+            QCOMPARE(object.scale, QVector3D(1, 1, 1));
+        }
+    }
+
+    void importIgnoresWhatItCantHold() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("extras.obj"), "v 0 0 0 1\nv 1 0 0 0.5 0.5 0.5\nv 0 1 0\nv 1 1 0\n"
+                                                  "vt 0 0\nvn 0 0 1\nvp 0.5\n"
+                                                  "s 1\ns off\n"
+                                                  "p 1\nl 1 2 3\n"
+                                                  "cstype bspline\ndeg 3\ncurv 0 1 1 2 3 4\nparm u 0 1\nend\n"
+                                                  "surf 0 1 0 1 1 2 3 4\n"
+                                                  "mg 1\nlod 1\nbevel off\nshadow_obj s.obj\n"
+                                                  "f 1 2 4 3\n"));
+        const ObjImport result = readObj(dir.filePath("extras.obj"));
+        QVERIFY(result.ok());
+        QCOMPARE(result.objects.size(), 1);
+        QCOMPARE(result.objects[0].mesh.faces.size(), 1);
+        QCOMPARE(result.objects[0].mesh.vertices.size(), 4);
+    }
+
+    void importReadsLinesAsWritten() {
+        // Windows line endings, comments at the start and the end of lines,
+        // tabs, and a statement continued over lines with a backslash.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("lines.obj"), "# made elsewhere\r\n"
+                                                 "o Joined # the name ends at the comment\r\n"
+                                                 "v\t0 0 0\r\n"
+                                                 "v 1 \\\r\n  0 0\r\n"
+                                                 "v 1 1 0   # corner\r\n"
+                                                 "v 0 1 0\r\n"
+                                                 "\r\n"
+                                                 "f 1 2 \\\n3 4\r\n"));
+        const ObjImport result = readObj(dir.filePath("lines.obj"));
+        QVERIFY(result.ok());
+        QCOMPARE(result.objects[0].name, QString("Joined"));
+        QCOMPARE(result.objects[0].mesh.faces, (QVector<QVector<int>>{{0, 1, 2, 3}}));
+        QCOMPARE(result.objects[0].position + result.objects[0].mesh.vertices[1], QVector3D(1, 0, 0));
+    }
+
+    void importReadsPointsWhateverTheLocale() {
+        // A Danish desktop writes 0,5; the file says 0.5 either way.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("p.obj"), "v 0.5 -1.25e1 3\nv 1.5 0 0\nv 0 1.5 0\nf 1 2 3\n"));
+        const QLocale before;
+        QLocale::setDefault(QLocale(QLocale::Danish, QLocale::Denmark));
+        const QByteArray cLocale = std::setlocale(LC_NUMERIC, nullptr);
+        std::setlocale(LC_NUMERIC, "da_DK.UTF-8");
+        const ObjImport result = readObj(dir.filePath("p.obj"));
+        std::setlocale(LC_NUMERIC, cLocale.constData());
+        QLocale::setDefault(before);
+        QVERIFY(result.ok());
+        const SceneObject &object = result.objects[0];
+        QCOMPARE(object.position + object.mesh.vertices[0], QVector3D(0.5f, -12.5f, 3));
+    }
+
+    void importDropsFacesThatFoldBack() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("folds.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+                                                 "f 1 2 2\n"        // Two corners: dropped.
+                                                 "f 1 1 2 3\n"      // A repeat in a row: kept as a triangle.
+                                                 "f 1 2 3 1\n"      // Closed on its start: the same.
+                                                 "f 1 2 1 3\n"));   // Folds back: dropped.
+        const ObjImport result = readObj(dir.filePath("folds.obj"));
+        QVERIFY(result.ok());
+        QCOMPARE(result.droppedFaces, 2);
+        QCOMPARE(result.objects[0].mesh.faces, (QVector<QVector<int>>{{0, 1, 2}, {0, 1, 2}}));
+        // What's left is a mesh the scene file takes back.
+        QVERIFY(isValidMesh(result.objects[0].mesh));
+    }
+
+    void importRefuses_data() {
+        QTest::addColumn<QByteArray>("contents");
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<QString>("line");
+        const QByteArray v = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";
+        QTest::newRow("no faces") << QByteArray(v + "l 1 2\n") << int(SceneError::ImportNoFaces) << QString();
+        QTest::newRow("empty") << QByteArray() << int(SceneError::ImportNoFaces) << QString();
+        QTest::newRow("only folded faces") << QByteArray(v + "f 1 2 2\n") << int(SceneError::ImportNoFaces) << QString();
+        QTest::newRow("index past the end") << QByteArray(v + "f 1 2 3\nf 1 2 9\n") << int(SceneError::ImportBadIndex) << "5";
+        QTest::newRow("index zero") << QByteArray(v + "f 0 1 2\n") << int(SceneError::ImportBadIndex) << "4";
+        QTest::newRow("negative past the start") << QByteArray(v + "f -1 -2 -4\n") << int(SceneError::ImportBadIndex) << "4";
+        QTest::newRow("not a number") << QByteArray(v + "f 1 two 3\n") << int(SceneError::ImportBadIndex) << "4";
+        QTest::newRow("short vertex") << QByteArray("v 1 2\n" + v + "f 2 3 4\n") << int(SceneError::ImportBadVertex) << "1";
+        QTest::newRow("comma vertex") << QByteArray(v + "v 0,5 1 2\nf 1 2 3\n") << int(SceneError::ImportBadVertex) << "4";
+        QTest::newRow("nan vertex") << QByteArray(v + "v nan 0 0\nf 1 2 3\n") << int(SceneError::ImportBadVertex) << "4";
+        QTest::newRow("infinite vertex") << QByteArray(v + "v 0 inf 0\nf 1 2 3\n") << int(SceneError::ImportBadVertex) << "4";
+    }
+
+    void importRefuses() {
+        // A file Omablend can't take changes nothing: not the objects, the
+        // selection, undo, or whether there is unsaved work.
+        QFETCH(QByteArray, contents);
+        QFETCH(int, kind);
+        QFETCH(QString, line);
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("bad.obj"), contents));
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
+        const State before(backend);
+        QVERIFY(!backend.importObj(dir.filePath("bad.obj")));
+        QVERIFY(State(backend) == before);
+        QCOMPARE(int(backend.errorKind().kind), kind);
+        QCOMPARE(backend.errorKind().args.first(), QString("bad.obj"));
+        if (!line.isEmpty())
+            QCOMPARE(backend.errorKind().args.value(1), line);
+        QVERIFY(backend.error().startsWith("bad.obj"));
+    }
+
+    void importRefusesWhatItCantRead() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        const State before(backend);
+        QVERIFY(!backend.importObj(dir.filePath("missing.obj")));
+        QVERIFY(State(backend) == before);
+        QCOMPARE(backend.errorKind().kind, SceneError::ReadFailed);
+        QVERIFY(backend.error().startsWith("Could not open missing.obj"));
+    }
+
+    void importRefusesAFileTooLarge() {
+        // Measured before it is read: a sparse file a byte over the limit
+        // takes no time to make, and none to refuse.
+        QTemporaryDir dir;
+        QFile huge(dir.filePath("huge.obj"));
+        QVERIFY(huge.open(QIODevice::WriteOnly));
+        QVERIFY(huge.resize(maxObjBytes + 1));
+        huge.close();
+        Backend backend;
+        backend.add("cube");
+        const State before(backend);
+        QVERIFY(!backend.importObj(huge.fileName()));
+        QVERIFY(State(backend) == before);
+        QCOMPARE(backend.errorKind().kind, SceneError::ImportTooLarge);
+        QCOMPARE(backend.error(), QString("huge.obj is larger than 64 MB, more than Omablend imports."));
+
+        // The limit holds whatever the file is.
+        QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));
+        QCOMPARE(readObj(dir.filePath("boxes.obj"), 64).error.kind, SceneError::ImportTooLarge);
+        QVERIFY(readObj(dir.filePath("boxes.obj"), twoBoxes.size()).ok());
+    }
+
+    void importIsOneStepAndSelectsTheLast() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));
+        Backend backend;
+        const int cube = backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
+        QSignalSpy counted(&backend, &Backend::countChanged);
+        QVERIFY(backend.importObj(dir.filePath("boxes.obj")));
+        QCOMPARE(counted.count(), 1);
+        QCOMPARE(backend.count(), 3);
+        QCOMPARE(backend.objects()[0].id, cube);
+        QCOMPARE(backend.selected().value("name").toString(), QString("Right"));
+        QVERIFY(backend.dirty());
+        // The scene keeps its file: an import adds to it, it doesn't open.
+        QCOMPARE(backend.fileName(), QString("scene.omablend"));
+        QCOMPARE(undoSteps(backend), 2);
+        backend.undo();
+        QCOMPARE(backend.count(), 1);
+        QVERIFY(!backend.dirty());
+        backend.redo();
+        QCOMPARE(backend.count(), 3);
+        // Ids are new, never those of objects the scene had.
+        QVERIFY(backend.objects()[1].id != cube && backend.objects()[2].id != cube);
+    }
+
+    void importLeavesEditModeAndADrag() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.previewTransform(cube, {1, 0, 0}, {}, {1, 1, 1});
+        QVERIFY(backend.importObj(dir.filePath("boxes.obj")));
+        // The drag became its own step before the import's.
+        QCOMPARE(undoSteps(backend), 3);
+        backend.undo();
+        QCOMPARE(backend.count(), 1);
+        QCOMPARE(backend.get(cube).value("position").value<QVector3D>(), QVector3D(1, 0, 0));
+
+        backend.select(cube);
+        backend.setEditing(true);
+        QVERIFY(backend.importObj(dir.filePath("boxes.obj")));
+        QVERIFY(!backend.editing());
+    }
+
+    void aRoundTripThroughObjKeepsTheGeometry() {
+        // Export bakes each transform in; import gives it back as a mesh
+        // about its middle. In the world, every corner is where it was, the
+        // faces are the same polygons, and a mirrored object's faces still
+        // face out.
+        QTemporaryDir dir;
+        Backend scene;
+        const QVector<SceneObject> sample = sampleScene();
+        for (const SceneObject &object : sample) {
+            const int id = scene.add(object.kind);
+            scene.setTransform(id, object.position, object.rotation, object.scale);
+            scene.setColor(id, object.color);
+        }
+        QVERIFY(scene.exportObj(dir.filePath("round.obj")));
+        Backend back;
+        QVERIFY(back.importObj(dir.filePath("round.obj")));
+        QCOMPARE(back.count(), scene.count());
+        for (int o = 0; o < scene.count(); ++o) {
+            const SceneObject &before = scene.objects()[o];
+            const SceneObject &after = back.objects()[o];
+            QCOMPARE(after.name, before.name);
+            QCOMPARE(after.color, before.color);
+            QCOMPARE(after.mesh.vertices.size(), before.mesh.vertices.size());
+            QCOMPARE(after.mesh.faces.size(), before.mesh.faces.size());
+            const QMatrix4x4 model = modelOf(before);
+            const bool mirrored = before.scale.x() * before.scale.y() * before.scale.z() < 0;
+            for (int f = 0; f < before.mesh.faces.size(); ++f) {
+                const QVector<int> &was = before.mesh.faces[f], &is = after.mesh.faces[f];
+                QCOMPARE(is.size(), was.size());
+                for (qsizetype i = 0; i < was.size(); ++i) {
+                    const qsizetype c = mirrored ? (was.size() - i) % was.size() : i;
+                    const QVector3D expected = model.map(before.mesh.vertices[was[c]]);
+                    const QVector3D got = after.position + after.mesh.vertices[is[i]];
+                    QVERIFY2(near(expected, got), qPrintable(QString("object %1 face %2").arg(o).arg(f)));
+                }
+            }
+        }
+
+        // What was imported saves and opens as it was.
+        QVERIFY(back.saveAs(dir.filePath("imported.omablend")));
+        Backend reopened;
+        QVERIFY(reopened.open(dir.filePath("imported.omablend")));
+        QCOMPARE(reopened.count(), back.count());
+        for (int o = 0; o < back.count(); ++o)
+            QVERIFY(reopened.objects()[o].sameContent(back.objects()[o]));
+    }
+
+    void anImportedMeshNeedsItsMeshInTheFile() {
+        QTemporaryDir dir;
+        const QByteArray scene = R"({"format": "omablend", "version": 2, "objects": [{"name": "A", "kind": "mesh",
+            "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": "#ffffff"}]})";
+        QVERIFY(write(dir.filePath("bare.omablend"), scene));
+        Backend backend;
+        QVERIFY(!backend.open(dir.filePath("bare.omablend")));
+        QCOMPARE(backend.errorKind().kind, SceneError::BadField);
+        QCOMPARE(backend.errorKind().args.last(), QString("mesh"));
+    }
+
+    // ---- glTF export.
+
+    void glbIsWellFormed() {
+        const QVector<SceneObject> objects = sampleScene();
+        GltfCounts counts;
+        const Glb glb = parseGlb(glbBytes(objects, &counts));
+        QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
+        const QString problem = checkGltf(glb);
+        QVERIFY2(problem.isEmpty(), qPrintable(problem));
+        QVERIFY(glb.hasBin);
+
+        // One node and one mesh per object, the transform on the node.
+        const QJsonArray nodes = glb.json.value("nodes").toArray();
+        QCOMPARE(nodes.size(), objects.size());
+        QCOMPARE(glb.json.value("meshes").toArray().size(), objects.size());
+        QCOMPARE(glb.json.value("scenes").toArray()[0].toObject().value("nodes").toArray().size(), objects.size());
+        int triangles = 0;
+        for (int o = 0; o < objects.size(); ++o) {
+            const SceneObject &object = objects[o];
+            const QJsonObject node = nodes[o].toObject();
+            QCOMPARE(node.value("name").toString(), object.name);
+            const QJsonArray t = node.value("translation").toArray(), s = node.value("scale").toArray(),
+                             r = node.value("rotation").toArray();
+            QCOMPARE(QVector3D(t[0].toDouble(), t[1].toDouble(), t[2].toDouble()), object.position);
+            QCOMPARE(QVector3D(s[0].toDouble(), s[1].toDouble(), s[2].toDouble()), object.scale);
+            // [x, y, z, w], the same turn as the scene's Euler angles.
+            const QQuaternion q(r[3].toDouble(), r[0].toDouble(), r[1].toDouble(), r[2].toDouble());
+            const QQuaternion expected = QQuaternion::fromEulerAngles(object.rotation);
+            QVERIFY(near(q.rotatedVector({1, 2, 3}), expected.rotatedVector({1, 2, 3})));
+            for (const QVector<int> &face : object.mesh.faces)
+                triangles += int(face.size()) - 2;
+        }
+        QCOMPARE(counts.triangles, triangles);
+        QCOMPARE(counts.objects, objects.size());
+
+        // A material per distinct colour, linear, not metal.
+        const QJsonArray materials = glb.json.value("materials").toArray();
+        QCOMPARE(materials.size(), 2);
+        QCOMPARE(counts.materials, 2);
+        const QJsonObject orange = materials[0].toObject().value("pbrMetallicRoughness").toObject();
+        const QJsonArray factor = orange.value("baseColorFactor").toArray();
+        QCOMPARE(factor.size(), 4);
+        QCOMPARE(factor[0].toDouble(), 1.0);
+        QVERIFY(std::abs(factor[1].toDouble() - linear(128 / 255.0)) < 1e-6);
+        QCOMPARE(factor[2].toDouble(), 0.0);
+        QCOMPARE(factor[3].toDouble(), 1.0);
+        QCOMPARE(orange.value("metallicFactor").toDouble(), 0.0);
+        const QJsonArray meshes = glb.json.value("meshes").toArray();
+        QCOMPARE(meshes[0].toObject().value("primitives").toArray()[0].toObject().value("material").toInt(), 0);
+        QCOMPARE(meshes[2].toObject().value("primitives").toArray()[0].toObject().value("material").toInt(), 0);
+        QCOMPARE(meshes[1].toObject().value("primitives").toArray()[0].toObject().value("material").toInt(), 1);
+    }
+
+    void glbOfNothingIsStillWellFormed() {
+        // An empty scene, and an object whose faces were all deleted: glTF
+        // forbids empty lists, so there are none, and no buffer at all.
+        const Glb empty = parseGlb(glbBytes({}));
+        QVERIFY2(empty.problem.isEmpty(), qPrintable(empty.problem));
+        QVERIFY2(checkGltf(empty).isEmpty(), qPrintable(checkGltf(empty)));
+        QVERIFY(!empty.hasBin);
+
+        SceneObject bare;
+        bare.name = "Bare";
+        const Glb glb = parseGlb(glbBytes({bare}));
+        QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
+        QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
+        QCOMPARE(glb.json.value("nodes").toArray().size(), 1);
+        QVERIFY(!glb.json.value("nodes").toArray()[0].toObject().contains("mesh"));
+        QVERIFY(!glb.json.contains("meshes"));
+    }
+
+    void glbKeepsTheMeshInItsOwnSpace() {
+        // Not baked: the positions are the mesh's own, before the transform.
+        QVector<SceneObject> objects = sampleScene().mid(0, 1);
+        const Glb glb = parseGlb(glbBytes(objects));
+        const QJsonObject positions = glb.json.value("accessors").toArray()[0].toObject();
+        QCOMPARE(positions.value("min").toArray(), (QJsonArray{-0.5, -0.5, -0.5}));
+        QCOMPARE(positions.value("max").toArray(), (QJsonArray{0.5, 0.5, 0.5}));
+    }
+
+    // ---- STL export.
+
+    void stlCountsItsTriangles() {
+        const QVector<SceneObject> objects = sampleScene();
+        int triangles = 0;
+        for (const SceneObject &object : objects)
+            for (const QVector<int> &face : object.mesh.faces)
+                triangles += int(face.size()) - 2;
+        int counted = 0;
+        const QByteArray bytes = stlBytes(objects, &counted);
+        QCOMPARE(counted, triangles);
+        QCOMPARE(bytes.size(), 84 + 50 * triangles);
+        const Stl stl = parseStl(bytes);
+        QCOMPARE(stl.count, quint32(triangles));
+        QVERIFY(!stl.header.startsWith("solid"));
+        QCOMPARE(stlBytes({}).size(), 84);
+    }
+
+    void stlFacetsFaceOutward() {
+        // Each closed object alone encloses a positive volume, so every
+        // facet faces out, mirrored or not; and each facet's normal is the
+        // one its corners make.
+        for (const SceneObject &object : sampleScene()) {
+            for (const QVector3D scale : {object.scale, object.scale * QVector3D(1, -1, 1), QVector3D(-1, -1, -1)}) {
+                SceneObject turned = object;
+                turned.scale = scale;
+                const Stl stl = parseStl(stlBytes({turned}));
+                QVERIFY2(signedVolume(stl) > 0, qPrintable(object.name));
+                for (int t = 0; t < stl.triangles.size(); ++t) {
+                    const auto &c = stl.triangles[t];
+                    const QVector3D cross = QVector3D::crossProduct(c[1] - c[0], c[2] - c[0]);
+                    if (cross.length() < 1e-6f)
+                        continue;
+                    QVERIFY(QVector3D::dotProduct(cross.normalized(), stl.normals[t]) > 0.999f);
+                }
+            }
+        }
+    }
+
+    void stlStandsZUp() {
+        // Up in the scene is up on the printer's bed, and the scene's front
+        // (+Z) faces the file's front (−Y). A turn, not a mirror.
+        SceneObject tall;
+        tall.mesh = makePrimitive("cube");
+        tall.position = {0, 5, 1};
+        const Stl stl = parseStl(stlBytes({tall}));
+        float low = INFINITY, high = -INFINITY, front = INFINITY;
+        for (const auto &t : stl.triangles) {
+            for (const QVector3D &c : t) {
+                low = std::min(low, c.z());
+                high = std::max(high, c.z());
+                front = std::min(front, c.y());
+            }
+        }
+        QCOMPARE(low, 4.5f);
+        QCOMPARE(high, 5.5f);
+        QCOMPARE(front, -1.5f);
+        QVERIFY(signedVolume(stl) > 0);
+    }
+
+    // ---- Through the Backend and its dialog.
+
+    void exportsNeverOverwriteTheScene() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.add("cube");
+        const QString scene = dir.filePath("scene.omablend");
+        QVERIFY(backend.saveAs(scene));
+        const QByteArray saved = read(scene);
+        QVERIFY(!backend.exportGltf(scene));
+        QCOMPARE(backend.errorKind().kind, SceneError::ExportOverScene);
+        QVERIFY(!backend.exportStl(scene));
+        QCOMPARE(backend.errorKind().kind, SceneError::ExportOverScene);
+        QCOMPARE(read(scene), saved);
+        QVERIFY(backend.exportGltf(dir.filePath("scene.glb")));
+        QVERIFY(backend.error().isEmpty());
+        QVERIFY(backend.exportStl(dir.filePath("scene.stl")));
+        QVERIFY(!backend.exportStl(dir.filePath("missing/scene.stl")));
+        QCOMPARE(backend.errorKind().kind, SceneError::ExportFailed);
+        // Nothing is left behind but the files asked for.
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), 3);
+        QVERIFY(!backend.dirty());
+    }
+
+    void theDialogExportsEachFormat() {
+        QTemporaryDir dir;
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("room.omablend")));
+        QSignalSpy finished(&backend, &Backend::finished);
+
+        backend.chooseExportGltf();
+        QCOMPARE(picker.asked.last(), QString("glb"));
+        QCOMPARE(picker.suggested.last(), dir.filePath("room.glb"));
+        // A name typed without an extension gets the format's.
+        picker.choose(dir.filePath("typed"));
+        QCOMPARE(finished.last(), (QVariantList{"export", true}));
+        QVERIFY(parseGlb(read(dir.filePath("typed.glb"))).problem.isEmpty());
+
+        backend.chooseExportStl();
+        QCOMPARE(picker.asked.last(), QString("stl"));
+        QCOMPARE(picker.suggested.last(), dir.filePath("room.stl"));
+        picker.choose(dir.filePath("typed"));
+        QCOMPARE(finished.last(), (QVariantList{"export", true}));
+        QCOMPARE(parseStl(read(dir.filePath("typed.stl"))).count, quint32(12));
+
+        // OBJ is still OBJ after the others.
+        backend.chooseExportObj();
+        QCOMPARE(picker.asked.last(), QString("obj"));
+        picker.choose(dir.filePath("typed"));
+        QVERIFY(QFile::exists(dir.filePath("typed.obj")));
+
+        backend.chooseExportStl();
+        picker.dismiss();
+        QCOMPARE(finished.last(), (QVariantList{"export", false}));
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void theDialogImportsOffTheWindowsThread() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("boxes.obj"), twoBoxes));
+        FakePicker picker;
+        Backend backend(&picker);
+        backend.add("cube");
+        QSignalSpy finished(&backend, &Backend::finished);
+        QSignalSpy importing(&backend, &Backend::importingChanged);
+
+        backend.chooseImportObj();
+        QCOMPARE(picker.asked.last(), QString("import"));
+        picker.choose(dir.filePath("boxes.obj"));
+        // Read elsewhere, and only added once the event loop hears back.
+        QVERIFY(backend.importing());
+        QCOMPARE(backend.count(), 1);
+        QVERIFY(finished.isEmpty());
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.last(), (QVariantList{"import", true}));
+        QVERIFY(!backend.importing());
+        QCOMPARE(importing.count(), 2);
+        QCOMPARE(backend.count(), 3);
+        QCOMPARE(undoSteps(backend), 2);
+
+        // A refusal finishes too, saying why, with the scene as it was.
+        QVERIFY(write(dir.filePath("empty.obj"), "v 0 0 0\n"));
+        const State before(backend);
+        backend.chooseImportObj();
+        picker.choose(dir.filePath("empty.obj"));
+        QTRY_COMPARE(finished.count(), 2);
+        QCOMPARE(finished.last(), (QVariantList{"import", false}));
+        QVERIFY(State(backend) == before);
+        QCOMPARE(backend.error(), QString("empty.obj has no faces to import."));
+
+        // Dismissed: nothing, and no error.
+        backend.chooseImportObj();
+        picker.dismiss();
+        QCOMPARE(finished.last(), (QVariantList{"import", false}));
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void theImportErrorFollowsTheLanguage() {
+        QTemporaryDir dir;
+        const QString language = dir.filePath("language");
+        QVERIFY(write(language, "da\n"));
+        Translator translator(language);
+        QCoreApplication::installTranslator(&translator);
+        QVERIFY(write(dir.filePath("bad.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 7\n"));
+        Backend backend;
+        connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
+        QVERIFY(!backend.importObj(dir.filePath("bad.obj")));
+        QCOMPARE(backend.error(), QString("bad.obj: linje 4 nævner et punkt, som filen ikke har."));
+        QSignalSpy errorChanged(&backend, &Backend::errorChanged);
+        QVERIFY(write(language, "en\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(errorChanged.count() > 0, 5000);
+        QCOMPARE(backend.error(), QString("bad.obj: line 4 names a vertex the file doesn't have."));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    // ---- The window.
+
+    void ctrlEOffersTheFormats() {
+        Window w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        QVERIFY(w.backend.saveAs(w.path("room.omablend")));
+
+        // Escape closes it, asking nothing.
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        QVERIFY(w.menu()->property("active").toBool());
+        QVERIFY(!w.idle());
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.menuGone());
+        QVERIFY(w.picker.asked.isEmpty());
+        QCOMPARE(w.backend.selectedId() >= 0, true);
+
+        // Down and Return: glTF, the second.
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.picker.asked, QStringList{"glb"});
+        QCOMPARE(w.picker.suggested.last(), w.path("room.glb"));
+        w.picker.choose(w.path("room.glb"));
+        QVERIFY(parseGlb(read(w.path("room.glb"))).problem.isEmpty());
+        QVERIFY(w.menuGone());
+
+        // A digit: STL, the third. Up from the first wraps to it too.
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_3);
+        QCOMPARE(w.picker.asked.last(), QString("stl"));
+        w.picker.choose(w.path("room.stl"));
+        QCOMPARE(parseStl(read(w.path("room.stl"))).count, quint32(12));
+        QVERIFY(w.menuGone());
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.picker.asked.last(), QString("stl"));
+        w.picker.dismiss();
+        QVERIFY(w.menuGone());
+
+        // A click picks one as well.
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(w.menu()->property("opened").toBool());
+        auto *obj = w.item("export_obj");
+        QVERIFY(obj);
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, obj->mapToScene({obj->width() / 2, obj->height() / 2}).toPoint());
+        QCOMPARE(w.picker.asked.last(), QString("obj"));
+        w.picker.dismiss();
+        QVERIFY(w.menuGone());
+        QVERIFY(w.idle());
+        // Exporting is not saving.
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.clean());
+    }
+
+    void ctrlIImportsAndWaits() {
+        Window w;
+        QVERIFY(w.load());
+        QVERIFY(write(w.path("boxes.obj"), twoBoxes));
+        w.backend.add("cube");
+        QVERIFY(w.backend.saveAs(w.path("room.omablend")));
+
+        // While the dialog is out, the window's keys wait, as for an open:
+        // what was made meanwhile would land between the scene and the
+        // import.
+        w.key(Qt::Key_I, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked, QStringList{"import"});
+        QVERIFY(!w.idle());
+        w.key(Qt::Key_D, Qt::ShiftModifier);
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        w.key(Qt::Key_E, Qt::ControlModifier);
+        QVERIFY(!w.menu()->property("visible").toBool());
+        QCOMPARE(w.backend.count(), 1);
+        w.picker.choose(w.path("boxes.obj"));
+        // And on while the file is read.
+        QVERIFY(w.backend.importing());
+        QVERIFY(!w.idle());
+        QTRY_VERIFY(w.idle());
+        QCOMPARE(w.backend.count(), 3);
+        QCOMPARE(w.backend.selected().value("name").toString(), QString("Right"));
+        QTRY_VERIFY(w.item("row2"));
+        QCOMPARE(w.backend.fileName(), QString("room.omablend"));
+        QVERIFY(w.backend.dirty());
+
+        // One Ctrl+Z takes the whole import back.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(!w.backend.dirty());
+
+        // Dismissed, the keys come back; a file it can't take says why.
+        w.key(Qt::Key_I, Qt::ControlModifier);
+        w.picker.dismiss();
+        QVERIFY(w.idle());
+        QVERIFY(write(w.path("bad.obj"), "v 0 0 0\nf 1 2 3\n"));
+        w.key(Qt::Key_I, Qt::ControlModifier);
+        w.picker.choose(w.path("bad.obj"));
+        QTRY_VERIFY(w.idle());
+        QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.item("statusError")->isVisible());
+        QCOMPARE(w.item("statusError")->property("text").toString(),
+                 QString("bad.obj: line 2 names a vertex the file doesn't have."));
+        QVERIFY(w.clean());
+    }
+};
+
+QTEST_MAIN(InterchangeTests)
+#include "interchange_tests.moc"

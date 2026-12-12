@@ -117,7 +117,8 @@ Popup {
                 { keys: "Ctrl+O", action: qsTr("Open a scene") },
                 { keys: "Ctrl+S", action: qsTr("Save") },
                 { keys: "Ctrl+Shift+S", action: qsTr("Save as") },
-                { keys: "Ctrl+E", action: qsTr("Export as OBJ") },
+                { keys: "Ctrl+E", action: qsTr("Export as OBJ, glTF, or STL") },
+                { keys: "Ctrl+I", action: qsTr("Import an OBJ") },
                 { keys: "?", action: qsTr("Show or hide the shortcuts") },
                 { keys: "Q", action: qsTr("Quit") }
             ]
