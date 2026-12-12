@@ -1,0 +1,202 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// Every key and mouse gesture the app answers, the window's and the
+// viewport's, grouped. The groups flow into as many columns as fit and the
+// whole scrolls, so it fits the window at its smallest.
+Popup {
+    id: help
+
+    property bool rightToLeft: false
+
+    // From the moment it starts to open until it starts to close. `opened`
+    // waits for the opening animation, and a key pressed meanwhile would
+    // reach the window, or the viewport, instead.
+    property bool active: false
+    onAboutToShow: {
+        active = true
+        scroller.contentY = 0
+    }
+    onAboutToHide: active = false
+
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(parent.width - 32, 980)
+    height: Math.min(parent.height - 32, implicitHeight)
+    modal: true
+    focus: true
+    padding: 20
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    background: Rectangle {
+        color: theme.background
+        border.color: theme.colors.selection
+        radius: theme.radius
+    }
+
+    Shortcut { sequence: "?"; enabled: help.active; onActivated: help.close() }
+    // The keyboard scrolls it too, when it doesn't fit.
+    Shortcut { sequence: "Down"; enabled: help.active; onActivated: help.scrollBy(40) }
+    Shortcut { sequence: "Up"; enabled: help.active; onActivated: help.scrollBy(-40) }
+    Shortcut { sequence: "PgDown"; enabled: help.active; onActivated: help.scrollBy(scroller.height - 40) }
+    Shortcut { sequence: "PgUp"; enabled: help.active; onActivated: help.scrollBy(40 - scroller.height) }
+
+    function scrollBy(delta) {
+        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, scroller.contentY + delta))
+    }
+
+
+    FontMetrics {
+        id: keyMetrics
+        font.bold: true
+    }
+
+    readonly property var groups: [
+        {
+            title: qsTr("Objects"),
+            keys: [
+                { keys: "Space", action: qsTr("Add an object") },
+                { keys: "Shift+D", action: qsTr("Duplicate the selected object") },
+                { keys: "Delete", action: qsTr("Remove the selected object") },
+                { keys: "Tab  ↓", action: qsTr("Select the next object") },
+                { keys: "Shift+Tab  ↑", action: qsTr("Select the previous object") },
+                { keys: "F2", action: qsTr("Rename the selected object") },
+                { keys: "Esc", action: qsTr("Clear the selection") },
+                { keys: qsTr("Click"), action: qsTr("Select an object") }
+            ]
+        },
+        {
+            title: qsTr("Move, rotate, scale"),
+            keys: [
+                { keys: "G", action: qsTr("Move the selected object") },
+                { keys: "R", action: qsTr("Rotate the selected object") },
+                { keys: "S", action: qsTr("Scale the selected object") },
+                { keys: "X  Y  Z", action: qsTr("Lock to an axis") },
+                { keys: "Ctrl", action: qsTr("Snap while held") },
+                { keys: qsTr("Return, click"), action: qsTr("Confirm") },
+                { keys: qsTr("Esc, right click"), action: qsTr("Cancel") }
+            ]
+        },
+        {
+            title: qsTr("View"),
+            keys: [
+                { keys: "1  3  7", action: qsTr("Front, side, and top view") },
+                { keys: "Home", action: qsTr("Show the whole scene") },
+                { keys: ".", action: qsTr("Frame the selected object") },
+                { keys: qsTr("Middle drag"), action: qsTr("Orbit") },
+                { keys: qsTr("Alt+drag"), action: qsTr("Orbit") },
+                { keys: qsTr("Shift+middle drag"), action: qsTr("Pan") },
+                { keys: qsTr("Wheel"), action: qsTr("Zoom") }
+            ]
+        },
+        {
+            title: qsTr("Scene"),
+            keys: [
+                { keys: "Ctrl+Z", action: qsTr("Undo") },
+                { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },
+                { keys: "Ctrl+N", action: qsTr("New scene") },
+                { keys: "Ctrl+O", action: qsTr("Open a scene") },
+                { keys: "Ctrl+S", action: qsTr("Save") },
+                { keys: "Ctrl+Shift+S", action: qsTr("Save as") },
+                { keys: "Ctrl+E", action: qsTr("Export as OBJ") },
+                { keys: "?", action: qsTr("Show or hide the shortcuts") },
+                { keys: "Q", action: qsTr("Quit") }
+            ]
+        }
+    ]
+
+    contentItem: ColumnLayout {
+        spacing: 12
+        // A popup is not an Item and doesn't inherit the window's
+        // mirroring, so its content opts in.
+        LayoutMirroring.enabled: help.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            text: qsTr("Keys and mouse")
+            font.pixelSize: 18
+            font.bold: true
+        }
+
+        Flickable {
+            id: scroller
+            objectName: "helpScroller"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            implicitHeight: flow.implicitHeight
+            contentWidth: width
+            contentHeight: flow.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            // Always shown when there is more, so it's clear there is.
+            readonly property bool scrolls: contentHeight > height + 1
+            ScrollBar.vertical: ScrollBar {
+                id: bar
+                objectName: "helpScrollBar"
+                policy: scroller.scrolls ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+
+            Flow {
+                id: flow
+                // Always clear of the scroll bar: making room only once it
+                // shows would narrow the columns, wrap more lines, and keep
+                // it showing for good.
+                x: bar.mirrored ? bar.width + 8 : 0
+                width: scroller.width - bar.width - 8
+                spacing: 24
+
+                Repeater {
+                    model: help.groups
+                    delegate: ColumnLayout {
+                        id: group
+                        required property var modelData
+                        // As many columns as fit: four on a wide window, two
+                        // at the smallest.
+                        width: Math.max(260, Math.floor((flow.width - flow.spacing * (help.columns - 1)) / help.columns))
+                        spacing: 6
+                        // The keys take the width of the widest in the group,
+                        // up to half of it; a longer one wraps.
+                        readonly property real keyWidth: Math.min(width * 0.5,
+                            Math.ceil(Math.max(...modelData.keys.map(line => keyMetrics.advanceWidth(line.keys)))) + 2)
+
+                        Label {
+                            text: group.modelData.title
+                            font.bold: true
+                            color: theme.accent
+                        }
+                        Repeater {
+                            model: group.modelData.keys
+                            delegate: RowLayout {
+                                id: line
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Label {
+                                    Layout.preferredWidth: group.keyWidth
+                                    Layout.alignment: Qt.AlignTop
+                                    text: line.modelData.keys
+                                    font.bold: true
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignLeft
+                                    Layout.alignment: Qt.AlignTop
+                                    text: line.modelData.action
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    readonly property int columns: Math.max(1, Math.min(4, Math.floor((width - 2 * padding + 24) / (260 + 24))))
+}

@@ -1,0 +1,93 @@
+import QtQuick
+import QtQuick.Controls
+
+// A field in the properties panel. It shows `shown` while it doesn't have the
+// keyboard, and hands what the user typed to `commit` on Return or when it
+// loses the keyboard; Escape puts the old text back. Its text is set rather
+// than bound, so a value that changes underneath (a translation switch, the
+// viewport dragging the object) never overwrites what the user is typing.
+TextField {
+    id: field
+
+    // What the field shows while nobody is typing in it.
+    property string shown
+    // Where the keyboard goes when editing ends.
+    property Item keyHome
+    // The object being edited, taken when the field gets the keyboard: a click
+    // in the list or the viewport can move the selection while the field
+    // still has it, and the edit belongs to the object it started on.
+    property int editId: -1
+    // The text when editing started. Only a text the user changed commits, so
+    // leaving a field untouched never makes an empty undo step or rounds the
+    // value to the decimals it is shown with.
+    property string startText
+
+    signal commit(int id, string text)
+
+    implicitHeight: 32
+    topPadding: 4
+    bottomPadding: 4
+    leftPadding: 8
+    rightPadding: 8
+    font.pixelSize: 13
+    verticalAlignment: TextInput.AlignVCenter
+    selectByMouse: true
+    color: theme.foreground
+    selectionColor: theme.accent
+    selectedTextColor: theme.accentForeground
+    placeholderTextColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.5)
+
+    // A compact box of its own: Material's field is 56 pixels tall, and the
+    // whole panel has to fit a window at its minimum size.
+    background: Rectangle {
+        radius: Math.min(4, theme.radius)
+        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06)
+        border.width: 1
+        border.color: field.activeFocus ? theme.accent : theme.colors.selection
+    }
+
+    Component.onCompleted: text = shown
+    onShownChanged: if (!activeFocus) text = shown
+
+    onActiveFocusChanged: {
+        if (activeFocus) {
+            editId = backend.selectedId
+            startText = text
+        } else {
+            finish()
+            editId = -1
+            text = shown
+        }
+    }
+    onEditingFinished: finish()
+    onAccepted: release()
+    Keys.onEscapePressed: {
+        text = startText
+        release()
+    }
+
+    // Selecting another object while typing ends the edit on the one it
+    // started on, so the field never shows one object's value for another.
+    Connections {
+        target: backend
+        function onSelectionChanged() {
+            if (field.activeFocus)
+                field.release()
+        }
+    }
+
+    function finish() {
+        if (editId < 0 || text === startText)
+            return
+        const typed = text
+        startText = typed
+        commit(editId, typed)
+    }
+
+    function release() {
+        if (keyHome)
+            keyHome.forceActiveFocus()
+        else
+            focus = false
+    }
+}

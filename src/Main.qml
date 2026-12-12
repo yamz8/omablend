@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 460
     visible: true
-    title: "Omablend"
+    title: qsTr("%1 — Omablend").arg((backend.fileName || qsTr("Untitled")) + (unsaved ? " ●" : ""))
     color: theme.background
 
     Material.theme: theme.light ? Material.Light : Material.Dark
@@ -20,9 +20,130 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
-    Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; onActivated: backend.add("cube", viewport.dropPoint()) }
+    // Whether there is work to lose. Every question before discarding work
+    // reads this one property.
+    property bool unsaved: backend.dirty
+
+    // The keyboard belongs to a text field or a popup: the window's
+    // single-key shortcuts, and the viewport's, are off, or typing a G in a
+    // name would start a move.
+    readonly property bool typing: activeFocusItem instanceof TextInput
+        || addMenu.active || help.active || unsavedDialog.active
+    // The window's own shortcuts also wait while the viewport drags out a
+    // transform: it owns Escape and Return then, and removing or swapping
+    // the object under the pointer mid-drag would pull it out from under it.
+    // And while a save through the file dialog is out, so nothing replaces
+    // what waits on it.
+    readonly property bool idle: !typing && viewport.mode === "" && !awaitingSave
+    // False only once the viewport says it can't draw; a viewport that
+    // doesn't say counts as drawing.
+    readonly property bool canRender: drawsIn(viewport)
+    function drawsIn(view) { return view.canRender !== false }
+
+    Shortcut { sequence: "Space"; enabled: win.idle; onActivated: win.openAddMenu() }
+    Shortcut {
+        sequences: ["Delete", "Backspace"]
+        enabled: win.idle && backend.selectedId >= 0
+        onActivated: backend.remove(backend.selectedId)
+    }
+    Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0; onActivated: backend.duplicate(backend.selectedId) }
+    Shortcut { sequences: ["Tab", "Down"]; enabled: win.idle; onActivated: backend.selectNext() }
+    // Shift+Tab arrives as Backtab.
+    Shortcut { sequences: ["Shift+Tab", "Backtab", "Up"]; enabled: win.idle; onActivated: backend.selectPrevious() }
+    Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
+    Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0; onActivated: backend.select(-1) }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: win.idle; onActivated: backend.redo() }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }
+    Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => backend.chooseOpen()) }
+    Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: backend.chooseSaveAs() }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: backend.chooseExportObj() }
+    Shortcut { sequence: "?"; enabled: win.idle; onActivated: help.open() }
+    Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
+
+    // Three rows of the object list stay visible however short the window.
+    readonly property int listMinimum: 104
+
+    readonly property bool pointerOverView: pointer.hovered
+
+    // At the pointer when it is over the viewport, else in the middle.
+    function openAddMenu() {
+        addMenu.openAt(pointerOverView ? viewport.mapToItem(null, pointer.point.position) : null)
+    }
+
+    // Unsaved work: `pending` is what to do once the user has answered, and
+    // `awaitingSave` that a save through the file dialog is still out. A
+    // save that fails or is dismissed drops what was waiting on it.
+    property var pending: null
+    property bool awaitingSave: false
+    property bool closeConfirmed: false
+
+    // Runs the action now when nothing would be lost, else asks first.
+    function whenSaved(action) {
+        if (!unsaved) {
+            action()
+            return
+        }
+        pending = action
+        unsavedDialog.open()
+    }
+
+    // Saves to the scene's file, or asks for one when it has none yet, then
+    // runs `then` (which may be null) only if the save went through.
+    function save(then) {
+        pending = null
+        if (backend.filePath === "") {
+            pending = then
+            awaitingSave = true
+            backend.chooseSaveAs()
+        } else if (backend.save() && then) {
+            then()
+        }
+    }
+
+    Connections {
+        target: backend
+        function onFinished(action, ok) {
+            if (action !== "save" || !win.awaitingSave)
+                return
+            const next = win.pending
+            win.awaitingSave = false
+            win.pending = null
+            if (ok && next)
+                next()
+        }
+    }
+
+    // A field the keyboard moves into (Tab, F2) scrolls into view when the
+    // window is too short to show them all.
+    onActiveFocusItemChanged: {
+        const field = activeFocusItem
+        if (!(field instanceof TextInput))
+            return
+        for (let up = field; up; up = up.parent) {
+            if (up === properties) {
+                const top = field.mapToItem(properties, 0, 0).y
+                const view = propertiesScroller
+                if (top < view.contentY)
+                    view.contentY = Math.max(0, top - 8)
+                else if (top + field.height > view.contentY + view.height)
+                    view.contentY = Math.min(view.contentHeight - view.height, top + field.height - view.height + 8)
+                return
+            }
+        }
+    }
+
+    // The close button and Q both end here.
+    onClosing: close => {
+        if (closeConfirmed || !unsaved)
+            return
+        close.accepted = false
+        whenSaved(() => {
+            win.closeConfirmed = true
+            win.close()
+        })
+    }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -31,53 +152,189 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        Viewport {
-            id: viewport
-            objectName: "viewport"
+        ColumnLayout {
             anchors.fill: parent
-            keysEnabled: !help.opened
+            spacing: 0
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    Viewport {
+                        id: viewport
+                        objectName: "viewport"
+                        anchors.fill: parent
+                        focus: true
+                        keysEnabled: !win.typing
+                        // The 3D view is the same in every language: only
+                        // the panels around it mirror.
+                        LayoutMirroring.enabled: false
+                        LayoutMirroring.childrenInherit: true
+
+                        // Where the pointer is, for the add menu.
+                        HoverHandler { id: pointer }
+                    }
+
+                    // A press in the view takes the keyboard back from a
+                    // field, so G, R and S answer. It sits above the viewport
+                    // and only watches: the viewport still gets the press.
+                    Item {
+                        anchors.fill: viewport
+                        PointHandler {
+                            acceptedButtons: Qt.AllButtons
+                            onActiveChanged: if (active && !viewport.activeFocus) viewport.forceActiveFocus()
+                        }
+                    }
+
+                    // Say plainly when there is nothing to see and why.
+                    Rectangle {
+                        objectName: "noRenderer"
+                        anchors.fill: parent
+                        visible: !win.canRender
+                        color: theme.background
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 48, 420)
+                            spacing: 8
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                text: qsTr("3D needs a GPU renderer")
+                                font.pixelSize: 18
+                                font.bold: true
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                text: qsTr("This display draws with Qt's software renderer, which can't show the scene. You can still add, edit, save and export objects.")
+                                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    color: theme.colors.selection
+                }
+
+                // The side panel: the objects, then the selected one's
+                // properties, which take the height they need and scroll
+                // when the window is too short for them.
+                Rectangle {
+                    Layout.preferredWidth: 280
+                    Layout.fillHeight: true
+                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03)
+
+                    ColumnLayout {
+                        id: sideColumn
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 8
+
+                        Label {
+                            text: qsTr("Objects")
+                            font.bold: true
+                        }
+                        ObjectList {
+                            objectName: "objectList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.minimumHeight: win.listMinimum
+                            keyHome: viewport
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: theme.colors.selection
+                        }
+
+                        Label {
+                            text: qsTr("Properties")
+                            font.bold: true
+                        }
+                        Flickable {
+                            id: propertiesScroller
+                            Layout.fillWidth: true
+                            // All it needs when there is room; else what the
+                            // list leaves it, scrolling the rest.
+                            Layout.preferredHeight: Math.min(properties.implicitHeight, sideColumn.height - win.listMinimum - 80)
+                            contentWidth: width
+                            contentHeight: properties.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            readonly property bool scrolls: contentHeight > height + 1
+                            ScrollBar.vertical: ScrollBar {
+                                id: propertiesBar
+                                policy: propertiesScroller.scrolls ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                            }
+
+                            // Room beside the fields for the scroll bar when
+                            // it shows.
+                            Item {
+                                width: propertiesScroller.width
+                                height: properties.implicitHeight
+                                PropertyPanel {
+                                    id: properties
+                                    objectName: "properties"
+                                    anchors.fill: parent
+                                    // Mirroring moves this margin to the left
+                                    // with the scroll bar.
+                                    anchors.rightMargin: propertiesScroller.scrolls ? propertiesBar.width + 4 : 0
+                                    keyHome: viewport
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            StatusLine {
+                Layout.fillWidth: true
+                mode: viewport.mode
+                axis: viewport.axis
+            }
         }
     }
 
-    Popup {
+    AddMenu {
+        id: addMenu
+        objectName: "addMenu"
+        rightToLeft: win.rightToLeft
+        onChosen: kind => backend.add(kind, viewport.dropPoint())
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    HelpOverlay {
         id: help
         objectName: "help"
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        focus: true
-        padding: 24
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
+        rightToLeft: win.rightToLeft
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    UnsavedDialog {
+        id: unsavedDialog
+        objectName: "unsavedDialog"
+        rightToLeft: win.rightToLeft
+        fileName: backend.fileName || qsTr("Untitled")
+        onSaveChosen: win.save(win.pending)
+        onDiscardChosen: {
+            const next = win.pending
+            win.pending = null
+            if (next)
+                next()
         }
-
-        ColumnLayout {
-            spacing: 8
-            // A popup is not an Item and doesn't inherit the window's
-            // mirroring, so its content opts in.
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-
-            Repeater {
-                model: [
-                    { keys: "Space", action: qsTr("Add a cube") },
-                    { keys: "?", action: qsTr("Show or hide the shortcuts") },
-                    { keys: "Q", action: qsTr("Quit") }
-                ]
-                delegate: RowLayout {
-                    required property var modelData
-                    spacing: 24
-
-                    Label {
-                        Layout.preferredWidth: 64
-                        text: modelData.keys
-                        color: theme.accent
-                        font.bold: true
-                    }
-                    Label { text: modelData.action }
-                }
-            }
-        }
+        onCancelled: win.pending = null
+        onClosed: viewport.forceActiveFocus()
     }
 }

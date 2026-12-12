@@ -1,3 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#FFD60A"/>
+  <rect width="64" height="64" rx="14" fill="#1d2029"/>
+  <!-- A cube seen from above a corner, lit from the top left. -->
+  <g stroke="#1d2029" stroke-width="1.5" stroke-linejoin="round">
+    <polygon points="32,10 52,21.5 32,33 12,21.5" fill="#FFEC85"/>
+    <polygon points="12,21.5 32,33 32,56 12,44.5" fill="#F0C400"/>
+    <polygon points="52,21.5 32,33 32,56 52,44.5" fill="#B38F00"/>
+  </g>
+  <!-- The selected corner, as a modeler marks it. -->
+  <circle cx="32" cy="33" r="4.5" fill="#ffffff" stroke="#1d2029" stroke-width="2"/>
 </svg>
