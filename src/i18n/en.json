@@ -246,5 +246,14 @@
   "Offset": "Offset",
   "Cut short at %1 faces, to stay within %2, the most one object can have.": "Cut short at %1 faces, to stay within %2, the most one object can have.",
   "Makes %1 vertices and %2 faces.": "Makes %1 vertices and %2 faces.",
-  "Press a modifier's button, once Tab is on it": "Press a modifier's button, once Tab is on it"
+  "Press a modifier's button, once Tab is on it": "Press a modifier's button, once Tab is on it",
+  "Play": "Play",
+  "Pause": "Pause",
+  "Loop": "Loop",
+  "Constant": "Constant",
+  "Linear": "Linear",
+  "Delete the selected keys": "Delete the selected keys",
+  "Start": "Start",
+  "End": "End",
+  "FPS": "FPS"
 }

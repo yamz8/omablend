@@ -246,5 +246,14 @@
   "Offset": "Forskydning",
   "Cut short at %1 faces, to stay within %2, the most one object can have.": "Afkortet ved %1 flader for at holde sig inden for %2, det meste et objekt kan have.",
   "Makes %1 vertices and %2 faces.": "Giver %1 punkter og %2 flader.",
-  "Press a modifier's button, once Tab is on it": "Tryk på en modifikators knap, når Tab står på den"
+  "Press a modifier's button, once Tab is on it": "Tryk på en modifikators knap, når Tab står på den",
+  "Play": "Afspil",
+  "Pause": "Pause",
+  "Loop": "Gentag",
+  "Constant": "Konstant",
+  "Linear": "Lineær",
+  "Delete the selected keys": "Slet de valgte nøgler",
+  "Start": "Start",
+  "End": "Slut",
+  "FPS": "FPS"
 }
