@@ -886,11 +886,13 @@ private slots:
         QCoreApplication::processEvents();
 
         // It is lit as the material preview is: the studio image for
-        // reflections, dimmer under the scene's lights, and the glow.
+        // reflections, dimmer under the scene's lights, and the glow from
+        // the objects' emission rather than Qt's own.
         auto *environment = view->property("environment").value<QObject *>();
         QVERIFY(environment);
         QVERIFY(environment->property("lightProbe").value<QObject *>());
-        QVERIFY(environment->property("glowEnabled").toBool());
+        QCOMPARE(QQmlListReference(environment, "effects").count(), 1);
+        QVERIFY(!environment->property("glowEnabled").toBool());
         QCOMPARE(environment->property("probeExposure").toFloat(), 0.35f);
         // Each mesh has its whole material and its shading; a light none.
         const int shiny = backend.objects().first().id;

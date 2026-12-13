@@ -1,0 +1,8 @@
+// Run on every opaque object, on top of its own material, for the glow's
+// pass: what it gives off by itself, its emission, and nothing of the light
+// that falls on it. Qt's EMISSIVE_LIGHT is meant to be this but stays black
+// in 6.12, so the material's own variable is read.
+void MAIN_FRAGMENT_AUGMENT()
+{
+    EMISSION = vec4(qt_global_emission, 1.0);
+}

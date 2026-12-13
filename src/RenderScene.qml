@@ -45,7 +45,10 @@ Q3D.View3D {
         aoDither: false
         // The material preview's studio image and glow.
         sceneLit: view.sceneLit
+        glow: emissionGlow.effect
     }
+    // What makes the glow, from the objects' emission alone.
+    EmissionGlow { id: emissionGlow }
 
     Q3D.PerspectiveCamera {
         id: renderCamera

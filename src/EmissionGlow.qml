@@ -1,0 +1,128 @@
+import QtQuick
+import QtQuick3D as Q3D
+import QtQuick3D.Helpers as Helpers
+
+// The glow around what is emissive, and only that: a lit surface never
+// glows, however bright its light makes it, and an emissive one glows in
+// its own colour in proportion to its emission, gently at 1 and strongly by
+// 5.
+//
+// Qt's own glow (ExtendedSceneEnvironment's) works from the finished
+// picture, where a white cube under a strong lamp is as bright as a red
+// ball glowing at 2.5, so no threshold could tell them apart. Here a pass
+// of its own draws the scene once more with every opaque object giving
+// only its emission (black where it has none, so it still hides what is
+// behind it), and the effect blurs that at a half, a quarter and an eighth
+// of the size and lays the three over the picture. Where nothing glows the
+// picture is left exactly as it was.
+//
+// Put it in the View3D and give its effect to StudioEnvironment's glow.
+Q3D.Node {
+    id: glow
+
+    readonly property alias effect: glowEffect
+    // How much of the emission comes back as glow, and how it is shared
+    // between the close, the middle and the wide halo.
+    property real intensity: 1.2
+    property real nearWeight: 0.4
+    property real midWeight: 0.5
+    property real farWeight: 0.5
+
+    // The blurred emission at one size, in half floats.
+    component GlowBuffer: Q3D.Buffer {
+        format: Q3D.Buffer.RGBA16F
+        textureFilterOperation: Q3D.Buffer.Linear
+        textureCoordOperation: Q3D.Buffer.ClampToEdge
+    }
+
+    Q3D.RenderPass {
+        id: emissionPass
+        clearColor: "black"
+        materialMode: Q3D.RenderPass.AugmentMaterial
+        augmentShader: "qrc:/emission.augment"
+        commands: [
+            Q3D.ColorAttachment { name: "EMISSION"; target: emissionTexture },
+            Q3D.DepthStencilAttachment {},
+            Q3D.RenderablesFilter { renderableTypes: Q3D.RenderablesFilter.Opaque }
+        ]
+    }
+    // Half floats, so an emission past 1 stays as strong as it is.
+    Q3D.RenderPassTexture { id: emissionTexture; format: Q3D.RenderPassTexture.RGBA16F }
+
+    Helpers.RenderOutputProvider {
+        id: emissionOutput
+        textureSource: Helpers.RenderOutputProvider.UserPassTexture
+        renderPass: emissionPass
+    }
+
+    Q3D.Effect {
+        id: glowEffect
+
+        property Q3D.TextureInput emission: Q3D.TextureInput {
+            texture: Q3D.Texture { textureProvider: emissionOutput }
+        }
+        // Where the composite reads the blurred sizes; BufferInput fills them.
+        readonly property Q3D.TextureInput glowNear: Q3D.TextureInput { texture: Q3D.Texture {} }
+        readonly property Q3D.TextureInput glowMid: Q3D.TextureInput { texture: Q3D.Texture {} }
+        readonly property Q3D.TextureInput glowFar: Q3D.TextureInput { texture: Q3D.Texture {} }
+        property vector2d blurDirection: Qt.vector2d(1, 0)
+        property real intensity: glow.intensity
+        property real nearWeight: glow.nearWeight
+        property real midWeight: glow.midWeight
+        property real farWeight: glow.farWeight
+
+        GlowBuffer { id: half; name: "half"; sizeMultiplier: 0.5 }
+        GlowBuffer { id: nearAcross; name: "nearAcross"; sizeMultiplier: 0.5 }
+        GlowBuffer { id: near; name: "near"; sizeMultiplier: 0.5 }
+        GlowBuffer { id: midAcross; name: "midAcross"; sizeMultiplier: 0.25 }
+        GlowBuffer { id: mid; name: "mid"; sizeMultiplier: 0.25 }
+        GlowBuffer { id: farAcross; name: "farAcross"; sizeMultiplier: 0.125 }
+        GlowBuffer { id: far; name: "far"; sizeMultiplier: 0.125 }
+
+        Q3D.Shader { id: downsampleShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowdownsample.frag" }
+        Q3D.Shader { id: blurShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowblur.frag" }
+        Q3D.Shader { id: compositeShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowcomposite.frag" }
+
+        // Each size is blurred across, then down, and the next is made from
+        // the one before, so the wide halo costs little.
+        passes: [
+            Q3D.Pass { shaders: [downsampleShader]; output: half },
+            Q3D.Pass {
+                shaders: [blurShader]
+                output: nearAcross
+                commands: [Q3D.BufferInput { buffer: half }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
+            },
+            Q3D.Pass {
+                shaders: [blurShader]
+                output: near
+                commands: [Q3D.BufferInput { buffer: nearAcross }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
+            },
+            Q3D.Pass {
+                shaders: [blurShader]
+                output: midAcross
+                commands: [Q3D.BufferInput { buffer: near }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
+            },
+            Q3D.Pass {
+                shaders: [blurShader]
+                output: mid
+                commands: [Q3D.BufferInput { buffer: midAcross }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
+            },
+            Q3D.Pass {
+                shaders: [blurShader]
+                output: farAcross
+                commands: [Q3D.BufferInput { buffer: mid }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(1, 0) }]
+            },
+            Q3D.Pass {
+                shaders: [blurShader]
+                output: far
+                commands: [Q3D.BufferInput { buffer: farAcross }, Q3D.SetUniformValue { target: "blurDirection"; value: Qt.vector2d(0, 1) }]
+            },
+            Q3D.Pass {
+                shaders: [compositeShader]
+                commands: [Q3D.BufferInput { buffer: near; sampler: "glowNear" },
+                           Q3D.BufferInput { buffer: mid; sampler: "glowMid" },
+                           Q3D.BufferInput { buffer: far; sampler: "glowFar" }]
+            }
+        ]
+    }
+}

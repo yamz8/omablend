@@ -24,6 +24,11 @@
         <file alias="StatusLine.qml">StatusLine.qml</file>
         <file alias="StudioEnvironment.qml">StudioEnvironment.qml</file>
         <file alias="StudioLight.qml">StudioLight.qml</file>
+        <file alias="EmissionGlow.qml">EmissionGlow.qml</file>
+        <file alias="emission.augment">emission.augment</file>
+        <file alias="glowdownsample.frag">glowdownsample.frag</file>
+        <file alias="glowblur.frag">glowblur.frag</file>
+        <file alias="glowcomposite.frag">glowcomposite.frag</file>
         <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="UnsavedDialog.qml">UnsavedDialog.qml</file>
         <file alias="VectorFields.qml">VectorFields.qml</file>

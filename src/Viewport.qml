@@ -228,6 +228,14 @@ Item {
             // theme's.
             preview: viewport.viewMode === "material"
             sceneLit: viewport.sceneLights
+            glow: (glowLoader.item as EmissionGlow)?.effect ?? null
+        }
+        // The glow's own pass over the scene costs a frame its time, so it
+        // is only there while the material preview shows it.
+        Q3D.Loader3D {
+            id: glowLoader
+            active: viewport.viewMode === "material"
+            sourceComponent: Component { EmissionGlow {} }
         }
 
         Q3D.PerspectiveCamera {

@@ -16,6 +16,7 @@
 #include <QImage>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlListReference>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -2332,7 +2333,7 @@ private slots:
         auto *environment = w.item("sceneView")->property("environment").value<QObject *>();
         QVERIFY(environment);
         QVERIFY(environment->property("lightProbe").value<QObject *>());
-        QVERIFY(environment->property("glowEnabled").toBool());
+        QCOMPARE(QQmlListReference(environment, "effects").count(), 1);
         QCOMPARE(environment->property("probeExposure").toFloat(), 0.35f);
 
         // A hidden light lights nothing: back to the studio.
@@ -2344,7 +2345,7 @@ private slots:
         QCOMPARE(view(), QString("solid"));
         QVERIFY(lit(false));
         QVERIFY(!environment->property("lightProbe").value<QObject *>());
-        QVERIFY(!environment->property("glowEnabled").toBool());
+        QCOMPARE(QQmlListReference(environment, "effects").count(), 0);
         QVERIFY(w.clean());
     }
 
