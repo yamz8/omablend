@@ -1,0 +1,57 @@
+#pragma once
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QVector>
+
+#include "animation.h"
+
+// Keyframe animation for the glTF export, kept apart from the exporter so it
+// needs nothing of the scene but each node's rest pose, tracks and parent.
+//
+// The export is flat, a node per object and no hierarchy, so a node's
+// motion can't be left to a parent node to carry. Instead every frame is
+// baked in world space: each node that moves at all over the range, by its
+// own tracks or carried by a moving ancestor, gets a translation, a rotation
+// and a scale sampler with one key per frame from timing.first to
+// timing.last, times in seconds from 0, LINEAR in between. Baking every frame
+// keeps Smooth and Constant eases as they look (to a frame) and keeps a
+// 720° turn two turns, which keys only at the scene's own keys would lose
+// to the quaternion's shorter way round.
+//
+// glTF's core has no way to animate visibility, a material or a light's or
+// camera's settings, so the Visible, Color, Metallic, Roughness, Emission,
+// Strength and FieldOfView channels are not exported: the file shows them as
+// the objects have them at rest.
+
+// One entry per exported node, in node order.
+struct AnimatedNode {
+    Pose rest;
+    QVector<Track> tracks;
+    // Index into the same list, or -1. A parent may come after its child.
+    int parent = -1;
+    // As SceneObject::hasMesh(): a light or a camera carried by a parent
+    // that scales keeps its own scale, as the viewport keeps it.
+    bool hasMesh = true;
+};
+
+// The world-space pose of every node at a frame, which may be between whole
+// frames: each node's own pose from its tracks (posed()), then carried by
+// how far its parent's shown pose is from the parent's rest pose, with
+// picking.cpp's carried(), parents first. So a chain carries all the way
+// down, and what is shown here is just what the viewport shows. A parent
+// link that loops back is treated as no parent. Only position, rotation and
+// scale are carried; the rest of each pose is posed() as it is.
+QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame);
+
+// Appends the animation of these nodes to a glTF document and its binary
+// buffer: pads `bin` to four bytes, appends the samplers' data to it, adds
+// the buffer views and accessors for it to `gltf` after any already there,
+// adds one animation named "Animation" to its "animations", and sets
+// buffers[0].byteLength to the buffer's new size (making the buffer if
+// there was none). nodeIndex[i] is the glTF node of nodes[i]; empty means
+// node i is nodes[i]; any other size adds nothing. A node whose pose never differs from its rest pose
+// over the range gets no channels, and when none moves nothing at all is
+// added. Returns how many nodes were animated.
+int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNode> &nodes,
+                    const QVector<int> &nodeIndex, const Timing &timing);

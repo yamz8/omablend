@@ -1,0 +1,224 @@
+#include "gltfanim.h"
+
+#include <QJsonArray>
+#include <QQuaternion>
+#include <QtEndian>
+#include <algorithm>
+#include <cstring>
+
+#include "lights.h"
+#include "picking.h"
+
+namespace {
+// glTF's number for a float component.
+constexpr int Float = 5126;
+
+void append(QByteArray *bytes, float value) {
+    quint32 bits;
+    memcpy(&bits, &value, 4);
+    bits = qToLittleEndian(bits);
+    bytes->append(reinterpret_cast<const char *>(&bits), 4);
+}
+
+bool samePlace(const Pose &a, const Pose &b) {
+    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale;
+}
+
+// As the exporter writes a node's rotation, so a baked key and the node's
+// own rotation agree.
+QQuaternion quaternion(const QVector3D &euler) { return QQuaternion::fromEulerAngles(euler).normalized(); }
+
+// One node's baked keys, a value per frame.
+struct Baked {
+    bool moving = false;
+    QVector<QVector3D> translations, scales;
+    QVector<QQuaternion> rotations;
+
+    void add(const QVector3D &translation, QQuaternion rotation, const QVector3D &scale) {
+        // q and -q are the same turn, but a player interpolating from one
+        // to the other goes the long way round; keeping each key on the
+        // previous one's side keeps every step the short one.
+        if (!rotations.isEmpty() && QQuaternion::dotProduct(rotations.last(), rotation) < 0)
+            rotation = -rotation;
+        translations << translation;
+        rotations << rotation;
+        scales << scale;
+    }
+};
+} // namespace
+
+QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame) {
+    const qsizetype count = nodes.size();
+    QVector<Pose> poses(count);
+    // 0: not reached yet, 1: on the chain being walked, 2: done.
+    QVector<char> state(count, 0);
+    QVector<qsizetype> chain;
+    // carried() works on scene objects; these carry only what it reads, and
+    // are reused so a frame allocates next to nothing.
+    SceneObject start, before, after;
+    const QString meshKind = QStringLiteral("cube");
+
+    for (qsizetype i = 0; i < count; ++i) {
+        if (state[i] == 2)
+            continue;
+        // Walk up to an ancestor already done, or the top, and then work back
+        // down, so every parent is done before its children.
+        chain.clear();
+        qsizetype at = i;
+        while (at >= 0 && at < count && state[at] == 0) {
+            state[at] = 1;
+            chain << at;
+            at = nodes[at].parent;
+        }
+        for (qsizetype k = chain.size() - 1; k >= 0; --k) {
+            const qsizetype index = chain[k];
+            const AnimatedNode &node = nodes[index];
+            Pose pose = posed(node.rest, node.tracks, frame);
+            const int parent = node.parent;
+            // A parent still on the chain means the links loop; the link
+            // that closes the loop counts for nothing.
+            if (parent >= 0 && parent < count && state[parent] == 2) {
+                const Pose &parentRest = nodes[parent].rest;
+                const Pose &parentShown = poses[parent];
+                if (!samePlace(parentRest, parentShown)) {
+                    start.kind = node.hasMesh ? meshKind : cameraKind;
+                    start.position = pose.position;
+                    start.rotation = pose.rotation;
+                    start.scale = pose.scale;
+                    before.position = parentRest.position;
+                    before.rotation = parentRest.rotation;
+                    before.scale = parentRest.scale;
+                    after.position = parentShown.position;
+                    after.rotation = parentShown.rotation;
+                    after.scale = parentShown.scale;
+                    const SceneObject moved = carried(start, before, after);
+                    pose.position = moved.position;
+                    pose.rotation = moved.rotation;
+                    pose.scale = moved.scale;
+                }
+            }
+            poses[index] = pose;
+            state[index] = 2;
+        }
+    }
+    return poses;
+}
+
+int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNode> &nodes,
+                    const QVector<int> &nodeIndex, const Timing &timing) {
+    // A node list the indices don't match can't say where anything goes.
+    if (!nodeIndex.isEmpty() && nodeIndex.size() != nodes.size())
+        return 0;
+    const int frames = std::max(1, timing.last - timing.first + 1);
+    const double fps = std::max(timing.fps, 1);
+
+    // A node is baked from the first frame where it isn't at rest; the
+    // frames before are its rest pose, filled in then, so nothing is kept
+    // for a node that never moves.
+    QVector<Baked> baked(nodes.size());
+    for (int k = 0; k < frames; ++k) {
+        const QVector<Pose> poses = posesAt(nodes, timing.first + k);
+        for (qsizetype i = 0; i < nodes.size(); ++i) {
+            const Pose &pose = poses[i];
+            const Pose &rest = nodes[i].rest;
+            Baked &node = baked[i];
+            if (!node.moving) {
+                if (samePlace(pose, rest))
+                    continue;
+                node.moving = true;
+                node.translations.reserve(frames);
+                node.rotations.reserve(frames);
+                node.scales.reserve(frames);
+                for (int before = 0; before < k; ++before)
+                    node.add(rest.position, quaternion(rest.rotation), rest.scale);
+            }
+            node.add(pose.position, quaternion(pose.rotation), pose.scale);
+        }
+    }
+    int animated = 0;
+    for (const Baked &node : baked)
+        animated += node.moving;
+    if (!animated)
+        return 0;
+
+    QJsonArray views = gltf->value("bufferViews").toArray();
+    QJsonArray accessors = gltf->value("accessors").toArray();
+    // Each accessor gets a view of its own over what was just appended. An
+    // animation's views have no target: they are neither vertices nor
+    // indices.
+    auto accessor = [&](qsizetype from, int count, const char *type) {
+        views << QJsonObject{{"buffer", 0}, {"byteOffset", int(from)}, {"byteLength", int(bin->size() - from)}};
+        accessors << QJsonObject{{"bufferView", int(views.size() - 1)}, {"componentType", Float},
+                                 {"count", count}, {"type", type}};
+        return int(accessors.size() - 1);
+    };
+
+    // Whatever is in the buffer already, each view starts on four bytes.
+    while (bin->size() % 4)
+        bin->append('\0');
+
+    // One time line for every sampler. A sampler's input must say its min
+    // and max, which are the floats as written.
+    qsizetype from = bin->size();
+    float lastTime = 0;
+    for (int k = 0; k < frames; ++k) {
+        lastTime = float(k / fps);
+        append(bin, lastTime);
+    }
+    const int times = accessor(from, frames, "SCALAR");
+    QJsonObject timeAccessor = accessors[times].toObject();
+    timeAccessor.insert("min", QJsonArray{0.0});
+    timeAccessor.insert("max", QJsonArray{double(lastTime)});
+    accessors[times] = timeAccessor;
+
+    QJsonArray channels, samplers;
+    auto sampler = [&](int output, int node, const char *path) {
+        samplers << QJsonObject{{"input", times}, {"output", output}, {"interpolation", "LINEAR"}};
+        channels << QJsonObject{{"sampler", int(samplers.size() - 1)},
+                                {"target", QJsonObject{{"node", node}, {"path", path}}}};
+    };
+    auto vectors = [&](const QVector<QVector3D> &values) {
+        const qsizetype start = bin->size();
+        for (const QVector3D &v : values) {
+            append(bin, v.x());
+            append(bin, v.y());
+            append(bin, v.z());
+        }
+        return accessor(start, int(values.size()), "VEC3");
+    };
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        const Baked &node = baked[i];
+        if (!node.moving)
+            continue;
+        const int target = nodeIndex.isEmpty() ? int(i) : nodeIndex[i];
+        sampler(vectors(node.translations), target, "translation");
+
+        // Qt's quaternion is scalar first; glTF's puts it last.
+        from = bin->size();
+        for (const QQuaternion &q : node.rotations) {
+            append(bin, q.x());
+            append(bin, q.y());
+            append(bin, q.z());
+            append(bin, q.scalar());
+        }
+        sampler(accessor(from, int(node.rotations.size()), "VEC4"), target, "rotation");
+
+        sampler(vectors(node.scales), target, "scale");
+    }
+
+    QJsonArray animations = gltf->value("animations").toArray();
+    animations << QJsonObject{{"name", "Animation"}, {"channels", channels}, {"samplers", samplers}};
+    gltf->insert("bufferViews", views);
+    gltf->insert("accessors", accessors);
+    gltf->insert("animations", animations);
+
+    QJsonArray buffers = gltf->value("buffers").toArray();
+    QJsonObject buffer = buffers.isEmpty() ? QJsonObject() : buffers[0].toObject();
+    buffer.insert("byteLength", int(bin->size()));
+    if (buffers.isEmpty())
+        buffers << buffer;
+    else
+        buffers[0] = buffer;
+    gltf->insert("buffers", buffers);
+    return animated;
+}
