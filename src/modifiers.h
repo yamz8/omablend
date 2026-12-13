@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "meshes.h"
+#include "subdivision.h"
 
 struct SceneObject;
 
@@ -27,8 +28,13 @@ struct SceneObject;
 // scale is taken out of it: in the mesh's own space copy i moves
 // i * offset / scale, and an axis scaled to nothing moves none. A table leg
 // scaled to 0.1 across with an offset of 2.2 has its copy 2.2 units away.
+//
+// Subdivision smooths the mesh as it stands at that point in the list by
+// Catmull-Clark, levels times (see subdivision.h): each level turns every
+// face of n corners into n quads, so a cube's 6 faces become 24, 96, 384.
+// It replaces the mesh rather than adding to it.
 struct Modifier {
-    enum Type { Mirror, Array };
+    enum Type { Mirror, Array, Subdivision };
 
     Type type = Mirror;
     bool enabled = true;
@@ -37,20 +43,27 @@ struct Modifier {
     // An array's copies, counting the original, and the step between them.
     int count = 2;
     QVector3D offset{1, 0, 0};
+    // A subdivision's levels, 1 to maxSubdivisionLevel.
+    int levels = 1;
 
     bool operator==(const Modifier &other) const {
         return type == other.type && enabled == other.enabled && axes[0] == other.axes[0]
-            && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset;
+            && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
+            && levels == other.levels;
     }
     bool operator!=(const Modifier &other) const { return !(*this == other); }
 };
 
 // The limits. An array of 100 is far more than a scene needs; more
 // modifiers on one object than maxModifiers are refused, as is an offset
-// further than maxArrayOffset. Arrays stacked on arrays multiply, so the
+// further than maxArrayOffset. Arrays stacked on arrays multiply, and each
+// level of subdivision has four times the faces of the last, so the
 // evaluated mesh is capped too: evaluation stops adding copies once the
 // next one would take it past maxEvaluatedFaces faces or
-// maxEvaluatedVertices vertices, and says it was cut short.
+// maxEvaluatedVertices vertices, and a subdivision stops at the highest
+// level that stays within both, worked out before any of it is made
+// (level 0, the mesh as it was, if even one level wouldn't fit). Either
+// way it says it was cut short.
 constexpr int maxModifiers = 16;
 constexpr int maxArrayCount = 100;
 constexpr float maxArrayOffset = 10000;
@@ -60,23 +73,38 @@ constexpr int maxEvaluatedVertices = 1000000;
 // be welded to its copy.
 constexpr float mirrorWeld = 1e-4f;
 
-// "mirror" and "array", as files and QML name them; false for anything else.
+// "mirror", "array" and "subdivision", as files and QML name them; false
+// for anything else.
 QString modifierTypeName(Modifier::Type type);
 bool modifierTypeFromName(const QString &name, Modifier::Type *type);
 
 // The enabled modifiers of the list applied to base, in order, for an
-// object of this scale. The result starts with base's vertices and faces in
-// their own order, the copies after them, so a vertex or face number of the
-// base names the same one in the result. cut, if given, says whether a
-// limit stopped it adding copies.
+// object of this scale. The result's first vertices are base's, one for
+// one and in their order, so a vertex number of the base names the vertex
+// made from it: the same point after a mirror or an array, which add their
+// copies after the base, and the point moved toward the smooth surface
+// after a subdivision. Faces keep their numbers only while no subdivision
+// has run: a mirror or an array puts the base's faces first, but a
+// subdivision replaces every face with its quads. Nothing outside the
+// modifiers relies on either: edit mode, its overlay and element picking
+// work on the base mesh itself. cut, if given, says whether a limit stopped
+// it adding copies or levels; subdividedOut, whether a subdivision made at
+// least one level.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
-                        bool *cut = nullptr);
+                        bool *cut = nullptr, bool *subdividedOut = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // modifiers applied. With none enabled it is the object's mesh itself,
 // sharing its data. The result is kept with the object and worked out again
 // only when its mesh, its modifiers or its scale change.
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
+
+// How the object is drawn and exported: its own shading, except that Auto
+// draws a mesh its modifiers subdivided (by at least one level) smooth, as
+// the smoothing asks for, where the angle rule would leave a low level
+// faceted. Flat and Smooth are as chosen, and the setting itself, which the
+// panel and the file show, stays Auto.
+Shading drawnShading(const SceneObject &object);
 
 // What evaluatedMesh() keeps with an object: the inputs it was worked out
 // from, to tell whether it still holds, and the result.
@@ -86,4 +114,5 @@ struct EvaluatedMeshCache {
     QVector3D scale;
     PolyMesh result;
     bool cut = false;
+    bool subdivided = false;
 };

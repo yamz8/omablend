@@ -72,7 +72,8 @@ the `mesh` the file holds:
 ```json
 "modifiers": [
   {"type": "mirror", "axes": [true, false, false]},
-  {"type": "array", "count": 4, "offset": [2.2, 0, 0], "enabled": false}
+  {"type": "array", "count": 4, "offset": [2.2, 0, 0], "enabled": false},
+  {"type": "subdivision", "levels": 2}
 ]
 ```
 
@@ -84,13 +85,21 @@ the `mesh` the file holds:
   copy *i* moved *i* × `offset`. The offset is in scene units along the
   object's own axes, whatever its scale: a leg scaled to 0.1 across with
   offset `[2.2, 0, 0]` has its copy 2.2 units away.
+- `subdivision` smooths the mesh as it stands at that point in the list by
+  Catmull-Clark, `levels` times (a whole number, 1 to 4): each level splits
+  every face of n corners into n quads and rounds the shape, so a cube
+  becomes 24, 96, 384 faces and reads as a ball. Put it after a mirror to
+  smooth across the seam; before an array to repeat the smooth shape. With
+  `shading` left at `auto` a subdivided object is drawn and exported smooth.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
 
-Arrays stacked on arrays multiply; past 250,000 faces (or 1,000,000
-vertices) an object's copies stop there. An unknown `type`, a missing field
-or one of the other type's, a count outside 1 to 100, an offset beyond
-10,000, more than 16 modifiers, or modifiers on a light or a camera make
+Arrays stacked on arrays multiply, and each subdivision level has four
+times the faces; past 250,000 faces (or 1,000,000 vertices) an object's
+copies stop there, and a subdivision stops at the highest level that fits
+(none, if even one wouldn't). An unknown `type`, a missing field or another
+type's, a count outside 1 to 100, an offset beyond 10,000, levels outside 1
+to 4, more than 16 modifiers, or modifiers on a light or a camera make
 the file fail to check, naming the object and the modifier (both counted
 from 1).
 
@@ -147,7 +156,7 @@ You may write or edit the file directly. Then:
    with `camera` (`fov`, and `active` for the one that renders); an object
    with modifiers with `modifiers` (each with `enabled` spelled out) and
    `evaluated` (`vertices` and `faces` with the modifiers applied, and `cut`
-   when a limit stopped the copies), its own `vertices` and `faces` being
+   when a limit stopped the copies or the levels), its own `vertices` and `faces` being
    the mesh's before them; a child
    with `parent`, its parent's place in the list; and the
    scene's `render` settings. A problem names the object by its number,

@@ -1800,8 +1800,9 @@ private slots:
         QCOMPARE(undoSteps(w.backend), start + 1);
         QVERIFY(w.item("addArray")->hasActiveFocus());
 
-        // On past the card's switch, Apply and Remove to the count.
-        for (int i = 0; i < 4; ++i)
+        // On past + Subdivision, then the card's switch, Apply and Remove
+        // to the count.
+        for (int i = 0; i < 5; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         QCOMPARE(w.text("modifier0Count"), QString("2"));
@@ -1817,7 +1818,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 20; ++i)
+        for (int i = 0; i < 21; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -1830,7 +1831,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 20; ++i)
+        for (int i = 0; i < 21; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -1843,7 +1844,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 23; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -1853,7 +1854,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 23; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -1889,6 +1890,88 @@ private slots:
         // Nothing for a light.
         w.backend.add("sun");
         QTRY_VERIFY(!w.item("modifierSection")->isVisible());
+        QVERIFY(w.clean());
+    }
+
+    void theModifiersSectionAddsASubdivision() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1000);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("addSubdivision"));
+        QTest::qWait(50);
+        auto modifier = [&](int index) { return w.backend.get(cube).value("modifiers").toList().value(index).toMap(); };
+        const int start = undoSteps(w.backend);
+        // Clicked, it adds one level, drawn smooth at once.
+        w.click(w.item("addSubdivision"));
+        QCOMPARE(modifier(0).value("type").toString(), QString("subdivision"));
+        QCOMPARE(modifier(0).value("levels").toInt(), 1);
+        QCOMPARE(w.backend.get(cube).value("evaluatedFaces").toInt(), 24);
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QVERIFY(w.viewport()->hasActiveFocus());
+        QTRY_VERIFY(w.item("modifier0Levels"));
+        QVERIFY(w.item("modifier0Levels")->isVisible());
+        QVERIFY(!w.item("modifier0Count")->isVisible());
+        QCOMPARE(w.text("modifier0Levels"), QString("1"));
+
+        // Tab reaches the levels past the three add buttons and the card's
+        // switch, Apply and Remove. A level typed commits on Return.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 21; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("levels").toInt(), 3);
+        QCOMPARE(w.backend.get(cube).value("evaluatedFaces").toInt(), 384);
+        QCOMPARE(undoSteps(w.backend), start + 2);
+        QVERIFY(w.viewport()->hasActiveFocus());
+
+        // While typing the window's single keys are dead; Up and Down nudge
+        // within 1 to 4, and one Return is one step.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 21; ++i)
+            w.key(Qt::Key_Tab);
+        QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
+        QVERIFY(w.window->property("typing").toBool());
+        w.key(Qt::Key_G);
+        w.key(Qt::Key_X);
+        w.key(Qt::Key_Delete);
+        w.key(Qt::Key_Z);
+        QCOMPARE(w.mode(), QString());
+        QCOMPARE(w.backend.count(), 1);
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        QCOMPARE(w.text("modifier0Levels"), QString("4"));
+        QCOMPARE(modifier(0).value("levels").toInt(), 3);
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("levels").toInt(), 4);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        // Typed past the top, it is held there, and the same again is no
+        // step; Escape puts back what was typed.
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 21; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("9");
+        w.key(Qt::Key_Return);
+        QCOMPARE(modifier(0).value("levels").toInt(), 4);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        w.key(Qt::Key_F2);
+        for (int i = 0; i < 21; ++i)
+            w.key(Qt::Key_Tab);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Escape);
+        QCOMPARE(modifier(0).value("levels").toInt(), 4);
+        QCOMPARE(w.text("modifier0Levels"), QString("4"));
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        // Undo takes the level back to 3.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(modifier(0).value("levels").toInt(), 3);
         QVERIFY(w.clean());
     }
 

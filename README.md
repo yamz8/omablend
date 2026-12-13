@@ -21,7 +21,8 @@ It does:
 - Multi-selection by click, Shift+click and box; hiding and showing objects;
   undo and redo.
 - Parenting: an object linked to another moves, turns and scales with it.
-- Mirror and Array modifiers, which repeat a mesh without changing it.
+- Mirror, Array and Subdivision modifiers, which repeat or smooth a mesh
+  without changing it.
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
   automatic shading.
 - Solid, wireframe and material preview views.
@@ -30,7 +31,7 @@ It does:
   occlusion and a glow around emissive objects.
 - OBJ import, and export to OBJ (with its `.mtl`), glTF (`.glb`) and STL.
 
-It doesn't do other modifiers (subdivision surfaces, booleans), animation, textures or UV mapping, sculpting,
+It doesn't do other modifiers (booleans, bevels), animation, textures or UV mapping, sculpting,
 booleans, or any rendering beyond the real-time one above.
 
 ## Lights and the views
@@ -53,10 +54,11 @@ the child is stretched along its own axes instead.
 
 ## Modifiers
 
-The properties panel's Modifiers part adds a Mirror or an Array to the
-active object, and shows each as a card, applied first to last. They change
-what is drawn, picked, rendered and exported, not the object's own mesh,
-which edit mode goes on editing: an edit shows in every copy at once.
+The properties panel's Modifiers part adds a Mirror, an Array or a
+Subdivision to the active object, and shows each as a card, applied first
+to last. They change what is drawn, picked, rendered and exported, not the
+object's own mesh, which edit mode goes on editing: an edit shows in every
+copy at once.
 
 - **Mirror** adds a copy reflected about the object's own origin along each
   axis switched on (X to start with). Vertices on the mirror plane are
@@ -66,12 +68,16 @@ which edit mode goes on editing: an edit shows in every copy at once.
   scale: a table leg scaled to 0.1 across with an offset of 2.2 has its copy
   2.2 units away. A new array's offset is the object's width along X, so the
   copy shows at once, just touching it.
+- **Subdivision** smooths the mesh by Catmull-Clark, 1 to 4 levels, each
+  splitting every face into quads, so a cube rounds into a ball; with Auto
+  shading the result is drawn smooth, and applying it sets the object Smooth.
 
 The switch on a card turns a modifier off and on; Apply bakes it, with any
 before it, into the mesh; Remove drops it. Each is a step to undo. Arrays
-of arrays multiply, so an object's copies stop at 250,000 faces, and the
-panel says when they did. `docs/table-legs.omablend` makes a table's four
-legs from one.
+of arrays multiply, and each level of subdivision has four times the faces,
+so an object's copies stop at 250,000 faces and a subdivision at the highest
+level under it, and the panel says when they did. `docs/table-legs.omablend`
+makes a table's four legs from one.
 
 ## Keys
 

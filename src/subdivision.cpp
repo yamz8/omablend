@@ -252,6 +252,37 @@ qsizetype subdividedFaceCount(const PolyMesh &mesh, int levels) {
     return cornerCount(keptFaces(mesh)) << (2 * (levels - 1));
 }
 
+qsizetype subdividedVertexCount(const PolyMesh &mesh, int levels) {
+    levels = clampLevels(levels);
+    if (levels == 0)
+        return mesh.vertices.size();
+    const QVector<QVector<int>> faces = keptFaces(mesh);
+    // The first level's edges, each once, as subdivideOnce() numbers them.
+    std::vector<quint64> edges;
+    edges.reserve(cornerCount(faces));
+    for (const QVector<int> &face : faces) {
+        const qsizetype n = face.size();
+        for (qsizetype i = 0; i < n; ++i) {
+            const quint32 a = quint32(face[i]), b = quint32(face[(i + 1) % n]);
+            edges.push_back(a < b ? (quint64(a) << 32 | b) : (quint64(b) << 32 | a));
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    // Each level: a vertex for each vertex, edge and face; every edge split
+    // in two and one more from each corner to its face's middle; a quad at
+    // each corner.
+    qint64 vertexCount = mesh.vertices.size();
+    qint64 edgeCount = std::unique(edges.begin(), edges.end()) - edges.begin();
+    qint64 faceCount = faces.size(), corners = cornerCount(faces);
+    for (int level = 0; level < levels; ++level) {
+        vertexCount += edgeCount + faceCount;
+        edgeCount = 2 * edgeCount + corners;
+        faceCount = corners;
+        corners = 4 * faceCount;
+    }
+    return qsizetype(vertexCount);
+}
+
 int subdivisionLevelWithin(const PolyMesh &mesh, int levels, qsizetype maxFaces) {
     levels = clampLevels(levels);
     if (levels == 0)

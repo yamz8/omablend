@@ -5,13 +5,22 @@
 
 #include "backend.h"
 
-QString modifierTypeName(Modifier::Type type) { return type == Modifier::Array ? "array" : "mirror"; }
+QString modifierTypeName(Modifier::Type type) {
+    switch (type) {
+    case Modifier::Array: return QStringLiteral("array");
+    case Modifier::Subdivision: return QStringLiteral("subdivision");
+    case Modifier::Mirror: break;
+    }
+    return QStringLiteral("mirror");
+}
 
 bool modifierTypeFromName(const QString &name, Modifier::Type *type) {
     if (name == "mirror")
         *type = Modifier::Mirror;
     else if (name == "array")
         *type = Modifier::Array;
+    else if (name == "subdivision")
+        *type = Modifier::Subdivision;
     else
         return false;
     return true;
@@ -95,28 +104,53 @@ void array(PolyMesh *mesh, const Modifier &modifier, const QVector3D &scale, boo
     }
 }
 
+// The mesh subdivided, at the highest level up to the one asked for whose
+// result stays within the limits, found from the counts before any of it is
+// made.
+void subdivide(PolyMesh *mesh, int levels, bool *cut, bool *subdividedOut) {
+    levels = qBound(0, levels, maxSubdivisionLevel);
+    int level = subdivisionLevelWithin(*mesh, levels, maxEvaluatedFaces);
+    while (level > 0 && subdividedVertexCount(*mesh, level) > maxEvaluatedVertices)
+        --level;
+    if (level < levels)
+        *cut = true;
+    if (level == 0)
+        return;
+    *mesh = subdivided(*mesh, level);
+    *subdividedOut = true;
+}
+
 bool anyEnabled(const QVector<Modifier> &modifiers) {
     return std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled; });
 }
 
 } // namespace
 
-PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut) {
-    bool stopped = false;
+PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
+                        bool *subdividedOut) {
+    bool stopped = false, smoothed = false;
     PolyMesh mesh = base;
     for (const Modifier &modifier : modifiers) {
         if (!modifier.enabled)
             continue;
-        if (modifier.type == Modifier::Mirror) {
+        switch (modifier.type) {
+        case Modifier::Mirror:
             for (int axis = 0; axis < 3; ++axis)
                 if (modifier.axes[axis])
                     mirror(&mesh, axis, &stopped);
-        } else {
+            break;
+        case Modifier::Array:
             array(&mesh, modifier, scale, &stopped);
+            break;
+        case Modifier::Subdivision:
+            subdivide(&mesh, modifier.levels, &stopped, &smoothed);
+            break;
         }
     }
     if (cut)
         *cut = stopped;
+    if (subdividedOut)
+        *subdividedOut = smoothed;
     return mesh;
 }
 
@@ -133,10 +167,18 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         fresh->base = object.mesh;
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
-        fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut);
+        fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided);
         object.evaluated = fresh;
     }
     if (cut)
         *cut = object.evaluated->cut;
     return object.evaluated->result;
+}
+
+Shading drawnShading(const SceneObject &object) {
+    const Shading chosen = object.material.shading;
+    if (chosen != Shading::Auto || !object.hasMesh() || !anyEnabled(object.modifiers))
+        return chosen;
+    evaluatedMesh(object);
+    return object.evaluated && object.evaluated->subdivided ? Shading::Smooth : chosen;
 }

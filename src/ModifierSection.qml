@@ -4,10 +4,11 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The active object's modifiers in the properties panel, for an object with
-// a mesh: a way to add a mirror or an array, then a card for each, first to
-// last, with a switch to turn it off and on, Apply (bake it, and those
-// before it, into the mesh) and Remove, and its settings: a mirror's axes,
-// an array's count and offset. Every change is one undo step. Numbers are
+// a mesh: a way to add a mirror, an array or a subdivision, then a card for
+// each, first to last, with a switch to turn it off and on, Apply (bake it,
+// and those before it, into the mesh) and Remove, and its settings: a
+// mirror's axes, an array's count and offset, a subdivision's levels. Every
+// change is one undo step. Numbers are
 // typed in the user's locale and commit on Return or on leaving the field,
 // Up and Down nudging them first, Escape putting them back. Tab reaches
 // every control; a button or switch holding the keyboard keeps the window's
@@ -22,6 +23,8 @@ ColumnLayout {
     // The cards are made from this count alone, so a change inside one
     // (a field committing) never makes them again under the keyboard.
     readonly property int modifierCount: modifiers.length
+    // A subdivision's most levels, as the backend clamps them.
+    readonly property int maxLevels: 4
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
     visible: selected.modifiers !== undefined
@@ -91,16 +94,18 @@ ColumnLayout {
         Keys.onEscapePressed: section.keyHome.forceActiveFocus()
     }
 
-    RowLayout {
+    Label {
+        Layout.fillWidth: true
+        text: qsTr("Modifiers")
+        elide: Text.ElideRight
+        font.pixelSize: 12
+        color: section.muted
+    }
+    // The add buttons, wrapping onto a second line where the panel is too
+    // narrow for all three in the language shown.
+    Flow {
         Layout.fillWidth: true
         spacing: 6
-        Label {
-            Layout.fillWidth: true
-            text: qsTr("Modifiers")
-            elide: Text.ElideRight
-            font.pixelSize: 12
-            color: section.muted
-        }
         PanelButton {
             objectName: "addMirror"
             text: qsTr("+ Mirror")
@@ -110,6 +115,11 @@ ColumnLayout {
             objectName: "addArray"
             text: qsTr("+ Array")
             onActivated: backend.addModifier(section.selected.id, "array")
+        }
+        PanelButton {
+            objectName: "addSubdivision"
+            text: qsTr("+ Subdivision")
+            onActivated: backend.addModifier(section.selected.id, "subdivision")
         }
     }
 
@@ -121,6 +131,8 @@ ColumnLayout {
             required property int index
             readonly property var modifier: section.modifiers[index] !== undefined ? section.modifiers[index] : ({})
             readonly property bool mirror: modifier.type === "mirror"
+            readonly property bool array: modifier.type === "array"
+            readonly property bool subdivision: modifier.type === "subdivision"
             objectName: "modifier" + index
             Layout.fillWidth: true
             implicitHeight: body.implicitHeight + 12
@@ -152,13 +164,17 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         Layout.leftMargin: 2
-                        text: card.mirror ? qsTr("Mirror") : qsTr("Array")
+                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : qsTr("Subdivision")
                         elide: Text.ElideRight
                         font.pixelSize: 13
                         font.bold: true
                     }
                     PanelButton {
                         objectName: "modifier" + card.index + "Apply"
+                        // Narrower than the other buttons, to leave the
+                        // card's name room.
+                        leftPadding: 6
+                        rightPadding: 6
                         text: qsTr("Apply")
                         enabled: card.modifier.enabled === true
                         onActivated: {
@@ -168,6 +184,10 @@ ColumnLayout {
                     }
                     PanelButton {
                         objectName: "modifier" + card.index + "Remove"
+                        // Narrower than the other buttons, to leave the
+                        // card's name room.
+                        leftPadding: 6
+                        rightPadding: 6
                         text: qsTr("Remove")
                         onActivated: {
                             section.keyHome.forceActiveFocus()
@@ -207,7 +227,7 @@ ColumnLayout {
                 // An array's count, then its offset.
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: !card.mirror
+                    visible: card.array
                     spacing: 4
                     Label {
                         Layout.preferredWidth: 56
@@ -241,7 +261,7 @@ ColumnLayout {
                 }
                 VectorFields {
                     Layout.fillWidth: true
-                    visible: !card.mirror
+                    visible: card.array
                     namePrefix: "modifier" + card.index + "Offset"
                     title: qsTr("Offset")
                     value: card.modifier.offset
@@ -254,6 +274,40 @@ ColumnLayout {
                                                                             axis === 1 ? number : old.y,
                                                                             axis === 2 ? number : old.z))
                     }
+                }
+
+                // A subdivision's levels.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: card.subdivision
+                    spacing: 4
+                    Label {
+                        Layout.preferredWidth: 56
+                        text: qsTr("Levels")
+                        elide: Text.ElideRight
+                        font.pixelSize: 12
+                    }
+                    PropertyField {
+                        objectName: "modifier" + card.index + "Levels"
+                        Layout.preferredWidth: 56
+                        keyHome: section.keyHome
+                        horizontalAlignment: TextInput.AlignRight
+                        shown: card.modifier.levels !== undefined ? section.format(card.modifier.levels, 0, translator.language) : ""
+                        onCommit: (id, text) => {
+                            const value = section.parse(text)
+                            if (!isNaN(value))
+                                backend.setSubdivisionLevels(id, card.index, Math.round(value))
+                        }
+                        // Up and Down nudge them, as the array's count.
+                        function nudge(by) {
+                            const value = section.parse(text)
+                            const from = isNaN(value) ? card.modifier.levels : Math.round(value)
+                            text = section.format(Math.max(1, Math.min(section.maxLevels, from + by)), 0, translator.language)
+                        }
+                        Keys.onUpPressed: nudge(1)
+                        Keys.onDownPressed: nudge(-1)
+                    }
+                    Item { Layout.fillWidth: true }
                 }
             }
         }
@@ -268,7 +322,9 @@ ColumnLayout {
         font.pixelSize: 12
         color: section.selected.modifiersCut ? theme.colors.yellow : section.muted
         text: section.selected.modifiersCut
-            ? qsTr("Cut short at %1 faces, the most one object can have.").arg(section.format(section.selected.evaluatedFaces, 0, translator.language))
+            ? qsTr("Cut short at %1 faces, to stay within %2, the most one object can have.")
+                  .arg(section.format(section.selected.evaluatedFaces, 0, translator.language))
+                  .arg(section.format(section.selected.evaluatedFaceLimit, 0, translator.language))
             : qsTr("Makes %1 vertices and %2 faces.").arg(section.format(section.selected.evaluatedVertices, 0, translator.language))
                   .arg(section.format(section.selected.evaluatedFaces, 0, translator.language))
     }

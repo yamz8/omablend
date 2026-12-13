@@ -78,7 +78,7 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
 
         // A mirroring scale needs nothing here: glTF has the viewer wind a
         // node's triangles the other way when its transform mirrors them.
-        const Mesh mesh = triangulate(evaluatedMesh(object), object.material.shading);
+        const Mesh mesh = triangulate(evaluatedMesh(object), drawnShading(object));
         if (!mesh.indices.isEmpty()) {
             const int vertexCount = int(mesh.positions.size());
             qsizetype from = bin.size();

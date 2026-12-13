@@ -61,6 +61,12 @@ PolyMesh subdivided(const PolyMesh &mesh, int levels);
 // result.
 qsizetype subdividedFaceCount(const PolyMesh &mesh, int levels);
 
+// How many vertices subdivided(mesh, levels) has, counted without making
+// it: each level adds a point on every edge and in every face to the
+// vertices it had. Like the face count, it lets a caller check a limit
+// first, as a mesh can carry vertices no face uses.
+qsizetype subdividedVertexCount(const PolyMesh &mesh, int levels);
+
 // The highest level from 0 up to levels (clamped as above) whose result has
 // at most maxFaces faces. Level 0 is always allowed, even for a mesh that is
 // already over the limit, since it costs nothing.

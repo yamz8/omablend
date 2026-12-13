@@ -375,6 +375,45 @@ private slots:
         QVERIFY(copy.x() > 0 && copy.x() < 800);
     }
 
+    void aSubdividedObjectIsPickedAndFramedAsDrawn() {
+        // Subdivision rounds the cube inward: a ray through the cube's
+        // corner region, near its edge, hits the cube but passes the
+        // rounded shape by, and framing takes the smaller bounds.
+        QVector<SceneObject> objects(1);
+        objects[0].id = 7, objects[0].kind = "cube", objects[0].mesh = makePrimitive("cube");
+        const Ray nearCorner{{0.45f, 0.45f, 10}, {0, 0, -1}};
+        const Ray throughMiddle{{0.1f, 0.1f, 10}, {0, 0, -1}};
+        QCOMPARE(pickObject(objects, nearCorner), 7);
+        const auto [cubeCenter, cubeRadius] = boundingSphere(objects[0]);
+        Modifier smooth;
+        smooth.type = Modifier::Subdivision;
+        smooth.levels = 2;
+        objects[0].modifiers = {smooth};
+        QCOMPARE(pickObject(objects, nearCorner), -1);
+        QCOMPARE(pickObject(objects, throughMiddle), 7);
+        OrbitCamera camera;
+        camera.view("front");
+        const QRectF aroundCorner(camera.project({0.42f, 0.48f, 0}), camera.project({0.48f, 0.42f, 0}));
+        QCOMPARE(objectsInRect(objects, camera, aroundCorner), QList<int>());
+        const auto [center, radius] = boundingSphere(objects[0]);
+        QVERIFY(near(center, cubeCenter));
+        QVERIFY2(radius < cubeRadius * 0.75f, qPrintable(QString("%1 of %2").arg(radius).arg(cubeRadius)));
+        // Through the window's tool, framing the rounded cube comes in
+        // closer than framing the cube.
+        Backend backend;
+        TransformTool tool;
+        tool.setCamera(&camera);
+        tool.setScene(&backend);
+        const int cube = backend.add("cube", {0, 0.5f, 0});
+        tool.frameSelected();
+        const float cubeDistance = camera.distance();
+        backend.addModifier(cube, "subdivision");
+        backend.setSubdivisionLevels(cube, 0, 2);
+        tool.frameSelected();
+        COMPARE_VECTOR(camera.target(), QVector3D(0, 0.5f, 0));
+        QVERIFY2(camera.distance() < cubeDistance * 0.75f, qPrintable(QString("%1 of %2").arg(camera.distance()).arg(cubeDistance)));
+    }
+
     // Transforms, without a window.
 
     void grabbingMovesInTheViewPlane() {

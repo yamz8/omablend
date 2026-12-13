@@ -248,7 +248,9 @@ public:
     // (the active one alone), itemVisible, and itemMesh, the PolyMesh in a
     // QVariant for MeshGeometry; and the material as itemMetallic,
     // itemRoughness, itemEmission, and itemShading ("auto", "flat",
-    // "smooth"). Prefixed so a delegate's required
+    // "smooth"), as drawn: drawnShading(), so Auto is "smooth" for a mesh
+    // its modifiers subdivided, while `selected` keeps the setting as chosen.
+    // Prefixed so a delegate's required
     // properties never shadow a Node's own position, rotation, and scale.
     // Lights and cameras add itemStrength, itemSpotAngle, itemCastsShadow,
     // itemFieldOfView, and itemActiveCamera (the camera renders come from).
@@ -352,21 +354,27 @@ public:
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
     // Modifiers (see modifiers.h), on an object with a mesh only. Each call
     // is one undo step, and none when it changes nothing or names no such
-    // object or modifier (or one of the other type). addModifier() adds one
-    // of a type, "mirror" or "array", at the end, and returns its place in
-    // the list, or -1 when it can't: a light or a camera, an unknown type,
-    // or maxModifiers already. A new mirror mirrors along X; a new array
-    // makes two, the second one object-width along the object's own X, so
-    // it shows at once. The setters clamp: an array's count to 1 to
-    // maxArrayCount, its offset to ±maxArrayOffset. applyModifier() bakes
+    // object or modifier (or one of another type). addModifier() adds one
+    // of a type, "mirror", "array" or "subdivision", at the end, and returns
+    // its place in the list, or -1 when it can't: a light or a camera, an
+    // unknown type, or maxModifiers already. A new mirror mirrors along X; a
+    // new array makes two, the second one object-width along the object's
+    // own X, so it shows at once; a new subdivision has one level. The
+    // setters clamp: an array's count to 1 to maxArrayCount, its offset to
+    // ±maxArrayOffset, a subdivision's levels to 1 to maxSubdivisionLevel.
+    // applyModifier() bakes
     // the stack up to and including this modifier into the mesh, as
     // evaluatedMesh() would make it, and removes those modifiers (a
     // disabled one among them contributed nothing, and goes too), so what
-    // is drawn doesn't change; it refuses a disabled modifier. The active
+    // is drawn doesn't change; it refuses a disabled modifier. Baking a
+    // subdivision into an object shaded Auto sets it Smooth in the same
+    // step, as Auto drew it smooth only while the modifier did the
+    // smoothing. The active
     // object's modifiers are in `selected` as "modifiers", each a map of
-    // type, enabled, axes ([x, y, z]), count and offset, with
-    // "evaluatedVertices", "evaluatedFaces" and "modifiersCut" (whether a
-    // limit cut the result short).
+    // type, enabled, axes ([x, y, z]), count, offset and levels, with
+    // "evaluatedVertices", "evaluatedFaces", "modifiersCut" (whether a
+    // limit cut the result short) and "evaluatedFaceLimit" (that limit,
+    // maxEvaluatedFaces).
     Q_INVOKABLE int addModifier(int id, const QString &type);
     Q_INVOKABLE void removeModifier(int id, int index);
     Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
@@ -374,6 +382,7 @@ public:
     Q_INVOKABLE void setMirrorAxis(int id, int index, int axis, bool on);
     Q_INVOKABLE void setArrayCount(int id, int index, int count);
     Q_INVOKABLE void setArrayOffset(int id, int index, const QVector3D &offset);
+    Q_INVOKABLE void setSubdivisionLevels(int id, int index, int levels);
     Q_INVOKABLE bool applyModifier(int id, int index);
 
     // A material value being dragged out on a slider, shown live with no

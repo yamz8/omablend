@@ -73,7 +73,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case MetallicRole: return object.material.metallic;
     case RoughnessRole: return object.material.roughness;
     case EmissionRole: return object.material.emission;
-    case ShadingRole: return shadingName(object.material.shading);
+    case ShadingRole: return shadingName(drawnShading(object));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
     case CastsShadowRole: return object.castsShadow;
@@ -211,13 +211,15 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
                                      {"enabled", modifier.enabled},
                                      {"axes", QVariantList{modifier.axes[0], modifier.axes[1], modifier.axes[2]}},
                                      {"count", modifier.count},
-                                     {"offset", modifier.offset}};
+                                     {"offset", modifier.offset},
+                                     {"levels", modifier.levels}};
         map.insert("modifiers", modifiers);
         bool cut = false;
         const PolyMesh evaluated = evaluatedMesh(object, &cut);
         map.insert("evaluatedVertices", int(evaluated.vertices.size()));
         map.insert("evaluatedFaces", int(evaluated.faces.size()));
         map.insert("modifiersCut", cut);
+        map.insert("evaluatedFaceLimit", maxEvaluatedFaces);
     }
     return map;
 }
@@ -845,12 +847,26 @@ void Backend::setArrayOffset(int id, int index, const QVector3D &offset) {
     });
 }
 
+void Backend::setSubdivisionLevels(int id, int index, int levels) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Subdivision)
+            return false;
+        object.modifiers[index].levels = qBound(1, levels, maxSubdivisionLevel);
+        return true;
+    });
+}
+
 bool Backend::applyModifier(int id, int index) {
     return editModifiers(id, [&](SceneObject &object) {
         if (index < 0 || index >= object.modifiers.size() || !object.modifiers[index].enabled)
             return false;
-        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale);
+        bool smoothed = false;
+        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed);
         object.modifiers.remove(0, index + 1);
+        // Auto draws a subdivided mesh smooth (drawnShading()); once baked
+        // it is a plain mesh, so it is set smooth to go on looking the same.
+        if (smoothed && object.material.shading == Shading::Auto)
+            object.material.shading = Shading::Smooth;
         return true;
     });
 }

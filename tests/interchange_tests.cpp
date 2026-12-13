@@ -492,6 +492,36 @@ private slots:
         QCOMPARE(text.count("\nf "), qsizetype(24));
     }
 
+    void everyExportWritesTheSubdividedFaces() {
+        // Two levels make a cube 96 quads, 192 triangles, in every format,
+        // with one normal a vertex in OBJ: Auto draws a subdivided mesh
+        // smooth, and the export writes what is drawn.
+        Backend backend;
+        const int cube = backend.add("cube", {0, 0.5f, 0});
+        backend.addModifier(cube, "subdivision");
+        backend.setSubdivisionLevels(cube, 0, 2);
+        const QVector<SceneObject> objects = meshObjects(backend.objects());
+        const ObjCounts obj = countObj(objects);
+        QCOMPARE(obj.vertices, 98);
+        QCOMPARE(obj.faces, 96);
+        QCOMPARE(obj.triangles, 192);
+        GltfCounts glb;
+        glbBytes(objects, &glb);
+        QCOMPARE(glb.triangles, 192);
+        int stl = 0;
+        stlBytes(objects, &stl);
+        QCOMPARE(stl, 192);
+        QTemporaryDir dir;
+        backend.setSubdivisionLevels(cube, 0, 1);
+        QVERIFY(backend.exportObj(dir.filePath("round.obj")));
+        QFile file(dir.filePath("round.obj"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray text = file.readAll();
+        QCOMPARE(text.count("\nv "), qsizetype(26));
+        QCOMPARE(text.count("\nf "), qsizetype(24));
+        QCOMPARE(text.count("\nvn "), qsizetype(26));
+    }
+
     void initTestCase() {
         QQuickStyle::setStyle("Material");
         QGuiApplication::setQuitOnLastWindowClosed(false);

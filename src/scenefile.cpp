@@ -185,11 +185,17 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers) {
     QJsonArray list;
     for (const Modifier &modifier : modifiers) {
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}};
-        if (modifier.type == Modifier::Mirror) {
+        switch (modifier.type) {
+        case Modifier::Mirror:
             entry.insert("axes", QJsonArray{modifier.axes[0], modifier.axes[1], modifier.axes[2]});
-        } else {
+            break;
+        case Modifier::Array:
             entry.insert("count", modifier.count);
             entry.insert("offset", toArray(modifier.offset));
+            break;
+        case Modifier::Subdivision:
+            entry.insert("levels", modifier.levels);
+            break;
         }
         if (!modifier.enabled)
             entry.insert("enabled", false);
@@ -228,11 +234,17 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<M
         if (entry.contains("enabled") && !entry.value("enabled").isBool())
             return bad("enabled");
         modifier.enabled = entry.value("enabled").toBool(true);
+        // The other types' fields are refused rather than dropped.
+        QStringList others{"axes", "count", "offset", "levels"};
+        switch (modifier.type) {
+        case Modifier::Mirror: others.removeOne("axes"); break;
+        case Modifier::Array: others.removeOne("count"), others.removeOne("offset"); break;
+        case Modifier::Subdivision: others.removeOne("levels"); break;
+        }
+        for (const QString &field : std::as_const(others))
+            if (entry.contains(field))
+                return bad(field);
         if (modifier.type == Modifier::Mirror) {
-            // The other type's fields are refused rather than dropped.
-            for (const char *field : {"count", "offset"})
-                if (entry.contains(field))
-                    return bad(field);
             const QJsonArray axes = entry.value("axes").toArray();
             if (!entry.value("axes").isArray() || axes.size() != 3)
                 return bad("axes");
@@ -241,9 +253,13 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<M
                     return bad("axes");
                 modifier.axes[a] = axes[a].toBool();
             }
+        } else if (modifier.type == Modifier::Subdivision) {
+            const double levels = entry.value("levels").toDouble(-1);
+            if (!entry.value("levels").isDouble() || levels != std::floor(levels) || levels < 1
+                || levels > maxSubdivisionLevel)
+                return bad("levels");
+            modifier.levels = int(levels);
         } else {
-            if (entry.contains("axes"))
-                return bad("axes");
             const double count = entry.value("count").toDouble(-1);
             if (!entry.value("count").isDouble() || count != std::floor(count) || count < 1 || count > maxArrayCount)
                 return bad("count");

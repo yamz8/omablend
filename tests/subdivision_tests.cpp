@@ -445,6 +445,34 @@ private slots:
         QCOMPARE(subdividedFaceCount(makePrimitive("sphere"), 4), (32 * 14 * 4 + 64 * 3) * 64);
     }
 
+    void vertexCountIsPredicted() {
+        // Every shape, at every level, and the awkward ones: fins around a
+        // crease, faces out of shape and a vertex nothing uses, a cloud of
+        // points with no face, and a mesh with no vertices at all.
+        QVector<PolyMesh> meshes;
+        for (const QString &kind : meshKinds())
+            meshes << makePrimitive(kind);
+        PolyMesh fins;
+        fins.vertices = {{0, 0, 0}, {1, 0, 0}, {0.5f, 1, 0}, {0.5f, -1, 0}, {0.5f, 0, 1}};
+        fins.faces = {{0, 1, 2}, {1, 0, 3}, {0, 1, 4}};
+        PolyMesh broken;
+        broken.vertices = {{0, 0, 0}, {1, 0, 0}, {1, 0, -1}, {2, 0, -1}, {2, 0, -2}, {5, 5, 5}};
+        broken.faces = {{0, 1}, {0, 1, 1, 2}, {2, 3, 4, 2}, {3, 4, 3, 5}, {0, 1, 99}, {-1, 0, 1}, {}};
+        PolyMesh points;
+        points.vertices = {{1, 2, 3}, {4, 5, 6}};
+        meshes << fins << broken << points << PolyMesh();
+        for (int m = 0; m < meshes.size(); ++m)
+            for (int level = 0; level <= maxSubdivisionLevel; ++level)
+                QVERIFY2(subdividedVertexCount(meshes[m], level) == subdivided(meshes[m], level).vertices.size(),
+                         qPrintable(QString("mesh %1 level %2").arg(m).arg(level)));
+        // Clamped as the levels are; a cube's, by hand: 8, 26, 98, 386.
+        const PolyMesh cube = makePrimitive("cube");
+        QCOMPARE(subdividedVertexCount(cube, -1), 8);
+        QCOMPARE(subdividedVertexCount(cube, 1), 26);
+        QCOMPARE(subdividedVertexCount(cube, 3), 386);
+        QCOMPARE(subdividedVertexCount(cube, 9), subdividedVertexCount(cube, maxSubdivisionLevel));
+    }
+
     void limitStopsAtTheHighestLevelUnderIt() {
         // The cube has 6, 24, 96, 384 and 1536 faces at levels 0 to 4.
         const PolyMesh cube = makePrimitive("cube");

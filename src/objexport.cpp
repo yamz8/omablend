@@ -98,8 +98,8 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             obj += "v " + number(v.x()) + ' ' + number(v.y()) + ' ' + number(v.z()) + '\n';
         }
         // A normal for each corner, as drawn: shared along smooth faces and
-        // split along sharp edges, as the object's shading chooses. Each distinct one is written once.
-        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, object.material.shading);
+        // split along sharp edges, as the object's shading chooses (drawnShading()). Each distinct one is written once.
+        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, drawnShading(object));
         QVector<QVector<int>> normalOf(mesh.faces.size());
         QHash<QString, int> written;
         for (qsizetype f = 0; f < mesh.faces.size(); ++f) {

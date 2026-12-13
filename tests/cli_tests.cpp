@@ -281,6 +281,42 @@ private slots:
         const Result bad = run({"check", "bad-legs.omablend"});
         QCOMPARE(bad.code, 1);
         QVERIFY2(bad.err.contains("object 1's modifier 1 has no valid count"), qPrintable(bad.err));
+
+        // A subdivision lists its levels, and what two levels make of the
+        // cube: 98 vertices, 96 faces. Every export writes those faces,
+        // 192 triangles where the plain cube has 12.
+        QVERIFY(write(path("round.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#ff0000\"",
+                                                "\"color\": \"#ff0000\", \"modifiers\": [{\"type\": \"subdivision\", \"levels\": 2}]")));
+        const Result round = run({"check", "round.omablend", "--json"});
+        QCOMPARE(round.code, 0);
+        const QJsonObject smooth = round.json().value("objects").toArray()[0].toObject();
+        QCOMPARE(smooth.value("modifiers").toArray()[0].toObject().value("type").toString(), QString("subdivision"));
+        QCOMPARE(smooth.value("modifiers").toArray()[0].toObject().value("levels").toInt(), 2);
+        QVERIFY(smooth.value("modifiers").toArray()[0].toObject().value("enabled").toBool());
+        QCOMPARE(smooth.value("evaluated").toObject().value("vertices").toInt(), 98);
+        QCOMPARE(smooth.value("evaluated").toObject().value("faces").toInt(), 96);
+        QVERIFY(!smooth.value("evaluated").toObject().value("cut").toBool());
+        // The shading is the setting the file holds, Auto, not how it is drawn.
+        QCOMPARE(smooth.value("shading").toString(), QString("auto"));
+        const Result roundText = run({"check", "round.omablend"});
+        QVERIFY2(roundText.out.contains("8 vertices, 6 faces  modifiers subdivision 2 make 98 vertices, 96 faces"),
+                 qPrintable(roundText.out));
+        for (const char *format : {"obj", "stl", "glb"}) {
+            const Result plain = run({"export", "scene.omablend", QString("plain/scene.") + format, "--json"});
+            const Result rounded = run({"export", "round.omablend", QString("round/round.") + format, "--json"});
+            QCOMPARE(rounded.code, 0);
+            QCOMPARE(rounded.json().value("triangles").toInt() - plain.json().value("triangles").toInt(), 192 - 12);
+            if (QByteArray(format) == "obj")
+                QCOMPARE(rounded.json().value("faces").toInt() - plain.json().value("faces").toInt(), 96 - 6);
+        }
+        // Levels out of range are refused.
+        QVERIFY(write(path("bad-round.omablend"),
+                      QByteArray(scene).replace("\"color\": \"#ff0000\"",
+                                                "\"color\": \"#ff0000\", \"modifiers\": [{\"type\": \"subdivision\", \"levels\": 7}]")));
+        const Result badRound = run({"check", "bad-round.omablend"});
+        QCOMPARE(badRound.code, 1);
+        QVERIFY2(badRound.err.contains("object 1's modifier 1 has no valid levels"), qPrintable(badRound.err));
     }
 
     void exportWritesObjAndMtl() {

@@ -61,33 +61,46 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
     QJsonArray list;
     for (const Modifier &modifier : modifiers) {
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
-        if (modifier.type == Modifier::Mirror) {
+        switch (modifier.type) {
+        case Modifier::Mirror:
             entry.insert("axes", QJsonArray{modifier.axes[0], modifier.axes[1], modifier.axes[2]});
-        } else {
+            break;
+        case Modifier::Array:
             entry.insert("count", modifier.count);
             entry.insert("offset", QJsonArray{toJson(modifier.offset.x()), toJson(modifier.offset.y()), toJson(modifier.offset.z())});
+            break;
+        case Modifier::Subdivision:
+            entry.insert("levels", modifier.levels);
+            break;
         }
         list << entry;
     }
     return list;
 }
 
-// "mirror X Z", "array 4 × (2.2 0 0)", with "(off)" after a disabled one.
+// "mirror X Z", "array 4 × (2.2 0 0)", "subdivision 2", with "(off)"
+// after a disabled one.
 QString modifiersText(const QVector<Modifier> &modifiers) {
     QStringList parts;
     for (const Modifier &modifier : modifiers) {
         QString part;
-        if (modifier.type == Modifier::Mirror) {
+        switch (modifier.type) {
+        case Modifier::Mirror:
             part = "mirror";
             for (int a = 0; a < 3; ++a)
                 if (modifier.axes[a])
                     part += QString(" ") + "XYZ"[a];
-        } else {
+            break;
+        case Modifier::Array:
             part = QString("array %1 × (%2 %3 %4)")
                        .arg(modifier.count)
                        .arg(modifier.offset.x())
                        .arg(modifier.offset.y())
                        .arg(modifier.offset.z());
+            break;
+        case Modifier::Subdivision:
+            part = QString("subdivision %1").arg(modifier.levels);
+            break;
         }
         if (!modifier.enabled)
             part += " (off)";

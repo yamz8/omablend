@@ -2,6 +2,7 @@
 // selection, undo, and files.
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -75,6 +76,13 @@ Modifier mirrorOf(bool x, bool y, bool z) {
     Modifier m;
     m.type = Modifier::Mirror;
     m.axes[0] = x, m.axes[1] = y, m.axes[2] = z;
+    return m;
+}
+
+Modifier subdivisionOf(int levels) {
+    Modifier m;
+    m.type = Modifier::Subdivision;
+    m.levels = levels;
     return m;
 }
 
@@ -2078,6 +2086,26 @@ private slots:
             QCOMPARE(mesh.vertices.mid(0, base.vertices.size()), base.vertices);
             QCOMPARE(mesh.faces.mid(0, base.faces.size()), base.faces);
         }
+        // A subdivision anywhere in the stack keeps the vertex numbers, each
+        // base vertex's point moved toward the smooth surface but still
+        // first and in its order, so vertex v of the result is the one
+        // made from vertex v of the base. The faces are its quads, so the
+        // base's face numbers no longer name anything in the result.
+        for (const QVector<Modifier> &stack : {QVector<Modifier>{subdivisionOf(1), mirror, array},
+                                               QVector<Modifier>{mirror, subdivisionOf(2), array}}) {
+            const PolyMesh mesh = applyModifiers(base, stack, {1, 1, 1});
+            const PolyMesh smooth = subdivided(base, stack[0].type == Modifier::Subdivision ? 1 : 0);
+            QVERIFY(mesh.vertices.size() > base.vertices.size());
+            QVERIFY(mesh.faces.mid(0, base.faces.size()) != base.faces);
+            QVERIFY(std::all_of(mesh.faces.cbegin(), mesh.faces.cend(), [](const QVector<int> &f) { return f.size() == 4; }));
+            if (stack[0].type == Modifier::Subdivision)
+                QCOMPARE(mesh.vertices.mid(0, base.vertices.size()), smooth.vertices.mid(0, base.vertices.size()));
+        }
+        // Each base corner of a cube 2 over moves 4/9 of the way in toward
+        // the cube's middle, still vertex v.
+        const PolyMesh once = applyModifiers(base, {subdivisionOf(1)}, {1, 1, 1});
+        for (int v = 0; v < 8; ++v)
+            QVERIFY((once.vertices[v] - (QVector3D(2, 0, 0) + (base.vertices[v] - QVector3D(2, 0, 0)) * 5 / 9)).length() < 1e-5f);
         // A disabled modifier is passed over.
         Modifier off = mirror;
         off.enabled = false;
@@ -2134,7 +2162,290 @@ private slots:
         QCOMPARE(mirrored.faces.size(), three.faces.size());
     }
 
+    void aSubdivisionRoundsTheEvaluatedMesh() {
+        // A cube's 8 vertices and 6 faces through evaluatedMesh(), as an
+        // object draws it: each level four times the faces, and a vertex
+        // more for every edge and face, 26, 98 and 386. It stays closed and
+        // shrinks inside the cube, the corners furthest in.
+        SceneObject cube;
+        cube.kind = "cube";
+        cube.mesh = makePrimitive("cube");
+        const int vertices[] = {8, 26, 98, 386}, faces[] = {6, 24, 96, 384};
+        float lastCorner = 0.5f;
+        for (int levels = 1; levels <= 3; ++levels) {
+            cube.modifiers = {subdivisionOf(levels)};
+            bool cut = true;
+            const PolyMesh mesh = evaluatedMesh(cube, &cut);
+            QVERIFY(!cut);
+            QCOMPARE(mesh.vertices.size(), qsizetype(vertices[levels]));
+            QCOMPARE(mesh.faces.size(), qsizetype(faces[levels]));
+            QCOMPARE(mesh, subdivided(cube.mesh, levels));
+            QVERIFY(closed(mesh));
+            for (const QVector3D &v : mesh.vertices)
+                QVERIFY(std::abs(v.x()) <= 0.5f && std::abs(v.y()) <= 0.5f && std::abs(v.z()) <= 0.5f);
+            // Vertex 0 is still the corner, further in at every level.
+            const float corner = std::abs(mesh.vertices[0].x());
+            QVERIFY(corner < lastCorner);
+            lastCorner = corner;
+        }
+        // Switched off, the cube is its own mesh again.
+        cube.modifiers[0].enabled = false;
+        QVERIFY(evaluatedMesh(cube).vertices.constData() == cube.mesh.vertices.constData());
+    }
+
+    void subdivisionTakesItsPlaceInTheStack() {
+        // Subdivide then array: the smooth cube, then a copy of it. Array
+        // then subdivide: two cubes, then both smoothed. Disjoint copies
+        // smooth alike, so the same surface either way, 48 faces and 52
+        // vertices, but numbered differently: the copy's vertices follow
+        // all 26 of the first in one, and in the other the two cubes'
+        // corners lead, then their edges, then their faces.
+        const PolyMesh base = makePrimitive("cube");
+        const QVector3D step(3, 0, 0);
+        const PolyMesh smoothFirst = applyModifiers(base, {subdivisionOf(1), arrayOf(2, step)}, {1, 1, 1});
+        const PolyMesh arrayFirst = applyModifiers(base, {arrayOf(2, step), subdivisionOf(1)}, {1, 1, 1});
+        for (const PolyMesh &mesh : {smoothFirst, arrayFirst}) {
+            QCOMPARE(mesh.vertices.size(), qsizetype(52));
+            QCOMPARE(mesh.faces.size(), qsizetype(48));
+            QVERIFY(closed(mesh));
+        }
+        const PolyMesh one = subdivided(base, 1);
+        for (int v = 0; v < 26; ++v)
+            QCOMPARE(smoothFirst.vertices[26 + v], one.vertices[v] + step);
+        for (int v = 0; v < 8; ++v) {
+            QCOMPARE(arrayFirst.vertices[v], one.vertices[v]);
+            QCOMPARE(arrayFirst.vertices[8 + v], one.vertices[v] + step);
+        }
+        QVERIFY(smoothFirst != arrayFirst);
+        auto pointsOf = [](const PolyMesh &mesh) {
+            QList<QString> points;
+            for (const QVector3D &v : mesh.vertices)
+                points << QString("%1 %2 %3").arg(v.x(), 0, 'f', 4).arg(v.y(), 0, 'f', 4).arg(v.z(), 0, 'f', 4);
+            std::sort(points.begin(), points.end());
+            return points;
+        };
+        QCOMPARE(pointsOf(smoothFirst), pointsOf(arrayFirst));
+
+        // Half a box, open on the mirror plane, subdivided alone stays
+        // open. Mirrored first, its two halves share the plane's vertices,
+        // so subdividing smooths across the seam into one closed surface:
+        // every edge shared by exactly two faces, no point left on the
+        // old box's corners.
+        PolyMesh half = cubeAt({0.5f, 0, 0});
+        for (int f = 0; f < half.faces.size(); ++f)
+            if (faceNormal(half, f).x() < -0.9f)
+                half = deleteFaces(half, {f});
+        QVERIFY(!closed(applyModifiers(half, {subdivisionOf(2)}, {1, 1, 1})));
+        const PolyMesh whole = applyModifiers(half, {mirrorOf(true, false, false), subdivisionOf(2)}, {1, 1, 1});
+        QCOMPARE(whole.faces.size(), qsizetype(10 * 4 * 4));
+        QVERIFY(closed(whole));
+        QVERIFY(isValidMesh(whole));
+        QHash<MeshEdge, int> uses;
+        for (const QVector<int> &face : whole.faces)
+            for (qsizetype c = 0; c < face.size(); ++c)
+                ++uses[makeEdge(face[c], face[(c + 1) % face.size()])];
+        for (auto it = uses.cbegin(); it != uses.cend(); ++it)
+            QCOMPARE(it.value(), 2);
+        for (const QVector3D &v : whole.vertices)
+            QVERIFY(std::abs(v.x()) < 1 - 1e-3f && std::abs(v.y()) < 0.5f - 1e-3f);
+        // The other way round, the half is smoothed on its own first, its
+        // open side left flat on the plane, and mirrored after: a
+        // different shape.
+        QVERIFY(applyModifiers(half, {subdivisionOf(2), mirrorOf(true, false, false)}, {1, 1, 1}) != whole);
+    }
+
+    void aSubdivisionStopsAtTheCap() {
+        // Two arrays of 100 make 10,000 cubes, 60,000 faces. Four levels
+        // would make 15 million; two, 960,000. One level, 240,000, is the
+        // most that fits, so that is what is made, cut, in moments: the
+        // size is worked out before anything is.
+        const PolyMesh base = makePrimitive("cube");
+        const QVector<Modifier> grid{arrayOf(100, {1.5f, 0, 0}), arrayOf(100, {0, 1.5f, 0})};
+        for (int levels : {4, 2}) {
+            QElapsedTimer timer;
+            timer.start();
+            bool cut = false;
+            const PolyMesh mesh = applyModifiers(base, grid + QVector<Modifier>{subdivisionOf(levels)}, {1, 1, 1}, &cut);
+            QVERIFY(cut);
+            QCOMPARE(mesh.faces.size(), qsizetype(240000));
+            QVERIFY(mesh.faces.size() <= maxEvaluatedFaces && mesh.vertices.size() <= maxEvaluatedVertices);
+            QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+        }
+        // One level that fits isn't cut.
+        bool cut = true;
+        applyModifiers(base, grid + QVector<Modifier>{subdivisionOf(1)}, {1, 1, 1}, &cut);
+        QVERIFY(!cut);
+        // When not even one level fits, the mesh is left as it was, cut:
+        // 120,000 faces would make 480,000.
+        const PolyMesh big = applyModifiers(base, {arrayOf(100, {1.5f, 0, 0}), arrayOf(100, {0, 1.5f, 0}), arrayOf(2, {0, 0, 1.5f})},
+                                            {1, 1, 1});
+        QCOMPARE(big.faces.size(), qsizetype(120000));
+        bool smoothed = true;
+        const PolyMesh same = applyModifiers(big, {subdivisionOf(1)}, {1, 1, 1}, &cut, &smoothed);
+        QVERIFY(cut && !smoothed);
+        QCOMPARE(same, big);
+        // The vertices are held to their limit too, even where unused
+        // vertices rather than faces would take it over.
+        PolyMesh crowded = base;
+        crowded.vertices.resize(maxEvaluatedVertices - 10);
+        const PolyMesh kept = applyModifiers(crowded, {subdivisionOf(1)}, {1, 1, 1}, &cut);
+        QVERIFY(cut);
+        QCOMPARE(kept.vertices.size(), crowded.vertices.size());
+        // The panel hears of it through `selected`.
+        Backend backend;
+        const int cube = backend.add("cube");
+        for (const Modifier &modifier : grid) {
+            const int index = backend.addModifier(cube, "array");
+            backend.setArrayCount(cube, index, modifier.count);
+            backend.setArrayOffset(cube, index, modifier.offset);
+        }
+        backend.addModifier(cube, "subdivision");
+        backend.setSubdivisionLevels(cube, 2, 3);
+        QVERIFY(backend.selected().value("modifiersCut").toBool());
+        QCOMPARE(backend.selected().value("evaluatedFaces").toInt(), 240000);
+        QCOMPARE(backend.selected().value("evaluatedFaceLimit").toInt(), maxEvaluatedFaces);
+    }
+
     // Modifiers in the scene.
+
+    void subdivisionIsAStepThatUndoesExactly() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int cube = backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("plain.omablend")));
+        const int before = undoSteps(backend);
+        QVector<QVector<Modifier>> history{modifiersOf(backend, cube)};
+        auto step = [&](const std::function<void()> &call) {
+            call();
+            history << modifiersOf(backend, cube);
+            return undoSteps(backend) == before + int(history.size()) - 1 && history.last() != history[history.size() - 2];
+        };
+        // A new subdivision has one level.
+        QVERIFY(step([&] { QCOMPARE(backend.addModifier(cube, "subdivision"), 0); }));
+        QCOMPARE(history.last()[0].type, Modifier::Subdivision);
+        QCOMPARE(history.last()[0].levels, 1);
+        QCOMPARE(backend.selected().value("evaluatedFaces").toInt(), 24);
+        QVERIFY(step([&] { backend.setSubdivisionLevels(cube, 0, 3); }));
+        QCOMPARE(backend.selected().value("evaluatedFaces").toInt(), 384);
+        QVERIFY(step([&] { backend.setModifierEnabled(cube, 0, false); }));
+        QVERIFY(step([&] { backend.setModifierEnabled(cube, 0, true); }));
+        QVERIFY(step([&] { QCOMPARE(backend.addModifier(cube, "array"), 1); }));
+        QVERIFY(step([&] { backend.removeModifier(cube, 0); }));
+        QCOMPARE(modifiersOf(backend, cube)[0].type, Modifier::Array);
+        for (qsizetype i = history.size() - 2; i >= 0; --i) {
+            backend.undo();
+            QCOMPARE(modifiersOf(backend, cube), history[i]);
+        }
+        QVERIFY(!backend.dirty());
+        backend.redo();
+        backend.redo();
+        QCOMPARE(modifiersOf(backend, cube), history[2]);
+
+        // Levels are held to 1 to maxSubdivisionLevel; once there, asking
+        // for more, the same, the wrong type or no such modifier is no step.
+        const int steps = undoSteps(backend);
+        backend.setSubdivisionLevels(cube, 0, 3);
+        backend.setSubdivisionLevels(cube, 1, 2);
+        backend.setSubdivisionLevels(999, 0, 2);
+        backend.setArrayCount(cube, 0, 4);
+        backend.setMirrorAxes(cube, 0, true, true, true);
+        QCOMPARE(undoSteps(backend), steps);
+        backend.setSubdivisionLevels(cube, 0, 9);
+        QCOMPARE(modifiersOf(backend, cube)[0].levels, maxSubdivisionLevel);
+        backend.setSubdivisionLevels(cube, 0, 50);
+        QCOMPARE(undoSteps(backend), steps + 1);
+        backend.setSubdivisionLevels(cube, 0, 0);
+        QCOMPARE(modifiersOf(backend, cube)[0].levels, 1);
+        backend.setSubdivisionLevels(cube, 0, -3);
+        QCOMPARE(undoSteps(backend), steps + 2);
+        // A light has none.
+        QCOMPARE(backend.addModifier(backend.add("point"), "subdivision"), -1);
+    }
+
+    void applyBakesTheSubdivisionAsDrawn() {
+        // A mirror then two levels: Apply on the subdivision bakes the
+        // mesh exactly as it was drawn, in one step. The object was shaded
+        // Auto, which drew the subdivided mesh smooth, so it becomes Smooth
+        // in the same step and goes on looking the same.
+        QTemporaryDir dir;
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.setTransform(cube, {}, {}, {2, 1, 1});
+        backend.addModifier(cube, "array");
+        backend.addModifier(cube, "subdivision");
+        backend.setSubdivisionLevels(cube, 1, 2);
+        backend.addModifier(cube, "mirror");
+        const PolyMesh base = objectOf(backend, cube).mesh;
+        const PolyMesh drawn = evaluatedMesh(objectOf(backend, cube));
+        const PolyMesh smoothed = applyModifiers(base, modifiersOf(backend, cube).mid(0, 2), {2, 1, 1});
+        QCOMPARE(backend.data(backend.index(0), Backend::ShadingRole).toString(), QString("smooth"));
+        const int steps = undoSteps(backend);
+        QVERIFY(backend.applyModifier(cube, 1));
+        QCOMPARE(objectOf(backend, cube).mesh, smoothed);
+        QCOMPARE(objectOf(backend, cube).mesh.faces.size(), qsizetype(2 * 6 * 16));
+        QCOMPARE(evaluatedMesh(objectOf(backend, cube)), drawn);
+        QCOMPARE(modifiersOf(backend, cube).size(), qsizetype(1));
+        QCOMPARE(objectOf(backend, cube).material.shading, Shading::Smooth);
+        QCOMPARE(backend.data(backend.index(0), Backend::ShadingRole).toString(), QString("smooth"));
+        QCOMPARE(undoSteps(backend), steps + 1);
+        QVERIFY(isValidMesh(objectOf(backend, cube).mesh));
+        QVERIFY(backend.saveAs(dir.filePath("baked.omablend")));
+        Backend reopened;
+        QVERIFY(reopened.open(dir.filePath("baked.omablend")));
+        QVERIFY(sameScene(reopened.objects(), backend.objects()));
+        // Undone, the stack and the shading are back as they were.
+        backend.undo();
+        QCOMPARE(objectOf(backend, cube).mesh, base);
+        QCOMPARE(modifiersOf(backend, cube).size(), qsizetype(3));
+        QCOMPARE(objectOf(backend, cube).material.shading, Shading::Auto);
+        // Flat is kept as chosen: baked, it is drawn flat as before.
+        backend.setShading({cube}, "flat");
+        QVERIFY(backend.applyModifier(cube, 1));
+        QCOMPARE(objectOf(backend, cube).material.shading, Shading::Flat);
+        QCOMPARE(objectOf(backend, cube).mesh, smoothed);
+    }
+
+    void autoShadingDrawsASubdividedMeshSmooth() {
+        // The angle rule would leave one level of a cube faceted, its
+        // quads meeting at more than smoothAngle. Auto draws whatever a
+        // subdivision smoothed as Smooth; Flat stays flat, and the setting
+        // the panel and the file show stays Auto.
+        Backend backend;
+        const int cube = backend.add("cube");
+        const int plain = backend.add("cube", {3, 0, 0});
+        auto drawn = [&](int row) { return backend.data(backend.index(row), Backend::ShadingRole).toString(); };
+        QCOMPARE(drawn(0), QString("auto"));
+        backend.addModifier(cube, "subdivision");
+        QCOMPARE(drawn(0), QString("smooth"));
+        QCOMPARE(drawn(1), QString("auto"));
+        QCOMPARE(backend.get(cube).value("shading").toString(), QString("auto"));
+        QCOMPARE(drawnShading(objectOf(backend, cube)), Shading::Smooth);
+        // Faceted under the angle rule, so the change shows: Auto would
+        // split the normals at the old corners, Smooth shares one a vertex.
+        const PolyMesh once = evaluatedMesh(objectOf(backend, cube));
+        QVERIFY(triangulate(once, Shading::Auto).positions.size() > once.vertices.size());
+        QCOMPARE(triangulate(once, Shading::Smooth).positions.size(), once.vertices.size());
+        // Off, or not subdivided at all, it is the angle rule again; an
+        // array alone changes nothing.
+        backend.setModifierEnabled(cube, 0, false);
+        QCOMPARE(drawn(0), QString("auto"));
+        backend.setModifierEnabled(cube, 0, true);
+        backend.addModifier(plain, "array");
+        QCOMPARE(drawn(1), QString("auto"));
+        // Flat and Smooth are as chosen.
+        backend.setShading({cube}, "flat");
+        QCOMPARE(drawn(0), QString("flat"));
+        backend.setShading({cube}, "smooth");
+        QCOMPARE(drawn(0), QString("smooth"));
+        // A subdivision the cap cut down to no level at all smooths
+        // nothing, so Auto keeps the angle rule.
+        SceneObject big = objectOf(backend, plain);
+        big.modifiers = {arrayOf(100, {1.5f, 0, 0}), arrayOf(100, {0, 1.5f, 0}), arrayOf(2, {0, 0, 1.5f}), subdivisionOf(1)};
+        bool cut = false;
+        QCOMPARE(evaluatedMesh(big, &cut).faces.size(), qsizetype(120000));
+        QVERIFY(cut);
+        QCOMPARE(drawnShading(big), Shading::Auto);
+    }
 
     void modifiersAreStepsThatUndoExactly() {
         QTemporaryDir dir;
@@ -2359,6 +2670,8 @@ private slots:
         QCOMPARE(modifiers[1].toMap().value("count").toInt(), 3);
         QCOMPARE(modifiers[1].toMap().value("offset").value<QVector3D>(), QVector3D(1, 0, 0));
         QVERIFY(modifiers[1].toMap().value("enabled").toBool());
+        // Each lists its levels too, one for a new subdivision.
+        QCOMPARE(modifiers[1].toMap().value("levels").toInt(), 1);
         // The centred cube's mirror doesn't weld (no vertex lies on the
         // plane), so 16 vertices, then three of those.
         QCOMPARE(backend.selected().value("evaluatedVertices").toInt(), 48);
@@ -2370,6 +2683,11 @@ private slots:
         backend.addModifier(cube, "array");
         backend.setArrayCount(cube, 3, 100);
         QVERIFY(backend.selected().value("modifiersCut").toBool());
+        // A subdivision lists its levels.
+        backend.addModifier(cube, "subdivision");
+        backend.setSubdivisionLevels(cube, 4, 3);
+        QCOMPARE(backend.selected().value("modifiers").toList()[4].toMap().value("type").toString(), QString("subdivision"));
+        QCOMPARE(backend.selected().value("modifiers").toList()[4].toMap().value("levels").toInt(), 3);
     }
 
     void modifiersRoundTrip() {
@@ -2385,6 +2703,8 @@ private slots:
         backend.addModifier(leg, "mirror");
         backend.setMirrorAxes(leg, 2, false, true, true);
         backend.setModifierEnabled(leg, 2, false);
+        backend.addModifier(leg, "subdivision");
+        backend.setSubdivisionLevels(leg, 3, 3);
         backend.add("sphere");
         QVERIFY(backend.saveAs(dir.filePath("legs.omablend")));
         const QByteArray file = read(dir.filePath("legs.omablend"));
@@ -2392,6 +2712,8 @@ private slots:
         // line, and "enabled" only where it is false.
         QVERIFY2(file.contains("\"offset\": [-2.2, 0, 0]"), file.constData());
         QVERIFY(file.contains("\"axes\": [false, true, true]"));
+        QVERIFY(file.contains("\"levels\": 3"));
+        QCOMPARE(file.count("\"levels\""), qsizetype(1));
         QCOMPARE(file.count("\"enabled\""), qsizetype(1));
         QCOMPARE(file.count("\"modifiers\""), qsizetype(1));
         Backend reopened;
@@ -2431,6 +2753,24 @@ private slots:
                                           << "bad.omablend: object 1's modifier 1 has no valid count.";
         QTest::newRow("enabled as text") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false, false], \"enabled\": \"no\"}]")
                                          << "bad.omablend: object 1's modifier 1 has no valid enabled.";
+        QTest::newRow("levels 0") << "cube" << QByteArray("[{\"type\": \"subdivision\", \"levels\": 0}]")
+                                  << "bad.omablend: object 1's modifier 1 has no valid levels.";
+        QTest::newRow("levels 5") << "cube" << QByteArray("[{\"type\": \"subdivision\", \"levels\": 5}]")
+                                  << "bad.omablend: object 1's modifier 1 has no valid levels.";
+        QTest::newRow("levels 1.5") << "cube" << QByteArray("[{\"type\": \"subdivision\", \"levels\": 1.5}]")
+                                    << "bad.omablend: object 1's modifier 1 has no valid levels.";
+        QTest::newRow("levels as text") << "cube" << QByteArray("[{\"type\": \"subdivision\", \"levels\": \"2\"}]")
+                                        << "bad.omablend: object 1's modifier 1 has no valid levels.";
+        QTest::newRow("no levels") << "cube" << QByteArray("[{\"type\": \"subdivision\"}]")
+                                   << "bad.omablend: object 1's modifier 1 has no valid levels.";
+        QTest::newRow("a subdivision's count") << "cube" << QByteArray("[{\"type\": \"subdivision\", \"levels\": 2, \"count\": 2}]")
+                                               << "bad.omablend: object 1's modifier 1 has no valid count.";
+        QTest::newRow("a subdivision's axes") << "cube" << QByteArray("[{\"type\": \"subdivision\", \"levels\": 2, \"axes\": [true, false, false]}]")
+                                              << "bad.omablend: object 1's modifier 1 has no valid axes.";
+        QTest::newRow("a mirror's levels") << "cube" << QByteArray("[{\"type\": \"mirror\", \"axes\": [true, false, false], \"levels\": 2}]")
+                                           << "bad.omablend: object 1's modifier 1 has no valid levels.";
+        QTest::newRow("an array's levels") << "cube" << QByteArray("[{\"type\": \"array\", \"count\": 2, \"offset\": [1, 0, 0], \"levels\": 1}]")
+                                           << "bad.omablend: object 1's modifier 1 has no valid levels.";
         QTest::newRow("not a list") << "cube" << QByteArray("{\"type\": \"mirror\"}") << "bad.omablend: object 1 has no valid modifiers.";
         QByteArray many = "[";
         for (int i = 0; i <= maxModifiers; ++i)
