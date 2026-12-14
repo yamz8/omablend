@@ -151,6 +151,10 @@ Item {
                 Layout.preferredHeight: 32
                 topInset: 0
                 bottomInset: 0
+                // Small and tight, so the count beside it is never cut short.
+                font.pixelSize: 12
+                leftPadding: 8
+                rightPadding: 8
                 text: qsTr("Clear animation")
                 onClicked: {
                     panel.keyHome.forceActiveFocus()
