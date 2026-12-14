@@ -140,6 +140,29 @@ struct Command {
     }
 };
 
+// An object's tracks for check: each channel with its keys' count and the
+// frames they span.
+QJsonArray tracksJson(const QVector<Track> &tracks) {
+    QJsonArray list;
+    for (const Track &track : tracks)
+        list << QJsonObject{{"channel", channelName(track.channel)},
+                            {"keys", int(track.keys.size())},
+                            {"first", track.keys.first().frame},
+                            {"last", track.keys.last().frame}};
+    return list;
+}
+
+QString tracksText(const QVector<Track> &tracks) {
+    QStringList parts;
+    for (const Track &track : tracks)
+        parts << QString("%1 %2 (%3-%4)")
+                     .arg(channelName(track.channel))
+                     .arg(track.keys.size())
+                     .arg(track.keys.first().frame)
+                     .arg(track.keys.last().frame);
+    return parts.join(", ");
+}
+
 int check(const QStringList &arguments) {
     Command command("check", "Check a scene: report what is wrong with it, or list its objects.");
     command.scene();
@@ -148,12 +171,20 @@ int check(const QStringList &arguments) {
     Backend backend;
     if (!command.load(backend))
         return 1;
+    // The objects as the file has them, at rest, with their keys counted.
     // A parent by its place in the list, from 0, as the file names it.
-    const QVector<int> parents = parentRows(backend.objects());
+    const QVector<int> parents = parentRows(backend.storedObjects());
+    int animatedObjects = 0, keys = 0;
+    for (const SceneObject &object : backend.storedObjects()) {
+        animatedObjects += !object.tracks.isEmpty();
+        for (const Track &track : object.tracks)
+            keys += int(track.keys.size());
+    }
+    const Timing timing = backend.timing();
     if (command.parser.isSet("json")) {
         QJsonArray objects;
-        for (qsizetype row = 0; row < backend.objects().size(); ++row) {
-            const SceneObject &object = backend.objects()[row];
+        for (qsizetype row = 0; row < backend.storedObjects().size(); ++row) {
+            const SceneObject &object = backend.storedObjects()[row];
             QJsonObject entry{{"name", object.name},
                               {"kind", object.kind},
                               {"position", toJson(object.position)},
@@ -189,6 +220,8 @@ int check(const QStringList &arguments) {
             }
             if (parents[row] >= 0)
                 entry.insert("parent", parents[row]);
+            if (!object.tracks.isEmpty())
+                entry.insert("tracks", tracksJson(object.tracks));
             objects << entry;
         }
         print({{"ok", true},
@@ -198,12 +231,25 @@ int check(const QStringList &arguments) {
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
                                       {"background", backend.renderBackground().name()},
-                                      {"transparent", backend.renderTransparent()}}}});
+                                      {"transparent", backend.renderTransparent()}}},
+               {"animation", QJsonObject{{"first", timing.first},
+                                         {"last", timing.last},
+                                         {"fps", timing.fps},
+                                         {"animatedObjects", animatedObjects},
+                                         {"keys", keys}}}});
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
-    for (qsizetype row = 0; row < backend.objects().size(); ++row) {
-        const SceneObject &object = backend.objects()[row];
+    // Only a scene with animation, or a range of its own, says so.
+    if (animatedObjects > 0 || timing != Timing())
+        print(stdout, QString("  animation: frames %1-%2 at %3 fps, %4 animated, %5")
+                          .arg(timing.first)
+                          .arg(timing.last)
+                          .arg(timing.fps)
+                          .arg(objectCount(animatedObjects))
+                          .arg(QString(keys == 1 ? "%1 key" : "%1 keys").arg(keys)));
+    for (qsizetype row = 0; row < backend.storedObjects().size(); ++row) {
+        const SceneObject &object = backend.storedObjects()[row];
         QString line = QString("  %1 (%2)  position %3  rotation %4").arg(object.name, object.kind, toText(object.position),
                                                                        toText(object.rotation));
         if (object.isLight()) {
@@ -241,8 +287,10 @@ int check(const QStringList &arguments) {
         }
         if (!object.visible)
             line += "  hidden";
+        if (!object.tracks.isEmpty())
+            line += "  keys " + tracksText(object.tracks);
         if (parents[row] >= 0)
-            line += QString("  parent %1 (objects[%2])").arg(backend.objects()[parents[row]].name).arg(parents[row]);
+            line += QString("  parent %1 (objects[%2])").arg(backend.storedObjects()[parents[row]].name).arg(parents[row]);
         print(stdout, line);
     }
     return 0;

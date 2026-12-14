@@ -255,5 +255,14 @@
   "Delete the selected keys": "Delete the selected keys",
   "Start": "Start",
   "End": "End",
-  "FPS": "FPS"
+  "FPS": "FPS",
+  "%1: the animation settings have no valid %2.": "%1: the animation settings have no valid %2.",
+  "%1: object %2's track %3 animates %4, which Omablend doesn't know.": "%1: object %2's track %3 animates %4, which Omablend doesn't know.",
+  "%1: object %2 is a %3, which can't have a %4 track.": "%1: object %2 is a %3, which can't have a %4 track.",
+  "%1: object %2 has more than one %3 track.": "%1: object %2 has more than one %3 track.",
+  "%1: object %2's track %3 has no valid %4.": "%1: object %2's track %3 has no valid %4.",
+  "%1: key %4 of object %2's track %3 has no valid %5.": "%1: key %4 of object %2's track %3 has no valid %5.",
+  "%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.": "%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.",
+  "%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.": "%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.",
+  "%1: object %2's track %3 has more than %4 keys.": "%1: object %2's track %3 has more than %4 keys."
 }

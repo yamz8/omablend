@@ -187,6 +187,16 @@ Every command takes `--json`, exits 0 or 1, and writes errors to stderr;
 `omablend help <command>` lists its options. `omablend skill` prints the
 scene format for agents.
 
+A scene file may carry keyframe animation: the frame range and speed as
+`"animation": {"first": 1, "last": 120, "fps": 24}` at its root, and per
+object `"tracks"`, one per animated channel (position, rotation, scale,
+colour, metallic, roughness, emission, a light's strength, a camera's fov,
+visibility), each a list of keys with a frame, a value and an ease
+(constant, linear or smooth). Keys are world-space values like the object's
+own, which are its rest pose. A scene without animation writes neither, so
+older files are written back byte for byte. `omablend skill` has the
+details and `omablend check` lists and counts the keys.
+
 ## Building and testing
 
 Omablend is C++ with Qt 6 (Quick, Quick Controls, Quick 3D) and CMake.

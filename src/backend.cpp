@@ -23,11 +23,243 @@
 #include "objimport.h"
 #include "picking.h"
 #include "scenefile.h"
+#include "shownscene.h"
 #include "stlexport.h"
+
+namespace {
+// The roles a frame can change: everything a track drives, never the mesh.
+const QList<int> shownRoles{Backend::PositionRole, Backend::RotationRole, Backend::ScaleRole,
+                            Backend::ColorRole,    Backend::VisibleRole,  Backend::MetallicRole,
+                            Backend::RoughnessRole, Backend::EmissionRole, Backend::StrengthRole,
+                            Backend::FieldOfViewRole};
+
+// Whether a change of these roles can change what is shown: anything but
+// the selection's, the active camera's and a parent's name.
+bool touchesShown(const QList<int> &roles) {
+    if (roles.isEmpty())
+        return true;
+    for (int role : roles)
+        if (role != Backend::SelectedRole && role != Backend::ActiveRole && role != Backend::ActiveCameraRole
+            && role != Backend::ParentNameRole)
+            return true;
+    return false;
+}
+
+bool sameShown(const SceneObject &a, const SceneObject &b) {
+    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.color == b.color
+        && a.visible == b.visible && a.material.metallic == b.material.metallic
+        && a.material.roughness == b.material.roughness && a.material.emission == b.material.emission
+        && a.strength == b.strength && a.fieldOfView == b.fieldOfView;
+}
+
+bool samePlace(const SceneObject &a, const Pose &b) {
+    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale;
+}
+
+// The ease a key set at the frame keeps: that of the key there, or smooth.
+Ease easeAt(const QVector<Track> &tracks, Channel channel, int frame) {
+    if (const Track *track = trackFor(tracks, channel))
+        for (const Key &key : track->keys)
+            if (key.frame == frame)
+                return key.ease;
+    return Ease::Smooth;
+}
+
+// One channel of a stored object set to a value given as shown: a key at
+// the frame when the object has a track of the channel, else the rest value
+// by `rest`. Whether it changed anything.
+bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D &value,
+               const std::function<void()> &rest) {
+    if (trackFor(object->tracks, channel))
+        return setKey(&object->tracks, channel, frame, value, easeAt(object->tracks, channel, frame));
+    rest();
+    return true;
+}
+
+QVector3D colorValue(const QColor &color) { return {float(color.redF()), float(color.greenF()), float(color.blueF())}; }
+
+// After the placed objects have been put where they go in `scene`, puts
+// every descendant that isn't placed itself where its nearest placed
+// ancestor's change takes it, from where it was in `from`: the scene before
+// the change, or the drag's start, so a drag's previews are each worked out
+// afresh and never drift. A descendant under an ancestor that didn't change
+// goes back to just as it was in `from`. Hidden descendants are carried
+// too, so showing one finds it with the rest.
+//
+// This is the stored carry, from an ancestor's rest pose to its new rest
+// pose, and it moves the descendants' rest poses only. An edit that lands
+// in a key leaves the ancestor's rest pose as it was, so it carries nothing
+// here: the descendants follow the key when a frame is shown (see
+// shownscene.h), and carrying them here as well would move them twice. A
+// descendant's own keys are never touched: keys are where things are in the
+// scene, so a keyed channel stays where its keys put it.
+void carryDescendants(QVector<SceneObject> *scene, const QVector<SceneObject> &from, const QSet<int> &placed) {
+    QHash<int, int> rowOf, startRow;
+    for (int row = 0; row < scene->size(); ++row)
+        rowOf.insert((*scene)[row].id, row);
+    for (int row = 0; row < from.size(); ++row)
+        startRow.insert(from[row].id, row);
+    auto parentOf = [&](int id) {
+        const int row = rowOf.value(id, -1);
+        return row >= 0 && rowOf.contains((*scene)[row].parent) ? (*scene)[row].parent : 0;
+    };
+    for (int row = 0; row < scene->size(); ++row) {
+        const int id = (*scene)[row].id;
+        if (placed.contains(id) || !startRow.contains(id))
+            continue;
+        int ancestor = parentOf(id);
+        for (int steps = 0; ancestor > 0 && !placed.contains(ancestor) && steps <= scene->size(); ++steps)
+            ancestor = parentOf(ancestor);
+        if (ancestor <= 0 || !placed.contains(ancestor) || !startRow.contains(ancestor))
+            continue;
+        const SceneObject moved =
+            carried(from[startRow.value(id)], from[startRow.value(ancestor)], (*scene)[rowOf.value(ancestor)]);
+        SceneObject &object = (*scene)[row];
+        object.position = moved.position;
+        object.rotation = moved.rotation;
+        object.scale = moved.scale;
+    }
+}
+
+// Whether a value that came back through a parent's carry is the one the
+// object had, give or take what the matrices add; a turn counts whole turns
+// as nothing.
+bool nearly(const QVector3D &value, const QVector3D &was, bool angles) {
+    const QVector3D v = angles ? nearestTurn(value, was) : value;
+    for (int i = 0; i < 3; ++i)
+        if (std::abs(double(v[i]) - was[i]) > 1e-4 * std::max(1.0, std::abs(double(was[i]))))
+            return false;
+    return true;
+}
+
+// The stored scene with objects put where placements say they are shown at
+// the frame, worked out from `start`, and their descendants carried. typed
+// says the numbers were typed, which a key keeps as they are when nothing
+// carries the object; a drag's turns are keyed nearest the track's own.
+//
+// With nothing animated this is the scene as it always was: each placed
+// object at its placement (a light or a camera keeping its scale) and its
+// descendants carried. Otherwise, parents first, each channel the placement
+// changes from what the object showed is taken back through the parent's
+// carry, D⁻¹ = M(parent rest) · M(parent shown)⁻¹, worked out with the
+// parent as it is now placed; with no carry (the usual case) the value is
+// stored bit for bit as given. It then goes in a key at the frame or in the
+// rest pose (see Backend::setTransform()), and only rest moves carry
+// descendants (see carryDescendants()).
+QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
+                                  int frame, bool typed) {
+    QVector<SceneObject> scene = start;
+    QHash<int, int> rows;
+    for (int row = 0; row < start.size(); ++row)
+        rows.insert(start[row].id, row);
+    QSet<int> placed;
+    for (const ObjectPlacement &placement : placements)
+        if (rows.contains(placement.id))
+            placed.insert(placement.id);
+    if (!isAnimated(start)) {
+        for (const ObjectPlacement &placement : placements) {
+            if (!rows.contains(placement.id))
+                continue;
+            SceneObject &object = scene[rows.value(placement.id)];
+            // Scale means nothing to a light or a camera, which keeps its own.
+            const QVector3D scale = object.hasMesh() ? placement.scale : object.scale;
+            object.position = placement.position;
+            object.rotation = placement.rotation;
+            object.scale = scale;
+        }
+        carryDescendants(&scene, start, placed);
+        return scene;
+    }
+
+    const QVector<int> parents = parentRows(start);
+    const QVector<SceneObject> shownStart = shownScene(start, frame);
+    auto depth = [&](int row) {
+        int levels = 0;
+        for (int at = parents[row]; at >= 0 && levels <= start.size(); at = parents[at])
+            ++levels;
+        return levels;
+    };
+    QMap<int, QVector<ObjectPlacement>> levels;
+    for (const ObjectPlacement &placement : placements)
+        if (rows.contains(placement.id))
+            levels[depth(rows.value(placement.id))] << placement;
+
+    const Channel channels[3] = {Channel::Position, Channel::Rotation, Channel::Scale};
+    for (auto level = levels.cbegin(); level != levels.cend(); ++level) {
+        // The parents as they are now, their own edits and carries made.
+        const QVector<Pose> poses = shownPoses(scene, frame);
+        for (const ObjectPlacement &placement : level.value()) {
+            const int row = rows.value(placement.id);
+            SceneObject &object = scene[row];
+            const SceneObject &was = shownStart[row];
+            const QVector3D target[3] = {placement.position, placement.rotation,
+                                         object.hasMesh() ? placement.scale : was.scale};
+            const QVector3D shown[3] = {was.position, was.rotation, was.scale};
+            bool changed[3], any = false;
+            for (int c = 0; c < 3; ++c)
+                any |= (changed[c] = target[c] != shown[c]);
+            if (!any)
+                continue;
+            SceneObject goal = object;
+            goal.position = target[0];
+            goal.rotation = target[1];
+            goal.scale = target[2];
+            bool identity = true;
+            if (const int parent = parents[row]; parent >= 0 && !samePlace(scene[parent], poses[parent])) {
+                identity = false;
+                SceneObject parentShown = scene[parent];
+                parentShown.position = poses[parent].position;
+                parentShown.rotation = poses[parent].rotation;
+                parentShown.scale = poses[parent].scale;
+                goal = carried(goal, parentShown, scene[parent]);
+            }
+            const QVector3D back[3] = {goal.position, goal.rotation, goal.scale};
+            const Pose own = ownPose(object, frame);
+            for (int c = 0; c < 3; ++c) {
+                if (!changed[c])
+                    continue;
+                const Channel channel = channels[c];
+                const QVector3D current = channelValue(own, channel);
+                QVector3D value = back[c];
+                if (!identity && nearly(value, current, channel == Channel::Rotation))
+                    continue;
+                if (trackFor(object.tracks, channel)) {
+                    if (channel == Channel::Rotation && (!typed || !identity))
+                        value = nearestTurn(value, current);
+                    setKey(&object.tracks, channel, frame, value, easeAt(object.tracks, channel, frame));
+                } else if (channel == Channel::Position) {
+                    object.position = value;
+                } else if (channel == Channel::Rotation) {
+                    object.rotation = value;
+                } else {
+                    object.scale = value;
+                }
+            }
+        }
+        carryDescendants(&scene, start, placed);
+    }
+    return scene;
+}
+} // namespace
 
 Backend::Backend(QObject *parent) : Backend(nullptr, parent) {}
 
 Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(parent), m_picker(picker) {
+    // The shown objects are made again after any change to the list, from
+    // whichever path it came. Connected first, so whatever else hears of a
+    // change reads the scene as it now is.
+    connect(this, &QAbstractItemModel::rowsInserted, this, [this] { m_shownValid = false; });
+    connect(this, &QAbstractItemModel::rowsRemoved, this, [this] { m_shownValid = false; });
+    connect(this, &QAbstractItemModel::modelReset, this, [this] { m_shownValid = false; });
+    connect(this, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                if (!m_announcing && touchesShown(roles))
+                    m_shownValid = false;
+            });
+    m_wallClock.start();
+    m_playTimer.setInterval(16);
+    m_playTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_playTimer, &QTimer::timeout, this, &Backend::tick);
     if (m_picker) {
         connect(m_picker, &FilePicker::chosen, this, &Backend::chosen);
         connect(m_picker, &FilePicker::canceled, this, &Backend::canceled);
@@ -57,7 +289,9 @@ int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid()
 QVariant Backend::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() >= count())
         return {};
-    const SceneObject &object = m_objects[index.row()];
+    // As shown at the current frame; the mesh is the stored object's, so a
+    // frame never makes it again (see shownscene.h).
+    const SceneObject &object = objects()[index.row()];
     switch (role) {
     case IdRole: return object.id;
     case NameRole: return object.name;
@@ -67,13 +301,13 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
     case SelectedRole: return m_selected.contains(object.id);
-    case MeshRole: return QVariant::fromValue(evaluatedMesh(object));
+    case MeshRole: return QVariant::fromValue(evaluatedMesh(m_objects[index.row()]));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case MetallicRole: return object.material.metallic;
     case RoughnessRole: return object.material.roughness;
     case EmissionRole: return object.material.emission;
-    case ShadingRole: return shadingName(drawnShading(object));
+    case ShadingRole: return shadingName(drawnShading(m_objects[index.row()]));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
     case CastsShadowRole: return object.castsShadow;
@@ -139,6 +373,21 @@ QString Backend::error() const {
     case SceneError::BadModifier: return tr("%1: object %2's modifier %3 has no valid %4.").arg(arg(0), arg(1), arg(2), arg(3));
     case SceneError::TooManyModifiers: return tr("%1: object %2 has more than %3 modifiers.").arg(arg(0), arg(1), arg(2));
     case SceneError::StagedModifiers: return tr("%1: object %2 is a light or a camera, which can't have modifiers.").arg(arg(0), arg(1));
+    case SceneError::BadAnimation: return tr("%1: the animation settings have no valid %2.").arg(arg(0), arg(1));
+    case SceneError::UnknownChannel:
+        return tr("%1: object %2's track %3 animates %4, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::UnfitChannel: return tr("%1: object %2 is a %3, which can't have a %4 track.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::DuplicateChannel: return tr("%1: object %2 has more than one %3 track.").arg(arg(0), arg(1), arg(2));
+    case SceneError::BadTrack: return tr("%1: object %2's track %3 has no valid %4.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::BadKey:
+        return tr("%1: key %4 of object %2's track %3 has no valid %5.").arg(arg(0), arg(1), arg(2), arg(3), arg(4));
+    case SceneError::UnknownEase:
+        return tr("%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.")
+            .arg(arg(0), arg(1), arg(2), arg(3), arg(4));
+    case SceneError::UnsortedKeys:
+        return tr("%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.")
+            .arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::TooManyKeys: return tr("%1: object %2's track %3 has more than %4 keys.").arg(arg(0), arg(1), arg(2), arg(3));
     }
     return {};
 }
@@ -183,7 +432,10 @@ int Backend::rowOf(int id) const {
     return -1;
 }
 
-QVariantMap Backend::toMap(const SceneObject &object) const {
+// The object as shown at the current frame; its evaluated counts are the
+// stored object's, as the mesh role's are.
+QVariantMap Backend::toMap(int row) const {
+    const SceneObject &object = objects()[row];
     QVariantMap map{{"id", object.id},
                     {"name", object.name},
                     {"kind", object.kind},
@@ -215,7 +467,7 @@ QVariantMap Backend::toMap(const SceneObject &object) const {
                                      {"levels", modifier.levels}};
         map.insert("modifiers", modifiers);
         bool cut = false;
-        const PolyMesh evaluated = evaluatedMesh(object, &cut);
+        const PolyMesh evaluated = evaluatedMesh(m_objects[row], &cut);
         map.insert("evaluatedVertices", int(evaluated.vertices.size()));
         map.insert("evaluatedFaces", int(evaluated.faces.size()));
         map.insert("modifiersCut", cut);
@@ -252,10 +504,24 @@ QList<int> Backend::selectedIds() const {
 
 QVariantMap Backend::get(int id) const {
     const int row = rowOf(id);
-    return row < 0 ? QVariantMap() : toMap(m_objects[row]);
+    return row < 0 ? QVariantMap() : toMap(row);
 }
 
+const QVector<SceneObject> &Backend::objects() const {
+    // A drag held apart shows as it would be stored.
+    const QVector<SceneObject> &stored = m_pendingDrag ? m_pending : m_objects;
+    if (!m_shownValid || (!m_shownIsStored && m_shown.size() != stored.size())) {
+        m_shownIsStored = !isAnimated(stored);
+        m_shown = m_shownIsStored ? QVector<SceneObject>() : shownScene(stored, m_frame);
+        m_shownValid = true;
+    }
+    return m_shownIsStored ? stored : m_shown;
+}
+
+QVector<SceneObject> Backend::shownAt(double frame) const { return shownScene(m_objects, frame); }
+
 void Backend::changed(int row) {
+    m_shownValid = false;
     // The selection is fitted to a changed mesh before anyone hears of it,
     // so nothing ever reads elements the mesh no longer has.
     const bool edited = m_objects[row].id == editId();
@@ -312,7 +578,9 @@ void Backend::insert(int row, const SceneObject &object) {
 
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
-Backend::Snapshot Backend::snapshot() const { return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render}; }
+Backend::Snapshot Backend::snapshot() const {
+    return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing};
+}
 
 // Called after a change, with the scene from before it, to make it a step.
 void Backend::record(const Snapshot &before) {
@@ -331,19 +599,33 @@ void Backend::finishDrag() {
         return;
     m_dragIds.clear();
     m_materialDrag = false;
+    if (std::exchange(m_pendingDrag, false)) {
+        // The drag held apart becomes the stored scene, which shows just
+        // what the drag showed, so the views have nothing new to hear.
+        const QVector<SceneObject> pending = std::exchange(m_pending, {});
+        for (int row = 0; row < count() && row < pending.size(); ++row)
+            if (!(m_objects[row] == pending[row]))
+                m_objects[row] = pending[row];
+        m_shownValid = false;
+    }
     if (m_objects != m_dragStart.objects)
         record(m_dragStart);
 }
 
 // Opens a drag of these objects, unless one of the same objects is open
 // already; a drag of others is finished first.
-void Backend::beginDrag(const QSet<int> &ids, bool material) {
+void Backend::beginDrag(const QSet<int> &ids, bool material, bool pending) {
     if (ids == m_dragIds && material == m_materialDrag)
         return;
     finishDrag();
+    // Playback would move the frame the drag keys at under it.
+    setPlaying(false);
     m_dragIds = ids;
     m_materialDrag = material;
     m_dragStart = snapshot();
+    m_pendingDrag = pending;
+    if (pending)
+        m_pending = m_objects;
 }
 
 // Puts every dragged object back as the drag found it, with no step.
@@ -352,6 +634,13 @@ void Backend::cancelDrag() {
         return;
     const QSet<int> ids = std::exchange(m_dragIds, {});
     m_materialDrag = false;
+    if (std::exchange(m_pendingDrag, false)) {
+        // Nothing was stored; the views are told of what goes back.
+        m_pending.clear();
+        m_shownValid = false;
+        updateDirty();
+        return;
+    }
     const int edited = editId();
     // An extrusion changed the selection with the mesh; it goes back too.
     if (ids.contains(edited) && m_dragStart.editId == edited && m_dragStart.elementMode == m_elementMode)
@@ -380,7 +669,7 @@ void Backend::restore(const Snapshot &target) {
         m_elements = target.editId == m_selectedId && target.elementMode == m_elementMode ? target.elements : ElementSelection();
     const int countBefore = count();
     QSet<int> present, shown;
-    for (const SceneObject &object : m_objects) {
+    for (const SceneObject &object : objects()) {
         present.insert(object.id);
         if (object.visible)
             shown.insert(object.id);
@@ -418,6 +707,7 @@ void Backend::restore(const Snapshot &target) {
         emit countChanged();
     leaveEditIfGone();
     restoreRender(target.render);
+    restoreTiming(target.timing);
 
     // Selection isn't undone, but it follows what the step touched: objects
     // that come back are selected, as they were when they went; otherwise
@@ -425,7 +715,7 @@ void Backend::restore(const Snapshot &target) {
     // if none of it does. In edit mode it stays on the mesh being edited.
     // What the step hides leaves it, as hiding does.
     QSet<int> hidden;
-    for (const SceneObject &object : std::as_const(m_objects))
+    for (const SceneObject &object : objects())
         if (!object.visible && shown.contains(object.id))
             hidden.insert(object.id);
     setSelection(m_selected - hidden, m_selectedId);
@@ -441,8 +731,10 @@ void Backend::restore(const Snapshot &target) {
 void Backend::replaceAll(const QVector<SceneObject> &objects) {
     beginResetModel();
     m_objects = objects;
+    m_shownValid = false;
     trimElements();
     endResetModel();
+    resetAnnounced();
     leaveEditIfGone();
     pruneSelection();
 }
@@ -450,11 +742,15 @@ void Backend::replaceAll(const QVector<SceneObject> &objects) {
 void Backend::updateDirty() {
     // Links by row, so a parent removed and made again and the child linked
     // to the new one is the same scene the file holds.
-    const bool dirty = !sameScene(m_objects, m_saved) || m_render != m_savedRender;
-    if (dirty == m_dirty)
-        return;
-    m_dirty = dirty;
-    emit dirtyChanged();
+    const bool dirty = !sameScene(m_objects, m_saved) || m_render != m_savedRender || m_timing != m_savedTiming;
+    if (dirty != m_dirty) {
+        m_dirty = dirty;
+        emit dirtyChanged();
+    }
+    // Every change to the scene comes through here, and what it shows at
+    // the frame and the keys it has follow from it too.
+    syncShown();
+    updateKeys();
 }
 
 void Backend::setFilePath(const QString &path) {
@@ -504,6 +800,19 @@ int Backend::add(const QString &kind, const QVector3D &position) {
     return object.id;
 }
 
+namespace {
+// A copy is nudged aside so it shows beside its original: its rest position
+// and, as keys are where things are, every position key with it.
+void nudgeCopy(SceneObject *object) {
+    const QVector3D aside(0.5f, 0, 0.5f);
+    object->position += aside;
+    for (Track &track : object->tracks)
+        if (track.channel == Channel::Position)
+            for (Key &key : track.keys)
+                key.value += aside;
+}
+} // namespace
+
 int Backend::duplicate(int id) {
     const int row = rowOf(id);
     if (row < 0)
@@ -513,7 +822,7 @@ int Backend::duplicate(int id) {
     SceneObject object = m_objects[rowOf(id)];
     object.id = m_nextId++;
     object.name = copyName(object.name);
-    object.position += QVector3D(0.5f, 0, 0.5f);
+    nudgeCopy(&object);
     // A copy of the active camera is another camera, not a second active one.
     object.activeCamera = false;
     insert(count(), object);
@@ -557,19 +866,7 @@ void Backend::rename(int id, const QString &name) {
     record(before);
 }
 
-void Backend::setColor(int id, const QColor &color) {
-    // Kept as RGB, so a colour picked as HSL compares equal to the same
-    // colour read back from a file.
-    const QColor rgb = color.toRgb();
-    const int row = rowOf(id);
-    if (row < 0 || !color.isValid() || m_objects[row].color == rgb)
-        return;
-    finishDrag();
-    const Snapshot before = snapshot();
-    m_objects[row].color = rgb;
-    changed(row);
-    record(before);
-}
+void Backend::setColor(int id, const QColor &color) { setColors({id}, color); }
 
 QList<int> Backend::duplicateSelected() {
     const QList<int> ids = selectedIds();
@@ -589,7 +886,7 @@ QList<int> Backend::duplicateSelected() {
         SceneObject object = m_objects[rowOf(id)];
         object.id = copyOf.value(id);
         object.name = copyName(object.name);
-        object.position += QVector3D(0.5f, 0, 0.5f);
+        nudgeCopy(&object);
         object.activeCamera = false;
         object.parent = copyOf.value(object.parent, object.parent);
         insert(count(), object);
@@ -636,19 +933,30 @@ void Backend::removeSelected() {
 }
 
 void Backend::setColors(const QList<int> &ids, const QColor &color) {
+    // Kept as RGB, so a colour picked as HSL compares equal to the same
+    // colour read back from a file.
     const QColor rgb = color.toRgb();
     if (!color.isValid())
         return;
+    if (m_pendingDrag)
+        finishDrag();
+    const QVector<SceneObject> shown = objects();
+    QVector<SceneObject> scene = m_objects;
     QList<int> rows;
-    for (int id : ids)
-        if (const int row = rowOf(id); row >= 0 && m_objects[row].color != rgb && !rows.contains(row))
+    for (int id : ids) {
+        const int row = rowOf(id);
+        if (row < 0 || shown[row].color == rgb || rows.contains(row))
+            continue;
+        SceneObject &object = scene[row];
+        if (keyOrRest(&object, Channel::Color, m_frame, colorValue(rgb), [&] { object.color = rgb; }))
             rows << row;
+    }
     if (rows.isEmpty())
         return;
     finishDrag();
     const Snapshot before = snapshot();
     for (int row : std::as_const(rows)) {
-        m_objects[row].color = rgb;
+        m_objects[row] = scene[row];
         changed(row);
     }
     record(before);
@@ -703,36 +1011,60 @@ void Backend::cancelMaterial() {
 // One field of every listed object's material: as a step of its own, or
 // as part of a slider's drag, which a transform still open ends first.
 void Backend::applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview) {
-    QList<int> rows;
+    if (!preview && m_pendingDrag)
+        finishDrag();
+    Channel channel = Channel::Metallic;
+    const bool keyable = field != "shading" && channelFromName(field, &channel);
+    // Only an object with a surface has a material: a light or a camera
+    // in the selection is passed over.
     QSet<int> present;
-    QVector<SurfaceMaterial> materials;
     for (int id : ids) {
         const int row = rowOf(id);
         SurfaceMaterial changed;
-        // Only an object with a surface has a material: a light or a camera
-        // in the selection is passed over.
-        if (row < 0 || present.contains(id) || !m_objects[row].hasMesh()
-            || !withField(m_objects[row].material, field, value, &changed))
-            continue;
-        present.insert(id);
-        if (changed == m_objects[row].material)
-            continue;
-        rows << row;
-        materials << changed;
+        if (row >= 0 && m_objects[row].hasMesh() && withField(m_objects[row].material, field, value, &changed))
+            present.insert(id);
     }
     if (preview) {
         if (present.isEmpty())
             return;
-        beginDrag(present, true);
-    } else {
+        beginDrag(present, true, isAnimated(m_objects));
+    }
+    // A drag held apart is worked out afresh from its start each time, so a
+    // value dragged back to where it began keys nothing.
+    const QVector<SceneObject> &base = m_pendingDrag ? m_dragStart.objects : m_objects;
+    const QVector<SceneObject> shown = m_pendingDrag ? shownScene(base, m_frame) : objects();
+    QVector<SceneObject> scene = base;
+    QList<int> rows;
+    for (int id : ids) {
+        const int row = rowOf(id);
+        SurfaceMaterial seen, rest;
+        if (row < 0 || rows.contains(row) || !present.contains(id) || !withField(shown[row].material, field, value, &seen)
+            || seen == shown[row].material)
+            continue;
+        SceneObject &object = scene[row];
+        withField(object.material, field, value, &rest);
+        const float number = field == "metallic" ? seen.metallic : field == "roughness" ? seen.roughness : seen.emission;
+        if (keyable ? keyOrRest(&object, channel, m_frame, {number, 0, 0}, [&] { object.material = rest; })
+                    : (object.material = rest, true))
+            rows << row;
+    }
+    if (m_pendingDrag) {
+        if (scene != m_pending) {
+            m_pending = scene;
+            m_shownValid = false;
+            updateDirty();
+        }
+        return;
+    }
+    if (!preview) {
         if (rows.isEmpty())
             return;
         finishDrag();
     }
     const Snapshot before = preview ? Snapshot() : snapshot();
-    for (qsizetype i = 0; i < rows.size(); ++i) {
-        m_objects[rows[i]].material = materials[i];
-        changed(rows[i]);
+    for (int row : std::as_const(rows)) {
+        m_objects[row] = scene[row];
+        changed(row);
     }
     if (preview)
         updateDirty();
@@ -743,6 +1075,9 @@ void Backend::applyMaterial(const QList<int> &ids, const QString &field, const Q
 // Modifiers.
 
 bool Backend::editModifiers(int id, const std::function<bool(SceneObject &)> &edit) {
+    // A drag held apart is stored first, so the object edited is the one shown.
+    if (m_pendingDrag)
+        finishDrag();
     const int row = rowOf(id);
     if (row < 0 || !m_objects[row].hasMesh())
         return false;
@@ -871,50 +1206,64 @@ bool Backend::applyModifier(int id, int index) {
     });
 }
 
-void Backend::setVisible(int id, bool visible) {
-    const int row = rowOf(id);
-    if (row < 0 || m_objects[row].visible == visible)
-        return;
+// Shows or hides the objects in these rows, which show otherwise now, as
+// one step: a key where visibility has a track, else the object's own.
+bool Backend::setVisibility(const QList<int> &rows, bool visible) {
+    QVector<SceneObject> scene = m_objects;
+    QList<int> changedRows;
+    for (int row : rows) {
+        SceneObject &object = scene[row];
+        if (keyOrRest(&object, Channel::Visible, m_frame, {visible ? 1.0f : 0.0f, 0, 0},
+                      [&] { object.visible = visible; }))
+            changedRows << row;
+    }
+    if (changedRows.isEmpty())
+        return false;
     finishDrag();
     const Snapshot before = snapshot();
-    m_objects[row].visible = visible;
-    changed(row);
+    for (int row : std::as_const(changedRows)) {
+        m_objects[row] = scene[row];
+        changed(row);
+    }
     record(before);
+    return true;
+}
+
+void Backend::setVisible(int id, bool visible) {
+    const int row = rowOf(id);
+    if (m_pendingDrag)
+        finishDrag();
+    if (row < 0 || objects()[row].visible == visible)
+        return;
+    if (!setVisibility({row}, visible))
+        return;
     if (!visible && m_selected.contains(id))
         setSelection(m_selected - QSet<int>{id}, m_selectedId);
 }
 
 void Backend::hideSelected() {
+    if (m_pendingDrag)
+        finishDrag();
     QList<int> rows;
+    const QVector<SceneObject> &shown = objects();
     for (int row = 0; row < count(); ++row)
-        if (m_selected.contains(m_objects[row].id) && m_objects[row].visible)
+        if (m_selected.contains(shown[row].id) && shown[row].visible)
             rows << row;
-    if (rows.isEmpty())
+    if (rows.isEmpty() || !setVisibility(rows, false))
         return;
-    finishDrag();
-    const Snapshot before = snapshot();
-    for (int row : std::as_const(rows)) {
-        m_objects[row].visible = false;
-        changed(row);
-    }
-    record(before);
     select(-1);
 }
 
 void Backend::showAll() {
+    if (m_pendingDrag)
+        finishDrag();
     QList<int> rows;
+    const QVector<SceneObject> &shown = objects();
     for (int row = 0; row < count(); ++row)
-        if (!m_objects[row].visible)
+        if (!shown[row].visible)
             rows << row;
-    if (rows.isEmpty())
-        return;
-    finishDrag();
-    const Snapshot before = snapshot();
-    for (int row : std::as_const(rows)) {
-        m_objects[row].visible = true;
-        changed(row);
-    }
-    record(before);
+    if (!rows.isEmpty())
+        setVisibility(rows, true);
 }
 
 void Backend::setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
@@ -922,59 +1271,33 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
     if (row < 0)
         return;
     finishDrag();
-    const SceneObject &current = m_objects.at(row);
-    // Scale means nothing to a light or a camera, which keeps its own.
-    const QVector3D scaled = current.hasMesh() ? scale : current.scale;
-    if (current.position == position && current.rotation == rotation && current.scale == scaled)
+    const QVector<SceneObject> scene = placeObjects(m_objects, {{id, position, rotation, scale}}, m_frame, true);
+    if (scene == m_objects)
         return;
-    // The snapshot shares the list until it is written to, so the object is
-    // only taken for writing after it, which gives the list its own copy.
+    // The snapshot shares the list until it is written to, so the objects
+    // are only taken for writing after it, which gives the list its own copy.
     const Snapshot before = snapshot();
-    SceneObject &object = m_objects[row];
-    object.position = position;
-    object.rotation = rotation;
-    object.scale = scaled;
-    changed(row);
-    carry(before.objects, {{id, position, rotation, scaled}});
+    writeScene(scene, {row});
     record(before);
 }
 
-// After the placed objects have been put where the placements say, puts
-// every descendant that isn't placed itself where its nearest placed
-// ancestor's change takes it, from where it was in `from`: the scene before
-// the change, or the drag's start, so a drag's previews are each worked out
-// afresh and never drift. A descendant under an ancestor that didn't change
-// goes back to just as it was in `from`. Hidden descendants are carried
-// too, so showing one finds it with the rest.
-bool Backend::carry(const QVector<SceneObject> &from, const QVector<ObjectPlacement> &placements) {
+// Stores every object of `scene` (the stored list with some objects
+// changed) that differs, the rows in firstRows first and then the rest in
+// list order, each told of as changed. Whether any differed.
+bool Backend::writeScene(const QVector<SceneObject> &scene, const QList<int> &firstRows) {
     bool any = false;
-    QSet<int> placed;
-    for (const ObjectPlacement &placement : placements)
-        placed.insert(placement.id);
-    QHash<int, int> startRow;
-    for (int row = 0; row < from.size(); ++row)
-        startRow.insert(from[row].id, row);
-    const QSet<int> below = descendantsOf(placed);
-    for (int row = 0; row < count(); ++row) {
-        const int id = m_objects[row].id;
-        if (!below.contains(id) || placed.contains(id) || !startRow.contains(id))
-            continue;
-        int ancestor = m_objects[row].parent;
-        while (ancestor > 0 && !placed.contains(ancestor))
-            ancestor = parentOf(ancestor) > 0 ? parentOf(ancestor) : 0;
-        const int ancestorRow = rowOf(ancestor);
-        if (ancestorRow < 0 || !startRow.contains(ancestor))
-            continue;
-        SceneObject moved = carried(from[startRow.value(id)], from[startRow.value(ancestor)], m_objects[ancestorRow]);
-        SceneObject &object = m_objects[row];
-        if (object.position == moved.position && object.rotation == moved.rotation && object.scale == moved.scale)
-            continue;
-        object.position = moved.position;
-        object.rotation = moved.rotation;
-        object.scale = moved.scale;
+    auto write = [&](int row) {
+        if (row < 0 || row >= count() || row >= scene.size() || m_objects[row] == scene[row])
+            return;
+        m_objects[row] = scene[row];
         changed(row);
         any = true;
-    }
+    };
+    for (int row : firstRows)
+        write(row);
+    for (int row = 0; row < count(); ++row)
+        if (!firstRows.contains(row))
+            write(row);
     return any;
 }
 
@@ -1091,28 +1414,24 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
         return;
     // The drag holds what the placements carry too, the same set on every
     // preview of one drag, so cancelling it puts the descendants back with
-    // their ancestors.
-    beginDrag(ids + descendantsOf(ids));
-    bool moved = false;
-    for (const ObjectPlacement &placement : placements) {
-        const int row = rowOf(placement.id);
-        if (row < 0)
-            continue;
-        SceneObject &object = m_objects[row];
-        const QVector3D scale = object.hasMesh() ? placement.scale : object.scale;
-        if (object.position == placement.position && object.rotation == placement.rotation && object.scale == scale)
-            continue;
-        object.position = placement.position;
-        object.rotation = placement.rotation;
-        object.scale = scale;
-        changed(row);
-        moved = true;
+    // their ancestors. In an animated scene it is held apart until it is
+    // committed.
+    beginDrag(ids + descendantsOf(ids), false, isAnimated(m_objects));
+    // Each preview is worked out afresh from where the drag started.
+    const QVector<SceneObject> scene = placeObjects(m_dragStart.objects, placements, m_frame, false);
+    if (m_pendingDrag) {
+        if (scene != m_pending) {
+            m_pending = scene;
+            m_shownValid = false;
+            updateDirty();
+        }
+        return;
     }
-    // A copy, so nothing a change signal sets off can change it mid-way.
-    const QVector<SceneObject> start = m_dragStart.objects;
-    if (carry(start, placements))
-        moved = true;
-    if (moved)
+    QList<int> placedRows;
+    for (const ObjectPlacement &placement : placements)
+        if (const int row = rowOf(placement.id); row >= 0)
+            placedRows << row;
+    if (writeScene(scene, placedRows))
         updateDirty();
 }
 
@@ -1162,6 +1481,7 @@ void Backend::setSelection(const QSet<int> &ids, int active) {
     emit selectionChanged();
     if (active != before)
         emit selectedChanged();
+    updateKeys();
 }
 
 // Drops what no longer exists from the selection.
@@ -1186,7 +1506,7 @@ void Backend::selectObjects(const QList<int> &ids, bool extend) {
 
 void Backend::selectAll() {
     QSet<int> all;
-    for (const SceneObject &object : std::as_const(m_objects))
+    for (const SceneObject &object : objects())
         if (object.visible)
             all.insert(object.id);
     setSelection(all, m_selectedId);
@@ -1233,14 +1553,22 @@ void Backend::redo() {
 
 void Backend::newScene() {
     setEditing(false);
+    setPlaying(false);
     m_dragIds.clear();
+    m_pendingDrag = false;
+    m_pending.clear();
     const int countBefore = count();
     const int selectedBefore = m_selectedId;
+    const int frameBefore = m_frame;
     beginResetModel();
     m_objects.clear();
     m_selectedId = -1;
     m_selected.clear();
+    m_frame = Timing().first;
     endResetModel();
+    resetAnnounced();
+    if (m_frame != frameBefore)
+        emit currentFrameChanged();
     if (countBefore)
         emit countChanged();
     if (selectedBefore >= 0) {
@@ -1253,6 +1581,8 @@ void Backend::newScene() {
     m_saved = m_objects;
     restoreRender({});
     m_savedRender = m_render;
+    restoreTiming({});
+    m_savedTiming = m_timing;
     updateDirty();
     setFilePath({});
     clearError();
@@ -1269,8 +1599,9 @@ bool Backend::open(const QString &path) {
     const QByteArray data = file.readAll();
     QVector<SceneObject> objects;
     RenderSettings render;
+    Timing timing;
     SceneError problem;
-    if (!sceneFromJson(data, &objects, &problem, &render)) {
+    if (!sceneFromJson(data, &objects, &problem, &render, &timing)) {
         setError(problem.kind, QStringList{name} + problem.args);
         return false;
     }
@@ -1287,14 +1618,23 @@ bool Backend::open(const QString &path) {
     for (SceneObject &object : objects)
         object.parent = object.parent > 0 && object.parent <= fresh.size() ? fresh[object.parent - 1] : 0;
     setEditing(false);
+    setPlaying(false);
     m_dragIds.clear();
+    m_pendingDrag = false;
+    m_pending.clear();
     const int countBefore = count();
     const int selectedBefore = m_selectedId;
+    const int frameBefore = m_frame;
     beginResetModel();
     m_objects = objects;
     m_selectedId = -1;
     m_selected.clear();
+    // A scene opens at its first frame.
+    m_frame = timing.first;
     endResetModel();
+    resetAnnounced();
+    if (m_frame != frameBefore)
+        emit currentFrameChanged();
     if (count() != countBefore)
         emit countChanged();
     if (selectedBefore >= 0) {
@@ -1307,6 +1647,8 @@ bool Backend::open(const QString &path) {
     m_saved = m_objects;
     restoreRender(render);
     m_savedRender = m_render;
+    restoreTiming(timing);
+    m_savedTiming = m_timing;
     updateDirty();
     setFilePath(path);
     clearError();
@@ -1323,7 +1665,7 @@ bool Backend::save() {
 }
 
 bool Backend::saveAs(const QString &path) {
-    const QByteArray data = sceneToJson(m_objects, m_render);
+    const QByteArray data = sceneToJson(m_objects, m_render, m_timing);
     // Written beside the file and renamed over it, so a failure halfway
     // leaves the last good save; never rewritten in place.
     QSaveFile file(path);
@@ -1335,6 +1677,7 @@ bool Backend::saveAs(const QString &path) {
     }
     m_saved = m_objects;
     m_savedRender = m_render;
+    m_savedTiming = m_timing;
     updateDirty();
     setFilePath(path);
     clearError();
@@ -1361,7 +1704,23 @@ bool Backend::exportObj(const QString &path) {
     return true;
 }
 
-bool Backend::exportGltf(const QString &path) { return exportWith(path, writeGlb); }
+bool Backend::exportGltf(const QString &path) {
+    // Given the whole scene and its timing, which an animated export needs
+    // (see writeSceneGlb()); exportWith() writes the objects with a mesh.
+    const QString name = QFileInfo(path).fileName();
+    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
+        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
+        setError(SceneError::ExportOverScene, {fileName()});
+        return false;
+    }
+    QString detail;
+    if (!writeSceneGlb(m_objects, m_timing, path, &detail)) {
+        setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
+        return false;
+    }
+    clearError();
+    return true;
+}
 bool Backend::exportStl(const QString &path) { return exportWith(path, writeStl); }
 
 // One file written by a writer that takes the whole scene, never over the
@@ -1559,13 +1918,21 @@ QString Backend::elementMode() const {
     return {};
 }
 
+// As shown, so it is placed where it is drawn; its mesh is the stored one.
 const SceneObject *Backend::editObject() const {
+    const int row = rowOf(editId());
+    return row < 0 ? nullptr : &objects()[row];
+}
+
+// The edited object as stored, for its mesh: read the moment it changes,
+// before anyone has heard of the change.
+const SceneObject *Backend::editedStored() const {
     const int row = rowOf(editId());
     return row < 0 ? nullptr : &m_objects[row];
 }
 
 QSet<int> Backend::coveredVertices() const {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return {};
     switch (m_elementMode) {
@@ -1577,7 +1944,7 @@ QSet<int> Backend::coveredVertices() const {
 }
 
 QSet<MeshEdge> Backend::coveredEdges() const {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return {};
     switch (m_elementMode) {
@@ -1589,7 +1956,7 @@ QSet<MeshEdge> Backend::coveredEdges() const {
 }
 
 QSet<int> Backend::coveredFaces() const {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return {};
     switch (m_elementMode) {
@@ -1601,7 +1968,7 @@ QSet<int> Backend::coveredFaces() const {
 }
 
 QVariantMap Backend::editCounts() const {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return {};
     return {{"vertices", int(object->mesh.vertices.size())},
@@ -1620,7 +1987,7 @@ void Backend::checkElements() {
 }
 
 void Backend::trimElements() {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object) {
         m_elements = {};
     } else {
@@ -1638,18 +2005,21 @@ void Backend::trimElements() {
 // Edit mode ends with its object, or when an undo hides it.
 void Backend::leaveEditIfGone() {
     const int row = rowOf(m_selectedId);
-    if (m_editing && (row < 0 || !m_objects[row].visible))
+    if (m_editing && (row < 0 || !objects()[row].visible))
         setEditing(false);
 }
 
 void Backend::setEditing(bool editing) {
     // A hidden mesh can't be seen to be edited, and a light or a camera has
     // none.
-    if (editing && (rowOf(m_selectedId) < 0 || !m_objects[rowOf(m_selectedId)].visible
+    if (editing && (rowOf(m_selectedId) < 0 || !objects()[rowOf(m_selectedId)].visible
                     || !m_objects[rowOf(m_selectedId)].hasMesh()))
         editing = false;
     if (editing == m_editing)
         return;
+    // Playback would move the mesh being edited along under the pointer.
+    if (editing)
+        setPlaying(false);
     // A drag belongs to the mode it began in, and one cut short by leaving
     // that mode is taken back rather than kept half done.
     cancelDrag();
@@ -1690,7 +2060,7 @@ void Backend::setElements(const ElementSelection &elements) {
 }
 
 void Backend::selectElement(int index, bool toggle) {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return;
     auto flip = [toggle](auto &set, const auto &element) {
@@ -1724,7 +2094,7 @@ void Backend::selectElement(int index, bool toggle) {
 }
 
 void Backend::selectAllElements() {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return;
     ElementSelection all;
@@ -1762,7 +2132,7 @@ void Backend::setEditedMesh(const PolyMesh &mesh, const ElementSelection &elemen
 }
 
 bool Backend::deleteElements() {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object || m_elements.isEmpty())
         return false;
     PolyMesh mesh;
@@ -1781,7 +2151,7 @@ bool Backend::deleteElements() {
 }
 
 bool Backend::subdivideElements() {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     const QSet<int> faces = coveredFaces();
     if (!object || faces.isEmpty())
         return false;
@@ -1799,7 +2169,7 @@ bool Backend::subdivideElements() {
 }
 
 bool Backend::extrude(QVector3D *normal) {
-    const SceneObject *object = editObject();
+    const SceneObject *object = editedStored();
     if (!object)
         return false;
     Extrusion extrusion;
@@ -1892,7 +2262,8 @@ QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects) {
 void Backend::updateStage() {
     Stage stage;
     int first = -1, marked = -1;
-    for (const SceneObject &object : std::as_const(m_objects)) {
+    // A light hidden at this frame lights nothing at it.
+    for (const SceneObject &object : objects()) {
         if (object.isLight() && object.visible)
             ++stage.lights;
         if (object.isCamera()) {
@@ -1927,11 +2298,14 @@ void Backend::updateStage() {
 void Backend::editObjects(const QList<int> &ids, double value, ObjectEdit edit) {
     if (!std::isfinite(value))
         return;
+    if (m_pendingDrag)
+        finishDrag();
+    const QVector<SceneObject> shown = objects();
     QVector<SceneObject> changedObjects = m_objects;
     QList<int> rows;
     for (int id : ids) {
         const int row = rowOf(id);
-        if (row >= 0 && !rows.contains(row) && edit(changedObjects[row], value))
+        if (row >= 0 && !rows.contains(row) && edit(changedObjects[row], shown[row], value, m_frame))
             rows << row;
     }
     if (rows.isEmpty())
@@ -1946,17 +2320,16 @@ void Backend::editObjects(const QList<int> &ids, double value, ObjectEdit edit) 
 }
 
 void Backend::setStrength(const QList<int> &ids, double strength) {
-    editObjects(ids, strength, [](SceneObject &object, double value) {
+    editObjects(ids, strength, [](SceneObject &object, const SceneObject &shown, double value, int frame) {
         const float clamped = qBound(0.0f, float(value), maxStrength);
-        if (!object.isLight() || object.strength == clamped)
+        if (!object.isLight() || shown.strength == clamped)
             return false;
-        object.strength = clamped;
-        return true;
+        return keyOrRest(&object, Channel::Strength, frame, {clamped, 0, 0}, [&] { object.strength = clamped; });
     });
 }
 
 void Backend::setSpotAngle(const QList<int> &ids, double degrees) {
-    editObjects(ids, degrees, [](SceneObject &object, double value) {
+    editObjects(ids, degrees, [](SceneObject &object, const SceneObject &, double value, int) {
         const float clamped = qBound(minSpotAngle, float(value), maxSpotAngle);
         if (object.kind != "spot" || object.spotAngle == clamped)
             return false;
@@ -1966,7 +2339,7 @@ void Backend::setSpotAngle(const QList<int> &ids, double degrees) {
 }
 
 void Backend::setCastsShadow(const QList<int> &ids, bool casts) {
-    editObjects(ids, casts ? 1 : 0, [](SceneObject &object, double value) {
+    editObjects(ids, casts ? 1 : 0, [](SceneObject &object, const SceneObject &, double value, int) {
         if (!object.isLight() || object.castsShadow == (value != 0))
             return false;
         object.castsShadow = value != 0;
@@ -1975,12 +2348,11 @@ void Backend::setCastsShadow(const QList<int> &ids, bool casts) {
 }
 
 void Backend::setFieldOfView(const QList<int> &ids, double degrees) {
-    editObjects(ids, degrees, [](SceneObject &object, double value) {
+    editObjects(ids, degrees, [](SceneObject &object, const SceneObject &shown, double value, int frame) {
         const float clamped = qBound(minFieldOfView, float(value), maxFieldOfView);
-        if (!object.isCamera() || object.fieldOfView == clamped)
+        if (!object.isCamera() || shown.fieldOfView == clamped)
             return false;
-        object.fieldOfView = clamped;
-        return true;
+        return keyOrRest(&object, Channel::FieldOfView, frame, {clamped, 0, 0}, [&] { object.fieldOfView = clamped; });
     });
 }
 
@@ -2030,8 +2402,8 @@ int Backend::placeCamera(const QVector3D &position, const QVector3D &rotation) {
         select(object.id);
         return object.id;
     }
-    const SceneObject &camera = m_objects[rowOf(id)];
-    setTransform(id, position, rotation, camera.scale);
+    const QVector3D scale = objects()[rowOf(id)].scale;
+    setTransform(id, position, rotation, scale);
     return id;
 }
 
@@ -2198,4 +2570,399 @@ void Backend::startSaveRender(const QString &path) {
     });
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     thread->start();
+}
+
+// Animation: what the views are told of, the keys, the frame and playback.
+
+// Tells the views of every object whose shown pose, material or visibility
+// differs from what they were last told: after a frame changes, and after
+// any change to the scene, which may move objects it didn't touch (those a
+// keyed parent carries). Only the roles a track drives, a run of rows at a
+// time, and never the mesh. With nothing animated before or after, the
+// views have heard of every change from changed(), and nothing is done.
+void Backend::syncShown() {
+    const QVector<SceneObject> &shown = objects();
+    if (!m_announcedValid && m_shownIsStored)
+        return;
+    const QVector<SceneObject> &told = m_announcedValid ? m_announced : m_objects;
+    // Rows that came or went were told of as they did; the rest are matched
+    // by id, which is quick when nothing moved.
+    bool aligned = told.size() == shown.size();
+    for (qsizetype row = 0; aligned && row < shown.size(); ++row)
+        aligned = told[row].id == shown[row].id;
+    QHash<int, int> toldRow;
+    if (!aligned)
+        for (int row = 0; row < told.size(); ++row)
+            toldRow.insert(told[row].id, row);
+    QList<int> rows;
+    for (int row = 0; row < shown.size(); ++row) {
+        const int at = aligned ? row : toldRow.value(shown[row].id, -1);
+        if (at >= 0 && !sameShown(told[at], shown[row]))
+            rows << row;
+    }
+    // Kept before telling anyone, as what they do on hearing may ask again.
+    const QVector<SceneObject> now = shown;
+    const bool animatedNow = !m_shownIsStored;
+    m_announced = animatedNow ? now : QVector<SceneObject>();
+    m_announcedValid = animatedNow;
+    if (rows.isEmpty())
+        return;
+    bool active = false;
+    m_announcing = true;
+    for (qsizetype i = 0; i < rows.size();) {
+        qsizetype j = i;
+        while (j + 1 < rows.size() && rows[j + 1] == rows[j] + 1)
+            ++j;
+        emit dataChanged(index(rows[i]), index(rows[j]), shownRoles);
+        for (qsizetype k = i; k <= j; ++k)
+            active |= rows[k] < count() && m_objects[rows[k]].id == m_selectedId;
+        i = j + 1;
+    }
+    m_announcing = false;
+    if (active)
+        emit selectedChanged();
+}
+
+// After the model is reset the views read every object afresh, so that is
+// what they were last told.
+void Backend::resetAnnounced() {
+    m_shownValid = false;
+    const QVector<SceneObject> &shown = objects();
+    m_announcedValid = !m_shownIsStored;
+    m_announced = m_announcedValid ? shown : QVector<SceneObject>();
+}
+
+bool Backend::animated() const { return isAnimated(m_objects); }
+
+// Works out the timeline's keys and the active object's channels again,
+// telling of them only when the tracks, the selection or the frame moved.
+void Backend::updateKeys() {
+    QVector<QVector<Track>> tracks;
+    tracks.reserve(m_objects.size());
+    for (const SceneObject &object : std::as_const(m_objects))
+        tracks << object.tracks;
+    const bool keysMoved = !m_keysSeen || tracks != m_seenTracks || m_selected != m_seenSelected
+                        || m_selectedId != m_seenActive;
+    if (keysMoved) {
+        m_keysSeen = true;
+        m_seenTracks = tracks;
+        m_seenSelected = m_selected;
+        m_seenActive = m_selectedId;
+        QVector<int> mine, others;
+        for (const SceneObject &object : std::as_const(m_objects))
+            (m_selected.contains(object.id) ? mine : others) += ::keyFrames(object.tracks);
+        auto tidy = [](QVector<int> frames) {
+            std::sort(frames.begin(), frames.end());
+            frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+            return frames;
+        };
+        mine = tidy(mine);
+        others = tidy(others);
+        others.removeIf([&](int frame) { return std::binary_search(mine.cbegin(), mine.cend(), frame); });
+        m_keyFrames = mine;
+        m_otherKeyFrames = others;
+        emit keysChanged();
+    }
+    if (!keysMoved && m_frame == m_seenFrame)
+        return;
+    m_seenFrame = m_frame;
+    bool keyed = false;
+    QVariantMap channels;
+    for (const SceneObject &object : std::as_const(m_objects)) {
+        if (!m_selected.contains(object.id))
+            continue;
+        for (const Track &track : object.tracks)
+            keyed |= hasKey(object.tracks, track.channel, m_frame);
+        if (object.id != m_selectedId)
+            continue;
+        for (int c = int(Channel::Position); c <= int(Channel::Visible); ++c) {
+            const Channel channel = Channel(c);
+            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()))
+                continue;
+            const bool track = trackFor(object.tracks, channel);
+            channels.insert(channelName(channel), hasKey(object.tracks, channel, m_frame) ? QStringLiteral("keyed")
+                                                  : track                                   ? QStringLiteral("animated")
+                                                                                            : QString());
+        }
+    }
+    if (keyed == m_keyedAtFrame && channels == m_channelKeys)
+        return;
+    m_keyedAtFrame = keyed;
+    m_channelKeys = channels;
+    emit frameKeysChanged();
+}
+
+void Backend::setCurrentFrame(int frame) {
+    frame = std::clamp(frame, Timing::minFrame, Timing::maxFrame);
+    if (frame == m_frame)
+        return;
+    showFrame(frame);
+    // Moved by hand while playing, playback goes on from here.
+    if (m_playing)
+        anchorPlayback();
+}
+
+// Shows another frame: nothing stored changes, so there is no step and the
+// scene is no more or less saved than it was.
+void Backend::showFrame(int frame) {
+    if (frame == m_frame)
+        return;
+    // A drag was made at its own frame; it ends there as its own step.
+    finishDrag();
+    m_frame = frame;
+    m_shownValid = false;
+    syncShown();
+    emit currentFrameChanged();
+    updateKeys();
+}
+
+void Backend::setTiming(const Timing &timing) {
+    const Timing next = clamped(timing);
+    if (next == m_timing)
+        return;
+    finishDrag();
+    const Snapshot before = snapshot();
+    restoreTiming(next);
+    record(before);
+}
+
+void Backend::restoreTiming(const Timing &timing) {
+    if (timing == m_timing)
+        return;
+    m_timing = timing;
+    if (m_playing)
+        anchorPlayback();
+    emit timingChanged();
+}
+
+void Backend::setFirstFrame(int first) {
+    Timing next = m_timing;
+    next.first = first;
+    setTiming(next);
+}
+
+void Backend::setLastFrame(int last) {
+    Timing next = m_timing;
+    next.last = last;
+    setTiming(next);
+}
+
+void Backend::setFps(int fps) {
+    Timing next = m_timing;
+    next.fps = fps;
+    setTiming(next);
+}
+
+void Backend::setFrameRange(int first, int last) {
+    Timing next = m_timing;
+    next.first = first;
+    next.last = last;
+    setTiming(next);
+}
+
+void Backend::setLoop(bool loop) {
+    if (loop == m_loop)
+        return;
+    m_loop = loop;
+    emit loopChanged();
+}
+
+void Backend::setPlaying(bool playing) {
+    // Edit mode holds the frame still.
+    if (playing && m_editing)
+        playing = false;
+    if (playing == m_playing)
+        return;
+    if (playing) {
+        finishDrag();
+        m_playing = true;
+        if (m_frame < m_timing.first || m_frame >= m_timing.last)
+            showFrame(m_timing.first);
+        anchorPlayback();
+        m_playTimer.start();
+    } else {
+        m_playing = false;
+        m_playTimer.stop();
+    }
+    emit playingChanged();
+}
+
+void Backend::setClock(std::function<qint64()> clock) {
+    m_clock = std::move(clock);
+    if (m_playing)
+        anchorPlayback();
+}
+
+qint64 Backend::now() const { return m_clock ? m_clock() : m_wallClock.elapsed(); }
+
+void Backend::anchorPlayback() {
+    m_playStartTime = now();
+    m_playStartFrame = m_frame;
+}
+
+// The frame is worked out from the time since playback started, not counted
+// a tick at a time, so a slow tick drops frames rather than slowing down.
+void Backend::tick() {
+    if (!m_playing)
+        return;
+    const double seconds = double(now() - m_playStartTime) / 1000;
+    const double at = frameAtTime(m_timing, timeAtFrame(m_timing, m_playStartFrame) + seconds);
+    qint64 frame = qint64(std::floor(at + 1e-9));
+    if (frame > m_timing.last) {
+        if (!m_loop) {
+            showFrame(m_timing.last);
+            setPlaying(false);
+            return;
+        }
+        frame = m_timing.first + (frame - m_timing.first) % frameCount(m_timing);
+    }
+    showFrame(int(std::clamp<qint64>(frame, Timing::minFrame, Timing::maxFrame)));
+}
+
+// One change to the tracks of every selected object, as one step: edit()
+// changes the stored object and says whether it did.
+bool Backend::editSelectedTracks(const std::function<bool(SceneObject &object)> &edit) {
+    finishDrag();
+    QVector<SceneObject> scene = m_objects;
+    QList<int> rows;
+    for (int row = 0; row < count(); ++row)
+        if (m_selected.contains(scene[row].id) && edit(scene[row]))
+            rows << row;
+    if (rows.isEmpty())
+        return false;
+    const Snapshot before = snapshot();
+    writeScene(scene, rows);
+    record(before);
+    return true;
+}
+
+bool Backend::insertKey(const QString &channel) {
+    QVector<Channel> channels{Channel::Position, Channel::Rotation, Channel::Scale};
+    if (!channel.isEmpty()) {
+        Channel named;
+        if (!channelFromName(channel, &named))
+            return false;
+        channels = {named};
+    }
+    return editSelectedTracks([&](SceneObject &object) {
+        // The object's own pose is what it shows taken back through its
+        // parent's carry, exactly, with no matrices in between.
+        const Pose own = ownPose(object, m_frame);
+        bool any = false;
+        for (Channel c : std::as_const(channels)) {
+            if (!channelFits(c, object.hasMesh(), object.isLight(), object.isCamera()))
+                continue;
+            // A light's or a camera's scale is never used.
+            if (channel.isEmpty() && c == Channel::Scale && !object.hasMesh())
+                continue;
+            any |= setKey(&object.tracks, c, m_frame, channelValue(own, c), easeAt(object.tracks, c, m_frame));
+        }
+        return any;
+    });
+}
+
+bool Backend::removeKey(const QString &channel) {
+    Channel named = Channel::Position;
+    if (!channel.isEmpty() && !channelFromName(channel, &named))
+        return false;
+    return editSelectedTracks([&](SceneObject &object) {
+        return channel.isEmpty() ? removeKeysAt(&object.tracks, m_frame) : ::removeKey(&object.tracks, named, m_frame);
+    });
+}
+
+bool Backend::moveKeys(const QList<int> &frames, int delta) {
+    return editSelectedTracks([&](SceneObject &object) { return shiftKeys(&object.tracks, frames, delta, false); });
+}
+
+bool Backend::copyKeys(const QList<int> &frames, int delta) {
+    return editSelectedTracks([&](SceneObject &object) { return shiftKeys(&object.tracks, frames, delta, true); });
+}
+
+bool Backend::deleteKeys(const QList<int> &frames) {
+    return editSelectedTracks([&](SceneObject &object) {
+        bool any = false;
+        for (int frame : frames)
+            any |= removeKeysAt(&object.tracks, frame);
+        return any;
+    });
+}
+
+bool Backend::setKeyEase(const QList<int> &frames, const QString &ease) {
+    Ease value;
+    if (!easeFromName(ease, &value))
+        return false;
+    return editSelectedTracks([&](SceneObject &object) {
+        bool any = false;
+        for (int frame : frames)
+            any |= setEase(&object.tracks, frame, value);
+        return any;
+    });
+}
+
+QString Backend::keyEase(const QList<int> &frames) const {
+    const QSet<int> wanted(frames.cbegin(), frames.cend());
+    bool found = false;
+    Ease shared = Ease::Smooth;
+    for (const SceneObject &object : m_objects) {
+        if (!m_selected.contains(object.id))
+            continue;
+        for (const Track &track : object.tracks)
+            for (const Key &key : track.keys) {
+                if (!wanted.contains(key.frame))
+                    continue;
+                if (found && key.ease != shared)
+                    return {};
+                found = true;
+                shared = key.ease;
+            }
+    }
+    return found ? easeName(shared) : QString();
+}
+
+bool Backend::nextKey() {
+    int best = -1;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (m_selected.contains(object.id))
+            if (const int frame = nextKeyFrame(object.tracks, m_frame); frame >= 0 && (best < 0 || frame < best))
+                best = frame;
+    if (best < 0)
+        return false;
+    setCurrentFrame(best);
+    return true;
+}
+
+bool Backend::previousKey() {
+    int best = -1;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (m_selected.contains(object.id))
+            if (const int frame = previousKeyFrame(object.tracks, m_frame); frame > best)
+                best = frame;
+    if (best < 0)
+        return false;
+    setCurrentFrame(best);
+    return true;
+}
+
+bool Backend::clearAnimation() {
+    finishDrag();
+    QVector<SceneObject> scene = m_objects;
+    QList<int> rows;
+    QSet<int> placed;
+    for (int row = 0; row < count(); ++row) {
+        SceneObject &object = scene[row];
+        if (!m_selected.contains(object.id) || object.tracks.isEmpty())
+            continue;
+        setPose(&object, ownPose(object, m_frame));
+        object.tracks.clear();
+        rows << row;
+        placed.insert(object.id);
+    }
+    if (rows.isEmpty())
+        return false;
+    // The new rest poses carry the descendants, as a rest move does.
+    carryDescendants(&scene, m_objects, placed);
+    const Snapshot before = snapshot();
+    writeScene(scene, rows);
+    record(before);
+    return true;
 }

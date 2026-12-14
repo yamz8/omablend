@@ -2,16 +2,19 @@
 
 #include <QAbstractListModel>
 #include <QColor>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 #include <QVector3D>
 #include <QVector>
 #include <functional>
 
+#include "animation.h"
 #include "lights.h"
 #include "meshedit.h"
 #include "meshes.h"
@@ -77,6 +80,12 @@ struct SceneObject {
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
     QVector<Modifier> modifiers;
+    // Its keyframe animation, at most one track per channel, in channel
+    // order (see animation.h). The fields above are the rest pose: what a
+    // channel without a track shows at every frame. Keys are absolute,
+    // world-space values like the rest pose; see shownscene.h for how a
+    // frame is shown.
+    QVector<Track> tracks;
     // evaluatedMesh()'s result, kept with the object. Not part of its
     // content: it is checked against the mesh, modifiers and scale on use.
     mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
@@ -92,7 +101,7 @@ struct SceneObject {
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && activeCamera == other.activeCamera
-            && modifiers == other.modifiers;
+            && modifiers == other.modifiers && tracks == other.tracks;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
 };
@@ -147,6 +156,16 @@ struct SceneError {
         BadModifier,      // file, object number, modifier number, field
         TooManyModifiers, // file, object number, the limit
         StagedModifiers,  // file, object number: a light or a camera has modifiers.
+        // Animation.
+        BadAnimation,     // file, the field of the scene's "animation"
+        UnknownChannel,   // file, object number, track number, channel
+        UnfitChannel,     // file, object number, kind, channel
+        DuplicateChannel, // file, object number, channel
+        BadTrack,         // file, object number, track number, field
+        BadKey,           // file, object number, track number, key number, field
+        UnknownEase,      // file, object number, track number, key number, ease
+        UnsortedKeys,     // file, object number, track number, key number
+        TooManyKeys,      // file, object number, track number, the limit
     };
     Kind kind = None;
     QStringList args;
@@ -230,6 +249,46 @@ class Backend : public QAbstractListModel {
     // Whether a render is being written to its file.
     Q_PROPERTY(bool savingRender READ savingRender NOTIFY savingRenderChanged)
 
+    // Keyframe animation (see animation.h and shownscene.h). The frame
+    // shown, a whole frame from Timing::minFrame to maxFrame (not held to
+    // the range, so a key can be set outside it); it is the view's, never
+    // saved and never undone, and goes back to the first frame when a
+    // scene is opened or made new. Every role, `selected`, `get()`,
+    // `selectedMaterial`, `activeCamera` and objects() show the objects as
+    // they are at this frame.
+    Q_PROPERTY(int currentFrame READ currentFrame WRITE setCurrentFrame NOTIFY currentFrameChanged)
+    // The scene's frame range and speed, saved with it; each change is a
+    // step, clamped as clamped() clamps (a last before the first is moved
+    // up to it).
+    Q_PROPERTY(int firstFrame READ firstFrame WRITE setFirstFrame NOTIFY timingChanged)
+    Q_PROPERTY(int lastFrame READ lastFrame WRITE setLastFrame NOTIFY timingChanged)
+    Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY timingChanged)
+    // Playback, the view's too: the frame follows the wall clock at fps,
+    // from the frame it started at, and at the last frame goes round to the
+    // first with loop or else stops there. Starting outside the range, or
+    // on its last frame, starts from the first. It stops for edit mode and
+    // for any drag.
+    Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
+    Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)
+    // Whether any object has a key.
+    Q_PROPERTY(bool animated READ animated NOTIFY keysChanged)
+    // Every frame with a key on a selected object, ascending, and every
+    // frame with a key only on objects not selected: the timeline's `keys`
+    // and `otherKeys`. keysChanged also goes with any other change to the
+    // keys, such as an ease, so a binding that calls keyEase() can name
+    // keyFrames to follow it.
+    Q_PROPERTY(QList<int> keyFrames READ keyFrames NOTIFY keysChanged)
+    Q_PROPERTY(QList<int> otherKeyFrames READ otherKeyFrames NOTIFY keysChanged)
+    // Whether a selected object has a key at the current frame.
+    Q_PROPERTY(bool keyedAtFrame READ keyedAtFrame NOTIFY frameKeysChanged)
+    // The active object's channels, for drawing key marks by its fields: a
+    // map from each channel it can have ("position", "rotation", "scale",
+    // "color", "metallic", "roughness", "emission", "strength", "fov",
+    // "visible", as channelFits() allows) to "keyed" (a key at the current
+    // frame), "animated" (a track, no key here) or "" (no track). Empty
+    // with nothing selected.
+    Q_PROPERTY(QVariantMap channelKeys READ channelKeys NOTIFY frameKeysChanged)
+
 public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, ShadingRole,
@@ -276,7 +335,16 @@ public:
     QString error() const;
     // The error as stored, for the command line and tests.
     SceneError errorKind() const { return m_error; }
-    const QVector<SceneObject> &objects() const { return m_objects; }
+    // The objects as shown at the current frame, a transform being dragged
+    // out included: what is drawn, picked and framed. With no keys anywhere
+    // it is the stored list itself. Changing the scene or the frame makes
+    // it anew, so don't hold on to a reference past either.
+    const QVector<SceneObject> &objects() const;
+    // The objects as stored: rest poses and tracks, as saved, undone and
+    // exported at rest. Without a drag open, what objects() is made from.
+    const QVector<SceneObject> &storedObjects() const { return m_objects; }
+    // The stored objects as shown at any frame, for renders and exports.
+    QVector<SceneObject> shownAt(double frame) const;
 
     bool editing() const { return m_editing; }
     QString elementMode() const;
@@ -321,7 +389,21 @@ public:
     Q_INVOKABLE void setVisible(int id, bool visible);
     Q_INVOKABLE void hideSelected();
     Q_INVOKABLE void showAll();
-    // Moving an object carries its descendants with it (see carry()).
+    // Moving an object carries its descendants with it (see carryDescendants()
+    // in backend.cpp).
+    //
+    // With animation, every edit arrives as what is shown at the current
+    // frame: the panel's numbers, a drag's placements, a colour, a material
+    // value, a strength, a field of view, hiding and showing. A channel the
+    // object has a track of takes the edit as a key at the current frame
+    // (its ease kept when a key is there already, smooth for a new one),
+    // and its rest value stays; a channel with no track takes it as its
+    // rest value, as without animation. One edit is one step, with at most
+    // one key per channel per object; a drag keys nothing until it is
+    // committed, and a cancelled one leaves nothing. Values come back
+    // through the parent's carry first (see placeObjects() in backend.cpp),
+    // and a turn keyed from a drag is put within half a turn of the track's
+    // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The object as the map `selected` gives, empty for an unknown id.
     Q_INVOKABLE QVariantMap get(int id) const;
@@ -541,6 +623,67 @@ public:
     // Says why a render went wrong, from the window or the command line.
     void setRenderError(SceneError::Kind kind) { setError(kind); }
 
+    // Animation: the frame and the timing (see the properties above).
+    int currentFrame() const { return m_frame; }
+    void setCurrentFrame(int frame);
+    Timing timing() const { return m_timing; }
+    void setTiming(const Timing &timing);
+    int firstFrame() const { return m_timing.first; }
+    int lastFrame() const { return m_timing.last; }
+    int fps() const { return m_timing.fps; }
+    void setFirstFrame(int first);
+    void setLastFrame(int last);
+    void setFps(int fps);
+    Q_INVOKABLE void setFrameRange(int first, int last);
+    bool playing() const { return m_playing; }
+    void setPlaying(bool playing);
+    Q_INVOKABLE void togglePlaying() { setPlaying(!m_playing); }
+    bool loop() const { return m_loop; }
+    void setLoop(bool loop);
+    // Playback's clock, in milliseconds from any start, for tests to drive
+    // it by hand (with tick()) rather than wait; the app's runs on its own.
+    // tick() moves the frame on to where the clock says, as the timer does.
+    void setClock(std::function<qint64()> clock);
+    void tick();
+    bool playTimerActive() const { return m_playTimer.isActive(); }
+
+    bool animated() const;
+    QList<int> keyFrames() const { return m_keyFrames; }
+    QList<int> otherKeyFrames() const { return m_otherKeyFrames; }
+    bool keyedAtFrame() const { return m_keyedAtFrame; }
+    QVariantMap channelKeys() const { return m_channelKeys; }
+
+    // Key actions on the selected objects at the current frame. Each is one
+    // step and returns whether it changed anything; one that changes nothing
+    // makes no step. channel is a channel's name (see channelName()); for
+    // insertKey() and removeKey() an empty one means position, rotation and
+    // scale (scale only on objects with a mesh) for insertKey(), and every
+    // channel for removeKey(). A key takes the value shown, taken back
+    // through the parent's carry, so inserting a key moves nothing. A
+    // channel the object can't have is passed over.
+    Q_INVOKABLE bool insertKey(const QString &channel = {});
+    Q_INVOKABLE bool removeKey(const QString &channel = {});
+    // On the keys at these frames of the selected objects: move or copy
+    // them by delta frames, replacing keys at the targets (all or nothing:
+    // a target outside Timing::minFrame..maxFrame changes nothing), delete
+    // them, or set their ease ("constant", "linear", "smooth").
+    Q_INVOKABLE bool moveKeys(const QList<int> &frames, int delta);
+    Q_INVOKABLE bool copyKeys(const QList<int> &frames, int delta);
+    Q_INVOKABLE bool deleteKeys(const QList<int> &frames);
+    Q_INVOKABLE bool setKeyEase(const QList<int> &frames, const QString &ease);
+    // The ease the selected objects' keys at these frames share, or "" when
+    // they differ or there are none: the timeline's `ease`.
+    Q_INVOKABLE QString keyEase(const QList<int> &frames) const;
+    // Jumps to the selected objects' nearest key after or before the
+    // current frame; false, staying, when there is none.
+    Q_INVOKABLE bool nextKey();
+    Q_INVOKABLE bool previousKey();
+    // Removes every track of the selected objects. Each keeps the pose it
+    // shows at the current frame as its rest pose, so nothing jumps there,
+    // and its descendants are carried by the change as a rest move carries
+    // them.
+    Q_INVOKABLE bool clearAnimation();
+
 signals:
     void countChanged();
     void selectionChanged();
@@ -559,6 +702,12 @@ signals:
     void stageChanged();
     void renderSettingsChanged();
     void savingRenderChanged();
+    void currentFrameChanged();
+    void timingChanged();
+    void playingChanged();
+    void loopChanged();
+    void keysChanged();
+    void frameKeysChanged();
 
 private:
     // The scene as an undo step keeps it: the objects, and the selection as a
@@ -572,10 +721,12 @@ private:
         ElementSelection elements;
         QSet<int> selectedIds;
         RenderSettings render;
+        Timing timing;
     };
 
     int rowOf(int id) const;
-    QVariantMap toMap(const SceneObject &object) const;
+    QVariantMap toMap(int row) const;
+    const SceneObject *editedStored() const;
     void changed(int row);
     QString freshName(const QString &kind) const;
     QString copyName(const QString &name) const;
@@ -584,14 +735,23 @@ private:
     Snapshot snapshot() const;
     void record(const Snapshot &before);
     void finishDrag();
-    void beginDrag(const QSet<int> &ids, bool material = false);
+    void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
     void setNotice(int droppedFaces, const QString &file);
     // What the last parenting key did, for `notice`.
     enum class ParentNotice { None, Parented, Cleared, NeedsTwo, Loop };
     void setParentNotice(ParentNotice kind, int count = 0, const QString &name = {});
     bool wouldLoop(int child, int parent) const;
-    bool carry(const QVector<SceneObject> &from, const QVector<ObjectPlacement> &placements);
+    bool writeScene(const QVector<SceneObject> &scene, const QList<int> &firstRows = {});
+    bool setVisibility(const QList<int> &rows, bool visible);
+    bool editSelectedTracks(const std::function<bool(SceneObject &object)> &edit);
+    void showFrame(int frame);
+    void syncShown();
+    void resetAnnounced();
+    void updateKeys();
+    void restoreTiming(const Timing &timing);
+    void anchorPlayback();
+    qint64 now() const;
     void notifyChildren(int id);
     void cancelDrag();
     void setSelection(const QSet<int> &ids, int active);
@@ -618,7 +778,9 @@ private:
     void addObjects(QVector<SceneObject> objects);
     void updateStage();
     void restoreRender(const RenderSettings &render);
-    using ObjectEdit = bool (*)(SceneObject &object, double value);
+    // Changes the stored object, given what it shows and the current frame,
+    // and says whether it did.
+    using ObjectEdit = bool (*)(SceneObject &object, const SceneObject &shown, double value, int frame);
     void editObjects(const QList<int> &ids, double value, ObjectEdit edit);
     // One object's modifiers changed by edit(), which says whether it did,
     // as one step.
@@ -638,6 +800,11 @@ private:
     Snapshot m_dragStart;
     // Whether the open drag is a material slider's rather than a transform's.
     bool m_materialDrag = false;
+    // In an animated scene a transform's or a material's drag is kept here,
+    // the whole scene as committing it would store it, and shown from here,
+    // so it keys nothing in the stored scene until it is committed.
+    bool m_pendingDrag = false;
+    QVector<SceneObject> m_pending;
 
     // The objects as last saved or opened, to tell dirty by content. A
     // mesh shares its data with the saved copy until it changes, so the
@@ -681,6 +848,42 @@ private:
     // The render waiting on the file dialog, and whether one is being saved.
     QImage m_renderImage;
     bool m_savingRender = false;
+
+    Timing m_timing;
+    Timing m_savedTiming;
+    int m_frame = 1;
+    bool m_playing = false;
+    bool m_loop = true;
+    QTimer m_playTimer;
+    QElapsedTimer m_wallClock;
+    std::function<qint64()> m_clock;
+    // Where playback last started, or was moved: the clock then and the frame.
+    qint64 m_playStartTime = 0;
+    int m_playStartFrame = 1;
+
+    // objects(): the shown objects, made when first asked for after a
+    // change; with no keys anywhere the stored list stands for them.
+    mutable QVector<SceneObject> m_shown;
+    mutable bool m_shownValid = false;
+    mutable bool m_shownIsStored = true;
+    // The shown objects as the views were last told of them, to tell them
+    // only of what a frame or a key changes; unused (the stored list stands
+    // for them) while nothing is animated. m_announcing is set while
+    // telling, which changes no content.
+    QVector<SceneObject> m_announced;
+    bool m_announcedValid = false;
+    bool m_announcing = false;
+
+    // The keys as last told of, to notify only on a change.
+    QVector<QVector<Track>> m_seenTracks;
+    QSet<int> m_seenSelected;
+    int m_seenActive = -1;
+    int m_seenFrame = -1;
+    bool m_keysSeen = false;
+    QList<int> m_keyFrames;
+    QList<int> m_otherKeyFrames;
+    bool m_keyedAtFrame = false;
+    QVariantMap m_channelKeys;
 };
 
 // The objects that have a mesh, which is all an export writes.

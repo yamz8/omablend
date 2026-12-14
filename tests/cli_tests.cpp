@@ -235,6 +235,36 @@ private slots:
         QVERIFY2(far.err.contains("object 1 has no valid parent"), qPrintable(far.err));
     }
 
+    void checkListsTheAnimation() {
+        // The cube slides along X over two keys and the scene runs 1 to 48
+        // at 30 fps; check lists the objects at rest and counts the keys.
+        QVERIFY(write(path("slide.omablend"),
+                      QByteArray(scene)
+                          .replace("\"color\": \"#ff0000\"",
+                                   "\"color\": \"#ff0000\", \"tracks\": [{\"channel\": \"position\", \"keys\": ["
+                                   "{\"frame\": 1, \"value\": [0, 0.5, 0]}, {\"frame\": 48, \"value\": [4, 0.5, 0]}]}]")
+                          .replace("\"version\": 1,", "\"version\": 1, \"animation\": {\"last\": 48, \"fps\": 30},")));
+        const Result result = run({"check", "slide.omablend", "--json"});
+        QCOMPARE(result.code, 0);
+        QCOMPARE(result.json().value("animation").toObject(),
+                 (QJsonObject{{"first", 1}, {"last", 48}, {"fps", 30}, {"animatedObjects", 1}, {"keys", 2}}));
+        const QJsonObject cube = result.json().value("objects").toArray()[0].toObject();
+        QCOMPARE(cube.value("tracks").toArray()[0].toObject(),
+                 (QJsonObject{{"channel", "position"}, {"keys", 2}, {"first", 1}, {"last", 48}}));
+        QVERIFY(!result.json().value("objects").toArray()[1].toObject().contains("tracks"));
+        const Result text = run({"check", "slide.omablend"});
+        QVERIFY2(text.out.contains("animation: frames 1-48 at 30 fps, 1 object animated, 2 keys"), qPrintable(text.out));
+        QVERIFY2(text.out.contains("keys position 2 (1-48)"), qPrintable(text.out));
+        // A scene without animation says nothing of it in text.
+        QVERIFY(!run({"check", "scene.omablend"}).out.contains("animation"));
+
+        // A key out of order is refused, naming the object, track and key.
+        QVERIFY(write(path("bad-slide.omablend"), QByteArray(read(path("slide.omablend"))).replace("\"frame\": 48", "\"frame\": 1")));
+        const Result bad = run({"check", "bad-slide.omablend"});
+        QCOMPARE(bad.code, 1);
+        QVERIFY2(bad.err.contains("key 2 of object 1's track 1 is not after the key before it"), qPrintable(bad.err));
+    }
+
     void checkListsTheModifiers() {
         // The cube gets two arrays of two: four cubes, as the base's 8
         // vertices and 6 faces become 32 and 24. Both counts are listed,

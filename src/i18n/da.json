@@ -255,5 +255,14 @@
   "Delete the selected keys": "Slet de valgte nøgler",
   "Start": "Start",
   "End": "Slut",
-  "FPS": "FPS"
+  "FPS": "FPS",
+  "%1: the animation settings have no valid %2.": "%1: animationsindstillingerne har ingen gyldig %2.",
+  "%1: object %2's track %3 animates %4, which Omablend doesn't know.": "%1: spor %3 på objekt %2 animerer %4, som Omablend ikke kender.",
+  "%1: object %2 is a %3, which can't have a %4 track.": "%1: objekt %2 er en %3, som ikke kan have et %4-spor.",
+  "%1: object %2 has more than one %3 track.": "%1: objekt %2 har mere end ét %3-spor.",
+  "%1: object %2's track %3 has no valid %4.": "%1: spor %3 på objekt %2 har ingen gyldig %4.",
+  "%1: key %4 of object %2's track %3 has no valid %5.": "%1: nøgle %4 i spor %3 på objekt %2 har ingen gyldig %5.",
+  "%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.": "%1: nøgle %4 i spor %3 på objekt %2 har overgangen %5, som Omablend ikke kender.",
+  "%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.": "%1: nøgle %4 i spor %3 på objekt %2 kommer ikke efter nøglen før den; nøgler står én pr. billede, i rækkefølge.",
+  "%1: object %2's track %3 has more than %4 keys.": "%1: spor %3 på objekt %2 har mere end %4 nøgler."
 }

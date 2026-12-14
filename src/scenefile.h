@@ -91,15 +91,52 @@
 // new version either; an older Omablend opens such a file without them,
 // each object's own mesh as it is.
 //
+// Keyframe animation (see animation.h and shownscene.h) is two more
+// optional parts. The scene's frame range and speed sit at the root:
+//
+//   "animation": {"first": 1, "last": 120, "fps": 24}
+//
+// whole numbers, frames 0 to 100000 with last at or after first, and 1 to
+// 120 frames a second; a field left out takes its default (1, 120, 24), and
+// the whole is written only when it isn't the default. An object may carry
+// tracks, at most one per channel, each with its keys in frame order, one
+// per frame:
+//
+//   "tracks": [{"channel": "position",
+//               "keys": [{"ease": "smooth", "frame": 1, "value": [0, 0, 0]},
+//                        {"ease": "linear", "frame": 48, "value": [2, 0, 0]}]},
+//              {"channel": "visible",
+//               "keys": [{"ease": "constant", "frame": 60, "value": 0}]}]
+//
+// A channel is "position", "rotation", "scale" (any object), "color" (an
+// object with a mesh, or a light), "metallic", "roughness", "emission" (an
+// object with a mesh), "strength" (a light), "fov" (a camera) or "visible"
+// (any object). Position, rotation, scale and colour keys hold three
+// numbers, the rest one: colour parts, metallic and roughness 0 to 1,
+// emission 0 to 1000, strength 0 to 1000, fov 5 to 150, visible 0 or 1
+// (true and false are read too); rotation is degrees as keyed, never
+// wrapped. A key's "ease" ("constant", "linear" or "smooth") is how the
+// value goes on to the next key, smooth when left out. A key's frame is a
+// whole number from 0 to 100000 and may lie outside the scene's range.
+// Keys, like the rest pose, are where things are in the scene, not relative
+// to a parent. An unknown channel or ease, a channel the object can't have,
+// two tracks of one channel, a track with no keys, keys out of order or two
+// on one frame, a value of the wrong shape or out of range, or more than
+// 10000 keys in a track make the file fail to open. Only an animated object
+// writes tracks, so this needed no new version either; an older Omablend
+// opens such a file without its animation, every object at rest.
+//
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 
 // The file's bytes for these objects. Comparing them is also how the scene
 // tells whether it differs from what was saved.
-QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {});
+QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {},
+                       const Timing &timing = {});
 
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
-// the caller to put first. The render settings go in render when given.
+// the caller to put first. The render settings go in render, and the frame
+// range and speed in timing, when given.
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error,
-                   RenderSettings *render = nullptr);
+                   RenderSettings *render = nullptr, Timing *timing = nullptr);

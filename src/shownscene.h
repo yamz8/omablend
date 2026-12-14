@@ -1,0 +1,64 @@
+#pragma once
+
+#include <QVector>
+
+#include "animation.h"
+#include "backend.h"
+#include "gltfanim.h"
+
+// A scene as it is shown at a frame, worked out from the objects as stored,
+// with no window and no Backend: the viewport, the panel, renders and
+// exports of an animation all see the same thing.
+//
+// An object as stored is its rest pose (position, rotation, scale, colour,
+// material, a light's strength, a camera's field of view, visibility) and
+// its tracks. At a frame each channel with a track shows the track's value
+// (valueAt()), the rest show the rest pose; then, parents first, an object
+// whose parent is shown away from the parent's rest pose is carried by the
+// difference, D = M(parent shown) · M(parent rest)⁻¹ (carried() in
+// picking.h). Only position, rotation and scale are carried. Showing a
+// frame never changes what is stored.
+
+// The object's rest pose, and the object with a pose written over its rest
+// pose, every field of it.
+Pose restPose(const SceneObject &object);
+void setPose(SceneObject *object, const Pose &pose);
+// The object's own pose at a frame: its tracks over its rest pose, before
+// any parent carries it.
+Pose ownPose(const SceneObject &object, double frame);
+
+// Whether any object has a track.
+bool isAnimated(const QVector<SceneObject> &objects);
+// Each object as an AnimatedNode, in list order, its parent by row: what
+// posesAt() and appendAnimation() take.
+QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects);
+// Per row, whether the object can show anything but its rest pose: it has a
+// track, or an ancestor of it has one.
+QVector<bool> animatedRows(const QVector<SceneObject> &objects);
+
+// The objects as shown at the frame, which may be between whole frames.
+// With no track anywhere it is the list itself, as cheap as a copy of it.
+// Meshes and modifiers are the stored ones; an object's evaluatedMesh()
+// with an animated scale is worked out afresh for that scale.
+QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame);
+
+// The shown pose of every object at the frame, as posesAt() gives it.
+QVector<Pose> shownPoses(const QVector<SceneObject> &objects, double frame);
+
+// Moves, or copies, every key at the listed frames of every track by delta
+// frames, replacing keys already at the targets. All or nothing: false,
+// changing nothing, when a target falls outside Timing::minFrame..maxFrame
+// or a copy would overfill a track. Returns whether anything changed.
+bool shiftKeys(QVector<Track> *tracks, const QVector<int> &frames, int delta, bool copy);
+
+// The window's glTF export, given the whole stored scene (lights, cameras
+// and parents included) and its timing: Backend::exportGltf() writes
+// through this, so how an animated scene is exported can change here
+// without the Backend. For now it writes the objects with a mesh at rest,
+// as writeGlb() does.
+bool writeSceneGlb(const QVector<SceneObject> &objects, const Timing &timing, const QString &path, QString *detail);
+
+// The equivalent of each angle, give or take whole turns, nearest the
+// reference's: so a turn that came back wrapped (-170 for 190) is keyed
+// next to where the track already is, and a 0 → 720 spin stays two turns.
+QVector3D nearestTurn(const QVector3D &angles, const QVector3D &reference);

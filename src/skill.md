@@ -147,6 +147,60 @@ The render's settings sit at the root, all optional: `"render": {"width":
 1920, "height": 1080, "background": "#404040", "transparent": false}`
 (sizes 16 to 4096; a transparent background leaves the PNG's alpha clear).
 
+### Animation
+
+Objects can be animated with keyframes. The scene's frame range and speed
+sit at the root, all optional and whole numbers: `"animation": {"first": 1,
+"last": 120, "fps": 24}` (frames 0 to 100000, `last` not before `first`;
+1 to 120 frames a second; those are the defaults). An object animates with
+`tracks`, at most one per channel, each with its keys in frame order, one
+key per frame:
+
+```json
+{"name": "Ball", "kind": "sphere", "position": [0, 0.5, 0], ...,
+ "tracks": [
+   {"channel": "position", "keys": [
+     {"frame": 1, "value": [0, 0.5, 0], "ease": "smooth"},
+     {"frame": 24, "value": [3, 0.5, 0], "ease": "linear"},
+     {"frame": 48, "value": [3, 2, 0], "ease": "smooth"}]},
+   {"channel": "rotation", "keys": [
+     {"frame": 1, "value": [0, 0, 0], "ease": "linear"},
+     {"frame": 48, "value": [0, 720, 0]}]},
+   {"channel": "visible", "keys": [{"frame": 40, "value": 0, "ease": "constant"}]}
+ ]}
+```
+
+- Channels: `position`, `rotation`, `scale` and `visible` on any object;
+  `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
+  mesh; `strength` on a light; `fov` on a camera.
+- `value` is three numbers for position, rotation, scale and color (each
+  colour part 0 to 1), one number for the rest, in the same ranges as the
+  object's own fields; `visible` is 0 or 1.
+- Rotation keys are degrees exactly as keyed, never wrapped: 0 to 720 turns
+  twice.
+- `ease` says how the value goes on to the next key: `constant` holds it,
+  `linear` goes straight, `smooth` (the default) eases out and in, never
+  overshooting. Before the first key a channel holds the first key's value,
+  after the last the last's. Visibility always steps.
+- A channel with no track shows the object's own field at every frame: the
+  object's `position`, `rotation`, `scale`, colour and the rest are its rest
+  pose.
+- Keys are where things are in the scene, like the rest pose, never relative
+  to a parent. A child is carried by how far its parent is shown from the
+  parent's rest pose at that frame, so a child of an animated parent moves
+  with it; its own keys come before that carry. In the window, an edit to a
+  channel with a track sets a key at the current frame; moving a parent's
+  rest pose (a channel it has no track of) carries its children's rest poses
+  as before but leaves their keys alone, and a parent's key carries nothing
+  until a frame is shown, so nothing is ever carried twice.
+
+An unknown channel or ease, a channel the object can't have, two tracks of
+one channel, a track with no keys, keys out of order or two on one frame, a
+frame outside 0 to 100000, a value of the wrong shape or out of range, more
+than 10000 keys in a track, or `animation` settings out of range make the
+file fail to check, naming the object, the track and the key (each counted
+from 1).
+
 You may write or edit the file directly. Then:
 
 1. Check it: `omablend check scene.omablend --json` validates the file and lists
@@ -158,9 +212,12 @@ You may write or edit the file directly. Then:
    `evaluated` (`vertices` and `faces` with the modifiers applied, and `cut`
    when a limit stopped the copies or the levels), its own `vertices` and `faces` being
    the mesh's before them; a child
-   with `parent`, its parent's place in the list; and the
-   scene's `render` settings. A problem names the object by its number,
-   counting from 1.
+   with `parent`, its parent's place in the list; an animated object with
+   `tracks` (each `channel`, its number of `keys`, and the `first` and
+   `last` keyed frames); and the scene's `render` settings and `animation`
+   (`first`, `last`, `fps`, how many objects are animated as
+   `animatedObjects`, and all their `keys`). Objects are listed at rest. A
+   problem names the object by its number, counting from 1.
 2. Export it when asked: `omablend export scene.omablend <out> --json`, the
    format named by the output's extension:
    - `.obj` writes each object as its own group, its transform applied and its

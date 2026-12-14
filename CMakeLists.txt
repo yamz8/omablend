@@ -55,8 +55,9 @@ add_test(NAME subdivision_tests COMMAND subdivision_tests)
 set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Animation: tracks and keys on their own; the timeline strip against a fake
-# model; rendering a frame sequence and encoding it; and glTF animation.
-foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests)
+# model; rendering a frame sequence and encoding it; glTF animation; and
+# keyframes in the scene, its edits and its file.
+foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests keyframe_tests)
   add_executable(${test} tests/${test}.cpp src/resources.qrc)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_test(NAME ${test} COMMAND ${test})
