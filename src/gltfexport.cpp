@@ -10,7 +10,9 @@
 #include <charconv>
 #include <cmath>
 
+#include "gltfanim.h"
 #include "meshes.h"
+#include "shownscene.h"
 
 namespace {
 // glTF's numbers for what the accessors and buffer views hold.
@@ -51,7 +53,16 @@ void pad(QByteArray *bytes, char with) {
 }
 } // namespace
 
-QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
+namespace {
+// The glTF document for these objects and its binary buffer, unpadded, as
+// one .glb holds them.
+struct Gltf {
+    QJsonObject json;
+    QByteArray bin;
+    GltfCounts counts;
+};
+
+Gltf gltfOf(const QVector<SceneObject> &objects) {
     GltfCounts counted;
     QByteArray bin;
     QJsonArray nodes, meshes, accessors, views, materials, roots;
@@ -186,7 +197,10 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
         root.insert("extensionsUsed", QJsonArray{"KHR_materials_emissive_strength"});
     if (!bin.isEmpty())
         root.insert("buffers", QJsonArray{QJsonObject{{"byteLength", int(bin.size())}}});
+    return {root, bin, counted};
+}
 
+QByteArray packGlb(const QJsonObject &root, QByteArray bin) {
     // The JSON chunk is padded with spaces and the binary one with zeros,
     // each to four bytes, as the format asks.
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
@@ -205,13 +219,41 @@ QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
         append(&glb, quint32(0x004E4942)); // "BIN"
         glb += bin;
     }
-    if (counts)
-        *counts = counted;
     return glb;
+}
+} // namespace
+
+QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
+    const Gltf gltf = gltfOf(objects);
+    if (counts)
+        *counts = gltf.counts;
+    return packGlb(gltf.json, gltf.bin);
+}
+
+QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timing, GltfCounts *counts) {
+    Gltf gltf = gltfOf(meshObjects(objects));
+    // The motion is worked out over every object, so a mesh carried by a
+    // keyed light, camera or empty parent moves; only the objects written
+    // as nodes, the meshes in list order, get channels.
+    if (isAnimated(objects)) {
+        QVector<int> nodeIndex;
+        int next = 0;
+        for (const SceneObject &object : objects)
+            nodeIndex << (object.hasMesh() ? next++ : -1);
+        gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing);
+        if (gltf.counts.animated > 0)
+            gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
+    }
+    if (counts)
+        *counts = gltf.counts;
+    return packGlb(gltf.json, gltf.bin);
 }
 
 bool writeGlb(const QVector<SceneObject> &objects, const QString &path, QString *detail) {
-    const QByteArray data = glbBytes(objects);
+    return writeGlbBytes(glbBytes(objects), path, detail);
+}
+
+bool writeGlbBytes(const QByteArray &data, const QString &path, QString *detail) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {

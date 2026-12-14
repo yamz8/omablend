@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "animationrender.h"
 #include "backend.h"
 #include "filepicker.h"
 #include "gltfexport.h"
@@ -39,6 +40,7 @@
 #include "objimport.h"
 #include "qmltypes.h"
 #include "scenefile.h"
+#include "shownscene.h"
 #include "stlexport.h"
 #include "theme.h"
 #include "translator.h"
@@ -220,7 +222,7 @@ QString checkGltf(const Glb &glb) {
             return "a buffer view out of its buffer";
     }
     const QJsonArray accessors = root.value("accessors").toArray();
-    const QHash<QString, int> components{{"SCALAR", 1}, {"VEC3", 3}};
+    const QHash<QString, int> components{{"SCALAR", 1}, {"VEC3", 3}, {"VEC4", 4}};
     for (const QJsonValue &a : accessors) {
         const QJsonObject accessor = a.toObject();
         const int viewIndex = accessor.value("bufferView").toInt(-1);
@@ -323,6 +325,56 @@ QString checkGltf(const Glb &glb) {
         if (r.size() != 4 || std::abs(QVector4D(r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble()).length() - 1) > 1e-5f)
             return "a rotation that isn't a unit quaternion";
     }
+    // An animation: channels and samplers that are there, each sampler's
+    // input float seconds that rise, with min and max as written, and an
+    // output of as many values of the type its path takes; rotations unit
+    // quaternions.
+    const QHash<QString, QString> pathType{{"translation", "VEC3"}, {"rotation", "VEC4"}, {"scale", "VEC3"}};
+    for (const QJsonValue &a : root.value("animations").toArray()) {
+        const QJsonArray channels = a.toObject().value("channels").toArray();
+        const QJsonArray samplers = a.toObject().value("samplers").toArray();
+        if (channels.isEmpty() || samplers.isEmpty())
+            return "an animation without channels or samplers";
+        for (const QJsonValue &c : channels) {
+            const QJsonObject channel = c.toObject();
+            const int sampler = channel.value("sampler").toInt(-1);
+            const QJsonObject target = channel.value("target").toObject();
+            const int node = target.value("node").toInt(-1);
+            const QString path = target.value("path").toString();
+            if (sampler < 0 || sampler >= samplers.size() || node < 0 || node >= nodes.size() || !pathType.contains(path))
+                return "a channel without its sampler, node or path";
+            const QJsonObject s = samplers[sampler].toObject();
+            const int input = s.value("input").toInt(-1), output = s.value("output").toInt(-1);
+            if (input < 0 || input >= accessors.size() || output < 0 || output >= accessors.size())
+                return "a sampler without its accessors";
+            const QJsonObject in = accessors[input].toObject(), out = accessors[output].toObject();
+            if (in.value("type").toString() != "SCALAR" || in.value("componentType").toInt() != 5126)
+                return "a sampler input that isn't float seconds";
+            const int count = in.value("count").toInt();
+            float previous = -INFINITY;
+            for (int k = 0; k < count; ++k) {
+                const float t = floatAt(glb.bin, data(input, k, 0));
+                if (t <= previous || t < 0)
+                    return "sampler times that don't rise from 0";
+                previous = t;
+            }
+            const QJsonArray low = in.value("min").toArray(), high = in.value("max").toArray();
+            if (low.size() != 1 || high.size() != 1 || float(low[0].toDouble()) != floatAt(glb.bin, data(input, 0, 0))
+                || float(high[0].toDouble()) != previous)
+                return "a sampler input's min or max isn't the data's";
+            if (out.value("type").toString() != pathType.value(path) || out.value("componentType").toInt() != 5126
+                || out.value("count").toInt() != count)
+                return "a sampler output that doesn't fit its path or its input";
+            if (path == "rotation") {
+                for (int k = 0; k < count; ++k) {
+                    const QVector4D q(floatAt(glb.bin, data(output, k, 0)), floatAt(glb.bin, data(output, k, 1)),
+                                      floatAt(glb.bin, data(output, k, 2)), floatAt(glb.bin, data(output, k, 3)));
+                    if (std::abs(q.length() - 1) > 1e-4f)
+                        return "a rotation key that isn't a unit quaternion";
+                }
+            }
+        }
+    }
     const QJsonArray scenes = root.value("scenes").toArray();
     if (root.value("scene").toInt(-1) < 0 || root.value("scene").toInt() >= scenes.size())
         return "no default scene";
@@ -416,6 +468,7 @@ struct Window {
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("animationRender", new AnimationRender(&backend, nullptr, &engine));
         engine.load(QUrl("qrc:/Main.qml"));
         if (engine.rootObjects().isEmpty())
             return false;
@@ -1395,6 +1448,119 @@ private slots:
     }
 
     // ---- Lights and cameras.
+
+    // ---- glTF animation, through the window's export.
+
+    void glbCarriesTheAnimation() {
+        // A cube keyed along X, a sphere at rest, and a cone parented to a
+        // sun keyed upwards: the cube and the carried cone move, so each has
+        // its translation, rotation and scale baked a key per frame; the
+        // sphere and the sun (no node in the file) have none.
+        QTemporaryDir dir;
+        const QString scene = dir.filePath("moving.omablend");
+        // The fields every object must have, around those given.
+        auto object = [](QJsonObject fields) {
+            fields.insert("rotation", QJsonArray{0, 0, 0});
+            fields.insert("scale", QJsonArray{1, 1, 1});
+            fields.insert("color", "#808080");
+            return fields;
+        };
+        QVERIFY(write(scene, QJsonDocument(QJsonObject{
+            {"format", "omablend"}, {"version", 2},
+            {"animation", QJsonObject{{"first", 1}, {"last", 24}, {"fps", 12}}},
+            {"objects", QJsonArray{
+                object(QJsonObject{{"name", "Cube"}, {"kind", "cube"}, {"position", QJsonArray{0, 0, 0}},
+                            {"tracks", QJsonArray{QJsonObject{{"channel", "position"}, {"keys", QJsonArray{
+                                QJsonObject{{"frame", 1}, {"value", QJsonArray{0, 0, 0}}, {"ease", "linear"}},
+                                QJsonObject{{"frame", 24}, {"value", QJsonArray{4, 0, 0}}}}}}}}}),
+                object(QJsonObject{{"name", "Ball"}, {"kind", "sphere"}, {"position", QJsonArray{0, 0, 3}}}),
+                object(QJsonObject{{"name", "Sun"}, {"kind", "sun"}, {"position", QJsonArray{0, 2, 0}},
+                            {"tracks", QJsonArray{QJsonObject{{"channel", "position"}, {"keys", QJsonArray{
+                                QJsonObject{{"frame", 1}, {"value", QJsonArray{0, 2, 0}}, {"ease", "linear"}},
+                                QJsonObject{{"frame", 24}, {"value", QJsonArray{0, 5, 0}}}}}}}}}),
+                object(QJsonObject{{"name", "Cone"}, {"kind", "cone"}, {"position", QJsonArray{1, 0, 0}}, {"parent", 2}}),
+                object(QJsonObject{{"name", "Eye"}, {"kind", "camera"}, {"position", QJsonArray{0, 1, 6}}})}}}).toJson()));
+        Backend backend;
+        QVERIFY2(backend.open(scene), qPrintable(backend.error()));
+        QVERIFY(backend.exportGltf(dir.filePath("moving.glb")));
+        const Glb glb = parseGlb(read(dir.filePath("moving.glb")));
+        QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
+        QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
+
+        // The nodes are the meshes at rest, as an unanimated export has them.
+        const QJsonArray nodes = glb.json.value("nodes").toArray();
+        QCOMPARE(nodes.size(), 3);
+        QCOMPARE(nodes[2].toObject().value("name").toString(), QString("Cone"));
+        const QJsonArray coneRest = nodes[2].toObject().value("translation").toArray();
+        QCOMPARE(coneRest, (QJsonArray{1, 0, 0}));
+
+        const QJsonArray animations = glb.json.value("animations").toArray();
+        QCOMPARE(animations.size(), 1);
+        const QJsonObject animation = animations[0].toObject();
+        const QJsonArray channels = animation.value("channels").toArray();
+        QCOMPARE(channels.size(), 6);
+        QSet<int> targets;
+        for (const QJsonValue &c : channels)
+            targets << c.toObject().value("target").toObject().value("node").toInt();
+        QCOMPARE(targets, (QSet<int>{0, 2}));
+
+        // 24 frames at 12 a second: keys from 0 to 23/12 seconds.
+        const QJsonArray accessors = glb.json.value("accessors").toArray();
+        const QJsonArray views = glb.json.value("bufferViews").toArray();
+        const QJsonArray samplers = animation.value("samplers").toArray();
+        auto outputOf = [&](int node, const QString &path) {
+            for (const QJsonValue &c : channels) {
+                const QJsonObject target = c.toObject().value("target").toObject();
+                if (target.value("node").toInt() == node && target.value("path").toString() == path)
+                    return samplers[c.toObject().value("sampler").toInt()].toObject();
+            }
+            return QJsonObject();
+        };
+        const QJsonObject coneMove = outputOf(2, "translation");
+        const QJsonObject input = accessors[coneMove.value("input").toInt()].toObject();
+        QCOMPARE(input.value("count").toInt(), 24);
+        QCOMPARE(float(input.value("max").toArray()[0].toDouble()), float(23 / 12.0));
+        // The cone's last key is where the sun carried it: up by 3.
+        const QJsonObject output = accessors[coneMove.value("output").toInt()].toObject();
+        const qint64 at = views[output.value("bufferView").toInt()].toObject().value("byteOffset").toInteger();
+        const QVector3D last(floatAt(glb.bin, at + 23 * 12), floatAt(glb.bin, at + 23 * 12 + 4),
+                             floatAt(glb.bin, at + 23 * 12 + 8));
+        QVERIFY2((last - QVector3D(1, 3, 0)).length() < 1e-5f, qPrintable(QString("%1 %2 %3").arg(last.x()).arg(last.y()).arg(last.z())));
+
+        GltfCounts counts;
+        sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
+        QCOMPARE(counts.animated, 2);
+        QCOMPARE(counts.frames, 24);
+        // Showing another frame changes nothing about the file.
+        backend.setCurrentFrame(12);
+        QVERIFY(backend.exportGltf(dir.filePath("again.glb")));
+        QCOMPARE(read(dir.filePath("again.glb")), read(dir.filePath("moving.glb")));
+    }
+
+    void glbOfAStillSceneIsAsBefore() {
+        // With no track, or tracks that move no mesh (a camera flying on its
+        // own), the file is the one the exporter wrote before animation, byte
+        // for byte: the meshes at rest and nothing more.
+        QTemporaryDir dir;
+        Backend backend;
+        const int cube = backend.add("cube");
+        backend.setTransform(cube, {1, 2, 3}, {10, 20, 30}, {1, 2, 1});
+        backend.add("sun");
+        const int camera = backend.add("camera");
+        backend.add("torus");
+        QVERIFY(backend.exportGltf(dir.filePath("still.glb")));
+        QCOMPARE(read(dir.filePath("still.glb")), glbBytes(meshObjects(backend.storedObjects())));
+        QVERIFY(!parseGlb(read(dir.filePath("still.glb"))).json.contains("animations"));
+
+        backend.select(camera);
+        backend.setCurrentFrame(1);
+        QVERIFY(backend.insertKey());
+        backend.setCurrentFrame(20);
+        backend.setTransform(camera, {0, 5, 9}, {0, 0, 0}, {1, 1, 1});
+        QVERIFY(backend.animated());
+        QVERIFY(backend.exportGltf(dir.filePath("camera.glb")));
+        QCOMPARE(read(dir.filePath("camera.glb")), glbBytes(meshObjects(backend.storedObjects())));
+    }
 
     void exportsLeaveOutLightsAndCameras() {
         // Each format gets the meshes only, as if the lights and cameras

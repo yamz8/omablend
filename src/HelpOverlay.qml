@@ -121,7 +121,8 @@ Popup {
                 { keys: "0", action: qsTr("Look through the camera, or back") },
                 { keys: "Ctrl+Alt+0", action: qsTr("Put the camera at this view") },
                 { keys: "Ctrl+0", action: qsTr("Make the selected camera the one that renders") },
-                { keys: "F12", action: qsTr("Render the camera's view to a PNG") }
+                { keys: "F12", action: qsTr("Render the camera's view to a PNG") },
+                { keys: "Ctrl+F12", action: qsTr("Render the animation to a video or a PNG per frame") }
             ]
         },
         {

@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "animationrender.h"
 #include "backend.h"
 #include "filepicker.h"
 #include "orbitcamera.h"
@@ -123,6 +124,7 @@ struct Flow {
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("animationRender", new AnimationRender(&backend, nullptr, &engine));
         engine.load(QUrl("qrc:/Main.qml"));
         if (engine.rootObjects().isEmpty())
             return false;

@@ -54,8 +54,8 @@ bool shiftKeys(QVector<Track> *tracks, const QVector<int> &frames, int delta, bo
 // The window's glTF export, given the whole stored scene (lights, cameras
 // and parents included) and its timing: Backend::exportGltf() writes
 // through this, so how an animated scene is exported can change here
-// without the Backend. For now it writes the objects with a mesh at rest,
-// as writeGlb() does.
+// without the Backend. It writes the objects with a mesh at rest and,
+// when anything moves, the animation baked per frame (see gltfexport.h).
 bool writeSceneGlb(const QVector<SceneObject> &objects, const Timing &timing, const QString &path, QString *detail);
 
 // The equivalent of each angle, give or take whole turns, nearest the

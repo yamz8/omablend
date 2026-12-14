@@ -135,9 +135,14 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
             node.add(pose.position, quaternion(pose.rotation), pose.scale);
         }
     }
+    // A node with no glTF node of its own (a negative index) still carries
+    // its children above, but has nothing in the file to move.
     int animated = 0;
-    for (const Baked &node : baked)
-        animated += node.moving;
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        if (!nodeIndex.isEmpty() && nodeIndex[i] < 0)
+            baked[i].moving = false;
+        animated += baked[i].moving;
+    }
     if (!animated)
         return 0;
 

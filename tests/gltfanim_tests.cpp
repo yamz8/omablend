@@ -487,6 +487,33 @@ private slots:
         QCOMPARE(outputFor(gltf, 1, "translation"), -1);
     }
 
+    void aNodeWithoutAGltfNodeCarriesButGetsNoChannels() {
+        // A keyed parent the file has no node for (a camera, say) still
+        // carries its child, which is animated; it gets no channels itself.
+        QJsonObject gltf = minimalDocument(1);
+        QByteArray bin;
+        const QVector<AnimatedNode> nodes{
+            AnimatedNode{at({0, 0, 0}), {linear(Channel::Position, {{1, {0, 0, 0}}, {3, {2, 0, 0}}})}, -1, false},
+            AnimatedNode{at({0, 1, 0}), {}, 0}};
+        QCOMPARE(appendAnimation(&gltf, &bin, nodes, {-1, 0}, Timing{1, 3, 30}), 1);
+        const QJsonArray channels = gltf.value("animations").toArray()[0].toObject().value("channels").toArray();
+        QCOMPARE(channels.size(), 3);
+        for (const QJsonValue &channel : channels)
+            QCOMPARE(channel.toObject().value("target").toObject().value("node").toInt(), 0);
+        QVERIFY(outputFor(gltf, 0, "translation") >= 0);
+
+        // When only such nodes move, nothing at all is added.
+        QJsonObject still = minimalDocument(1);
+        const QJsonObject before = still;
+        QByteArray stillBin("abcd");
+        const QVector<AnimatedNode> alone{
+            AnimatedNode{at({0, 0, 0}), {linear(Channel::Position, {{1, {0, 0, 0}}, {3, {2, 0, 0}}})}, -1, false},
+            AnimatedNode{at({5, 0, 0}), {}, -1}};
+        QCOMPARE(appendAnimation(&still, &stillBin, alone, {-1, 0}, Timing{1, 3, 30}), 0);
+        QCOMPARE(still, before);
+        QCOMPARE(stillBin, QByteArray("abcd"));
+    }
+
     void nothingMovingAddsNothing() {
         QJsonObject gltf = minimalDocument(2);
         const QJsonObject before = gltf;

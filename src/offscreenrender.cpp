@@ -35,77 +35,112 @@ bool software(QSGRendererInterface::GraphicsApi api) {
 }
 } // namespace
 
+// The window and what it shows, made once and kept between renders.
+struct OffscreenRenderer::Window {
+    QQmlEngine engine;
+    QQuickWindow window;
+    std::unique_ptr<QObject> root;
+    QQuickItem *view = nullptr;
+    QSize size;
+    bool failed = false;
+    QString error;
+    int frames = 0;
+};
+
+OffscreenRenderer::OffscreenRenderer(Backend *scene) : m_scene(scene) {}
+
+OffscreenRenderer::~OffscreenRenderer() {
+    // The view goes before the engine that made it.
+    if (m_window)
+        m_window->root.reset();
+}
+
 QImage renderOffscreen(Backend *scene, SceneError::Kind *problem, QString *detail) {
+    OffscreenRenderer renderer(scene);
+    return renderer.render(problem, detail);
+}
+
+QImage OffscreenRenderer::render(SceneError::Kind *problem, QString *detail) {
     *problem = SceneError::None;
-    if (scene->activeCameraId() < 0) {
+    auto fail = [&](SceneError::Kind kind) {
+        m_problem = kind;
+        m_detail = *detail;
+        *problem = kind;
+        return QImage();
+    };
+    if (m_problem != SceneError::None) {
+        *detail = m_detail;
+        *problem = m_problem;
+        return {};
+    }
+    if (m_scene->activeCameraId() < 0) {
         *problem = SceneError::NoCamera;
         return {};
     }
     // The software renderer would never draw a frame of Qt Quick 3D, so
     // it is refused before anything waits on one.
-    if (software(QQuickWindow::graphicsApi()) || QQuickWindow::sceneGraphBackend() == "software") {
-        *problem = SceneError::RenderNeedsGpu;
-        return {};
-    }
-    const QSize size(scene->renderWidth(), scene->renderHeight());
-    registerQmlTypes();
-    QQmlEngine engine;
-    QQmlComponent component(&engine, QUrl("qrc:/RenderScene.qml"));
-    QQuickWindow window;
-    window.setColor(Qt::transparent);
-    window.resize(size);
-    std::unique_ptr<QObject> root(component.createWithInitialProperties({{"objects", QVariant::fromValue(scene)}}));
-    auto *view = qobject_cast<QQuickItem *>(root.get());
-    if (!view) {
-        *problem = SceneError::RenderFailed;
-        *detail = component.errorString();
-        return {};
-    }
-    view->setParentItem(window.contentItem());
-    // Where there is no GPU at all the scene graph can't start, and Qt ends
-    // the program unless someone takes the error.
-    bool failed = false;
-    QObject::connect(&window, &QQuickWindow::sceneGraphError, &window,
-                     [&](QQuickWindow::SceneGraphError, const QString &message) {
-                         failed = true;
-                         *detail = message;
-                     });
-    // Each frame asks for the next, as the scene graph only draws a window
-    // that changed.
-    int frames = 0;
-    QObject::connect(&window, &QQuickWindow::frameSwapped, &window, [&] {
-        ++frames;
-        window.update();
-    });
-    window.show();
-    // One pixel of the view is one of the image, whatever the scale.
-    const qreal ratio = window.effectiveDevicePixelRatio();
-    view->setSize(QSizeF(size) / ratio);
-    // A frame or two for the scene graph to start and the scene to load
-    // its meshes; Qt Quick 3D draws a whole frame at once, shadows and all.
-    const auto drawsInSoftware = [&] {
-        return window.rendererInterface() && software(window.rendererInterface()->graphicsApi());
-    };
-    if (!waitFor([&] { return frames >= 3 || drawsInSoftware() || failed; }, 20000) || failed) {
-        if (failed) {
-            *problem = SceneError::RenderNeedsGpu;
-            return {};
+    if (software(QQuickWindow::graphicsApi()) || QQuickWindow::sceneGraphBackend() == "software")
+        return fail(SceneError::RenderNeedsGpu);
+    const QSize size(m_scene->renderWidth(), m_scene->renderHeight());
+    const bool starting = !m_window;
+    if (starting) {
+        registerQmlTypes();
+        m_window = std::make_unique<Window>();
+        Window &w = *m_window;
+        QQmlComponent component(&w.engine, QUrl("qrc:/RenderScene.qml"));
+        w.window.setColor(Qt::transparent);
+        w.window.resize(size);
+        w.root.reset(component.createWithInitialProperties({{"objects", QVariant::fromValue(m_scene)}}));
+        w.view = qobject_cast<QQuickItem *>(w.root.get());
+        if (!w.view) {
+            *detail = component.errorString();
+            return fail(SceneError::RenderFailed);
         }
-        *problem = software(window.rendererInterface()->graphicsApi()) ? SceneError::RenderNeedsGpu
-                                                                         : SceneError::RenderFailed;
-        return {};
+        w.view->setParentItem(w.window.contentItem());
+        // Where there is no GPU at all the scene graph can't start, and Qt
+        // ends the program unless someone takes the error.
+        QObject::connect(&w.window, &QQuickWindow::sceneGraphError, &w.window,
+                         [&w](QQuickWindow::SceneGraphError, const QString &message) {
+                             w.failed = true;
+                             w.error = message;
+                         });
+        // Each frame asks for the next, as the scene graph only draws a
+        // window that changed.
+        QObject::connect(&w.window, &QQuickWindow::frameSwapped, &w.window, [&w] {
+            ++w.frames;
+            w.window.update();
+        });
+        w.window.show();
     }
-    if (software(window.rendererInterface()->graphicsApi())) {
-        *problem = SceneError::RenderNeedsGpu;
-        return {};
+    Window &w = *m_window;
+    if (w.size != size) {
+        w.size = size;
+        w.window.resize(size);
+        // One pixel of the view is one of the image, whatever the scale.
+        w.view->setSize(QSizeF(size) / w.window.effectiveDevicePixelRatio());
     }
-    QSharedPointer<QQuickItemGrabResult> grab = view->grabToImage(size);
+    // At the start a frame or two for the scene graph to start and the
+    // scene to load its meshes; Qt Quick 3D draws a whole frame at once,
+    // shadows and all. After, two for the frame just shown to be drawn.
+    const int wanted = w.frames + (starting ? 3 : 2);
+    const auto drawsInSoftware = [&] {
+        return w.window.rendererInterface() && software(w.window.rendererInterface()->graphicsApi());
+    };
+    w.window.update();
+    if (!waitFor([&] { return w.frames >= wanted || drawsInSoftware() || w.failed; }, 20000) || w.failed) {
+        if (w.failed) {
+            *detail = w.error;
+            return fail(SceneError::RenderNeedsGpu);
+        }
+        return fail(drawsInSoftware() ? SceneError::RenderNeedsGpu : SceneError::RenderFailed);
+    }
+    if (drawsInSoftware())
+        return fail(SceneError::RenderNeedsGpu);
+    QSharedPointer<QQuickItemGrabResult> grab = w.view->grabToImage(size);
     bool ready = false;
     if (grab)
-        QObject::connect(grab.data(), &QQuickItemGrabResult::ready, &window, [&] { ready = true; });
-    if (!grab || !waitFor([&] { return ready; }, 20000) || grab->image().isNull()) {
-        *problem = SceneError::RenderFailed;
-        return {};
-    }
+        QObject::connect(grab.data(), &QQuickItemGrabResult::ready, &w.window, [&] { ready = true; });
+    if (!grab || !waitFor([&] { return ready; }, 20000) || grab->image().isNull())
+        return fail(SceneError::RenderFailed);
     return grab->image();
 }

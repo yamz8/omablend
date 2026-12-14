@@ -5,7 +5,8 @@ description: |
   the command line. Use for ANY request to inspect, validate, or convert an
   .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
   another 3D tool or a 3D printer, to turn an OBJ into a scene, or to render
-  a scene's camera view to a PNG.
+  a scene's camera view to a PNG, or its animation to a PNG sequence or an
+  MP4 video.
 ---
 
 # Omablend
@@ -230,6 +231,14 @@ You may write or edit the file directly. Then:
      each object's shading has them, and a material per distinct colour and
      material, with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Y up, metres, as the scene is.
+     An animated scene's file also carries one animation, "Animation": each
+     object that moves over the scene's range (by its own tracks or carried
+     by a moving parent, a light or camera parent included) gets a
+     translation, rotation and scale key per frame, in seconds from 0 at the
+     scene's fps; the nodes themselves hold the rest pose. Visibility,
+     colour, material, light and camera settings aren't animated in glTF.
+     `--json` then reports `animation` (`animatedObjects`, `frames`, `fps`).
+     The other formats hold the scene at rest.
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
      slicers read as a millimetre, so scale the scene first if that matters.
@@ -243,6 +252,32 @@ display (XWayland on a Wayland desktop), so `DISPLAY` must be set; where Qt
 can only draw in software (no GPU or display, or `QT_QUICK_BACKEND=software`)
 it fails saying so, and a scene with no camera fails too. Look at the PNG to
 check the framing.
+
+An animated scene renders the frame it opens on (its first). To render
+another, or the animation:
+
+- `omablend render scene.omablend out.png --frame 12` renders frame 12 to
+  `out.png`.
+- `omablend render scene.omablend shot.png --frames` renders every frame of
+  the scene's range, a PNG each, named after the output with the frame
+  number padded to four digits: `shot-0001.png`, `shot-0002.png`, and on
+  (frame 0 is `shot-0000.png`). `--frames 10-20` renders that range instead.
+- `omablend render scene.omablend shot.mp4` (or any output with `--video`)
+  renders the range (all of it, or `--frames A-B`) and encodes it with
+  `ffmpeg` to an H.264 MP4 in yuv420p at the scene's fps, an odd size padded
+  by a pixel; a transparent background is laid over the render's
+  `background` colour. The frames go to a temporary folder and are removed,
+  unless `--keep-frames`, which keeps them beside the video as
+  `shot-0001.png` and on.
+
+These print progress on stderr, a line per frame. `--json` gives `first`,
+`last`, `frames` (how many), `fps`, `width`, `height`, `camera`, `pattern`
+(a sequence) or `mp4` (a video), and `written`, every file written. Before
+drawing anything they refuse a range that is backwards or outside 0 to
+100000, a scene with no camera, a video with no `ffmpeg` on `PATH`, and an
+output folder that can't be written; then, as for one image, a machine with
+no GPU. A run that fails leaves none of its files behind (a killed one
+may leave its frames).
 
 To bring a model in: `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object

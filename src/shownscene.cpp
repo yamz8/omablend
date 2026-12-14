@@ -124,8 +124,7 @@ bool shiftKeys(QVector<Track> *tracks, const QVector<int> &frames, int delta, bo
 }
 
 bool writeSceneGlb(const QVector<SceneObject> &objects, const Timing &timing, const QString &path, QString *detail) {
-    Q_UNUSED(timing);
-    return writeGlb(meshObjects(objects), path, detail);
+    return writeGlbBytes(sceneGlbBytes(objects, timing), path, detail);
 }
 
 QVector3D nearestTurn(const QVector3D &angles, const QVector3D &reference) {

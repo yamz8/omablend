@@ -8,9 +8,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QEventLoop>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <cstdio>
 
+#include "animationrender.h"
 #include "backend.h"
 #include "gltfexport.h"
 #include "objexport.h"
@@ -44,6 +48,7 @@ QString usage() {
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
            "  import <in.obj> <out.omablend>  Turn a Wavefront OBJ into a scene\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
+           "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  skill [install]              Print the skill for coding agents, or install it\n\n"
            "Options:\n"
            "  -h, --help                   Show this help\n"
@@ -301,7 +306,8 @@ int exportScene(const QStringList &arguments) {
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
                     "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights and cameras are "
-                    "left out.");
+                    "left out. A .glb of an animated scene carries its animation too, each moving object baked a key per "
+                    "frame over the scene's range; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb or .stl", "<out>");
     command.json();
@@ -326,7 +332,7 @@ int exportScene(const QStringList &arguments) {
         GltfCounts counts;
         int triangles = 0;
         if (glb) {
-            glbBytes(exported, &counts);
+            sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
             triangles = counts.triangles;
         } else {
             stlBytes(exported, &triangles);
@@ -340,8 +346,18 @@ int exportScene(const QStringList &arguments) {
             if (glb) {
                 result.insert("vertices", counts.vertices);
                 result.insert("materials", counts.materials);
+                // What moves, baked a key per frame; absent when nothing does.
+                if (counts.animated > 0)
+                    result.insert("animation", QJsonObject{{"animatedObjects", counts.animated},
+                                                           {"frames", counts.frames},
+                                                           {"fps", backend.timing().fps}});
             }
             print(result);
+        } else if (glb && counts.animated > 0) {
+            print(stdout, QString("Exported %1 to %2, %3 animated over %4 frames")
+                              .arg(objectCount(int(exported.size())), output)
+                              .arg(counts.animated)
+                              .arg(counts.frames));
         } else {
             print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
         }
@@ -433,22 +449,87 @@ QString objectName(const Backend &backend, int id) {
     return {};
 }
 
+// QCommandLineParser has no option whose value may be left out, so
+// "--frames" alone, or followed by something that isn't a range, is
+// spelled "--frames=" (the scene's own range) before it parses.
+QStringList withFramesValue(const QStringList &arguments) {
+    static const QRegularExpression range("^\\d+-\\d+$");
+    QStringList result;
+    for (qsizetype i = 0; i < arguments.size(); ++i) {
+        if (arguments[i] != "--frames") {
+            result << arguments[i];
+        } else if (i + 1 < arguments.size() && range.match(arguments[i + 1]).hasMatch()) {
+            result << "--frames=" + arguments[++i];
+        } else {
+            result << "--frames=";
+        }
+    }
+    return result;
+}
+
+// "A-B" as two frames within what a scene can have, the first not after
+// the last; false otherwise.
+bool parseRange(const QString &text, int *first, int *last) {
+    static const QRegularExpression range("^(\\d{1,9})-(\\d{1,9})$");
+    const QRegularExpressionMatch match = range.match(text);
+    if (!match.hasMatch())
+        return false;
+    *first = match.captured(1).toInt();
+    *last = match.captured(2).toInt();
+    return *first >= Timing::minFrame && *last <= Timing::maxFrame && *first <= *last;
+}
+
 int render(const QStringList &arguments) {
     Command command("render",
                     "Render the scene from its active camera to a PNG, at the scene's render size and background, as "
                     "the window's material preview shows it: each object's material, metal reflecting a studio image "
                     "and emission glowing, lit by the scene's lights (or the studio's key light when it has none), "
                     "with shadows, ambient occlusion and antialiasing. Hidden objects aren't drawn. Needs a GPU: Qt Quick 3D draws nothing "
-                    "on the software renderer, and the command says so rather than writing a blank image.");
+                    "on the software renderer, and the command says so rather than writing a blank image.\n\n"
+                    "An animated scene renders the frame it opens on, or another with --frame N. --frames renders "
+                    "the scene's whole frame range, or the range given (--frames 1-48), a PNG per frame named after "
+                    "the output: shot.png writes shot-0001.png, shot-0002.png and on. An output ending in .mp4, or "
+                    "--video, renders the range to an H.264 MP4 at the scene's frame rate through ffmpeg, a "
+                    "transparent background laid over the render's colour; its frames are removed after, or kept "
+                    "beside it with --keep-frames (shot.mp4 keeps shot-0001.png ...). Progress goes to stderr.");
     command.scene();
-    command.parser.addPositionalArgument("output", "The image to write, ending in .png", "<out.png>");
+    command.parser.addPositionalArgument("output", "The image to write, ending in .png, or the video, ending in .mp4",
+                                         "<out.png|out.mp4>");
     command.json();
     command.parser.addOption({"size", "Render at this size rather than the scene's, like 640x360", "WxH"});
-    command.parser.process(arguments);
+    command.parser.addOption({"frame", "Render this frame of the animation to the one PNG", "N"});
+    command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of A-B", "A-B"});
+    command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
+    command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
+    command.parser.process(withFramesValue(arguments));
     const QString output = command.argument(2);
     const bool json = command.parser.isSet("json");
-    if (QFileInfo(output).suffix().toLower() != "png")
-        return fail("Name an output image ending in .png.");
+    const QString suffix = QFileInfo(output).suffix().toLower();
+    const bool video = command.parser.isSet("video") || suffix == "mp4";
+    const bool frames = command.parser.isSet("frames");
+    const bool one = command.parser.isSet("frame");
+    if (video && suffix != "mp4")
+        return fail("Name an output video ending in .mp4.");
+    if (!video && suffix != "png")
+        return fail("Name an output image ending in .png, or a video ending in .mp4.");
+    if (one && (frames || video))
+        return fail("--frame renders one image; leave out --frames and --video, or --frame.");
+    if (command.parser.isSet("keep-frames") && !video)
+        return fail("--keep-frames is for a video; a sequence keeps its frames anyway.");
+    int frame = 0;
+    if (one) {
+        bool number = false;
+        frame = command.parser.value("frame").toInt(&number);
+        if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
+            return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
+    }
+    const QString rangeText = command.parser.value("frames");
+    int first = 0, last = 0;
+    const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
+                                    .arg(Timing::minFrame)
+                                    .arg(Timing::maxFrame);
+    if (!rangeText.isEmpty() && !parseRange(rangeText, &first, &last))
+        return fail(rangeAdvice);
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -457,6 +538,10 @@ int render(const QStringList &arguments) {
             print({{"ok", false}, {"file", backend.filePath()}, {"error", message}});
         return fail(message);
     };
+    if (rangeText.isEmpty()) {
+        first = backend.timing().first;
+        last = backend.timing().last;
+    }
     if (command.parser.isSet("size")) {
         const QStringList parts = command.parser.value("size").split('x');
         bool w = false, h = false;
@@ -468,35 +553,144 @@ int render(const QStringList &arguments) {
                               .arg(RenderSettings::maxSize));
         backend.setRenderSize(width, height);
     }
+    // Everything that can be known without drawing is said before the
+    // first frame is drawn, the GPU last: it is the one only drawing tells.
+    // The window's own advice is about keys; here it is about the file.
+    if (backend.activeCameraId() < 0)
+        return refuse("The scene has no camera to render from: add an object of kind \"camera\".");
+    if (video && QStandardPaths::findExecutable("ffmpeg").isEmpty())
+        return refuse("Rendering a video needs ffmpeg, and there is none on PATH. Install ffmpeg, or render the "
+                      "frames with --frames.");
+    const QString folder = QFileInfo(output).absolutePath();
+    if (!QDir().mkpath(folder) || !QFileInfo(folder).isWritable())
+        return refuse("Can't write to " + folder + ".");
+    const auto gpuMessage = [](const QString &detail) {
+        return "Rendering needs a GPU, and Qt found no GPU renderer here"
+               + (detail.isEmpty() ? QString(".") : " (" + detail.trimmed().chopped(detail.trimmed().endsWith('.') ? 1 : 0) + ").")
+               + " Offscreen, Qt reaches the GPU through an X display (XWayland on a Wayland desktop), so "
+                 "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.";
+    };
+    const QString camera = objectName(backend, backend.activeCameraId());
+
+    if (frames || video) {
+        // The frames one by one through one offscreen window, written as
+        // AnimationRender writes the window's.
+        OffscreenRenderer renderer(&backend);
+        AnimationRender animation(&backend);
+        animation.setKeepFrames(command.parser.isSet("keep-frames"));
+        const int total = last - first + 1;
+        QObject::connect(&animation, &AnimationRender::frameRequested, &animation, [&](int at) {
+            SceneError::Kind problem = SceneError::None;
+            QString detail;
+            const QImage image = renderer.render(&problem, &detail);
+            if (image.isNull()) {
+                animation.failFrame(at, problem == SceneError::RenderNeedsGpu ? AnimationRender::NeedsGpu
+                                                                              : AnimationRender::RenderFailed,
+                                    detail);
+                return;
+            }
+            animation.submitFrame(at, QVariant::fromValue(image));
+            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(at - first + 1).arg(total));
+        });
+        QObject::connect(&animation, &AnimationRender::encodingChanged, &animation, [&] {
+            if (animation.encoding())
+                print(stderr, QString("Encoding %1 frames at %2 fps").arg(total).arg(backend.timing().fps));
+        });
+        QEventLoop loop;
+        bool ok = false;
+        QObject::connect(&animation, &AnimationRender::finished, &loop, [&](bool done) {
+            ok = done;
+            loop.quit();
+        });
+        if (!animation.start(video ? AnimationRender::Video : AnimationRender::Sequence, output, first, last)) {
+            if (animation.problem() == AnimationRender::SaveFailed)
+                return refuse("Could not save the frames: " + animation.problemDetail());
+            return refuse(animation.error());
+        }
+        loop.exec();
+        if (!ok) {
+            switch (animation.problem()) {
+            case AnimationRender::NeedsGpu: return refuse(gpuMessage(animation.problemDetail()));
+            case AnimationRender::RenderFailed:
+                return refuse(animation.error() + (animation.problemDetail().isEmpty() ? QString() : " " + animation.problemDetail().trimmed()));
+            default: return refuse(animation.error());
+            }
+        }
+        const QStringList written = animation.writtenFiles();
+        const QSize size(backend.renderWidth(), backend.renderHeight());
+        if (json) {
+            QJsonObject result{{"ok", true},
+                               {"file", backend.filePath()},
+                               {"first", first},
+                               {"last", last},
+                               {"frames", total},
+                               {"fps", backend.timing().fps},
+                               {"width", size.width()},
+                               {"height", size.height()},
+                               {"camera", camera},
+                               {"lights", backend.sceneLit() ? "scene" : "studio"},
+                               {"written", QJsonArray::fromStringList(written)}};
+            if (video)
+                result.insert("mp4", QFileInfo(output).absoluteFilePath());
+            else
+                result.insert("pattern", QFileInfo(output).absoluteFilePath());
+            print(result);
+        } else if (video) {
+            print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 at %7 fps%8")
+                              .arg(first)
+                              .arg(last)
+                              .arg(camera)
+                              .arg(size.width())
+                              .arg(size.height())
+                              .arg(output)
+                              .arg(backend.timing().fps)
+                              .arg(animation.keepFrames() ? QString(", keeping its frames as %1 to %2")
+                                                                .arg(framePath(QFileInfo(output).dir().filePath(QFileInfo(output).completeBaseName() + ".png"), first),
+                                                                     framePath(QFileInfo(output).dir().filePath(QFileInfo(output).completeBaseName() + ".png"), last))
+                                                          : QString()));
+        } else {
+            print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 to %7")
+                              .arg(first)
+                              .arg(last)
+                              .arg(camera)
+                              .arg(size.width())
+                              .arg(size.height())
+                              .arg(framePath(output, first), framePath(output, last)));
+        }
+        return 0;
+    }
+
+    if (one)
+        backend.setCurrentFrame(frame);
     SceneError::Kind problem = SceneError::None;
     QString detail;
     const QImage image = renderOffscreen(&backend, &problem, &detail);
-    // The window's own advice is about keys; here it is about the file.
-    if (problem == SceneError::NoCamera)
-        return refuse("The scene has no camera to render from: add an object of kind \"camera\".");
     if (problem == SceneError::RenderNeedsGpu)
-        return refuse("Rendering needs a GPU, and Qt found no GPU renderer here"
-                      + (detail.isEmpty() ? QString(".") : " (" + detail.trimmed().chopped(detail.trimmed().endsWith('.') ? 1 : 0) + ").")
-                      + " Offscreen, Qt reaches the GPU through an X display (XWayland on a Wayland desktop), so "
-                        "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.");
+        return refuse(gpuMessage(detail));
     if (image.isNull()) {
         backend.setRenderError(problem == SceneError::None ? SceneError::RenderFailed : problem);
         return refuse(detail.isEmpty() ? backend.error() : backend.error() + " " + detail.trimmed());
     }
-    QDir().mkpath(QFileInfo(output).absolutePath());
     if (!backend.saveRender(image, output))
         return refuse(backend.error());
-    const QString camera = objectName(backend, backend.activeCameraId());
     if (json) {
-        print({{"ok", true},
-               {"file", backend.filePath()},
-               {"png", QFileInfo(output).absoluteFilePath()},
-               {"width", image.width()},
-               {"height", image.height()},
-               {"camera", camera},
-               {"lights", backend.sceneLit() ? "scene" : "studio"}});
+        QJsonObject result{{"ok", true},
+                           {"file", backend.filePath()},
+                           {"png", QFileInfo(output).absoluteFilePath()},
+                           {"width", image.width()},
+                           {"height", image.height()},
+                           {"camera", camera},
+                           {"lights", backend.sceneLit() ? "scene" : "studio"},
+                           {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}}};
+        if (one)
+            result.insert("frame", frame);
+        print(result);
     } else {
-        print(stdout, QString("Rendered %1 from %2 at %3x%4").arg(output, camera).arg(image.width()).arg(image.height()));
+        print(stdout, QString("Rendered %1 from %2 at %3x%4%5")
+                          .arg(output, camera)
+                          .arg(image.width())
+                          .arg(image.height())
+                          .arg(one ? QString(", frame %1").arg(frame) : QString()));
     }
     return 0;
 }

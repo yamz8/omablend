@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "animationrender.h"
 #include "backend.h"
 #include "meshedit.h"
 #include "meshes.h"
@@ -149,6 +150,7 @@ struct WindowUnderTest {
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("animationRender", new AnimationRender(&backend, nullptr, &engine));
         engine.load(QUrl("qrc:/Main.qml"));
         if (engine.rootObjects().isEmpty())
             return false;

@@ -29,6 +29,11 @@ public:
         Q_UNUSED(suggestedPath);
         emit failed(QString());
     }
+    // Where to save a rendered animation, as MP4; the same default.
+    virtual void saveVideo(const QString &suggestedPath) {
+        Q_UNUSED(suggestedPath);
+        emit failed(QString());
+    }
 
 signals:
     void chosen(const QUrl &url);

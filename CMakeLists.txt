@@ -56,8 +56,9 @@ set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=of
 
 # Animation: tracks and keys on their own; the timeline strip against a fake
 # model; rendering a frame sequence and encoding it; glTF animation; and
-# keyframes in the scene, its edits and its file.
-foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests keyframe_tests)
+# keyframes in the scene, its edits and its file; and rendering the animation
+# to a sequence or a video, with fake frames.
+foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests keyframe_tests animationrender_tests)
   add_executable(${test} tests/${test}.cpp src/resources.qrc)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_test(NAME ${test} COMMAND ${test})

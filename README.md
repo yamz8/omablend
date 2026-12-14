@@ -161,6 +161,7 @@ edit mode, which holds the frame still.
 | `Ctrl+Alt+0` | Put the camera at this view |
 | `Ctrl+0` | Make the selected camera the one that renders |
 | `F12` | Render the camera's view to a PNG |
+| `Ctrl+F12` | Render the animation to a video or a PNG per frame |
 
 ### Animation
 
@@ -220,6 +221,8 @@ omablend check scene.omablend --json           # validate and list the objects
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
 omablend import model.obj model.omablend       # an OBJ as a new scene
 omablend render scene.omablend out.png         # the active camera's view
+omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
+omablend render scene.omablend shot.mp4        # the animation as an H.264 MP4 (ffmpeg)
 omablend skill install                         # the skill for coding agents
 ```
 
@@ -236,6 +239,15 @@ visibility), each a list of keys with a frame, a value and an ease
 own, which are its rest pose. A scene without animation writes neither, so
 older files are written back byte for byte. `omablend skill` has the
 details and `omablend check` lists and counts the keys.
+
+`render` draws one frame (the first, or `--frame N`), the scene's whole
+range with `--frames` (or `--frames 10-20`), one PNG per frame named after
+the output, or an MP4 at the scene's frame rate when the output ends in
+`.mp4` (or with `--video`), its PNG frames removed after unless
+`--keep-frames`. A video needs `ffmpeg` on `PATH`; a transparent render is
+laid over its background colour, since MP4 has no alpha. Progress goes to
+stderr, and `--json` lists every file written. An export to `.glb` carries
+the animation too, every moving object baked a key per frame.
 
 ## Building and testing
 

@@ -16,6 +16,7 @@
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
         <file alias="PropertyPanel.qml">PropertyPanel.qml</file>
+        <file alias="RenderAnimation.qml">RenderAnimation.qml</file>
         <file alias="RenderJob.qml">RenderJob.qml</file>
         <file alias="RenderScene.qml">RenderScene.qml</file>
         <file alias="SceneLights.qml">SceneLights.qml</file>

@@ -49,8 +49,10 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame);
 // the buffer views and accessors for it to `gltf` after any already there,
 // adds one animation named "Animation" to its "animations", and sets
 // buffers[0].byteLength to the buffer's new size (making the buffer if
-// there was none). nodeIndex[i] is the glTF node of nodes[i]; empty means
-// node i is nodes[i]; any other size adds nothing. A node whose pose never differs from its rest pose
+// there was none). nodeIndex[i] is the glTF node of nodes[i], or -1 for one
+// the file has no node for (it still carries its children, but gets no
+// channels); empty means node i is nodes[i]; any other size adds nothing.
+// A node whose pose never differs from its rest pose
 // over the range gets no channels, and when none moves nothing at all is
 // added. Returns how many nodes were animated.
 int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNode> &nodes,

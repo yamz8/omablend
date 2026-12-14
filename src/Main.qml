@@ -32,13 +32,14 @@ ApplicationWindow {
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
         || properties.materialDragging || addMenu.active || help.active || unsavedDialog.active || exportMenu.active
+        || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
     // the object under the pointer mid-drag would pull it out from under it.
     // And while a save through the file dialog is out, so nothing replaces
     // what waits on it, or an open, which would replace what was made
     // meanwhile; the same for an export's dialog and a render's.
-    readonly property bool idle: !typing && viewport.mode === "" && !awaitingDialog
+    readonly property bool idle: !typing && viewport.mode === "" && !awaitingDialog && !renderAnimation.busy
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -78,6 +79,8 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
     // F12 renders the active camera's view and asks where to save it.
     Shortcut { sequence: "F12"; enabled: win.idle; onActivated: win.awaitingRender = renderJob.start(win.canRender) }
+    // Ctrl+F12 renders the whole frame range, to a video or a PNG per frame.
+    Shortcut { sequence: "Ctrl+F12"; enabled: win.idle; onActivated: renderAnimation.open() }
 
     // The animation keys. Edit mode holds the frame still, as the timeline
     // does, so they wait there; none of them is one of edit mode's own.
@@ -301,6 +304,19 @@ ApplicationWindow {
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+
+                    // The animation's frames are drawn here too, and its dialog
+                    // is asked for with Ctrl+F12.
+                    RenderAnimation {
+                        id: renderAnimation
+                        objectName: "renderAnimation"
+                        anchors.fill: parent
+                        scene: backend
+                        render: animationRender
+                        canRender: win.canRender
+                        blocked: renderJob.busy
+                        rightToLeft: win.rightToLeft
+                    }
 
                     // Under the viewport, out of sight.
                     RenderJob {

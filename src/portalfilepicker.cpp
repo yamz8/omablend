@@ -177,6 +177,10 @@ void PortalFilePicker::saveRender(const QString &suggestedPath) {
     requestFile(QStringLiteral("SaveFile"), tr("Save Render"), options);
 }
 
+void PortalFilePicker::saveVideo(const QString &suggestedPath) {
+    exportAs(suggestedPath, tr("MP4 video"), QStringLiteral("*.mp4"), tr("Save Video"));
+}
+
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
     m_pendingPath = path;
     return QDBusConnection::sessionBus().connect(

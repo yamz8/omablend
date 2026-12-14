@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "animationrender.h"
 #include "backend.h"
 #include "cli.h"
 #include "portalfilepicker.h"
@@ -61,6 +62,12 @@ int main(int argc, char *argv[]) {
     // them again.
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::noticeChanged);
+    // The animation's render asks with a picker of its own, so an answer
+    // meant for the Backend's dialog is never taken for its, nor the other
+    // way round; its error is translated as it is read, as the Backend's.
+    PortalFilePicker animationPicker;
+    AnimationRender animationRender(&backend, &animationPicker);
+    QObject::connect(&translator, &Translator::changed, &animationRender, &AnimationRender::errorChanged);
     // A scene that can't be opened still opens the window, which says why.
     if (const QString scene = sceneArgument(arguments); !scene.isEmpty())
         backend.open(scene);
@@ -71,6 +78,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("animationRender", &animationRender);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

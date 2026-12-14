@@ -104,6 +104,25 @@ class CliTests : public QObject {
             .toJson();
     }
 
+    // The lit scene animated over frames 1 to 4 at 8 fps: the cube moves
+    // right and turns.
+    static QByteArray animatedScene(bool withCamera = true) {
+        QJsonObject root = QJsonDocument::fromJson(litScene(withCamera)).object();
+        QJsonArray objects = root.value("objects").toArray();
+        QJsonObject cube = objects[0].toObject();
+        cube.insert("tracks", QJsonArray{
+            QJsonObject{{"channel", "position"},
+                        {"keys", QJsonArray{QJsonObject{{"frame", 1}, {"value", QJsonArray{-1, 0, 0}}, {"ease", "linear"}},
+                                            QJsonObject{{"frame", 4}, {"value", QJsonArray{1, 0, 0}}}}}},
+            QJsonObject{{"channel", "rotation"},
+                        {"keys", QJsonArray{QJsonObject{{"frame", 1}, {"value", QJsonArray{0, 0, 0}}, {"ease", "linear"}},
+                                            QJsonObject{{"frame", 4}, {"value", QJsonArray{0, 90, 0}}}}}}});
+        objects[0] = cube;
+        root.insert("objects", objects);
+        root.insert("animation", QJsonObject{{"first", 1}, {"last", 4}, {"fps", 8}});
+        return QJsonDocument(root).toJson();
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY2(QFileInfo(qEnvironmentVariable("OMABLEND")).isExecutable(), "Set OMABLEND to the built binary.");
@@ -581,6 +600,129 @@ private slots:
         QVERIFY(!QFile::exists(path("x.png")));
     }
 
+    void exportCarriesTheAnimationToGlb() {
+        QVERIFY(write(path("moving.omablend"), animatedScene()));
+        const Result glb = run({"export", "moving.omablend", "moving.glb", "--json"});
+        QVERIFY2(glb.code == 0, glb.err.constData());
+        const QJsonObject animation = glb.json().value("animation").toObject();
+        QCOMPARE(animation.value("animatedObjects").toInt(), 1);
+        QCOMPARE(animation.value("frames").toInt(), 4);
+        QCOMPARE(animation.value("fps").toInt(), 8);
+        QVERIFY(read(path("moving.glb")).contains("\"animations\""));
+        QVERIFY(run({"export", "moving.omablend", "moving.glb"}).out.contains("1 animated over 4 frames"));
+        // A still scene says nothing of animation.
+        QVERIFY(write(path("lit.omablend"), litScene(true)));
+        QVERIFY(!run({"export", "lit.omablend", "lit.glb", "--json"}).json().contains("animation"));
+    }
+
+    void renderingAnAnimationSaysWhatItNeeds() {
+        // Every refusal of --frame, --frames and a video comes before a
+        // frame is drawn, so none needs a GPU and each is checked here.
+        QVERIFY(write(path("moving.omablend"), animatedScene()));
+        QVERIFY(write(path("blindmoving.omablend"), animatedScene(false)));
+        const Result help = run({"help", "render"});
+        for (const char *option : {"--frame <N>", "--frames <A-B>", "--video", "--keep-frames", "shot-0001.png"})
+            QVERIFY2(help.out.contains(option), option);
+        QVERIFY(run({"help"}).out.contains("render <scene> <out.mp4>"));
+
+        auto refused = [&](const QStringList &arguments, const char *says, const QHash<QString, QString> &extra = {}) {
+            const Result result = run(arguments, extra);
+            if (result.code != 1 || !result.err.contains(says))
+                return QString("%1: exit %2, %3").arg(arguments.join(' ')).arg(result.code).arg(QString::fromUtf8(result.err));
+            return QString();
+        };
+        const QHash<QString, QString> software{{"QT_QUICK_BACKEND", "software"}};
+        for (const QString &problem : {
+                 refused({"render", "moving.omablend", "r/shot.png", "--frames", "5-2"}, "--frames takes a range"),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frames=0-100001"}, "--frames takes a range"),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frames=1to4"}, "--frames takes a range"),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frame", "x"}, "--frame takes a frame"),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frame", "2", "--frames"}, "--frame renders one"),
+                 refused({"render", "moving.omablend", "r/shot.mp4", "--frame", "2"}, "--frame renders one"),
+                 refused({"render", "moving.omablend", "r/shot.png", "--video"}, "ending in .mp4"),
+                 refused({"render", "moving.omablend", "r/shot.gif", "--frames"}, "ending in .png"),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frames", "--keep-frames"}, "--keep-frames"),
+                 refused({"render", "blindmoving.omablend", "r/shot.png", "--frames"}, "no camera"),
+                 refused({"render", "blindmoving.omablend", "r/shot.mp4"}, "no camera"),
+                 // With no ffmpeg on PATH, a video is refused before drawing.
+                 refused({"render", "moving.omablend", "r/shot.mp4"}, "ffmpeg", {{"PATH", path("empty")}}),
+                 // Qt's software renderer: the range parsed (either way
+                 // round), and only drawing found no GPU.
+                 refused({"render", "moving.omablend", "r/shot.png", "--frames"}, "GPU", software),
+                 refused({"render", "--frames", "moving.omablend", "r/shot.png"}, "GPU", software),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frames", "2-3"}, "GPU", software),
+                 refused({"render", "moving.omablend", "r/shot.png", "--frame", "3"}, "GPU", software),
+                 refused({"render", "moving.omablend", "r/shot.mp4", "--keep-frames"}, "GPU", software)})
+            QVERIFY2(problem.isEmpty(), qPrintable(problem));
+        // Nothing was written by any of them.
+        QVERIFY(!QFileInfo::exists(path("r")) || QDir(path("r")).isEmpty());
+
+        // A folder that can't be written is said too, as JSON when asked.
+        QVERIFY(QDir().mkpath(path("locked")));
+        QFile::setPermissions(path("locked"), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        const Result locked = run({"render", "moving.omablend", "locked/shot.png", "--frames", "--json"}, software);
+        QFile::setPermissions(path("locked"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QCOMPARE(locked.code, 1);
+        QVERIFY2(locked.err.contains("Can't write to"), locked.err.constData());
+        QVERIFY(!locked.json().value("ok").toBool());
+    }
+
+    void renderingAnAnimationWritesEachFrame() {
+        // A GPU renderer draws the frames; where Qt has none it skips, as
+        // renderDrawsTheCamerasView does. Every refusal is checked above.
+        QVERIFY(write(path("moving.omablend"), animatedScene()));
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        const Result frames = run({"render", "moving.omablend", "seq/shot.png", "--frames", "--json", "--size", "64x48"}, gpu);
+        if (frames.code == 1 && frames.err.contains("GPU"))
+            QSKIP(qPrintable("No GPU renderer here, so the frames aren't drawn: " + frames.err.trimmed()));
+        QVERIFY2(frames.code == 0, frames.err.constData());
+        QVERIFY(frames.err.contains("Rendered frame 4 (4 of 4)"));
+        const QJsonObject json = frames.json();
+        QCOMPARE(json.value("first").toInt(), 1);
+        QCOMPARE(json.value("last").toInt(), 4);
+        QCOMPARE(json.value("fps").toInt(), 8);
+        QCOMPARE(canonical(json.value("pattern").toString()), canonical(path("seq/shot.png")));
+        const QJsonArray written = json.value("written").toArray();
+        QCOMPARE(written.size(), 4);
+        QCOMPARE(QDir(path("seq")).entryList(QDir::Files),
+                 (QStringList{"shot-0001.png", "shot-0002.png", "shot-0003.png", "shot-0004.png"}));
+        QCOMPARE(canonical(written[3].toString()), canonical(path("seq/shot-0004.png")));
+        // The cube moved between the first frame and the last, and frame 3
+        // of the sequence is the picture --frame 3 draws on its own.
+        QVERIFY(QImage(path("seq/shot-0001.png")) != QImage(path("seq/shot-0004.png")));
+        const Result one = run({"render", "moving.omablend", "three.png", "--frame", "3", "--json", "--size", "64x48"}, gpu);
+        QVERIFY2(one.code == 0, one.err.constData());
+        QCOMPARE(one.json().value("frame").toInt(), 3);
+        QCOMPARE(QImage(path("three.png")), QImage(path("seq/shot-0003.png")));
+        // A range of its own, given after the scene.
+        const Result part = run({"render", "moving.omablend", "part/p.png", "--frames", "2-3", "--size", "64x48"}, gpu);
+        QVERIFY2(part.code == 0, part.err.constData());
+        QCOMPARE(QDir(path("part")).entryList(QDir::Files), (QStringList{"p-0002.png", "p-0003.png"}));
+
+        // A video, at the scene's speed, its frames gone after or kept.
+        const Result video = run({"render", "moving.omablend", "clip/clip.mp4", "--json", "--size", "64x48"}, gpu);
+        QVERIFY2(video.code == 0, video.err.constData());
+        QCOMPARE(canonical(video.json().value("mp4").toString()), canonical(path("clip/clip.mp4")));
+        QCOMPARE(QDir(path("clip")).entryList(QDir::Files), QStringList{"clip.mp4"});
+        QProcess ffprobe;
+        ffprobe.start("ffprobe", {"-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                                  "stream=width,height,pix_fmt,r_frame_rate,nb_read_frames", "-of", "json",
+                                  path("clip/clip.mp4")});
+        QVERIFY(ffprobe.waitForFinished(30000));
+        const QJsonObject stream = QJsonDocument::fromJson(ffprobe.readAllStandardOutput())["streams"][0].toObject();
+        QCOMPARE(stream.value("nb_read_frames").toString(), QString("4"));
+        QCOMPARE(stream.value("r_frame_rate").toString(), QString("8/1"));
+        QCOMPARE(stream.value("pix_fmt").toString(), QString("yuv420p"));
+        QCOMPARE(stream.value("width").toInt(), 64);
+        const Result kept = run({"render", "moving.omablend", "kept/clip.mp4", "--video", "--keep-frames", "--json", "--size", "64x48"}, gpu);
+        QVERIFY2(kept.code == 0, kept.err.constData());
+        QCOMPARE(kept.json().value("written").toArray().size(), 5);
+        QCOMPARE(QDir(path("kept")).entryList(QDir::Files),
+                 (QStringList{"clip-0001.png", "clip-0002.png", "clip-0003.png", "clip-0004.png", "clip.mp4"}));
+    }
+
     void renderDrawsTheCamerasView() {
         // The one test that looks at pixels, so it needs a GPU renderer (or
         // Mesa's software OpenGL, which is one too). Where Qt has none it
@@ -622,6 +764,23 @@ private slots:
         const Result over = run({"render", "odd.png", "odd.png"}, gpu);
         QCOMPARE(over.code, 1);
         QCOMPARE(read(path("odd.png")), litScene(true));
+    }
+
+    void anAnimationIsNeverRenderedOverTheScene() {
+        // Not as a video named as the scene, nor as a sequence one of whose
+        // frames is: refused before anything is drawn, so with no GPU.
+        const QHash<QString, QString> software{{"QT_QUICK_BACKEND", "software"}};
+        QVERIFY(write(path("odd.mp4"), animatedScene()));
+        const Result video = run({"render", "odd.mp4", "odd.mp4"}, software);
+        QCOMPARE(video.code, 1);
+        QVERIFY2(video.err.contains("other than the scene odd.mp4"), video.err.constData());
+        QCOMPARE(read(path("odd.mp4")), animatedScene());
+        QVERIFY(write(path("take-0002.png"), animatedScene()));
+        const Result frames = run({"render", "take-0002.png", "take.png", "--frames"}, software);
+        QCOMPARE(frames.code, 1);
+        QVERIFY2(frames.err.contains("other than the scene take-0002.png"), frames.err.constData());
+        QCOMPARE(read(path("take-0002.png")), animatedScene());
+        QVERIFY(!QFile::exists(path("take-0001.png")));
     }
 };
 

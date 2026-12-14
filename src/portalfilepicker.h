@@ -25,6 +25,7 @@ public:
     void exportGltf(const QString &suggestedPath) override;
     void exportStl(const QString &suggestedPath) override;
     void saveRender(const QString &suggestedPath) override;
+    void saveVideo(const QString &suggestedPath) override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
