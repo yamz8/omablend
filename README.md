@@ -30,9 +30,12 @@ It does:
 - Rendering the camera's view to PNG, with the materials, shadows, ambient
   occlusion and a glow around emissive objects.
 - OBJ import, and export to OBJ (with its `.mtl`), glTF (`.glb`) and STL.
+- Keyframe animation of an object's transform, colour, material, a light's
+  strength, a camera's field of view and whether it is shown.
 
-It doesn't do other modifiers (booleans, bevels), animation, textures or UV mapping, sculpting,
-booleans, or any rendering beyond the real-time one above.
+It doesn't do other modifiers (booleans, bevels), skeletal animation or
+curve editing, textures or UV mapping, sculpting, or any rendering beyond the
+real-time one above.
 
 ## Lights and the views
 
@@ -78,6 +81,30 @@ of arrays multiply, and each level of subdivision has four times the faces,
 so an object's copies stop at 250,000 faces and a subdivision at the highest
 level under it, and the panel says when they did. `docs/table-legs.omablend`
 makes a table's four legs from one.
+
+## Animation
+
+The timeline along the bottom of the window shows the frame range, the
+current frame and the keys of the selected objects (other objects' keys
+dimmer). Click or drag in its numbers to go to a frame, or use `←` and `→`;
+`P` plays and pauses, looping unless the loop button is off; Start, End and
+FPS set the range and the speed, saved with the scene.
+
+`I` sets a key on the selection's position, rotation and scale at the
+current frame, `Alt+I` removes the keys there. In the properties panel each
+value that can be animated has a small diamond beside it: hollow with no
+animation, outlined when the value is animated but has no key at this frame,
+filled when it has one here. Clicking it keys just that value, or removes its
+key. Once a value has keys, editing it in the panel or the viewport sets a
+key at the current frame. Clear animation in the panel removes all of the
+selection's keys, leaving each object as it shows at the current frame.
+
+Keys on the timeline select with a click (Shift+click adds), move with a
+drag (with `Ctrl` held at the release they are copied instead), and the
+buttons beside the frame set how the selected keys ease into the next one:
+constant, linear or smooth. Moving through frames never changes the scene
+or its undo; every key change is one step to undo. The timeline is off in
+edit mode, which holds the frame still.
 
 ## Keys
 
@@ -134,6 +161,19 @@ makes a table's four legs from one.
 | `Ctrl+Alt+0` | Put the camera at this view |
 | `Ctrl+0` | Make the selected camera the one that renders |
 | `F12` | Render the camera's view to a PNG |
+
+### Animation
+
+| Key | Action |
+| --- | --- |
+| `I` | Key the selection's position, rotation and scale |
+| `Alt+I` | Remove the selection's keys at this frame |
+| `P` | Play or pause |
+| `←` / `→` | The frame before / after |
+| `Shift+←` / `Shift+→` | The key before / after |
+| `Ctrl+←` / `Ctrl+→` | The first / last frame |
+| Click a ◆ in the panel | Key that value, or remove its key here |
+| Drag a key / Ctrl at release | Move the selected keys / copy them |
 
 ### Properties
 

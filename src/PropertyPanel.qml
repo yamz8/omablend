@@ -129,9 +129,40 @@ Item {
             }
         }
 
+        // The selection's keys, all of them, taken away; each object keeps
+        // the pose it shows now.
+        RowLayout {
+            objectName: "animationRow"
+            Layout.fillWidth: true
+            visible: panel.hasSelection && backend.keyFrames.length > 0 && !backend.editing
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                elide: Text.ElideRight
+                font.pixelSize: 12
+                text: qsTr("Keyed on %Ln frames", "", backend.keyFrames.length)
+                color: theme.accent
+            }
+            Button {
+                objectName: "clearAnimationButton"
+                flat: true
+                Material.roundedScale: theme.radius
+                Layout.preferredHeight: 32
+                topInset: 0
+                bottomInset: 0
+                text: qsTr("Clear animation")
+                onClicked: {
+                    panel.keyHome.forceActiveFocus()
+                    backend.clearAnimation()
+                }
+            }
+        }
+
         VectorFields {
             Layout.fillWidth: true
             which: "position"
+            channel: "position"
             title: qsTr("Position")
             value: panel.selected.position
             keyHome: panel.keyHome
@@ -139,6 +170,7 @@ Item {
         VectorFields {
             Layout.fillWidth: true
             which: "rotation"
+            channel: "rotation"
             title: qsTr("Rotation (degrees)")
             value: panel.selected.rotation
             keyHome: panel.keyHome
@@ -152,19 +184,53 @@ Item {
             Layout.fillWidth: true
             visible: !panel.staged
             which: "scale"
+            channel: "scale"
             title: qsTr("Scale")
             value: panel.selected.scale
             keyHome: panel.keyHome
+        }
+
+        // Whether it is shown, which H and the list's eye change: keyed, it
+        // can appear and disappear over time.
+        RowLayout {
+            objectName: "visibilityRow"
+            Layout.fillWidth: true
+            visible: visibilityKey.fits
+            spacing: 4
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                text: panel.selected.visible === false ? qsTr("Hidden") : qsTr("Shown")
+                font.pixelSize: 12
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+            }
+            KeyMarker {
+                id: visibilityKey
+                Layout.preferredHeight: 14
+                channel: "visible"
+                keyHome: panel.keyHome
+            }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
             visible: panel.selected.kind !== "camera"
             spacing: 6
-            Label {
-                text: qsTr("Color")
-                font.pixelSize: 12
-                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    text: qsTr("Color")
+                    font.pixelSize: 12
+                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+                }
+                KeyMarker {
+                    Layout.preferredHeight: 14
+                    channel: "color"
+                    keyHome: panel.keyHome
+                }
             }
 
             // The theme's own colors, so a scene made on one theme suits it.

@@ -264,5 +264,31 @@
   "%1: key %4 of object %2's track %3 has no valid %5.": "%1: nøgle %4 i spor %3 på objekt %2 har ingen gyldig %5.",
   "%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.": "%1: nøgle %4 i spor %3 på objekt %2 har overgangen %5, som Omablend ikke kender.",
   "%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.": "%1: nøgle %4 i spor %3 på objekt %2 kommer ikke efter nøglen før den; nøgler står én pr. billede, i rækkefølge.",
-  "%1: object %2's track %3 has more than %4 keys.": "%1: spor %3 på objekt %2 har mere end %4 nøgler."
+  "%1: object %2's track %3 has more than %4 keys.": "%1: spor %3 på objekt %2 har mere end %4 nøgler.",
+  "Animation": "Animation",
+  "Clear animation": "Ryd animation",
+  "Click a ◆": "Klik på en ◆",
+  "Drag a key": "Træk en nøgle",
+  "Hidden": "Skjult",
+  "Shown": "Vist",
+  "Key set at frame %1": "Nøgle sat i billede %1",
+  "Key that value, or remove its key here": "Sæt en nøgle på værdien, eller fjern dens nøgle her",
+  "Keyed on %Ln frames": {
+    "one": "Nøgler i %Ln billede",
+    "other": "Nøgler i %Ln billeder"
+  },
+  "Keys removed at frame %1": "Nøgler fjernet i billede %1",
+  "Move the selected keys; Ctrl copies them": "Flyt de valgte nøgler; Ctrl kopierer dem",
+  "No key after frame %1": "Ingen nøgle efter billede %1",
+  "No key at frame %1 to remove": "Ingen nøgle at fjerne i billede %1",
+  "No key before frame %1": "Ingen nøgle før billede %1",
+  "Play or pause": "Afspil eller sæt på pause",
+  "Remove the key at frame %1": "Fjern nøglen i billede %1",
+  "Remove the selection's keys at this frame": "Fjern det markeredes nøgler i dette billede",
+  "Select an object to set a key": "Vælg et objekt for at sætte en nøgle",
+  "Set a key at frame %1": "Sæt en nøgle i billede %1",
+  "Key the selection's position, rotation and scale": "Sæt en nøgle på det markeredes position, rotation og skalering",
+  "The first or last frame": "Første eller sidste billede",
+  "The frame before or after": "Billedet før eller efter",
+  "The key before or after": "Nøglen før eller efter"
 }

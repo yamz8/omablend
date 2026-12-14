@@ -53,8 +53,13 @@ Popup {
     }
 
 
+    // The keys' own font, which the labels take from the popup: measured
+    // in the application's default one instead, the widest of a group could
+    // come out narrower than it draws and wrap.
     FontMetrics {
         id: keyMetrics
+        font.family: help.font.family
+        font.pixelSize: help.font.pixelSize
         font.bold: true
     }
 
@@ -117,6 +122,19 @@ Popup {
                 { keys: "Ctrl+Alt+0", action: qsTr("Put the camera at this view") },
                 { keys: "Ctrl+0", action: qsTr("Make the selected camera the one that renders") },
                 { keys: "F12", action: qsTr("Render the camera's view to a PNG") }
+            ]
+        },
+        {
+            title: qsTr("Animation"),
+            keys: [
+                { keys: "I", action: qsTr("Key the selection's position, rotation and scale") },
+                { keys: "Alt+I", action: qsTr("Remove the selection's keys at this frame") },
+                { keys: "P", action: qsTr("Play or pause") },
+                { keys: "←  →", action: qsTr("The frame before or after") },
+                { keys: "Shift+←  →", action: qsTr("The key before or after") },
+                { keys: "Ctrl+←  →", action: qsTr("The first or last frame") },
+                { keys: qsTr("Click a ◆"), action: qsTr("Key that value, or remove its key here") },
+                { keys: qsTr("Drag a key"), action: qsTr("Move the selected keys; Ctrl copies them") }
             ]
         },
         {

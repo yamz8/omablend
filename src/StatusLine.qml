@@ -17,6 +17,9 @@ Rectangle {
     property string axis
     // The viewport's view mode: "solid", "wireframe" or "material".
     property string viewMode: "solid"
+    // What a key action just did ("Key set at frame 12"), for a moment;
+    // the window clears it.
+    property string message: ""
 
     implicitHeight: 28
     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05)
@@ -63,7 +66,9 @@ Rectangle {
     // another view says where to look, or it seems to do nothing.
     readonly property bool lightUnseen: viewMode !== "material"
                                         && ["sun", "point", "spot"].includes(backend.selected.kind)
+    // A key action's message is the newest thing to say, so it comes first.
     readonly property string noticeText: backend.importing ? qsTr("Reading the OBJ file…")
+                                       : message !== "" ? message
                                        : backend.notice !== "" ? backend.notice
                                        : lightUnseen ? qsTr("Lights shine in the material preview: Z changes the view") : ""
 

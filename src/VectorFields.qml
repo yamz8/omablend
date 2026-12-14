@@ -20,16 +20,32 @@ ColumnLayout {
     property string namePrefix: which
     property bool custom: false
     property real nudgeStep: 0
+    // The animation channel the vector is, for a key marker beside its
+    // title; none for a vector that isn't one.
+    property string channel: ""
 
     // A number typed into the field for axis (0 to 2), when `custom`.
     signal edited(int id, int axis, real number)
 
     spacing: 4
 
-    Label {
-        text: vector.title
-        font.pixelSize: 12
-        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 4
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            text: vector.title
+            font.pixelSize: 12
+            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+        }
+        KeyMarker {
+            // The caption's height stays the label's.
+            Layout.preferredHeight: 14
+            channel: vector.channel
+            keyHome: vector.keyHome
+            visible: vector.channel !== "" && fits
+        }
     }
 
     RowLayout {

@@ -882,6 +882,8 @@ private slots:
     void severalObjectsThroughTheWindow() {
         Flow w;
         QVERIFY(w.load());
+        // Tall enough for the whole panel over the timeline.
+        w.window->resize(w.window->width(), 800);
         const int cube = w.backend.add("cube", {-2, 0.5f, 0});
         const int sphere = w.backend.add("sphere", {0, 0.5f, 0});
         const int cone = w.backend.add("cone", {2, 0.5f, 0});
@@ -1456,6 +1458,8 @@ private slots:
         // changes it, as for a save.
         Flow w;
         QVERIFY(w.load());
+        // Tall enough for the whole panel over the timeline.
+        w.window->resize(w.window->width(), 800);
         QVERIFY(writeScene(w.path("room.omablend")));
         QVERIFY(w.backend.open(w.path("room.omablend")));
         const int cube = w.backend.objects().first().id;
@@ -1774,7 +1778,7 @@ private slots:
     void theModifiersSectionEditsTheStack() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1000);
+        w.window->resize(w.window->width(), 1100);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addArray"));
         QTest::qWait(50);
@@ -2528,6 +2532,8 @@ private slots:
         QVERIFY(has("Ctrl+P") && has("Alt+P"));
         QVERIFY(has("Del"));
         QVERIFY(has("G"));
+        for (const char *key : {"I", "Alt+I", "P", "Left", "Right", "Shift+Left", "Shift+Right", "Ctrl+Left", "Ctrl+Right"})
+            QVERIFY2(has(key), key);
         w.key(Qt::Key_G);
         QCOMPARE(w.mode(), QString("grab"));
         QVERIFY(oneEach("grab"));
@@ -2538,6 +2544,7 @@ private slots:
         QVERIFY(oneEach("edit mode"));
         QVERIFY(has("1") && has("Z") && has("0") && has("X") && has("Del") && !has("Ctrl+0"));
         QVERIFY(!has("Ctrl+P") && !has("Alt+P"));
+        QVERIFY(!has("I") && !has("P") && !has("Left") && !has("Shift+Right"));
         w.key(Qt::Key_A);
         w.key(Qt::Key_G);
         QCOMPARE(w.mode(), QString("grab"));
@@ -2577,6 +2584,7 @@ private slots:
         w.key(Qt::Key_F2);
         QVERIFY(w.window->property("typing").toBool());
         QVERIFY(!has("Z") && !has("0") && !has("G") && !has("1") && !has("Ctrl+P") && !has("Alt+P"));
+        QVERIFY(!has("I") && !has("Alt+I") && !has("P") && !has("Left") && !has("Ctrl+Right"));
         w.key(Qt::Key_Escape);
         QTRY_VERIFY(w.viewport()->hasActiveFocus());
         w.item("shadingChoice")->forceActiveFocus();
@@ -2636,6 +2644,374 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // Animation.
+
+    void theTimelineFollowsTheScene() {
+        Flow w;
+        QVERIFY(w.load());
+        QQuickItem *timeline = w.item("timeline");
+        QVERIFY(timeline);
+        // Along the bottom, over the status line, no taller than it asks.
+        QCOMPARE(timeline->height(), timeline->implicitHeight());
+        QCOMPARE(timeline->width(), qreal(w.window->width()));
+        QVERIFY(w.viewport()->height() + timeline->height() + 28 <= w.window->height());
+        QCOMPARE(timeline->property("first").toInt(), w.backend.firstFrame());
+        QCOMPARE(timeline->property("last").toInt(), w.backend.lastFrame());
+        QCOMPARE(timeline->property("fps").toInt(), w.backend.fps());
+        QCOMPARE(timeline->property("frame").toInt(), 1);
+
+        w.backend.setFrameRange(10, 80);
+        w.backend.setFps(30);
+        w.backend.setCurrentFrame(20);
+        QCOMPARE(timeline->property("first").toInt(), 10);
+        QCOMPARE(timeline->property("last").toInt(), 80);
+        QCOMPARE(timeline->property("fps").toInt(), 30);
+        QCOMPARE(timeline->property("frame").toInt(), 20);
+
+        // What it asks for lands in the scene: the frame, the range and the
+        // speed, those two a step each.
+        QMetaObject::invokeMethod(timeline, "frameRequested", Q_ARG(int, 33));
+        QCOMPARE(w.backend.currentFrame(), 33);
+        QMetaObject::invokeMethod(timeline, "rangeEdited", Q_ARG(int, 5), Q_ARG(int, 50));
+        QCOMPARE(w.backend.firstFrame(), 5);
+        QCOMPARE(w.backend.lastFrame(), 50);
+        QMetaObject::invokeMethod(timeline, "fpsEdited", Q_ARG(int, 25));
+        QCOMPARE(w.backend.fps(), 25);
+        QMetaObject::invokeMethod(timeline, "loopToggled");
+        QVERIFY(!w.backend.loop());
+        QVERIFY(!timeline->property("loop").toBool());
+
+        // Playing, on the backend's clock: the play button shows Pause and
+        // the frame moves on.
+        qint64 clock = 0;
+        w.backend.setClock([&clock] { return clock; });
+        QMetaObject::invokeMethod(timeline, "playToggled");
+        QVERIFY(w.backend.playing());
+        QVERIFY(timeline->property("playing").toBool());
+        QCOMPARE(w.item("timelinePlay")->property("glyph").toString(), QString("pause"));
+        const int from = w.backend.currentFrame();
+        clock += 200;
+        w.backend.tick();
+        QCOMPARE(w.backend.currentFrame(), from + 5);
+        QCOMPARE(timeline->property("frame").toInt(), from + 5);
+        QMetaObject::invokeMethod(timeline, "playToggled");
+        QVERIFY(!w.backend.playing());
+
+        // Edit mode holds the frame still: the timeline is off.
+        w.backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(timeline->isEnabled());
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        QVERIFY(!timeline->isEnabled());
+        w.key(Qt::Key_Tab);
+        QVERIFY(timeline->isEnabled());
+        QVERIFY(w.clean());
+    }
+
+    void keysFromTheKeyboard() {
+        Flow w;
+        QVERIFY(w.load());
+        const QString notice = "statusNotice";
+        // With nothing selected there is nothing to key, and it says so.
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        w.key(Qt::Key_I);
+        QVERIFY(w.backend.keyFrames().isEmpty());
+        QCOMPARE(w.text(notice), QString("Select an object to set a key"));
+
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QCOMPARE(w.backend.selectedId(), cube);
+        const int start = undoSteps(w.backend);
+        w.backend.setCurrentFrame(12);
+        w.key(Qt::Key_I);
+        QCOMPARE(w.backend.keyFrames(), QList<int>{12});
+        QCOMPARE(w.backend.channelKeys().value("position").toString(), QString("keyed"));
+        QCOMPARE(w.backend.channelKeys().value("rotation").toString(), QString("keyed"));
+        QCOMPARE(w.backend.channelKeys().value("scale").toString(), QString("keyed"));
+        QCOMPARE(w.backend.channelKeys().value("color").toString(), QString());
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QCOMPARE(w.text(notice), QString("Key set at frame 12"));
+        // Again on the same pose: the key is there, and no new step.
+        w.key(Qt::Key_I);
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QCOMPARE(w.text(notice), QString("Key set at frame 12"));
+        w.backend.setCurrentFrame(40);
+        w.key(Qt::Key_I);
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{12, 40}));
+
+        // Moving through time changes nothing stored.
+        QVERIFY(w.backend.saveAs(w.path("keys.omablend")));
+        QVERIFY(!w.backend.dirty());
+        const int steps = undoSteps(w.backend);
+        w.key(Qt::Key_Right);
+        QCOMPARE(w.backend.currentFrame(), 41);
+        w.key(Qt::Key_Left);
+        w.key(Qt::Key_Left);
+        QCOMPARE(w.backend.currentFrame(), 39);
+        w.key(Qt::Key_Left, Qt::ShiftModifier);
+        QCOMPARE(w.backend.currentFrame(), 12);
+        w.key(Qt::Key_Left, Qt::ShiftModifier);
+        QCOMPARE(w.backend.currentFrame(), 12);
+        QCOMPARE(w.text(notice), QString("No key before frame 12"));
+        w.key(Qt::Key_Right, Qt::ShiftModifier);
+        QCOMPARE(w.backend.currentFrame(), 40);
+        w.key(Qt::Key_Right, Qt::ControlModifier);
+        QCOMPARE(w.backend.currentFrame(), w.backend.lastFrame());
+        w.key(Qt::Key_Left, Qt::ControlModifier);
+        QCOMPARE(w.backend.currentFrame(), w.backend.firstFrame());
+        QCOMPARE(w.item("timeline")->property("frame").toInt(), w.backend.firstFrame());
+        QVERIFY(!w.backend.dirty());
+        QCOMPARE(undoSteps(w.backend), steps);
+
+        // P plays and pauses.
+        w.key(Qt::Key_P);
+        QVERIFY(w.backend.playing());
+        w.key(Qt::Key_P);
+        QVERIFY(!w.backend.playing());
+
+        // Alt+I takes away the keys at this frame, and says when there are
+        // none.
+        w.backend.setCurrentFrame(12);
+        w.key(Qt::Key_I, Qt::AltModifier);
+        QCOMPARE(w.backend.keyFrames(), QList<int>{40});
+        QCOMPARE(w.text(notice), QString("Keys removed at frame 12"));
+        QCOMPARE(undoSteps(w.backend), steps + 1);
+        w.key(Qt::Key_I, Qt::AltModifier);
+        QCOMPARE(w.text(notice), QString("No key at frame 12 to remove"));
+        QCOMPARE(undoSteps(w.backend), steps + 1);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{12, 40}));
+
+        // The backend's own notice, newer, takes the line over.
+        w.key(Qt::Key_I);
+        QCOMPARE(w.text(notice), QString("Key set at frame 12"));
+        w.key(Qt::Key_P, Qt::ControlModifier);
+        QCOMPARE(w.text(notice), w.backend.notice());
+        QVERIFY(!w.backend.notice().isEmpty());
+        QVERIFY(w.clean());
+    }
+
+    void animationKeysWaitWhileTypingAndInEditMode() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.backend.setCurrentFrame(10);
+        const int start = undoSteps(w.backend);
+        // Counting the steps would take the field's object away under it,
+        // so that waits for the end.
+        auto untouched = [&] {
+            return w.backend.keyFrames().isEmpty() && w.backend.currentFrame() == 10 && !w.backend.playing();
+        };
+
+        // In the name field the keys are the field's.
+        w.key(Qt::Key_F2);
+        QVERIFY(w.item("nameField")->hasActiveFocus());
+        w.key(Qt::Key_End);
+        w.key(Qt::Key_I);
+        w.key(Qt::Key_P);
+        w.key(Qt::Key_Left);
+        w.key(Qt::Key_Right, Qt::ShiftModifier);
+        w.key(Qt::Key_Left, Qt::ControlModifier);
+        w.key(Qt::Key_I, Qt::AltModifier);
+        QVERIFY(untouched());
+        w.key(Qt::Key_Escape);
+        QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Cube"));
+        QCOMPARE(w.backend.selectedId(), cube);
+
+        // In the timeline's own frame field too.
+        w.item("timelineFrame")->forceActiveFocus();
+        QVERIFY(w.window->property("typing").toBool());
+        w.key(Qt::Key_I);
+        w.key(Qt::Key_P);
+        w.key(Qt::Key_Right);
+        w.key(Qt::Key_Right, Qt::ControlModifier);
+        QCOMPARE(w.text("timelineFrame"), QString("ip"));
+        QCOMPARE(w.backend.selectedId(), cube);
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+        QCOMPARE(w.text("timelineFrame"), QString("10"));
+        QVERIFY(untouched());
+        QCOMPARE(w.backend.selectedId(), cube);
+
+        // Edit mode holds the frame still and keeps its keys for the mesh.
+        w.key(Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        w.key(Qt::Key_I);
+        w.key(Qt::Key_P);
+        w.key(Qt::Key_Right);
+        w.key(Qt::Key_Right, Qt::ShiftModifier);
+        QVERIFY(untouched());
+        // The panel's key markers wait with them.
+        QVERIFY(!w.item("keyMarker_position")->isEnabled());
+        w.key(Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+        QCOMPARE(undoSteps(w.backend), start);
+        w.key(Qt::Key_Right);
+        QCOMPARE(w.backend.currentFrame(), 11);
+        QVERIFY(w.clean());
+    }
+
+    void thePanelsKeyMarkersKeyOneChannel() {
+        Flow w;
+        QVERIFY(w.load());
+        // Tall enough for the whole panel over the timeline.
+        w.window->resize(w.window->width(), 1100);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("keyMarker_rotation"));
+        QTest::qWait(50);
+        const int start = undoSteps(w.backend);
+        for (const char *channel : {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "visible"})
+            QVERIFY2(w.item(QString("keyMarker_") + channel)->isVisible(), channel);
+        QVERIFY(!w.item("keyMarker_strength")->isVisible());
+        QVERIFY(!w.item("keyMarker_fov")->isVisible());
+        QVERIFY(!w.item("animationRow")->isVisible());
+
+        // A click keys that channel alone, one step.
+        w.backend.setCurrentFrame(8);
+        w.click(w.item("keyMarker_rotation"));
+        QVariantMap keys = w.backend.channelKeys();
+        QCOMPARE(keys.value("rotation").toString(), QString("keyed"));
+        QCOMPARE(keys.value("position").toString(), QString());
+        QCOMPARE(keys.value("scale").toString(), QString());
+        QCOMPARE(w.backend.keyFrames(), QList<int>{8});
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QVERIFY(w.item("animationRow")->isVisible());
+        QVERIFY(w.viewport()->hasActiveFocus());
+        w.click(w.item("keyMarker_metallic"));
+        QCOMPARE(w.backend.channelKeys().value("metallic").toString(), QString("keyed"));
+        // Elsewhere the channels are animated, not keyed.
+        w.backend.setCurrentFrame(20);
+        QCOMPARE(w.backend.channelKeys().value("rotation").toString(), QString("animated"));
+        QVERIFY(w.item("keyMarker_rotation")->property("animated").toBool());
+        QVERIFY(!w.item("keyMarker_rotation")->property("keyed").toBool());
+        // On a keyed channel the click takes the key away.
+        w.backend.setCurrentFrame(8);
+        w.click(w.item("keyMarker_rotation"));
+        QCOMPARE(w.backend.channelKeys().value("rotation").toString(), QString());
+        QCOMPARE(w.backend.channelKeys().value("metallic").toString(), QString("keyed"));
+        QCOMPARE(undoSteps(w.backend), start + 3);
+
+        // A field typed in and left by a click on a marker commits first.
+        w.click(w.item("positionX"));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        w.click(w.item("keyMarker_position"));
+        QCOMPARE(w.backend.channelKeys().value("position").toString(), QString("keyed"));
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>().x(), 3.0f);
+
+        // Clear animation takes every key of the selection away.
+        w.click(w.item("clearAnimationButton"));
+        QVERIFY(w.backend.keyFrames().isEmpty());
+        QVERIFY(!w.item("animationRow")->isVisible());
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>().x(), 3.0f);
+
+        // A light's strength and a camera's field of view have markers; a
+        // light's material marks don't show the mesh's channels.
+        const int sun = w.backend.add("sun");
+        QTRY_VERIFY(w.item("keyMarker_strength")->isVisible());
+        QVERIFY(!w.item("keyMarker_scale")->isVisible());
+        w.backend.select(cube);
+        w.backend.toggleSelected(sun);
+        QCOMPARE(w.backend.selectedId(), sun);
+        QVERIFY(w.item("materialSection")->isVisible());
+        QVERIFY(!w.item("keyMarker_metallic")->isVisible());
+        w.backend.add("camera");
+        QTRY_VERIFY(w.item("keyMarker_fov")->isVisible());
+        QVERIFY(!w.item("keyMarker_color")->isVisible());
+        w.click(w.item("keyMarker_fov"));
+        QCOMPARE(w.backend.channelKeys().value("fov").toString(), QString("keyed"));
+        QVERIFY(w.clean());
+    }
+
+    void playingLeavesWhatIsTypedAlone() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        w.backend.setCurrentFrame(1);
+        QVERIFY(w.backend.insertKey());
+        w.backend.setCurrentFrame(48);
+        w.backend.setTransform(cube, {4, 0.5f, 0}, {0, 0, 0}, {1, 1, 1});
+        qint64 clock = 0;
+        w.backend.setClock([&clock] { return clock; });
+        w.backend.setCurrentFrame(1);
+        w.backend.setPlaying(true);
+        w.click(w.item("positionY"));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("2");
+        // The frame moves on and the shown X with it; the Y being typed stays.
+        clock += 1000;
+        w.backend.tick();
+        QCOMPARE(w.backend.currentFrame(), 25);
+        QCOMPARE(w.text("positionY"), QString("2"));
+        QVERIFY(w.text("positionX") != QString("0.00"));
+        w.backend.setPlaying(false);
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>().y(), 2.0f);
+        QCOMPARE(w.backend.channelKeys().value("position").toString(), QString("keyed"));
+        QVERIFY(w.clean());
+    }
+
+    void movingKeysOnTheTimelineMovesTheirSelection() {
+        Flow w;
+        QVERIFY(w.load());
+        QQuickItem *timeline = w.item("timeline");
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        for (int frame : {5, 10}) {
+            w.backend.setCurrentFrame(frame);
+            QVERIFY(w.backend.insertKey());
+        }
+        auto selected = [&] {
+            QList<int> frames;
+            for (const QVariant &frame : timeline->property("selectedKeys").toList())
+                frames << frame.toInt();
+            return frames;
+        };
+        auto select = [&](const QVariantList &frames) {
+            QMetaObject::invokeMethod(timeline, "keySelectionRequested", Q_ARG(QVariant, QVariant(frames)));
+        };
+        select({5});
+        QCOMPARE(selected(), QList<int>{5});
+        // A new key eases smoothly, and the ease buttons show it.
+        QCOMPARE(timeline->property("ease").toString(), QString("smooth"));
+        QMetaObject::invokeMethod(timeline, "easeRequested", Q_ARG(QString, "linear"));
+        QCOMPARE(timeline->property("ease").toString(), QString("linear"));
+
+        // Moved, the selection goes with the keys.
+        QMetaObject::invokeMethod(timeline, "keysMoveRequested", Q_ARG(int, 3), Q_ARG(bool, false));
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{8, 10}));
+        QCOMPARE(selected(), QList<int>{8});
+        QCOMPARE(timeline->property("ease").toString(), QString("linear"));
+        // Copied, it stays on the originals.
+        QMetaObject::invokeMethod(timeline, "keysMoveRequested", Q_ARG(int, 4), Q_ARG(bool, true));
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{8, 10, 12}));
+        QCOMPARE(selected(), QList<int>{8});
+        // A move onto other keys replaces them; the selection follows still.
+        select({8, 12});
+        QMetaObject::invokeMethod(timeline, "keysMoveRequested", Q_ARG(int, -2), Q_ARG(bool, false));
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{6, 10}));
+        QCOMPARE(selected(), (QList<int>{6, 10}));
+        // Undone, the keys it names are gone, and so is it.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{8, 10, 12}));
+        QCOMPARE(selected(), QList<int>{10});
+
+        // Deleted, the selection goes too.
+        QMetaObject::invokeMethod(timeline, "keysDeleteRequested");
+        QCOMPARE(w.backend.keyFrames(), (QList<int>{8, 12}));
+        QVERIFY(selected().isEmpty());
+        QCOMPARE(timeline->property("ease").toString(), QString());
+
+        // Another selection of objects drops it.
+        select({8});
+        QCOMPARE(selected(), QList<int>{8});
+        w.backend.select(-1);
+        QVERIFY(selected().isEmpty());
+        w.backend.select(cube);
+        QVERIFY(selected().isEmpty());
+        QVERIFY(w.clean());
+    }
+
     void theHelpListsTheNewKeys() {
         Flow w;
         QVERIFY(w.load());
@@ -2646,7 +3022,7 @@ private slots:
         for (const QVariant &group : groups)
             for (const QVariant &entry : group.toMap().value("keys").toList())
                 keys << entry.toMap().value("keys").toString();
-        for (const char *key : {"F12", "0", "Ctrl+Alt+0", "Ctrl+0", "Ctrl+P", "Alt+P"})
+        for (const char *key : {"F12", "0", "Ctrl+Alt+0", "Ctrl+0", "Ctrl+P", "Alt+P", "I", "Alt+I", "P"})
             QVERIFY2(keys.contains(key), key);
         QVERIFY(w.clean());
     }

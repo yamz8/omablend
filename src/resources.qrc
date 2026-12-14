@@ -8,6 +8,7 @@
         <file alias="EditInfo.qml">EditInfo.qml</file>
         <file alias="ExportMenu.qml">ExportMenu.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="KeyMarker.qml">KeyMarker.qml</file>
         <file alias="KindMark.qml">KindMark.qml</file>
         <file alias="MaterialSection.qml">MaterialSection.qml</file>
         <file alias="ModifierSection.qml">ModifierSection.qml</file>

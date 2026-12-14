@@ -150,6 +150,13 @@ ColumnLayout {
             Keys.onUpPressed: nudge(0.05)
             Keys.onDownPressed: nudge(-0.05)
         }
+        // Only when the material shown is the active object's: the key
+        // marks are its channels, not those of the mesh shown for a light.
+        KeyMarker {
+            channel: row.field
+            keyHome: section.keyHome
+            visible: fits && section.selected.id === backend.selectedId
+        }
     }
 
     MaterialRow {

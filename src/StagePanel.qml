@@ -43,6 +43,25 @@ ColumnLayout {
         color: stage.muted
     }
 
+    // A caption with a key marker for the channel the field below it is.
+    component KeyedCaption: RowLayout {
+        id: keyedCaption
+        property alias text: captionLabel.text
+        property string channel
+        Layout.fillWidth: true
+        spacing: 4
+        Caption {
+            id: captionLabel
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+        }
+        KeyMarker {
+            Layout.preferredHeight: 14
+            channel: keyedCaption.channel
+            keyHome: stage.keyHome
+        }
+    }
+
     // The light: strength, and for a spot its cone, side by side.
     RowLayout {
         Layout.fillWidth: true
@@ -52,7 +71,7 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             spacing: 4
-            Caption { text: qsTr("Strength") }
+            KeyedCaption { text: qsTr("Strength"); channel: "strength" }
             PropertyField {
                 id: strengthField
                 objectName: "strengthField"
@@ -106,7 +125,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: stage.camera
         spacing: 4
-        Caption { text: qsTr("Field of view (degrees)") }
+        KeyedCaption { text: qsTr("Field of view (degrees)"); channel: "fov" }
         PropertyField {
             id: fovField
             objectName: "fieldOfViewField"

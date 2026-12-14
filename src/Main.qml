@@ -79,6 +79,90 @@ ApplicationWindow {
     // F12 renders the active camera's view and asks where to save it.
     Shortcut { sequence: "F12"; enabled: win.idle; onActivated: win.awaitingRender = renderJob.start(win.canRender) }
 
+    // The animation keys. Edit mode holds the frame still, as the timeline
+    // does, so they wait there; none of them is one of edit mode's own.
+    readonly property bool animationKeys: idle && !backend.editing
+    Shortcut { sequence: "I"; enabled: win.animationKeys; onActivated: win.insertKey() }
+    Shortcut { sequence: "Alt+I"; enabled: win.animationKeys; onActivated: win.removeKey() }
+    Shortcut { sequence: "P"; enabled: win.animationKeys; onActivated: backend.togglePlaying() }
+    Shortcut { sequence: "Left"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.currentFrame - 1 }
+    Shortcut { sequence: "Right"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.currentFrame + 1 }
+    Shortcut {
+        sequence: "Shift+Left"
+        enabled: win.animationKeys
+        onActivated: if (!backend.previousKey()) win.say(qsTr("No key before frame %1").arg(win.frameText()))
+    }
+    Shortcut {
+        sequence: "Shift+Right"
+        enabled: win.animationKeys
+        onActivated: if (!backend.nextKey()) win.say(qsTr("No key after frame %1").arg(win.frameText()))
+    }
+    Shortcut { sequence: "Ctrl+Left"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.firstFrame }
+    Shortcut { sequence: "Ctrl+Right"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.lastFrame }
+
+    // The keys selected on the timeline, by frame: the window's, not the
+    // scene's, so never saved or undone. They are the selected objects'
+    // keys, so another selection drops them, and so does a key going away.
+    property var keySelection: []
+    Connections {
+        target: backend
+        function onSelectionChanged() { win.keySelection = [] }
+        // What the backend has to say is newer than a key's message.
+        function onNoticeChanged() { win.keyMessage = "" }
+        function onKeysChanged() {
+            const keys = Array.from(backend.keyFrames)
+            const kept = win.keySelection.filter(frame => keys.includes(frame))
+            if (kept.length !== win.keySelection.length)
+                win.keySelection = kept
+        }
+    }
+    // Naming the keys makes a binding follow a change of ease, which comes
+    // with keysChanged.
+    function easeOf(frames, keys) {
+        void keys
+        return frames.length > 0 ? backend.keyEase(frames) : ""
+    }
+    // A moved selection goes with its keys; a copy leaves it on the
+    // originals. Taken before the move, which prunes what it moved away.
+    function moveKeys(delta, copy) {
+        const frames = keySelection.slice()
+        if (copy) {
+            backend.copyKeys(frames, delta)
+        } else if (backend.moveKeys(frames, delta)) {
+            keySelection = frames.map(frame => frame + delta)
+        }
+    }
+
+    // What a key action did, for a moment in the status line: the backend
+    // says nothing for them.
+    property string keyMessage: ""
+    // The frame as the timeline writes it.
+    function frameText() { return timeline.label(backend.currentFrame, translator.language) }
+    function say(text) {
+        keyMessage = text
+        messageTimer.restart()
+    }
+    Timer {
+        id: messageTimer
+        interval: 3000
+        onTriggered: win.keyMessage = ""
+    }
+    function insertKey() {
+        if (backend.selectedId < 0) {
+            say(qsTr("Select an object to set a key"))
+            return
+        }
+        // Pressed again on the same pose it changes nothing, but the key is
+        // there all the same.
+        backend.insertKey()
+        if (backend.keyedAtFrame)
+            say(qsTr("Key set at frame %1").arg(frameText()))
+    }
+    function removeKey() {
+        say(backend.removeKey() ? qsTr("Keys removed at frame %1").arg(frameText())
+                                : qsTr("No key at frame %1 to remove").arg(frameText()))
+    }
+
     // Three rows of the object list stay visible however short the window.
     readonly property int listMinimum: 104
 
@@ -371,8 +455,40 @@ ApplicationWindow {
                 }
             }
 
+            // The timeline across the whole window, which mirrors its blocks
+            // in a right-to-left language but keeps time running left to
+            // right. Edit mode holds the frame still, so it is off then.
+            Timeline {
+                id: timeline
+                objectName: "timeline"
+                Layout.fillWidth: true
+                enabled: !backend.editing
+                keyHome: viewport
+                first: backend.firstFrame
+                last: backend.lastFrame
+                fps: backend.fps
+                frame: backend.currentFrame
+                playing: backend.playing
+                loop: backend.loop
+                keys: backend.keyFrames
+                otherKeys: backend.otherKeyFrames
+                selectedKeys: win.keySelection
+                ease: win.easeOf(win.keySelection, backend.keyFrames)
+
+                onFrameRequested: frame => backend.currentFrame = frame
+                onPlayToggled: backend.togglePlaying()
+                onLoopToggled: backend.loop = !backend.loop
+                onRangeEdited: (first, last) => backend.setFrameRange(first, last)
+                onFpsEdited: fps => backend.fps = fps
+                onKeySelectionRequested: frames => win.keySelection = frames.map(Number)
+                onKeysMoveRequested: (delta, copy) => win.moveKeys(delta, copy)
+                onKeysDeleteRequested: backend.deleteKeys(win.keySelection)
+                onEaseRequested: ease => backend.setKeyEase(win.keySelection, ease)
+            }
+
             StatusLine {
                 Layout.fillWidth: true
+                message: win.keyMessage
                 mode: viewport.mode
                 axis: viewport.axis
                 viewMode: viewport.viewMode

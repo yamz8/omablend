@@ -264,5 +264,31 @@
   "%1: key %4 of object %2's track %3 has no valid %5.": "%1: key %4 of object %2's track %3 has no valid %5.",
   "%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.": "%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.",
   "%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.": "%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.",
-  "%1: object %2's track %3 has more than %4 keys.": "%1: object %2's track %3 has more than %4 keys."
+  "%1: object %2's track %3 has more than %4 keys.": "%1: object %2's track %3 has more than %4 keys.",
+  "Animation": "Animation",
+  "Clear animation": "Clear animation",
+  "Click a ◆": "Click a ◆",
+  "Drag a key": "Drag a key",
+  "Hidden": "Hidden",
+  "Shown": "Shown",
+  "Key set at frame %1": "Key set at frame %1",
+  "Key that value, or remove its key here": "Key that value, or remove its key here",
+  "Keyed on %Ln frames": {
+    "one": "Keyed on %Ln frame",
+    "other": "Keyed on %Ln frames"
+  },
+  "Keys removed at frame %1": "Keys removed at frame %1",
+  "Move the selected keys; Ctrl copies them": "Move the selected keys; Ctrl copies them",
+  "No key after frame %1": "No key after frame %1",
+  "No key at frame %1 to remove": "No key at frame %1 to remove",
+  "No key before frame %1": "No key before frame %1",
+  "Play or pause": "Play or pause",
+  "Remove the key at frame %1": "Remove the key at frame %1",
+  "Remove the selection's keys at this frame": "Remove the selection's keys at this frame",
+  "Select an object to set a key": "Select an object to set a key",
+  "Set a key at frame %1": "Set a key at frame %1",
+  "Key the selection's position, rotation and scale": "Key the selection's position, rotation and scale",
+  "The first or last frame": "The first or last frame",
+  "The frame before or after": "The frame before or after",
+  "The key before or after": "The key before or after"
 }
