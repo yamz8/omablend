@@ -1,0 +1,117 @@
+#pragma once
+
+#include <QJsonValue>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+struct SceneObject;
+
+// The commands an agent builds a scene with, beside check, export and
+// render: edit changes a scene by a list of operations, describe says what
+// is in it in numbers, and look draws it from several sides at once. Each is
+// in a file of its own (cli_edit.cpp, cli_describe.cpp, cli_look.cpp) and is
+// run from runCli(). Like the other commands they speak English, take
+// --json, exit 0 or 1, and put errors on stderr.
+//
+// ## Naming an object
+//
+// A scene file has no ids: an object is its place in the "objects" list,
+// counted from 0, which is also how the file writes a parent. So everywhere
+// an object is named, in an operation, an option or a result, a reference is
+// either
+//   - a whole number: that place in the list as the scene stands at that
+//     moment (inside one edit batch, after the operations before it), or
+//   - a string: the name of exactly one object. A name no object has, or
+//     that several have, is refused, and the error lists the places of the
+//     objects that have it.
+// Every result that mentions an object gives both: {"index": 2, "name":
+// "Leg"}.
+//
+// resolveObject() is that rule, shared by the three commands. It returns the
+// row, or -1 with *error set to a sentence that says what was wrong.
+int resolveObject(const QVector<SceneObject> &objects, const QJsonValue &reference, QString *error);
+// The same for a reference typed as a command-line option: all digits is a
+// place, anything else a name.
+int resolveObject(const QVector<SceneObject> &objects, const QString &reference, QString *error);
+
+// ## omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--json]
+//
+// Applies a batch of operations to a scene and saves it (over itself, or to
+// --out; a scene that doesn't exist yet starts empty when --new is given).
+// The batch is a JSON array, read from the file, or from stdin for "-" or
+// when --ops is left out. All of it applies or none of it: the first
+// operation that can't be done stops the batch, nothing is written, and the
+// error names the operation by its place in the batch and says why. The
+// result lists, per operation, the objects it made or changed, as
+// references.
+//
+// Operations go through Backend, never by rewriting JSON, so parents carry
+// children, modifiers and keys follow the same rules as in the window.
+//
+// An operation that sets a value on an object that has keys on that channel
+// must say which frame it means, with "frame": n, and then sets a key there;
+// with no "frame" it is refused, saying so. "rest": true instead changes the
+// value underneath the keys. Nothing ever depends on a current frame the
+// caller can't see.
+//
+// ## omablend describe <scene> [--frame n] [--object <ref>]... [--json]
+//
+// What is in the scene, in numbers, at a frame (the first by default). No
+// GPU and no window. With --json it prints one object of this shape, which
+// look's labels and the benchmark's scorer read, so it changes only by
+// adding to it:
+//
+// {
+//   "ok": true, "file": "/abs/scene.omablend", "frame": 1,
+//   "units": "scene units; Y is up",
+//   "bounds": {"min": [x,y,z], "max": [x,y,z], "size": [x,y,z], "center": [x,y,z]},
+//   "objects": [
+//     {
+//       "index": 0, "name": "Leg", "kind": "cube",
+//       "parent": null | {"index": 3, "name": "Top"},
+//       "children": [{"index": 1, "name": "Foot"}],
+//       "visible": true,
+//       "position": [x,y,z], "rotation": [x,y,z], "scale": [x,y,z],
+//       "bounds": {"min": [..], "max": [..], "size": [..], "center": [..]},
+//       "vertices": 32, "faces": 24,
+//       "parts": [ {"min": [..], "max": [..], "size": [..], "center": [..]} ],
+//       "material": {"color": "#b8bcc4", "metallic": 0, "roughness": 0.6, "emission": 0, "shading": "auto"},
+//       "modifiers": [...as check writes them...],
+//       "animated": false, "keyFrames": [],
+//       "onFloor": true, "restsOn": [{"index": 4, "name": "Floor"}],
+//       "inCameraView": "full" | "partial" | "none" | null
+//     }
+//   ],
+//   "relations": {
+//     "overlaps": [{"a": {"index":..,"name":..}, "b": {..}, "depth": 0.12}],
+//     "touching": [{"a": {..}, "b": {..}}],
+//     "method": "one sentence saying exactly what was tested"
+//   },
+//   "camera": null | {"index": 5, "name": "Camera", "position": [..], "rotation": [..], "fieldOfView": 50,
+//                     "sees": [{"index":..,"name":..}], "misses": [{..}]},
+//   "lights": [{"index": 6, "name": "Key", "kind": "sun", "strength": 1}],
+//   "animation": {"first": 1, "last": 120, "fps": 24, "animatedObjects": 0}
+// }
+//
+// "bounds" are world-space, axis-aligned, of the evaluated mesh (modifiers
+// applied) as shown at the frame. "parts" are the bounds of each separate
+// piece of that mesh (connected faces), so four table legs made by two
+// array modifiers read as four parts, the same as four separate objects
+// would read as four objects; a mesh in one piece has one part. A light or
+// a camera has position only: null bounds, no parts. "inCameraView" is
+// about the camera's frustum only, not about what hides what, and the
+// output says so.
+
+int editCommand(const QStringList &arguments);
+int describeCommand(const QStringList &arguments);
+
+// ## omablend look <scene> <out.png> [--frame n] [--views ...] [--object <ref>]... [--size WxH] [--json]
+//
+// One image with the scene from several sides at once (by default front,
+// right, top and a three-quarter view, plus the scene's camera when it has
+// one), each tile captioned with its view, objects labelled with their
+// index and name, and a ground grid for scale. Small and quick by default.
+// Needs a GPU, as render does. It never writes the scene. --json says which
+// tile is where in the image and where each object's label is in it.
+int lookCommand(const QStringList &arguments);

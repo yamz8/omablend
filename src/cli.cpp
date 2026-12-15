@@ -19,6 +19,7 @@
 #include "gltfexport.h"
 #include "objexport.h"
 #include "objimport.h"
+#include "agentcommands.h"
 #include "scenefile.h"
 #include "stlexport.h"
 #include "offscreenrender.h"
@@ -29,7 +30,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "export", "import", "render", "skill", "help"};
+const QStringList commands{"check", "describe", "edit", "export", "import", "look", "render", "skill", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -45,6 +46,9 @@ QString usage() {
            "  [open] [scene]               Open the window, on the scene if one is named\n\n"
            "Commands that need no display (omablend help <command> for options):\n"
            "  check <scene>                Check a scene and list its objects\n"
+           "  describe <scene>             Say what is in a scene in numbers: sizes, bounds, what touches what\n"
+           "  edit <scene>                 Change a scene by a list of operations, all or none\n"
+           "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
            "  import <in.obj> <out.omablend>  Turn a Wavefront OBJ into a scene\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
@@ -761,6 +765,12 @@ int runCli(const QStringList &arguments) {
     const QString command = arguments.value(1);
     if (command == "check")
         return check(arguments);
+    if (command == "describe")
+        return describeCommand(arguments);
+    if (command == "edit")
+        return editCommand(arguments);
+    if (command == "look")
+        return lookCommand(arguments);
     if (command == "export")
         return exportScene(arguments);
     if (command == "import")

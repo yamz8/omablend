@@ -71,6 +71,16 @@ add_executable(cli_tests tests/cli_tests.cpp)
 target_link_libraries(cli_tests PRIVATE omablend_core Qt6::Test)
 add_dependencies(cli_tests omablend)
 add_test(NAME cli_tests COMMAND cli_tests)
+# The agent's commands, each tested against the built binary and its own
+# functions: edit, describe and look.
+foreach(test agentedit_tests describe_tests look_tests)
+  add_executable(${test} tests/${test}.cpp)
+  target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
+  add_dependencies(${test} omablend)
+  add_test(NAME ${test} COMMAND ${test})
+  set_tests_properties(${test} PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+endforeach()
 set_tests_properties(cli_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
