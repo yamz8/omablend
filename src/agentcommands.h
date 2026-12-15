@@ -35,7 +35,7 @@ int resolveObject(const QVector<SceneObject> &objects, const QJsonValue &referen
 // place, anything else a name.
 int resolveObject(const QVector<SceneObject> &objects, const QString &reference, QString *error);
 
-// ## omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--json]
+// ## omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new] [--dry-run] [--json]
 //
 // Applies a batch of operations to a scene and saves it (over itself, or to
 // --out; a scene that doesn't exist yet starts empty when --new is given).
@@ -44,7 +44,10 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 // operation that can't be done stops the batch, nothing is written, and the
 // error names the operation by its place in the batch and says why. The
 // result lists, per operation, the objects it made or changed, as
-// references.
+// references numbered as the scene stands after the whole batch. --new is
+// refused when the file exists, and a missing file is refused without it;
+// --dry-run applies and reports but writes nothing. A value given with no
+// frame is stored exactly as given.
 //
 // Operations go through Backend, never by rewriting JSON, so parents carry
 // children, modifiers and keys follow the same rules as in the window.
@@ -101,7 +104,10 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 // would read as four objects; a mesh in one piece has one part. A light or
 // a camera has position only: null bounds, no parts. "inCameraView" is
 // about the camera's frustum only, not about what hides what, and the
-// output says so.
+// output says so. For a light or a camera "material" and "onFloor" are
+// null too. describe.cpp adds to this shape (warnings, below/above gaps,
+// screen boxes, light and camera details); readers ignore keys they don't
+// know.
 
 int editCommand(const QStringList &arguments);
 int describeCommand(const QStringList &arguments);
