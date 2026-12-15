@@ -1,0 +1,50 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QString>
+#include <QVector>
+
+#include "animation.h"
+
+struct SceneObject;
+
+// What `omablend describe` says about a scene, worked out from the objects
+// as stored with no Backend, no window and no GPU, so it can be tested and
+// timed on its own. The shape of the result is the one agentcommands.h
+// promises; this file only adds keys to it.
+//
+// Everything is at one frame, of the scene as shown there (shownScene()),
+// in world space, Y up. Positions in a scene are already world space, so an
+// object's place is objectTransform() of the shown object over its
+// evaluatedMesh(), each vertex mapped: a turned cube's box is the box of its
+// turned corners, never a turned box.
+
+// How near two surfaces must be, in scene units, to count as touching, and
+// an object's lowest point to count as on the floor or on another object.
+// Well under anything a render shows, well over float noise.
+constexpr float describeTolerance = 0.005f;
+// The most parts listed per object; the rest are counted in partsTruncated.
+// Relations use every part whatever the cap.
+constexpr int describeMaxParts = 64;
+// Where Qt Quick 3D clips the render camera (RenderScene.qml).
+constexpr float describeClipNear = 0.05f;
+constexpr float describeClipFar = 500;
+
+struct DescribeOptions {
+    // The rows the "objects" list (and the relations) are limited to; all
+    // of them when empty. Rows are the stored list's, from 0.
+    QVector<int> only;
+    // The render's size, whose aspect is the camera's frustum's.
+    int renderWidth = 1920;
+    int renderHeight = 1080;
+};
+
+// The scene described at the frame, as `describe --json` prints it. file is
+// written as given.
+QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timing, int frame, const QString &file,
+                          const DescribeOptions &options = {});
+
+// The same description as a short text for a person or an agent to read:
+// one or two lines per object, then the relations, the camera, the lights
+// and the warnings. Made from the JSON, so the two never disagree.
+QString describeText(const QJsonObject &description);
