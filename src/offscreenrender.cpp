@@ -49,6 +49,9 @@ struct OffscreenRenderer::Window {
 
 OffscreenRenderer::OffscreenRenderer(Backend *scene) : m_scene(scene) {}
 
+OffscreenRenderer::OffscreenRenderer(Backend *scene, const QUrl &source)
+    : m_scene(scene), m_source(source) {}
+
 OffscreenRenderer::~OffscreenRenderer() {
     // The view goes before the engine that made it.
     if (m_window)
@@ -62,6 +65,21 @@ QImage renderOffscreen(Backend *scene, SceneError::Kind *problem, QString *detai
 
 QImage OffscreenRenderer::render(SceneError::Kind *problem, QString *detail) {
     *problem = SceneError::None;
+    if (m_problem == SceneError::None && m_scene->activeCameraId() < 0) {
+        *problem = SceneError::NoCamera;
+        return {};
+    }
+    return draw(QSize(m_scene->renderWidth(), m_scene->renderHeight()), {}, problem, detail);
+}
+
+QImage OffscreenRenderer::render(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem,
+                                 QString *detail) {
+    *problem = SceneError::None;
+    return draw(size, properties, problem, detail);
+}
+
+QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem,
+                               QString *detail) {
     auto fail = [&](SceneError::Kind kind) {
         m_problem = kind;
         m_detail = *detail;
@@ -73,24 +91,21 @@ QImage OffscreenRenderer::render(SceneError::Kind *problem, QString *detail) {
         *problem = m_problem;
         return {};
     }
-    if (m_scene->activeCameraId() < 0) {
-        *problem = SceneError::NoCamera;
-        return {};
-    }
     // The software renderer would never draw a frame of Qt Quick 3D, so
     // it is refused before anything waits on one.
     if (software(QQuickWindow::graphicsApi()) || QQuickWindow::sceneGraphBackend() == "software")
         return fail(SceneError::RenderNeedsGpu);
-    const QSize size(m_scene->renderWidth(), m_scene->renderHeight());
     const bool starting = !m_window;
     if (starting) {
         registerQmlTypes();
         m_window = std::make_unique<Window>();
         Window &w = *m_window;
-        QQmlComponent component(&w.engine, QUrl("qrc:/RenderScene.qml"));
+        QQmlComponent component(&w.engine, m_source);
         w.window.setColor(Qt::transparent);
         w.window.resize(size);
-        w.root.reset(component.createWithInitialProperties({{"objects", QVariant::fromValue(m_scene)}}));
+        QVariantMap initial = properties;
+        initial.insert("objects", QVariant::fromValue(m_scene));
+        w.root.reset(component.createWithInitialProperties(initial));
         w.view = qobject_cast<QQuickItem *>(w.root.get());
         if (!w.view) {
             *detail = component.errorString();
@@ -113,6 +128,9 @@ QImage OffscreenRenderer::render(SceneError::Kind *problem, QString *detail) {
         w.window.show();
     }
     Window &w = *m_window;
+    if (!starting)
+        for (auto it = properties.cbegin(); it != properties.cend(); ++it)
+            w.root->setProperty(it.key().toUtf8().constData(), it.value());
     if (w.size != size) {
         w.size = size;
         w.window.resize(size);

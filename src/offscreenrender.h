@@ -1,7 +1,10 @@
 #pragma once
 
 #include <QImage>
+#include <QSize>
 #include <QString>
+#include <QUrl>
+#include <QVariantMap>
 #include <memory>
 
 #include "backend.h"
@@ -21,15 +24,24 @@ QImage renderOffscreen(Backend *scene, SceneError::Kind *problem, QString *detai
 // as it shows then, so the caller sets the frame first; the window waits
 // out a couple of frames for the change to reach the GPU before it grabs.
 // After a problem every later render() gives it again.
+//
+// Made with a source, it draws that QML instead (look's LookScene.qml): its
+// root is made with the Backend as "objects", the scene needs no camera, and
+// each render() is at the size given, the properties set on the root first,
+// so one window draws many views of one scene.
 class OffscreenRenderer {
 public:
     explicit OffscreenRenderer(Backend *scene);
+    OffscreenRenderer(Backend *scene, const QUrl &source);
     ~OffscreenRenderer();
     QImage render(SceneError::Kind *problem, QString *detail);
+    QImage render(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem, QString *detail);
 
 private:
     struct Window;
+    QImage draw(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem, QString *detail);
     Backend *m_scene;
+    QUrl m_source{"qrc:/RenderScene.qml"};
     std::unique_ptr<Window> m_window;
     SceneError::Kind m_problem = SceneError::None;
     QString m_detail;

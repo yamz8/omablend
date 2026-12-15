@@ -1,0 +1,113 @@
+import QtQuick
+import QtQuick3D as Q3D
+import Omablend
+
+// What `omablend look` draws each tile of its sheet with, one view at a
+// time in one offscreen window (see cli_look.cpp and look.h). The views
+// from the sides, from above and the three-quarter view show the objects
+// as the viewport's solid view does: their colours under the studio key
+// light and a soft light from the eye, whatever the scene's own lights, so
+// every shape reads even in a scene with no light at all. Their background
+// is clear: the grid, the labels and the captions are drawn behind and over
+// the picture afterwards, flat, so they line up with the numbers look
+// prints. The camera's view is the render's own, RenderScene, as `render`
+// would draw it.
+//
+// The command line sets the eye: a place, a turn and either a vertical
+// field of view (perspective) or how many pixels a scene unit spans
+// (orthographic).
+Item {
+    id: look
+
+    // The Backend.
+    property var objects
+    // "orthographic", "perspective", or "camera" for the render's view.
+    property string view: "orthographic"
+    property vector3d eyePosition: Qt.vector3d(0, 0, 10)
+    property quaternion eyeRotation: Qt.quaternion(1, 0, 0, 0)
+    property real fieldOfView: 50
+    property real pixelsPerUnit: 100
+    property real clipFar: 1000
+    // Whether the camera's view is wanted at all: the render's studio image,
+    // shadows and glow cost the start their time, so they are only made
+    // for a sheet that shows the camera.
+    property bool withCamera: false
+    // Each object's colour by its row, as look shades it (lookShade() in
+    // look.h); an object past the list's end keeps its own.
+    property var colors: []
+
+    Q3D.View3D {
+        id: solid
+        anchors.fill: parent
+        visible: look.view !== "camera"
+        camera: look.view === "orthographic" ? orthographic : perspective
+        environment: Q3D.SceneEnvironment {
+            backgroundMode: Q3D.SceneEnvironment.Transparent
+            clearColor: "transparent"
+            antialiasingMode: Q3D.SceneEnvironment.MSAA
+            antialiasingQuality: Q3D.SceneEnvironment.High
+        }
+
+        Q3D.OrthographicCamera {
+            id: orthographic
+            position: look.eyePosition
+            rotation: look.eyeRotation
+            horizontalMagnification: look.pixelsPerUnit
+            verticalMagnification: look.pixelsPerUnit
+            clipNear: 0.01
+            clipFar: look.clipFar
+            // The viewport's soft light from the eye.
+            Q3D.DirectionalLight { brightness: 0.35 }
+        }
+        Q3D.PerspectiveCamera {
+            id: perspective
+            position: look.eyePosition
+            rotation: look.eyeRotation
+            fieldOfView: look.fieldOfView
+            fieldOfViewOrientation: Q3D.PerspectiveCamera.Vertical
+            clipNear: 0.05
+            clipFar: look.clipFar
+            Q3D.DirectionalLight { brightness: 0.35 }
+        }
+        StudioLight {}
+
+        Q3D.Repeater3D {
+            model: look.objects
+            delegate: Q3D.Model {
+                required property int index
+                required property string itemKind
+                required property var itemMesh
+                required property vector3d itemPosition
+                required property vector3d itemRotation
+                required property vector3d itemScale
+                required property color itemColor
+                required property bool itemVisible
+                required property real itemRoughness
+                required property real itemEmission
+                required property string itemShading
+
+                visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+                         && itemKind !== "camera"
+                geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
+                position: itemPosition
+                eulerRotation: itemRotation
+                scale: itemScale
+                materials: ObjectMaterial {
+                    viewMode: "solid"
+                    color: index < look.colors.length ? look.colors[index] : itemColor
+                    roughness: itemRoughness
+                    emission: itemEmission
+                }
+            }
+        }
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: look.withCamera
+        visible: look.view === "camera"
+        sourceComponent: Component {
+            RenderScene { objects: look.objects }
+        }
+    }
+}

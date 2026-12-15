@@ -1,8 +1,9 @@
 ---
 name: omablend
 description: |
-  Check, export, import and render Omablend 3D scenes (.omablend files) from
-  the command line. Use for ANY request to inspect, validate, or convert an
+  Build, change, check, export, import and render Omablend 3D scenes
+  (.omablend files) from the command line. Use for ANY request to make or
+  change a 3D scene, model or animation, to inspect, validate, or convert an
   .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
   another 3D tool or a 3D printer, to turn an OBJ into a scene, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an
@@ -16,7 +17,9 @@ file: JSON listing objects, each with a name, the primitive it started as
 (`kind`: cube, sphere, cylinder, cone, torus, plane, or `mesh` for one imported
 from another tool), a position, a rotation in
 degrees (Euler X, Y, Z), a scale, a colour, and its own polygon mesh. The scene
-is Y up, and a primitive at scale 1 is one unit across.
+is Y up, and a primitive at scale 1 is one unit across. To build or change a
+scene, use `omablend edit` (see "Building and changing a scene" below) rather
+than writing this JSON by hand.
 
 ```json
 {
@@ -289,6 +292,143 @@ replace an existing scene unless given `--force`. A face that folds back on
 itself (fewer than three distinct corners) can't be kept: the import goes
 ahead without it, says how many on stderr, and reports `droppedFaces` in
 `--json`.
+
+## Building and changing a scene: edit, describe, look
+
+Build a scene with `omablend edit`, check it in numbers with `omablend
+describe`, and look at it with `omablend look`. Writing the file by hand
+still works, but is slower and easier to get wrong. The loop is: edit,
+describe, fix, and look once it reads right.
+
+### omablend edit
+
+Change a scene with a JSON array of operations. It is all or nothing: the
+first operation that can't be done stops the batch, nothing is written, and
+the error names it by its place in the batch (from 0) and says what would be
+accepted.
+
+    omablend edit scene.omablend --ops - --json <<'EOF'
+    [ ...operations... ]
+    EOF
+
+- `--new` starts an empty scene (the file must not exist).
+- `--out other.omablend` writes elsewhere.
+- `--ops file.json` reads from a file.
+- `--dry-run` checks and reports without writing.
+- `omablend edit --ops-help` prints every field with its type and range.
+
+An object is named by its index in `objects` (as the list stands at that
+point in the batch) or by its name, when only one object has it.
+`"objects": [...]` takes several. Later operations can name what earlier
+ones added.
+
+Build a table from nothing:
+
+```json
+[
+ {"op": "add", "kind": "cube", "name": "Leg", "position": [1.1, 0, 0.6], "scale": [0.1, 0.96, 0.1],
+  "color": "#6b4423", "onFloor": true,
+  "modifiers": [{"type": "array", "count": 2, "offset": [-2.2, 0, 0]},
+                {"type": "array", "count": 2, "offset": [0, 0, -1.2]}]},
+ {"op": "add", "kind": "cube", "name": "Top", "scale": [2.4, 0.08, 1.4], "color": "#8b5a2b", "restOn": "Leg"},
+ {"op": "add", "kind": "camera", "position": [3.5, 2.4, 4], "lookAt": "Top"},
+ {"op": "add", "kind": "sun", "position": [2, 5, 3], "lookAt": [0, 0, 0], "strength": 1.5},
+ {"op": "scene", "width": 1280, "height": 720}
+]
+```
+
+Operations (fields as in the file; positions in scene units, Y up; angles in
+degrees):
+
+- `add`: `kind` (cube, sphere, cylinder, cone, torus, plane, mesh, sun,
+  point, spot, camera), `name`, `position`, `rotation`, `scale` (a number or
+  [x, y, z]), `color`, `metallic`, `roughness`, `emission`, `shading`,
+  `visible`, `strength`, `angle`, `shadows`, `fov`, `active`, `parent`,
+  `modifiers` (a list, as in the file), and `mesh` ({"vertices", "faces"})
+  for kind mesh. Meshes start at [0, 0, 0], centred; lights and cameras start
+  where the window puts them.
+- `set`: the same fields on `object` or `objects`, plus `name`, `parent`
+  (null to unlink), and the relative `move` [dx, dy, dz], `rotate`
+  [dx, dy, dz] and `scaleBy` (a number or [x, y, z]).
+- Placing, on `add` or `set`: `lookAt` (a point or an object; turns it so -Z
+  faces there, to aim cameras and lights), `restOn` (an object; moves it
+  along Y so its bottom touches that object's top), `onFloor: true` (its
+  bottom touches y = 0). Bounds include modifiers.
+- `remove`: `object(s)`. Children go to their parent.
+- `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count`,
+  `name`. Keys and modifiers are copied; children are not.
+- `parent`: `object(s)` and `parent`. `unparent`: `object(s)`. Nothing
+  moves; moving the parent then carries its children.
+- `modifier`: add one with `type` and its fields (mirror `axes`; array
+  `count`, `offset`; subdivision `levels`); change one with `index` (-1 is
+  the last) and `enabled`, `axes`, `count`, `offset` or `levels`; or `index`
+  with `"remove": true` or `"apply": true`.
+- `key`: `object(s)`, `channel`, then `frame` (plus `value` and `ease`) or
+  `keys`: [{"frame", "value", "ease"}, ...]. A key without a value keeps what
+  the object shows there. This is the only operation that starts animation.
+- `unkey`: `object(s)`, optional `channel` and `frame`/`frames`.
+- `clearAnimation`: `object(s)` and `frame`. Removes every key and keeps
+  that frame's pose.
+- `scene`: `width`, `height`, `background`, `transparent`, `camera` (the one
+  renders come from), and `first`, `last`, `fps`.
+
+Values go in exactly as given. A channel that has keys needs `"frame": n`,
+which sets a key there, or `"rest": true`, which changes the value under the
+keys. `"frame"` on a channel without keys is refused: start keys with `key`.
+
+The result lists each operation's objects as {"index", "name"}, numbered as
+the scene stands after the batch.
+
+### omablend describe
+
+`omablend describe scene.omablend` says what is in the scene in numbers,
+with no GPU: per object its size, centre, height range (`y 0.96 to 1.04`),
+what it rests on, or how far it floats above or is sunk into what is under
+it, and any small gap or clash just over its top; then what overlaps or
+touches what, what the camera sees and where in the frame (0 to 1 from the
+top left), the lights, and warnings (no camera, no light, an object below
+the floor, zero-size, coincident objects, a name used twice, a camera that
+sees nothing).
+
+Run it after every change and read it before rendering:
+
+- Something that should stand reads "on the floor" or "rests on X". "floats
+  0.03 above Floor" or "sunk 0.015 into Floor" means move it by that much.
+  "0.015 short of Seat above" on a leg means the leg is short.
+- "overlap A and B, 0.1 deep" means they pass into each other by that much
+  (touching is fine). Overlaps are tested on each connected piece's convex
+  hull, so a ring or a bowl can read as overlapping what sits in its hollow.
+- Arrays and mirrors show as parts, with each part's size and centre: four
+  legs from one object read as `4 parts`.
+- To frame a shot, read `sees` (full or partial, with the screen box) and
+  `misses`. This is the camera's frustum only, not what hides what.
+
+`--frame N` describes an animated scene at that frame. `--object Name`
+(repeatable; an index or a name) narrows the list. `--json` gives the same
+data with stable keys; it is long, so prefer the text, or `--json --object`.
+
+### omablend look
+
+`omablend look scene.omablend sheet.png` draws one PNG sheet: front, right
+and top (orthographic, one shared scale), a three-quarter `persp`, and
+`camera` (the render) when there is one, plus a legend. Open the PNG:
+
+- Captions say which way the axes run ("right · -Z → · +Y ↑ · grid 0.2").
+- Labels are `index name`: pass the index back to edit. A faint dashed label
+  means that object's middle is hidden in this view, and a white dashed box
+  shows where the hidden object is.
+- Colours in the tiles other than the camera's are shaded per object so
+  neighbours separate; only the camera tile shows true colours.
+- An object hidden behind an identical one (a leg behind a leg) shows only
+  from the other side or in a close-up: `--object <ref>` (repeatable) frames
+  the views on those objects, and `--views front,right,back,left,persp`
+  chooses the sides.
+- `--json` says where each tile and label is, and each orthographic tile's
+  `unitsPerPixel`, to turn a pixel into scene units.
+
+`--frame n` for an animated scene, `--no-labels` for a clean picture,
+`--size 512x512` for bigger tiles. It needs a GPU, like render (set
+`DISPLAY` if the shell has none), and never writes the scene.
 
 ## Working with the person
 

@@ -218,6 +218,9 @@ edit mode, which holds the frame still.
 ```sh
 omablend scene.omablend                        # open the window
 omablend check scene.omablend --json           # validate and list the objects
+omablend edit scene.omablend --ops ops.json    # change it by a JSON list of operations, all or none
+omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
+omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
 omablend import model.obj model.omablend       # an OBJ as a new scene
 omablend render scene.omablend out.png         # the active camera's view

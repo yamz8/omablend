@@ -19,6 +19,7 @@
         <file alias="RenderAnimation.qml">RenderAnimation.qml</file>
         <file alias="RenderJob.qml">RenderJob.qml</file>
         <file alias="RenderScene.qml">RenderScene.qml</file>
+        <file alias="LookScene.qml">LookScene.qml</file>
         <file alias="SceneLights.qml">SceneLights.qml</file>
         <file alias="SceneGizmos.qml">SceneGizmos.qml</file>
         <file alias="CameraFrame.qml">CameraFrame.qml</file>
