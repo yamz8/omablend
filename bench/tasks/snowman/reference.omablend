@@ -1,0 +1,239 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Bottom",
+   "kind": "sphere",
+   "position": [
+    0,
+    0.5,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#f4f6fa"
+  },
+  {
+   "name": "Middle",
+   "kind": "sphere",
+   "position": [
+    0,
+    1.35,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "color": "#f4f6fa"
+  },
+  {
+   "name": "Head",
+   "kind": "sphere",
+   "position": [
+    0,
+    1.95,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "color": "#f4f6fa"
+  },
+  {
+   "name": "Brim",
+   "kind": "cylinder",
+   "position": [
+    0,
+    2.22,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.04,
+    0.5
+   ],
+   "color": "#202020"
+  },
+  {
+   "name": "Crown",
+   "kind": "cylinder",
+   "position": [
+    0,
+    2.39,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.3,
+    0.3
+   ],
+   "color": "#202020"
+  },
+  {
+   "name": "Nose",
+   "kind": "cone",
+   "position": [
+    0,
+    1.97,
+    0.3
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "scale": [
+    0.08,
+    0.08,
+    0.2
+   ],
+   "color": "#e07020"
+  },
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    6,
+    1,
+    6
+   ],
+   "color": "#e8eef4"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -50,
+    35,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.6
+   }
+  },
+  {
+   "name": "Fill",
+   "kind": "point",
+   "position": [
+    -4,
+    3,
+    2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#dce6ff",
+   "light": {
+    "strength": 12
+   }
+  },
+  {
+   "name": "Rim",
+   "kind": "spot",
+   "position": [
+    0,
+    4,
+    -4
+   ],
+   "rotation": [
+    -135,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "light": {
+    "strength": 25
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    3.2,
+    2.4,
+    4.4
+   ],
+   "rotation": [
+    -12.438,
+    36.027,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   }
+  }
+ ]
+}

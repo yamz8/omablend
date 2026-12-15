@@ -1,0 +1,106 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Top",
+   "kind": "cube",
+   "position": [
+    0,
+    0.96,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    2.4,
+    0.08,
+    1.4
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Leg",
+   "kind": "cube",
+   "position": [
+    1.1,
+    0.46,
+    0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.92,
+    0.1
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Leg",
+   "kind": "cube",
+   "position": [
+    1.1,
+    0.46,
+    -0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.92,
+    0.1
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Leg",
+   "kind": "cube",
+   "position": [
+    -1.1,
+    0.46,
+    0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.92,
+    0.1
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Leg",
+   "kind": "cube",
+   "position": [
+    -1.1,
+    0.46,
+    -0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.92,
+    0.1
+   ],
+   "color": "#9a6b45"
+  }
+ ]
+}

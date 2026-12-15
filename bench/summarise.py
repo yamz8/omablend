@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Summarise benchmark results: a table per tool surface, then one per task.
+
+    summarise.py bench/results/2026-12-15-first.jsonl [more.jsonl ...] [--json]
+
+For each surface: the number of runs, the mean score, the median wall time and
+tool calls (and output tokens where known), and how many saved files loaded.
+Then the same per task and surface, so a mean can be traced to where it comes
+from.
+"""
+
+import argparse
+import json
+import statistics
+import sys
+
+
+def median(values):
+    values = [v for v in values if v is not None]
+    return statistics.median(values) if values else None
+
+
+def summary(rows):
+    return {
+        "runs": len(rows),
+        "meanScore": round(statistics.mean(r["score"] for r in rows), 1),
+        "medianSeconds": median([r["seconds"] for r in rows]),
+        "medianToolCalls": median([r["toolCalls"] for r in rows]),
+        "medianOutputTokens": median([r.get("outputTokens") for r in rows]),
+        "loaded": sum(1 for r in rows if r["loads"]),
+    }
+
+
+def show(v):
+    if v is None:
+        return "-"
+    return ("%.1f" % v).rstrip("0").rstrip(".") if isinstance(v, float) else str(v)
+
+
+def table(title, keyed):
+    cols = ["runs", "meanScore", "medianSeconds", "medianToolCalls", "medianOutputTokens", "loaded"]
+    heads = ["runs", "mean score", "median s", "median calls", "median out tokens", "loaded"]
+    width = max([len(title)] + [len(k) for k in keyed]) + 2
+    lines = [title.ljust(width) + "  ".join(h.rjust(len(h)) for h in heads)]
+    for key, s in keyed.items():
+        lines.append(key.ljust(width) + "  ".join(show(s[c]).rjust(len(h)) for c, h in zip(cols, heads)))
+    return "\n".join(lines)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("files", nargs="+")
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args()
+    rows = []
+    for path in args.files:
+        with open(path) as f:
+            rows += [json.loads(line) for line in f if line.strip()]
+    if not rows:
+        print("no runs in %s" % ", ".join(args.files), file=sys.stderr)
+        return 1
+    surfaces = sorted({r["surface"] for r in rows})
+    by_surface = {s: summary([r for r in rows if r["surface"] == s]) for s in surfaces}
+    by_task = {}
+    for t in sorted({r["task"] for r in rows}):
+        for s in surfaces:
+            chosen = [r for r in rows if r["task"] == t and r["surface"] == s]
+            if chosen:
+                by_task["%s / %s" % (t, s)] = summary(chosen)
+    if args.json:
+        print(json.dumps({"surfaces": by_surface, "tasks": by_task}, indent=1))
+    else:
+        print(table("surface", by_surface))
+        print()
+        print(table("task / surface", by_task))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

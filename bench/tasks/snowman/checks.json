@@ -1,0 +1,232 @@
+{
+ "task": "snowman",
+ "tolerance": 0.02,
+ "selectors": {
+  "bottom": {
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "tol": 0.03
+  },
+  "middle": {
+   "size": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "tol": 0.03
+  },
+  "head": {
+   "size": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "tol": 0.025
+  },
+  "brim": {
+   "size": [
+    0.5,
+    0.04,
+    0.5
+   ],
+   "tol": 0.02
+  },
+  "crown": {
+   "size": [
+    0.3,
+    0.3,
+    0.3
+   ],
+   "tol": 0.02
+  },
+  "balls": {
+   "anyOf": [
+    "bottom",
+    "middle",
+    "head"
+   ]
+  }
+ },
+ "checks": [
+  {
+   "id": "stack",
+   "type": "points",
+   "tol": 0.03,
+   "weight": 4,
+   "sets": [
+    {
+     "select": "bottom",
+     "points": [
+      [
+       0,
+       0.5,
+       0
+      ]
+     ]
+    },
+    {
+     "select": "middle",
+     "points": [
+      [
+       0,
+       1.35,
+       0
+      ]
+     ]
+    },
+    {
+     "select": "head",
+     "points": [
+      [
+       0,
+       1.95,
+       0
+      ]
+     ]
+    }
+   ],
+   "says": "Balls 1.0, 0.7 and 0.5 across centred on the Y axis at heights 0.5, 1.35 and 1.95, so each touches the next."
+  },
+  {
+   "id": "round",
+   "type": "count",
+   "select": {
+    "anyOf": [
+     {
+      "size": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "tol": 0.03,
+      "shape": "round"
+     },
+     {
+      "size": [
+       0.7,
+       0.7,
+       0.7
+      ],
+      "tol": 0.03,
+      "shape": "round"
+     },
+     {
+      "size": [
+       0.5,
+       0.5,
+       0.5
+      ],
+      "tol": 0.025,
+      "shape": "round"
+     }
+    ]
+   },
+   "atLeast": 3,
+   "weight": 3,
+   "says": "The three balls are round (spheres, or meshes made round by subdivision), not boxes."
+  },
+  {
+   "id": "bottom-floor",
+   "type": "rests_on",
+   "select": "bottom",
+   "on": "floor",
+   "tol": 0.02,
+   "weight": 1,
+   "says": "The bottom ball rests on the floor."
+  },
+  {
+   "id": "middle-on-bottom",
+   "type": "rests_on",
+   "select": "middle",
+   "on": "bottom",
+   "tol": 0.03,
+   "weight": 1,
+   "says": "The middle ball rests on the bottom ball."
+  },
+  {
+   "id": "head-on-middle",
+   "type": "rests_on",
+   "select": "head",
+   "on": "middle",
+   "tol": 0.03,
+   "weight": 1,
+   "says": "The head rests on the middle ball."
+  },
+  {
+   "id": "hat",
+   "type": "points",
+   "tol": 0.03,
+   "weight": 3,
+   "sets": [
+    {
+     "select": "brim",
+     "points": [
+      [
+       0,
+       2.22,
+       0
+      ]
+     ]
+    },
+    {
+     "select": "crown",
+     "points": [
+      [
+       0,
+       2.39,
+       0
+      ]
+     ]
+    }
+   ],
+   "says": "A brim 0.5 x 0.04 x 0.5 on the head's top (2.2) and a crown 0.3 across, 0.3 tall on the brim, both on the Y axis."
+  },
+  {
+   "id": "brim-on-head",
+   "type": "rests_on",
+   "select": "brim",
+   "on": "head",
+   "tol": 0.02,
+   "weight": 1,
+   "says": "The brim lies on top of the head."
+  },
+  {
+   "id": "crown-on-brim",
+   "type": "rests_on",
+   "select": "crown",
+   "on": "brim",
+   "tol": 0.02,
+   "weight": 1,
+   "says": "The crown stands on the brim."
+  },
+  {
+   "id": "grounded",
+   "type": "grounded",
+   "weight": 1,
+   "says": "Nothing floats: every part reaches the floor through what it touches.",
+   "needs": [
+    "balls"
+   ]
+  },
+  {
+   "id": "no-overlap",
+   "type": "no_overlap",
+   "select": {
+    "anyOf": [
+     "balls",
+     "brim",
+     "crown"
+    ]
+   },
+   "maxDepth": 0.03,
+   "weight": 1,
+   "says": "The balls and the hat sink no more than 0.03 into each other.",
+   "needs": [
+    "balls"
+   ]
+  }
+ ]
+}

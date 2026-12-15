@@ -1,0 +1,144 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Bottom",
+   "kind": "cube",
+   "position": [
+    0,
+    0.5,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.1776,
+    1.1776,
+    1.1776
+   ],
+   "color": "#f4f6fa",
+   "modifiers": [
+    {
+     "type": "subdivision",
+     "levels": 3
+    }
+   ]
+  },
+  {
+   "name": "Middle",
+   "kind": "cube",
+   "position": [
+    0,
+    1.35,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8243,
+    0.8243,
+    0.8243
+   ],
+   "color": "#f4f6fa",
+   "modifiers": [
+    {
+     "type": "subdivision",
+     "levels": 3
+    }
+   ]
+  },
+  {
+   "name": "Head",
+   "kind": "cube",
+   "position": [
+    0,
+    1.95,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5888,
+    0.5888,
+    0.5888
+   ],
+   "color": "#f4f6fa",
+   "modifiers": [
+    {
+     "type": "subdivision",
+     "levels": 3
+    }
+   ]
+  },
+  {
+   "name": "Brim",
+   "kind": "cylinder",
+   "position": [
+    0,
+    2.22,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.04,
+    0.5
+   ],
+   "color": "#202020"
+  },
+  {
+   "name": "Crown",
+   "kind": "cylinder",
+   "position": [
+    0,
+    2.39,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.3,
+    0.3
+   ],
+   "color": "#202020"
+  },
+  {
+   "name": "Nose",
+   "kind": "cone",
+   "position": [
+    0,
+    1.97,
+    0.3
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "scale": [
+    0.08,
+    0.08,
+    0.2
+   ],
+   "color": "#e07020"
+  }
+ ]
+}

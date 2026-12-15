@@ -1,0 +1,180 @@
+{
+ "task": "turntable",
+ "tolerance": 0.02,
+ "render": {
+  "width": 1920,
+  "height": 1080
+ },
+ "selectors": {
+  "floor": {
+   "sizeAtLeast": [
+    6,
+    null,
+    6
+   ],
+   "max": [
+    null,
+    0,
+    null
+   ],
+   "tol": 0.01
+  },
+  "column": {
+   "size": [
+    0.6,
+    1.5,
+    0.6
+   ],
+   "tol": 0.02
+  },
+  "ball": {
+   "size": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "tol": 0.03
+  },
+  "object": {
+   "anyOf": [
+    "column",
+    "ball"
+   ]
+  }
+ },
+ "checks": [
+  {
+   "id": "range",
+   "type": "animation",
+   "first": 0,
+   "last": 96,
+   "fps": 24,
+   "weight": 1,
+   "says": "The animation runs frames 0 to 96 at 24 fps."
+  },
+  {
+   "id": "floor",
+   "type": "filled",
+   "weight": 1,
+   "regions": [
+    {
+     "min": [
+      -2.9,
+      0,
+      -2.9
+     ],
+     "max": [
+      2.9,
+      0,
+      2.9
+     ]
+    }
+   ],
+   "says": "A floor at least 6 x 6 about the origin with its top at y = 0."
+  },
+  {
+   "id": "object",
+   "type": "points",
+   "tol": 0.03,
+   "weight": 2,
+   "sets": [
+    {
+     "select": "column",
+     "points": [
+      [
+       0,
+       0.75,
+       0
+      ]
+     ]
+    },
+    {
+     "select": "ball",
+     "points": [
+      [
+       0,
+       1.9,
+       0
+      ]
+     ]
+    }
+   ],
+   "says": "A column 0.6 x 1.5 x 0.6 standing at the origin with a ball 0.8 across resting on it."
+  },
+  {
+   "id": "ball-round",
+   "type": "count",
+   "select": {
+    "size": [
+     0.8,
+     0.8,
+     0.8
+    ],
+    "tol": 0.03,
+    "shape": "round"
+   },
+   "atLeast": 1,
+   "weight": 2,
+   "says": "The ball is round (a sphere, or a mesh made round by subdivision), not a box."
+  },
+  {
+   "id": "ball-on-column",
+   "type": "rests_on",
+   "select": "ball",
+   "on": "column",
+   "weight": 1,
+   "says": "The ball rests on the column."
+  },
+  {
+   "id": "column-on-floor",
+   "type": "rests_on",
+   "select": "column",
+   "on": "floor",
+   "weight": 1,
+   "says": "The column stands on the floor."
+  },
+  {
+   "id": "light",
+   "type": "lights",
+   "atLeast": 1,
+   "weight": 1,
+   "says": "At least one visible light."
+  },
+  {
+   "id": "orbit",
+   "type": "orbit",
+   "frames": {
+    "from": 0,
+    "to": 96,
+    "step": 6
+   },
+   "about": [
+    0,
+    0
+   ],
+   "sweep": [
+    350,
+    370
+   ],
+   "maxDistanceChange": 0.12,
+   "maxHeightChange": 0.15,
+   "evenWithin": 20,
+   "weight": 4,
+   "says": "Sampled every 6 frames, the camera goes once around the Y axis (350-370\u00b0), always the same way, at a steady speed (within 20\u00b0), distance (within 12%) and height (within 0.15), and ends within 0.05 of where it started.",
+   "closes": 0.05
+  },
+  {
+   "id": "in-view",
+   "type": "camera_sees",
+   "select": "object",
+   "frames": {
+    "from": 0,
+    "to": 96,
+    "step": 6
+   },
+   "minFill": 0.15,
+   "weight": 4,
+   "says": "At every sixth frame the camera sees the whole column and ball, and they fill at least 15% of the picture."
+  }
+ ]
+}

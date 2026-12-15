@@ -1,0 +1,118 @@
+{
+ "task": "product-shot",
+ "tolerance": 0.02,
+ "render": {
+  "width": 1920,
+  "height": 1080
+ },
+ "selectors": {
+  "floor": {
+   "sizeAtLeast": [
+    6,
+    null,
+    6
+   ],
+   "max": [
+    null,
+    0,
+    null
+   ],
+   "tol": 0.01
+  },
+  "ball": {
+   "size": [
+    1,
+    1,
+    1
+   ],
+   "tol": 0.03
+  }
+ },
+ "checks": [
+  {
+   "id": "floor",
+   "type": "count",
+   "select": "floor",
+   "atLeast": 1,
+   "weight": 1,
+   "says": "A floor at least 6 x 6 with its top at y = 0."
+  },
+  {
+   "id": "floor-centred",
+   "type": "filled",
+   "weight": 1,
+   "regions": [
+    {
+     "min": [
+      -2.9,
+      0,
+      -2.9
+     ],
+     "max": [
+      2.9,
+      0,
+      2.9
+     ]
+    }
+   ],
+   "says": "The floor covers 6 x 6 about the origin at y = 0."
+  },
+  {
+   "id": "ball",
+   "type": "points",
+   "select": "ball",
+   "points": [
+    [
+     0,
+     0.5,
+     0
+    ]
+   ],
+   "tol": 0.03,
+   "weight": 2,
+   "says": "A ball 1.0 across centred at (0, 0.5, 0)."
+  },
+  {
+   "id": "ball-round",
+   "type": "count",
+   "select": {
+    "size": [
+     1,
+     1,
+     1
+    ],
+    "tol": 0.03,
+    "shape": "round"
+   },
+   "atLeast": 1,
+   "weight": 1,
+   "says": "The product is round, not a box."
+  },
+  {
+   "id": "ball-on-floor",
+   "type": "rests_on",
+   "select": "ball",
+   "on": "floor",
+   "weight": 1,
+   "says": "The ball rests on the floor."
+  },
+  {
+   "id": "lights",
+   "type": "lights",
+   "atLeast": 3,
+   "minY": 0.5,
+   "minApart": 1.0,
+   "weight": 3,
+   "says": "Three or more visible lights, at least 0.5 above the floor and 1.0 apart from each other."
+  },
+  {
+   "id": "framed",
+   "type": "camera_sees",
+   "select": "ball",
+   "minFill": 0.333,
+   "maxFill": 0.9,
+   "weight": 4,
+   "says": "The camera sees the whole ball, which fills between a third and nine tenths of the picture."
+  }
+ ]
+}

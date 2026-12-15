@@ -1,0 +1,191 @@
+{
+ "task": "bookshelf",
+ "tolerance": 0.02,
+ "selectors": {
+  "sides": {
+   "size": [
+    0.04,
+    1.8,
+    0.3
+   ],
+   "tol": 0.015,
+   "swapXZ": true
+  },
+  "shelves": {
+   "size": [
+    0.92,
+    0.03,
+    0.3
+   ],
+   "tol": 0.015,
+   "swapXZ": true
+  }
+ },
+ "checks": [
+  {
+   "id": "sides-count",
+   "type": "count",
+   "select": "sides",
+   "equals": 2,
+   "weight": 1,
+   "says": "Exactly two side panels 0.04 x 1.8 x 0.3."
+  },
+  {
+   "id": "shelves-count",
+   "type": "count",
+   "select": "shelves",
+   "equals": 5,
+   "weight": 2,
+   "says": "Exactly five shelves 0.92 x 0.03 x 0.3."
+  },
+  {
+   "id": "layout",
+   "type": "points",
+   "rotateY": "quarter",
+   "tol": 0.02,
+   "weight": 4,
+   "sets": [
+    {
+     "select": "sides",
+     "points": [
+      [
+       -0.48,
+       0.9,
+       0
+      ],
+      [
+       0.48,
+       0.9,
+       0
+      ]
+     ]
+    },
+    {
+     "select": "shelves",
+     "points": [
+      [
+       0,
+       0.115,
+       0
+      ],
+      [
+       0,
+       0.5325,
+       0
+      ],
+      [
+       0,
+       0.95,
+       0
+      ],
+      [
+       0,
+       1.3675,
+       0
+      ],
+      [
+       0,
+       1.785,
+       0
+      ]
+     ]
+    }
+   ],
+   "says": "Side panels 0.96 apart centre to centre about the origin, and the shelves centred between them at heights 0.115, 0.5325, 0.95, 1.3675, 1.785 (the whole turned a quarter turn about Y or not)."
+  },
+  {
+   "id": "lowest",
+   "type": "range",
+   "select": "shelves",
+   "field": "min.y",
+   "aggregate": "lowest",
+   "equals": 0.1,
+   "tol": 0.01,
+   "weight": 1,
+   "says": "The lowest shelf's underside is 0.1 above the floor."
+  },
+  {
+   "id": "highest",
+   "type": "range",
+   "select": "shelves",
+   "field": "max.y",
+   "aggregate": "highest",
+   "equals": 1.8,
+   "tol": 0.01,
+   "weight": 1,
+   "says": "The highest shelf's upper surface is level with the side panels' tops at 1.8."
+  },
+  {
+   "id": "even",
+   "type": "evenly_spaced",
+   "select": "shelves",
+   "axis": "y",
+   "spacing": 0.4175,
+   "tol": 0.01,
+   "weight": 2,
+   "says": "The five shelves are evenly spaced in height, 0.4175 apart."
+  },
+  {
+   "id": "sides-floor",
+   "type": "rests_on",
+   "select": "sides",
+   "on": "floor",
+   "tol": 0.01,
+   "weight": 1,
+   "says": "Both side panels stand on the floor."
+  },
+  {
+   "id": "grounded",
+   "type": "grounded",
+   "weight": 1,
+   "says": "Nothing floats: every part reaches the floor through what it touches.",
+   "needs": [
+    "shelves"
+   ]
+  },
+  {
+   "id": "no-overlap",
+   "type": "no_overlap",
+   "select": {
+    "anyOf": [
+     "sides",
+     "shelves"
+    ]
+   },
+   "weight": 1,
+   "says": "No shelf or side panel goes more than 0.01 into another.",
+   "needs": [
+    "shelves"
+   ]
+  },
+  {
+   "id": "clutter",
+   "type": "empty",
+   "select": {
+    "excluding": [
+     "sides",
+     "shelves"
+    ]
+   },
+   "regions": [
+    {
+     "min": [
+      -0.12,
+      0.01,
+      -0.12
+     ],
+     "max": [
+      0.12,
+      1.8,
+      0.12
+     ]
+    }
+   ],
+   "weight": 2,
+   "says": "Nothing but the shelves stands in the middle of the bookshelf (a back panel at the rear is fine).",
+   "needs": [
+    "sides"
+   ]
+  }
+ ]
+}

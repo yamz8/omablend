@@ -1,0 +1,259 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Top",
+   "kind": "cube",
+   "position": [
+    0,
+    0.96,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    2.4,
+    0.08,
+    1.4
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Leg",
+   "kind": "cube",
+   "position": [
+    1.1,
+    0.46,
+    0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.92,
+    0.1
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -2.2,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -1.2
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    1.6,
+    0.475,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.05,
+    0.5
+   ],
+   "color": "#7d5536"
+  },
+  {
+   "name": "Chair leg",
+   "kind": "cube",
+   "position": [
+    1.8,
+    0.225,
+    0.2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.45,
+    0.05
+   ],
+   "color": "#7d5536",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.4,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.4
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    1.825,
+    0.8,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.6,
+    0.5
+   ],
+   "color": "#7d5536"
+  },
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    8
+   ],
+   "color": "#d8d2c8"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -50,
+    35,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.6
+   }
+  },
+  {
+   "name": "Fill",
+   "kind": "point",
+   "position": [
+    -4,
+    3,
+    2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#dce6ff",
+   "light": {
+    "strength": 12
+   }
+  },
+  {
+   "name": "Rim",
+   "kind": "spot",
+   "position": [
+    0,
+    4,
+    -4
+   ],
+   "rotation": [
+    -135,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "light": {
+    "strength": 25
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    3.6,
+    2.8,
+    4.6
+   ],
+   "rotation": [
+    -22.316,
+    34.824,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   }
+  }
+ ]
+}

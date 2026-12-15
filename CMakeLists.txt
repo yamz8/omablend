@@ -83,6 +83,14 @@ foreach(test agentedit_tests describe_tests look_tests)
 endforeach()
 set_tests_properties(cli_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+# The agent benchmark's scorer (bench/), tested on saved describe output and
+# on the reference scenes through today's check and export, never through
+# the commands still being built.
+# Python is needed only to run this test, so it is not looked for at configure.
+add_test(NAME bench_tests COMMAND python3 -m unittest discover -s bench/tests
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(bench_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

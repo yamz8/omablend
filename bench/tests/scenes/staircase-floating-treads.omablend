@@ -1,0 +1,206 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Tread 1",
+   "kind": "cube",
+   "position": [
+    0,
+    0.155,
+    -0.14
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 2",
+   "kind": "cube",
+   "position": [
+    0,
+    0.335,
+    -0.42
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 3",
+   "kind": "cube",
+   "position": [
+    0,
+    0.515,
+    -0.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 4",
+   "kind": "cube",
+   "position": [
+    0,
+    0.695,
+    -0.98
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 5",
+   "kind": "cube",
+   "position": [
+    0,
+    0.875,
+    -1.26
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 6",
+   "kind": "cube",
+   "position": [
+    0,
+    1.055,
+    -1.54
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 7",
+   "kind": "cube",
+   "position": [
+    0,
+    1.235,
+    -1.82
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 8",
+   "kind": "cube",
+   "position": [
+    0,
+    1.415,
+    -2.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 9",
+   "kind": "cube",
+   "position": [
+    0,
+    1.595,
+    -2.38
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Tread 10",
+   "kind": "cube",
+   "position": [
+    0,
+    1.775,
+    -2.66
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.05,
+    0.28
+   ],
+   "color": "#a8a39a"
+  }
+ ]
+}

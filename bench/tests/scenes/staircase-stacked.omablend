@@ -1,0 +1,316 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Riser 1",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -0.14
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 1,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 2",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -0.42
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 3",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -0.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 3,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 4",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -0.98
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 4,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 5",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -1.26
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 5,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 6",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -1.54
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 6,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 7",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -1.82
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 7,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 8",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -2.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 8,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 9",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -2.38
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 9,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Riser 10",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -2.66
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 10,
+     "offset": [
+      0,
+      0.18,
+      0
+     ]
+    }
+   ]
+  }
+ ]
+}

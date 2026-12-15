@@ -1,0 +1,364 @@
+{
+ "task": "dining-set",
+ "tolerance": 0.02,
+ "selectors": {
+  "table-legs": {
+   "size": [
+    0.1,
+    0.92,
+    0.1
+   ],
+   "tol": 0.015
+  },
+  "table-top": {
+   "size": [
+    2.4,
+    0.08,
+    1.4
+   ]
+  },
+  "chair-legs": {
+   "size": [
+    0.05,
+    0.45,
+    0.05
+   ],
+   "tol": 0.015
+  },
+  "seats": {
+   "size": [
+    0.5,
+    0.05,
+    0.5
+   ],
+   "tol": 0.015
+  },
+  "backs": {
+   "size": [
+    0.05,
+    0.6,
+    0.5
+   ],
+   "tol": 0.015,
+   "swapXZ": true
+  }
+ },
+ "checks": [
+  {
+   "id": "table-legs",
+   "type": "points",
+   "select": "table-legs",
+   "tol": 0.03,
+   "weight": 2,
+   "points": [
+    [
+     1.1,
+     0.46,
+     0.6
+    ],
+    [
+     1.1,
+     0.46,
+     -0.6
+    ],
+    [
+     -1.1,
+     0.46,
+     0.6
+    ],
+    [
+     -1.1,
+     0.46,
+     -0.6
+    ]
+   ],
+   "says": "Four table legs 0.1 x 0.92 x 0.1 at the corners of a 2.2 x 1.2 rectangle about the origin."
+  },
+  {
+   "id": "table-top",
+   "type": "points",
+   "select": "table-top",
+   "points": [
+    [
+     0,
+     0.96,
+     0
+    ]
+   ],
+   "weight": 2,
+   "says": "One table top 2.4 x 0.08 x 1.4 centred over the origin, upper surface at 1.0."
+  },
+  {
+   "id": "table-top-on-legs",
+   "type": "rests_on",
+   "select": "table-top",
+   "on": "table-legs",
+   "all": true,
+   "weight": 1,
+   "says": "The table top rests on all four table legs."
+  },
+  {
+   "id": "seats-count",
+   "type": "count",
+   "select": "seats",
+   "equals": 4,
+   "weight": 1,
+   "says": "Exactly four seats 0.5 x 0.05 x 0.5."
+  },
+  {
+   "id": "seats",
+   "type": "points",
+   "select": "seats",
+   "points": [
+    [
+     1.6,
+     0.475,
+     0
+    ],
+    [
+     -1.6,
+     0.475,
+     0
+    ],
+    [
+     0,
+     0.475,
+     1.1
+    ],
+    [
+     0,
+     0.475,
+     -1.1
+    ]
+   ],
+   "weight": 3,
+   "says": "The seats are centred at (1.6, 0), (-1.6, 0), (0, 1.1) and (0, -1.1), upper surfaces at 0.5."
+  },
+  {
+   "id": "chair-legs-count",
+   "type": "count",
+   "select": "chair-legs",
+   "equals": 16,
+   "weight": 1,
+   "says": "Exactly sixteen chair legs 0.05 x 0.45 x 0.05."
+  },
+  {
+   "id": "chair-legs",
+   "type": "points",
+   "select": "chair-legs",
+   "tol": 0.03,
+   "weight": 2,
+   "points": [
+    [
+     1.4,
+     0.225,
+     -0.2
+    ],
+    [
+     1.4,
+     0.225,
+     0.2
+    ],
+    [
+     1.8,
+     0.225,
+     -0.2
+    ],
+    [
+     1.8,
+     0.225,
+     0.2
+    ],
+    [
+     -1.8,
+     0.225,
+     -0.2
+    ],
+    [
+     -1.8,
+     0.225,
+     0.2
+    ],
+    [
+     -1.4,
+     0.225,
+     -0.2
+    ],
+    [
+     -1.4,
+     0.225,
+     0.2
+    ],
+    [
+     -0.2,
+     0.225,
+     0.9
+    ],
+    [
+     -0.2,
+     0.225,
+     1.3
+    ],
+    [
+     0.2,
+     0.225,
+     0.9
+    ],
+    [
+     0.2,
+     0.225,
+     1.3
+    ],
+    [
+     -0.2,
+     0.225,
+     -1.3
+    ],
+    [
+     -0.2,
+     0.225,
+     -0.9
+    ],
+    [
+     0.2,
+     0.225,
+     -1.3
+    ],
+    [
+     0.2,
+     0.225,
+     -0.9
+    ]
+   ],
+   "says": "Each seat has a leg under each of its corners, 0.05 in from both edges."
+  },
+  {
+   "id": "seats-on-legs",
+   "type": "rests_on",
+   "select": "seats",
+   "on": "chair-legs",
+   "atLeast": 4,
+   "weight": 1,
+   "says": "Every seat rests on four chair legs."
+  },
+  {
+   "id": "backs-count",
+   "type": "count",
+   "select": "backs",
+   "equals": 4,
+   "weight": 1,
+   "says": "Exactly four backs 0.5 wide, 0.6 tall, 0.05 thick."
+  },
+  {
+   "id": "backs",
+   "type": "points",
+   "select": "backs",
+   "points": [
+    [
+     1.825,
+     0.8,
+     0
+    ],
+    [
+     -1.825,
+     0.8,
+     0
+    ],
+    [
+     0,
+     0.8,
+     1.325
+    ],
+    [
+     0,
+     0.8,
+     -1.325
+    ]
+   ],
+   "weight": 3,
+   "says": "Each back stands on its seat's edge farthest from the table, flush with it, so every chair faces the table."
+  },
+  {
+   "id": "backs-on-seats",
+   "type": "rests_on",
+   "select": "backs",
+   "on": "seats",
+   "weight": 1,
+   "says": "Every back stands on a seat."
+  },
+  {
+   "id": "legs-floor",
+   "type": "rests_on",
+   "select": {
+    "anyOf": [
+     "table-legs",
+     "chair-legs"
+    ]
+   },
+   "on": "floor",
+   "tol": 0.01,
+   "weight": 1,
+   "says": "Every leg stands on the floor."
+  },
+  {
+   "id": "grounded",
+   "type": "grounded",
+   "weight": 1,
+   "says": "Nothing floats: every part reaches the floor through what it touches.",
+   "needs": [
+    "table-top"
+   ]
+  },
+  {
+   "id": "no-overlap",
+   "type": "no_overlap",
+   "select": {
+    "anyOf": [
+     "table-legs",
+     "table-top",
+     "chair-legs",
+     "seats",
+     "backs"
+    ]
+   },
+   "weight": 1,
+   "says": "No two parts of the table or chairs go more than 0.01 into each other.",
+   "needs": [
+    "table-top"
+   ]
+  },
+  {
+   "id": "clutter",
+   "type": "empty",
+   "select": {
+    "excluding": [
+     "table-legs",
+     "table-top",
+     "chair-legs",
+     "seats",
+     "backs"
+    ]
+   },
+   "regions": [
+    {
+     "min": [
+      -1.95,
+      0.01,
+      -1.45
+     ],
+     "max": [
+      1.95,
+      1.15,
+      1.45
+     ]
+    }
+   ],
+   "weight": 2,
+   "says": "Nothing else fills the space the table and chairs take up.",
+   "needs": [
+    "table-top",
+    "seats"
+   ]
+  }
+ ]
+}

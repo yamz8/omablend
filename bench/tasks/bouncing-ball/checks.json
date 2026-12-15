@@ -1,0 +1,246 @@
+{
+ "task": "bouncing-ball",
+ "tolerance": 0.02,
+ "selectors": {
+  "floor": {
+   "sizeAtLeast": [
+    8,
+    null,
+    4
+   ],
+   "max": [
+    null,
+    0,
+    null
+   ],
+   "tol": 0.01
+  },
+  "ball": {
+   "size": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "tol": 0.02
+  }
+ },
+ "checks": [
+  {
+   "id": "range",
+   "type": "animation",
+   "first": 1,
+   "last": 48,
+   "fps": 24,
+   "weight": 1,
+   "says": "The animation runs frames 1 to 48 at 24 fps."
+  },
+  {
+   "id": "floor",
+   "type": "filled",
+   "weight": 1,
+   "regions": [
+    {
+     "min": [
+      -3.9,
+      0,
+      -1.9
+     ],
+     "max": [
+      3.9,
+      0,
+      1.9
+     ]
+    }
+   ],
+   "says": "A floor at least 8 x 4 about the origin with its top at y = 0."
+  },
+  {
+   "id": "one-ball",
+   "type": "count",
+   "select": "ball",
+   "equals": 1,
+   "frames": {
+    "from": 1,
+    "to": 48,
+    "step": 4
+   },
+   "weight": 1,
+   "says": "Exactly one ball 0.5 across at every fourth frame: it keeps its size."
+  },
+  {
+   "id": "ball-round",
+   "type": "count",
+   "select": {
+    "size": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "tol": 0.02,
+    "shape": "round"
+   },
+   "atLeast": 1,
+   "weight": 2,
+   "says": "The ball is round (a sphere, or a mesh made round by subdivision), not a box."
+  },
+  {
+   "id": "start",
+   "type": "points",
+   "frame": 1,
+   "select": "ball",
+   "tol": 0.04,
+   "weight": 2,
+   "points": [
+    [
+     -3,
+     2.25,
+     0
+    ]
+   ],
+   "says": "Frame 1: the ball at x = -3, its lowest point 2.0 above the floor."
+  },
+  {
+   "id": "touch-12",
+   "type": "range",
+   "frame": 12,
+   "select": "ball",
+   "field": "min.y",
+   "equals": 0,
+   "tol": 0.02,
+   "weight": 3,
+   "says": "Frame 12: the ball's lowest point touches the floor (y = 0 within 0.02)."
+  },
+  {
+   "id": "peak-24",
+   "type": "range",
+   "frame": 24,
+   "select": "ball",
+   "field": "min.y",
+   "equals": 1.0,
+   "tol": 0.05,
+   "weight": 2,
+   "says": "Frame 24: the ball's lowest point is 1.0 above the floor."
+  },
+  {
+   "id": "touch-36",
+   "type": "range",
+   "frame": 36,
+   "select": "ball",
+   "field": "min.y",
+   "equals": 0,
+   "tol": 0.02,
+   "weight": 3,
+   "says": "Frame 36: the ball's lowest point touches the floor again."
+  },
+  {
+   "id": "end",
+   "type": "points",
+   "frame": 48,
+   "select": "ball",
+   "tol": 0.04,
+   "weight": 2,
+   "points": [
+    [
+     3,
+     0.75,
+     0
+    ]
+   ],
+   "says": "Frame 48: the ball at x = 3, its lowest point 0.5 above the floor."
+  },
+  {
+   "id": "in-air",
+   "type": "range",
+   "frames": [
+    4,
+    6,
+    8,
+    16,
+    20,
+    28,
+    30,
+    32,
+    40,
+    44
+   ],
+   "select": "ball",
+   "field": "min.y",
+   "atLeast": 0.1,
+   "tol": 0,
+   "weight": 2,
+   "says": "Between the touches the ball is in the air (lowest point at least 0.1 up at frames 4-8, 16-32 and 40-44)."
+  },
+  {
+   "id": "never-below",
+   "type": "range",
+   "frames": {
+    "from": 1,
+    "to": 48,
+    "step": 1
+   },
+   "select": "ball",
+   "field": "min.y",
+   "atLeast": -0.02,
+   "tol": 0,
+   "weight": 2,
+   "says": "At no frame does the ball go more than 0.02 into the floor."
+  },
+  {
+   "id": "steady-x",
+   "type": "points",
+   "frames": [
+    6,
+    12,
+    18,
+    24,
+    30,
+    36,
+    42
+   ],
+   "select": "ball",
+   "tol": 0.08,
+   "weight": 2,
+   "points": [
+    [
+     null,
+     null,
+     0
+    ]
+   ],
+   "says": "The ball stays at z = 0."
+  },
+  {
+   "id": "x-12",
+   "type": "range",
+   "frame": 12,
+   "select": "ball",
+   "field": "center.x",
+   "equals": -1.5957,
+   "tol": 0.08,
+   "weight": 1,
+   "says": "Frame 12: the ball is at x = -1.5957, as a steady speed from -3 to 3 puts it."
+  },
+  {
+   "id": "x-24",
+   "type": "range",
+   "frame": 24,
+   "select": "ball",
+   "field": "center.x",
+   "equals": -0.0638,
+   "tol": 0.08,
+   "weight": 1,
+   "says": "Frame 24: the ball is at x = -0.0638, as a steady speed from -3 to 3 puts it."
+  },
+  {
+   "id": "x-36",
+   "type": "range",
+   "frame": 36,
+   "select": "ball",
+   "field": "center.x",
+   "equals": 1.4681,
+   "tol": 0.08,
+   "weight": 1,
+   "says": "Frame 36: the ball is at x = 1.4681, as a steady speed from -3 to 3 puts it."
+  }
+ ]
+}

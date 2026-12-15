@@ -1,0 +1,580 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    8
+   ],
+   "color": "#d8d2c8"
+  },
+  {
+   "name": "Column",
+   "kind": "cube",
+   "position": [
+    0,
+    0.75,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.6,
+    1.5,
+    0.6
+   ],
+   "color": "#9aa0a8"
+  },
+  {
+   "name": "Ball",
+   "kind": "sphere",
+   "position": [
+    0,
+    1.9,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "color": "#d0a040"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -50,
+    35,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "light": {
+    "strength": 1.5
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    0.0,
+    2.6,
+    6.0
+   ],
+   "rotation": [
+    -13.586,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   },
+   "tracks": [
+    {
+     "channel": "position",
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        0.0,
+        2.6,
+        6.0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 4,
+       "value": [
+        0.7832,
+        2.6,
+        5.9487
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 8,
+       "value": [
+        1.5529,
+        2.6,
+        5.7956
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 12,
+       "value": [
+        2.2961,
+        2.6,
+        5.5433
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 16,
+       "value": [
+        3.0,
+        2.6,
+        5.1962
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 20,
+       "value": [
+        3.6526,
+        2.6,
+        4.7601
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 24,
+       "value": [
+        4.2426,
+        2.6,
+        4.2426
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 28,
+       "value": [
+        4.7601,
+        2.6,
+        3.6526
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 32,
+       "value": [
+        5.1962,
+        2.6,
+        3.0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 36,
+       "value": [
+        5.5433,
+        2.6,
+        2.2961
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 40,
+       "value": [
+        5.7956,
+        2.6,
+        1.5529
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 44,
+       "value": [
+        5.9487,
+        2.6,
+        0.7832
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 48,
+       "value": [
+        6.0,
+        2.6,
+        0.0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 52,
+       "value": [
+        5.9487,
+        2.6,
+        -0.7832
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 56,
+       "value": [
+        5.7956,
+        2.6,
+        -1.5529
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 60,
+       "value": [
+        5.5433,
+        2.6,
+        -2.2961
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 64,
+       "value": [
+        5.1962,
+        2.6,
+        -3.0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 68,
+       "value": [
+        4.7601,
+        2.6,
+        -3.6526
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 72,
+       "value": [
+        4.2426,
+        2.6,
+        -4.2426
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 76,
+       "value": [
+        3.6526,
+        2.6,
+        -4.7601
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 80,
+       "value": [
+        3.0,
+        2.6,
+        -5.1962
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 84,
+       "value": [
+        2.2961,
+        2.6,
+        -5.5433
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 88,
+       "value": [
+        1.5529,
+        2.6,
+        -5.7956
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 92,
+       "value": [
+        0.7832,
+        2.6,
+        -5.9487
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 96,
+       "value": [
+        0.0,
+        2.6,
+        -6.0
+       ],
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "channel": "rotation",
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        -13.586,
+        0.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 4,
+       "value": [
+        -13.586,
+        7.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 8,
+       "value": [
+        -13.586,
+        15.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 12,
+       "value": [
+        -13.586,
+        22.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 16,
+       "value": [
+        -13.586,
+        30.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 20,
+       "value": [
+        -13.586,
+        37.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 24,
+       "value": [
+        -13.586,
+        45.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 28,
+       "value": [
+        -13.586,
+        52.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 32,
+       "value": [
+        -13.586,
+        60.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 36,
+       "value": [
+        -13.586,
+        67.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 40,
+       "value": [
+        -13.586,
+        75.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 44,
+       "value": [
+        -13.586,
+        82.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 48,
+       "value": [
+        -13.586,
+        90.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 52,
+       "value": [
+        -13.586,
+        97.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 56,
+       "value": [
+        -13.586,
+        105.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 60,
+       "value": [
+        -13.586,
+        112.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 64,
+       "value": [
+        -13.586,
+        120.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 68,
+       "value": [
+        -13.586,
+        127.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 72,
+       "value": [
+        -13.586,
+        135.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 76,
+       "value": [
+        -13.586,
+        142.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 80,
+       "value": [
+        -13.586,
+        150.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 84,
+       "value": [
+        -13.586,
+        157.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 88,
+       "value": [
+        -13.586,
+        165.0,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 92,
+       "value": [
+        -13.586,
+        172.5,
+        0
+       ],
+       "ease": "linear"
+      },
+      {
+       "frame": 96,
+       "value": [
+        -13.586,
+        180.0,
+        0
+       ],
+       "ease": "linear"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "animation": {
+  "first": 0,
+  "last": 96,
+  "fps": 24
+ }
+}

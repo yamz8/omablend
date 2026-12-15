@@ -1,0 +1,319 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Step 1",
+   "kind": "cube",
+   "position": [
+    0,
+    0.09,
+    -0.14
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.18,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 2",
+   "kind": "cube",
+   "position": [
+    0,
+    0.18,
+    -0.42
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.36,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 3",
+   "kind": "cube",
+   "position": [
+    0,
+    0.27,
+    -0.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.54,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 4",
+   "kind": "cube",
+   "position": [
+    0,
+    0.36,
+    -0.98
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.72,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 5",
+   "kind": "cube",
+   "position": [
+    0,
+    0.45,
+    -1.26
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    0.9,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 6",
+   "kind": "cube",
+   "position": [
+    0,
+    0.54,
+    -1.54
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.08,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 7",
+   "kind": "cube",
+   "position": [
+    0,
+    0.63,
+    -1.82
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.26,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 8",
+   "kind": "cube",
+   "position": [
+    0,
+    0.72,
+    -2.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.44,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 9",
+   "kind": "cube",
+   "position": [
+    0,
+    0.81,
+    -2.38
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.62,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Step 10",
+   "kind": "cube",
+   "position": [
+    0,
+    0.9,
+    -2.66
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.8,
+    0.28
+   ],
+   "color": "#a8a39a"
+  },
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    8
+   ],
+   "color": "#d8d2c8"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -50,
+    35,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.6
+   }
+  },
+  {
+   "name": "Fill",
+   "kind": "point",
+   "position": [
+    -4,
+    3,
+    2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#dce6ff",
+   "light": {
+    "strength": 12
+   }
+  },
+  {
+   "name": "Rim",
+   "kind": "spot",
+   "position": [
+    0,
+    4,
+    -4
+   ],
+   "rotation": [
+    -135,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "light": {
+    "strength": 25
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    4.5,
+    3.2,
+    3.0
+   ],
+   "rotation": [
+    -20.075,
+    45.644,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   }
+  }
+ ]
+}
