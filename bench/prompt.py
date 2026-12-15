@@ -47,6 +47,9 @@ COMMANDS = {"baseline": ["check", "render"], "tools": ["check", "render", "edit"
 WRAPPER = """#!/bin/bash
 # The omablend of one benchmark run: only {commands}, each call logged.
 log="$(dirname "$0")/calls.log"
+# Rendering needs a display to reach the GPU, and an agent's shell often has
+# none set; without this a run would measure that rather than the surface.
+export DISPLAY="${{DISPLAY:-:0}}"
 for allowed in {commands}; do
   if [ "${{1:-}}" = "$allowed" ]; then
     echo "$1" >> "$log"
