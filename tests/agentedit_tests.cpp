@@ -1,12 +1,667 @@
-// Placeholder until the command is built.
+// omablend edit: the operations through applyOps() on a Backend, each
+// checked in the scene as saved and opened again, and the command itself
+// through the built binary, as an agent drives it.
 
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QQuaternion>
+#include <QTemporaryDir>
 #include <QTest>
 
-class Placeholder : public QObject {
-    Q_OBJECT
-private slots:
-    void nothingYet() { QVERIFY(true); }
+#include "backend.h"
+#include "sceneops.h"
+
+namespace {
+// Operations written with ' for ", so they read as JSON in the source
+// without escapes (and without raw strings, which moc can't read).
+QJsonArray ops(const char *text) {
+    QByteArray json(text);
+    json.replace('\'', '"');
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError)
+        qFatal("Bad test JSON: %s in %s", qPrintable(error.errorString()), json.constData());
+    return document.array();
+}
+
+QByteArray bytes(const char *text) {
+    QByteArray json(text);
+    json.replace('\'', '"');
+    return json;
+}
+
+struct Applied {
+    bool ok = false;
+    QJsonArray results;
+    QString error;
+    int failedAt = -2;
 };
 
-QTEST_GUILESS_MAIN(Placeholder)
+Applied apply(Backend &backend, const char *text) {
+    Applied applied;
+    applied.ok = applyOps(backend, ops(text), &applied.results, &applied.error, &applied.failedAt);
+    return applied;
+}
+
+QByteArray read(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool write(const QString &path, const QByteArray &data) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+
+bool near(const QVector3D &a, const QVector3D &b, float tolerance = 1e-4f) { return (a - b).length() <= tolerance; }
+
+struct Result {
+    int code = -1;
+    QByteArray out, err;
+    QJsonObject json() const { return QJsonDocument::fromJson(out).object(); }
+};
+} // namespace
+
+class AgentEditTests : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    int m_saved = 0;
+
+    QString path(const QString &name) const { return m_dir.filePath(name); }
+
+    // The scene saved and opened again, as the command writes it.
+    QVector<SceneObject> reloaded(Backend &backend, Backend &into) {
+        const QString file = path(QString("saved-%1.omablend").arg(++m_saved));
+        if (!backend.saveAs(file) || !into.open(file))
+            qFatal("Could not save and open %s", qPrintable(file));
+        return into.storedObjects();
+    }
+
+    Result run(const QStringList &arguments, const QByteArray &input = {}) {
+        QProcess process;
+        process.setWorkingDirectory(m_dir.path());
+        process.start(qEnvironmentVariable("OMABLEND"), arguments);
+        process.write(input);
+        process.closeWriteChannel();
+        Result result;
+        if (!process.waitForFinished(30000)) {
+            process.kill();
+            process.waitForFinished();
+            return result;
+        }
+        result.code = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+        result.out = process.readAllStandardOutput();
+        result.err = process.readAllStandardError();
+        return result;
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(m_dir.isValid());
+        QVERIFY2(QFileInfo(qEnvironmentVariable("OMABLEND")).isExecutable(), "OMABLEND names no binary");
+    }
+
+    void addsEveryKind() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [1, 2, 3], 'rotation': [0, 45, 0], 'scale': [2, 1, 1],"
+            " 'color': '#ff0000', 'metallic': 0.5, 'roughness': 0.2, 'emission': 3, 'shading': 'flat', 'visible': false},"
+            "{'op': 'add', 'kind': 'sphere', 'scale': 0.5},"
+            "{'op': 'add', 'kind': 'cylinder'}, {'op': 'add', 'kind': 'cone'}, {'op': 'add', 'kind': 'torus'},"
+            "{'op': 'add', 'kind': 'plane', 'parent': 'Box'},"
+            "{'op': 'add', 'kind': 'mesh', 'name': 'Tri', 'mesh': {'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,2]]}},"
+            "{'op': 'add', 'kind': 'sun', 'strength': 2, 'shadows': false, 'color': '#fff4e0'},"
+            "{'op': 'add', 'kind': 'point', 'position': [0, 3, 0]},"
+            "{'op': 'add', 'kind': 'spot', 'spotAngle': 30},"
+            "{'op': 'add', 'kind': 'camera', 'fov': 35, 'active': true, 'position': [0, 1, 5]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(applied.results.size(), 11);
+        QCOMPARE(applied.results[0].toObject().value("objects").toArray()[0].toObject(),
+                 (QJsonObject{{"index", 0}, {"name", "Box"}}));
+        QCOMPARE(applied.results[1].toObject().value("objects").toArray()[0].toObject().value("name").toString(),
+                 QString("Sphere"));
+
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(objects.size(), 11);
+        const SceneObject &box = objects[0];
+        QCOMPARE(box.name, QString("Box"));
+        QCOMPARE(box.position, QVector3D(1, 2, 3));
+        QCOMPARE(box.rotation, QVector3D(0, 45, 0));
+        QCOMPARE(box.scale, QVector3D(2, 1, 1));
+        QCOMPARE(box.color, QColor("#ff0000"));
+        QCOMPARE(box.material.metallic, 0.5f);
+        QCOMPARE(box.material.roughness, 0.2f);
+        QCOMPARE(box.material.emission, 3.0f);
+        QCOMPARE(box.material.shading, Shading::Flat);
+        QVERIFY(!box.visible);
+        QCOMPARE(objects[1].scale, QVector3D(0.5f, 0.5f, 0.5f));
+        QStringList kinds;
+        for (const SceneObject &object : objects)
+            kinds << object.kind;
+        QCOMPARE(kinds, (QStringList{"cube", "sphere", "cylinder", "cone", "torus", "plane", "mesh", "sun", "point", "spot", "camera"}));
+        QCOMPARE(parentRows(objects)[5], 0);
+        QCOMPARE(objects[6].mesh.faces.size(), 1);
+        QCOMPARE(objects[6].mesh.vertices.size(), 3);
+        QCOMPARE(objects[7].strength, 2.0f);
+        QVERIFY(!objects[7].castsShadow);
+        QCOMPARE(objects[8].position, QVector3D(0, 3, 0));
+        QCOMPARE(objects[9].spotAngle, 30.0f);
+        QCOMPARE(objects[10].fieldOfView, 35.0f);
+        QVERIFY(objects[10].activeCamera);
+    }
+
+    void setsEveryField() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'B'},"
+                               "{'op': 'add', 'kind': 'spot', 'name': 'Lamp'}, {'op': 'add', 'kind': 'camera', 'name': 'Cam'},"
+                               "{'op': 'add', 'kind': 'camera', 'name': 'Cam2'}]").ok);
+        const Applied applied = apply(backend, "["
+            "{'op': 'set', 'objects': ['A', 1], 'position': [1, 2, 3], 'rotation': [10, 20, 30], 'scale': [1, 2, 3],"
+            " 'color': '#00ff00', 'metallic': 1, 'roughness': 0, 'emission': 2, 'shading': 'smooth'},"
+            "{'op': 'set', 'object': 'B', 'move': [0, 0.5, 0], 'rotate': [0, 90, 0], 'scaleBy': 2, 'visible': false, 'name': 'Bee'},"
+            "{'op': 'set', 'object': 'Lamp', 'strength': 7, 'angle': 60, 'shadows': false, 'color': [0, 0, 1]},"
+            "{'op': 'set', 'object': 'Cam2', 'fieldOfView': 70, 'active': true}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(applied.results[0].toObject().value("objects").toArray().size(), 2);
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(objects[0].position, QVector3D(1, 2, 3));
+        QCOMPARE(objects[0].rotation, QVector3D(10, 20, 30));
+        QCOMPARE(objects[0].scale, QVector3D(1, 2, 3));
+        QCOMPARE(objects[0].color, QColor("#00ff00"));
+        QCOMPARE(objects[0].material.metallic, 1.0f);
+        QCOMPARE(objects[0].material.roughness, 0.0f);
+        QCOMPARE(objects[0].material.emission, 2.0f);
+        QCOMPARE(objects[0].material.shading, Shading::Smooth);
+        QCOMPARE(objects[1].name, QString("Bee"));
+        QCOMPARE(objects[1].position, QVector3D(1, 2.5f, 3));
+        QCOMPARE(objects[1].rotation, QVector3D(10, 110, 30));
+        QCOMPARE(objects[1].scale, QVector3D(2, 4, 6));
+        QVERIFY(!objects[1].visible);
+        QCOMPARE(objects[2].strength, 7.0f);
+        QCOMPARE(objects[2].spotAngle, 60.0f);
+        QVERIFY(!objects[2].castsShadow);
+        QCOMPARE(objects[2].color, QColor("#0000ff"));
+        QCOMPARE(objects[4].fieldOfView, 70.0f);
+        QVERIFY(objects[4].activeCamera);
+        QVERIFY(!objects[3].activeCamera);
+    }
+
+    void removesDuplicatesAndParents() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Chair', 'position': [1, 0, 0]},"
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Gone'},"
+            "{'op': 'duplicate', 'object': 'Chair', 'offset': [2, 0, 0], 'count': 2, 'name': 'Seat'},"
+            "{'op': 'duplicate', 'object': 'Chair'},"
+            "{'op': 'remove', 'object': 'Gone'},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Table'},"
+            "{'op': 'parent', 'objects': ['Seat', 'Seat 2'], 'parent': 'Table'},"
+            "{'op': 'parent', 'object': 'Chair', 'parent': 'Table'},"
+            "{'op': 'unparent', 'object': 'Chair'}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        // The copies by their places after the batch: Gone's removal moved them up.
+        const QJsonArray copies = applied.results[2].toObject().value("objects").toArray();
+        QCOMPARE(copies[0].toObject(), (QJsonObject{{"index", 1}, {"name", "Seat"}}));
+        QCOMPARE(copies[1].toObject(), (QJsonObject{{"index", 2}, {"name", "Seat 2"}}));
+        const QJsonObject removed = applied.results[4].toObject();
+        QVERIFY(removed.value("removed").toBool());
+        QCOMPARE(removed.value("objects").toArray()[0].toObject(), (QJsonObject{{"index", 1}, {"name", "Gone"}}));
+
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(objects.size(), 5);
+        QCOMPARE(objects[1].position, QVector3D(3, 0, 0));
+        QCOMPARE(objects[2].position, QVector3D(5, 0, 0));
+        // With no offset a copy is exactly where its original is.
+        QCOMPARE(objects[3].position, QVector3D(1, 0, 0));
+        const QVector<int> parents = parentRows(objects);
+        QCOMPARE(parents, (QVector<int>{-1, 4, 4, -1, -1}));
+    }
+
+    void duplicateMovesKeysWithTheCopy() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Ball'},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 24, 'value': [4, 0, 0], 'ease': 'linear'}]},"
+            "{'op': 'duplicate', 'object': 'Ball', 'offset': [0, 0, 2]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        const Track *track = trackFor(backend.storedObjects()[1].tracks, Channel::Position);
+        QVERIFY(track);
+        QCOMPARE(track->keys[0].value, QVector3D(0, 0, 2));
+        QCOMPARE(track->keys[1].value, QVector3D(4, 0, 2));
+        QCOMPARE(track->keys[1].ease, Ease::Linear);
+    }
+
+    void modifiers() {
+        Backend backend;
+        Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Leg', 'scale': [0.1, 1, 0.1],"
+            " 'modifiers': [{'type': 'array', 'count': 2, 'offset': [-2.2, 0, 0]}, {'type': 'mirror', 'axes': [false, false, true]}]},"
+            "{'op': 'modifier', 'object': 'Leg', 'type': 'subdivision', 'levels': 2},"
+            "{'op': 'modifier', 'object': 'Leg', 'index': 0, 'count': 3, 'offset': [-1, 0, 0]},"
+            "{'op': 'modifier', 'object': 'Leg', 'index': -1, 'enabled': false},"
+            "{'op': 'modifier', 'object': 'Leg', 'index': 1, 'axes': [true, false, false]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(applied.results[1].toObject().value("modifiers").toArray(), (QJsonArray{2}));
+        Backend opened;
+        QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(objects[0].modifiers.size(), 3);
+        QCOMPARE(objects[0].modifiers[0].count, 3);
+        QCOMPARE(objects[0].modifiers[0].offset, QVector3D(-1, 0, 0));
+        QVERIFY(objects[0].modifiers[1].axes[0] && !objects[0].modifiers[1].axes[2]);
+        QCOMPARE(objects[0].modifiers[2].levels, 2);
+        QVERIFY(!objects[0].modifiers[2].enabled);
+
+        applied = apply(backend, "[{'op': 'modifier', 'object': 'Leg', 'index': 2, 'remove': true},"
+                                 "{'op': 'modifier', 'object': 'Leg', 'index': 0, 'apply': true}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        Backend again;
+        objects = reloaded(backend, again);
+        QCOMPARE(objects[0].modifiers.size(), 1);
+        QCOMPARE(objects[0].modifiers[0].type, Modifier::Mirror);
+        QCOMPARE(objects[0].mesh.faces.size(), 18); // three cubes baked in
+    }
+
+    void keysAndTiming() {
+        Backend backend;
+        Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Ball'},"
+            "{'op': 'scene', 'first': 1, 'last': 48, 'fps': 30, 'width': 640, 'height': 360, 'background': '#202020', 'transparent': true},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'keys': [{'frame': 1}, {'frame': 24, 'value': [3, 0, 0], 'ease': 'linear'}, {'frame': 48, 'value': [3, 2, 0]}]},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'visible', 'frame': 40, 'value': false},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'color', 'frame': 10, 'value': '#ff0000'},"
+            "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'frame': 48, 'ease': 'constant'}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        Backend opened;
+        QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(opened.timing(), (Timing{1, 48, 30}));
+        QCOMPARE(opened.renderWidth(), 640);
+        QCOMPARE(opened.renderHeight(), 360);
+        QCOMPARE(opened.renderBackground(), QColor("#202020"));
+        QVERIFY(opened.renderTransparent());
+        const Track *position = trackFor(objects[0].tracks, Channel::Position);
+        QVERIFY(position);
+        QCOMPARE(position->keys.size(), 3);
+        QCOMPARE(position->keys[0].value, QVector3D(0, 0, 0));
+        QCOMPARE(position->keys[1].ease, Ease::Linear);
+        QCOMPARE(position->keys[2].value, QVector3D(3, 2, 0));
+        QCOMPARE(position->keys[2].ease, Ease::Constant);
+        QCOMPARE(trackFor(objects[0].tracks, Channel::Visible)->keys[0].value.x(), 0.0f);
+        QCOMPARE(trackFor(objects[0].tracks, Channel::Color)->keys[0].value, QVector3D(1, 0, 0));
+
+        applied = apply(backend, "[{'op': 'unkey', 'object': 'Ball', 'channel': 'position', 'frame': 24},"
+                                 "{'op': 'unkey', 'object': 'Ball', 'channel': 'color'}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(trackFor(backend.storedObjects()[0].tracks, Channel::Position)->keys.size(), 2);
+        QVERIFY(!trackFor(backend.storedObjects()[0].tracks, Channel::Color));
+
+        // Cleared at frame 48, the ball keeps the pose it shows there.
+        applied = apply(backend, "[{'op': 'clearAnimation', 'object': 'Ball', 'frame': 48}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QVERIFY(backend.storedObjects()[0].tracks.isEmpty());
+        QCOMPARE(backend.storedObjects()[0].position, QVector3D(3, 2, 0));
+        QVERIFY(!backend.storedObjects()[0].visible);
+
+        applied = apply(backend, "[{'op': 'unkey', 'object': 'Ball'}]");
+        QVERIFY(!applied.ok);
+        QVERIFY2(applied.error.contains("has no keys"), qPrintable(applied.error));
+    }
+
+    // The keyed-value rule: a channel with keys needs frame or rest, and
+    // frame needs keys.
+    void keyedValues() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box'},"
+                               "{'op': 'key', 'object': 'Box', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 24, 'value': [2, 0, 0]}]}]").ok);
+
+        Applied applied = apply(backend, "[{'op': 'set', 'object': 'Box', 'position': [5, 0, 0]}]");
+        QVERIFY(!applied.ok);
+        QCOMPARE(applied.failedAt, 0);
+        QVERIFY2(applied.error.contains("\"frame\": n") && applied.error.contains("\"rest\": true"), qPrintable(applied.error));
+
+        applied = apply(backend, "[{'op': 'set', 'object': 'Box', 'color': '#ff0000', 'frame': 12}]");
+        QVERIFY(!applied.ok);
+        QVERIFY2(applied.error.contains("has no keys on color")
+                     && applied.error.contains("\"op\": \"key\""),
+                 qPrintable(applied.error));
+
+        applied = apply(backend, "[{'op': 'set', 'object': 'Box', 'position': [5, 1, 0], 'frame': 12}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        const Track *track = trackFor(backend.storedObjects()[0].tracks, Channel::Position);
+        QCOMPARE(track->keys.size(), 3);
+        QCOMPARE(track->keys[1].frame, 12);
+        QCOMPARE(track->keys[1].value, QVector3D(5, 1, 0));
+        QCOMPARE(backend.storedObjects()[0].position, QVector3D(0, 0, 0));
+
+        applied = apply(backend, "[{'op': 'set', 'object': 'Box', 'position': [0, 7, 0], 'rest': true}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(backend.storedObjects()[0].position, QVector3D(0, 7, 0));
+        QCOMPARE(trackFor(backend.storedObjects()[0].tracks, Channel::Position)->keys.size(), 3);
+
+        // A channel with no keys takes the value with neither, as rest.
+        applied = apply(backend, "[{'op': 'set', 'object': 'Box', 'color': '#ff0000'}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(backend.storedObjects()[0].color, QColor("#ff0000"));
+        QVERIFY(!trackFor(backend.storedObjects()[0].tracks, Channel::Color));
+    }
+
+    void parentCarriesChild() {
+        Backend backend;
+        Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 1, 0]},"
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Vase', 'position': [0.5, 1.5, 0], 'parent': 'Table'},"
+            "{'op': 'set', 'object': 'Table', 'move': [2, 0, 0], 'rotate': [0, 90, 0]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        QVERIFY(near(objects[0].position, {2, 1, 0}));
+        // Turned a quarter about the table's centre, then moved with it.
+        QVERIFY2(near(objects[1].position, {2, 1.5f, -0.5f}), qPrintable(QString("%1 %2 %3").arg(objects[1].position.x()).arg(objects[1].position.y()).arg(objects[1].position.z())));
+
+        // Moving both in one list leaves each where asked, not carried twice.
+        applied = apply(backend, "[{'op': 'set', 'objects': ['Table', 'Vase'], 'move': [0, 0, 1]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QVERIFY(near(backend.storedObjects()[0].position, {2, 1, 1}));
+        QVERIFY(near(backend.storedObjects()[1].position, {2, 1.5f, 0.5f}));
+    }
+
+    // In a scene with keys a value given with no frame goes in as given,
+    // whatever a keyed parent shows at the first frame.
+    void childOfKeyedParentTakesExactValues() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Parent'},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Child', 'parent': 'Parent'},"
+            "{'op': 'key', 'object': 'Parent', 'channel': 'position', 'keys': [{'frame': 1, 'value': [5, 0, 0]}, {'frame': 24, 'value': [0, 0, 0]}]},"
+            "{'op': 'set', 'object': 'Child', 'position': [1.25, 2, 3]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        Backend opened;
+        QCOMPARE(reloaded(backend, opened)[1].position, QVector3D(1.25f, 2, 3));
+    }
+
+    // A parent and its child in one list, in either order, in a scene with
+    // keys: each ends where asked, never carried twice.
+    void parentAndChildInOneListWithKeys_data() {
+        QTest::addColumn<QByteArray>("batch");
+        QTest::newRow("child first") << bytes("[{'op': 'set', 'objects': ['Child', 'Parent'], 'move': [0, 0, 1]}]");
+        QTest::newRow("parent first") << bytes("[{'op': 'set', 'objects': ['Parent', 'Child'], 'move': [0, 0, 1]}]");
+    }
+
+    void parentAndChildInOneListWithKeys() {
+        QFETCH(QByteArray, batch);
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Parent', 'position': [1, 0, 0]},"
+                               "{'op': 'add', 'kind': 'cube', 'name': 'Child', 'position': [2, 0, 0], 'parent': 'Parent'},"
+                               "{'op': 'add', 'kind': 'cube', 'name': 'Spinner'},"
+                               "{'op': 'key', 'object': 'Spinner', 'channel': 'rotation', 'frame': 1}]").ok);
+        QJsonArray results;
+        QString error;
+        int at;
+        QVERIFY2(applyOps(backend, QJsonDocument::fromJson(batch).array(), &results, &error, &at), qPrintable(error));
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(objects[0].position, QVector3D(1, 0, 1));
+        QCOMPARE(objects[1].position, QVector3D(2, 0, 1));
+    }
+
+    // Turns are keyed as typed, for one object or several.
+    void keysTurnsAsTyped() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'B'},"
+            "{'op': 'key', 'objects': ['A', 'B'], 'channel': 'rotation', 'keys': [{'frame': 1}, {'frame': 48}], 'ease': 'linear'},"
+            "{'op': 'set', 'objects': ['A', 'B'], 'rotation': [0, 720, 0], 'frame': 48},"
+            "{'op': 'set', 'object': 'A', 'rotation': [0, 0, 0], 'frame': 1}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        for (const SceneObject &object : objects) {
+            const Track *track = trackFor(object.tracks, Channel::Rotation);
+            QVERIFY(track);
+            QCOMPARE(track->keys.size(), 2);
+            QCOMPARE(track->keys[0].ease, Ease::Linear);
+            QCOMPARE(track->keys[1].value, QVector3D(0, 720, 0));
+        }
+        // A value the same as what is shown there still makes the key "frame" asks for.
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'A', 'rotation': [0, 360, 0], 'frame': 24}]").ok);
+        QVERIFY(hasKey(backend.storedObjects()[0].tracks, Channel::Rotation, 24));
+    }
+
+    void arrayStepFollowsTheScale() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'scale': [0.1, 1, 0.1], 'modifiers': [{'type': 'array'}]}]").ok);
+        Backend opened;
+        QCOMPARE(reloaded(backend, opened)[0].modifiers[0].offset, QVector3D(0.1f, 0, 0));
+    }
+
+    void restCameraParentAndFrames() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'add', 'kind': 'cube', 'name': 'Lid', 'parent': 'Box'},"
+            "{'op': 'add', 'kind': 'camera', 'name': 'One'}, {'op': 'add', 'kind': 'camera', 'name': 'Two'},"
+            "{'op': 'scene', 'camera': 'Two'},"
+            "{'op': 'key', 'objects': ['Box', 'Lid'], 'channel': 'color', 'keys': [{'frame': 1, 'value': [1, 0, 0]}, {'frame': 12}, {'frame': 24}]},"
+            "{'op': 'set', 'object': 'Box', 'color': '#00ff00', 'rest': true},"
+            "{'op': 'set', 'object': 'Lid', 'parent': null},"
+            "{'op': 'unkey', 'object': 'Lid', 'channel': 'color', 'frames': [12, 24]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        QCOMPARE(applied.results[5].toObject().value("objects").toArray().size(), 2);
+        Backend opened;
+        const QVector<SceneObject> objects = reloaded(backend, opened);
+        QCOMPARE(opened.activeCameraId(), objects[3].id);
+        QCOMPARE(objects[0].color, QColor("#00ff00"));
+        QCOMPARE(trackFor(objects[0].tracks, Channel::Color)->keys.size(), 3);
+        QCOMPARE(trackFor(objects[0].tracks, Channel::Color)->keys[0].value, QVector3D(1, 0, 0));
+        QCOMPARE(parentRows(objects)[1], -1);
+        QCOMPARE(trackFor(objects[1].tracks, Channel::Color)->keys.size(), 1);
+
+        const Applied missing = apply(backend, "[{'op': 'unkey', 'object': 'Lid', 'channel': 'color', 'frame': 30}]");
+        QVERIFY(!missing.ok);
+        QVERIFY2(missing.error.contains("no color key at frame 30; its color keys are at 1"), qPrintable(missing.error));
+    }
+
+    void looksAt() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Target', 'position': [1, 0.5, -2]},"
+            "{'op': 'add', 'kind': 'camera', 'position': [4, 3, 5], 'lookAt': 'Target'},"
+            "{'op': 'add', 'kind': 'spot', 'position': [0, 4, 0], 'lookAt': [0, 0, 0]},"
+            "{'op': 'add', 'kind': 'sun', 'position': [0, 4, 0], 'lookAt': [3, 4, 0]}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        const QVector<SceneObject> &objects = backend.storedObjects();
+        auto forward = [](const SceneObject &object) {
+            return QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1});
+        };
+        QVERIFY(near(forward(objects[1]), (QVector3D(1, 0.5f, -2) - QVector3D(4, 3, 5)).normalized(), 1e-3f));
+        QVERIFY(near(objects[2].rotation, {-90, 0, 0}));
+        QVERIFY(near(forward(objects[3]), {1, 0, 0}, 1e-3f));
+    }
+
+    void restsOnThingsAndTheFloor() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Leg', 'position': [1.1, 5, 0.6], 'scale': [0.1, 0.96, 0.1], 'onFloor': true,"
+            " 'modifiers': [{'type': 'array', 'count': 2, 'offset': [-2.2, 0, 0]}]},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Top', 'scale': [2.4, 0.08, 1.4], 'restOn': 'Leg'},"
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'scale': 0.3, 'position': [0.2, 0, 0.1], 'restOn': 'Top'}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        const QVector<SceneObject> &objects = backend.storedObjects();
+        QVERIFY(qFuzzyCompare(objects[0].position.y(), 0.48f));
+        QVERIFY(qFuzzyCompare(objects[1].position.y(), 1.0f));
+        QCOMPARE(objects[2].position.x(), 0.2f);
+        QVERIFY(qAbs(objects[2].position.y() - 1.19f) < 2e-3f); // the sphere's bottom is a pole, near enough -0.15
+    }
+
+    void references() {
+        Backend backend;
+        Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'cube', 'name': 'Leg'}, {'op': 'add', 'kind': 'cube', 'name': 'Leg'},"
+            "{'op': 'set', 'object': 1, 'name': 'Leg B'},"
+            "{'op': 'set', 'object': 'Leg B', 'color': '#123456'},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Leg'},"
+            "{'op': 'set', 'object': 'Leg', 'color': '#000000'}]");
+        QVERIFY(!applied.ok);
+        QCOMPARE(applied.failedAt, 5);
+        QVERIFY2(applied.error.contains("2 objects are named \"Leg\" (at 0, 2)"), qPrintable(applied.error));
+
+        Backend other;
+        applied = apply(other, "[{'op': 'set', 'object': 3, 'color': '#000000'}]");
+        QVERIFY(!applied.ok);
+        QVERIFY2(applied.error.contains("no objects"), qPrintable(applied.error));
+        applied = apply(other, "[{'op': 'add', 'kind': 'cube', 'name': 'Top'}, {'op': 'set', 'object': 'Tpo', 'move': [0, 1, 0]}]");
+        QVERIFY(!applied.ok);
+        QVERIFY2(applied.error.contains("Did you mean \"Top\"?"), qPrintable(applied.error));
+    }
+
+    void errorsReadWell_data() {
+        QTest::addColumn<QByteArray>("batch");
+        QTest::addColumn<int>("failedAt");
+        QTest::addColumn<QString>("says");
+        QTest::newRow("unknown op") << bytes("[{'op': 'ad', 'kind': 'cube'}]") << 0 << "no operation \"ad\". Did you mean \"add\"?";
+        QTest::newRow("unknown field") << bytes("[{'op': 'add', 'kind': 'cube'}, {'op': 'set', 'object': 0, 'postion': [0, 1, 0]}]")
+                                       << 1 << "set has no field \"postion\". Did you mean \"position\"?";
+        QTest::newRow("wrong type") << bytes("[{'op': 'add', 'kind': 'cube', 'position': 'up'}]") << 0
+                                    << "position must be three numbers [x, y, z], not \"up\"";
+        QTest::newRow("out of range") << bytes("[{'op': 'add', 'kind': 'cube', 'metallic': 1.5}]") << 0
+                                      << "metallic must be a number from 0 to 1, not 1.5";
+        QTest::newRow("unknown kind") << bytes("[{'op': 'add', 'kind': 'cub'}]") << 0 << "Did you mean \"cube\"?";
+        QTest::newRow("misfit") << bytes("[{'op': 'add', 'kind': 'sun', 'metallic': 0.5}]") << 0
+                                << "\"Sun\" is a sun, and metallic is for objects with a mesh";
+        QTest::newRow("not an object") << bytes("[{'op': 'add', 'kind': 'cube'}, 3]") << 1 << "an operation is an object";
+        QTest::newRow("clash") << bytes("[{'op': 'add', 'kind': 'cube'}, {'op': 'set', 'object': 0, 'position': [0, 0, 0], 'move': [1, 0, 0]}]")
+                               << 1 << "give position or move, not both";
+        QTest::newRow("modifier field") << bytes("[{'op': 'add', 'kind': 'cube', 'modifiers': [{'type': 'mirror', 'count': 2}]}]")
+                                        << 0 << "count is an array's field, and this modifier is a mirror";
+        QTest::newRow("bad mesh") << bytes("[{'op': 'add', 'kind': 'mesh', 'mesh': {'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,5]]}}]")
+                                  << 0 << "mesh.faces[0][2] is 5, but a corner is a vertex number from 0 to 2";
+        QTest::newRow("loop") << bytes("[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'B', 'parent': 'A'},"
+                                       "{'op': 'parent', 'object': 'A', 'parent': 'B'}]")
+                              << 2 << "would make a loop";
+    }
+
+    void errorsReadWell() {
+        QFETCH(QByteArray, batch);
+        QFETCH(int, failedAt);
+        QFETCH(QString, says);
+        Backend backend;
+        QJsonArray results;
+        QString error;
+        int at = -2;
+        QVERIFY(!applyOps(backend, QJsonDocument::fromJson(batch).array(), &results, &error, &at));
+        QCOMPARE(at, failedAt);
+        QVERIFY2(error.startsWith(QString("Operation %1").arg(failedAt)), qPrintable(error));
+        QVERIFY2(error.contains(says), qPrintable(error));
+    }
+
+    // The whole batch's shape is checked before anything is applied.
+    void shapeIsCheckedFirst() {
+        Backend backend;
+        const Applied applied = apply(backend, "[{'op': 'add', 'kind': 'cube'}, {'op': 'set', 'object': 0, 'colour': '#fff'}]");
+        QVERIFY(!applied.ok);
+        QCOMPARE(applied.failedAt, 1);
+        QCOMPARE(backend.count(), 0);
+    }
+
+    // The command: stdin, --ops, --out, --new, and all or nothing.
+    void commandReadsStdinAndWrites() {
+        const QString scene = path("cmd.omablend");
+        QFile::remove(scene);
+        Result result = run({"edit", scene, "--json"}, bytes("[{'op': 'add', 'kind': 'cube', 'name': 'Box'}]"));
+        QCOMPARE(result.code, 1);
+        QVERIFY2(result.err.contains("add --new"), result.err.constData());
+
+        result = run({"edit", scene, "--new", "--json", "--ops", "-"}, bytes("[{'op': 'add', 'kind': 'cube', 'name': 'Box'}]"));
+        QVERIFY2(result.code == 0, result.err.constData());
+        const QJsonObject json = result.json();
+        QCOMPARE(json.value("ok").toBool(), true);
+        QCOMPARE(json.value("file").toString(), QFileInfo(scene).absoluteFilePath());
+        QCOMPARE(json.value("applied").toInt(), 1);
+        QCOMPARE(json.value("objects").toInt(), 1);
+        QCOMPARE(json.value("results").toArray()[0].toObject(),
+                 (QJsonObject{{"op", "add"}, {"objects", QJsonArray{QJsonObject{{"index", 0}, {"name", "Box"}}}}}));
+
+        result = run({"edit", scene, "--new"}, "[]");
+        QCOMPARE(result.code, 1);
+        QVERIFY2(result.err.contains("exists already"), result.err.constData());
+
+        // From a file, in text.
+        QVERIFY(write(path("ops.json"), bytes("[{'op': 'set', 'object': 'Box', 'move': [0, 1, 0]}, {'op': 'add', 'kind': 'sun', 'name': 'Key'}]")));
+        result = run({"edit", scene, "--ops", path("ops.json")});
+        QVERIFY2(result.code == 0, result.err.constData());
+        QVERIFY2(result.out.contains("set → 0 \"Box\"") && result.out.contains("add → 1 \"Key\""), result.out.constData());
+        Backend opened;
+        QVERIFY(opened.open(scene));
+        QCOMPARE(opened.storedObjects()[0].position, QVector3D(0, 1, 0));
+
+        // --out leaves the scene as it was.
+        const QByteArray before = read(scene);
+        result = run({"edit", scene, "--out", path("other.omablend"), "--json"}, bytes("[{'op': 'remove', 'object': 'Key'}]"));
+        QVERIFY2(result.code == 0, result.err.constData());
+        QCOMPARE(read(scene), before);
+        QVERIFY(opened.open(path("other.omablend")));
+        QCOMPARE(opened.count(), 1);
+    }
+
+    void commandIsAllOrNothing() {
+        const QString scene = path("atomic.omablend");
+        QFile::remove(scene);
+        QCOMPARE(run({"edit", scene, "--new"}, bytes("[{'op': 'add', 'kind': 'cube', 'name': 'Box'}]")).code, 0);
+        const QByteArray before = read(scene);
+        const Result result = run({"edit", scene, "--json"},
+                                  bytes("[{'op': 'set', 'object': 'Box', 'move': [0, 1, 0]}, {'op': 'add', 'kind': 'sphere'},"
+                                        "{'op': 'set', 'object': 'Nope', 'move': [0, 1, 0]}]"));
+        QCOMPARE(result.code, 1);
+        const QJsonObject json = result.json();
+        QCOMPARE(json.value("ok").toBool(), false);
+        QCOMPARE(json.value("failedAt").toInt(), 2);
+        QCOMPARE(json.value("op").toString(), QString("set"));
+        QVERIFY2(json.value("error").toString().contains("No object is named \"Nope\""), result.out.constData());
+        QVERIFY(!result.err.isEmpty());
+        QCOMPARE(read(scene), before);
+
+        const Result broken = run({"edit", scene, "--json"}, "[{\"op\": \"add\",]");
+        QCOMPARE(broken.code, 1);
+        QVERIFY2(broken.json().value("error").toString().contains("line 1, column"), broken.out.constData());
+        QVERIFY(broken.json().value("failedAt").isNull());
+        QCOMPARE(read(scene), before);
+    }
+
+    void commandHelpListsEveryOperation() {
+        const Result help = run({"edit", "--help"});
+        QCOMPARE(help.code, 0);
+        for (const char *op : {"add", "set", "remove", "duplicate", "parent", "unparent", "modifier", "key", "unkey", "clearAnimation", "scene"})
+            QVERIFY2(help.out.contains(QByteArray("  ") + op + " "), op);
+        const Result reference = run({"edit", "--ops-help"});
+        QCOMPARE(reference.code, 0);
+        QVERIFY(reference.out.contains("lookAt"));
+        QVERIFY(reference.out.contains("e.g. {\"op\": \"add\""));
+    }
+
+    void bigBatchIsQuick() {
+        QJsonArray batch;
+        for (int i = 0; i < 100; ++i) {
+            batch << QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", QString("Box %1").arg(i)}, {"position", QJsonArray{i, 0, 0}}};
+            batch << QJsonObject{{"op", "set"}, {"object", QString("Box %1").arg(i)}, {"move", QJsonArray{0, 1, 0}}, {"color", "#336699"}};
+        }
+        const QString scene = path("big.omablend");
+        QFile::remove(scene);
+        QElapsedTimer timer;
+        timer.start();
+        const Result result = run({"edit", scene, "--new", "--json"}, QJsonDocument(batch).toJson());
+        const qint64 elapsed = timer.elapsed();
+        QVERIFY2(result.code == 0, result.err.constData());
+        QCOMPARE(result.json().value("objects").toInt(), 100);
+        QVERIFY2(elapsed < 1000, qPrintable(QString("200 operations took %1 ms").arg(elapsed)));
+    }
+};
+
+QTEST_GUILESS_MAIN(AgentEditTests)
 #include "agentedit_tests.moc"

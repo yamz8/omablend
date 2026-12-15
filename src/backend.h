@@ -684,6 +684,23 @@ public:
     // them.
     Q_INVOKABLE bool clearAnimation();
 
+    // For `omablend edit`, which names objects, frames and values outright
+    // rather than through the selection and the frame shown. Each is one
+    // step, and none when it changes nothing or can't: an unknown id, a
+    // channel the object can't have, a frame out of range, a mesh that
+    // isn't whole. addMesh() adds an object of importedKind with this mesh
+    // (named "Mesh", selected), returning its id or -1. setKeyAt() sets one
+    // key, its value as the file stores it (where it is in the scene before
+    // any parent's carry), with this ease, or smooth when ease is empty.
+    // removeKeyAt() removes one. setRestValue() sets a channel's rest value
+    // whether or not it has a track, the value underneath the keys; a rest
+    // move of position, rotation or scale carries the descendants' rest
+    // poses as any rest move does.
+    int addMesh(const PolyMesh &mesh);
+    bool setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease = {});
+    bool removeKeyAt(int id, const QString &channel, int frame);
+    bool setRestValue(int id, const QString &channel, const QVector3D &value);
+
 signals:
     void countChanged();
     void selectionChanged();

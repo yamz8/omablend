@@ -2966,3 +2966,86 @@ bool Backend::clearAnimation() {
     record(before);
     return true;
 }
+
+int Backend::addMesh(const PolyMesh &mesh) {
+    if (!isValidMesh(mesh) || mesh.faces.isEmpty())
+        return -1;
+    finishDrag();
+    const Snapshot before = snapshot();
+    SceneObject object;
+    object.id = m_nextId++;
+    object.kind = importedKind;
+    object.name = freshName(importedKind);
+    object.mesh = withoutUnusedVertices(mesh);
+    insert(count(), object);
+    emit countChanged();
+    record(before);
+    select(object.id);
+    return object.id;
+}
+
+namespace {
+// The channel a name names, if the object can have it.
+bool fittingChannel(const SceneObject &object, const QString &name, Channel *channel) {
+    return channelFromName(name, channel) && channelFits(*channel, object.hasMesh(), object.isLight(), object.isCamera());
+}
+} // namespace
+
+bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease) {
+    const int row = rowOf(id);
+    Channel named;
+    Ease how = Ease::Smooth;
+    if (row < 0 || !fittingChannel(m_objects[row], channel, &named) || (!ease.isEmpty() && !easeFromName(ease, &how)))
+        return false;
+    finishDrag();
+    SceneObject object = m_objects[row];
+    if (!::setKey(&object.tracks, named, frame, value, how))
+        return false;
+    const Snapshot before = snapshot();
+    m_objects[row] = object;
+    changed(row);
+    record(before);
+    return true;
+}
+
+bool Backend::removeKeyAt(int id, const QString &channel, int frame) {
+    const int row = rowOf(id);
+    Channel named;
+    if (row < 0 || !fittingChannel(m_objects[row], channel, &named))
+        return false;
+    finishDrag();
+    SceneObject object = m_objects[row];
+    if (!::removeKey(&object.tracks, named, frame))
+        return false;
+    const Snapshot before = snapshot();
+    m_objects[row] = object;
+    changed(row);
+    record(before);
+    return true;
+}
+
+bool Backend::setRestValue(int id, const QString &channel, const QVector3D &value) {
+    const int row = rowOf(id);
+    Channel named;
+    if (row < 0 || !fittingChannel(m_objects[row], channel, &named))
+        return false;
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(value[i]))
+            return false;
+    // A light's or a camera's scale is never used, and stays as it is.
+    if (named == Channel::Scale && !m_objects[row].hasMesh())
+        return false;
+    finishDrag();
+    QVector<SceneObject> scene = m_objects;
+    Pose pose = restPose(scene[row]);
+    setChannelValue(&pose, named, value);
+    setPose(&scene[row], pose);
+    if (scene[row].sameContent(m_objects[row]))
+        return false;
+    if (named == Channel::Position || named == Channel::Rotation || named == Channel::Scale)
+        carryDescendants(&scene, m_objects, {id});
+    const Snapshot before = snapshot();
+    writeScene(scene, {row});
+    record(before);
+    return true;
+}
