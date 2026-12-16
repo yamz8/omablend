@@ -1,21 +1,61 @@
 import QtQuick
 import QtQuick3D as Q3D
 import QtQuick3D.Helpers as Helpers
+import Omablend
 
 // What the material preview and the render share around the objects and
-// lights: the studio image that lights the scene and that metal reflects,
-// and the glow around what is emissive. The viewport turns both on in the
-// material preview only; a render always has them. See Viewport.qml's
-// sceneLights for the rule on which lights are used.
+// lights: the environment that lights the scene and that metal reflects
+// (the studio image, a sky or a panorama: see environment.h), and the glow
+// around what is emissive. The viewport turns both on in the material
+// preview only; a render always has them. See Viewport.qml's sceneLights
+// for the rule on which lights are used, and EnvironmentSun.qml for the
+// sky's sun.
 Helpers.ExtendedSceneEnvironment {
-    // The studio image and the glow are on.
+    id: environment
+
+    // The environment image and the glow are on.
     property bool preview: true
     // The scene's own lights are on: the studio image is dimmer, so they set
-    // the mood and the image is mostly there for reflections.
+    // the mood and the image is mostly there for reflections. A sky or a
+    // panorama keeps its strength, as the scene's own light.
     property bool sceneLit: false
+    // The scene's environment, as Backend.environment has it; the studio
+    // when not given.
+    property var setting: ({})
+    // The background when the environment isn't shown behind the scene: the
+    // owner's colour, or clear.
+    property bool transparent: false
 
-    lightProbe: preview ? studio : null
-    probeExposure: sceneLit ? 0.35 : 0.55
+    readonly property string kind: setting.kind ?? "studio"
+    readonly property real strength: setting.strength ?? 1
+    readonly property real rotation: setting.rotation ?? 0
+    readonly property real sunHeight: setting.sunHeight ?? 35
+    // The studio lights the scene: asked for, or standing in for an image
+    // that can't be read, so a scene is never left in the dark.
+    readonly property bool studioLit: kind === "studio" || probe.source.toString() === ""
+    // The sky's sun shines (see EnvironmentSun.qml).
+    readonly property bool sunLit: preview && kind === "sky" && !studioLit
+    // What is wrong with the image, or nothing.
+    readonly property string problem: probe.problem
+
+    property var probe: EnvironmentProbe {
+        // The studio is baked already; an image only once there is one.
+        kind: environment.preview ? environment.kind : "studio"
+        image: environment.setting.image ?? ""
+        sunHeight: environment.sunHeight
+    }
+
+    lightProbe: preview ? (studioLit ? studio : baked) : null
+    probeExposure: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength
+    // Turned about Y as an object turned by rotation is: Qt Quick 3D turns
+    // the probe the other way to its nodes, as a probe of coloured sides
+    // showed.
+    probeOrientation: Qt.vector3d(0, -rotation, 0)
+    // Shown behind the scene in place of the colour, but a clear
+    // background stays clear.
+    backgroundMode: transparent ? Q3D.SceneEnvironment.Transparent
+                  : preview && (setting.visible ?? false) ? Q3D.SceneEnvironment.SkyBox
+                  : Q3D.SceneEnvironment.Color
 
     // The glow: an EmissionGlow's effect, which the View3D makes and hands
     // over, as its pass draws the View3D's own scene. Qt's own glow stays
@@ -30,5 +70,10 @@ Helpers.ExtendedSceneEnvironment {
     // image is and tools/bake-studio-probe.py for how it is made.
     property Q3D.Texture studio: Q3D.Texture {
         source: "qrc:/studio.ktx"
+    }
+    // A sky or an image, prefiltered the same way on the CPU and kept in
+    // the user's cache (envprobe.h).
+    property Q3D.Texture baked: Q3D.Texture {
+        source: probe.source
     }
 }

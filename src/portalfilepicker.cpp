@@ -142,6 +142,23 @@ void PortalFilePicker::importObj(const QString &folder) {
     requestFile(QStringLiteral("OpenFile"), tr("Import OBJ"), options);
 }
 
+void PortalFilePicker::openEnvironmentImage(const QString &folder) {
+    const PortalFileFilter images{tr("Panoramas"),
+                                  {{0, QStringLiteral("*.hdr")}, {0, QStringLiteral("*.HDR")},
+                                   {0, QStringLiteral("*.png")}, {0, QStringLiteral("*.PNG")},
+                                   {0, QStringLiteral("*.jpg")}, {0, QStringLiteral("*.JPG")},
+                                   {0, QStringLiteral("*.jpeg")}, {0, QStringLiteral("*.JPEG")}}};
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Use"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(folder));
+    options.insert(QStringLiteral("filters"),
+                   QVariant::fromValue(PortalFileFilters{images, {tr("All files"), {{0, QStringLiteral("*")}}}}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(images));
+    requestFile(QStringLiteral("OpenFile"), tr("Environment Image"), options);
+}
+
 void PortalFilePicker::exportGltf(const QString &suggestedPath) {
     exportAs(suggestedPath, tr("glTF binary"), QStringLiteral("*.glb"), tr("Export glTF"));
 }

@@ -10,6 +10,7 @@
 #include <limits>
 #include <utility>
 
+#include "environment.h"
 #include "meshedit.h"
 #include "meshes.h"
 
@@ -511,7 +512,8 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
 }
 } // namespace
 
-QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing) {
+QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
+                       const QString &folder) {
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
     for (qsizetype row = 0; row < objects.size(); ++row) {
@@ -556,8 +558,13 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         list << entry;
     }
     QJsonObject root{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}};
-    if (render != RenderSettings())
-        root.insert("render", renderToJson(render));
+    // The environment sits at the root, not in "render", though it is kept
+    // with the render settings; each is written only when it isn't the
+    // default.
+    if (const QJsonObject settings = renderToJson(render); !settings.isEmpty())
+        root.insert("render", settings);
+    if (const QJsonObject environment = EnvironmentFile::toJson(render.environment, folder); !environment.isEmpty())
+        root.insert("environment", environment);
     if (timing != Timing())
         root.insert("animation", timingToJson(timing));
     return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -588,6 +595,13 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
     if (root.contains("render")) {
         QString field;
         if (!renderFromJson(root.value("render"), &settings, &field)) {
+            *error = {SceneError::BadRenderSetting, {field}};
+            return false;
+        }
+    }
+    if (root.contains("environment")) {
+        QString field;
+        if (!EnvironmentFile::fromJson(root.value("environment"), &settings.environment, &field)) {
             *error = {SceneError::BadRenderSetting, {field}};
             return false;
         }

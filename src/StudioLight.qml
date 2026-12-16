@@ -12,9 +12,13 @@ Q3D.DirectionalLight {
     property bool preview: false
     // A render casts its shadows; the viewport doesn't need to.
     property bool shadows: false
+    // The studio environment's strength and turn about Y (environment.h),
+    // in the material preview and the render; 1 and 0 as it always was.
+    property real strength: 1
+    property real turn: 0
 
-    eulerRotation: Qt.vector3d(-50, 20, 0)
-    brightness: preview ? 0.9 : 0.85
+    eulerRotation: Qt.vector3d(-50, 20 + (preview ? turn : 0), 0)
+    brightness: preview ? 0.9 * strength : 0.85
     ambientColor: preview ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(0.3, 0.3, 0.32, 1)
     castsShadow: shadows
     // Tuned to a scene a few units across, as SceneLights' are.

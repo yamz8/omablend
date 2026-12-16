@@ -817,9 +817,22 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     if (cameraRow < 0)
         warnings << warning("no-camera", "The scene has no camera: render has nothing to render from. Add an object "
                                          "of kind camera.");
-    if (litBy == 0)
+    // The environment lights the scene too (environment.h): a sky or an
+    // image is light enough on its own, and a sky has a sun of its own.
+    const Environment &environment = options.environment;
+    const QString imageProblem = EnvironmentFile::imageProblem(environment);
+    int suns = 0;
+    for (const SceneObject &object : shown)
+        suns += object.kind == "sun" && object.visible;
+    if (litBy == 0 && (environment.isStudio() || !imageProblem.isEmpty()))
         warnings << warning("no-light", "The scene has no visible light: renders are lit by the built-in studio light "
                                         "until it has one.");
+    if (!imageProblem.isEmpty())
+        warnings << warning("environment-image", QString("The environment's image %1 is %2: renders are lit by the "
+                                                         "studio in its place.").arg(environment.image, imageProblem));
+    if (environment.isSky() && suns > 0)
+        warnings << warning("two-suns", "The sky has a sun of its own and the scene has another: two shadows. "
+                                        "Hide or remove the scene's sun, or turn the sky with sunHeight and rotation.");
     if (cameraRow >= 0 && !meshRows.isEmpty()) {
         bool seen = false;
         for (int row : std::as_const(meshRows))
@@ -941,6 +954,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         {"supportMethod", supportMethod},
         {"camera", cameraJson},
         {"lights", lights},
+        {"environment", EnvironmentFile::describe(environment)},
         {"animation", QJsonObject{{"first", timing.first},
                                   {"last", timing.last},
                                   {"fps", timing.fps},
@@ -1156,6 +1170,25 @@ QString describeText(const QJsonObject &d) {
                                                l.value("visible").toBool() ? "" : " hidden");
         }
         lines << "lights " + names.join(", ");
+    }
+    const QJsonObject environment = d.value("environment").toObject();
+    if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
+        || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
+        QString line = "environment " + environment.value("kind").toString();
+        if (environment.contains("image"))
+            line += " " + environment.value("image").toString();
+        if (environment.contains("sunHeight"))
+            line += " sun " + num(environment.value("sunHeight").toDouble()) + " degrees up";
+        line += QString(", strength %1, rotation %2").arg(num(environment.value("strength").toDouble()),
+                                                           num(environment.value("rotation").toDouble()));
+        if (environment.value("visible").toBool())
+            line += ", visible";
+        lines << line;
+        const QJsonObject sun = environment.value("sun").toObject();
+        if (!sun.isEmpty())
+            lines << QString("  its sun shines %1, %2, brightness %3")
+                         .arg(vecText(sun.value("direction")), sun.value("color").toString(),
+                              num(sun.value("brightness").toDouble()));
     }
     const QJsonObject animation = d.value("animation").toObject();
     if (animation.value("animatedObjects").toInt() > 0)

@@ -1605,6 +1605,8 @@ bool Backend::open(const QString &path) {
         setError(problem.kind, QStringList{name} + problem.args);
         return false;
     }
+    // The environment's image is held absolute: see environment.h.
+    render.environment.image = EnvironmentFile::resolve(render.environment.image, QFileInfo(path).absolutePath());
 
     // Ids go on from the running count, so no id ever comes back meaning a
     // different object.
@@ -1665,7 +1667,7 @@ bool Backend::save() {
 }
 
 bool Backend::saveAs(const QString &path) {
-    const QByteArray data = sceneToJson(m_objects, m_render, m_timing);
+    const QByteArray data = sceneToJson(m_objects, m_render, m_timing, QFileInfo(path).absolutePath());
     // Written beside the file and renamed over it, so a failure halfway
     // leaves the last good save; never rewritten in place.
     QSaveFile file(path);
@@ -1842,6 +1844,10 @@ void Backend::choose(const QString &action) {
         m_picker->importObj(dialogFolder());
     else if (action == "render")
         m_picker->saveRender(QDir(dialogFolder()).filePath(base + ".png"));
+    else if (action == "environment")
+        m_picker->openEnvironmentImage(m_render.environment.image.isEmpty()
+                                           ? dialogFolder()
+                                           : QFileInfo(m_render.environment.image).absolutePath());
     else if (m_exportFormat == "glb")
         m_picker->exportGltf(QDir(dialogFolder()).filePath(base + ".glb"));
     else if (m_exportFormat == "stl")
@@ -1875,6 +1881,8 @@ void Backend::chosen(const QUrl &url) {
         return startImport(path); // Finishes once the file is read.
     else if (action == "render")
         return startSaveRender(path); // Finishes once the file is written.
+    else if (action == "environment")
+        ok = true, setEnvironment({{"kind", "image"}, {"image", path}});
     else if (m_exportFormat == "glb")
         ok = exportGltf(path);
     else if (m_exportFormat == "stl")
@@ -2429,6 +2437,43 @@ void Backend::setRenderSettings(const RenderSettings &settings) {
     restoreRender(next);
     record(before);
 }
+
+QVariantMap Backend::environmentMap() const {
+    const Environment &e = m_render.environment;
+    return {{"kind", e.kind},          {"image", e.image},         {"strength", e.strength},
+            {"rotation", e.rotation},  {"visible", e.visible},     {"sunHeight", e.sunHeight},
+            {"imageName", QFileInfo(e.image).fileName()}};
+}
+
+void Backend::setEnvironment(const QVariantMap &changes) {
+    RenderSettings next = m_render;
+    Environment &e = next.environment;
+    if (changes.contains("kind") && EnvironmentFile::kinds().contains(changes.value("kind").toString()))
+        e.kind = changes.value("kind").toString();
+    if (changes.contains("image")) {
+        const QString image = changes.value("image").toString();
+        if (EnvironmentFile::isLocalPath(image))
+            e.image = EnvironmentFile::resolve(image, m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath());
+    }
+    auto number = [&](const char *key, double low, double high, double *to) {
+        bool ok = false;
+        const double value = changes.value(key).toDouble(&ok);
+        if (changes.contains(key) && ok && std::isfinite(value))
+            *to = std::clamp(value, low, high);
+    };
+    number("strength", 0, Environment::maxStrength, &e.strength);
+    number("rotation", -Environment::maxRotation, Environment::maxRotation, &e.rotation);
+    number("sunHeight", 0, 90, &e.sunHeight);
+    if (changes.contains("visible"))
+        e.visible = changes.value("visible").toBool();
+    // An image environment with no image yet stays as it was until one is
+    // chosen.
+    if (e.isImage() && e.image.isEmpty())
+        return;
+    setRenderSettings(next);
+}
+
+void Backend::chooseEnvironmentImage() { choose("environment"); }
 
 void Backend::setRenderSize(int width, int height) {
     RenderSettings next = m_render;

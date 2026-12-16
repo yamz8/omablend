@@ -144,8 +144,9 @@ A render is lit by the scene's own lights once it has at least one visible
 light, with a built-in studio image dimly behind them for metal to reflect;
 a scene with no visible light gets the studio's own key light instead, so it
 is never black. (The window's material preview is lit the same way; its
-solid and wireframe views always use the studio lighting.) Lights and cameras
-are left out of every export.
+solid and wireframe views always use the studio lighting.) A sky or an image
+can light the scene instead of the studio: see "The environment" below.
+Lights, cameras and the environment are left out of every export.
 
 #### Lighting that works the first time
 
@@ -208,6 +209,71 @@ isn't background), `verdict` (`ok`, `too bright`, `too dark`) and `advice`.
 The render's settings sit at the root, all optional: `"render": {"width":
 1920, "height": 1080, "background": "#404040", "transparent": false}`
 (sizes 16 to 4096; a transparent background leaves the PNG's alpha clear).
+
+#### The environment: studio, sky or image
+
+What lights the scene from all round, and shows in metal, sits at the root
+too, all optional: `"environment": {"kind": "sky", "sunHeight": 35,
+"strength": 1, "rotation": 0, "visible": false}`. Without it the scene has
+the studio, exactly as above.
+
+- `kind`: `studio` (the default), `sky` (made by Omablend, with a sun) or
+  `image` (a panorama of your own).
+- `sunHeight`: the sky's sun, 0 (on the horizon) to 90 degrees (default 35).
+  Low suns are warm, dim and long-shadowed; high ones white.
+- `image`: an equirectangular panorama, twice as wide as it is high: a
+  Radiance `.hdr` (best), or a `.png` or `.jpg`, read as low range. A local
+  path, relative to the scene's folder; URLs are refused. OpenEXR isn't
+  read. The middle of the image faces +X, its left edge -X.
+- `strength`: scales the environment's light, 0 to 100 (default 1).
+- `rotation`: turns it about the vertical, 0 to 360 degrees. At 0 the sky's
+  sun is behind a camera that looks along -Z, a little to its right, so
+  the front is lit; 90 puts it on the right (+X), 180 ahead (backlight).
+- `visible`: shows it behind the scene instead of `background`. A
+  `transparent` background still wins.
+
+The sky's sun is a real sun light with a shadow, and it always shines;
+the scene's own lights add to it. So don't add a scene sun under a sky:
+`describe` warns of two suns. Light a sky or image scene with nothing
+else, or add the odd spot at fill strength (0.15) for an accent. An image
+is scaled so its brightest side gives about 1.2 to a matte surface facing
+it, whatever the file's own levels; it lights softly and casts no shadow.
+
+Measured on a light floor with a chrome, a glossy and a matte ball, with no
+other light (the exposure report's mean brightness; all `ok`, none blown
+out):
+
+| environment     | sun brightness, colour | mean |
+|-----------------|------------------------|------|
+| studio          | (key light)            | 0.70 |
+| sky, sunHeight 0 | 0.43, #ff8542         | 0.36 |
+| sky, 5          | 0.44, #ff8745          | 0.40 |
+| sky, 15         | 0.48, #ffa36f          | 0.46 |
+| sky, 35         | 0.64, #ffefde          | 0.56 |
+| sky, 55         | 0.76, #fff5e6          | 0.63 |
+| sky, 70 or 90   | 0.77, #fff5e6          | 0.65 |
+| image, an interior panorama | none       | 0.48 |
+| image, a sunny sky panorama | none       | 0.59 |
+
+Adding a key spot at brightness 0.5 takes sky 35 from 0.56 to 0.58 and a
+key and fill to 0.61; a scene sun of strength 0.5 to 0.69. `strength` 2
+takes sky 35 to 0.74. A visible sky counts as background in the exposure
+report, as a background colour does.
+
+Set it with `edit`'s `scene` operation, the whole environment at once
+(`null` puts the studio back):
+`{"op": "scene", "environment": {"kind": "sky", "sunHeight": 15, "rotation": 200, "visible": true}}`.
+An image that is missing or can't be read is refused there; in a file it
+only warns (`describe`, `check` and `render` all say so) and the studio
+lights the scene in its place. The window's stage panel has the same
+controls under Environment, with a file picker for the image; the material
+preview (Z) shows the same light as the render.
+
+The first render with a new sky height or image prepares its light, about
+0.1 seconds more (0.15 for a large panorama); it is kept in the user's cache folder
+(`~/.cache/omablend/environment`, at most 64 MB), so later renders take no
+longer than with the studio. Exports (.glb, .obj, .stl) leave the
+environment out and say so.
 
 ### Animation
 
@@ -429,7 +495,8 @@ degrees):
 - `clearAnimation`: `object(s)` and `frame`. Removes every key and keeps
   that frame's pose.
 - `scene`: `width`, `height`, `background`, `transparent`, `camera` (the one
-  renders come from), and `first`, `last`, `fps`.
+  renders come from), `first`, `last`, `fps`, and `environment` (the whole
+  of it, or `null` for the studio).
 
 Values go in exactly as given. A channel that has keys needs `"frame": n`,
 which sets a key there, or `"rest": true`, which changes the value under the
@@ -445,9 +512,10 @@ with no GPU: per object its size, centre, height range (`y 0.96 to 1.04`),
 what it rests on, or how far it floats above or is sunk into what is under
 it, and any small gap or clash just over its top; then what overlaps or
 touches what, what the camera sees and where in the frame (0 to 1 from the
-top left), the lights, and warnings (no camera, no light, an object below
+top left), the lights, the environment (with a sky's sun: where it shines, its
+colour and brightness), and warnings (no camera, no light, an object below
 the floor, zero-size, coincident objects, a name used twice, a camera that
-sees nothing).
+sees nothing, a missing environment image, a scene sun under a sky).
 
 Run it after every change and read it before rendering:
 

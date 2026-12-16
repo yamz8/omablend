@@ -27,12 +27,17 @@ Q3D.View3D {
     // Nothing glows: render draws the frame so a second time, to tell what
     // is bright because it glows from what is bright because it is lit.
     property bool glowOff: false
+    // Nor is the environment shown behind it: render draws that same second
+    // frame so, to tell the sky from the scene (exposure.h).
+    property bool backdropOff: false
 
     camera: renderCamera
     environment: StudioEnvironment {
+        id: sceneEnvironment
         clearColor: view.objects ? view.objects.renderBackground : "#404040"
-        backgroundMode: view.objects && view.objects.renderTransparent ? Q3D.SceneEnvironment.Transparent
-                                                                   : Q3D.SceneEnvironment.Color
+        transparent: view.objects ? view.objects.renderTransparent : false
+        // The environment shown behind the scene, unless backdropOff.
+        setting: view.objects ? Object.assign({}, view.objects.environment, view.backdropOff ? {visible: false} : {}) : ({})
         // Multisampling is done in the one frame the render takes;
         // progressive and temporal antialiasing would need several.
         antialiasingMode: Q3D.SceneEnvironment.MSAA
@@ -65,7 +70,9 @@ Q3D.View3D {
 
     // A scene with lights of its own is lit by them (see
     // Backend::sceneLit()); one without gets the material preview's studio
-    // key light, casting shadows.
+    // key light, casting shadows. A sky or an image environment takes the
+    // studio's place: the sky's sun shines whatever the scene's lights,
+    // and they add to it and to the image.
     readonly property bool sceneLit: objects ? objects.sceneLit : false
     SceneLights {
         visible: view.sceneLit
@@ -73,9 +80,14 @@ Q3D.View3D {
         fine: true
     }
     StudioLight {
-        visible: !view.sceneLit
+        visible: !view.sceneLit && sceneEnvironment.studioLit
         preview: true
         shadows: true
+        strength: sceneEnvironment.strength
+        turn: sceneEnvironment.rotation
+    }
+    EnvironmentSun {
+        environment: sceneEnvironment
     }
 
     Q3D.Repeater3D {

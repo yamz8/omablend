@@ -218,15 +218,16 @@ Item {
         anchors.fill: parent
         camera: sceneCamera
         environment: StudioEnvironment {
+            id: viewEnvironment
             clearColor: theme.background
-            backgroundMode: Q3D.SceneEnvironment.Color
             antialiasingMode: Q3D.SceneEnvironment.MSAA
             antialiasingQuality: Q3D.SceneEnvironment.High
             // The material preview lights the scene with the studio image
             // as well as the lights, metal reflects it, and what is
             // emissive glows, as in a render. The background stays the
-            // theme's.
+            // theme's unless the environment is shown behind the scene.
             preview: viewport.viewMode === "material"
+            setting: backend.environment
             sceneLit: viewport.sceneLights
             glow: (glowLoader.item as EmissionGlow)?.effect ?? null
         }
@@ -256,8 +257,16 @@ Item {
         // scene's own lights (see sceneLights above).
         StudioLight {
             objectName: "studioLight"
-            visible: !viewport.sceneLights
+            visible: viewport.viewMode !== "material" || (!viewport.sceneLights && viewEnvironment.studioLit)
             preview: viewport.viewMode === "material"
+            strength: viewEnvironment.strength
+            turn: viewEnvironment.rotation
+        }
+        // A sky's sun, in the material preview.
+        EnvironmentSun {
+            objectName: "environmentSun"
+            environment: viewEnvironment
+            shadows: false
         }
         SceneLights {
             objectName: "sceneLights"

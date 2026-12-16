@@ -129,10 +129,14 @@
 // Ids are the running app's, not the file's, so they aren't written.
 constexpr int sceneVersion = 2;
 
+// The scene's "environment" (see environment.h) sits at the root too,
+// written only when it isn't the studio as it always was.
+//
 // The file's bytes for these objects. Comparing them is also how the scene
-// tells whether it differs from what was saved.
+// tells whether it differs from what was saved. An environment image is
+// written relative to folder, the file's, when one is given.
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {},
-                       const Timing &timing = {});
+                       const Timing &timing = {}, const QString &folder = {});
 
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for

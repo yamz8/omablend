@@ -6,6 +6,8 @@
 #include <QVector3D>
 #include <QVector>
 
+#include "environment.h"
+
 // Lights and cameras: scene objects with a place and a direction but no
 // mesh. A light or camera looks along its own -Z, turned by its rotation, as
 // Qt Quick 3D's lights and cameras do, so a rotation of (-90, 0, 0) points
@@ -59,10 +61,14 @@ struct RenderSettings {
     int height = 1080;
     QColor background{"#404040"};
     bool transparent = false;
+    // What lights the scene from all around: kept with the render settings
+    // so it is undone, saved and compared with them, though the file has it
+    // at its root (see environment.h).
+    Environment environment;
 
     bool operator==(const RenderSettings &other) const {
         return width == other.width && height == other.height && background == other.background
-            && transparent == other.transparent;
+            && transparent == other.transparent && environment == other.environment;
     }
     bool operator!=(const RenderSettings &other) const { return !(*this == other); }
 };

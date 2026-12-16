@@ -16,6 +16,8 @@
 
 #include "animationrender.h"
 #include "backend.h"
+#include "environment.h"
+#include "envprobe.h"
 #include "gltfexport.h"
 #include "objexport.h"
 #include "objimport.h"
@@ -246,10 +248,28 @@ int check(const QStringList &arguments) {
                                          {"last", timing.last},
                                          {"fps", timing.fps},
                                          {"animatedObjects", animatedObjects},
-                                         {"keys", keys}}}});
+                                         {"keys", keys}}},
+               {"environment", EnvironmentFile::describe(backend.environment())}});
         return 0;
     }
     print(stdout, command.argument(1) + ": " + objectCount(backend.count()));
+    // Only a scene with an environment of its own says so, and an image that
+    // can't be read is said whatever: the scene opens, lit by the studio.
+    if (const Environment environment = backend.environment(); environment != Environment()) {
+        QString line = "  environment: " + environment.kind;
+        if (environment.isImage())
+            line += " " + environment.image;
+        if (environment.isSky())
+            line += QString(", sun %1 degrees up").arg(environment.sunHeight);
+        line += QString(", strength %1, rotation %2%3")
+                    .arg(environment.strength)
+                    .arg(environment.rotation)
+                    .arg(environment.visible ? ", visible" : "");
+        print(stdout, line);
+        if (const QString problem = EnvironmentFile::imageProblem(environment); !problem.isEmpty())
+            print(stdout, QString("  warning: the environment's image %1 is %2; renders are lit by the studio "
+                                  "instead.").arg(environment.image, problem));
+    }
     // Only a scene with animation, or a range of its own, says so.
     if (animatedObjects > 0 || timing != Timing())
         print(stdout, QString("  animation: frames %1-%2 at %3 fps, %4 animated, %5")
@@ -310,8 +330,8 @@ int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights and cameras are "
-                    "left out. A .glb of an animated scene carries its animation too, each moving object baked a key per "
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights, cameras and the "
+                    "environment are left out. A .glb of an animated scene carries its animation too, each moving object baked a key per "
                     "frame over the scene's range; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb or .stl", "<out>");
@@ -327,6 +347,19 @@ int exportScene(const QStringList &arguments) {
     QDir().mkpath(QFileInfo(output).absolutePath());
     // Lights and cameras aren't exported, so they aren't counted.
     const QVector<SceneObject> exported = meshObjects(backend.objects());
+    // The environment has no place in these formats; one that isn't the
+    // default studio is named, so nobody expects it in the file.
+    const QString environment = backend.environment().kind == "studio" ? QString() : backend.environment().kind;
+    const auto noteEnvironment = [&](QJsonObject result) {
+        if (!environment.isEmpty())
+            result.insert("environmentLeftOut", environment);
+        return result;
+    };
+    const auto sayEnvironment = [&] {
+        if (!environment.isEmpty())
+            print(stdout, QString("The scene's %1 environment is left out: the file carries objects and materials only.")
+                              .arg(environment));
+    };
     if (format != "obj") {
         const bool glb = format == "glb";
         if (!(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
@@ -357,7 +390,7 @@ int exportScene(const QStringList &arguments) {
                                                            {"frames", counts.frames},
                                                            {"fps", backend.timing().fps}});
             }
-            print(result);
+            print(noteEnvironment(result));
         } else if (glb && counts.animated > 0) {
             print(stdout, QString("Exported %1 to %2, %3 animated over %4 frames")
                               .arg(objectCount(int(exported.size())), output)
@@ -366,6 +399,8 @@ int exportScene(const QStringList &arguments) {
         } else {
             print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
         }
+        if (!command.parser.isSet("json"))
+            sayEnvironment();
         return 0;
     }
     if (!backend.exportObj(output)) {
@@ -375,16 +410,17 @@ int exportScene(const QStringList &arguments) {
     }
     const ObjCounts counts = countObj(exported);
     if (command.parser.isSet("json")) {
-        print({{"ok", true},
-               {"format", "obj"},
-               {"obj", QFileInfo(output).absoluteFilePath()},
-               {"mtl", QFileInfo(mtlPathFor(output)).absoluteFilePath()},
-               {"objects", int(exported.size())},
-               {"vertices", counts.vertices},
-               {"faces", counts.faces},
-               {"triangles", counts.triangles}});
+        print(noteEnvironment({{"ok", true},
+                               {"format", "obj"},
+                               {"obj", QFileInfo(output).absoluteFilePath()},
+                               {"mtl", QFileInfo(mtlPathFor(output)).absoluteFilePath()},
+                               {"objects", int(exported.size())},
+                               {"vertices", counts.vertices},
+                               {"faces", counts.faces},
+                               {"triangles", counts.triangles}}));
     } else {
         print(stdout, QString("Exported %1 to %2 and %3").arg(objectCount(int(exported.size())), output, mtlPathFor(output)));
+        sayEnvironment();
     }
     return 0;
 }
@@ -672,6 +708,13 @@ int render(const QStringList &arguments) {
         backend.setCurrentFrame(frame);
     SceneError::Kind problem = SceneError::None;
     QString detail;
+    // The environment's light is baked first (or found in the cache), so a
+    // file that can't be read is known before the render falls back to the
+    // studio for it.
+    const Environment environment = backend.environment();
+    QString imageProblem;
+    if (!environment.isStudio())
+        EnvironmentProbe::bakedFile(environment.kind, environment.image, environment.sunHeight, &imageProblem);
     OffscreenRenderer renderer(&backend);
     const QImage image = renderer.render(&problem, &detail);
     if (problem == SceneError::RenderNeedsGpu)
@@ -686,13 +729,25 @@ int render(const QStringList &arguments) {
     // is drawn once more with no emission (a frame of drawing, the window
     // kept), so the exposure can leave it out.
     QImage withoutGlow;
-    for (const SceneObject &object : backend.objects()) {
-        if (object.hasMesh() && object.visible && object.material.emission > 0) {
-            withoutGlow = renderer.render(image.size(), {{"glowOff", true}}, &problem, &detail);
-            break;
-        }
-    }
-    const Exposure exposure = measureExposure(image, backend.renderBackground(), backend.renderTransparent(), withoutGlow);
+    bool glows = false;
+    for (const SceneObject &object : backend.objects())
+        glows = glows || (object.hasMesh() && object.visible && object.material.emission > 0);
+    // An environment shown behind the scene is background too: that second
+    // frame is drawn with the plain background instead, which tells it from
+    // the scene, so a bright sky is never counted as blown out.
+    const bool backdrop = environment.visible && !backend.renderTransparent();
+    if (glows || backdrop)
+        withoutGlow = renderer.render(image.size(), {{"glowOff", glows}, {"backdropOff", backdrop}}, &problem, &detail);
+    Exposure exposure = measureExposure(image, backend.renderBackground(), backend.renderTransparent(), withoutGlow);
+    exposure.glowLeftOut = glows;
+    const QStringList lights = (backend.sceneLit() ? QStringList{"scene"} : QStringList())
+                         + (environment.isStudio() || !imageProblem.isEmpty()
+                                ? (backend.sceneLit() ? QStringList() : QStringList{"studio"})
+                                : QStringList{environment.kind});
+    const QString environmentNote = imageProblem.isEmpty()
+                                      ? QString()
+                                      : QString("Environment: the image %1 is %2, so the studio lit the scene in its place.")
+                                            .arg(environment.image, imageProblem);
     if (json) {
         QJsonObject result{{"ok", true},
                            {"file", backend.filePath()},
@@ -700,11 +755,15 @@ int render(const QStringList &arguments) {
                            {"width", image.width()},
                            {"height", image.height()},
                            {"camera", camera},
-                           {"lights", backend.sceneLit() ? "scene" : "studio"},
+                           {"lights", lights.join(" and ")},
                            {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
                            {"exposure", exposure.toJson()}};
         if (one)
             result.insert("frame", frame);
+        if (environment != Environment())
+            result.insert("environment", EnvironmentFile::describe(environment));
+        if (!environmentNote.isEmpty())
+            result.insert("warnings", QJsonArray{environmentNote});
         print(result);
     } else {
         print(stdout, QString("Rendered %1 from %2 at %3x%4%5")
@@ -715,6 +774,8 @@ int render(const QStringList &arguments) {
         print(stdout, exposure.line());
         if (const QString advice = exposure.advice(); !advice.isEmpty())
             print(stdout, advice);
+        if (!environmentNote.isEmpty())
+            print(stdout, environmentNote);
     }
     return 0;
 }

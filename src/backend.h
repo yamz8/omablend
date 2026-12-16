@@ -246,6 +246,9 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(int renderHeight READ renderHeight NOTIFY renderSettingsChanged)
     Q_PROPERTY(QColor renderBackground READ renderBackground NOTIFY renderSettingsChanged)
     Q_PROPERTY(bool renderTransparent READ renderTransparent NOTIFY renderSettingsChanged)
+    // The environment (environment.h) as a map of its fields, the image
+    // absolute, for the window.
+    Q_PROPERTY(QVariantMap environment READ environmentMap NOTIFY renderSettingsChanged)
     // Whether a render is being written to its file.
     Q_PROPERTY(bool savingRender READ savingRender NOTIFY savingRenderChanged)
 
@@ -606,6 +609,16 @@ public:
     Q_INVOKABLE void setRenderBackground(const QColor &color);
     Q_INVOKABLE void setRenderTransparent(bool transparent);
     void setRenderSettings(const RenderSettings &settings);
+    // The environment: setEnvironment() changes the fields given (kind,
+    // image, strength, rotation, visible, sunHeight), as a step, numbers
+    // clamped to their range; an image path is resolved against the
+    // scene's folder and a URL is ignored. chooseEnvironmentImage() asks
+    // for an image through the file dialog and makes it the environment;
+    // finished("environment", ok) follows.
+    Environment environment() const { return m_render.environment; }
+    QVariantMap environmentMap() const;
+    Q_INVOKABLE void setEnvironment(const QVariantMap &changes);
+    Q_INVOKABLE void chooseEnvironmentImage();
 
     // Rendering. The window draws the image (Qt Quick 3D needs the GPU and
     // the window's scene graph); the scene decides whether it may and

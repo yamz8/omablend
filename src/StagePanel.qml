@@ -285,6 +285,12 @@ ColumnLayout {
         }
     }
 
+    // What lights the scene all round: the scene's, as the render is.
+    EnvironmentSection {
+        Layout.fillWidth: true
+        keyHome: stage.keyHome
+    }
+
     // A hex colour with or without its #, six digits or three, or null.
     function hexColor(text) {
         let hex = text.trim().replace(/^#/, "")

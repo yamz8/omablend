@@ -27,6 +27,8 @@
         <file alias="StatusLine.qml">StatusLine.qml</file>
         <file alias="StudioEnvironment.qml">StudioEnvironment.qml</file>
         <file alias="StudioLight.qml">StudioLight.qml</file>
+        <file alias="EnvironmentSun.qml">EnvironmentSun.qml</file>
+        <file alias="EnvironmentSection.qml">EnvironmentSection.qml</file>
         <file alias="EmissionGlow.qml">EmissionGlow.qml</file>
         <file alias="emission.augment">emission.augment</file>
         <file alias="glowdownsample.frag">glowdownsample.frag</file>

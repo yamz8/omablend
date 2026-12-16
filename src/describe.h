@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "animation.h"
+#include "environment.h"
 
 struct SceneObject;
 
@@ -37,6 +38,8 @@ struct DescribeOptions {
     // The render's size, whose aspect is the camera's frustum's.
     int renderWidth = 1920;
     int renderHeight = 1080;
+    // What lights the scene all round, reported as "environment".
+    Environment environment;
 };
 
 // The scene described at the frame, as `describe --json` prints it. file is

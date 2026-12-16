@@ -29,6 +29,12 @@ public:
         Q_UNUSED(suggestedPath);
         emit failed(QString());
     }
+    // A panorama to light the scene with (.hdr, .png or .jpg); the same
+    // default.
+    virtual void openEnvironmentImage(const QString &folder) {
+        Q_UNUSED(folder);
+        emit failed(QString());
+    }
     // Where to save a rendered animation, as MP4; the same default.
     virtual void saveVideo(const QString &suggestedPath) {
         Q_UNUSED(suggestedPath);

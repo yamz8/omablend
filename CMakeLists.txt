@@ -40,6 +40,13 @@ foreach(test omablend_tests scene_tests viewport_tests flow_tests stage_tests)
   set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endforeach()
 
+# The environment: its field, the probes baked for a sky or an image and
+# their cache, and the field through edit, describe and the window.
+add_executable(environment_tests tests/environment_tests.cpp src/resources.qrc)
+target_link_libraries(environment_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME environment_tests COMMAND environment_tests)
+set_tests_properties(environment_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Edit mode: the mesh operations, and the window driven in edit mode.
 add_executable(edit_tests tests/edit_tests.cpp src/resources.qrc)
 target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)

@@ -1,6 +1,7 @@
 #include "sceneops.h"
 
 #include <QColor>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonObject>
 #include <QMatrix4x4>
@@ -12,6 +13,7 @@
 
 #include "agentcommands.h"
 #include "backend.h"
+#include "environment.h"
 #include "lightlevel.h"
 #include "picking.h"
 #include "shownscene.h"
@@ -49,6 +51,7 @@ enum class Type {
     ModifierType,
     Axes,         // [bool, bool, bool]
     Index,        // A whole number, counting from the end when negative.
+    Environment,  // The scene's environment as the file has it, or null.
 };
 
 struct Field {
@@ -186,7 +189,12 @@ const QVector<OpSpec> &specs() {
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
-                       {"fps", Type::Whole, Timing::minFps, Timing::maxFps, "default 24"}},
+                       {"fps", Type::Whole, Timing::minFps, Timing::maxFps, "default 24"},
+                       {"environment", Type::Environment, 0, 0,
+                        "what lights the scene all round, replacing what it had: kind studio (the default), sky "
+                        "(sunHeight 0 to 90, default 35) or image (image: an .hdr, .png or .jpg, relative to the "
+                        "scene's folder); each with strength 0 to 100 (default 1), rotation -360 to 360 degrees "
+                        "about Y and visible (shown behind the scene, default false); null for the studio"}},
                       "{\"op\": \"scene\", \"width\": 1280, \"height\": 720, \"camera\": \"Camera\"}"};
         return ops;
     }();
@@ -293,6 +301,7 @@ QString typeText(const Field &field) {
     case Type::ModifierType: return modifierNames().join("|");
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
+    case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
     }
     return {};
 }
@@ -583,6 +592,19 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             return fail("[x, y, z], each true or false");
         return true;
     }
+    case Type::Environment: {
+        if (value.isNull())
+            return true;
+        ::Environment environment;
+        QString wrong;
+        if (!value.isObject())
+            return fail("an object like {\"kind\": \"sky\", \"sunHeight\": 35}, or null for the studio");
+        if (!EnvironmentFile::fromJson(value, &environment, &wrong)) {
+            *why = QString("environment has no valid %1: %2").arg(wrong.mid(QString("environment ").size()), shown(value));
+            return false;
+        }
+        return true;
+    }
     }
     return true;
 }
@@ -852,7 +874,8 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     if (name == "scene") {
         if (op->size() == 1) {
-            *why = "scene changes nothing: give width, height, background, transparent, camera, first, last or fps";
+            *why = "scene changes nothing: give width, height, background, transparent, camera, first, last, fps or "
+                   "environment";
             return false;
         }
         if (op->contains("first") && op->contains("last") && op->value("last").toInt() < op->value("first").toInt()) {
@@ -1655,6 +1678,23 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
         color(op.value("background"), &render.background);
     if (op.contains("transparent"))
         render.transparent = op.value("transparent").toBool();
+    if (op.contains("environment")) {
+        // The whole environment, as the file has it; its image read from
+        // the scene's folder, and there now.
+        ::Environment environment;
+        QString field;
+        if (!op.value("environment").isNull())
+            EnvironmentFile::fromJson(op.value("environment"), &environment, &field);
+        const QString folder = backend.filePath().isEmpty() ? QString() : QFileInfo(backend.filePath()).absolutePath();
+        const QString given = environment.image;
+        environment.image = EnvironmentFile::resolve(environment.image, folder);
+        if (const QString problem = EnvironmentFile::imageProblem(environment); !problem.isEmpty()) {
+            *error = QString("environment: the image %1 is %2 (looked for %3; a relative path is from the scene's "
+                             "folder)").arg(given, problem, environment.image);
+            return false;
+        }
+        render.environment = environment;
+    }
     backend.setRenderSettings(render);
     backend.setCurrentFrame(backend.firstFrame());
     return true;
