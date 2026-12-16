@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include "backend.h"
+#include "depthoffield.h"
 #include "lights.h"
 #include "modifiers.h"
 #include "picking.h"
@@ -735,9 +736,15 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                 light.insert("angle", typed(object.spotAngle));
             entry.insert("light", light);
         } else if (object.isCamera()) {
-            entry.insert("camera", QJsonObject{{"fieldOfView", typed(object.fieldOfView)},
-                                               {"renders", row == cameraRow},
-                                               {"direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1}))}});
+            QJsonObject camera{{"fieldOfView", typed(object.fieldOfView)},
+                               {"renders", row == cameraRow},
+                               {"direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1}))}};
+            // Depth of field, when set (see depthoffield.h).
+            if (object.focus > 0)
+                camera.insert("focus", typed(object.focus));
+            if (object.blur > 0)
+                camera.insert("blur", typed(object.blur));
+            entry.insert("camera", camera);
         }
         objects << entry;
     }
@@ -765,7 +772,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("distance", clean((shapes[row].box.center() - frustum.position).length()));
             sees << entry;
         }
-        cameraJson = QJsonObject{
+        QJsonObject cameraEntry{
             {"index", cameraRow},
             {"name", camera.name},
             {"position", vec(camera.position)},
@@ -781,6 +788,57 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             {"note", "Whether an object's mesh is inside the camera's frustum only, not whether something in front "
                      "hides it. screen is the box it covers in the render, 0 to 1 from the top left, cut to the "
                      "frame; distance is from the camera to the middle of its bounds."}};
+        // Depth of field: where the camera focuses, what is there, and how
+        // deep the sharp part of the picture is (see depthoffield.h).
+        if (camera.blur > 0) {
+            const double focus = focusOf(shown, camera);
+            const SharpRange range = sharpRange(camera.blur, focus, camera.fieldOfView);
+            QJsonArray atFocus, inFocus, depths;
+            for (int row = 0; row < count; ++row) {
+                if (!shapes[row].mesh || !shapes[row].visible || views[row].inView == "none"
+                    || shapes[row].world.vertices.isEmpty())
+                    continue;
+                double nearest = std::numeric_limits<double>::max(), farthest = -nearest;
+                for (const QVector3D &vertex : shapes[row].world.vertices) {
+                    const double depth = depthAlong(camera, vertex);
+                    nearest = std::min(nearest, depth);
+                    farthest = std::max(farthest, depth);
+                }
+                nearest = std::max(nearest, double(describeClipNear));
+                if (farthest < nearest)
+                    continue;
+                const double middle = std::max(depthAlong(camera, shapes[row].box.center()), double(describeClipNear));
+                const double blur = circleOfConfusion(camera.blur, focus, camera.fieldOfView, middle);
+                QJsonObject entry = ref(stored, row);
+                entry.insert("depth", QJsonArray{clean(nearest), clean(farthest)});
+                entry.insert("blur", clean(blur));
+                depths << entry;
+                if (nearest <= focus && farthest >= focus)
+                    atFocus << ref(stored, row);
+                // Its middle near enough sharp: a floor the focus plane
+                // crosses far from its middle doesn't count.
+                if (blur <= focusedCircle)
+                    inFocus << ref(stored, row);
+            }
+            cameraEntry.insert("depthOfField",
+                               QJsonObject{{"focus", clean(focus)},
+                                           {"focusSet", camera.focus > 0},
+                                           {"blur", typed(camera.blur)},
+                                           {"sharp", QJsonArray{clean(range.near), std::isinf(range.far) ? QJsonValue() : QJsonValue(clean(range.far))}},
+                                           {"atFocus", atFocus},
+                                           {"inFocus", inFocus},
+                                           {"objects", depths},
+                                           {"note", QString("focus is the distance along the view that is sharp; sharp is the depth "
+                                                            "range blurred less than %1 of the picture's height (null far: to the "
+                                                            "horizon); atFocus are the objects the focus plane cuts, inFocus those "
+                                                            "whose middle is blurred less than %2; each object's depth is its "
+                                                            "nearest and farthest along the view, and blur how wide its middle is "
+                                                            "blurred, as a share of the picture's height: "
+                                                            "blur * |depth - focus| / (2 * depth * focus * tan(fov / 2)).")
+                                                        .arg(sharpCircle)
+                                                        .arg(focusedCircle)}});
+        }
+        cameraJson = cameraEntry;
     }
 
     QJsonArray lights;
@@ -817,6 +875,15 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     if (cameraRow < 0)
         warnings << warning("no-camera", "The scene has no camera: render has nothing to render from. Add an object "
                                          "of kind camera.");
+    if (cameraJson.isObject() && cameraJson.toObject().contains("depthOfField")) {
+        const QJsonObject depth = cameraJson.toObject().value("depthOfField").toObject();
+        if (depth.value("inFocus").toArray().isEmpty() && !depth.value("objects").toArray().isEmpty())
+            warnings << warning("nothing-in-focus",
+                                QString("The camera %1 focuses %2 ahead, and nothing it sees is in focus there: every object "
+                                        "is blurred. Focus it on one: {\"op\": \"set\", \"object\": %3, \"focus\": \"<name>\"}.")
+                                    .arg(refPlain(stored, cameraRow), QString::number(depth.value("focus").toDouble()), QString::number(cameraRow)),
+                                QJsonArray{ref(stored, cameraRow)});
+    }
     // The environment lights the scene too (environment.h): a sky or an
     // image is light enough on its own, and a sky has a sun of its own.
     const Environment &environment = options.environment;
@@ -1155,6 +1222,20 @@ QString describeText(const QJsonObject &d) {
                      .arg(refText(c), vecText(c.value("position")), vecText(c.value("direction")),
                           num(c.value("fieldOfView").toDouble()), num(c.value("horizontalFieldOfView").toDouble()));
         lines << "  sees " + (seen.isEmpty() ? QString("nothing") : seen.join(", "));
+        if (c.value("depthOfField").isObject()) {
+            const QJsonObject f = c.value("depthOfField").toObject();
+            const QJsonArray sharp = f.value("sharp").toArray();
+            QStringList blurs;
+            for (const QJsonValue &value : f.value("objects").toArray())
+                blurs << QString("%1 %2").arg(refText(value.toObject()), num(value.toObject().value("blur").toDouble()));
+            lines << QString("  depth of field: blur %1, focus %2%3 (%4), sharp from %5 to %6")
+                         .arg(num(f.value("blur").toDouble()), num(f.value("focus").toDouble()),
+                              f.value("focusSet").toBool() ? QString() : QString(" (none set: what is in the middle)"),
+                              f.value("atFocus").toArray().isEmpty() ? QString("nothing there") : "on " + refsText(f.value("atFocus").toArray()),
+                              num(sharp[0].toDouble()), sharp[1].isNull() ? QString("the horizon") : num(sharp[1].toDouble()));
+            if (!blurs.isEmpty())
+                lines << "  blurred by (share of the picture's height): " + blurs.join(", ");
+        }
         if (!c.value("misses").toArray().isEmpty())
             lines << "  misses " + refsText(c.value("misses").toArray());
         lines << "  (frustum only, not what hides what; screen 0 to 1 from the top left)";

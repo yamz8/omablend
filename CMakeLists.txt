@@ -76,6 +76,13 @@ foreach(test animation_tests timeline_tests sequence_tests gltfanim_tests keyfra
   set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endforeach()
 
+# Depth of field: the camera's focus and blur, the circle of confusion, and
+# the lens's points and averaging on made-up images.
+add_executable(dof_tests tests/dof_tests.cpp src/resources.qrc)
+target_link_libraries(dof_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME dof_tests COMMAND dof_tests)
+set_tests_properties(dof_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The command line as an agent uses it: the built binary, run with no display
 # and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
 add_executable(cli_tests tests/cli_tests.cpp)

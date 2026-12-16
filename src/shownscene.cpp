@@ -17,6 +17,8 @@ Pose restPose(const SceneObject &object) {
     pose.emission = object.material.emission;
     pose.strength = object.strength;
     pose.fieldOfView = object.fieldOfView;
+    pose.focus = object.focus;
+    pose.blur = object.blur;
     pose.visible = object.visible;
     return pose;
 }
@@ -31,6 +33,8 @@ void setPose(SceneObject *object, const Pose &pose) {
     object->material.emission = pose.emission;
     object->strength = pose.strength;
     object->fieldOfView = pose.fieldOfView;
+    object->focus = pose.focus;
+    object->blur = pose.blur;
     object->visible = pose.visible;
 }
 

@@ -3,6 +3,7 @@
 #include <qqml.h>
 
 #include "envprobe.h"
+#include "lensrender.h"
 #include "orbitcamera.h"
 #include "studioprobe.h"
 #include "meshgeometry.h"
@@ -21,4 +22,5 @@ void registerQmlTypes() {
     qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
+    qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
 }

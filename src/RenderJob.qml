@@ -1,4 +1,5 @@
 import QtQuick
+import Omablend
 
 // F12's render in the window: RenderScene drawn behind the viewport at the
 // render's size, out of sight, grabbed once it has drawn, and handed to the
@@ -23,8 +24,16 @@ Item {
     }
     // The backend has answered for the render: saved, dropped or failed.
     function done() {
+        lens.cancel()
         loader.active = false
         frames.count = 0
+    }
+
+    // A camera with a blur is drawn through its lens, a frame for each
+    // point on it, and the average handed over instead (see lensrender.h).
+    LensRender {
+        id: lens
+        onFinished: image => backend.chooseSaveRender(image)
     }
 
     Loader {
@@ -53,6 +62,8 @@ Item {
             const scale = Screen.devicePixelRatio
             const size = Qt.size(backend.renderWidth / scale, backend.renderHeight / scale)
             const view = loader.item as Item
+            if (view && lens.start(view, backend, size, backend.renderHeight))
+                return
             if (!view || !view.grabToImage(result => backend.chooseSaveRender(result.image), size))
                 backend.chooseSaveRender(undefined)
         }

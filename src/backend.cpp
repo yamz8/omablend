@@ -16,6 +16,7 @@
 #include <memory>
 #include <utility>
 
+#include "depthoffield.h"
 #include "filepicker.h"
 #include "gltfexport.h"
 #include "meshes.h"
@@ -448,6 +449,8 @@ QVariantMap Backend::toMap(int row) const {
                     {"spotAngle", object.spotAngle},
                     {"castsShadow", object.castsShadow},
                     {"fieldOfView", object.fieldOfView},
+                    {"focus", object.focus},
+                    {"blur", object.blur},
                     {"activeCamera", object.id == m_stage.activeCamera},
                     {"parentId", parentOf(object.id)},
                     {"parentName", rowOf(object.parent) >= 0 ? m_objects[rowOf(object.parent)].name : QString()}};
@@ -2900,7 +2903,11 @@ bool Backend::insertKey(const QString &channel) {
             // A light's or a camera's scale is never used.
             if (channel.isEmpty() && c == Channel::Scale && !object.hasMesh())
                 continue;
-            any |= setKey(&object.tracks, c, m_frame, channelValue(own, c), easeAt(object.tracks, c, m_frame));
+            QVector3D value = channelValue(own, c);
+            // A camera with no focus set keys the one it renders with.
+            if (c == Channel::Focus && value.x() < minFocus)
+                value.setX(float(autoFocus(objects(), objects()[rowOf(object.id)])));
+            any |= setKey(&object.tracks, c, m_frame, value, easeAt(object.tracks, c, m_frame));
         }
         return any;
     });

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "environment.h"
+#include "depthoffield.h"
 #include "meshedit.h"
 #include "meshes.h"
 
@@ -135,6 +136,11 @@ void writeStaging(const SceneObject &object, QJsonObject *entry) {
             camera.insert("fov", shortest(object.fieldOfView));
         if (object.activeCamera)
             camera.insert("active", true);
+        // Depth of field, only when set (see depthoffield.h).
+        if (object.focus > 0)
+            camera.insert("focus", shortest(object.focus));
+        if (object.blur > 0)
+            camera.insert("blur", shortest(object.blur));
         if (!camera.isEmpty())
             entry->insert("camera", camera);
     }
@@ -180,6 +186,16 @@ bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) 
         if (settings.contains("active") && !settings.value("active").isBool())
             return false;
         object->activeCamera = settings.value("active").toBool(false);
+        // Compared as written, so 0.05 itself is in range though it is a
+        // hair under the float nearest it.
+        const QJsonValue focus = settings.value("focus");
+        if (settings.contains("focus")
+            && (!focus.isDouble() || !(focus.toDouble() >= minFocus && focus.toDouble() <= maxFocus)))
+            return false;
+        if (settings.contains("focus"))
+            object->focus = float(focus.toDouble());
+        if (settings.contains("blur") && !numberIn(settings.value("blur"), 0, maxBlur, &object->blur))
+            return false;
     }
     return true;
 }
@@ -312,6 +328,12 @@ void channelRange(Channel channel, float *low, float *high) {
         break;
     case Channel::FieldOfView:
         *low = minFieldOfView, *high = maxFieldOfView;
+        break;
+    case Channel::Focus:
+        *low = minFocus, *high = maxFocus;
+        break;
+    case Channel::Blur:
+        *low = 0, *high = maxBlur;
         break;
     default:
         break;

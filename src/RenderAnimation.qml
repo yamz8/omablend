@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Omablend
 
 // Renders the scene's animation in the window, as an image sequence or an
 // MP4: a dialog that says what will be rendered (the range, the speed and
@@ -119,8 +120,25 @@ Item {
             const scale = Screen.devicePixelRatio
             const size = Qt.size(job.scene.renderWidth / scale, job.scene.renderHeight / scale)
             const view = loader.item as Item
+            if (view && lens.start(view, job.scene, size, job.scene.renderHeight)) {
+                lens.frame = frame
+                return
+            }
             if (!view || !view.grabToImage(result => job.render.submitFrame(frame, result.image), size))
                 job.render.submitFrame(frame, undefined)
+        }
+    }
+    // A camera with a blur: each frame drawn through its lens and averaged
+    // (see lensrender.h), as F12's render is.
+    LensRender {
+        id: lens
+        property int frame: -1
+        onFinished: image => job.render.submitFrame(frame, image)
+    }
+    Connections {
+        target: job.render
+        function onFinished() {
+            lens.cancel()
         }
     }
 

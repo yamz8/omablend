@@ -70,6 +70,10 @@ struct SceneObject {
     float spotAngle = 45;    // A spot's cone, edge to edge, in degrees.
     bool castsShadow = true;
     float fieldOfView = 50;  // Vertical, in degrees.
+    // A camera's depth of field (see depthoffield.h): the distance along its
+    // view that is sharp, 0 for none set, and the lens's width, 0 for off.
+    float focus = 0;
+    float blur = 0;
     // The camera chosen to render from; with none chosen, the first is.
     bool activeCamera = false;
     // The id of the object this one is parented to, or 0 for none (ids
@@ -100,7 +104,8 @@ struct SceneObject {
         return parent == other.parent && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
-            && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && activeCamera == other.activeCamera
+            && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
+            && blur == other.blur && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
@@ -589,6 +594,14 @@ public:
     Q_INVOKABLE void setSpotAngle(const QList<int> &ids, double degrees);
     Q_INVOKABLE void setCastsShadow(const QList<int> &ids, bool casts);
     Q_INVOKABLE void setFieldOfView(const QList<int> &ids, double degrees);
+    // A camera's depth of field (see depthoffield.h and backendlens.cpp),
+    // each keyed like the field of view. A blur turned on with no focus set
+    // focuses where autoFocus() does, in the same step. focusOn() focuses
+    // the camera on the middle of another object, false when that is
+    // behind it or either isn't there.
+    Q_INVOKABLE void setFocus(const QList<int> &ids, double distance);
+    Q_INVOKABLE void setBlur(const QList<int> &ids, double amount);
+    Q_INVOKABLE bool focusOn(int cameraId, int targetId);
     // Whether there is a camera to look through; with none it says so in
     // `error`.
     Q_INVOKABLE bool lookThroughCamera();

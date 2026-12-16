@@ -13,6 +13,7 @@
 #include <memory>
 
 #include "backend.h"
+#include "lensrender.h"
 #include "qmltypes.h"
 
 namespace {
@@ -154,6 +155,24 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
     }
     if (drawsInSoftware())
         return fail(SceneError::RenderNeedsGpu);
+    // A camera with a blur is drawn through its lens, a frame for each
+    // point on it, and averaged; one without is grabbed once, as before.
+    if (w.view->property("lensOn").isValid()) {
+        LensRender lens;
+        QImage averaged;
+        bool finished = false;
+        QObject::connect(&lens, &LensRender::finished, &w.window, [&](const QVariant &image) {
+            averaged = image.value<QImage>();
+            finished = true;
+        });
+        if (lens.start(w.view, m_scene, size, size.height())) {
+            if (!waitFor([&] { return finished || w.failed; }, 600000) || averaged.isNull()) {
+                lens.cancel();
+                return fail(SceneError::RenderFailed);
+            }
+            return averaged;
+        }
+    }
     QSharedPointer<QQuickItemGrabResult> grab = w.view->grabToImage(size);
     bool ready = false;
     if (grab)

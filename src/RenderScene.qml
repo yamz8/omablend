@@ -31,7 +31,16 @@ Q3D.View3D {
     // frame so, to tell the sky from the scene (exposure.h).
     property bool backdropOff: false
 
-    camera: renderCamera
+    // Depth of field: LensRender (lensrender.h) draws the frame once for
+    // each point on the lens, with the eye moved by lensShift (in scene
+    // units, along the camera's own right and up) and the view sheared so
+    // the plane lensFocus ahead stays where it was. Off, the camera is the
+    // plain one.
+    property bool lensOn: false
+    property real lensFocus: 5
+    property vector2d lensShift: Qt.vector2d(0, 0)
+
+    camera: lensOn ? lensCamera : renderCamera
     environment: StudioEnvironment {
         id: sceneEnvironment
         clearColor: view.objects ? view.objects.renderBackground : "#404040"
@@ -66,6 +75,27 @@ Q3D.View3D {
         fieldOfViewOrientation: Q3D.PerspectiveCamera.Vertical
         clipNear: 0.05
         clipFar: 500
+    }
+    // The eye on the lens: placed and turned as the camera, moved across
+    // its view, and its frustum's window at the near plane slid back by as
+    // much as the move comes to there at the focus's distance, so what lies
+    // at lensFocus is drawn where the plain camera draws it.
+    Q3D.Node {
+        position: renderCamera.position
+        eulerRotation: renderCamera.eulerRotation
+        Q3D.FrustumCamera {
+            id: lensCamera
+            readonly property real halfHeight: clipNear * Math.tan(renderCamera.fieldOfView * Math.PI / 360)
+            readonly property real halfWidth: halfHeight * view.width / Math.max(1, view.height)
+            readonly property real slide: clipNear / Math.max(0.001, view.lensFocus)
+            position: Qt.vector3d(view.lensShift.x, view.lensShift.y, 0)
+            left: -halfWidth - view.lensShift.x * slide
+            right: halfWidth - view.lensShift.x * slide
+            bottom: -halfHeight - view.lensShift.y * slide
+            top: halfHeight - view.lensShift.y * slide
+            clipNear: renderCamera.clipNear
+            clipFar: renderCamera.clipFar
+        }
     }
 
     // A scene with lights of its own is lit by them (see

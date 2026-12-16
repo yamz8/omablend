@@ -323,5 +323,10 @@
   "The first or last frame": "Første eller sidste billede",
   "The frame before or after": "Billedet før eller efter",
   "The key before or after": "Nøglen før eller efter",
-  "Render the animation to a video or a PNG per frame": "Gengiv animationen som video eller en PNG pr. billede"
+  "Render the animation to a video or a PNG per frame": "Gengiv animationen som video eller en PNG pr. billede",
+  "Blur": "Sløring",
+  "Focus distance": "Fokusafstand",
+  "Focus on %1": "Fokusér på %1",
+  "To focus on an object, select it, then Shift-click the camera.": "Vælg et objekt og Shift-klik derefter på kameraet for at fokusere på det.",
+  "Focus (automatic)": "Fokus (automatisk)"
 }

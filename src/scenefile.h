@@ -51,7 +51,10 @@
 //    "camera": {"fov": 50, "active": true}}
 //
 // "angle" is a spot's alone. At most one camera is active; with none, the
-// first is. The scene's render settings sit beside the objects, written only
+// first is. A camera may also have depth of field (see depthoffield.h):
+// "focus", the distance along its view that is sharp (0.05 to 10000), and
+// "blur", the lens's width in scene units (0, off, to 10), each written
+// only when set; an older Omablend opens the file without the blur. The scene's render settings sit beside the objects, written only
 // when they aren't the defaults (1920 by 1080 on #404040):
 //
 //   "render": {"width": 1280, "height": 720, "background": "#202020",
@@ -110,10 +113,11 @@
 //
 // A channel is "position", "rotation", "scale" (any object), "color" (an
 // object with a mesh, or a light), "metallic", "roughness", "emission" (an
-// object with a mesh), "strength" (a light), "fov" (a camera) or "visible"
-// (any object). Position, rotation, scale and colour keys hold three
-// numbers, the rest one: colour parts, metallic and roughness 0 to 1,
-// emission 0 to 1000, strength 0 to 1000, fov 5 to 150, visible 0 or 1
+// object with a mesh), "strength" (a light), "fov", "focus", "blur" (a
+// camera) or "visible" (any object). Position, rotation, scale and colour
+// keys hold three numbers, the rest one: colour parts, metallic and
+// roughness 0 to 1, emission 0 to 1000, strength 0 to 1000, fov 5 to 150,
+// focus 0.05 to 10000, blur 0 to 10, visible 0 or 1
 // (true and false are read too); rotation is degrees as keyed, never
 // wrapped. A key's "ease" ("constant", "linear" or "smooth") is how the
 // value goes on to the next key, smooth when left out. A key's frame is a

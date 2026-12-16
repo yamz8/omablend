@@ -2084,6 +2084,40 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void theCameraPanelSetsDepthOfField() {
+        Flow w;
+        QVERIFY(w.load());
+        const int ball = w.backend.add("sphere");
+        w.backend.setTransform(ball, {0, 0.5f, -3}, {}, {1, 1, 1});
+        const int camera = w.backend.add("camera");
+        w.backend.setTransform(camera, {0, 0.5f, 3}, {}, {1, 1, 1});
+        QTest::qWait(50);
+        // A focus never set reads as automatic; a blur sets it where the
+        // render would focus, in one undoable step.
+        QVERIFY(w.item("blurField")->isVisible());
+        QVERIFY(!w.item("focusOnButton")->isVisible());
+        QVERIFY(w.item("focusOnHint")->isVisible());
+        w.edit("blurField", "0.5");
+        QCOMPARE(w.backend.get(camera).value("blur").toFloat(), 0.5f);
+        QVERIFY(std::abs(w.backend.get(camera).value("focus").toFloat() - 5.5f) < 1e-3f);
+        w.backend.undo();
+        QCOMPARE(w.backend.get(camera).value("focus").toFloat(), 0.0f);
+        w.backend.redo();
+        w.edit("focusField", "2.25");
+        QCOMPARE(w.backend.get(camera).value("focus").toFloat(), 2.25f);
+        // The ball, then the camera too: the camera is the one shown, and
+        // it focuses on the ball's middle.
+        w.backend.select(ball);
+        w.backend.toggleSelected(camera);
+        QTest::qWait(50);
+        QVERIFY(w.item("focusOnButton")->isVisible());
+        QCOMPARE(w.text("focusOnButton"), QString("Focus on Sphere"));
+        // Pressed as the keyboard would, as it may sit below the panel's fold.
+        QVERIFY(QMetaObject::invokeMethod(w.item("focusOnButton"), "click"));
+        QCOMPARE(w.backend.get(camera).value("focus").toFloat(), 6.0f);
+        QVERIFY(w.clean());
+    }
+
     void zeroLooksThroughTheCamera() {
         Flow w;
         QVERIFY(w.load());

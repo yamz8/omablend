@@ -139,6 +139,7 @@ Every field of `light` and `camera` is optional:
 - `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
 - `camera.active`: the camera renders come from; at most one. With none
   marked, the first camera renders.
+- `camera.focus` and `camera.blur`: depth of field, below.
 
 A render is lit by the scene's own lights once it has at least one visible
 light, with a built-in studio image dimly behind them for metal to reflect;
@@ -275,6 +276,44 @@ The first render with a new sky height or image prepares its light, about
 longer than with the studio. Exports (.glb, .obj, .stl) leave the
 environment out and say so.
 
+#### Depth of field
+
+A camera can blur what is nearer or farther than where it focuses, as a
+real lens does: `"camera": {"focus": 5.1, "blur": 0.5}`. `blur` is the
+lens's width in scene units (0, the default, is off; up to 10); `focus` the
+distance along the camera's view that is sharp (0.05 to 10000). Set them
+with `edit`, which takes the focus as a distance, an object's name, a point
+`[x, y, z]`, or `{"object": 3}` by index, and stores the distance to the
+middle of the object or to the point:
+`{"op": "set", "object": "Camera", "focus": "Vase", "blur": 0.5}`. A blur
+with no focus set focuses on what is in the middle of the picture.
+
+A point at the distance d along the view is spread over a disc this wide,
+as a share of the picture's height (fov the vertical field of view):
+
+    blur × |d − focus| / (2 × d × focus × tan(fov / 2))
+
+With the focus 5 away (where a new camera stands) and fov 50: blur 0.25 is
+gentle, 0.5 blurs what is twice as far over 5.4% of the height (a product
+shot's soft background), 1 is strong. The same blur in a scene built ten
+times smaller blurs ten times as much, so scale it with the scene.
+`describe` gives, for a camera with a blur, the focus, what it cuts
+(`atFocus`), the depths that stay sharp, and how blurred each object it sees
+is, and warns `nothing-in-focus` when no object is; check it before
+rendering.
+
+The blur is real, not painted on: `render` draws the picture many times
+through different points of the lens and averages them, so edges, shadows,
+glow and a transparent background all blur right. It costs: from 16 frames
+for a slight blur to 256 for a strong one (a floor running up to the camera
+counts), each about 16 ms at 640x360 and 70 ms at 1920x1080 on a laptop
+GPU, so a strong blur takes about 5 s at 640x360 and 20 s at 1920x1080 (a
+scene that glows, twice that, for the exposure). Try it at `--size 640x360`,
+and render an animation's frames at the final size only once the look is
+settled. `look` never blurs. `focus` and `blur` can be keyed like `fov`, for
+a focus pull: `{"op": "key", "object": "Camera", "channel": "focus", "keys":
+[{"frame": 1, "value": 2.5}, {"frame": 48, "value": 9}]}`.
+
 ### Animation
 
 Objects can be animated with keyframes. The scene's frame range and speed
@@ -300,7 +339,7 @@ key per frame:
 
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
-  mesh; `strength` on a light; `fov` on a camera.
+  mesh; `strength` on a light; `fov`, `focus` and `blur` on a camera.
 - `value` is three numbers for position, rotation, scale and color (each
   colour part 0 to 1), one number for the rest, in the same ranges as the
   object's own fields; `visible` is 0 or 1.
@@ -468,7 +507,8 @@ degrees):
   point, spot, camera), `name`, `position`, `rotation`, `scale` (a number or
   [x, y, z]), `color`, `metallic`, `roughness`, `emission`, `shading`,
   `visible`, `strength` (or `brightness`: see "Lighting that works the first
-  time"), `angle`, `shadows`, `fov`, `active`, `parent`,
+  time"), `angle`, `shadows`, `fov`, `active`, `focus` and `blur` (see
+  "Depth of field"), `parent`,
   `modifiers` (a list, as in the file), and `mesh` ({"vertices", "faces"})
   for kind mesh. Meshes start at [0, 0, 0], centred; lights and cameras start
   where the window puts them.

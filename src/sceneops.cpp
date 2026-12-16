@@ -14,6 +14,7 @@
 #include "agentcommands.h"
 #include "backend.h"
 #include "environment.h"
+#include "depthoffield.h"
 #include "lightlevel.h"
 #include "picking.h"
 #include "shownscene.h"
@@ -44,6 +45,7 @@ enum class Type {
     Ease,
     Mesh,
     Target,       // [x, y, z] or an object.
+    Focus,        // A distance, [x, y, z], a name, or {"object": index or name}.
     Modifiers,    // A list of modifiers to add.
     Keys,         // A list of {"frame", "value", "ease"}.
     Value,        // A key's value: its shape is the channel's.
@@ -90,6 +92,10 @@ QVector<Field> lookFields() {
         {"shadows", Type::Bool, 0, 0, "light; default true"},
         {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
         {"active", Type::True, 0, 0, "camera: the one renders come from"},
+        {"focus", Type::Focus, minFocus, maxFocus,
+         "camera: the distance along its view that is sharp; a point or an object is turned into its distance"},
+        {"blur", Type::Number, 0, maxBlur,
+         "camera: the lens's width in scene units, 0 off (default); 0.5 blurs a product shot's background at 5 units, 1 strongly"},
         {"lookAt", Type::Target, 0, 0, "turn to face a point or an object's centre (-Z forward, no roll)"},
         {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom touches the top of this object"},
         {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom touches y = 0"},
@@ -266,7 +272,7 @@ QString didYouMean(const QString &typed, const QStringList &candidates) {
 
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
 QStringList channelNames() {
-    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "visible"};
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible"};
 }
 QStringList modifierNames() { return {"mirror", "array", "subdivision"}; }
 
@@ -294,6 +300,7 @@ QString typeText(const Field &field) {
     case Type::Ease: return "constant|linear|smooth";
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
     case Type::Target: return "[x, y, z] or index or name";
+    case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, or {\"object\": index or name}";
     case Type::Modifiers: return "[modifier, ...]";
     case Type::Keys: return "[{\"frame\", \"value\", \"ease\"}, ...]";
     case Type::Value: return "the channel's value";
@@ -457,6 +464,10 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
             high = maxStrength;
         else if (channel == Channel::FieldOfView)
             low = minFieldOfView, high = maxFieldOfView;
+        else if (channel == Channel::Focus)
+            low = minFocus, high = maxFocus;
+        else if (channel == Channel::Blur)
+            high = maxBlur;
         if (isFinite(value) && value.toDouble() >= low && value.toDouble() <= high) {
             if (out)
                 *out = {float(value.toDouble()), 0, 0};
@@ -548,6 +559,15 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return parseMesh(value, nullptr, why);
     case Type::Target:
         return vec3(value) || isRef(value) || fail("a point [x, y, z], or an object's index or name");
+    case Type::Focus:
+        // A number is a distance here, never an index: an object by its
+        // index is given as {"object": 3}.
+        if (value.isDouble())
+            return (isFinite(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
+                || fail("a distance " + rangeText(field));
+        return vec3(value) || value.isString()
+            || (value.isObject() && value.toObject().size() == 1 && isRef(value.toObject().value("object")))
+            || fail("a distance, a point [x, y, z], an object's name, or {\"object\": index or name}");
     case Type::Modifiers: {
         if (!value.isArray())
             return fail("a list of modifiers, each like {\"type\": \"mirror\"}");
@@ -716,6 +736,7 @@ const QHash<QString, Channel> &channelFields() {
         {"color", Channel::Color},       {"metallic", Channel::Metallic},   {"roughness", Channel::Roughness},
         {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView},
         {"visible", Channel::Visible},   {"brightness", Channel::Strength},
+        {"focus", Channel::Focus},       {"blur", Channel::Blur},
     };
     return map;
 }
@@ -901,7 +922,7 @@ QString nameOf(const SceneObject &object) { return quoted(object.name); }
 QString misfit(const QString &field, const SceneObject &object) {
     static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "shading", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
-    static const QSet<QString> cameraOnly{"fov", "active"};
+    static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
     if (meshOnly.contains(field) && !object.hasMesh())
         wants = "objects with a mesh";
@@ -1051,6 +1072,20 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     if (op.contains("lookAt")) {
         if (!vec3(op.value("lookAt"), &lookPoint) && (lookId = run.resolve(op.value("lookAt"), "lookAt", error)) < 0)
             return false;
+    }
+    // What focus names, checked now; its distance is taken once the camera
+    // has moved, as the operation may move it.
+    int focusId = -1;
+    QVector3D focusPoint;
+    const QJsonValue focus = op.value("focus");
+    if (op.contains("focus") && !focus.isDouble() && !vec3(focus, &focusPoint)) {
+        const QJsonValue target = focus.isObject() ? focus.toObject().value("object") : focus;
+        if ((focusId = run.resolve(target, "focus", error)) < 0)
+            return false;
+        if (ids.contains(focusId)) {
+            *error = QString("focus: %1 can't focus on itself").arg(nameOf(run.object(focusId)));
+            return false;
+        }
     }
     int restOnId = -1;
     if (op.contains("restOn")) {
@@ -1278,6 +1313,26 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         channel("brightness", "strength", {lit, 0, 0}, [&] { backend.setStrength({id}, lit); });
         const double fov = op.value("fov").toDouble();
         channel("fov", "fov", {float(fov), 0, 0}, [&] { backend.setFieldOfView({id}, fov); });
+        // Focus before blur, so a blur turned on doesn't pick a focus of
+        // its own.
+        if (op.contains("focus")) {
+            double distance = focus.toDouble();
+            if (!focus.isDouble()) {
+                const QVector3D point = focusId >= 0 ? centreOfBounds(run.shownObject(focusId)) : focusPoint;
+                distance = depthAlong(run.shownObject(id), point);
+                if (distance < minFocus || distance > maxFocus) {
+                    const QString what = focusId >= 0 ? nameOf(run.object(focusId)) : QString("the point");
+                    *error = distance < minFocus
+                                 ? QString("focus: %1 is not in front of %2, so it can't be focused on").arg(what, nameOf(run.object(id)))
+                                 : QString("focus: %1 is %2 ahead of %3, past the farthest focus, %4")
+                                       .arg(what, number(distance), nameOf(run.object(id)), number(maxFocus));
+                    return false;
+                }
+            }
+            channel("focus", "focus", {float(distance), 0, 0}, [&] { backend.setFocus({id}, distance); });
+        }
+        const double blur = op.value("blur").toDouble();
+        channel("blur", "blur", {float(blur), 0, 0}, [&] { backend.setBlur({id}, blur); });
         const bool visible = op.value("visible").toBool();
         channel("visible", "visible", {visible ? 1.0f : 0.0f, 0, 0}, [&] { backend.setVisible(id, visible); });
     }

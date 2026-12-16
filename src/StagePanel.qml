@@ -139,6 +139,83 @@ ColumnLayout {
             }
         }
     }
+    // Depth of field (see depthoffield.h): the lens's width, 0 for none,
+    // and the distance that is sharp, side by side. A focus never set reads
+    // as automatic: the render focuses on what is in the middle.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: stage.camera
+        spacing: 8
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            KeyedCaption { text: qsTr("Blur"); channel: "blur" }
+            PropertyField {
+                id: blurField
+                objectName: "blurField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.camera ? stage.format(stage.selected.blur, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setBlur(blurField.editIds, number)
+                }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            KeyedCaption {
+                text: stage.selected.focus > 0 ? qsTr("Focus distance") : qsTr("Focus (automatic)")
+                channel: "focus"
+            }
+            PropertyField {
+                id: focusField
+                objectName: "focusField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.camera && stage.selected.focus > 0 ? stage.format(stage.selected.focus, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setFocus(focusField.editIds, number)
+                }
+            }
+        }
+    }
+    // Focusing on another object: that object selected, then the camera
+    // added to the selection, so the camera is the one the panel shows.
+    Button {
+        id: focusOnButton
+        objectName: "focusOnButton"
+        readonly property int target: {
+            const ids = backend.selectedIds
+            for (let i = 0; i < ids.length; ++i)
+                if (ids[i] !== backend.selectedId)
+                    return ids[i]
+            return -1
+        }
+        Layout.fillWidth: true
+        visible: stage.camera && target >= 0
+        flat: true
+        Material.roundedScale: theme.radius
+        text: target >= 0 ? qsTr("Focus on %1").arg(backend.get(target).name || "") : ""
+        onClicked: {
+            stage.keyHome.forceActiveFocus()
+            backend.focusOn(backend.selectedId, target)
+        }
+    }
+    Caption {
+        objectName: "focusOnHint"
+        Layout.fillWidth: true
+        visible: stage.camera && focusOnButton.target < 0
+        horizontalAlignment: Text.AlignLeft
+        wrapMode: Text.Wrap
+        text: qsTr("To focus on an object, select it, then Shift-click the camera.")
+    }
     RowLayout {
         Layout.fillWidth: true
         visible: stage.camera

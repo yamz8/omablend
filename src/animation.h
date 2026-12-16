@@ -13,7 +13,7 @@
 // What a track animates. Vector channels use all of Key::value; the others
 // use its x. Color is linear-free sRGB red, green, blue in 0..1; Visible is
 // 0 or 1 and always steps.
-enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Visible };
+enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible };
 
 // How the value travels from a key to the next one.
 enum class Ease { Constant, Linear, Smooth };
@@ -66,11 +66,13 @@ struct Pose {
     float emission = 0;
     float strength = 1;
     float fieldOfView = 50;
+    float focus = 0;
+    float blur = 0;
     bool visible = true;
 };
 
 // File and UI names: "position", "rotation", "scale", "color", "metallic",
-// "roughness", "emission", "strength", "fov", "visible"; "constant",
+// "roughness", "emission", "strength", "fov", "focus", "blur", "visible"; "constant",
 // "linear", "smooth".
 QString channelName(Channel channel);
 bool channelFromName(const QString &name, Channel *channel);
@@ -80,7 +82,7 @@ bool easeFromName(const QString &name, Ease *ease);
 int channelSize(Channel channel);
 // Which kinds of object have the channel: every object has position,
 // rotation, scale and visible; meshes have color and the material ones;
-// lights have color and strength; cameras have fov.
+// lights have color and strength; cameras have fov, focus and blur.
 bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera);
 
 // The track's value at a frame, which may be between whole frames. Before the
