@@ -219,6 +219,8 @@ python3 bench/score.py --all-references --standin    # through the stand-in
 
 # The scorer's own tests (also run by bin/test as bench_tests):
 python3 -m unittest discover -s bench/tests
+# With the hard scenes scored too, over a minute: after a change to the scorer, describe or export.
+BENCH_FULL=1 python3 -m unittest discover -s bench/tests
 ```
 
 `score.py` exits 0 whatever the score. A scene that can't be read (no file,

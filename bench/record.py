@@ -59,13 +59,16 @@ def main():
                 if word:
                     commands[word] = commands.get(word, 0) + 1
     commit = subprocess.run(["git", "-C", BENCH, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    # The results are committed and public: the run's folder and file say which
+    # scene it was, and the path to them is only this machine's.
+    scene = os.path.join(*os.path.abspath(args.scene).split(os.sep)[-2:])
     line = {
         "date": args.date, "label": args.label, "surface": args.surface, "task": args.task,
         "tier": task.get("tier", "easy"), "run": args.run,
         "model": args.model, "score": result["score"], "loads": loads, "seconds": args.seconds,
         "toolCalls": args.tool_calls, "outputTokens": args.output_tokens, "omablendCalls": commands,
         "failed": [c["id"] for c in result["checks"] if not c["passed"]], "error": result.get("error"),
-        "scene": os.path.abspath(args.scene), "commit": commit, "note": args.note,
+        "scene": scene, "commit": commit, "note": args.note,
     }
     os.makedirs(os.path.join(BENCH, "results"), exist_ok=True)
     path = os.path.join(BENCH, "results", "%s-%s.jsonl" % (args.date, args.label))

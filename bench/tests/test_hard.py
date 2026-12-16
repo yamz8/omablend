@@ -3,6 +3,10 @@
 GeometryTests need nothing built. The rest score the scenes in bench/tests/scenes/hard
 (written by bench/tools/make_hard.py) through the real `omablend describe` and
 `export`, so they need the binary (OMABLEND, or build/omablend) and fail without it.
+
+Scoring some thirty-five scenes takes over a minute, and only a change to the scorer or
+to what describe and export say can break it, so HardReferences and HardMistakes
+run only when asked: BENCH_FULL=1 bin/test -R bench_tests
 """
 
 import json
@@ -24,6 +28,7 @@ HARD_TASKS = sorted(t for t in os.listdir(os.path.join(BENCH, "tasks"))
                     if os.path.exists(os.path.join(BENCH, "tasks", t, "checks.json"))
                     and (score.load_task(t).get("tier") == "hard" or "start" in score.load_task(t)))
 _cache = {}
+full = unittest.skipUnless(os.environ.get("BENCH_FULL"), "slow: set BENCH_FULL=1 to score the hard scenes")
 
 
 def result(task_id, path):
@@ -131,6 +136,7 @@ class GeometryTests(unittest.TestCase):
 # --- The hard tasks, through the binary -----------------------------------------
 
 @unittest.skipUnless(os.path.exists(OMABLEND), "needs the omablend binary")
+@full
 class HardReferences(unittest.TestCase):
     def test_references_score_full(self):
         for t in HARD_TASKS:
@@ -164,6 +170,7 @@ class HardReferences(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(OMABLEND), "needs the omablend binary")
+@full
 class HardMistakes(unittest.TestCase):
     def assertFails(self, task_id, scene, check_id, *phrases, below=100):
         r = result(task_id, scene)
