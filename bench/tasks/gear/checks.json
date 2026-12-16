@@ -1,0 +1,192 @@
+{
+ "task": "gear",
+ "tier": "hard",
+ "tolerance": 0.02,
+ "checks": [
+  {
+   "id": "toothed",
+   "type": "teeth",
+   "center": [
+    0,
+    0
+   ],
+   "r": 0.85,
+   "y": [
+    0.05
+   ],
+   "atLeast": 6,
+   "weight": 2,
+   "says": "Teeth stand out round its edge: just past the root, at radius 0.85, the solid comes and goes six times or more."
+  },
+  {
+   "id": "teeth",
+   "type": "teeth",
+   "center": [
+    0,
+    0
+   ],
+   "r": 0.9,
+   "y": [
+    0.03,
+    0.15,
+    0.27
+   ],
+   "count": 12,
+   "weight": 3,
+   "says": "There are 12 teeth, through the whole thickness."
+  },
+  {
+   "id": "even",
+   "type": "teeth",
+   "center": [
+    0,
+    0
+   ],
+   "r": 0.9,
+   "y": [
+    0.15
+   ],
+   "count": 12,
+   "weight": 2,
+   "spacingWithin": 3,
+   "width": [
+    10,
+    20
+   ],
+   "says": "The teeth are evenly spaced, each about as wide as a gap (10 to 20 degrees of the circle at radius 0.9)."
+  },
+  {
+   "id": "tips",
+   "type": "teeth",
+   "center": [
+    0,
+    0
+   ],
+   "r": 0.97,
+   "y": [
+    0.15
+   ],
+   "count": 12,
+   "weight": 1,
+   "says": "The teeth reach out to radius 1.0."
+  },
+  {
+   "id": "body",
+   "type": "inside",
+   "expect": "solid",
+   "weight": 2,
+   "after": [
+    "toothed"
+   ],
+   "samples": [
+    {
+     "ring": [
+      0,
+      0
+     ],
+     "r": [
+      0.22,
+      0.25,
+      0.4,
+      0.55,
+      0.7,
+      0.77
+     ],
+     "y": [
+      0.02,
+      0.15,
+      0.28
+     ],
+     "angles": 72
+    }
+   ],
+   "says": "Between the hole and the root of the teeth, at 0.8, the gear is solid, 0.3 thick."
+  },
+  {
+   "id": "hole",
+   "type": "inside",
+   "expect": "empty",
+   "weight": 3,
+   "after": [
+    "toothed"
+   ],
+   "samples": [
+    {
+     "ring": [
+      0,
+      0
+     ],
+     "r": [
+      0,
+      0.1,
+      0.18
+     ],
+     "y": [
+      0.02,
+      0.15,
+      0.28
+     ],
+     "angles": 24
+    }
+   ],
+   "says": "A hole 0.4 across goes right through the middle."
+  },
+  {
+   "id": "flat",
+   "type": "inside",
+   "expect": "empty",
+   "weight": 1,
+   "after": [
+    "body"
+   ],
+   "samples": [
+    {
+     "ring": [
+      0,
+      0
+     ],
+     "r": [
+      0.3,
+      0.6,
+      0.9
+     ],
+     "y": [
+      0.32,
+      0.4
+     ],
+     "angles": 48
+    }
+   ],
+   "says": "Nothing is above its top at 0.3: it lies flat on the floor."
+  },
+  {
+   "id": "nothing-else",
+   "type": "inside",
+   "expect": "empty",
+   "weight": 2,
+   "after": [
+    "body"
+   ],
+   "samples": [
+    {
+     "ring": [
+      0,
+      0
+     ],
+     "r": [
+      1.03,
+      1.1,
+      1.3
+     ],
+     "y": [
+      0.02,
+      0.15,
+      0.28
+     ],
+     "angles": 120
+    }
+   ],
+   "says": "Nothing reaches past the teeth's tips at radius 1.0."
+  }
+ ]
+}

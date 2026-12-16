@@ -1,0 +1,141 @@
+{
+ "task": "move-table",
+ "tier": "hard",
+ "tolerance": 0.02,
+ "start": {
+  "file": "start.omablend",
+  "as": "living.omablend"
+ },
+ "checks": [
+  {
+   "id": "table",
+   "type": "moved",
+   "subject": [
+    110,
+    111,
+    112
+   ],
+   "weight": 3,
+   "onFloor": true,
+   "clear": true,
+   "says": "The small round table stands centred at x 3.4, z -1.1.",
+   "offset": {
+    "x": [
+     3.6,
+     3.6
+    ],
+    "y": [
+     0,
+     0
+    ],
+    "z": [
+     0.7999999999999998,
+     0.7999999999999998
+    ]
+   }
+  },
+  {
+   "id": "tray",
+   "type": "moved",
+   "subject": [
+    113,
+    114
+   ],
+   "weight": 2,
+   "says": "The tray and the teapot on it moved with the table and turned a quarter turn with it, standing on it as they did.",
+   "turnY": [
+    90,
+    -90
+   ],
+   "pivot": [
+    -0.2,
+    -1.9
+   ],
+   "offset": {
+    "x": [
+     3.6,
+     3.6
+    ],
+    "y": [
+     0,
+     0
+    ],
+    "z": [
+     0.7999999999999998,
+     0.7999999999999998
+    ]
+   }
+  },
+  {
+   "id": "cups",
+   "type": "moved",
+   "subject": [
+    115,
+    116,
+    117,
+    118
+   ],
+   "weight": 2,
+   "says": "The cups and their saucers moved and turned with the table, standing on the tray as they did.",
+   "turnY": [
+    90,
+    -90
+   ],
+   "pivot": [
+    -0.2,
+    -1.9
+   ],
+   "offset": {
+    "x": [
+     3.6,
+     3.6
+    ],
+    "y": [
+     0,
+     0
+    ],
+    "z": [
+     0.7999999999999998,
+     0.7999999999999998
+    ]
+   }
+  },
+  {
+   "id": "vase",
+   "type": "moved",
+   "subject": [
+    119
+   ],
+   "weight": 1,
+   "says": "The little vase standing on the table beside the tray moved and turned with it.",
+   "turnY": [
+    90,
+    -90
+   ],
+   "pivot": [
+    -0.2,
+    -1.9
+   ],
+   "offset": {
+    "x": [
+     3.6,
+     3.6
+    ],
+    "y": [
+     0,
+     0
+    ],
+    "z": [
+     0.7999999999999998,
+     0.7999999999999998
+    ]
+   }
+  },
+  {
+   "id": "unchanged",
+   "type": "unchanged",
+   "penalty": 3,
+   "says": "Everything else in the room is as it was, the basket by the table and the magazine on it included."
+  }
+ ]
+}

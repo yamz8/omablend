@@ -60,7 +60,8 @@ def main():
                     commands[word] = commands.get(word, 0) + 1
     commit = subprocess.run(["git", "-C", BENCH, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     line = {
-        "date": args.date, "label": args.label, "surface": args.surface, "task": args.task, "run": args.run,
+        "date": args.date, "label": args.label, "surface": args.surface, "task": args.task,
+        "tier": task.get("tier", "easy"), "run": args.run,
         "model": args.model, "score": result["score"], "loads": loads, "seconds": args.seconds,
         "toolCalls": args.tool_calls, "outputTokens": args.output_tokens, "omablendCalls": commands,
         "failed": [c["id"] for c in result["checks"] if not c["passed"]], "error": result.get("error"),

@@ -1,0 +1,2269 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Thing 0",
+   "kind": "camera",
+   "position": [
+    0,
+    2.4,
+    6.8
+   ],
+   "rotation": [
+    -12.9381,
+    0.0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 55,
+    "active": true
+   }
+  },
+  {
+   "name": "Thing 1",
+   "kind": "sun",
+   "position": [
+    2,
+    5,
+    4
+   ],
+   "rotation": [
+    -42.876,
+    21.8014,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.2
+   }
+  },
+  {
+   "name": "Thing 2",
+   "kind": "sphere",
+   "position": [
+    -0.3,
+    0.525,
+    2.5
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.45,
+    0.45
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Thing 3",
+   "kind": "cylinder",
+   "position": [
+    -0.3,
+    0.15,
+    2.5
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.3,
+    0.3
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Thing 4",
+   "kind": "sphere",
+   "position": [
+    3.65,
+    0.525,
+    2.65
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.45,
+    0.45
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Thing 5",
+   "kind": "cylinder",
+   "position": [
+    3.65,
+    0.15,
+    2.65
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.3,
+    0.3
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Thing 6",
+   "kind": "sphere",
+   "position": [
+    -3.6,
+    0.525,
+    -2.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.45,
+    0.45
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Thing 7",
+   "kind": "cylinder",
+   "position": [
+    -3.6,
+    0.15,
+    -2.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.3,
+    0.3
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Thing 8",
+   "kind": "point",
+   "position": [
+    3.6,
+    1.6,
+    -0.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffe8c8",
+   "light": {
+    "strength": 3
+   }
+  },
+  {
+   "name": "Thing 9",
+   "kind": "cone",
+   "position": [
+    3.6,
+    1.68,
+    -0.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.4,
+    0.3,
+    0.4
+   ],
+   "color": "#f0e6d0"
+  },
+  {
+   "name": "Thing 10",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.78,
+    -0.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.03,
+    1.5,
+    0.03
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Thing 11",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.015,
+    -0.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.03,
+    0.3
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Thing 12",
+   "kind": "point",
+   "position": [
+    0.3,
+    1.6,
+    -2.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffe8c8",
+   "light": {
+    "strength": 3
+   }
+  },
+  {
+   "name": "Thing 13",
+   "kind": "cone",
+   "position": [
+    0.3,
+    1.68,
+    -2.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.4,
+    0.3,
+    0.4
+   ],
+   "color": "#f0e6d0"
+  },
+  {
+   "name": "Thing 14",
+   "kind": "cylinder",
+   "position": [
+    0.3,
+    0.78,
+    -2.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.03,
+    1.5,
+    0.03
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Thing 15",
+   "kind": "cylinder",
+   "position": [
+    0.3,
+    0.015,
+    -2.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.03,
+    0.3
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Thing 16",
+   "kind": "cube",
+   "position": [
+    -1.8,
+    1.6,
+    -2.98
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.6,
+    0.04
+   ],
+   "color": "#506040"
+  },
+  {
+   "name": "Thing 17",
+   "kind": "cube",
+   "position": [
+    3.98,
+    1.45,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.5,
+    0.8
+   ],
+   "color": "#304050"
+  },
+  {
+   "name": "Thing 18",
+   "kind": "cube",
+   "position": [
+    2.15,
+    1.62,
+    -2.9
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.18,
+    0.1
+   ],
+   "color": "#d0c090"
+  },
+  {
+   "name": "Thing 19",
+   "kind": "cube",
+   "position": [
+    1.8,
+    1.6,
+    -2.9
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.14,
+    0.1
+   ],
+   "color": "#d0c090"
+  },
+  {
+   "name": "Thing 20",
+   "kind": "cube",
+   "position": [
+    1.4,
+    1.58,
+    -2.9
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "color": "#d0c090"
+  },
+  {
+   "name": "Thing 21",
+   "kind": "cube",
+   "position": [
+    1.8,
+    1.515,
+    -2.9
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.2,
+    0.03,
+    0.2
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 22",
+   "kind": "sphere",
+   "position": [
+    3.75,
+    0.85,
+    2.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.1,
+    0.25
+   ],
+   "color": "#b06a3a"
+  },
+  {
+   "name": "Thing 23",
+   "kind": "cylinder",
+   "position": [
+    3.78,
+    0.925,
+    1.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.25,
+    0.05
+   ],
+   "color": "#f0e8d0"
+  },
+  {
+   "name": "Thing 24",
+   "kind": "cylinder",
+   "position": [
+    3.78,
+    0.925,
+    1.5
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.25,
+    0.05
+   ],
+   "color": "#f0e8d0"
+  },
+  {
+   "name": "Thing 25",
+   "kind": "cylinder",
+   "position": [
+    3.78,
+    0.975,
+    1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.15,
+    0.35,
+    0.15
+   ],
+   "color": "#4a7a8a"
+  },
+  {
+   "name": "Thing 26",
+   "kind": "cube",
+   "position": [
+    3.775,
+    0.4,
+    1.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.8,
+    1.6
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Thing 27",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    1.37,
+    1.36
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.28,
+    0.06
+   ],
+   "color": "#8a3a3a"
+  },
+  {
+   "name": "Thing 28",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    1.39,
+    1.28
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.32,
+    0.06
+   ],
+   "color": "#8a3a3a"
+  },
+  {
+   "name": "Thing 29",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    0.75,
+    1.36
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.24,
+    0.06
+   ],
+   "color": "#3a6a4a"
+  },
+  {
+   "name": "Thing 30",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    0.75,
+    1.31
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.24,
+    0.04
+   ],
+   "color": "#c0a060"
+  },
+  {
+   "name": "Thing 31",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    0.77,
+    1.27
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.28,
+    0.04
+   ],
+   "color": "#c0a060"
+  },
+  {
+   "name": "Thing 32",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    0.15,
+    1.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.24,
+    0.06
+   ],
+   "color": "#3a6a4a"
+  },
+  {
+   "name": "Thing 33",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    0.15,
+    1.34
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.24,
+    0.04
+   ],
+   "color": "#8a3a3a"
+  },
+  {
+   "name": "Thing 34",
+   "kind": "cube",
+   "position": [
+    -3.81,
+    0.15,
+    1.275
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.22,
+    0.24,
+    0.05
+   ],
+   "color": "#c0a060"
+  },
+  {
+   "name": "Thing 35",
+   "kind": "cube",
+   "position": [
+    -3.825,
+    1.785,
+    1.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.35,
+    0.03,
+    0.94
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 36",
+   "kind": "cube",
+   "position": [
+    -3.825,
+    1.215,
+    1.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.35,
+    0.03,
+    0.94
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 37",
+   "kind": "cube",
+   "position": [
+    -3.825,
+    0.615,
+    1.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.35,
+    0.03,
+    0.94
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 38",
+   "kind": "cube",
+   "position": [
+    -3.825,
+    0.015,
+    1.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.35,
+    0.03,
+    0.94
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 39",
+   "kind": "cube",
+   "position": [
+    -3.825,
+    0.9,
+    2.185
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.35,
+    1.8,
+    0.03
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 40",
+   "kind": "cube",
+   "position": [
+    -3.825,
+    0.9,
+    1.215
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.35,
+    1.8,
+    0.03
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 41",
+   "kind": "sphere",
+   "position": [
+    2.05,
+    0.49,
+    -1.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.2,
+    0.1,
+    0.2
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Thing 42",
+   "kind": "cube",
+   "position": [
+    1.6,
+    0.46,
+    -1.09
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.04,
+    0.22
+   ],
+   "color": "#3a5a8a"
+  },
+  {
+   "name": "Thing 43",
+   "kind": "cube",
+   "position": [
+    1.32,
+    0.205,
+    -1.33
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.39,
+    0.05
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Thing 44",
+   "kind": "cube",
+   "position": [
+    1.32,
+    0.205,
+    -0.87
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.39,
+    0.05
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Thing 45",
+   "kind": "cube",
+   "position": [
+    2.28,
+    0.205,
+    -1.33
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.39,
+    0.05
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Thing 46",
+   "kind": "cube",
+   "position": [
+    2.28,
+    0.205,
+    -0.87
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.39,
+    0.05
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Thing 47",
+   "kind": "cube",
+   "position": [
+    1.8,
+    0.42,
+    -1.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.1,
+    0.04,
+    0.6
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Thing 48",
+   "kind": "cube",
+   "position": [
+    1.8,
+    0.005,
+    -1.1
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    2.4,
+    0.01,
+    1.6
+   ],
+   "color": "#a05050"
+  },
+  {
+   "name": "Thing 49",
+   "kind": "cube",
+   "position": [
+    3.3,
+    0.2,
+    -1.95
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.4,
+    0.5
+   ],
+   "color": "#8a6f5a"
+  },
+  {
+   "name": "Thing 50",
+   "kind": "cube",
+   "position": [
+    2.46,
+    0.46,
+    -2.44
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.64,
+    0.12,
+    0.58
+   ],
+   "color": "#7f8f9f"
+  },
+  {
+   "name": "Thing 51",
+   "kind": "cube",
+   "position": [
+    1.8,
+    0.46,
+    -2.44
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.64,
+    0.12,
+    0.58
+   ],
+   "color": "#7f8f9f"
+  },
+  {
+   "name": "Thing 52",
+   "kind": "cube",
+   "position": [
+    1.14,
+    0.46,
+    -2.44
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.64,
+    0.12,
+    0.58
+   ],
+   "color": "#7f8f9f"
+  },
+  {
+   "name": "Thing 53",
+   "kind": "cube",
+   "position": [
+    2.9,
+    0.3,
+    -2.55
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.2,
+    0.6,
+    0.8
+   ],
+   "color": "#6f7f8f"
+  },
+  {
+   "name": "Thing 54",
+   "kind": "cube",
+   "position": [
+    0.7,
+    0.3,
+    -2.55
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.2,
+    0.6,
+    0.8
+   ],
+   "color": "#6f7f8f"
+  },
+  {
+   "name": "Thing 55",
+   "kind": "cube",
+   "position": [
+    1.8,
+    0.65,
+    -2.85
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    2.0,
+    0.5,
+    0.2
+   ],
+   "color": "#6f7f8f"
+  },
+  {
+   "name": "Thing 56",
+   "kind": "cube",
+   "position": [
+    1.8,
+    0.2,
+    -2.55
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    2.0,
+    0.4,
+    0.8
+   ],
+   "color": "#6f7f8f"
+  },
+  {
+   "name": "Thing 57",
+   "kind": "spot",
+   "position": [
+    -1.8,
+    2.6,
+    -1.0
+   ],
+   "rotation": [
+    -80,
+    10,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff1dc",
+   "light": {
+    "strength": 30,
+    "angle": 70
+   }
+  },
+  {
+   "name": "Thing 58",
+   "kind": "cylinder",
+   "position": [
+    -1.6,
+    0.86,
+    -0.88
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.07,
+    0.12,
+    0.07
+   ],
+   "color": "#cfe3ea",
+   "roughness": 0.1
+  },
+  {
+   "name": "Thing 59",
+   "kind": "cylinder",
+   "position": [
+    -2.0,
+    0.86,
+    -0.88
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.07,
+    0.12,
+    0.07
+   ],
+   "color": "#cfe3ea",
+   "roughness": 0.1
+  },
+  {
+   "name": "Thing 60",
+   "kind": "sphere",
+   "position": [
+    -1.8,
+    0.86,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.12,
+    0.3
+   ],
+   "color": "#c98b4a"
+  },
+  {
+   "name": "Thing 61",
+   "kind": "cylinder",
+   "position": [
+    -1.1,
+    0.8075,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Thing 62",
+   "kind": "cylinder",
+   "position": [
+    -2.5,
+    0.8075,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Thing 63",
+   "kind": "cylinder",
+   "position": [
+    -1.35,
+    0.8075,
+    -0.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Thing 64",
+   "kind": "cylinder",
+   "position": [
+    -2.25,
+    0.8075,
+    -0.7
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Thing 65",
+   "kind": "cylinder",
+   "position": [
+    -1.35,
+    0.8075,
+    -1.3
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Thing 66",
+   "kind": "cylinder",
+   "position": [
+    -2.25,
+    0.8075,
+    -1.3
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Thing 67",
+   "kind": "cube",
+   "position": [
+    -0.32,
+    0.71,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.5,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 68",
+   "kind": "cube",
+   "position": [
+    -0.715,
+    0.21,
+    -1.19
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 69",
+   "kind": "cube",
+   "position": [
+    -0.715,
+    0.21,
+    -0.81
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 70",
+   "kind": "cube",
+   "position": [
+    -0.335,
+    0.21,
+    -1.19
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 71",
+   "kind": "cube",
+   "position": [
+    -0.335,
+    0.21,
+    -0.81
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 72",
+   "kind": "cube",
+   "position": [
+    -0.525,
+    0.44,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.04,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 73",
+   "kind": "cube",
+   "position": [
+    -3.28,
+    0.71,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.5,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 74",
+   "kind": "cube",
+   "position": [
+    -3.265,
+    0.21,
+    -1.19
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 75",
+   "kind": "cube",
+   "position": [
+    -3.265,
+    0.21,
+    -0.81
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 76",
+   "kind": "cube",
+   "position": [
+    -2.885,
+    0.21,
+    -1.19
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 77",
+   "kind": "cube",
+   "position": [
+    -2.885,
+    0.21,
+    -0.81
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 78",
+   "kind": "cube",
+   "position": [
+    -3.075,
+    0.44,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.04,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 79",
+   "kind": "cube",
+   "position": [
+    -1.35,
+    0.71,
+    0.08
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.5,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 80",
+   "kind": "cube",
+   "position": [
+    -1.54,
+    0.21,
+    -0.315
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 81",
+   "kind": "cube",
+   "position": [
+    -1.54,
+    0.21,
+    0.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 82",
+   "kind": "cube",
+   "position": [
+    -1.16,
+    0.21,
+    -0.315
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 83",
+   "kind": "cube",
+   "position": [
+    -1.16,
+    0.21,
+    0.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 84",
+   "kind": "cube",
+   "position": [
+    -1.35,
+    0.44,
+    -0.125
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.04,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 85",
+   "kind": "cube",
+   "position": [
+    -1.35,
+    0.71,
+    -2.08
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.5,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 86",
+   "kind": "cube",
+   "position": [
+    -1.54,
+    0.21,
+    -2.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 87",
+   "kind": "cube",
+   "position": [
+    -1.54,
+    0.21,
+    -1.685
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 88",
+   "kind": "cube",
+   "position": [
+    -1.16,
+    0.21,
+    -2.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 89",
+   "kind": "cube",
+   "position": [
+    -1.16,
+    0.21,
+    -1.685
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 90",
+   "kind": "cube",
+   "position": [
+    -1.35,
+    0.44,
+    -1.875
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.04,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 91",
+   "kind": "cube",
+   "position": [
+    -2.25,
+    0.71,
+    0.08
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.5,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 92",
+   "kind": "cube",
+   "position": [
+    -2.44,
+    0.21,
+    -0.315
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 93",
+   "kind": "cube",
+   "position": [
+    -2.44,
+    0.21,
+    0.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 94",
+   "kind": "cube",
+   "position": [
+    -2.06,
+    0.21,
+    -0.315
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 95",
+   "kind": "cube",
+   "position": [
+    -2.06,
+    0.21,
+    0.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 96",
+   "kind": "cube",
+   "position": [
+    -2.25,
+    0.44,
+    -0.125
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.04,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 97",
+   "kind": "cube",
+   "position": [
+    -2.25,
+    0.71,
+    -2.08
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.5,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 98",
+   "kind": "cube",
+   "position": [
+    -2.44,
+    0.21,
+    -2.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 99",
+   "kind": "cube",
+   "position": [
+    -2.44,
+    0.21,
+    -1.685
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 100",
+   "kind": "cube",
+   "position": [
+    -2.06,
+    0.21,
+    -2.065
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 101",
+   "kind": "cube",
+   "position": [
+    -2.06,
+    0.21,
+    -1.685
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.42,
+    0.04
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 102",
+   "kind": "cube",
+   "position": [
+    -2.25,
+    0.44,
+    -1.875
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.04,
+    0.45
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 103",
+   "kind": "cube",
+   "position": [
+    -2.6,
+    0.37,
+    -1.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.07,
+    0.74,
+    0.07
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 104",
+   "kind": "cube",
+   "position": [
+    -2.6,
+    0.37,
+    -0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.07,
+    0.74,
+    0.07
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 105",
+   "kind": "cube",
+   "position": [
+    -1.0,
+    0.37,
+    -1.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.07,
+    0.74,
+    0.07
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 106",
+   "kind": "cube",
+   "position": [
+    -1.0,
+    0.37,
+    -0.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.07,
+    0.74,
+    0.07
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 107",
+   "kind": "cube",
+   "position": [
+    -1.8,
+    0.77,
+    -1.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.8,
+    0.06,
+    1.0
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Thing 108",
+   "kind": "cube",
+   "position": [
+    4.05,
+    1.4,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    2.8,
+    6.0
+   ],
+   "color": "#e6e0d4"
+  },
+  {
+   "name": "Thing 109",
+   "kind": "cube",
+   "position": [
+    -4.05,
+    1.4,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    2.8,
+    6.0
+   ],
+   "color": "#e6e0d4"
+  },
+  {
+   "name": "Thing 110",
+   "kind": "cube",
+   "position": [
+    0.0,
+    1.4,
+    -3.05
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8.2,
+    2.8,
+    0.1
+   ],
+   "color": "#e6e0d4"
+  },
+  {
+   "name": "Thing 111",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    6
+   ],
+   "color": "#c8b8a0"
+  }
+ ],
+ "render": {
+  "width": 1280,
+  "height": 720
+ }
+}

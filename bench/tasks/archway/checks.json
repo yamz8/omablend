@@ -1,0 +1,401 @@
+{
+ "task": "archway",
+ "tier": "hard",
+ "tolerance": 0.02,
+ "checks": [
+  {
+   "id": "wall",
+   "type": "inside",
+   "expect": "solid",
+   "weight": 2,
+   "samples": [
+    {
+     "box": [
+      [
+       -1.95,
+       0.02,
+       -0.17
+      ],
+      [
+       1.95,
+       2.95,
+       0.17
+      ]
+     ],
+     "n": [
+      40,
+      30,
+      3
+     ],
+     "except": [
+      [
+       [
+        -0.66,
+        -1,
+        -1
+       ],
+       [
+        0.66,
+        2.26,
+        1
+       ]
+      ]
+     ]
+    }
+   ],
+   "says": "The wall is solid, 4 long, 3 tall and 0.4 thick, standing on the floor, but for the doorway."
+  },
+  {
+   "id": "opening",
+   "type": "inside",
+   "expect": "empty",
+   "weight": 1,
+   "samples": [
+    {
+     "box": [
+      [
+       -0.3,
+       0.6,
+       -0.5
+      ],
+      [
+       0.3,
+       1.8,
+       0.5
+      ]
+     ],
+     "n": [
+      4,
+      7,
+      6
+     ]
+    },
+    {
+     "points": [
+      [
+       -1.2,
+       1.0,
+       0
+      ],
+      [
+       1.2,
+       1.0,
+       0
+      ],
+      [
+       0,
+       2.6,
+       0
+      ]
+     ],
+     "expect": "solid"
+    }
+   ],
+   "says": "There is an opening through the middle of the wall, with wall either side of it and above."
+  },
+  {
+   "id": "doorway",
+   "type": "inside",
+   "expect": "empty",
+   "weight": 3,
+   "after": [
+    "opening"
+   ],
+   "samples": [
+    {
+     "box": [
+      [
+       -0.55,
+       0.02,
+       -0.5
+      ],
+      [
+       0.55,
+       1.6,
+       0.5
+      ]
+     ],
+     "n": [
+      12,
+      17,
+      6
+     ]
+    },
+    {
+     "arc": [
+      0,
+      1.6
+     ],
+     "r": [
+      0.1,
+      0.3,
+      0.45,
+      0.56
+     ],
+     "angles": [
+      0,
+      180,
+      19
+     ],
+     "z": [
+      -0.5,
+      -0.17,
+      0,
+      0.17,
+      0.5
+     ]
+    }
+   ],
+   "says": "The doorway is open right through the wall from the floor, with no step, 1.2 wide and up into the arch."
+  },
+  {
+   "id": "sides",
+   "type": "inside",
+   "expect": "solid",
+   "weight": 2,
+   "after": [
+    "opening"
+   ],
+   "samples": [
+    {
+     "box": [
+      [
+       0.64,
+       0.05,
+       -0.17
+      ],
+      [
+       0.64,
+       1.55,
+       0.17
+      ]
+     ],
+     "n": [
+      1,
+      16,
+      3
+     ]
+    },
+    {
+     "box": [
+      [
+       -0.64,
+       0.05,
+       -0.17
+      ],
+      [
+       -0.64,
+       1.55,
+       0.17
+      ]
+     ],
+     "n": [
+      1,
+      16,
+      3
+     ]
+    },
+    {
+     "box": [
+      [
+       0.56,
+       0.05,
+       -0.17
+      ],
+      [
+       0.56,
+       1.55,
+       0.17
+      ]
+     ],
+     "n": [
+      1,
+      16,
+      3
+     ],
+     "expect": "empty"
+    },
+    {
+     "box": [
+      [
+       -0.56,
+       0.05,
+       -0.17
+      ],
+      [
+       -0.56,
+       1.55,
+       0.17
+      ]
+     ],
+     "n": [
+      1,
+      16,
+      3
+     ],
+     "expect": "empty"
+    }
+   ],
+   "says": "The doorway's sides are straight and upright, at x = -0.6 and 0.6, up to 1.6."
+  },
+  {
+   "id": "arch",
+   "type": "inside",
+   "expect": "solid",
+   "weight": 5,
+   "after": [
+    "opening"
+   ],
+   "samples": [
+    {
+     "arc": [
+      0,
+      1.6
+     ],
+     "r": [
+      0.64,
+      0.72
+     ],
+     "angles": [
+      5,
+      175,
+      18
+     ],
+     "z": [
+      -0.17,
+      0,
+      0.17
+     ]
+    },
+    {
+     "arc": [
+      0,
+      1.6
+     ],
+     "r": [
+      0.56
+     ],
+     "angles": [
+      5,
+      175,
+      18
+     ],
+     "z": [
+      -0.17,
+      0,
+      0.17
+     ],
+     "expect": "empty"
+    }
+   ],
+   "says": "Above the sides the doorway closes in a half circle of radius 0.6 about (0, 1.6), to within 0.04."
+  },
+  {
+   "id": "nothing-else",
+   "type": "inside",
+   "expect": "empty",
+   "weight": 2,
+   "after": [
+    "wall"
+   ],
+   "samples": [
+    {
+     "box": [
+      [
+       2.04,
+       0.02,
+       -0.3
+      ],
+      [
+       2.3,
+       3.3,
+       0.3
+      ]
+     ],
+     "n": [
+      3,
+      12,
+      4
+     ]
+    },
+    {
+     "box": [
+      [
+       -2.3,
+       0.02,
+       -0.3
+      ],
+      [
+       -2.04,
+       3.3,
+       0.3
+      ]
+     ],
+     "n": [
+      3,
+      12,
+      4
+     ]
+    },
+    {
+     "box": [
+      [
+       -2,
+       3.04,
+       -0.3
+      ],
+      [
+       2,
+       3.3,
+       0.3
+      ]
+     ],
+     "n": [
+      12,
+      3,
+      4
+     ]
+    },
+    {
+     "box": [
+      [
+       -2,
+       0.02,
+       0.24
+      ],
+      [
+       2,
+       3,
+       0.5
+      ]
+     ],
+     "n": [
+      12,
+      10,
+      2
+     ]
+    },
+    {
+     "box": [
+      [
+       -2,
+       0.02,
+       -0.5
+      ],
+      [
+       2,
+       3,
+       -0.24
+      ]
+     ],
+     "n": [
+      12,
+      10,
+      2
+     ]
+    }
+   ],
+   "says": "Nothing sticks out past the wall's block."
+  }
+ ]
+}

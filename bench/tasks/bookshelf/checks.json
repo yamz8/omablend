@@ -1,5 +1,6 @@
 {
  "task": "bookshelf",
+ "tier": "easy",
  "tolerance": 0.02,
  "selectors": {
   "sides": {

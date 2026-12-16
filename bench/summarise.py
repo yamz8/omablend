@@ -5,14 +5,28 @@
 
 For each surface: the number of runs, the mean score, the median wall time and
 tool calls (and output tokens where known), and how many saved files loaded.
-Then the same per task and surface, so a mean can be traced to where it comes
-from.
+Then the same per difficulty tier (easy or hard, from the task's checks.json
+when a run's line doesn't say) and surface, and per task and surface, so a
+mean can be traced to where it comes from.
 """
 
 import argparse
 import json
+import os
 import statistics
 import sys
+
+BENCH = os.path.dirname(os.path.abspath(__file__))
+
+
+def tier_of(row):
+    if row.get("tier"):
+        return row["tier"]
+    path = os.path.join(BENCH, "tasks", row["task"], "checks.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            return json.load(f).get("tier", "easy")
+    return "easy"
 
 
 def median(values):
@@ -61,18 +75,28 @@ def main():
         return 1
     surfaces = sorted({r["surface"] for r in rows})
     by_surface = {s: summary([r for r in rows if r["surface"] == s]) for s in surfaces}
+    for r in rows:
+        r["tier"] = tier_of(r)
+    by_tier = {}
+    for t in ("easy", "hard"):
+        for s in surfaces:
+            chosen = [r for r in rows if r["tier"] == t and r["surface"] == s]
+            if chosen:
+                by_tier["%s / %s" % (t, s)] = summary(chosen)
     by_task = {}
-    for t in sorted({r["task"] for r in rows}):
+    for t in sorted({r["task"] for r in rows}, key=lambda t: (next(r["tier"] for r in rows if r["task"] == t) != "easy", t)):
         for s in surfaces:
             chosen = [r for r in rows if r["task"] == t and r["surface"] == s]
             if chosen:
-                by_task["%s / %s" % (t, s)] = summary(chosen)
+                by_task["%s / %s" % (t, s)] = dict(summary(chosen), tier=chosen[0]["tier"])
     if args.json:
-        print(json.dumps({"surfaces": by_surface, "tasks": by_task}, indent=1))
+        print(json.dumps({"surfaces": by_surface, "tiers": by_tier, "tasks": by_task}, indent=1))
     else:
         print(table("surface", by_surface))
         print()
-        print(table("task / surface", by_task))
+        print(table("tier / surface", by_tier))
+        print()
+        print(table("task / surface", {"%s [%s]" % (k, v["tier"]): v for k, v in by_task.items()}))
     return 0
 
 

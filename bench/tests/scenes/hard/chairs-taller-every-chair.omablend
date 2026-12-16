@@ -1,0 +1,2733 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    12,
+    1,
+    9
+   ],
+   "color": "#b8a890"
+  },
+  {
+   "name": "Wall",
+   "kind": "cube",
+   "position": [
+    0.0,
+    1.5,
+    -4.55
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    12.2,
+    3.0,
+    0.1
+   ],
+   "color": "#e6e0d4"
+  },
+  {
+   "name": "Wall",
+   "kind": "cube",
+   "position": [
+    -6.05,
+    1.5,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    3.0,
+    9.0
+   ],
+   "color": "#e6e0d4"
+  },
+  {
+   "name": "Counter",
+   "kind": "cube",
+   "position": [
+    -3.0,
+    0.525,
+    -4.2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    4.0,
+    1.05,
+    0.6
+   ],
+   "color": "#5c3d2a"
+  },
+  {
+   "name": "Counter top",
+   "kind": "cube",
+   "position": [
+    -3.0,
+    1.07,
+    -4.175
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    4.1,
+    0.04,
+    0.65
+   ],
+   "color": "#d0d0d0"
+  },
+  {
+   "name": "Stool seat",
+   "kind": "cylinder",
+   "position": [
+    -4.5,
+    0.73,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.36,
+    0.05,
+    0.36
+   ],
+   "color": "#303030"
+  },
+  {
+   "name": "Stool stem",
+   "kind": "cylinder",
+   "position": [
+    -4.5,
+    0.355,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.06,
+    0.71,
+    0.06
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Stool seat",
+   "kind": "cylinder",
+   "position": [
+    -3.5,
+    0.73,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.36,
+    0.05,
+    0.36
+   ],
+   "color": "#303030"
+  },
+  {
+   "name": "Stool stem",
+   "kind": "cylinder",
+   "position": [
+    -3.5,
+    0.355,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.06,
+    0.71,
+    0.06
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Stool seat",
+   "kind": "cylinder",
+   "position": [
+    -2.5,
+    0.73,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.36,
+    0.05,
+    0.36
+   ],
+   "color": "#303030"
+  },
+  {
+   "name": "Stool stem",
+   "kind": "cylinder",
+   "position": [
+    -2.5,
+    0.355,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.06,
+    0.71,
+    0.06
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Stool seat",
+   "kind": "cylinder",
+   "position": [
+    -1.5,
+    0.73,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.36,
+    0.05,
+    0.36
+   ],
+   "color": "#303030"
+  },
+  {
+   "name": "Stool stem",
+   "kind": "cylinder",
+   "position": [
+    -1.5,
+    0.355,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.06,
+    0.71,
+    0.06
+   ],
+   "color": "#9098a0"
+  },
+  {
+   "name": "Table top",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.74,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.04,
+    0.8
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Table legs",
+   "kind": "cube",
+   "position": [
+    -3.15,
+    0.36,
+    0.35
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.72,
+    0.04
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.7,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.7
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -2.75,
+    0.484,
+    0.0
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -2.57,
+    0.231,
+    -0.18
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -2.5575,
+    0.7535,
+    0.0
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -4.25,
+    0.484,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -4.43,
+    0.231,
+    0.18
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -4.4425,
+    0.7535,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.484,
+    0.75
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -3.32,
+    0.231,
+    0.93
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.7535,
+    0.9425
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.484,
+    -0.75
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -3.68,
+    0.231,
+    -0.93
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#5c7a5c",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.7535,
+    -0.9425
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    -3.5,
+    0.7675,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Table top",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.74,
+    2.8
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.04,
+    0.8
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Table legs",
+   "kind": "cube",
+   "position": [
+    -3.15,
+    0.36,
+    3.15
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.72,
+    0.04
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.7,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.7
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -2.75,
+    0.484,
+    2.8
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -2.57,
+    0.231,
+    2.62
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#5c7a5c",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -2.5575,
+    0.7535,
+    2.8
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -4.25,
+    0.484,
+    2.8
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -4.43,
+    0.231,
+    2.98
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -4.4425,
+    0.7535,
+    2.8
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.484,
+    2.05
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -3.68,
+    0.231,
+    1.87
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#5c7a5c",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -3.5,
+    0.7535,
+    1.8575
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    -3.5,
+    0.7675,
+    2.8
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Table top",
+   "kind": "cube",
+   "position": [
+    0.0,
+    0.74,
+    3.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.04,
+    0.8
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Table legs",
+   "kind": "cube",
+   "position": [
+    0.35,
+    0.36,
+    3.35
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.04,
+    0.72,
+    0.04
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.7,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.7
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    0.75,
+    0.484,
+    3.0
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    0.93,
+    0.231,
+    2.82
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    0.9425,
+    0.7535,
+    3.0
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -0.75,
+    0.484,
+    3.0
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -0.93,
+    0.231,
+    3.18
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -0.9425,
+    0.7535,
+    3.0
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    0.0,
+    0.7675,
+    3.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Long table top",
+   "kind": "cube",
+   "position": [
+    0.5,
+    0.74,
+    -1.6
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    3.0,
+    0.04,
+    0.9
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Long table legs",
+   "kind": "cube",
+   "position": [
+    1.9,
+    0.36,
+    -1.22
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.05,
+    0.72,
+    0.05
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -2.8,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.76
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -0.4,
+    0.484,
+    -0.8
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#8a5a6a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -0.22,
+    0.231,
+    -0.62
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#8a5a6a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -0.4,
+    0.7535,
+    -0.6075
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#8a5a6a"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    -0.4,
+    0.484,
+    -2.4
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    -0.58,
+    0.231,
+    -2.58
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#5c7a5c",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    -0.4,
+    0.7535,
+    -2.5925
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    -0.4,
+    0.7675,
+    -1.38
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    -0.4,
+    0.7675,
+    -1.82
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    0.5,
+    0.484,
+    -0.8
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    0.68,
+    0.231,
+    -0.62
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    0.5,
+    0.7535,
+    -0.6075
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    0.5,
+    0.484,
+    -2.4
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    0.32,
+    0.231,
+    -2.58
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    0.5,
+    0.7535,
+    -2.5925
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    0.5,
+    0.7675,
+    -1.38
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    0.5,
+    0.7675,
+    -1.82
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    1.4,
+    0.484,
+    -0.8
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    1.58,
+    0.231,
+    -0.62
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    1.4,
+    0.7535,
+    -0.6075
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    1.4,
+    0.484,
+    -2.4
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    1.22,
+    0.231,
+    -2.58
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#6a6a8a",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    1.4,
+    0.7535,
+    -2.5925
+   ],
+   "rotation": [
+    0,
+    180,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#6a6a8a"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    1.4,
+    0.7675,
+    -1.38
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Plate",
+   "kind": "cylinder",
+   "position": [
+    1.4,
+    0.7675,
+    -1.82
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.015,
+    0.24
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Round table top",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.74,
+    1.2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1.1,
+    0.04,
+    1.1
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Round table stem",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.38,
+    1.2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.1,
+    0.68,
+    0.1
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Round table foot",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.02,
+    1.2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.04,
+    0.5
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    3.36706,
+    0.484,
+    2.06933
+   ],
+   "rotation": [
+    0,
+    -15,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    3.49434,
+    0.231,
+    2.28979
+   ],
+   "rotation": [
+    0,
+    -15,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#5c7a5c",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    3.31724,
+    0.7535,
+    2.25527
+   ],
+   "rotation": [
+    0,
+    -15,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#5c7a5c"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    2.70123,
+    0.484,
+    1.2471
+   ],
+   "rotation": [
+    0,
+    -87,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    2.5309,
+    0.231,
+    1.43628
+   ],
+   "rotation": [
+    0,
+    -87,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    2.509,
+    0.7535,
+    1.25718
+   ],
+   "rotation": [
+    0,
+    -87,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    3.27747,
+    0.484,
+    0.35978
+   ],
+   "rotation": [
+    0,
+    -159,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    3.04492,
+    0.231,
+    0.25624
+   ],
+   "rotation": [
+    0,
+    -159,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    3.20848,
+    0.7535,
+    0.18006
+   ],
+   "rotation": [
+    0,
+    -159,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    4.29943,
+    0.484,
+    0.63361
+   ],
+   "rotation": [
+    0,
+    -231,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    4.32604,
+    0.231,
+    0.38045
+   ],
+   "rotation": [
+    0,
+    -231,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    4.44903,
+    0.7535,
+    0.51247
+   ],
+   "rotation": [
+    0,
+    -231,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Seat",
+   "kind": "cube",
+   "position": [
+    4.3548,
+    0.484,
+    1.69018
+   ],
+   "rotation": [
+    0,
+    -303,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.044,
+    0.42
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Legs",
+   "kind": "cube",
+   "position": [
+    4.6038,
+    0.231,
+    1.63725
+   ],
+   "rotation": [
+    0,
+    -303,
+    0
+   ],
+   "scale": [
+    0.035,
+    0.462,
+    0.035
+   ],
+   "color": "#9a6b45",
+   "modifiers": [
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      -0.36,
+      0,
+      0
+     ]
+    },
+    {
+     "type": "array",
+     "count": 2,
+     "offset": [
+      0,
+      0,
+      -0.36
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Back",
+   "kind": "cube",
+   "position": [
+    4.51625,
+    0.7535,
+    1.79502
+   ],
+   "rotation": [
+    0,
+    -303,
+    0
+   ],
+   "scale": [
+    0.42,
+    0.495,
+    0.035
+   ],
+   "color": "#9a6b45"
+  },
+  {
+   "name": "Cup",
+   "kind": "cylinder",
+   "position": [
+    3.85981,
+    0.8,
+    1.35
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.08,
+    0.08,
+    0.08
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Cup",
+   "kind": "cylinder",
+   "position": [
+    3.34019,
+    0.8,
+    1.35
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.08,
+    0.08,
+    0.08
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Cup",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.8,
+    0.9
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.08,
+    0.08,
+    0.08
+   ],
+   "color": "#f4f1ea"
+  },
+  {
+   "name": "Vase",
+   "kind": "cylinder",
+   "position": [
+    3.6,
+    0.86,
+    1.2
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.12,
+    0.2,
+    0.12
+   ],
+   "color": "#4a7a8a"
+  },
+  {
+   "name": "Pot",
+   "kind": "cylinder",
+   "position": [
+    -5.6,
+    0.2,
+    4.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.4,
+    0.4,
+    0.4
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Plant",
+   "kind": "sphere",
+   "position": [
+    -5.6,
+    0.75,
+    4.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Pot",
+   "kind": "cylinder",
+   "position": [
+    5.5,
+    0.2,
+    -4.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.4,
+    0.4,
+    0.4
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Plant",
+   "kind": "sphere",
+   "position": [
+    5.5,
+    0.75,
+    -4.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Pot",
+   "kind": "cylinder",
+   "position": [
+    5.5,
+    0.2,
+    4.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.4,
+    0.4,
+    0.4
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Plant",
+   "kind": "sphere",
+   "position": [
+    5.5,
+    0.75,
+    4.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Pot",
+   "kind": "cylinder",
+   "position": [
+    -5.6,
+    0.2,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.4,
+    0.4,
+    0.4
+   ],
+   "color": "#a0522d"
+  },
+  {
+   "name": "Plant",
+   "kind": "sphere",
+   "position": [
+    -5.6,
+    0.75,
+    -3.4
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.7,
+    0.7,
+    0.7
+   ],
+   "color": "#3f7f3f"
+  },
+  {
+   "name": "Pendant",
+   "kind": "spot",
+   "position": [
+    -3.5,
+    2.7,
+    0.0
+   ],
+   "rotation": [
+    -90,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff1dc",
+   "light": {
+    "strength": 25,
+    "angle": 60
+   }
+  },
+  {
+   "name": "Pendant",
+   "kind": "spot",
+   "position": [
+    0.5,
+    2.7,
+    -1.6
+   ],
+   "rotation": [
+    -90,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff1dc",
+   "light": {
+    "strength": 25,
+    "angle": 60
+   }
+  },
+  {
+   "name": "Pendant",
+   "kind": "spot",
+   "position": [
+    3.6,
+    2.7,
+    1.2
+   ],
+   "rotation": [
+    -90,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff1dc",
+   "light": {
+    "strength": 25,
+    "angle": 60
+   }
+  },
+  {
+   "name": "Pendant",
+   "kind": "spot",
+   "position": [
+    -3.5,
+    2.7,
+    2.8
+   ],
+   "rotation": [
+    -90,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff1dc",
+   "light": {
+    "strength": 25,
+    "angle": 60
+   }
+  },
+  {
+   "name": "Daylight",
+   "kind": "sun",
+   "position": [
+    6,
+    6,
+    5
+   ],
+   "rotation": [
+    -37.5322,
+    50.1944,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.0
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    1.0,
+    4.5,
+    9.0
+   ],
+   "rotation": [
+    -23.8789,
+    5.0796,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 50,
+    "active": true
+   }
+  }
+ ],
+ "render": {
+  "width": 1280,
+  "height": 720
+ }
+}

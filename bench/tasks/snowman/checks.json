@@ -1,5 +1,6 @@
 {
  "task": "snowman",
+ "tier": "easy",
  "tolerance": 0.02,
  "selectors": {
   "bottom": {

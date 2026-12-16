@@ -1,0 +1,72 @@
+{
+ "task": "cart-delay",
+ "tier": "hard",
+ "tolerance": 0.02,
+ "start": {
+  "file": "start.omablend",
+  "as": "yard.omablend"
+ },
+ "checks": [
+  {
+   "id": "cart",
+   "type": "shifted",
+   "subject": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "shift": 12,
+   "frames": {
+    "from": 1,
+    "to": 120,
+    "step": 3
+   },
+   "weight": 3,
+   "says": "The cart, its wheels and its pole are at every frame where they were 12 frames earlier."
+  },
+  {
+   "id": "flag",
+   "type": "shifted",
+   "subject": [
+    8
+   ],
+   "shift": 12,
+   "frames": {
+    "from": 1,
+    "to": 120,
+    "step": 3
+   },
+   "weight": 2,
+   "says": "The flag on the cart moves and waves 12 frames later too."
+  },
+  {
+   "id": "crate",
+   "type": "shifted",
+   "subject": [
+    9
+   ],
+   "shift": 12,
+   "frames": {
+    "from": 1,
+    "to": 120,
+    "step": 3
+   },
+   "weight": 2,
+   "says": "The crate riding on the cart moves 12 frames later with it."
+  },
+  {
+   "id": "unchanged",
+   "type": "unchanged",
+   "penalty": 3,
+   "frames": {
+    "from": 1,
+    "to": 120,
+    "step": 3
+   },
+   "says": "Everything else keeps its timing: at every frame it is where it was."
+  }
+ ]
+}

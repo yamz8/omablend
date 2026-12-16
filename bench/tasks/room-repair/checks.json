@@ -1,0 +1,121 @@
+{
+ "task": "room-repair",
+ "tier": "hard",
+ "tolerance": 0.02,
+ "start": {
+  "file": "start.omablend",
+  "as": "room.omablend"
+ },
+ "checks": [
+  {
+   "id": "chair",
+   "type": "moved",
+   "subject": [
+    39,
+    40,
+    41,
+    42,
+    43,
+    44
+   ],
+   "weight": 2,
+   "onFloor": true,
+   "clear": true,
+   "offset": {
+    "x": [
+     -0.1,
+     0.1
+    ],
+    "y": [
+     -0.2,
+     0
+    ],
+    "z": [
+     -0.1,
+     0.1
+    ]
+   },
+   "says": "The dining chair standing 0.12 above the floor is put down on it where it stands."
+  },
+  {
+   "id": "vase",
+   "type": "moved",
+   "subject": [
+    86
+   ],
+   "weight": 2,
+   "restsOn": true,
+   "clear": true,
+   "offset": {
+    "x": [
+     -0.05,
+     0.05
+    ],
+    "y": [
+     0,
+     0.2
+    ],
+    "z": [
+     -0.05,
+     0.05
+    ]
+   },
+   "says": "The vase sunk 0.08 into the sideboard is raised to stand on it."
+  },
+  {
+   "id": "footstool",
+   "type": "moved",
+   "subject": [
+    62
+   ],
+   "weight": 2,
+   "onFloor": true,
+   "clear": true,
+   "offset": {
+    "x": [
+     -0.6,
+     0.6
+    ],
+    "z": [
+     -0.6,
+     0.6
+    ]
+   },
+   "says": "The footstool pushed 0.1 into the sofa's arm is moved out, within 0.6 of where it was, clear of everything."
+  },
+  {
+   "id": "duplicate",
+   "type": "moved",
+   "subject": [
+    110,
+    111
+   ],
+   "weight": 2,
+   "once": true,
+   "says": "The pot and plant that are there twice, one copy inside the other, are there once."
+  },
+  {
+   "id": "lamp",
+   "type": "light_aims",
+   "light": 54,
+   "weight": 2,
+   "floor": {
+    "min": [
+     -4,
+     -3
+    ],
+    "max": [
+     4,
+     3
+    ]
+   },
+   "says": "The spot light over the dining table, shining up, shines down into the room from where it is."
+  },
+  {
+   "id": "unchanged",
+   "type": "unchanged",
+   "penalty": 3,
+   "says": "Everything else in the room is as it was."
+  }
+ ]
+}

@@ -1,5 +1,6 @@
 {
  "task": "turntable",
+ "tier": "easy",
  "tolerance": 0.02,
  "render": {
   "width": 1920,

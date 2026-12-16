@@ -1,5 +1,6 @@
 {
  "task": "staircase",
+ "tier": "easy",
  "tolerance": 0.02,
  "selectors": {
   "steps": {

@@ -293,15 +293,34 @@ class Summary(unittest.TestCase):
         self.assertEqual(out["surfaces"]["baseline"]["medianSeconds"], 200)
         self.assertEqual(out["surfaces"]["tools"]["medianOutputTokens"], 900)
         self.assertEqual(out["tasks"]["table / tools"]["runs"], 1)
+        # A line without a tier takes it from the task.
+        self.assertEqual(out["tasks"]["table / tools"]["tier"], "easy")
+        self.assertEqual(out["tiers"]["easy / baseline"]["runs"], 2)
+
+    def test_tiers_apart(self):
+        rows = [{"surface": "baseline", "task": "table", "score": 100, "seconds": 30, "toolCalls": 4, "loads": True},
+                {"surface": "baseline", "task": "mug", "tier": "hard", "score": 40, "seconds": 600, "toolCalls": 50,
+                 "loads": True}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "r.jsonl")
+            with open(path, "w") as f:
+                f.write("\n".join(json.dumps(r) for r in rows) + "\n")
+            text = subprocess.run([sys.executable, os.path.join(BENCH, "summarise.py"), path],
+                                  capture_output=True, text=True).stdout
+        self.assertIn("hard / baseline", text)
+        self.assertIn("mug / baseline [hard]", text)
+        self.assertIn("table / baseline [easy]", text)
 
 
 class ReferenceTests(unittest.TestCase):
-    """Every reference scene loads with `omablend check` and scores 100 through the stand-in."""
+    """Every easy task's reference scene loads with `omablend check` and scores 100 through the stand-in.
+    (The hard tasks' references are scored through describe itself, in test_hard.py: the stand-in does
+    not carry children with an animated parent.)"""
 
     def test_references(self):
         omablend = os.environ.get("OMABLEND", score.DEFAULT_OMABLEND)
         self.assertTrue(os.path.exists(omablend), "needs the omablend binary at %s (set OMABLEND)" % omablend)
-        for task_id in TASKS:
+        for task_id in [t for t in TASKS if score.load_task(t).get("tier") == "easy" and "start" not in score.load_task(t)]:
             with self.subTest(task=task_id):
                 path = os.path.join(BENCH, "tasks", task_id, "reference.omablend")
                 result = score.score(score.load_task(task_id), score.Describer(path, omablend, standin=True))

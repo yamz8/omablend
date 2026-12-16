@@ -62,6 +62,38 @@ saved where the task says and you are satisfied with it, reply with the single
 word DONE.
 ```
 
+## Tiers and start scenes
+
+Each task's checks.json says its `tier`: `easy` (the first ten, exact sizes
+and places) or `hard` (find and repair, change without breaking, shapes
+primitives don't give). A hard task may start from a scene: `prompt.py`
+copies `bench/tasks/<id>/start.omablend` into the working folder under the
+name the task states (`room.omablend`, `living.omablend`, `cafe.omablend`,
+`yard.omablend`), the same file for both surfaces, and the agent saves over
+it. `record.py` writes the tier into each line, and `summarise.py` gives a
+table per tier and surface before the per-task one.
+
+## Cost, and piloting first
+
+A run costs about 80,000 to 95,000 tokens with Opus (most of it reading the
+guide and the scene; a 120-object scene is about 25,000 tokens of JSON) and
+30 to 90 seconds; the easy tasks cost a little less. Before a comparison:
+
+1. **Pilot first.** Run each task you mean to use once, on the baseline
+   surface, and score it. A task every pilot scores 100 on shows only time and
+   tokens; decide before spending a comparison on it whether that is what you
+   want to measure.
+2. When a pilot loses points, open its scene (`score.py` names the check and
+   the numbers, `omablend render` shows it) and decide whether the agent or
+   the scorer was wrong before changing anything. Fix the scorer when it was;
+   never tune a task towards one surface.
+3. Then spend runs where the difference is: more runs of fewer tasks beat one
+   run of many, because one run's score varies by tens of points.
+
+Rendering needs a display to reach the GPU. The wrapper `prompt.py` writes
+sets `DISPLAY=:0` when the agent's shell has none; when you run `omablend
+render` or `look` yourself from a shell without one, prefix `DISPLAY=:0`.
+
 ## Running one
 
 1. Build the binary to test (`bin/build`). The working folder must be
@@ -82,6 +114,14 @@ word DONE.
    output tokens if the harness reports them (`usage.output_tokens` summed
    over the stream-json messages). If the agent hasn't said DONE after 30
    minutes or 150 tool calls, stop it and record what it saved.
+   Run through Claude Code's Agent tool instead, the completion notice gives
+   `duration_ms` (the wall time), `tool_uses` (the tool calls) and the
+   agent's total tokens, input and output together: record the first two as
+   `--seconds` and `--tool-calls`, leave `--output-tokens` out, and put the
+   total in `--note`, so it is never mistaken for output tokens. The
+   wrapper's `calls.log` counts the omablend calls either way. A run cut off
+   by a usage limit or an error is not a run: discard it and start again in a
+   new folder.
 5. Record it:
    ```sh
    python3 bench/record.py --label first --surface baseline --task table --run 1 \
@@ -117,6 +157,17 @@ table before believing the per-surface one: with few runs, one bad run moves
 a mean a long way.
 
 ## How many runs
+
+**The next comparison** (recommended): the four hard tasks that start from a
+scene or ask for a shape the most (`room-repair`, `move-table`, `mug`,
+`archway`) × 2 surfaces × 3 runs = 24 runs, alternating surfaces; about 2.2
+million tokens and, run four at a time, about 15 minutes of wall time. Every
+baseline pilot of these scored 100, so expect the difference to show in time,
+tool calls and tokens; add `gear` and `chairs-taller` (12 more runs) if the
+first 24 are close. To find score differences, the same tasks with a weaker
+model are the cheaper experiment.
+
+### The first comparison
 
 Keep the first comparison small: **4 tasks × 2 surfaces × 2 runs = 16 agent
 runs**, with the tasks `table` (easy), `dining-set` (many parts and

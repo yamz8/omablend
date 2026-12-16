@@ -9,12 +9,17 @@ the agent can't read the checks or the reference) gets omablend-guide.md: for
 look; for "tools" the newest `omablend skill`. Beside it, <workdir>.bin/omablend
 is the program the agent is given: a wrapper that runs only the surface's
 commands and logs every call to <workdir>.bin/calls.log, which record.py
-counts. The prompt is the same for both surfaces but for the one paragraph
-that lists the commands the agent may use. See bench/run.md.
+counts. A task that starts from a given scene (a "start" in its checks.json)
+has bench/tasks/<id>/start.omablend copied into the folder under the name its
+task.md states, the same file for both surfaces. The prompt is the same for
+both surfaces but for the one paragraph that lists the commands the agent may
+use. See bench/run.md.
 """
 
 import argparse
+import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -97,6 +102,10 @@ def main():
     os.makedirs(workdir)
     with open(os.path.join(workdir, "omablend-guide.md"), "w") as f:
         f.write(guide)
+    with open(os.path.join(BENCH, "tasks", args.task, "checks.json")) as f:
+        start = json.load(f).get("start")
+    if start:
+        shutil.copyfile(os.path.join(BENCH, "tasks", args.task, start["file"]), os.path.join(workdir, start["as"]))
     bindir = workdir + ".bin"
     os.makedirs(bindir, exist_ok=True)
     wrapper = os.path.join(bindir, "omablend")

@@ -1,42 +1,70 @@
 # The Omablend agent benchmark
 
-A small benchmark of how well an AI agent builds 3D scenes with Omablend, so a
-new feature can be judged by whether agents get faster and more accurate with
-it. Ten tasks, each a plain request with the numbers needed to judge it; a
-scorer that reads the finished scene through `omablend describe --json` and
-checks geometric facts; and a protocol for runs and their results
-([run.md](run.md)).
+A small benchmark of how well an AI agent builds and changes 3D scenes with
+Omablend, so a new feature can be judged by whether agents get faster and more
+accurate with it. Seventeen tasks in two tiers, each a plain request with what
+is judged stated in it; a scorer that reads the finished scene through
+`omablend describe --json` (and, for shapes, its `export` to OBJ) and checks
+geometric facts; and a protocol for runs and their results ([run.md](run.md)).
 
 ```
 bench/
   tasks/<id>/task.md            what the agent is asked, word for word
-  tasks/<id>/checks.json        how the result is judged
-  tasks/<id>/reference.omablend a correct answer, written by hand
+  tasks/<id>/checks.json        how the result is judged, and the task's tier
+  tasks/<id>/reference.omablend a correct answer
+  tasks/<id>/start.omablend     the scene a hard task starts from, when it has one
   score.py                      scores a scene against a task
+  geometry.py                   inside and outside of an exported mesh, for the shape checks
   prompt.py                     sets up a run's folder and prints its prompt
   record.py                     scores a finished run and appends it to results/
-  summarise.py                  tables of results per surface and per task
+  summarise.py                  tables of results per surface, tier and task
   results/<date>-<label>.jsonl  one line per run
-  tools/standin_describe.py     describe's output from today's check and export
+  tools/make_references.py      writes the easy tasks' references and test scenes
+  tools/make_hard.py            writes the hard tasks' start scenes, references, checks and test scenes
+  tools/standin_describe.py     describe's output from check and export
   tests/                        the scorer's own tests, fixtures and scenes
 ```
 
 ## The tasks
 
-| id | asks for | hard because |
-|---|---|---|
-| `table` | a 2.4 × 1.4 top at height 1 on four inset legs | the easy one: four placements and a stack |
-| `table-chair` | the table and a chair with a back beside it, facing it | two objects of parts, a facing |
-| `dining-set` | the table and four chairs, one per side, all facing it | 25 parts, chairs turned four ways |
-| `bookshelf` | two sides and five evenly spaced shelves, any facing | even spacing, parts held at the sides |
-| `staircase` | ten solid steps, 0.18 rise, 0.28 run | ten heights and depths to get exactly right |
-| `snowman` | three stacked balls and a top hat | spheres resting on spheres |
-| `house` | walls, a pitched roof to a 4.0 ridge, a door | a non-box roof, a door on one face |
-| `product-shot` | a ball on a floor, three lights, a camera framing it | aiming a camera and judging the framing |
-| `bouncing-ball` | a ball that touches the floor at frames 12 and 36 | keys, timing and a steady speed |
-| `turntable` | the camera circles an object once over frames 0–96 | animating a camera that keeps aiming |
+The **easy** tier is the first ten: each gives exact sizes and places for a
+handful of parts, which is arithmetic. In the first comparison every run
+scored 100 in under a minute on both surfaces, so they show only speed. The
+**hard** tier asks an agent to perceive a scene, change something large
+without breaking the rest, or make a shape no primitive gives.
 
-Each task says where to save the scene and nothing about how to build it.
+| id | tier | asks for | hard because |
+|---|---|---|---|
+| `table` | easy | a 2.4 × 1.4 top at height 1 on four inset legs | the easy one: four placements and a stack |
+| `table-chair` | easy | the table and a chair with a back beside it, facing it | two objects of parts, a facing |
+| `dining-set` | easy | the table and four chairs, one per side, all facing it | 25 parts, chairs turned four ways |
+| `bookshelf` | easy | two sides and five evenly spaced shelves, any facing | even spacing, parts held at the sides |
+| `staircase` | easy | ten solid steps, 0.18 rise, 0.28 run | ten heights and depths to get exactly right |
+| `snowman` | easy | three stacked balls and a top hat | spheres resting on spheres |
+| `house` | easy | walls, a pitched roof to a 4.0 ridge, a door | a non-box roof, a door on one face |
+| `product-shot` | easy | a ball on a floor, three lights, a camera framing it | aiming a camera and judging the framing |
+| `bouncing-ball` | easy | a ball that touches the floor at frames 12 and 36 | keys, timing and a steady speed |
+| `turntable` | easy | the camera circles an object once over frames 0–96 | animating a camera that keeps aiming |
+| `room-repair` | hard | find and fix what is wrong in a furnished room of 114 objects, changing nothing else | five planted mistakes of five kinds (a chair floating, a vase sunk, a footstool pushed into the sofa, a plant there twice, a lamp shining at the ceiling), and the task doesn't say which or how many; hung pictures and shelves held at their sides are right and must be left |
+| `move-table` | hard | move a small table with what stands on it to a given spot and turn it a quarter turn, nothing else; the scene's objects are only numbered | finding the table without names, what stands on it (a tray, a teapot on the tray, cups on saucers on the tray, a vase beside the tray) and what only stands beside it (a basket with a magazine on it), and turning the whole group about the table's middle |
+| `chairs-taller` | hard | make the five chairs at a café's round table 10% taller, as they stand | 111 objects; chairs turned at 72° steps, legs as one arrayed object; scaling from the floor, not each part's middle |
+| `cart-delay` | hard | make an animated cart, and what moves with it, set off 12 frames later | parented wheels and pole carried by the cart, a flag keyed under the cart, a crate keyed on its own; five other animated things keep their timing |
+| `mug` | hard | a hollow mug with a solid bottom and a handle you can put a finger through | a lathe and a swept handle, or many pieces; judged by inside and outside, not boxes |
+| `archway` | hard | a 0.4-thick wall with a round-arched doorway through it | a concave outline; no primitive cuts a hole |
+| `gear` | hard | a gear with 12 teeth and an axle hole | a ring with teeth; judged round its circumference |
+
+**What the pilot showed.** Each hard task was run once on the baseline
+surface by a fresh Opus agent (`results/2026-12-16-pilot-hard.jsonl`): all
+seven scored 100, in 31 to 83 s and 4 to 10 tool calls. An agent that may run
+Python writes a short script that reads the scene's JSON or generates the
+mesh, and the arithmetic is then exact. So "hard" here means hard by design
+(perception, scale, shape), not hard for today's best model: these tasks
+separate surfaces by time, tool calls and tokens, and will separate them by
+score only for weaker models or harder versions (see run.md).
+
+Each task says what is judged, and nothing about how to build it. A task with
+a start scene names the file the agent finds in its working folder and saves
+over.
 
 ## How a scene is judged
 
@@ -74,7 +102,10 @@ fails whole. `score.py` prints every check with what it measured:
 ```
 
 `tolerance` is the default for every distance (scene units); `render` is the
-picture size camera checks assume when describe doesn't give one.
+picture size camera checks assume when describe doesn't give one. `tier` is
+`easy` or `hard`, for summarise.py. `start: {"file": "start.omablend", "as":
+"room.omablend"}` gives a task a scene to start from: prompt.py copies it into
+the run's folder under the `as` name, which the task text states.
 
 **Selectors** pick parts. A check's `select` is a selector's name or a
 selector written in place. Every condition given must hold; `tol` overrides
@@ -97,7 +128,9 @@ or `frames: [..]` / `{"from", "to", "step"}` (it must pass at every one; no
 frame means describe with no `--frame`, the scene's first), and `needs:
 [selector, ...]` (it fails, "not judged", unless each of those selectors
 matches something, so a check that something is absent can't pass on an empty
-scene).
+scene), and `after: [check id, ...]` (it fails, "not judged", unless those
+checks passed, so "nothing else is there" can't pass on a scene with nothing
+in it).
 
 | type | passes when |
 |---|---|
@@ -124,6 +157,49 @@ task's, and the near plane at 0.05 as the render has it. The per-object
 `inCameraView`, `onFloor`, `restsOn` and `relations` that describe gives are
 not used: they are per object, and the scorer must not care how parts are
 grouped into objects.
+
+### Against the start scene
+
+A task with a `start` is judged on what became of the start's objects. Its
+checks name start objects by their place in `bench/tasks/<id>/start.omablend`
+(the repository's copy, never the run's), as `subject: [index, ...]`, and find
+them in the result by the shape and place of their parts alone, so renaming,
+reordering, regrouping or reparenting objects changes nothing. Parts match
+when their centres and sizes are within 0.01.
+
+| type | passes when |
+|---|---|
+| `moved` | the subject's parts are all in the result, moved together by an offset within `offset: {"x": [lo, hi], "y": .., "z": ..}` (default no move), each part's height first scaled from the floor by `scaleY` if given, and the whole turned about the upright through `pivot: [x, z]` by each angle in `turnY` (degrees, quarter turns; default `[0]`) before the offset; and then, as asked: `onFloor` (its lowest point at y = 0), `restsOn` (its bottom on the top of something under it), `clear` (nothing goes into it deeper than 0.01), `once` (no second copy of it there). Any offset that fits is tried, so a fix the task allows in several ways passes each way |
+| `shifted` | sampled at `frames`, the subject at frame f is where the start has it at f − `shift` (at the first frame before that) |
+| `light_aims` | the start's `light`, within `maxMove` (0.3) of where it was, now points down and reaches the floor inside `floor: {min: [x, z], max: [x, z]}` |
+| `unchanged` | not a pass or fail but a factor that **multiplies** the score: every start object no check names, every light and the camera, is found in the result as it was (at each of `frames`), and nothing was added. A thing moved, changed or gone, or one added, counts once (a moved thing is both, counted once); the factor is 1 − `penalty` (3) × that count ÷ the number of things judged, at least 0 |
+
+The subject checks run first and claim the result's parts they find, so
+`unchanged` judges the rest; a subject left as it was is judged by its own
+check and is not counted again as something added. An untouched start scores
+0 on every hard task (no subject check passes), and an empty scene 0.
+
+### Shapes
+
+The shape tasks are judged on the solid the scene's visible meshes make
+together: `score.py` exports the scene to OBJ, and `geometry.py` splits each
+object into its connected pieces (welding vertices on the same spot, so a
+seam written twice still joins), keeps the closed ones, ear-clips their faces
+into triangles as the app does, and says whether a point is inside any piece,
+by the parity of ray crossings along X, Y and Z, two of three deciding. A
+shape built from overlapping pieces reads as their union; an open piece (a
+floor plane, a surface with a gap) has no inside and is left out, which the
+messages say.
+
+| type | passes when |
+|---|---|
+| `inside` | every point of `samples` is inside the solid (`expect: "solid"`) or not (`"empty"`); a sampler may give its own `expect`. Samplers: `{"box": [lo, hi], "n": [nx, ny, nz]}` a grid; `{"ring": [x, z], "r": [..], "y": [..], "angles": n}` round a vertical axis; `{"arc": [x, y], "r": [..], "angles": [from, to, n], "z": [..]}` round a centre in the X-Y plane; `{"points": [..]}`. Each may skip `except: [[lo, hi], ..]` boxes, and `exceptHandle: {halfWidth, reach, y}` the slab where the mug's handle may be |
+| `teeth` | round the circle of radius `r` about `center` at each of `y`, the solid comes in exactly `count` (or `atLeast`) separate runs; with `spacingWithin`, their middles are that many degrees of an even spacing, and with `width: [lo, hi]` each run is that many degrees wide |
+| `handle` | the most solid outside the body (`rBody`, between heights `y`, within `reach`) is taken as the handle, whatever its direction; in the upright plane through the axis and it, an empty hole is ringed by solid at least `minHole: [wide, tall]`, and a straight line square to that plane through the hole's middle meets nothing for 0.3 either side |
+
+Samples keep 0.01 to 0.04 inside the stated surfaces, so a curve made of
+straight pieces or small steps within the task's tolerance passes, and stay
+above y = 0.02, so a floor of any kind is never judged.
 
 ## Running it
 
@@ -157,7 +233,15 @@ parent, and refuses such a scene. Once describe is built, scoring the
 references both ways and comparing is a good test of each.
 
 `tests/make_fixtures.py` rebuilds `tests/fixtures/` (describe-shaped JSON)
-from `tests/scenes/` through the stand-in; the tests read only the JSON.
+from `tests/scenes/` through the stand-in; the tests read only the JSON. The
+hard tasks need the real describe (their start scenes are read through it,
+the cart has children of an animated parent) and export, so
+`tests/test_hard.py` scores `tests/scenes/hard/` through the binary.
+`tools/make_hard.py` writes those scenes, the hard tasks' start and reference
+scenes and their checks.json, from fixed seeds; run it after changing any.
+With saved describe output, a shape check reads `<file>.obj` beside the JSON
+(or `scene.obj` in a folder of frames), and the start scene is read through
+the binary.
 
 ## Known holes
 
@@ -198,3 +282,33 @@ Parts are axis-aligned boxes, which is all describe promises about shape, so:
 - The camera checks treat round parts as the ball inscribed in their box and
   all else as the whole box, so a tightly framed non-round shape can read as
   cut off by its box's corners.
+
+The hard tasks' holes:
+
+- `unchanged` counts things, not how far they moved: a chair nudged 0.02 and
+  one thrown across the room cost the same, and a light and a 6-part chair
+  count one each. Matching is by part boxes, so recolouring, a change of
+  material, or a turn that keeps a part's box (a cylinder about its own axis)
+  is not seen.
+- A part the agent splits or merges (one array object rebuilt as four
+  objects) still matches, as parts; an object rebuilt with a different mesh
+  of the same box matches too.
+- `room-repair` accepts any fix of each mistake within its allowed moves; a
+  footstool moved 0.6 away, or a lamp aimed at a far corner, passes. Its
+  footstool may be fixed by moving the sofa instead, which `footstool` then
+  fails (the stool hasn't moved) though the room is right.
+- A subject part moved to the wrong place is counted twice: its own check
+  fails, and `unchanged` counts it as added (`move-table-not-turned` scores
+  30.6, not 37.5).
+- In `move-table` only the tray shows the quarter turn: the round table,
+  teapot, cups and vase look the same turned, so `turnY` is judged mostly on
+  one part. `turnY` accepts quarter turns only.
+- `shifted` samples every third frame, so a two-frame glitch between samples
+  is not seen.
+- The shape checks sample points: a thin wrong feature between samples (a
+  pin through the mug's cavity, a sliver in the doorway) can slip through.
+  The handle is found as the direction with the most solid outside the body,
+  so a second lump elsewhere is judged by `nothing-else`, not `handle`.
+- Faces are taken as the app triangulates them; a mesh whose faces cross
+  each other, or pieces that are not closed, read as the parity says, which
+  may not be what a render shows.

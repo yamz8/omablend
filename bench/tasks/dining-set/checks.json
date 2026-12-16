@@ -1,5 +1,6 @@
 {
  "task": "dining-set",
+ "tier": "easy",
  "tolerance": 0.02,
  "selectors": {
   "table-legs": {

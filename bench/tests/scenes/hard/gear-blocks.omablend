@@ -1,0 +1,793 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.51,
+    0.15,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -0.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.49262,
+    0.15,
+    0.132
+   ],
+   "rotation": [
+    0,
+    -15.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.44167,
+    0.15,
+    0.255
+   ],
+   "rotation": [
+    0,
+    -30.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.36062,
+    0.15,
+    0.36062
+   ],
+   "rotation": [
+    0,
+    -45.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.255,
+    0.15,
+    0.44167
+   ],
+   "rotation": [
+    0,
+    -60.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.132,
+    0.15,
+    0.49262
+   ],
+   "rotation": [
+    0,
+    -75.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.0,
+    0.15,
+    0.51
+   ],
+   "rotation": [
+    0,
+    -90.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.132,
+    0.15,
+    0.49262
+   ],
+   "rotation": [
+    0,
+    -105.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.255,
+    0.15,
+    0.44167
+   ],
+   "rotation": [
+    0,
+    -120.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.36062,
+    0.15,
+    0.36062
+   ],
+   "rotation": [
+    0,
+    -135.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.44167,
+    0.15,
+    0.255
+   ],
+   "rotation": [
+    0,
+    -150.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.49262,
+    0.15,
+    0.132
+   ],
+   "rotation": [
+    0,
+    -165.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.51,
+    0.15,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -180.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.49262,
+    0.15,
+    -0.132
+   ],
+   "rotation": [
+    0,
+    -195.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.44167,
+    0.15,
+    -0.255
+   ],
+   "rotation": [
+    0,
+    -210.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.36062,
+    0.15,
+    -0.36062
+   ],
+   "rotation": [
+    0,
+    -225.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.255,
+    0.15,
+    -0.44167
+   ],
+   "rotation": [
+    0,
+    -240.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.132,
+    0.15,
+    -0.49262
+   ],
+   "rotation": [
+    0,
+    -255.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    -0.0,
+    0.15,
+    -0.51
+   ],
+   "rotation": [
+    0,
+    -270.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.132,
+    0.15,
+    -0.49262
+   ],
+   "rotation": [
+    0,
+    -285.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.255,
+    0.15,
+    -0.44167
+   ],
+   "rotation": [
+    0,
+    -300.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.36062,
+    0.15,
+    -0.36062
+   ],
+   "rotation": [
+    0,
+    -315.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.44167,
+    0.15,
+    -0.255
+   ],
+   "rotation": [
+    0,
+    -330.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Ring piece",
+   "kind": "cube",
+   "position": [
+    0.49262,
+    0.15,
+    -0.132
+   ],
+   "rotation": [
+    0,
+    -345.0,
+    0
+   ],
+   "scale": [
+    0.62,
+    0.3,
+    0.22
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    0.875,
+    0.15,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -0.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    0.75777,
+    0.15,
+    0.4375
+   ],
+   "rotation": [
+    0,
+    -30.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    0.4375,
+    0.15,
+    0.75777
+   ],
+   "rotation": [
+    0,
+    -60.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    0.0,
+    0.15,
+    0.875
+   ],
+   "rotation": [
+    0,
+    -90.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    -0.4375,
+    0.15,
+    0.75777
+   ],
+   "rotation": [
+    0,
+    -120.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    -0.75777,
+    0.15,
+    0.4375
+   ],
+   "rotation": [
+    0,
+    -150.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    -0.875,
+    0.15,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -180.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    -0.75777,
+    0.15,
+    -0.4375
+   ],
+   "rotation": [
+    0,
+    -210.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    -0.4375,
+    0.15,
+    -0.75777
+   ],
+   "rotation": [
+    0,
+    -240.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    -0.0,
+    0.15,
+    -0.875
+   ],
+   "rotation": [
+    0,
+    -270.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    0.4375,
+    0.15,
+    -0.75777
+   ],
+   "rotation": [
+    0,
+    -300.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Tooth",
+   "kind": "cube",
+   "position": [
+    0.75777,
+    0.15,
+    -0.4375
+   ],
+   "rotation": [
+    0,
+    -330.0,
+    0
+   ],
+   "scale": [
+    0.25,
+    0.3,
+    0.237
+   ],
+   "color": "#a0a8b0"
+  },
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    8
+   ],
+   "color": "#d8d2c8"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -48.8215,
+    45.0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.2
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    2.7,
+    2.175,
+    3.6
+   ],
+   "rotation": [
+    -24.2277,
+    36.8699,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   }
+  }
+ ]
+}

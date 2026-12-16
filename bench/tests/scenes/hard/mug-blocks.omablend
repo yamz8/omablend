@@ -1,0 +1,793 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.37,
+    0.5,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -0.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.36289,
+    0.5,
+    0.07218
+   ],
+   "rotation": [
+    0,
+    -11.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.34184,
+    0.5,
+    0.14159
+   ],
+   "rotation": [
+    0,
+    -22.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.30764,
+    0.5,
+    0.20556
+   ],
+   "rotation": [
+    0,
+    -33.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.26163,
+    0.5,
+    0.26163
+   ],
+   "rotation": [
+    0,
+    -45.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.20556,
+    0.5,
+    0.30764
+   ],
+   "rotation": [
+    0,
+    -56.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.14159,
+    0.5,
+    0.34184
+   ],
+   "rotation": [
+    0,
+    -67.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.07218,
+    0.5,
+    0.36289
+   ],
+   "rotation": [
+    0,
+    -78.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.0,
+    0.5,
+    0.37
+   ],
+   "rotation": [
+    0,
+    -90.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.07218,
+    0.5,
+    0.36289
+   ],
+   "rotation": [
+    0,
+    -101.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.14159,
+    0.5,
+    0.34184
+   ],
+   "rotation": [
+    0,
+    -112.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.20556,
+    0.5,
+    0.30764
+   ],
+   "rotation": [
+    0,
+    -123.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.26163,
+    0.5,
+    0.26163
+   ],
+   "rotation": [
+    0,
+    -135.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.30764,
+    0.5,
+    0.20556
+   ],
+   "rotation": [
+    0,
+    -146.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.34184,
+    0.5,
+    0.14159
+   ],
+   "rotation": [
+    0,
+    -157.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.36289,
+    0.5,
+    0.07218
+   ],
+   "rotation": [
+    0,
+    -168.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.37,
+    0.5,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -180.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.36289,
+    0.5,
+    -0.07218
+   ],
+   "rotation": [
+    0,
+    -191.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.34184,
+    0.5,
+    -0.14159
+   ],
+   "rotation": [
+    0,
+    -202.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.30764,
+    0.5,
+    -0.20556
+   ],
+   "rotation": [
+    0,
+    -213.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.26163,
+    0.5,
+    -0.26163
+   ],
+   "rotation": [
+    0,
+    -225.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.20556,
+    0.5,
+    -0.30764
+   ],
+   "rotation": [
+    0,
+    -236.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.14159,
+    0.5,
+    -0.34184
+   ],
+   "rotation": [
+    0,
+    -247.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.07218,
+    0.5,
+    -0.36289
+   ],
+   "rotation": [
+    0,
+    -258.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    -0.0,
+    0.5,
+    -0.37
+   ],
+   "rotation": [
+    0,
+    -270.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.07218,
+    0.5,
+    -0.36289
+   ],
+   "rotation": [
+    0,
+    -281.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.14159,
+    0.5,
+    -0.34184
+   ],
+   "rotation": [
+    0,
+    -292.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.20556,
+    0.5,
+    -0.30764
+   ],
+   "rotation": [
+    0,
+    -303.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.26163,
+    0.5,
+    -0.26163
+   ],
+   "rotation": [
+    0,
+    -315.0,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.30764,
+    0.5,
+    -0.20556
+   ],
+   "rotation": [
+    0,
+    -326.25,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.34184,
+    0.5,
+    -0.14159
+   ],
+   "rotation": [
+    0,
+    -337.5,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Wall piece",
+   "kind": "cube",
+   "position": [
+    0.36289,
+    0.5,
+    -0.07218
+   ],
+   "rotation": [
+    0,
+    -348.75,
+    0
+   ],
+   "scale": [
+    0.06,
+    1.0,
+    0.08
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Bottom",
+   "kind": "cylinder",
+   "position": [
+    0,
+    0.05,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.1,
+    0.8
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Handle top",
+   "kind": "cube",
+   "position": [
+    0.53,
+    0.76,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.08,
+    0.1
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Handle bottom",
+   "kind": "cube",
+   "position": [
+    0.53,
+    0.24,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.3,
+    0.08,
+    0.1
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Handle side",
+   "kind": "cube",
+   "position": [
+    0.64,
+    0.5,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.08,
+    0.6,
+    0.1
+   ],
+   "color": "#d8d0c0"
+  },
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    8
+   ],
+   "color": "#d8d2c8"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -46.6861,
+    45.0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.2
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    1.92,
+    1.94,
+    2.56
+   ],
+   "rotation": [
+    -24.2277,
+    36.8699,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   }
+  }
+ ]
+}

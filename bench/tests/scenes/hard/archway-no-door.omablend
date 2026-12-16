@@ -1,0 +1,93 @@
+{
+ "format": "omablend",
+ "version": 2,
+ "objects": [
+  {
+   "name": "Wall",
+   "kind": "cube",
+   "position": [
+    0.0,
+    1.5,
+    0.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    4,
+    3,
+    0.4
+   ],
+   "color": "#c8b8a0"
+  },
+  {
+   "name": "Floor",
+   "kind": "plane",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    8,
+    1,
+    8
+   ],
+   "color": "#d8d2c8"
+  },
+  {
+   "name": "Key",
+   "kind": "sun",
+   "position": [
+    3,
+    5,
+    3
+   ],
+   "rotation": [
+    -40.3155,
+    45.0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#fff4e0",
+   "light": {
+    "strength": 1.2
+   }
+  },
+  {
+   "name": "Camera",
+   "kind": "camera",
+   "position": [
+    4.2,
+    4.55,
+    5.6
+   ],
+   "rotation": [
+    -24.2277,
+    36.8699,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": "#ffffff",
+   "camera": {
+    "fov": 40,
+    "active": true
+   }
+  }
+ ]
+}
