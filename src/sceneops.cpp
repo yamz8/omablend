@@ -12,6 +12,7 @@
 
 #include "agentcommands.h"
 #include "backend.h"
+#include "lightlevel.h"
 #include "picking.h"
 #include "shownscene.h"
 
@@ -79,6 +80,9 @@ QVector<Field> lookFields() {
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
         {"visible", Type::Bool, 0, 0, "default true"},
         {"strength", Type::Number, 0, maxStrength, "light; sun default 1, point and spot 4"},
+        {"brightness", Type::Number, 0, 20,
+         "light, instead of strength: the light it gives where it looks (1 turns a white surface facing it white); "
+         "a point or spot needs lookAt in the same operation"},
         {"angle", Type::Number, minSpotAngle, maxSpotAngle, "spot light's cone in degrees, default 45"},
         {"shadows", Type::Bool, 0, 0, "light; default true"},
         {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
@@ -689,7 +693,7 @@ const QHash<QString, Channel> &channelFields() {
         {"lookAt", Channel::Rotation},   {"scale", Channel::Scale},         {"scaleBy", Channel::Scale},
         {"color", Channel::Color},       {"metallic", Channel::Metallic},   {"roughness", Channel::Roughness},
         {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView},
-        {"visible", Channel::Visible},
+        {"visible", Channel::Visible},   {"brightness", Channel::Strength},
     };
     return map;
 }
@@ -700,6 +704,7 @@ const QVector<QPair<QString, QString>> &clashes() {
         {"object", "objects"}, {"position", "move"}, {"rotation", "rotate"}, {"rotation", "lookAt"},
         {"rotate", "lookAt"},  {"scale", "scaleBy"}, {"restOn", "onFloor"},  {"frame", "rest"},
         {"frame", "keys"},     {"value", "keys"},    {"frame", "frames"},    {"remove", "apply"},
+        {"strength", "brightness"},
     };
     return pairs;
 }
@@ -872,7 +877,7 @@ QString nameOf(const SceneObject &object) { return quoted(object.name); }
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
     static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "shading", "restOn", "onFloor", "modifiers"};
-    static const QSet<QString> lightOnly{"strength", "shadows"};
+    static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active"};
     QString wants;
     if (meshOnly.contains(field) && !object.hasMesh())
@@ -1044,6 +1049,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         return false;
     }
 
+    // The strength each light's brightness comes to.
+    QHash<int, float> brightnessStrength;
     // Everything is checked before anything is changed.
     for (int id : ids) {
         const SceneObject &object = run.object(id);
@@ -1089,6 +1096,37 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                              .arg(frame);
                 return false;
             }
+        }
+        if (op.contains("brightness")) {
+            // The strength that gives the brightness asked for at the point
+            // the light is turned to, from where it will stand.
+            QVector3D from = object.position;
+            if (op.contains("position"))
+                from = vec(op.value("position"));
+            if (op.contains("move"))
+                from += vec(op.value("move"));
+            double distance = 0;
+            if (object.kind != "sun") {
+                if (!op.contains("lookAt")) {
+                    *error = QString("brightness on %1 needs lookAt in the same operation: the light it gives "
+                                     "depends on how far away what it lights is")
+                                 .arg(kindOf(object));
+                    return false;
+                }
+                distance = ((lookId >= 0 ? centreOf(run.shownObject(lookId)) : lookPoint) - from).length();
+            }
+            const double strength =
+                LightLevel::strengthFor(object.kind, op.value("brightness").toDouble(), distance);
+            if (strength > maxStrength) {
+                *error = QString("brightness %1 at %2 units away needs a strength of %3, more than %4: move the "
+                                 "light closer, or ask for less")
+                             .arg(op.value("brightness").toDouble())
+                             .arg(distance, 0, 'f', 1)
+                             .arg(strength, 0, 'f', 0)
+                             .arg(maxStrength);
+                return false;
+            }
+            brightnessStrength.insert(id, float(tidy(float(strength))));
         }
         if (op.contains("parent") && parentId > 0 && backend.descendantsOf({id}).contains(parentId)) {
             *error = QString("%1 can't be parented to %2, which is one of its own children: that would make a loop")
@@ -1213,6 +1251,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         }
         const double strength = op.value("strength").toDouble();
         channel("strength", "strength", {float(strength), 0, 0}, [&] { backend.setStrength({id}, strength); });
+        const float lit = brightnessStrength.value(id);
+        channel("brightness", "strength", {lit, 0, 0}, [&] { backend.setStrength({id}, lit); });
         const double fov = op.value("fov").toDouble();
         channel("fov", "fov", {float(fov), 0, 0}, [&] { backend.setFieldOfView({id}, fov); });
         const bool visible = op.value("visible").toBool();

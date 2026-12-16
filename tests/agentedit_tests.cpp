@@ -14,6 +14,7 @@
 #include <QTest>
 
 #include "backend.h"
+#include "lightlevel.h"
 #include "sceneops.h"
 
 namespace {
@@ -485,6 +486,28 @@ private slots:
         QVERIFY(near(forward(objects[3]), {1, 0, 0}, 1e-3f));
     }
 
+    // A light set by the light it gives where it looks: the strength is
+    // worked out once and stored, so the file means what it always did.
+    void setsLightsByBrightness() {
+        Backend backend;
+        const Applied applied = apply(backend, "["
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0, 0.5, 0]},"
+            "{'op': 'add', 'kind': 'spot', 'name': 'Key', 'position': [0, 4.5, 3], 'lookAt': 'Ball', 'brightness': 0.6},"
+            "{'op': 'add', 'kind': 'point', 'name': 'Fill', 'position': [-3, 0.5, 0], 'lookAt': [0, 0.5, 0], 'brightness': 0.2},"
+            "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'brightness': 0.5},"
+            "{'op': 'set', 'object': 'Fill', 'move': [-1, 0, 0], 'lookAt': 'Ball', 'brightness': 0.2}]");
+        QVERIFY2(applied.ok, qPrintable(applied.error));
+        Backend again;
+        const QVector<SceneObject> objects = reloaded(backend, again);
+        // The key is 5 away: 0.6 x (1 + 25 / 10) / 0.95.
+        QVERIFY2(qAbs(objects[1].strength - 0.6f * 3.5f / 0.95f) < 1e-3f, qPrintable(QString::number(objects[1].strength)));
+        QVERIFY(near(QQuaternion::fromEulerAngles(objects[1].rotation).rotatedVector({0, 0, -1}), QVector3D(0, -4, -3).normalized(), 1e-3f));
+        // The fill, moved to 4 away first: 0.2 x 2.6 / 0.95.
+        QVERIFY(qAbs(objects[2].strength - 0.2f * 2.6f / 0.95f) < 1e-3f);
+        QVERIFY(qAbs(objects[3].strength - 0.5f / 0.96f) < 1e-3f);
+        QVERIFY(qAbs(LightLevel::brightness("spot", objects[1].strength, 5) - 0.6) < 1e-3);
+    }
+
     void restsOnThingsAndTheFloor() {
         Backend backend;
         const Applied applied = apply(backend, "["
@@ -542,6 +565,17 @@ private slots:
                                         << 0 << "count is an array's field, and this modifier is a mirror";
         QTest::newRow("bad mesh") << bytes("[{'op': 'add', 'kind': 'mesh', 'mesh': {'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,5]]}}]")
                                   << 0 << "mesh.faces[0][2] is 5, but a corner is a vertex number from 0 to 2";
+        QTest::newRow("brightness with no target")
+            << bytes("[{'op': 'add', 'kind': 'point', 'position': [0, 3, 0], 'brightness': 0.5}]") << 0
+            << "brightness on a point light needs lookAt in the same operation";
+        QTest::newRow("brightness and strength")
+            << bytes("[{'op': 'add', 'kind': 'sun', 'brightness': 0.5, 'strength': 2}]") << 0
+            << "give strength or brightness, not both";
+        QTest::newRow("brightness on a mesh") << bytes("[{'op': 'add', 'kind': 'cube', 'brightness': 1}]") << 0
+                                              << "brightness is for lights";
+        QTest::newRow("brightness too far")
+            << bytes("[{'op': 'add', 'kind': 'spot', 'position': [0, 300, 0], 'lookAt': [0, 0, 0], 'brightness': 1}]")
+            << 0 << "needs a strength of 9475, more than 1000: move the light closer";
         QTest::newRow("loop") << bytes("[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'B', 'parent': 'A'},"
                                        "{'op': 'parent', 'object': 'A', 'parent': 'B'}]")
                               << 2 << "would make a loop";

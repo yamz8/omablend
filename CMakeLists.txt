@@ -20,6 +20,10 @@ target_include_directories(omablend_core PUBLIC src)
 target_link_libraries(omablend_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::DBus)
 target_compile_options(omablend_core PUBLIC -Wall -Wextra)
+# The studio image, baked already prefiltered (tools/bake-studio-probe.py):
+# 4 MB, so it is compiled once here rather than into every binary that
+# carries resources.qrc.
+qt_add_resources(omablend_core studio_probe PREFIX / BASE src FILES src/studio.ktx)
 
 # cli.qrc carries the agent skill, which only the command line prints.
 add_executable(omablend src/main.cpp src/resources.qrc src/cli.qrc)

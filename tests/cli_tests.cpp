@@ -14,6 +14,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "exposure.h"
+
 namespace {
 const QByteArray scene = R"({
   "format": "omablend",
@@ -598,6 +600,95 @@ private slots:
         QVERIFY(size.err.contains("--size"));
         QCOMPARE(run({"render", "lit.omablend", "x.png", "--size", "wide"}).code, 1);
         QVERIFY(!QFile::exists(path("x.png")));
+    }
+
+    // render's exposure, on pictures made here: the GPU that draws a real
+    // one isn't there when tests run.
+    void exposureCountsWhatIsLitNotTheBackground() {
+        const QColor background("#404040");
+        // A quarter white, a quarter black, half background.
+        QImage image(100, 100, QImage::Format_ARGB32);
+        image.fill(background);
+        for (int y = 0; y < 50; ++y)
+            for (int x = 0; x < 100; ++x)
+                image.setPixel(x, y, x < 50 ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
+        Exposure exposure = measureExposure(image, background, false);
+        QCOMPARE(exposure.counted, 0.5);
+        QCOMPARE(exposure.blownOut, 0.5);
+        QCOMPARE(exposure.black, 0.5);
+        QCOMPARE(exposure.brightness, 0.5);
+        QCOMPARE(exposure.verdict(), QString("too bright"));
+        QVERIFY(exposure.advice().startsWith("Too bright: 50.0% of the picture"));
+
+        // Near white with a little shading left is not blown out; a red at
+        // full strength is a colour, not white.
+        image.fill(qRgb(245, 252, 252));
+        for (int x = 0; x < 100; ++x)
+            image.setPixel(x, 0, qRgb(255, 0, 0));
+        exposure = measureExposure(image, background, false);
+        QCOMPARE(exposure.counted, 1.0);
+        QCOMPARE(exposure.blownOut, 0.0);
+        QCOMPARE(exposure.verdict(), QString("ok"));
+        QVERIFY(exposure.advice().isEmpty());
+
+        // Mostly black is too dark; a white background is still background.
+        image.fill(Qt::white);
+        for (int y = 0; y < 30; ++y)
+            for (int x = 0; x < 100; ++x)
+                image.setPixel(x, y, qRgb(2, 3, 4));
+        exposure = measureExposure(image, Qt::white, false);
+        QCOMPARE(exposure.counted, 0.3);
+        QCOMPARE(exposure.blownOut, 0.0);
+        QCOMPARE(exposure.black, 1.0);
+        QCOMPARE(exposure.verdict(), QString("too dark"));
+        QVERIFY(exposure.advice().startsWith("Too dark"));
+
+        // A clear background is what has no alpha.
+        image.fill(Qt::transparent);
+        image.setPixel(0, 0, qRgb(255, 255, 255));
+        exposure = measureExposure(image, background, true);
+        QCOMPARE(exposure.counted, 0.0001);
+        QCOMPARE(exposure.blownOut, 1.0);
+        image.fill(Qt::transparent);
+        QCOMPARE(measureExposure(image, background, true).counted, 0.0);
+        QVERIFY(measureExposure(image, background, true).line().contains("nothing but background"));
+        QCOMPARE(measureExposure(QImage(), background, false).counted, 0.0);
+    }
+
+    // What glows is meant to be bright: a pixel white only because it glows
+    // is not blown out, and its halo over the background is background.
+    void exposureLeavesOutWhatGlows() {
+        const QColor background("#202020");
+        QImage lit(10, 10, QImage::Format_ARGB32), plain(10, 10, QImage::Format_ARGB32);
+        lit.fill(Qt::white);
+        plain.fill(qRgb(128, 128, 128));
+        for (int x = 0; x < 10; ++x) {
+            plain.setPixel(x, 0, background.rgb()); // the halo, over the background
+            plain.setPixel(x, 1, qRgb(255, 255, 255)); // white with the glow off too
+        }
+        const Exposure exposure = measureExposure(lit, background, false, plain);
+        QVERIFY(exposure.glowLeftOut);
+        QCOMPARE(exposure.counted, 0.9);
+        QCOMPARE(exposure.blownOut, 0.1111);
+        QVERIFY(exposure.line().contains("what glows is not counted"));
+        // A picture of another size is no help, and is ignored.
+        QVERIFY(!measureExposure(lit, background, false, QImage(5, 5, QImage::Format_ARGB32)).glowLeftOut);
+    }
+
+    void exposureJsonKeys() {
+        QImage image(4, 4, QImage::Format_ARGB32);
+        image.fill(Qt::white);
+        const QJsonObject json = measureExposure(image, QColor("#404040"), false).toJson();
+        QStringList keys = json.keys();
+        keys.sort();
+        QCOMPARE(keys, QStringList({"advice", "black", "blownOut", "brightness", "counted", "glowLeftOut", "verdict"}));
+        QCOMPARE(json.value("blownOut").toDouble(), 1.0);
+        QCOMPARE(json.value("verdict").toString(), QString("too bright"));
+        QVERIFY(json.value("advice").toString().contains("Lighting that works the first time"));
+        image.fill(qRgb(120, 120, 120));
+        QVERIFY(measureExposure(image, QColor("#404040"), false).toJson().value("advice").isNull());
+        // render's help says what it reports.
+        QVERIFY(run({"help", "render"}).out.contains("\"exposure\""));
     }
 
     void exportCarriesTheAnimationToGlb() {

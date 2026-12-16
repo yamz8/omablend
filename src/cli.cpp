@@ -22,6 +22,7 @@
 #include "agentcommands.h"
 #include "scenefile.h"
 #include "stlexport.h"
+#include "exposure.h"
 #include "offscreenrender.h"
 
 // The command line speaks English, as the tools agents drive do: what it
@@ -490,6 +491,9 @@ int render(const QStringList &arguments) {
                     "and emission glowing, lit by the scene's lights (or the studio's key light when it has none), "
                     "with shadows, ambient occlusion and antialiasing. Hidden objects aren't drawn. Needs a GPU: Qt Quick 3D draws nothing "
                     "on the software renderer, and the command says so rather than writing a blank image.\n\n"
+                    "A PNG's exposure follows: the share blown out to white and the share black, and the mean "
+                    "brightness, leaving out the background and what glows, with a sentence on what to do when "
+                    "more than 2% is blown out (or a quarter is black). --json has them under \"exposure\".\n\n"
                     "An animated scene renders the frame it opens on, or another with --frame N. --frames renders "
                     "the scene's whole frame range, or the range given (--frames 1-48), a PNG per frame named after "
                     "the output: shot.png writes shot-0001.png, shot-0002.png and on. An output ending in .mp4, or "
@@ -668,7 +672,8 @@ int render(const QStringList &arguments) {
         backend.setCurrentFrame(frame);
     SceneError::Kind problem = SceneError::None;
     QString detail;
-    const QImage image = renderOffscreen(&backend, &problem, &detail);
+    OffscreenRenderer renderer(&backend);
+    const QImage image = renderer.render(&problem, &detail);
     if (problem == SceneError::RenderNeedsGpu)
         return refuse(gpuMessage(detail));
     if (image.isNull()) {
@@ -677,6 +682,17 @@ int render(const QStringList &arguments) {
     }
     if (!backend.saveRender(image, output))
         return refuse(backend.error());
+    // What glows is meant to be bright: where the scene has any, the frame
+    // is drawn once more with no emission (a frame of drawing, the window
+    // kept), so the exposure can leave it out.
+    QImage withoutGlow;
+    for (const SceneObject &object : backend.objects()) {
+        if (object.hasMesh() && object.visible && object.material.emission > 0) {
+            withoutGlow = renderer.render(image.size(), {{"glowOff", true}}, &problem, &detail);
+            break;
+        }
+    }
+    const Exposure exposure = measureExposure(image, backend.renderBackground(), backend.renderTransparent(), withoutGlow);
     if (json) {
         QJsonObject result{{"ok", true},
                            {"file", backend.filePath()},
@@ -685,7 +701,8 @@ int render(const QStringList &arguments) {
                            {"height", image.height()},
                            {"camera", camera},
                            {"lights", backend.sceneLit() ? "scene" : "studio"},
-                           {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}}};
+                           {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
+                           {"exposure", exposure.toJson()}};
         if (one)
             result.insert("frame", frame);
         print(result);
@@ -695,6 +712,9 @@ int render(const QStringList &arguments) {
                           .arg(image.width())
                           .arg(image.height())
                           .arg(one ? QString(", frame %1").arg(frame) : QString()));
+        print(stdout, exposure.line());
+        if (const QString advice = exposure.advice(); !advice.isEmpty())
+            print(stdout, advice);
     }
     return 0;
 }

@@ -24,6 +24,9 @@ Q3D.View3D {
     property var objects
     readonly property var cameraObject: objects ? objects.activeCamera : ({})
     readonly property bool hasCamera: cameraObject.id !== undefined
+    // Nothing glows: render draws the frame so a second time, to tell what
+    // is bright because it glows from what is bright because it is lit.
+    property bool glowOff: false
 
     camera: renderCamera
     environment: StudioEnvironment {
@@ -105,7 +108,7 @@ Q3D.View3D {
                 color: itemColor
                 metallic: itemMetallic
                 roughness: itemRoughness
-                emission: itemEmission
+                emission: view.glowOff ? 0 : itemEmission
             }
         }
     }

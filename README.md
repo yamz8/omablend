@@ -45,6 +45,13 @@ the render use the scene's own lights once it has a visible one, with a dim
 studio image behind them for metal to reflect, and the studio lighting when it
 has none, so a scene is never black. Emissive objects glow in both.
 
+Light adds up and the render clips at white: a surface facing a sun gets
+about its strength, and from a point or spot light d units away about
+strength / (1 + d² / 10), with the studio image adding 0.3; about 1 in all
+is full white on a white surface. `omablend render` prints how much of the
+picture is blown out, and `omablend edit` can set a light by the brightness
+wanted where it points (`"brightness": 0.5` with `"lookAt"`).
+
 ## Parenting
 
 `Ctrl+P` links the other selected objects to the active one, its children;
@@ -223,7 +230,7 @@ omablend describe scene.omablend               # the scene in numbers: sizes, wh
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
 omablend import model.obj model.omablend       # an OBJ as a new scene
-omablend render scene.omablend out.png         # the active camera's view
+omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
 omablend render scene.omablend shot.mp4        # the animation as an H.264 MP4 (ffmpeg)
 omablend skill install                         # the skill for coding agents

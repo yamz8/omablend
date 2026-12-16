@@ -122,18 +122,18 @@ down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too.
 
 ```json
 {"name": "Key", "kind": "sun", "position": [0, 4, 0], "rotation": [-50, 20, 0],
- "scale": [1, 1, 1], "color": "#fff4e0", "light": {"strength": 1.5}},
+ "scale": [1, 1, 1], "color": "#fff4e0", "light": {"strength": 0.5}},
 {"name": "Lamp", "kind": "spot", "position": [2, 3, 1], "rotation": [-90, 0, 0],
- "scale": [1, 1, 1], "color": "#ffffff", "light": {"strength": 20, "angle": 50, "shadows": false}},
+ "scale": [1, 1, 1], "color": "#ffffff", "light": {"strength": 0.4, "angle": 50, "shadows": false}},
 {"name": "Camera", "kind": "camera", "position": [4, 3, 6], "rotation": [-20, 33, 0],
  "scale": [1, 1, 1], "color": "#ffffff", "camera": {"fov": 40, "active": true}}
 ```
 
 Every field of `light` and `camera` is optional:
 
-- `light.strength`, 0 to 1000: a sun's brightness (default 1); a point or
-  spot light's at one unit away, falling off as 1 / (1 + distance²) (default
-  10).
+- `light.strength`, 0 to 1000 (default 1 for a sun, 10 for a point or spot
+  light; `edit` adds point and spot lights at 4). What it gives is under
+  "Lighting that works the first time" below: much less than you may guess.
 - `light.angle`: a spot's cone, edge to edge, 1 to 170 degrees (default 45).
 - `light.shadows`: whether it casts shadows (default true).
 - `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
@@ -146,6 +146,64 @@ a scene with no visible light gets the studio's own key light instead, so it
 is never black. (The window's material preview is lit the same way; its
 solid and wireframe views always use the studio lighting.) Lights and cameras
 are left out of every export.
+
+#### Lighting that works the first time
+
+A render shows each surface as its own colour times the light falling on
+it, clipped at white, with no tonemapping to soften it: a white surface is
+full white at a brightness of 1, and anything over that is lost. The light
+on a surface adds up from every light that reaches it:
+
+- a sun gives 0.96 × strength;
+- a point or spot light gives 0.95 × strength / (1 + d² / 10), with d the
+  distance to the surface (so strength 10 at 4 units gives 3.7, far too
+  much);
+- each times the cosine of the angle it strikes at (full when the surface
+  faces the light);
+- and the studio image adds about 0.3 wherever the scene has lights.
+
+So aim for about 1 in all on the brightest surface the camera sees. The
+simplest way is `edit`'s `brightness`, the light wanted where the light
+points, with `lookAt`; it works out and stores the strength:
+`{"op": "add", "kind": "spot", "name": "Key", "position": [2.5, 3.5, 2.5],
+"lookAt": "Ball", "brightness": 0.5}`. It is measured at the point or the
+object's centre that `lookAt` names; on a point light, which shines every
+way, `lookAt` only says where. These brightnesses come out well exposed
+first time, with lights 2 to 10 units away; they already allow for lights
+striking at an angle and overlapping, so use them as they are:
+
+| light | light or mid surfaces in view | only dark surfaces in view |
+|-------|-------------------------------|----------------------------|
+| key   | 0.5                           | 1.0                        |
+| fill  | 0.15                          | 0.3                        |
+| rim   | 0.3                           | 0.6                        |
+
+"Dark" means nothing in the picture lighter than about `#505050`, floor
+included; if anything lighter is in view, use the first column. A spot makes
+a good key and rim, a point light a good fill; in a room, a sun through the
+window can be the key and a lamp the third light. A light near a wall or
+floor lights that surface most: give it a brightness for the nearest
+surface, not for what it is aimed at beyond. As strengths, for a point or spot light at d units from what it
+lights (a sun's strength is the brightness: 0.5, 0.15, 0.3):
+
+| d    | 2    | 3    | 4    | 5    | 6    | 8    | 10   |
+|------|------|------|------|------|------|------|------|
+| key  | 0.74 | 1.0  | 1.37 | 1.84 | 2.42 | 3.9  | 5.8  |
+| fill | 0.22 | 0.3  | 0.41 | 0.55 | 0.73 | 1.17 | 1.74 |
+| rim  | 0.44 | 0.6  | 0.82 | 1.1  | 1.45 | 2.3  | 3.5  |
+
+(The dark column is these doubled.) One light alone (a single sun or
+spot) can be the key with no fill or rim. A light behind the subject also
+lands on the floor the camera sees, so aim it at the subject. Don't fix a
+white floor by darkening it: lower the light.
+
+`render` says how the picture came out on its second line, `Exposure: 0.3%
+blown out to white, 0.0% black, mean brightness 0.62 ...`, leaving out the
+background and what glows. More than 2% blown out is too bright, and it
+adds a sentence saying so: lower the strongest light that falls on the
+white parts (halving it is a good step). `--json` has the same under
+`exposure`: `blownOut`, `black`, `brightness`, `counted` (the share that
+isn't background), `verdict` (`ok`, `too bright`, `too dark`) and `advice`.
 
 The render's settings sit at the root, all optional: `"render": {"width":
 1920, "height": 1080, "background": "#404040", "transparent": false}`
@@ -332,7 +390,7 @@ Build a table from nothing:
                 {"type": "array", "count": 2, "offset": [0, 0, -1.2]}]},
  {"op": "add", "kind": "cube", "name": "Top", "scale": [2.4, 0.08, 1.4], "color": "#8b5a2b", "restOn": "Leg"},
  {"op": "add", "kind": "camera", "position": [3.5, 2.4, 4], "lookAt": "Top"},
- {"op": "add", "kind": "sun", "position": [2, 5, 3], "lookAt": [0, 0, 0], "strength": 1.5},
+ {"op": "add", "kind": "sun", "position": [2, 5, 3], "lookAt": [0, 0, 0], "brightness": 0.6},
  {"op": "scene", "width": 1280, "height": 720}
 ]
 ```
@@ -343,7 +401,8 @@ degrees):
 - `add`: `kind` (cube, sphere, cylinder, cone, torus, plane, mesh, sun,
   point, spot, camera), `name`, `position`, `rotation`, `scale` (a number or
   [x, y, z]), `color`, `metallic`, `roughness`, `emission`, `shading`,
-  `visible`, `strength`, `angle`, `shadows`, `fov`, `active`, `parent`,
+  `visible`, `strength` (or `brightness`: see "Lighting that works the first
+  time"), `angle`, `shadows`, `fov`, `active`, `parent`,
   `modifiers` (a list, as in the file), and `mesh` ({"vertices", "faces"})
   for kind mesh. Meshes start at [0, 0, 0], centred; lights and cameras start
   where the window puts them.

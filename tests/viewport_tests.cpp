@@ -8,6 +8,7 @@
 // computed in C++ (OrbitCamera, TransformTool, picking.h), and the window's
 // part is only to hand it the pointer.
 
+#include <QFile>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -16,9 +17,12 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
+#include <QtMath>
+#include <qfloat16.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 #include "backend.h"
@@ -1264,6 +1268,68 @@ private slots:
         }
         // The key light stands out, as reflections of it need.
         QVERIFY(brightest > 4 * up.x());
+    }
+
+    // The studio as the window and the render use it: baked by
+    // tools/bake-studio-probe.py into a KTX that Qt Quick 3D takes as it is.
+    // Qt only skips its own prefiltering for a cube map with its baker's
+    // key and at least five levels; the sharpest level must still be the
+    // image radiance() defines, or the file is stale and needs baking again.
+    void theBakedStudioIsTheStudio() {
+        QFile file(":/studio.ktx");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray data = file.readAll();
+        QVERIFY(data.startsWith("\xABKTX 11\xBB\r\n\x1A\n"));
+        quint32 header[13];
+        std::memcpy(header, data.constData() + 12, sizeof header);
+        const quint32 rgba16f = 0x881A, width = header[6], faces = header[10], levels = header[11];
+        QCOMPARE(header[4], rgba16f);
+        QCOMPARE(faces, 6u);
+        QVERIFY(levels >= 5);
+        const qsizetype keys = 64 + qsizetype(header[12]);
+        QVERIFY(data.mid(64, header[12]).contains("QT_IBL_BAKER_VERSION"));
+        quint32 faceBytes = 0;
+        std::memcpy(&faceBytes, data.constData() + keys, 4);
+        QCOMPARE(faceBytes, width * width * 8);
+        QVERIFY(data.size() >= keys + 4 + 6 * qsizetype(faceBytes));
+        const auto *level0 = reinterpret_cast<const qfloat16 *>(data.constData() + keys + 4);
+
+        // A direction's texel, by OpenGL's cube map rules; Qt's baker
+        // turns the panorama so that the image's x is the cube's -z and its
+        // z the cube's -x.
+        const auto texel = [&](const QVector3D &way) {
+            const float x = -way.z(), y = way.y(), z = -way.x();
+            const float ax = std::abs(x), ay = std::abs(y), az = std::abs(z);
+            int face;
+            float s, t, major;
+            if (ax >= ay && ax >= az)
+                face = x > 0 ? 0 : 1, s = x > 0 ? -z : z, t = -y, major = ax;
+            else if (ay >= az)
+                face = y > 0 ? 2 : 3, s = x, t = y > 0 ? z : -z, major = ay;
+            else
+                face = z > 0 ? 4 : 5, s = z > 0 ? x : -x, t = -y, major = az;
+            const int i = std::min(int(width) - 1, int((s / major + 1) / 2 * width));
+            const int j = std::min(int(width) - 1, int((t / major + 1) / 2 * width));
+            const qfloat16 *p = level0 + (qsizetype(face) * width * width + qsizetype(j) * width + i) * 4;
+            return QVector3D(float(p[0]), float(p[1]), float(p[2]));
+        };
+        // Directions all round; a texel is a few degrees wide, so where the
+        // image changes sharply (the horizon, a light's rim) a few differ.
+        QVector<float> errors;
+        for (int a = 0; a < 72; ++a) {
+            for (int b = 1; b < 36; ++b) {
+                const float around = qDegreesToRadians(a * 5.0f + 2.5f), up = qDegreesToRadians(b * 5.0f - 90);
+                const QVector3D way(std::cos(up) * std::sin(around), std::sin(up), std::cos(up) * std::cos(around));
+                const QVector3D baked = texel(way), made = StudioProbe::radiance(way);
+                float error = 0;
+                for (int c = 0; c < 3; ++c)
+                    error = std::max(error, std::abs(baked[c] - made[c]) / (0.05f + made[c]));
+                errors << error;
+            }
+        }
+        std::sort(errors.begin(), errors.end());
+        QVERIFY2(errors[errors.size() / 2] < 0.02f, qPrintable(QString::number(errors[errors.size() / 2])));
+        QVERIFY2(errors[errors.size() * 95 / 100] < 0.08f, qPrintable(QString::number(errors[errors.size() * 95 / 100])));
     }
 
     void theWireframeDrawsEveryEdgeOnce() {
