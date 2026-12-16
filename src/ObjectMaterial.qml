@@ -1,13 +1,14 @@
 import QtQuick
 import QtQuick3D as Q3D
+import Omablend
 
 // An object's surface as the viewport draws it in each view mode:
 //
 // - "solid" shows colours plainly under the studio lights: the roughness
 //   and the glow, but no metal, which with nothing around it to reflect
-//   would only turn dark.
-// - "material" shows the whole material, metal included, lit by the image
-//   the viewport lights the scene with.
+//   would only turn dark, and no texture.
+// - "material" shows the whole material, metal and texture included, lit
+//   by the image the viewport lights the scene with.
 // - "wireframe" draws no surface at all: fully see-through, it writes
 //   nothing, and the object's edges stand in for it.
 Q3D.PrincipledMaterial {
@@ -17,11 +18,18 @@ Q3D.PrincipledMaterial {
     property color color: "#b8bcc4"
     property real metallic: 0
     property real emission: 0
+    // The object's itemTexture: {"image", "normal", "roughness"} as paths
+    // or builtins, "" for none, or empty for no texture. Its coordinates
+    // are the geometry's (see MeshGeometry).
+    property var texture: ({})
 
     // A material's baseColor is taken as sRGB and made linear, but its
     // emissiveFactor is used as it is; the glow is made linear here, so it
     // is the very colour of the object.
     function linear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+
+    readonly property bool textured: viewMode === "material" && texture !== undefined && texture.image !== undefined
+    function mapOf(field) { return textured && texture[field] ? texture[field] : "" }
 
     baseColor: color
     metalness: viewMode === "material" ? metallic : 0
@@ -29,4 +37,30 @@ Q3D.PrincipledMaterial {
     opacity: viewMode === "wireframe" ? 0 : 1
     // A plane is seen from below as well.
     cullMode: Q3D.Material.NoCulling
+
+    // The colour image multiplies the colour, and is read as sRGB (Qt Quick
+    // 3D makes a base colour map linear); the normal and roughness maps are
+    // read as they are. Each repeats, with mipmaps blended between levels
+    // so a floor seen far off doesn't shimmer. Qt Quick 3D has no
+    // anisotropic filtering to turn on.
+    baseColorMap: colorImage.ok ? colorMap : null
+    normalMap: normalImage.ok ? normalTexture : null
+    roughnessMap: roughnessImage.ok ? roughnessTexture : null
+    roughnessChannel: Q3D.Material.R
+
+    component SceneMap: Q3D.Texture {
+        generateMipmaps: true
+        mipFilter: Q3D.Texture.Linear
+        minFilter: Q3D.Texture.Linear
+        magFilter: Q3D.Texture.Linear
+        tilingModeHorizontal: Q3D.Texture.Repeat
+        tilingModeVertical: Q3D.Texture.Repeat
+    }
+
+    SceneImageTexture { id: colorImage; source: material.mapOf("image") }
+    SceneImageTexture { id: normalImage; source: material.mapOf("normal") }
+    SceneImageTexture { id: roughnessImage; source: material.mapOf("roughness") }
+    SceneMap { id: colorMap; textureData: colorImage }
+    SceneMap { id: normalTexture; textureData: normalImage }
+    SceneMap { id: roughnessTexture; textureData: roughnessImage }
 }

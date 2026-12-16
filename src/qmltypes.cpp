@@ -5,6 +5,7 @@
 #include "envprobe.h"
 #include "lensrender.h"
 #include "orbitcamera.h"
+#include "sceneimagetexture.h"
 #include "studioprobe.h"
 #include "meshgeometry.h"
 #include "transformtool.h"
@@ -23,4 +24,5 @@ void registerQmlTypes() {
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
+    qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");
 }

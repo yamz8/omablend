@@ -1,5 +1,7 @@
 #include "describe.h"
 
+#include <QFileInfo>
+
 #include <QHash>
 #include <QJsonArray>
 #include <QMatrix4x4>
@@ -664,7 +666,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                      {"metallic", typed(object.material.metallic)},
                                      {"roughness", typed(object.material.roughness)},
                                      {"emission", typed(object.material.emission)},
-                                     {"shading", shadingName(object.material.shading)}});
+                                     {"shading", shadingName(object.material.shading)},
+                                     {"texture", textureReport(object.material.texture, QFileInfo(file).absolutePath())}});
         } else {
             entry.insert("material", QJsonValue::Null);
         }
@@ -922,6 +925,19 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             }
         }
     }
+    // An image a texture names that can't be read: the object is drawn
+    // without it.
+    for (int row = 0; row < count; ++row) {
+        const QJsonValue report = textureReport(stored[row].material.texture, QFileInfo(file).absolutePath());
+        for (const QJsonValue &each : report.toObject().value("missing").toArray()) {
+            const QJsonObject missing = each.toObject();
+            warnings << warning("missing-image",
+                                QString("%1's texture %2 %3 is %4: it is drawn without it.")
+                                    .arg(refPlain(stored, row), missing.value("field").toString(),
+                                         missing.value("path").toString(), missing.value("status").toString()),
+                                QJsonArray{ref(stored, row)});
+        }
+    }
     QVector<float> largest;
     for (int row : std::as_const(meshRows)) {
         const QVector3D size = shapes[row].box.size();
@@ -1154,6 +1170,9 @@ QString describeText(const QJsonObject &d) {
         const QJsonArray parts = o.value("parts").toArray();
         if (o.value("material").isObject())
             detail << QString("%1 vertices, %2 faces").arg(o.value("vertices").toInt()).arg(o.value("faces").toInt());
+        const QString texture = textureText(o.value("material").toObject().value("texture"));
+        if (!texture.isEmpty())
+            detail << texture;
         if (!o.value("modifiers").toArray().isEmpty()) {
             QStringList mods;
             for (const QJsonValue &m : o.value("modifiers").toArray()) {
@@ -1186,7 +1205,7 @@ QString describeText(const QJsonObject &d) {
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty()))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty()))
             lines << "   " + detail.join("  ");
     }
 

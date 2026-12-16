@@ -3,6 +3,7 @@
 #include <QMetaType>
 #include <QString>
 #include <QStringList>
+#include <QVector2D>
 #include <QVector3D>
 #include <QVector>
 
@@ -29,6 +30,11 @@ struct Mesh {
     QVector<QVector3D> normals; // One per position.
     QVector<quint32> indices;   // Three per triangle.
     QVector<int> faceOf;        // One per triangle: its face in the PolyMesh.
+    // Only for a textured object (see texcoords.h), else empty: one each
+    // per position, the texture coordinate and the directions of its U and
+    // V across the surface, for normal maps.
+    QVector<QVector2D> texcoords;
+    QVector<QVector3D> tangents, binormals;
 };
 
 // Faces meeting at less than this many degrees are drawn smooth across
@@ -73,6 +79,11 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading 
 // Each face cut into triangles, with the corner normals. A corner keeps one
 // position for every distinct normal at its vertex.
 Mesh triangulate(const PolyMesh &mesh, Shading shading = Shading::Auto);
+// The same with a texture coordinate at each corner of each face
+// (texcoords[face][corner]): a corner keeps one position for every distinct
+// normal and coordinate at its vertex, and each gets its tangent and
+// binormal.
+Mesh triangulate(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> &texcoords);
 
 // triangulate(makePrimitive(kind)).
 Mesh makeMesh(const QString &kind);

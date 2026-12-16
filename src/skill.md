@@ -69,6 +69,57 @@ A value of the wrong type or out of range makes the file fail to check,
 naming the field. Only objects with a mesh have a material: on a light or a
 camera these fields make the file fail to check too.
 
+An object with a mesh may carry a `"texture"`, an image on its surface:
+
+```json
+"color": "#ffffff",
+"texture": {"image": "builtin:wood", "size": 1.0, "rotation": 0}
+```
+
+- `"image"` (required): a builtin pattern (below), or a PNG or JPEG file,
+  relative to the scene's folder. It multiplies the object's colour, so set
+  the colour to `"#ffffff"` to see it as it is, or tint it (fabric is white
+  for that).
+- `"normal"`, `"roughness"`: optional maps, files as the image is. A normal
+  map is OpenGL style (green up); the roughness map's red multiplies the
+  `roughness` value. A builtin brings its own of both.
+- `"size"`: the scene units one tile of the image covers, whatever the
+  object's scale: a 4 × 3 wall with brick at 0.9 shows about 4.4 tiles
+  across. Leave it out for the builtin's own size.
+- `"rotation"`: degrees the image turns on the surface; `90` turns wood's
+  grain the other way.
+
+Coordinates are made from the shape: a sphere, and the side of a cylinder
+or cone, are wrapped; every other face takes the image straight on from the
+side it faces most. On a long object the image's horizontal runs along the
+longest side, so wood's grain follows a table top, a leg, a shelf; brick,
+tile, concrete, fabric and checker stay upright on walls. A rounded,
+subdivided object shows seams where its faces turn from one side to the next.
+
+The builtins, at their own tile size:
+
+- `builtin:wood` light oak, grain along the image's horizontal; tile 1
+- `builtin:planks` oak floor planks 0.2 wide, joints staggered; tile 2
+- `builtin:brick` red brick in running bond, 0.225 by 0.075; tile 0.9
+- `builtin:tile` pale ceramic tiles 0.3 square, grey grout; tile 0.6
+- `builtin:concrete` grey cast concrete, pores and stains; tile 2
+- `builtin:fabric` a white weave, dyed by the colour; tile 0.1
+- `builtin:checker` black and white squares 0.5 across; tile 1
+
+A URL, a `:/` path, or an unknown builtin makes the file fail to check. A
+file that is missing, can't be read, or is larger than 16384 pixels on a
+side never stops the scene: the object is drawn without it, and `check`,
+`render` and the window say which file. Images over 4096 are drawn scaled
+to it. Save As keeps paths working, relative where it can.
+
+What it costs, warm, `render --size 640x360` on a laptop: a scene of 3
+small file textures as fast as one without (about 0.8 s); one builtin
+about 0.15 s more; a room using all seven builtins 1.36 s against 0.69 s without.
+The first use of a builtin on a machine draws it, about half a second each,
+and keeps it in the cache folder. glTF export embeds the images and the
+coordinates; OBJ writes `vt`, `map_Kd` and copies the images beside the
+.mtl. The window shows textures in the material view, not in solid.
+
 An object with a mesh may carry `"modifiers"`, applied in the order listed,
 which change how its mesh is drawn, exported and rendered without changing
 the `mesh` the file holds:

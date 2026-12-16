@@ -135,12 +135,19 @@ Q3D.View3D {
             required property real itemRoughness
             required property real itemEmission
             required property string itemShading
+            required property var itemTexture
 
             // Lights and cameras have no surface: SceneLights makes the
             // lights, and the camera is the eye.
             visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
                      && itemKind !== "camera"
-            geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
+            geometry: MeshGeometry {
+                mesh: itemMesh
+                shading: itemShading
+                texture: itemTexture
+                kind: itemKind
+                objectScale: itemScale
+            }
             position: itemPosition
             eulerRotation: itemRotation
             scale: itemScale
@@ -151,6 +158,7 @@ Q3D.View3D {
                 metallic: itemMetallic
                 roughness: itemRoughness
                 emission: view.glowOff ? 0 : itemEmission
+                texture: itemTexture
             }
         }
     }

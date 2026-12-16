@@ -41,6 +41,13 @@ public:
         emit failed(QString());
     }
 
+    // An image to put on a surface (PNG, JPEG and the other formats Qt
+    // reads); the same default.
+    virtual void openImage(const QString &folder) {
+        Q_UNUSED(folder);
+        emit failed(QString());
+    }
+
 signals:
     void chosen(const QUrl &url);
     // The user dismissed the dialog.

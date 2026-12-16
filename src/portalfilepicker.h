@@ -27,6 +27,7 @@ public:
     void saveRender(const QString &suggestedPath) override;
     void saveVideo(const QString &suggestedPath) override;
     void openEnvironmentImage(const QString &folder) override;
+    void openImage(const QString &folder) override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);

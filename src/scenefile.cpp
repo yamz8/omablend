@@ -565,6 +565,8 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
             entry.insert("emission", shortest(material.emission));
         if (material.shading != plain.shading)
             entry.insert("shading", shadingName(material.shading));
+        if (material.texture.isSet())
+            entry.insert("texture", textureToJson(material.texture));
         if (object.isLight() || object.isCamera())
             writeStaging(object, &entry);
         // Only an object with modifiers says so.
@@ -703,13 +705,18 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             && (!entry.value("shading").isString()
                 || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
             return bad("shading");
+        if (entry.contains("texture")) {
+            QString key;
+            if (!textureFromJson(entry.value("texture"), &object.material.texture, &key))
+                return bad(key.isEmpty() ? QStringLiteral("texture") : "texture." + key);
+        }
         if (staged) {
             // A light or a camera has no shape to carry, no scale, and no
             // surface for a material: a file that gives it one is refused,
             // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
                 return bad("mesh");
-            for (const char *field : {"metallic", "roughness", "emission", "shading"})
+            for (const char *field : {"metallic", "roughness", "emission", "shading", "texture"})
                 if (entry.contains(field))
                     return bad(field);
             object.scale = {1, 1, 1};

@@ -315,12 +315,19 @@ Item {
                 required property real itemRoughness
                 required property real itemEmission
                 required property string itemShading
+                required property var itemTexture
 
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
                                                 && itemKind !== "camera"
 
                 visible: itemVisible && hasMesh
-                geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
+                geometry: MeshGeometry {
+                    mesh: itemMesh
+                    shading: itemShading
+                    texture: itemTexture
+                    kind: itemKind
+                    objectScale: itemScale
+                }
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
@@ -330,6 +337,7 @@ Item {
                     metallic: itemMetallic
                     roughness: itemRoughness
                     emission: itemEmission
+                    texture: itemTexture
                 }
 
                 // The wireframe: the mesh's edges, where the surface was.

@@ -8,6 +8,8 @@
 #include <QSet>
 
 #include "meshes.h"
+#include "sceneimage.h"
+#include "textureexport.h"
 
 namespace {
 // QString::number never uses the locale, so a Danish desktop still writes
@@ -57,6 +59,22 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
     // OBJ indices count from 1 across the whole file.
     int base = 1;
     int normalBase = 1;
+    int texcoordBase = 1;
+    // The images, put beside the .mtl, each once.
+    const QString folder = QFileInfo(mtlPath).absolutePath();
+    QSet<QString> placedNames;
+    QHash<QString, QString> placed;
+    auto place = [&](const QString &path) -> QString {
+        if (path.isEmpty() || (!sceneimage::isBuiltin(path) && sceneimage::probe(path) != sceneimage::Status::Ok))
+            return {};
+        auto found = placed.constFind(path);
+        if (found != placed.constEnd())
+            return *found;
+        QString why;
+        const QString name = placeImage(path, folder, &placedNames, &why);
+        placed.insert(path, name);
+        return name;
+    };
     for (const SceneObject &object : objects) {
         const QString name = uniqueName(object.name, &names);
         const QColor color = object.color.toRgb();
@@ -72,6 +90,24 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             mtl += QString("Ke %1 %2 %3\n")
                        .arg(number(color.redF() * surface.emission), number(color.greenF() * surface.emission),
                             number(color.blueF() * surface.emission));
+
+        // The texture's images, beside the .mtl, as far as MTL goes: the
+        // colour image, a normal map as map_Bump (which Blender and others
+        // read as a normal map) and the roughness as the PBR extension's
+        // map_Pr. An image that can't be read is left out, as the window
+        // draws without it.
+        const SceneTexture &texture = surface.texture;
+        bool textured = false;
+        if (texture.isSet()) {
+            const QString image = place(texture.image);
+            textured = !image.isEmpty();
+            if (textured)
+                mtl += "map_Kd " + image + "\n";
+            if (const QString normal = place(texture.normalMap()); !normal.isEmpty())
+                mtl += "map_Bump " + normal + "\n";
+            if (const QString rough = place(texture.roughnessMap()); !rough.isEmpty())
+                mtl += "map_Pr " + rough + "\n";
+        }
 
         // Scale, then rotate, then translate, as Qt Quick 3D's Node does.
         const QQuaternion rotation = QQuaternion::fromEulerAngles(object.rotation);
@@ -119,6 +155,26 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
                 normalOf[f] << *it;
             }
         }
+        // A textured object's coordinates, as the window draws it: OBJ's V
+        // runs up the image, as the window's does. Each distinct one is
+        // written once.
+        QVector<QVector<int>> texcoordOf(mesh.faces.size());
+        QHash<QString, int> writtenTexcoords;
+        if (textured) {
+            const QVector<QVector<QVector2D>> uvs =
+                textureCoordinates(mesh, textureMapping(object.kind, object.scale, texture));
+            for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+                for (const QVector2D &uv : uvs[f]) {
+                    const QString line = "vt " + number(uv.x()) + ' ' + number(uv.y()) + '\n';
+                    auto it = writtenTexcoords.constFind(line);
+                    if (it == writtenTexcoords.constEnd()) {
+                        it = writtenTexcoords.insert(line, texcoordBase + int(writtenTexcoords.size()));
+                        obj += line;
+                    }
+                    texcoordOf[f] << *it;
+                }
+            }
+        }
         // A mirroring scale turns the faces inside out, so they are wound
         // the other way to keep their front faces outside.
         const bool mirrored = determinant < 0;
@@ -127,12 +183,16 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             QString line = "f";
             for (qsizetype i = 0; i < face.size(); ++i) {
                 const qsizetype c = mirrored ? (face.size() - i) % face.size() : i;
-                line += QString(" %1//%2").arg(base + face[c]).arg(normalOf[f][c]);
+                if (textured)
+                    line += QString(" %1/%2/%3").arg(base + face[c]).arg(texcoordOf[f][c]).arg(normalOf[f][c]);
+                else
+                    line += QString(" %1//%2").arg(base + face[c]).arg(normalOf[f][c]);
             }
             obj += line + '\n';
         }
         base += int(mesh.vertices.size());
         normalBase += int(written.size());
+        texcoordBase += int(writtenTexcoords.size());
     }
 
     // Both files are written to temporary ones first and only then put in

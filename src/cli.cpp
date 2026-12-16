@@ -211,6 +211,8 @@ int check(const QStringList &arguments) {
                 entry.insert("roughness", toJson(object.material.roughness));
                 entry.insert("emission", toJson(object.material.emission));
                 entry.insert("shading", shadingName(object.material.shading));
+                if (object.material.texture.isSet())
+                    entry.insert("texture", textureReport(object.material.texture, QFileInfo(backend.filePath()).absolutePath()));
             } else if (object.isLight()) {
                 QJsonObject light{{"strength", object.strength}, {"shadows", object.castsShadow}};
                 if (object.kind == "spot")
@@ -240,6 +242,7 @@ int check(const QStringList &arguments) {
                {"file", backend.filePath()},
                {"version", sceneVersion},
                {"objects", objects},
+               {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
                                       {"background", backend.renderBackground().name()},
@@ -314,6 +317,8 @@ int check(const QStringList &arguments) {
                             .arg(material.roughness)
                             .arg(material.emission)
                             .arg(shadingName(material.shading));
+            if (material.texture.isSet())
+                line += "  " + textureText(textureReport(material.texture, QFileInfo(backend.filePath()).absolutePath()));
         }
         if (!object.visible)
             line += "  hidden";
@@ -323,6 +328,10 @@ int check(const QStringList &arguments) {
             line += QString("  parent %1 (objects[%2])").arg(backend.storedObjects()[parents[row]].name).arg(parents[row]);
         print(stdout, line);
     }
+    // An image that can't be read doesn't stop the scene opening, but it
+    // is drawn without it.
+    for (const QString &missing : missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))
+        print(stdout, "  warning: " + missing + "; it is drawn without it.");
     return 0;
 }
 
@@ -577,6 +586,9 @@ int render(const QStringList &arguments) {
     Backend backend;
     if (!command.load(backend))
         return 1;
+    // An image that can't be read is drawn without, and said so.
+    for (const QString &missing : missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))
+        print(stderr, "Warning: " + missing + "; it is drawn without it.");
     auto refuse = [&](const QString &message) {
         if (json)
             print({{"ok", false}, {"file", backend.filePath()}, {"error", message}});

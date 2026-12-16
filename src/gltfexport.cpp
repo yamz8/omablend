@@ -11,6 +11,8 @@
 #include <cmath>
 
 #include "gltfanim.h"
+#include "sceneimage.h"
+#include "textureexport.h"
 #include "meshes.h"
 #include "shownscene.h"
 
@@ -65,16 +67,45 @@ struct Gltf {
 Gltf gltfOf(const QVector<SceneObject> &objects) {
     GltfCounts counted;
     QByteArray bin;
-    QJsonArray nodes, meshes, accessors, views, materials, roots;
+    QJsonArray nodes, meshes, accessors, views, materials, roots, images, textures;
     // One material for each distinct colour and material together.
     QHash<QString, int> materialOf;
     bool emissiveStrength = false;
 
     // A buffer view over what was just appended to the buffer.
+    // An image's view has no target.
     auto view = [&](qsizetype from, int target) {
-        views << QJsonObject{{"buffer", 0}, {"byteOffset", int(from)}, {"byteLength", int(bin.size() - from)},
-                             {"target", target}};
+        QJsonObject entry{{"buffer", 0}, {"byteOffset", int(from)}, {"byteLength", int(bin.size() - from)}};
+        if (target)
+            entry.insert("target", target);
+        views << entry;
         return int(views.size() - 1);
+    };
+    // Each image once, embedded in the buffer, as a texture of its own:
+    // the colour image and the normal map as they are, a roughness map
+    // repacked as glTF wants it. -1 for one that can't be read, which is
+    // left out as the window draws without it.
+    QHash<QString, int> textureOf;
+    auto textureFor = [&](const QString &path, bool roughness) {
+        const QString key = (roughness ? "r " : "i ") + path;
+        if (path.isEmpty())
+            return -1;
+        auto found = textureOf.constFind(key);
+        if (found != textureOf.constEnd())
+            return *found;
+        QString mime = "image/png";
+        const QByteArray bytes = roughness ? gltfRoughnessImage(path) : embeddedImage(path, &mime);
+        int index = -1;
+        if (!bytes.isEmpty()) {
+            const qsizetype from = bin.size();
+            bin += bytes;
+            images << QJsonObject{{"bufferView", view(from, 0)}, {"mimeType", mime}};
+            pad(&bin, '\0');
+            textures << QJsonObject{{"sampler", 0}, {"source", int(images.size() - 1)}};
+            index = int(textures.size() - 1);
+        }
+        textureOf.insert(key, index);
+        return index;
     };
 
     for (const SceneObject &object : objects) {
@@ -89,7 +120,15 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
 
         // A mirroring scale needs nothing here: glTF has the viewer wind a
         // node's triangles the other way when its transform mirrors them.
-        const Mesh mesh = triangulate(evaluatedMesh(object), drawnShading(object));
+        // A textured object's coordinates are the window's (see
+        // texcoords.h), made at its own scale.
+        const SceneTexture &texture = object.material.texture;
+        const int colorTexture = texture.isSet() ? textureFor(texture.image, false) : -1;
+        const Mesh mesh = colorTexture >= 0 || (texture.isSet() && (textureFor(texture.normalMap(), false) >= 0
+                                                                     || textureFor(texture.roughnessMap(), true) >= 0))
+                              ? triangulateTextured(evaluatedMesh(object), drawnShading(object),
+                                                    textureMapping(object.kind, object.scale, texture))
+                              : triangulate(evaluatedMesh(object), drawnShading(object));
         if (!mesh.indices.isEmpty()) {
             const int vertexCount = int(mesh.positions.size());
             qsizetype from = bin.size();
@@ -119,6 +158,21 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                                      {"count", vertexCount}, {"type", "VEC3"}};
             const int normals = int(accessors.size() - 1);
 
+            // glTF's V runs down the image, the window's up it. Tangents are
+            // left to the viewer, which works them out from these as glTF
+            // asks (MikkTSpace), in its own convention.
+            int texcoords = -1;
+            if (!mesh.texcoords.isEmpty()) {
+                from = bin.size();
+                for (const QVector2D &uv : mesh.texcoords) {
+                    append(&bin, uv.x());
+                    append(&bin, 1 - uv.y());
+                }
+                accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
+                                         {"count", vertexCount}, {"type", "VEC2"}};
+                texcoords = int(accessors.size() - 1);
+            }
+
             from = bin.size();
             for (quint32 index : mesh.indices)
                 append(&bin, index);
@@ -128,7 +182,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
 
             const QColor color = object.color.toRgb();
             const SurfaceMaterial &surface = object.material;
-            const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission);
+            const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false) : -1;
+            const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true) : -1;
+            const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
+                + (texcoords >= 0 ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString());
             auto found = materialOf.constFind(key);
             if (found == materialOf.constEnd()) {
                 // As the viewport draws it, with both sides drawn, so an open
@@ -143,6 +200,16 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                                      {"doubleSided", true}};
                 if (color.alpha() < 255)
                     material.insert("alphaMode", "BLEND");
+                if (texcoords >= 0) {
+                    QJsonObject pbr = material.value("pbrMetallicRoughness").toObject();
+                    if (colorTexture >= 0)
+                        pbr.insert("baseColorTexture", QJsonObject{{"index", colorTexture}});
+                    if (roughnessTexture >= 0)
+                        pbr.insert("metallicRoughnessTexture", QJsonObject{{"index", roughnessTexture}});
+                    material.insert("pbrMetallicRoughness", pbr);
+                    if (normalTexture >= 0)
+                        material.insert("normalTexture", QJsonObject{{"index", normalTexture}});
+                }
                 // The object glows in its own colour. glTF holds the factor
                 // to 1, so a stronger glow keeps the colour there and says
                 // how much stronger with the emissive strength extension.
@@ -162,9 +229,12 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                 found = materialOf.insert(key, int(materials.size() - 1));
             }
 
+            QJsonObject attributes{{"POSITION", positions}, {"NORMAL", normals}};
+            if (texcoords >= 0)
+                attributes.insert("TEXCOORD_0", texcoords);
             meshes << QJsonObject{{"name", object.name},
                                   {"primitives", QJsonArray{QJsonObject{
-                                                     {"attributes", QJsonObject{{"POSITION", positions}, {"NORMAL", normals}}},
+                                                     {"attributes", attributes},
                                                      {"indices", indices},
                                                      {"material", *found},
                                                      {"mode", Triangles}}}}};
@@ -191,6 +261,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
     put("nodes", nodes);
     put("meshes", meshes);
     put("materials", materials);
+    put("textures", textures);
+    put("images", images);
+    if (!textures.isEmpty())
+        root.insert("samplers", QJsonArray{QJsonObject{{"magFilter", 9729}, {"minFilter", 9987}, {"wrapS", 10497}, {"wrapT", 10497}}});
     put("accessors", accessors);
     put("bufferViews", views);
     if (emissiveStrength)

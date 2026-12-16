@@ -277,19 +277,23 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
     return result;
 }
 
-Mesh triangulate(const PolyMesh &mesh, Shading shading) {
+namespace {
+Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> *texcoords) {
     Mesh out;
     const QVector<QVector<QVector3D>> normals = cornerNormals(mesh, shading);
     // The drawn vertices made so far for each mesh vertex, to share one
-    // between corners that have the same normal.
+    // between corners that have the same normal (and coordinate).
     QHash<int, QVector<quint32>> made;
-    auto vertexFor = [&](int vertex, const QVector3D &normal) {
+    auto vertexFor = [&](int vertex, const QVector3D &normal, const QVector2D &uv) {
         QVector<quint32> &list = made[vertex];
         for (quint32 index : std::as_const(list))
-            if ((out.normals[index] - normal).lengthSquared() < 1e-10f)
+            if ((out.normals[index] - normal).lengthSquared() < 1e-10f
+                && (!texcoords || (out.texcoords[index] - uv).lengthSquared() < 1e-12f))
                 return index;
         out.positions << mesh.vertices[vertex];
         out.normals << normal;
+        if (texcoords)
+            out.texcoords << uv;
         list << quint32(out.positions.size() - 1);
         return list.last();
     };
@@ -300,11 +304,57 @@ Mesh triangulate(const PolyMesh &mesh, Shading shading) {
             points << mesh.vertices[corner];
         for (const auto &triangle : earClip(points, faceNormal(mesh, f))) {
             for (int corner : triangle)
-                out.indices << vertexFor(face[corner], normals[f][corner]);
+                out.indices << vertexFor(face[corner], normals[f][corner],
+                                         texcoords ? (*texcoords)[f].value(corner) : QVector2D());
             out.faceOf << f;
         }
     }
+    if (!texcoords)
+        return out;
+
+    // Each vertex's tangent and binormal: how position changes with U and
+    // with V over the triangles around it, summed, then made square to the
+    // normal, as normal maps expect.
+    const qsizetype count = out.positions.size();
+    QVector<QVector3D> du(count), dv(count);
+    for (qsizetype t = 0; t + 2 < out.indices.size(); t += 3) {
+        const quint32 a = out.indices[t], b = out.indices[t + 1], c = out.indices[t + 2];
+        const QVector3D e1 = out.positions[b] - out.positions[a], e2 = out.positions[c] - out.positions[a];
+        const QVector2D s1 = out.texcoords[b] - out.texcoords[a], s2 = out.texcoords[c] - out.texcoords[a];
+        const float det = s1.x() * s2.y() - s2.x() * s1.y();
+        if (std::abs(det) < 1e-12f)
+            continue;
+        const QVector3D tangent = (e1 * s2.y() - e2 * s1.y()) / det;
+        const QVector3D binormal = (e2 * s1.x() - e1 * s2.x()) / det;
+        for (quint32 v : {a, b, c})
+            du[v] += tangent, dv[v] += binormal;
+    }
+    out.tangents.resize(count);
+    out.binormals.resize(count);
+    for (qsizetype v = 0; v < count; ++v) {
+        const QVector3D n = out.normals[v];
+        QVector3D tangent = du[v] - n * QVector3D::dotProduct(n, du[v]);
+        if (tangent.lengthSquared() < 1e-20f) {
+            // No coordinates to go by: any direction along the surface.
+            tangent = QVector3D::crossProduct(n, std::abs(n.y()) < 0.9f ? QVector3D(0, 1, 0) : QVector3D(1, 0, 0));
+        }
+        tangent.normalize();
+        QVector3D binormal = QVector3D::crossProduct(n, tangent);
+        // The binormal follows V; where the coordinates are mirrored it
+        // points the other way.
+        if (QVector3D::dotProduct(binormal, dv[v]) < 0)
+            binormal = -binormal;
+        out.tangents[v] = tangent;
+        out.binormals[v] = binormal;
+    }
     return out;
+}
+} // namespace
+
+Mesh triangulate(const PolyMesh &mesh, Shading shading) { return triangulateWith(mesh, shading, nullptr); }
+
+Mesh triangulate(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> &texcoords) {
+    return triangulateWith(mesh, shading, &texcoords);
 }
 
 QString shadingName(Shading shading) {

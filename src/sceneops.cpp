@@ -15,6 +15,7 @@
 #include "backend.h"
 #include "environment.h"
 #include "depthoffield.h"
+#include "builtinimages.h"
 #include "lightlevel.h"
 #include "picking.h"
 #include "shownscene.h"
@@ -54,6 +55,7 @@ enum class Type {
     Axes,         // [bool, bool, bool]
     Index,        // A whole number, counting from the end when negative.
     Environment,  // The scene's environment as the file has it, or null.
+    Texture,      // A texture field as the file has it, or null for none.
 };
 
 struct Field {
@@ -83,6 +85,9 @@ QVector<Field> lookFields() {
         {"roughness", Type::Number, 0, 1, "mesh; default 0.6"},
         {"emission", Type::Number, 0, SurfaceMaterial::maxEmission, "mesh; glow in its own colour, default 0"},
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
+        {"texture", Type::Texture, 0, 0,
+         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\"}; "
+         "null removes it"},
         {"visible", Type::Bool, 0, 0, "default true"},
         {"strength", Type::Number, 0, maxStrength, "light; sun default 1, point and spot 4"},
         {"brightness", Type::Number, 0, 20,
@@ -309,6 +314,7 @@ QString typeText(const Field &field) {
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
+    case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
     }
     return {};
 }
@@ -484,6 +490,14 @@ bool checkKeys(Channel channel, bool haveChannel, const QJsonValue &value, QStri
 
 bool checkModifierFields(const QJsonObject &fields, const QString &where, bool adding, QString *why);
 
+// What a texture takes, after why one was refused.
+QString textureHelp() {
+    return QString(". A texture is {\"image\": \"builtin:wood\"} or {\"image\": \"photos/oak.png\"} (relative to the scene's "
+                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile) and \"rotation\" "
+                   "(degrees) optional; the builtins are %1")
+        .arg(builtinimages::names().join(", "));
+}
+
 // Whether a value has a field's type, and if not why not.
 bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     const QString name = field.name;
@@ -624,6 +638,13 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             return false;
         }
         return true;
+    }
+    case Type::Texture: {
+        SceneTexture texture;
+        if (value.isNull() || textureFromJson(value, &texture, nullptr, why))
+            return true;
+        *why += textureHelp();
+        return false;
     }
     }
     return true;
@@ -920,7 +941,7 @@ QString nameOf(const SceneObject &object) { return quoted(object.name); }
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "shading", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "shading", "texture", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
@@ -1359,6 +1380,9 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     QList<int> list(ids.cbegin(), ids.cend());
     if (op.contains("shading"))
         backend.setShading(list, op.value("shading").toString());
+    // Paths relative to the scene's folder, as the file has them.
+    if (op.contains("texture"))
+        backend.setTexture(list, op.value("texture").toVariant());
     if (op.contains("angle"))
         backend.setSpotAngle(list, op.value("angle").toDouble());
     if (op.contains("shadows"))
@@ -1923,6 +1947,14 @@ QString opsReference() {
     lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
           << "emission, strength 0 to 1000; fov 5 to 150; visible true or false. Channels by kind: position, rotation,"
           << "visible on all; scale, color, metallic, roughness, emission on meshes; color, strength on lights; fov on cameras."
-          << "Results name every object made or changed as {\"index\", \"name\"}, by its place after the whole batch.";
+          << "Results name every object made or changed as {\"index\", \"name\"}, by its place after the whole batch."
+          << ""
+          << "Textures: \"texture\": {\"image\": ..., \"normal\": ..., \"roughness\": ..., \"size\": 1, \"rotation\": 0} on add or set,"
+          << "null removes it. The image multiplies the colour (set the colour \"#ffffff\" to see it as it is); size is the"
+          << "scene units one tile covers, whatever the object's scale. A path is a local file, relative to the scene's"
+          << "folder; or a builtin pattern, which needs no file and brings its own normal and roughness maps:";
+    for (const QString &name : builtinimages::names())
+        lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
+    lines << "  e.g. {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";
     return lines.join("\n");
 }

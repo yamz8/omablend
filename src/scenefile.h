@@ -39,6 +39,15 @@
 // mesh has a material: a light or a camera that names one of these fields
 // fails to open, as one with a mesh does.
 //
+// A mesh object's material may also carry a "texture" (see texture.h), an
+// image on its surface with optional normal and roughness maps; only a
+// textured object writes it. Its paths are written as they are held, so
+// Backend makes them relative to the scene's folder before it saves (see
+// sceneimage.h). A texture that isn't an object, has no image, a key it
+// doesn't know, a URL or an unknown builtin for a path, or a size or a
+// rotation out of range, makes the file fail to open; an image that is
+// missing or can't be read doesn't, as the scene draws without it.
+//
 // Lights and cameras are objects too, of kind "sun", "point", "spot" or
 // "camera", with no mesh, a scale of [1, 1, 1], and their colour the
 // light's. A light may say how it shines, and a camera how wide it sees and

@@ -307,6 +307,13 @@ Item {
             Layout.topMargin: 4
             keyHome: panel.keyHome
         }
+
+        TextureSection {
+            objectName: "textureSection"
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            keyHome: panel.keyHome
+        }
     }
 
     // A hex color with or without its #, six digits or three. Anything else

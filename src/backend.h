@@ -19,6 +19,7 @@
 #include "meshedit.h"
 #include "meshes.h"
 #include "modifiers.h"
+#include "texture.h"
 
 // How an object's surface looks beyond its colour: how metallic it is and
 // how rough, from 0 to 1, how strongly it glows in its own colour, from 0
@@ -33,11 +34,13 @@ struct SurfaceMaterial {
     float roughness = defaultRoughness;
     float emission = 0;
     Shading shading = Shading::Auto;
+    // An image on the surface (see texture.h); unset for none.
+    SceneTexture texture;
 
     bool isDefault() const { return *this == SurfaceMaterial(); }
     bool operator==(const SurfaceMaterial &other) const {
         return metallic == other.metallic && roughness == other.roughness && emission == other.emission
-            && shading == other.shading;
+            && shading == other.shading && texture == other.texture;
     }
     bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
 };
@@ -301,7 +304,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, ShadingRole,
                 StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
-                ParentRole, ParentNameRole };
+                ParentRole, ParentNameRole, TextureRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -322,6 +325,7 @@ public:
     // Lights and cameras add itemStrength, itemSpotAngle, itemCastsShadow,
     // itemFieldOfView, and itemActiveCamera (the camera renders come from).
     // itemParent is the parent's id, -1 for none, and itemParentName its name.
+    // itemTexture is the texture as drawn (textureMap()), empty for none.
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -442,6 +446,26 @@ public:
     // shading is "auto", "flat" or "smooth".
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
+    // Textures (see texture.h), one undo step each and none when nothing
+    // changes. setTexture() gives each listed mesh the texture as a file's
+    // "texture" field has it, its paths relative to the scene's folder or
+    // absolute, or removes it with null; false, changing nothing, for one
+    // textureFromJson() refuses. setTextureField() changes one field of each
+    // one's texture: "image" (a path or builtin, or "" to remove the
+    // texture), "normal" and "roughness" (a path or builtin, "" for none or
+    // the builtin's own), "size" (scene units a tile, 0 for the image's own)
+    // or "rotation" (degrees); an object with no texture takes one only from
+    // its image. chooseTextureImage() asks for the field's image through the
+    // file dialog and sets it on the selected meshes; it finishes as
+    // "texture".
+    Q_INVOKABLE bool setTexture(const QList<int> &ids, const QVariant &texture);
+    Q_INVOKABLE bool setTextureField(const QList<int> &ids, const QString &field, const QVariant &value);
+    Q_INVOKABLE void chooseTextureImage(const QString &field);
+    // The folder a scene's relative image paths are read from: its file's,
+    // or before it has one the folder set here (the working folder when
+    // none is), as `edit --new` sets the new file's.
+    QString imageFolder() const;
+    void setImageFolder(const QString &folder) { m_imageFolder = folder; }
     // Modifiers (see modifiers.h), on an object with a mesh only. Each call
     // is one undo step, and none when it changes nothing or names no such
     // object or modifier (or one of another type). addModifier() adds one
@@ -780,6 +804,7 @@ private:
     void finishDrag();
     void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
+    bool editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit);
     void setNotice(int droppedFaces, const QString &file);
     // What the last parenting key did, for `notice`.
     enum class ParentNotice { None, Parented, Cleared, NeedsTwo, Loop };
@@ -864,6 +889,11 @@ private:
     QPointer<FilePicker> m_picker;
     // The choose* action waiting on the dialog, or empty.
     QString m_pendingAction;
+    // The texture field chooseTextureImage() asks for, and the meshes then
+    // selected.
+    QString m_textureField;
+    QString m_imageFolder;
+    QList<int> m_textureIds;
     // What an "export" through the dialog writes: "obj", "glb" or "stl".
     QString m_exportFormat = QStringLiteral("obj");
     bool m_importing = false;

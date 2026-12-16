@@ -6,6 +6,7 @@
 #include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonValue>
 #include <QImageWriter>
 #include <QSaveFile>
 #include <QSet>
@@ -23,6 +24,7 @@
 #include "objexport.h"
 #include "objimport.h"
 #include "picking.h"
+#include "sceneimage.h"
 #include "scenefile.h"
 #include "shownscene.h"
 #include "stlexport.h"
@@ -315,6 +317,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case FieldOfViewRole: return object.fieldOfView;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
     case ParentRole: return parentOf(object.id);
+    case TextureRole: return textureMap(object.material.texture);
     case ParentNameRole: {
         const int row = rowOf(object.parent);
         return row < 0 ? QString() : m_objects[row].name;
@@ -332,7 +335,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ShadingRole, "itemShading"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
-            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}};
+            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}};
 }
 
 QStringList Backend::kinds() const { return meshKinds(); }
@@ -460,6 +463,7 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("roughness", object.material.roughness);
         map.insert("emission", object.material.emission);
         map.insert("shading", shadingName(object.material.shading));
+        map.insert("texture", textureStatus(object.material.texture));
         QVariantList modifiers;
         for (const Modifier &modifier : object.modifiers)
             modifiers << QVariantMap{{"type", modifierTypeName(modifier.type)},
@@ -996,6 +1000,86 @@ void Backend::setMaterial(const QList<int> &ids, const QString &field, double va
 }
 
 void Backend::setShading(const QList<int> &ids, const QString &shading) { applyMaterial(ids, "shading", shading, false); }
+
+QString Backend::imageFolder() const {
+    if (!m_filePath.isEmpty())
+        return QFileInfo(m_filePath).absolutePath();
+    return m_imageFolder.isEmpty() ? QDir::currentPath() : m_imageFolder;
+}
+
+// Each listed mesh's texture changed by edit, as one undo step; none when
+// nothing changes.
+bool Backend::editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit) {
+    if (m_pendingDrag)
+        finishDrag();
+    QList<int> rows;
+    QVector<SceneTexture> made;
+    for (int id : ids) {
+        const int row = rowOf(id);
+        if (row < 0 || rows.contains(row) || !m_objects[row].hasMesh())
+            continue;
+        SceneTexture texture = m_objects[row].material.texture;
+        if (!edit(texture))
+            return false;
+        if (texture != m_objects[row].material.texture)
+            rows << row, made << texture;
+    }
+    if (rows.isEmpty())
+        return true;
+    const Snapshot before = snapshot();
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        m_objects[rows[i]].material.texture = made[i];
+        changed(rows[i]);
+    }
+    record(before);
+    return true;
+}
+
+bool Backend::setTexture(const QList<int> &ids, const QVariant &value) {
+    SceneTexture texture;
+    if (!value.isNull() && value.isValid()) {
+        if (!textureFromJson(QJsonValue::fromVariant(value), &texture))
+            return false;
+        texture = absoluteTexture(texture, imageFolder());
+    }
+    return editTextures(ids, [&](SceneTexture &each) {
+        each = texture;
+        return true;
+    });
+}
+
+bool Backend::setTextureField(const QList<int> &ids, const QString &field, const QVariant &value) {
+    const QString path = value.toString().trimmed();
+    if ((field == "image" || field == "normal" || field == "roughness") && !path.isEmpty()
+        && !sceneimage::refusal(path).isEmpty())
+        return false;
+    const QString full = sceneimage::absolute(path, imageFolder());
+    bool ok = false;
+    const double number = value.toDouble(&ok);
+    return editTextures(ids, [&](SceneTexture &texture) {
+        if (field == "image") {
+            if (path.isEmpty())
+                texture = SceneTexture();
+            else
+                texture.image = full;
+            return true;
+        }
+        // An object with no texture has nothing to change but its image.
+        if (!texture.isSet())
+            return true;
+        if (field == "normal")
+            texture.normal = full;
+        else if (field == "roughness")
+            texture.roughness = full;
+        else if (field == "size" && ok && std::isfinite(number))
+            texture.size = number <= 0 ? 0 : float(std::clamp(number, double(SceneTexture::minSize), double(SceneTexture::maxSize)));
+        else if (field == "rotation" && ok && std::isfinite(number))
+            texture.rotation = float(std::clamp(number, -360.0, 360.0));
+        else
+            return false;
+        return true;
+    });
+}
 
 void Backend::previewMaterial(const QList<int> &ids, const QString &field, double value) {
     applyMaterial(ids, field, value, true);
@@ -1622,6 +1706,10 @@ bool Backend::open(const QString &path) {
     }
     for (SceneObject &object : objects)
         object.parent = object.parent > 0 && object.parent <= fresh.size() ? fresh[object.parent - 1] : 0;
+    // Image paths are held absolute while the scene is open (see sceneimage.h).
+    const QString folder = QFileInfo(path).absolutePath();
+    for (SceneObject &object : objects)
+        object.material.texture = absoluteTexture(object.material.texture, folder);
     setEditing(false);
     setPlaying(false);
     m_dragIds.clear();
@@ -1670,7 +1758,11 @@ bool Backend::save() {
 }
 
 bool Backend::saveAs(const QString &path) {
-    const QByteArray data = sceneToJson(m_objects, m_render, m_timing, QFileInfo(path).absolutePath());
+    // Image paths are written relative to the folder the scene goes to.
+    QVector<SceneObject> written = m_objects;
+    for (SceneObject &object : written)
+        object.material.texture = relativeTexture(object.material.texture, QFileInfo(path).absolutePath());
+    const QByteArray data = sceneToJson(written, m_render, m_timing, QFileInfo(path).absolutePath());
     // Written beside the file and renamed over it, so a failure halfway
     // leaves the last good save; never rewritten in place.
     QSaveFile file(path);
@@ -1815,6 +1907,12 @@ void Backend::chooseExportObj() { m_exportFormat = "obj", choose("export"); }
 void Backend::chooseExportGltf() { m_exportFormat = "glb", choose("export"); }
 void Backend::chooseExportStl() { m_exportFormat = "stl", choose("export"); }
 
+void Backend::chooseTextureImage(const QString &field) {
+    m_textureField = field;
+    m_textureIds = selectedIds();
+    choose("texture");
+}
+
 void Backend::chooseImportObj() {
     // The window waits on an import, so this is only a guard: a second
     // would land its objects in the middle of the first's.
@@ -1851,6 +1949,8 @@ void Backend::choose(const QString &action) {
         m_picker->openEnvironmentImage(m_render.environment.image.isEmpty()
                                            ? dialogFolder()
                                            : QFileInfo(m_render.environment.image).absolutePath());
+    else if (action == "texture")
+        m_picker->openImage(dialogFolder());
     else if (m_exportFormat == "glb")
         m_picker->exportGltf(QDir(dialogFolder()).filePath(base + ".glb"));
     else if (m_exportFormat == "stl")
@@ -1886,6 +1986,8 @@ void Backend::chosen(const QUrl &url) {
         return startSaveRender(path); // Finishes once the file is written.
     else if (action == "environment")
         ok = true, setEnvironment({{"kind", "image"}, {"image", path}});
+    else if (action == "texture")
+        ok = setTextureField(m_textureIds, m_textureField, path);
     else if (m_exportFormat == "glb")
         ok = exportGltf(path);
     else if (m_exportFormat == "stl")

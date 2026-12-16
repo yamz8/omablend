@@ -59,6 +59,13 @@ target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME interchange_tests COMMAND interchange_tests)
 set_tests_properties(interchange_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Image textures: the field, image paths, texture coordinates, builtins,
+# edit and describe, and the exports.
+add_executable(texture_tests tests/texture_tests.cpp)
+target_link_libraries(texture_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME texture_tests COMMAND texture_tests)
+set_tests_properties(texture_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Subdivision: Catmull-Clark on its own, with no window and no QML.
 add_executable(subdivision_tests tests/subdivision_tests.cpp)
 target_link_libraries(subdivision_tests PRIVATE omablend_core Qt6::Test)
