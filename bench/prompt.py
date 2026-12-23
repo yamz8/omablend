@@ -6,7 +6,7 @@
 The folder (which must not exist yet, and should be outside the repository so
 the agent can't read the checks or the reference) gets omablend-guide.md: for
 "baseline" the skill as it stood at commit 201576a, before edit, describe and
-look; for "tools" the newest `omablend skill`. Beside it, <workdir>.bin/omablend
+look (kept as bench/baseline-guide.md, as a shallow clone has no history); for "tools" the newest `omablend skill`. Beside it, <workdir>.bin/omablend
 is the program the agent is given: a wrapper that runs only the surface's
 commands and logs every call to <workdir>.bin/calls.log, which record.py
 counts. A task that starts from a given scene (a "start" in its checks.json)
@@ -24,7 +24,6 @@ import subprocess
 import sys
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
-BASELINE_COMMIT = "201576a"
 
 TEMPLATE = """You are building a 3D scene with Omablend, a command-line 3D modelling tool.
 The program is `{omablend}`. Its guide is `omablend-guide.md` in your working
@@ -95,8 +94,8 @@ def main():
         print("%s already exists; every run starts in a new, empty folder" % workdir, file=sys.stderr)
         return 1
     if args.surface == "baseline":
-        guide = subprocess.run(["git", "-C", BENCH, "show", "%s:src/skill.md" % BASELINE_COMMIT],
-                               capture_output=True, text=True, check=True).stdout
+        with open(os.path.join(BENCH, "baseline-guide.md")) as f:
+            guide = f.read()
     else:
         guide = subprocess.run([args.omablend, "skill"], capture_output=True, text=True, check=True).stdout
     os.makedirs(workdir)
