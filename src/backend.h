@@ -154,6 +154,7 @@ struct SceneError {
         NewerVersion,    // file
         UnknownKind,     // file, object number, kind
         BadField,        // file, object number, field
+        BadMesh,         // file, object number, why, in English
         SaveFailed,      // file, the system's reason
         ChangedOnDisk,   // file: another program changed it since it was read.
         SceneBusy,       // file: another program holds its lock.

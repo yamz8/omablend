@@ -66,38 +66,42 @@ QJsonObject meshToJson(const PolyMesh &mesh) {
     return object;
 }
 
-// A mesh as the file has it, or false for one that isn't whole: a vertex
-// that isn't three numbers, or a face with fewer than three corners, a
-// corner that isn't a vertex, or one corner twice, or an attribute that
-// doesn't fit it. Vertices no face uses
-// are dropped, as a mesh has none.
-bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
+// A mesh as the file has it, or false, with why in English, for one that
+// isn't whole. Vertices no face uses are dropped, as a mesh has none.
+bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
+    const auto fail = [&](const QString &what) {
+        *why = what;
+        return false;
+    };
     const QJsonObject object = value.toObject();
     if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
-        return false;
+        return fail("it needs vertices and faces, each a list");
     PolyMesh read;
     for (const QJsonValue &vertex : object.value("vertices").toArray()) {
         QVector3D point;
         if (!fromArray(vertex, &point))
-            return false;
+            return fail(QString("vertices[%1] must be three numbers").arg(read.vertices.size()));
         read.vertices << point;
     }
     for (const QJsonValue &face : object.value("faces").toArray()) {
-        if (!face.isArray())
-            return false;
+        const qsizetype f = read.faces.size();
         QVector<int> corners;
         for (const QJsonValue &corner : face.toArray()) {
             const double number = corner.toDouble(-1);
             if (!corner.isDouble() || number != std::floor(number) || number < 0 || number >= read.vertices.size())
-                return false;
+                return fail(QString("faces[%1][%2] must be a vertex's number, from 0 to %3")
+                                .arg(f).arg(corners.size()).arg(read.vertices.size() - 1));
+            if (corners.contains(int(number)))
+                return fail(QString("faces[%1] names vertex %2 twice").arg(f).arg(int(number)));
             corners << int(number);
         }
+        if (corners.size() < 3)
+            return fail(QString("faces[%1] must list three or more vertices").arg(f));
         read.faces << corners;
     }
     if (!isValidMesh(read))
-        return false;
-    QString why;
-    if (object.contains("attributes") && !attributesFromJson(object.value("attributes"), &read, &why))
+        return fail("its vertices and faces don't make a shape");
+    if (object.contains("attributes") && !attributesFromJson(object.value("attributes"), &read, why))
         return false;
     *mesh = withoutUnusedVertices(read);
     return true;
@@ -825,8 +829,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad(entry.contains("light") ? "light" : "camera");
         } else if (version.toDouble() < 2 || !entry.contains("mesh")) {
             object.mesh = makePrimitive(object.kind);
-        } else if (!meshFromJson(entry.value("mesh"), &object.mesh)) {
-            return bad("mesh");
+        } else if (QString why; !meshFromJson(entry.value("mesh"), &object.mesh, &why)) {
+            *error = {SceneError::BadMesh, {number, why}};
+            return false;
         }
         if (entry.contains("modifiers")) {
             // A light or a camera has no mesh to modify.

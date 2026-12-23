@@ -376,6 +376,7 @@ QString Backend::error() const {
     case SceneError::NotAScene: return tr("%1 is not an Omablend scene.").arg(arg(0));
     case SceneError::NewerVersion: return tr("%1 was saved by a newer version of Omablend.").arg(arg(0));
     case SceneError::UnknownKind: return tr("%1: object %2 is a %3, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2));
+    case SceneError::BadMesh: return tr("%1: object %2 has no valid mesh: %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::BadField: return tr("%1: object %2 has no valid %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::SaveFailed: return tr("Could not save %1: %2").arg(arg(0), arg(1));
     case SceneError::ChangedOnDisk: return tr("%1 was changed by another program since it was opened. Nothing was saved.").arg(arg(0));
