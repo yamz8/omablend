@@ -26,8 +26,10 @@ import sys
 BENCH = os.path.dirname(os.path.abspath(__file__))
 
 TEMPLATE = """You are building a 3D scene with Omablend, a command-line 3D modelling tool.
-The program is `{omablend}`. Its guide is `omablend-guide.md` in your working
-folder; read it first.
+The program is `{omablend}`. Always run it by that whole path, also where this
+text or the guide says just `omablend`: any other on this computer is a
+different version. Its guide is `omablend-guide.md` in your working folder;
+read it first.
 
 Work in the folder `{workdir}` and nowhere else: do not read or search other
 folders, and do not look for example scenes. You have no window and no one to

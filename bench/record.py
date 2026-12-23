@@ -58,6 +58,9 @@ def main():
             for word in f.read().split("\n"):
                 if word:
                     commands[word] = commands.get(word, 0) + 1
+    if exists and not commands:
+        print("no omablend calls were logged: did the agent run another omablend than the one it was given? "
+              "If so, discard this run (see run.md)", file=sys.stderr)
     commit = subprocess.run(["git", "-C", BENCH, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     # The results are committed and public: the run's folder and file say which
     # scene it was, and the path to them is only this machine's.
