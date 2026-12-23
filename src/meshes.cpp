@@ -621,7 +621,7 @@ void LiveSurface::setTangent(int vertex, int position, const VertexFaces &around
 
 bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs) {
     m_changed.clear();
-    m_indicesChanged = false;
+    m_changedTriangles.clear();
     if (!m_built || shading != m_shading || mesh.vertices.size() != m_mesh.vertices.size() || mesh.faces != m_mesh.faces
         || uvs != m_uvs) {
         build(mesh, shading, uvs);
@@ -732,14 +732,17 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QV
     once(&faces);
     for (int f : faces) {
         for (int triangle = m_firstTriangle[size_t(f)]; triangle < m_firstTriangle[size_t(f) + 1]; ++triangle) {
+            bool other = false;
             for (size_t k = 0; k < 3; ++k) {
                 const quint32 position = quint32(m_positionOf[size_t(m_starts[size_t(f)] + m_cuts[size_t(triangle)][k])]);
                 const qsizetype at = qsizetype(triangle) * 3 + qsizetype(k);
                 if (m_drawn.indices.at(at) != position) {
                     m_drawn.indices[at] = position;
-                    m_indicesChanged = true;
+                    other = true;
                 }
             }
+            if (other)
+                m_changedTriangles.push_back(triangle);
         }
     }
     // Last, when every triangle has its corners.

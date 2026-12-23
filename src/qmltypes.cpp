@@ -2,6 +2,7 @@
 
 #include <qqml.h>
 
+#include "editblocks.h"
 #include "envprobe.h"
 #include "lensrender.h"
 #include "orbitcamera.h"
@@ -17,6 +18,7 @@ void registerQmlTypes() {
     qmlRegisterType<AxisLineGeometry>("Omablend", 1, 0, "AxisLineGeometry");
     qmlRegisterType<SelectionBoxGeometry>("Omablend", 1, 0, "SelectionBoxGeometry");
     qmlRegisterType<EditOverlayGeometry>("Omablend", 1, 0, "EditOverlayGeometry");
+    qmlRegisterType<EditBlocks>("Omablend", 1, 0, "EditBlocks");
     qmlRegisterType<MeshWireGeometry>("Omablend", 1, 0, "MeshWireGeometry");
     qmlRegisterType<StudioProbe>("Omablend", 1, 0, "StudioProbe");
     qmlRegisterType<EnvironmentProbe>("Omablend", 1, 0, "EnvironmentProbe");

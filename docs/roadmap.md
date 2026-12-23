@@ -16,9 +16,9 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | | Omablend | Blender |
 |---|---|---|
 | Turning the view in edit mode, 100k faces | 16 ms a frame (was 1.5 s) | not measured |
-| Turning the view in edit mode, 1M faces | 52 ms a frame (was 10.8 s) | not measured |
+| Turning the view in edit mode, 1M faces | 22 to 25 ms a frame (was 10.8 s) | not measured |
 | Dragging one vertex, 500k faces | 34 ms a frame | not measured |
-| Dragging one vertex, 1M faces | 57 ms a frame, about half of it drawing | not measured |
+| Dragging one vertex, 1M faces | 24 ms a frame, or 34 ms from close up | not measured |
 | Bevelling every edge, 100k faces | 3.9 s with loading and saving | 1.1 s, the bevel alone |
 | Union of two 100k-face meshes | 6.0 s with loading and saving | 0.34 s with Manifold, the union alone |
 | Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
@@ -36,8 +36,9 @@ objects several times; and a scene is one text file written whole.
    faces can be edited at 30 frames a second. Unlocks UVs, weights, shape
    keys, creases, vertex colours, sculpting. Here so far: flat arrays, threads
    for shading and picking, an edit overlay the graphics card draws, drags
-   that work out only what moved, and attributes that every edit and modifier
-   carries. Next: drawing only what of a very large mesh is in view.
+   that work out only what moved, very large meshes drawn in blocks, and
+   attributes that every edit and modifier carries. Dragging a vertex of 1M
+   faces is there; operations such as a bevel on so many are not.
 2. **Things that are shared and have lasting names.** Meshes, materials and
    collections apart from the objects that use them, each with an id kept in
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks

@@ -52,6 +52,21 @@ Item {
         property real pointSize: 1
     }
 
+    // The same for a very large mesh's blocks, fading in: see editblock.vert.
+    component EditBlockMaterial: EditPlainMaterial {
+        vertexShader: "qrc:/editblock.vert"
+        fragmentShader: "qrc:/editblock.frag"
+        sourceBlend: Q3D.CustomMaterial.One
+        destinationBlend: Q3D.CustomMaterial.OneMinusSrcAlpha
+        toScene: editFaces.toScene
+        lineColor: linearColor(viewport.wireframeColor, 1)
+        // Between its vertices, in the scene.
+        property real spacing
+        property real from
+        property real always: 0
+        property real perPixel: 2 * Math.tan(orbit.fieldOfView * Math.PI / 360) / Math.max(1, orbit.viewHeight)
+    }
+
     id: viewport
 
     // The window turns the viewport's own shortcuts off while a text field
@@ -254,6 +269,13 @@ Item {
     Shortcut { sequence: "Ctrl+Alt+0"; enabled: viewport.objectKeys; onActivated: viewport.placeCameraAtView() }
     Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameSelected() }
 
+    // Edit mode's plain edges and vertices: dark on a light object and light
+    // on a dark one, whatever the theme; the accent, on what is selected,
+    // stands out from both. In the wireframe there is no surface behind them,
+    // only the background.
+    readonly property color wireframeColor: viewMode === "wireframe" ? theme.foreground
+        : darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+
     // Edit mode's own keys. Each key has one shortcut on at a time: X and
     // Escape belong to a transform while one is under way, and the window's
     // Escape and Delete are off in edit mode.
@@ -398,6 +420,8 @@ Item {
 
                 visible: itemVisible && hasMesh
                 geometry: MeshGeometry {
+                    id: surface
+                    inBlocks: true
                     mesh: itemMesh
                     shading: itemShading
                     texture: itemTexture
@@ -407,7 +431,19 @@ Item {
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
-                materials: ObjectMaterial {
+                materials: objectMaterial
+                // A very large mesh's surface, which the geometry above then
+                // leaves to these.
+                Q3D.Repeater3D {
+                    model: surface.blocks
+                    delegate: Q3D.Model {
+                        required property var modelData
+                        geometry: modelData
+                        materials: objectMaterial
+                    }
+                }
+                ObjectMaterial {
+                    id: objectMaterial
                     viewMode: viewport.viewMode
                     color: itemColor
                     metallic: itemMetallic
@@ -422,7 +458,8 @@ Item {
                 Q3D.Model {
                     objectName: "wire"
                     visible: viewport.viewMode === "wireframe"
-                    geometry: MeshWireGeometry { mesh: itemMesh }
+                    // Made only to be seen: it takes a while for a large mesh.
+                    geometry: MeshWireGeometry { mesh: viewport.viewMode === "wireframe" ? itemMesh : undefined }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
                         baseColor: viewport.wireColor(itemColor)
@@ -481,15 +518,10 @@ Item {
                 required property string modelData
                 readonly property bool points: modelData.endsWith("Points")
                 readonly property bool chosen: modelData.startsWith("chosen")
-                // Dark lines on a light object and light ones on a dark
-                // one, whatever the theme; the accent stands out from both.
-                // In the wireframe there is no surface behind them, only the
-                // background.
                 readonly property bool seams: modelData === "seams"
                 readonly property color partColor: chosen ? theme.accent
                     : seams ? theme.colors.red
-                    : viewport.viewMode === "wireframe" ? theme.foreground
-                    : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+                    : viewport.wireframeColor
                 readonly property real vertexSize: chosen ? 7 : 5
                 readonly property real lift: chosen ? 0.003 : seams ? 0.0025 : 0.002
                 visible: backend.editing
@@ -518,6 +550,43 @@ Item {
             }
         }
 
+        // The same edges and vertices of a very large mesh, in blocks.
+        EditBlocks {
+            id: editBlocks
+            scene: backend
+            camera: orbit
+            always: viewport.viewMode === "wireframe"
+        }
+        Q3D.Repeater3D {
+            model: editBlocks.blocks
+            delegate: Q3D.Node {
+                id: editBlock
+                required property var modelData
+                visible: backend.editing
+                Q3D.Model {
+                    visible: editBlock.modelData.edgesShown
+                    castsShadows: false
+                    geometry: editBlock.modelData.edges
+                    materials: EditBlockMaterial {
+                        spacing: editBlock.modelData.spacing * editBlocks.meshScale
+                        from: editBlocks.edgesFrom
+                        always: editBlocks.always ? 1 : 0
+                        lift: 0.002
+                    }
+                }
+                Q3D.Model {
+                    visible: editBlock.modelData.pointsShown
+                    castsShadows: false
+                    geometry: editBlock.modelData.points
+                    materials: EditBlockMaterial {
+                        spacing: editBlock.modelData.spacing * editBlocks.meshScale
+                        from: editBlocks.pointsFrom
+                        lift: 0.004
+                        pointSize: 5 * Screen.devicePixelRatio
+                    }
+                }
+            }
+        }
         // The axis a transform is locked to, through where the object, or
         // the selected elements' centre, began.
         SceneGizmos {

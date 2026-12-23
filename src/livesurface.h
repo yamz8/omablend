@@ -23,7 +23,8 @@ public:
     // (new ones, at the end, not among them), and whether any triangle has
     // other corners than before.
     const std::vector<int> &changedPositions() const { return m_changed; }
-    bool indicesChanged() const { return m_indicesChanged; }
+    bool indicesChanged() const { return !m_changedTriangles.empty(); }
+    const std::vector<int> &changedTriangles() const { return m_changedTriangles; }
 
 private:
     void build(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs);
@@ -41,5 +42,5 @@ private:
     std::vector<int> m_positionOf;          // Each corner's position in m_drawn.
     std::vector<int> m_firstOf, m_nextOf;   // Each vertex's positions, one after another.
     std::vector<int> m_changed;
-    bool m_indicesChanged = false;
+    std::vector<int> m_changedTriangles;
 };
