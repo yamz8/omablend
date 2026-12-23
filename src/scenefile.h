@@ -19,6 +19,10 @@
 //     ]
 //   }
 //
+// An object still in the shape its kind starts as leaves the mesh out, so a
+// scene of primitives stays a few lines each. The primitives in meshes.cpp
+// are therefore part of the format: changing one changes saved scenes.
+//
 // Version 2 added the mesh: the object's vertices in its own space, and its
 // faces as lists of vertex numbers counting from 0, counter-clockwise seen
 // from outside. Version 1 had none, and its objects, or a version 2 object
@@ -149,11 +153,19 @@ constexpr int sceneVersion = 2;
 // tells whether it differs from what was saved. An environment image is
 // written relative to folder, the file's, when one is given.
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {},
-                       const Timing &timing = {}, const QString &folder = {});
+                       const Timing &timing = {}, const QString &folder = {}, const QJsonObject &extra = {});
 
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
 // the caller to put first. The render settings go in render, and the frame
 // range and speed in timing, when given.
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error,
-                   RenderSettings *render = nullptr, Timing *timing = nullptr);
+                   RenderSettings *render = nullptr, Timing *timing = nullptr, QJsonObject *extra = nullptr);
+
+// A field Omablend doesn't know, on an object, in its light or camera, or at
+// the root or in its render or animation settings, never stops a scene
+// opening, as a newer version may have written it. It is kept (in
+// SceneObject::extra and *extra above) and written back, and it does
+// nothing, which is worth saying when it is a typo: one sentence for each,
+// naming the field it was probably meant to be.
+QStringList unknownFields(const QVector<SceneObject> &objects, const QJsonObject &extra);

@@ -14,8 +14,10 @@
 #include "animationrender.h"
 #include "backend.h"
 #include "cli.h"
+#include "livesession.h"
 #include "portalfilepicker.h"
 #include "qmltypes.h"
+#include "recovery.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -72,6 +74,12 @@ int main(int argc, char *argv[]) {
     if (const QString scene = sceneArgument(arguments); !scene.isEmpty())
         backend.open(scene);
 
+    // Agents and other programs change scenes too: the window follows its
+    // file, and answers the command line about the scene it has open.
+    backend.setWatching(true);
+    LiveSession session(&backend);
+    Recovery recovery(&backend);
+
     registerQmlTypes();
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -82,6 +90,8 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    session.setWindow(engine.rootObjects().constFirst());
+    recovery.offer(engine.rootObjects().constFirst(), backend.filePath());
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
@@ -95,7 +105,9 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
                 for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
-                    if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
+                    // A Shortcut with a property of its own (the digits of a
+                    // typed amount) has a longer class name.
+                    if (QByteArrayView(shortcut->metaObject()->className()).startsWith("QQuickShortcut")
                         && shortcut->property("enabled").toBool()
                         && QKeySequence(shortcut->property("sequence").toString()) == key) {
                         QMetaObject::invokeMethod(shortcut, "activated");

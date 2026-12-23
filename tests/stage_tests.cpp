@@ -39,7 +39,7 @@ public:
     void openScene(const QString &) override {}
     void saveScene(const QString &) override {}
     void exportObj(const QString &) override {}
-    void importObj(const QString &) override {}
+    void importModel(const QString &) override {}
     void exportGltf(const QString &) override {}
     void exportStl(const QString &) override {}
     void saveRender(const QString &path) override { asked = "render", suggested = path; }

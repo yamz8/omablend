@@ -63,6 +63,12 @@ inline const QString importedKind = QStringLiteral("mesh");
 // on the origin, Y up. Empty for a kind that isn't one of meshKinds().
 PolyMesh makePrimitive(const QString &kind);
 
+// The vector made one long, or zero if it has no direction to speak of.
+// QVector3D::normalized() gives up on anything shorter than 0.00001, and the
+// cross product that is a face's direction is as small as its area: a bevel
+// of a few thousandths would have faces with no direction.
+QVector3D unitVector(const QVector3D &vector);
+
 // A face's normal by Newell's method, which holds for any polygon, flat or
 // slightly bent, convex or not; zero for one with no area.
 QVector3D faceNormal(const PolyMesh &mesh, int face);

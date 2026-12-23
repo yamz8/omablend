@@ -1,0 +1,121 @@
+#include "modelling.h"
+
+#include <QtMath>
+#include <cmath>
+
+#include "meshes.h"
+#include "picking.h"
+
+namespace {
+// The normal of a polygon that needn't be flat (Newell), as long as twice
+// its area.
+QVector3D normalOf(const QVector<QVector3D> &points, const QVector<int> &face) {
+    QVector3D normal;
+    for (qsizetype i = 0; i < face.size(); ++i)
+        normal += QVector3D::crossProduct(points[face[i]], points[face[(i + 1) % face.size()]]);
+    return normal;
+}
+
+QVector<QVector3D> inScene(const SceneObject &object) {
+    const QMatrix4x4 place = objectTransform(object);
+    QVector<QVector3D> points;
+    points.reserve(object.mesh.vertices.size());
+    for (const QVector3D &vertex : object.mesh.vertices)
+        points << place.map(vertex);
+    return points;
+}
+
+// 1 where the object is turned inside out by a scale below zero, or -1.
+float facing(const SceneObject &object) { return object.scale.x() * object.scale.y() * object.scale.z() < 0 ? -1.f : 1.f; }
+} // namespace
+
+ShapeResult shapedAtScale(const SceneObject &object, const std::function<ShapeResult(const PolyMesh &)> &shape) {
+    // Which way round doesn't matter to a width, so only sizes are used and
+    // the faces keep facing as they did.
+    const QVector3D scale(std::abs(object.scale.x()), std::abs(object.scale.y()), std::abs(object.scale.z()));
+    if (scale.x() < 1e-6f || scale.y() < 1e-6f || scale.z() < 1e-6f) {
+        ShapeResult flat;
+        flat.error = "its scale is 0 along an axis, which leaves it no shape to work on";
+        return flat;
+    }
+    if (scale == QVector3D(1, 1, 1))
+        return shape(object.mesh);
+    PolyMesh sized = object.mesh;
+    for (QVector3D &vertex : sized.vertices)
+        vertex *= scale;
+    ShapeResult result = shape(sized);
+    for (qsizetype i = 0; i < result.mesh.vertices.size(); ++i) {
+        // A vertex left where it was goes back exactly, not nearly.
+        QVector3D &vertex = result.mesh.vertices[i];
+        vertex = i < sized.vertices.size() && vertex == sized.vertices[i] ? object.mesh.vertices[i] : vertex / scale;
+    }
+    return result;
+}
+
+QSet<MeshEdge> sharpEdges(const SceneObject &object, float degrees) {
+    const QVector<QVector3D> points = inScene(object);
+    QHash<MeshEdge, QVector<QVector3D>> beside;
+    for (const QVector<int> &face : object.mesh.faces) {
+        const QVector3D normal = unitVector(normalOf(points, face));
+        for (qsizetype i = 0; i < face.size(); ++i)
+            beside[makeEdge(face[i], face[(i + 1) % face.size()])] << normal;
+    }
+    const float limit = std::cos(qDegreesToRadians(degrees));
+    QSet<MeshEdge> sharp;
+    for (auto it = beside.cbegin(); it != beside.cend(); ++it)
+        if (it->size() == 2 && QVector3D::dotProduct(it->at(0), it->at(1)) < limit)
+            sharp.insert(it.key());
+    return sharp;
+}
+
+const QStringList &sideNames() {
+    static const QStringList names{"top", "bottom", "left", "right", "front", "back", "all"};
+    return names;
+}
+
+QSet<int> facesToward(const SceneObject &object, const QString &side) {
+    static const QHash<QString, QVector3D> ways{{"top", {0, 1, 0}},   {"bottom", {0, -1, 0}}, {"left", {-1, 0, 0}},
+                                                {"right", {1, 0, 0}}, {"front", {0, 0, 1}},   {"back", {0, 0, -1}}};
+    const QVector<QVector3D> points = inScene(object);
+    const QVector3D way = ways.value(side) * facing(object);
+    const float limit = std::cos(qDegreesToRadians(20.0f));
+    QSet<int> faces;
+    for (int i = 0; i < object.mesh.faces.size(); ++i)
+        if (side == "all" || QVector3D::dotProduct(unitVector(normalOf(points, object.mesh.faces[i])), way) > limit)
+            faces.insert(i);
+    return faces;
+}
+
+ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind) {
+    ShapeResult result;
+    bool invertible = false;
+    const QMatrix4x4 back = objectTransform(object).inverted(&invertible);
+    if (!invertible) {
+        result.error = object.name + "'s scale is 0 along an axis, which leaves it no inside";
+        return result;
+    }
+    result.mesh = object.mesh;
+    for (const SceneObject &other : others) {
+        const QMatrix4x4 into = back * objectTransform(other);
+        PolyMesh mesh = evaluatedMesh(other);
+        for (QVector3D &vertex : mesh.vertices)
+            vertex = into.map(vertex);
+        const PolyMesh before = result.mesh;
+        result = meshBoolean(before, mesh, kind);
+        if (!result.ok())
+            return result;
+    }
+    return result;
+}
+
+bool booleanFromName(const QString &name, BooleanKind *kind) {
+    if (name == "union")
+        *kind = BooleanKind::Union;
+    else if (name == "difference")
+        *kind = BooleanKind::Difference;
+    else if (name == "intersection")
+        *kind = BooleanKind::Intersection;
+    else
+        return false;
+    return true;
+}

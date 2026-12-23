@@ -7,5 +7,6 @@ Comment[da]=Modellér små 3D-scener fra tastaturet
 Exec=omablend %f
 Icon=omablend
 Terminal=false
+MimeType=application/x-omablend;
 Categories=Graphics;3DGraphics;
 StartupWMClass=omablend

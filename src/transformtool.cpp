@@ -1,5 +1,7 @@
 #include "transformtool.h"
 
+#include "modelling.h"
+
 #include <QLineF>
 #include <QtMath>
 
@@ -252,6 +254,10 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
         }))
         return false;
 
+    // A shape being drawn out isn't a transform that can change its kind.
+    if (shaping())
+        cancel();
+
     if (!m_mode.isEmpty() && edit == m_edit && (edit ? id == m_id : ids == transformedIds())) {
         // Switching mode starts over from where the objects were.
         if (m_edit)
@@ -288,6 +294,7 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
     }
     m_mode = mode;
     m_axis.clear();
+    setTyped({});
     m_pointerKnown = false;
     m_turned = 0;
     m_snap = false;
@@ -319,12 +326,57 @@ void TransformTool::move(const QPointF &pointer, bool snap) {
 }
 
 void TransformTool::toggleAxis(const QString &axis) {
-    if (m_mode.isEmpty() || (axis != "x" && axis != "y" && axis != "z"))
+    if (m_mode.isEmpty() || shaping() || (axis != "x" && axis != "y" && axis != "z"))
         return;
     m_axis = m_axis == axis ? QString() : axis;
+    if (m_axis.isEmpty() && m_mode == "grab" && !m_typed.isEmpty())
+        setTyped({});
     emit modeChanged();
-    if (m_pointerKnown)
+    if (m_pointerKnown || typedAmount())
         apply();
+}
+
+void TransformTool::setTyped(const QString &typed) {
+    if (typed == m_typed)
+        return;
+    m_typed = typed;
+    emit typedChanged();
+}
+
+std::optional<float> TransformTool::typedAmount() const {
+    bool number = false;
+    const float amount = m_typed.toFloat(&number);
+    return number ? std::optional(amount) : std::nullopt;
+}
+
+void TransformTool::type(const QString &key) {
+    if (m_mode.isEmpty())
+        return;
+    QString typed = m_typed;
+    if (key == "back")
+        typed.chop(1);
+    else if (key == "-" && m_mode != "scale" && !shaping())
+        typed = typed.startsWith('-') ? typed.mid(1) : '-' + typed;
+    else if ((key == "." || key == ",") && !typed.contains('.') && m_mode != "cut")
+        typed += '.';
+    else if (key.size() == 1 && key[0] >= '0' && key[0] <= '9' && typed.size() < 12)
+        typed += key;
+    if (typed == m_typed)
+        return;
+    if (m_mode == "grab" && m_axis.isEmpty()) {
+        m_axis = "x";
+        emit modeChanged();
+    }
+    setTyped(typed);
+    if (typedAmount() || m_pointerKnown || shaping()) {
+        apply();
+    } else if (m_backend) {
+        // Nothing says how far: back to where it began.
+        if (m_edit)
+            m_backend->previewMesh(m_id, m_startMesh);
+        else
+            m_backend->previewTransforms(m_starts);
+    }
 }
 
 QVector3D TransformTool::axisVector() const {
@@ -345,10 +397,15 @@ QVector3D TransformTool::axisVector() const {
 void TransformTool::apply() {
     if (!m_backend || !m_camera || m_mode.isEmpty())
         return;
+    if (shaping()) {
+        applyShape();
+        return;
+    }
     QVector<ObjectPlacement> placements = m_starts;
     const QVector3D axis = axisVector();
     const bool locked = !m_axis.isEmpty();
     const QVector3D forward = m_camera->forward();
+    const std::optional<float> typed = typedAmount();
 
     if (m_mode == "grab") {
         // The pointer drags the object across a plane through it: facing
@@ -358,7 +415,9 @@ void TransformTool::apply() {
         if (locked)
             normal = QVector3D::crossProduct(axis, QVector3D::crossProduct(forward, axis));
         QVector3D delta;
-        if (normal.length() > 0.05f) {
+        if (typed) {
+            delta = axis * *typed;
+        } else if (normal.length() > 0.05f) {
             normal.normalize();
             const auto from = hitPlane(m_camera->ray(m_startPointer), m_startPosition, normal);
             const auto to = hitPlane(m_camera->ray(m_pointer), m_startPosition, normal);
@@ -375,7 +434,9 @@ void TransformTool::apply() {
             const float toward = QVector3D::dotProduct(axis, forward) > 0 ? -1 : 1;
             delta = axis * float((m_startPointer.y() - m_pointer.y()) * perPixel) * toward;
         }
-        if (m_snap && locked)
+        if (typed)
+            ; // Exactly what was typed.
+        else if (m_snap && locked)
             delta = axis * roundTo(QVector3D::dotProduct(delta, axis), gridStep);
         else if (m_snap)
             delta = QVector3D(roundTo(delta.x(), gridStep), roundTo(delta.y(), gridStep), roundTo(delta.z(), gridStep));
@@ -387,15 +448,17 @@ void TransformTool::apply() {
             for (ObjectPlacement &placement : placements)
                 placement.position += delta;
     } else if (m_mode == "rotate") {
-        float degrees = float(m_turned);
-        if (m_snap)
+        float degrees = typed.value_or(float(m_turned));
+        if (m_snap && !typed)
             degrees = roundTo(degrees, angleStep);
         // Turning the pointer counterclockwise around the object turns the
         // object counterclockwise as seen from here, about whichever way the
         // axis points.
         const QVector3D toViewer = (m_camera->position() - m_startPosition).normalized();
         QVector3D around = locked ? axis : toViewer;
-        if (locked && QVector3D::dotProduct(axis, toViewer) < 0)
+        // A typed angle is about the axis itself, whichever side it is seen
+        // from, so 90 adds 90 to the number shown for it.
+        if (locked && !typed && QVector3D::dotProduct(axis, toViewer) < 0)
             degrees = -degrees;
         if (m_edit) {
             applyToMesh({}, QQuaternion::fromAxisAndAngle(around, degrees), 1);
@@ -437,7 +500,9 @@ void TransformTool::apply() {
         const double from = qMax(10.0, QLineF(center, m_startPointer).length());
         const double to = qMax(10.0, QLineF(center, m_pointer).length());
         float factor = float(to / from);
-        if (m_snap)
+        if (typed)
+            factor = *typed > 0 || m_edit ? *typed : 1;
+        else if (m_snap)
             factor = qMax(scaleStep, roundTo(factor, scaleStep));
         if (m_edit) {
             applyToMesh({}, {}, factor);
@@ -507,7 +572,7 @@ bool TransformTool::extrude(const QPointF &pointer, bool pointerKnown) {
         const QMatrix4x4 inverse = m_placement.inverted(&invertible);
         const QVector3D world = invertible ? inverse.transposed().mapVector(normal) : m_placement.mapVector(normal);
         if (world.lengthSquared() > 1e-12f) {
-            m_normal = world.normalized();
+            m_normal = unitVector(world);
             m_axis = "normal";
             emit modeChanged();
             if (m_pointerKnown)
@@ -517,7 +582,122 @@ bool TransformTool::extrude(const QPointF &pointer, bool pointerKnown) {
     return true;
 }
 
+bool TransformTool::shape(const QString &mode, const QPointF &pointer, bool pointerKnown) {
+    if (!m_backend || !m_camera || !m_mode.isEmpty() || !m_backend->editing())
+        return false;
+    const SceneObject *object = findObject(m_backend, m_backend->editId());
+    if (!object)
+        return false;
+    m_shapeFaces = mode == "inset" ? m_backend->coveredFaces() : QSet<int>();
+    m_shapeEdges = mode == "inset" ? QSet<MeshEdge>() : m_backend->coveredEdges();
+    QSet<int> vertices;
+    if (mode == "inset") {
+        vertices = verticesOf(object->mesh, m_shapeFaces);
+    } else if (mode == "bevel") {
+        vertices = verticesOf(m_shapeEdges);
+    } else if (mode == "cut") {
+        if (m_shapeEdges.size() != 1) {
+            const int under = pointerKnown ? pickEdge(*object, *m_camera, pointer) : -1;
+            const QVector<MeshEdge> edges = meshEdges(object->mesh);
+            if (under < 0 || under >= edges.size())
+                return false;
+            m_shapeEdges = {edges[under]};
+        }
+        m_cutEdge = *m_shapeEdges.cbegin();
+        vertices = {m_cutEdge.a, m_cutEdge.b};
+    }
+    if (vertices.isEmpty())
+        return false;
+    m_id = object->id;
+    m_edit = true;
+    m_startMesh = object->mesh;
+    m_vertices = QVector<int>(vertices.cbegin(), vertices.cend());
+    m_placement = objectTransform(*object);
+    QVector3D sum;
+    for (int v : std::as_const(m_vertices))
+        sum += m_placement.map(m_startMesh.vertices[v]);
+    m_startPosition = sum / float(m_vertices.size());
+    m_mode = mode;
+    m_axis.clear();
+    m_snap = false;
+    m_pieces = 1;
+    m_amount = 0;
+    m_startPointer = m_pointer = pointer;
+    m_pointerKnown = pointerKnown;
+    setTyped({});
+    // Tried at once, so what can't be shaped is refused before it begins: a
+    // cut shows where it will go, the others a hair of what they'll do.
+    if (!applyShape()) {
+        cancel();
+        return false;
+    }
+    emit modeChanged();
+    return true;
+}
+
+void TransformTool::adjust(int steps) {
+    if (m_mode != "bevel" && m_mode != "cut")
+        return;
+    m_pieces = std::clamp(m_pieces + steps, 1, m_mode == "bevel" ? maxBevelSegments : maxLoopCuts);
+    if (m_mode == "cut")
+        setTyped({});
+    applyShape();
+    emit typedChanged();
+}
+
+// As apply(), from where it began each time.
+bool TransformTool::applyShape() {
+    const SceneObject *object = m_backend ? findObject(m_backend, m_id) : nullptr;
+    if (!object || !m_camera)
+        return false;
+    SceneObject start = *object;
+    start.mesh = m_startMesh;
+    const std::optional<float> typed = typedAmount();
+    const QPointF center = m_camera->project(m_startPosition);
+    // How far the pointer went, in scene units at the selection's depth.
+    const float depth = QVector3D::dotProduct(m_startPosition - m_camera->position(), m_camera->forward());
+    const double perPixel = 2 * depth * std::tan(qDegreesToRadians(m_camera->fieldOfView()) / 2) / m_camera->viewHeight();
+    const double nearer = QLineF(center, m_startPointer).length() - QLineF(center, m_pointer).length();
+    ShapeResult result;
+    if (m_mode == "cut") {
+        if (typed)
+            m_pieces = std::clamp(qRound(*typed), 1, maxLoopCuts);
+        // Along the edge as it is drawn, from its middle to an end.
+        const QPointF a = m_camera->project(m_placement.map(m_startMesh.vertices[m_cutEdge.a]));
+        const QPointF b = m_camera->project(m_placement.map(m_startMesh.vertices[m_cutEdge.b]));
+        const QPointF along = b - a, moved = m_pointer - m_startPointer;
+        const double length = QPointF::dotProduct(along, along);
+        float slide = length > 1 ? float(std::clamp(2 * QPointF::dotProduct(moved, along) / length, -1.0, 1.0)) : 0;
+        if (m_snap)
+            slide = roundTo(slide, scaleStep);
+        result = loopCut(m_startMesh, m_cutEdge, m_pieces, slide);
+        m_amount = slide;
+    } else {
+        float wide = typed.value_or(float(qMax(0.0, (m_mode == "inset" ? nearer : -nearer) * perPixel)));
+        if (m_snap && !typed)
+            wide = roundTo(wide, shapeStep);
+        // Nothing yet is a hair, so the tool has something to show and the
+        // selection is already the new faces.
+        const float least = 1e-4f * qMax(1.0f, m_placement.mapVector(QVector3D(1, 1, 1)).length());
+        const float used = qMax(wide, least);
+        result = shapedAtScale(start, [&](const PolyMesh &mesh) {
+            return m_mode == "inset" ? insetFaces(mesh, m_shapeFaces, used) : bevelEdges(mesh, m_shapeEdges, used, m_pieces);
+        });
+        m_amount = wide <= least ? 0 : result.used;
+    }
+    if (!result.ok())
+        return false;
+    m_backend->previewShape(result.mesh, result.faces, result.edges);
+    emit typedChanged();
+    return true;
+}
+
 void TransformTool::confirm() {
+    // Drawn out to nothing, it leaves nothing behind.
+    if ((m_mode == "inset" || m_mode == "bevel") && m_amount <= 0) {
+        cancel();
+        return;
+    }
     if (m_mode.isEmpty())
         return;
     const int id = m_id;
@@ -557,10 +737,13 @@ void TransformTool::finish() {
     const bool active = !m_mode.isEmpty();
     m_mode.clear();
     m_axis.clear();
+    setTyped({});
     m_id = -1;
     m_starts.clear();
     m_edit = false;
     m_startMesh = {};
+    m_shapeFaces.clear();
+    m_shapeEdges.clear();
     m_vertices.clear();
     m_pointerKnown = false;
     if (active)

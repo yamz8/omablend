@@ -176,7 +176,7 @@ public:
     void openScene(const QString &) override {}
     void saveScene(const QString &) override {}
     void exportObj(const QString &) override {}
-    void importObj(const QString &) override {}
+    void importModel(const QString &) override {}
     void exportGltf(const QString &) override {}
     void exportStl(const QString &) override {}
     void openImage(const QString &folder) override { asked << "image", suggested << folder; }

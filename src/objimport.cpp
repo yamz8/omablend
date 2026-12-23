@@ -1,5 +1,7 @@
 #include "objimport.h"
 
+#include "gltfimport.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -336,5 +338,20 @@ ObjImport readObj(const QString &path, qint64 limit) {
     }
     if (result.objects.isEmpty())
         return fail(SceneError::ImportNoFaces);
+    return result;
+}
+
+ObjImport readModel(const QString &path) {
+    ObjImport result;
+    if (isGltfPath(path)) {
+        QStringList leftOut;
+        readGltf(path, &result, nullptr, &leftOut);
+        result.leftOut = leftOut;
+        return result;
+    }
+    result = readObj(path);
+    const bool named = QFileInfo(path).suffix().compare("obj", Qt::CaseInsensitive) == 0;
+    if (!named && !result.ok() && result.error.kind != SceneError::ReadFailed)
+        result.error = {SceneError::ImportFormat, {QFileInfo(path).fileName()}};
     return result;
 }

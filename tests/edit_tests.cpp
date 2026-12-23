@@ -255,6 +255,22 @@ private slots:
             COMPARE_VECTOR(n, QVector3D(0, 1, 0));
     }
 
+    void tinyFacesHaveADirection() {
+        // A face's direction comes from a cross product as small as its
+        // area, down to where QVector3D::normalized() answers zero.
+        for (const float size : {0.01f, 0.002f, 0.0005f, 0.00005f}) {
+            PolyMesh tiny = makePrimitive("cube");
+            for (QVector3D &vertex : tiny.vertices)
+                vertex *= size;
+            const PolyMesh cube = makePrimitive("cube");
+            for (int f = 0; f < cube.faces.size(); ++f)
+                COMPARE_VECTOR(faceNormal(tiny, f), faceNormal(cube, f));
+            for (const QVector3D &normal : triangulate(tiny).normals)
+                QVERIFY2(qAbs(normal.length() - 1) < 1e-5f, qPrintable(QString::number(size)));
+        }
+        QVERIFY(unitVector({}).isNull());
+    }
+
     void triangulationFillsOnlyThePolygon() {
         // An L, which a fan from its first corner would spill out of.
         PolyMesh l;
@@ -737,17 +753,14 @@ private slots:
         QVERIFY(backend.objects()[1].mesh == makePrimitive("sphere"));
         QVERIFY(!backend.dirty());
 
-        // Saved again, it is version 2 with its meshes, and reads back the
-        // same.
+        // Saved again, it is version 2, and reads back the same.
         QVERIFY(backend.saveAs(dir.filePath("new.omablend")));
         const QByteArray data = read(dir.filePath("new.omablend"));
         const QJsonObject root = QJsonDocument::fromJson(data).object();
         QCOMPARE(root.value("version").toInt(), 2);
-        const QJsonObject mesh = root.value("objects").toArray()[0].toObject().value("mesh").toObject();
-        QCOMPARE(mesh.value("vertices").toArray().size(), 8);
-        QCOMPARE(mesh.value("faces").toArray()[0].toArray(), QJsonArray({4, 5, 7, 6}));
+        // Neither has been edited, so neither needs its mesh written.
+        QVERIFY(!root.value("objects").toArray()[0].toObject().contains("mesh"));
         // Lists of numbers sit on one line each.
-        QVERIFY(data.contains("[4, 5, 7, 6]"));
         QVERIFY(data.contains("\"position\": [0, 0.5, 0]"));
         Backend other;
         QVERIFY(other.open(dir.filePath("new.omablend")));

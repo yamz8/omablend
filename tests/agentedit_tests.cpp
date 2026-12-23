@@ -15,6 +15,8 @@
 
 #include "backend.h"
 #include "lightlevel.h"
+#include "meshes.h"
+#include "modelling.h"
 #include "sceneops.h"
 
 namespace {
@@ -103,6 +105,144 @@ class AgentEditTests : public QObject {
     }
 
 private slots:
+    // Shapes.
+
+    void shapesAreMade() {
+        Backend backend;
+        const Applied made = apply(backend, "[{'op': 'lathe', 'name': 'Drum', 'profile': [[1, 0], [1, 2]], 'segments': 64, 'position': [3, 0, 0], 'color': '#336699'},"
+                                            "{'op': 'extrude', 'name': 'Wall', 'outline': [[-2, 0], [2, 0], [2, 3], [-2, 3]],"
+                                            " 'holes': [[[-1, 1], [1, 1], [1, 2], [-1, 2]]], 'depth': 0.5},"
+                                            "{'op': 'sweep', 'name': 'Pipe', 'radius': 0.1, 'segments': 32, 'path': [[0, 0, 0], [0, 2, 0]], 'onFloor': true},"
+                                            "{'op': 'sweep', 'profile': [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]],"
+                                            " 'path': [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], 'closed': true}]");
+        QVERIFY2(made.ok, qPrintable(made.error));
+        const auto &objects = backend.storedObjects();
+        QCOMPARE(objects.size(), 4);
+        for (const SceneObject &object : objects)
+            QVERIFY2(isValidMesh(object.mesh) && isClosedMesh(object.mesh) && meshVolume(object.mesh) > 0, qPrintable(object.name));
+        QVERIFY(qAbs(meshVolume(objects[0].mesh) - 2 * M_PI) < 0.05);
+        QCOMPARE(objects[0].position, QVector3D(3, 0, 0));
+        QCOMPARE(objects[0].color, QColor("#336699"));
+        QVERIFY(qAbs(meshVolume(objects[1].mesh) - (12 - 2) * 0.5) < 1e-3);
+        QVERIFY(qAbs(meshVolume(objects[2].mesh) - M_PI * 0.01 * 2) < 1e-3);
+        QCOMPARE(objects[3].name, QString("Sweep"));
+    }
+
+    void badShapesAreRefused() {
+        Backend backend;
+        const auto refuses = [&](const char *op, const char *said) {
+            const Applied applied = apply(backend, op);
+            const bool right = !applied.ok && applied.error.contains(said);
+            if (!right)
+                qWarning("%s", qPrintable(applied.error));
+            return right && backend.count() == 0;
+        };
+        QVERIFY(refuses("[{'op': 'lathe'}]", "needs \"profile\""));
+        QVERIFY(refuses("[{'op': 'lathe', 'profile': [[1, 0, 0], [1, 2, 0]]}]", "points [x, y]"));
+        QVERIFY(refuses("[{'op': 'lathe', 'profile': [[-1, 0], [1, 2]]}]", "lathe"));
+        QVERIFY(refuses("[{'op': 'sweep', 'path': [[0, 0, 0], [1, 0, 0]]}]", "needs a section"));
+        QVERIFY(refuses("[{'op': 'extrude', 'outline': [[0, 0], [1, 1], [1, 0], [0, 1]]}]", "extrude"));
+        QVERIFY(refuses("[{'op': 'import', 'file': 'nowhere.glb'}]", "nowhere.glb"));
+        QVERIFY(refuses("[{'op': 'bevle', 'object': 0}]", "Did you mean"));
+    }
+
+    void bevelsAreInSceneUnits() {
+        Backend backend;
+        // A table top: a cube far wider than it is thick.
+        const Applied bevelled = apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Top', 'scale': [2, 0.2, 1]},"
+                                                "{'op': 'bevel', 'object': 'Top', 'width': 0.05}]");
+        QVERIFY2(bevelled.ok, qPrintable(bevelled.error));
+        const SceneObject &top = backend.storedObjects()[0];
+        QVERIFY(isClosedMesh(top.mesh));
+        // The top face is 0.05 in on every side, however the cube is stretched.
+        QVector3D most;
+        for (int face : facesToward(top, "top"))
+            for (int vertex : top.mesh.faces[face]) {
+                const QVector3D at = top.mesh.vertices[vertex] * top.scale;
+                most = {qMax(most.x(), at.x()), qMax(most.y(), at.y()), qMax(most.z(), at.z())};
+            }
+        QVERIFY2(near(most, {0.95f, 0.1f, 0.45f}, 1e-3f), qPrintable(QString("%1 %2 %3").arg(most.x()).arg(most.y()).arg(most.z())));
+        // A smooth ball has no sharp edges to cut.
+        const Applied ball = apply(backend, "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball'}, {'op': 'bevel', 'object': 'Ball'}]");
+        QVERIFY(!ball.ok && ball.error.contains("no edges sharper"));
+    }
+
+    void insetAndExtrudeMakeARecess() {
+        Backend backend;
+        const Applied box = apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 2},"
+                                           "{'op': 'inset', 'object': 'Box', 'amount': 0.2},"
+                                           "{'op': 'extrudeFaces', 'object': 'Box', 'faces': [2], 'amount': 0.0},"
+                                           "{'op': 'set', 'object': 'Box', 'rotation': [0, 30, 0]}]");
+        QVERIFY2(box.ok, qPrintable(box.error));
+        Backend recess;
+        const Applied made = apply(recess, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 2},"
+                                           "{'op': 'inset', 'object': 'Box', 'faces': 'front', 'amount': 0.2}]");
+        QVERIFY2(made.ok, qPrintable(made.error));
+        const SceneObject inset = recess.storedObjects()[0];
+        // The four quads of the border face front as well: the middle is the
+        // one with its number kept.
+        QCOMPARE(facesToward(inset, "front").size(), 5);
+        QVERIFY(qAbs(meshVolume(inset.mesh) - 1) < 1e-4); // Nothing lost yet.
+        int middle = -1;
+        PolyMesh cube = makePrimitive("cube");
+        SceneObject plain = inset;
+        plain.mesh = cube;
+        middle = *facesToward(plain, "front").cbegin();
+        const Applied pushed = apply(recess, qPrintable(QString("[{'op': 'extrudeFaces', 'object': 'Box', 'faces': [%1], 'amount': -0.5}]").arg(middle)));
+        QVERIFY2(pushed.ok, qPrintable(pushed.error));
+        const SceneObject &box2 = recess.storedObjects()[0];
+        QVERIFY(isClosedMesh(box2.mesh));
+        // 1.6 x 1.6 x 0.5 out of 2 x 2 x 2, at the mesh's half size.
+        QVERIFY(qAbs(meshVolume(box2.mesh) * 8 - (8 - 1.6 * 1.6 * 0.5)) < 1e-3);
+    }
+
+    void booleansCutJoinAndKeep() {
+        const char *scene = "[{'op': 'add', 'kind': 'cube', 'name': 'Block', 'scale': [2, 1, 2], 'position': [1, 0, 0]},"
+                            "{'op': 'add', 'kind': 'cube', 'name': 'Tool', 'scale': 1, 'position': [1, 0.5, 0], 'rotation': [0, 90, 0]},"
+                            "{'op': 'boolean', 'object': 'Block', 'with': ['Tool'], 'how': '%1', 'keep': %2}]";
+        const QHash<QString, double> volumes{{"difference", 4 - 0.5}, {"union", 4 + 0.5}, {"intersection", 0.5}};
+        for (auto it = volumes.cbegin(); it != volumes.cend(); ++it) {
+            Backend backend;
+            const Applied cut = apply(backend, qPrintable(QString(scene).arg(it.key(), it.key() == "union" ? "true" : "false")));
+            QVERIFY2(cut.ok, qPrintable(cut.error));
+            QCOMPARE(backend.count(), it.key() == "union" ? 2 : 1);
+            const SceneObject &block = backend.storedObjects()[0];
+            QCOMPARE(block.name, QString("Block"));
+            QVERIFY(isClosedMesh(block.mesh));
+            const double volume = meshVolume(block.mesh) * 4; // Its scale's.
+            QVERIFY2(qAbs(volume - it.value()) < 1e-3, qPrintable(QString("%1: %2").arg(it.key()).arg(volume)));
+        }
+        Backend open;
+        const Applied plane = apply(open, "[{'op': 'add', 'kind': 'plane', 'name': 'Sheet'}, {'op': 'add', 'kind': 'cube', 'name': 'C'},"
+                                          "{'op': 'boolean', 'object': 'C', 'with': ['Sheet']}]");
+        QVERIFY(!plane.ok && plane.error.contains("\"Sheet\" has an open border"));
+        const Applied self = apply(open, "[{'op': 'boolean', 'object': 'C', 'with': ['C']}]");
+        QVERIFY(!self.ok && self.error.contains("the object itself"));
+        const Applied missing = apply(open, "[{'op': 'boolean', 'object': 'C', 'with': ['Nothing']}]");
+        QVERIFY2(!missing.ok && missing.error.contains("with: ") && !missing.error.contains("objects:"), qPrintable(missing.error));
+    }
+
+    void importsLandInTheScene() {
+        // Written by Omablend itself, and read back beside what is there.
+        Backend source;
+        QVERIFY(apply(source, "[{'op': 'add', 'kind': 'cube', 'name': 'Seat', 'position': [1, 0, 0], 'color': '#aa3322'},"
+                              "{'op': 'add', 'kind': 'cone', 'name': 'Leg'}]").ok);
+        QVERIFY(source.exportGltf(m_dir.filePath("chair.glb")));
+        Backend backend;
+        backend.setImageFolder(m_dir.path());
+        const Applied in = apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Floor'},"
+                                          "{'op': 'import', 'file': 'chair.glb', 'name': 'Chair', 'position': [0, 1, 0], 'rotation': [0, 90, 0],"
+                                          " 'scale': 2, 'parent': 'Floor'}]");
+        QVERIFY2(in.ok, qPrintable(in.error));
+        QCOMPARE(backend.count(), 3);
+        const SceneObject &seat = backend.storedObjects()[1];
+        QCOMPARE(seat.name, QString("Chair Seat"));
+        QCOMPARE(seat.parent, backend.storedObjects()[0].id);
+        QVERIFY(near(seat.position, {0, 1, -2}));
+        QVERIFY(near(seat.scale, {2, 2, 2}));
+        QCOMPARE(in.results[1].toObject().value("objects").toArray().size(), 2);
+    }
+
     void initTestCase() {
         QVERIFY(m_dir.isValid());
         QVERIFY2(QFileInfo(qEnvironmentVariable("OMABLEND")).isExecutable(), "OMABLEND names no binary");

@@ -89,9 +89,9 @@ bool fitsWrap(const PolyMesh &mesh, const QVector<QVector3D> &points, const QVec
         const QVector<int> &face = mesh.faces[f];
         for (qsizetype i = 0; i < face.size(); ++i)
             n += QVector3D::crossProduct(points[face[i]] - c, points[face[(i + 1) % face.size()]] - c);
-        if (n.lengthSquared() < 1e-24f)
+        n = unitVector(n);
+        if (n.isNull())
             continue;
-        n.normalize();
         QVector3D d = (c - center) / radii;
         if (sphere) {
             if (d.length() < 0.5f || d.length() > 1.1f)

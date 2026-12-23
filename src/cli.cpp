@@ -22,6 +22,7 @@
 #include "objexport.h"
 #include "objimport.h"
 #include "agentcommands.h"
+#include "livesession.h"
 #include "scenefile.h"
 #include "stlexport.h"
 #include "exposure.h"
@@ -33,7 +34,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "edit", "export", "import", "look", "render", "skill", "help"};
+const QStringList commands{"check", "describe", "edit", "export", "import", "look", "render", "session", "skill", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -53,9 +54,10 @@ QString usage() {
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
-           "  import <in.obj> <out.omablend>  Turn a Wavefront OBJ into a scene\n"
+           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf) or OBJ file into a scene\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
+           "  session [scene]              Say what the person has open, selected and in view\n"
            "  skill [install]              Print the skill for coding agents, or install it\n\n"
            "Options:\n"
            "  -h, --help                   Show this help\n"
@@ -143,7 +145,7 @@ struct Command {
             print(stderr, "Name an .omablend scene.");
             return false;
         }
-        if (backend.open(path))
+        if (openAsShown(&backend, path))
             return true;
         if (parser.isSet("json"))
             print({{"ok", false}, {"file", QFileInfo(path).absoluteFilePath()}, {"error", backend.error()}});
@@ -242,6 +244,7 @@ int check(const QStringList &arguments) {
                {"file", backend.filePath()},
                {"version", sceneVersion},
                {"objects", objects},
+               {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields()))},
                {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
@@ -332,6 +335,8 @@ int check(const QStringList &arguments) {
     // is drawn without it.
     for (const QString &missing : missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))
         print(stdout, "  warning: " + missing + "; it is drawn without it.");
+    for (const QString &unknown : unknownFields(backend.storedObjects(), backend.extraFields()))
+        print(stdout, "  warning: " + unknown);
     return 0;
 }
 
@@ -434,12 +439,14 @@ int exportScene(const QStringList &arguments) {
     return 0;
 }
 
-int importObj(const QStringList &arguments) {
+int importModel(const QStringList &arguments) {
     Command command("import",
-                    "Turn a Wavefront OBJ into a new scene: each o or g group becomes an object, coloured by its "
+                    "Turn a glTF (.glb, .gltf) or a Wavefront OBJ into a new scene. From glTF come each node's mesh, "
+                    "the plain colours and factors of its materials, and its lights and perspective cameras; textures, "
+                    "skins and animation are left out, and it says so. From an OBJ, each o or g group becomes an object, coloured by its "
                     "material's Kd when the .mtl is beside it. Texture coordinates, normals, lines and curves are "
                     "left out.");
-    command.parser.addPositionalArgument("input", "A Wavefront OBJ file", "<in.obj>");
+    command.parser.addPositionalArgument("input", "A .glb, .gltf or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
     command.parser.addOption({"force", "Replace the output file if it exists"});
@@ -452,14 +459,14 @@ int importObj(const QStringList &arguments) {
         return fail(message);
     };
     if (input.isEmpty())
-        return fail("Name a Wavefront OBJ file to import.");
+        return fail("Name a .glb, .gltf or .obj file to import.");
     if (QFileInfo(output).suffix() != "omablend")
         return fail("Name an output scene ending in .omablend.");
     // A scene is someone's work: replaced only when asked to.
     if (QFileInfo::exists(output) && !command.parser.isSet("force"))
         return refuse(output + " exists; pass --force to replace it.");
     Backend backend;
-    if (!backend.importObj(input))
+    if (!backend.importModel(input))
         return refuse(backend.error());
     QDir().mkpath(QFileInfo(output).absolutePath());
     const int dropped = backend.droppedFaces();
@@ -471,6 +478,8 @@ int importObj(const QStringList &arguments) {
                                            : "Left out %1 faces of %2 that fold back on themselves.")
                           .arg(dropped)
                           .arg(QFileInfo(input).fileName()));
+    for (const QString &leftOut : backend.leftOut())
+        print(stderr, leftOut);
     if (json) {
         QJsonArray objects;
         for (const SceneObject &object : backend.objects()) {
@@ -485,7 +494,8 @@ int importObj(const QStringList &arguments) {
                {"input", QFileInfo(input).absoluteFilePath()},
                {"file", backend.filePath()},
                {"objects", objects},
-               {"droppedFaces", dropped}});
+               {"droppedFaces", dropped},
+               {"leftOut", QJsonArray::fromStringList(backend.leftOut())}});
     } else {
         print(stdout, QString("Imported %1 from %2 into %3").arg(objectCount(backend.count()), input, output));
     }
@@ -867,9 +877,11 @@ int runCli(const QStringList &arguments) {
     if (command == "export")
         return exportScene(arguments);
     if (command == "import")
-        return importObj(arguments);
+        return importModel(arguments);
     if (command == "render")
         return render(arguments);
+    if (command == "session")
+        return sessionCommand(arguments);
     if (command == "skill")
         return skill(arguments);
     if (command == "help")

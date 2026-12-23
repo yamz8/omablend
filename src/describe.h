@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include "animation.h"
@@ -40,6 +41,9 @@ struct DescribeOptions {
     int renderHeight = 1080;
     // What lights the scene all round, reported as "environment".
     Environment environment;
+    // A sentence for each field of the file that does nothing (see
+    // scenefile.h), each a warning.
+    QStringList unknownFields;
 };
 
 // The scene described at the frame, as `describe --json` prints it. file is

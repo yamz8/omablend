@@ -128,7 +128,7 @@ QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVec
         return triangles;
     }
     // A basis for the plane, turned so the polygon runs counter-clockwise.
-    const QVector3D w = normal.normalized();
+    const QVector3D w = unitVector(normal);
     const QVector3D u = (std::abs(w.x()) < 0.9f ? QVector3D::crossProduct(w, {1, 0, 0}) : QVector3D::crossProduct(w, {0, 1, 0})).normalized();
     const QVector3D v = QVector3D::crossProduct(w, u);
     QVector<QPointF> p;
@@ -189,7 +189,7 @@ QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVec
 }
 
 float cornerAngle(const QVector3D &previous, const QVector3D &at, const QVector3D &next) {
-    const QVector3D a = (previous - at).normalized(), b = (next - at).normalized();
+    const QVector3D a = unitVector(previous - at), b = unitVector(next - at);
     return std::acos(qBound(-1.0f, QVector3D::dotProduct(a, b), 1.0f));
 }
 
@@ -197,20 +197,18 @@ float cornerAngle(const QVector3D &previous, const QVector3D &at, const QVector3
 
 QStringList meshKinds() { return {"cube", "sphere", "cylinder", "cone", "torus", "plane"}; }
 
+// Each is made once and shared, so telling an object nobody has edited from
+// its primitive is comparing a mesh with its own copy.
 PolyMesh makePrimitive(const QString &kind) {
-    if (kind == "cube")
-        return cube();
-    if (kind == "sphere")
-        return sphere();
-    if (kind == "cylinder")
-        return cylinder();
-    if (kind == "cone")
-        return cone();
-    if (kind == "torus")
-        return torus();
-    if (kind == "plane")
-        return plane();
-    return {};
+    static const QHash<QString, PolyMesh> primitives{{"cube", cube()}, {"sphere", sphere()}, {"cylinder", cylinder()},
+                                                     {"cone", cone()}, {"torus", torus()},   {"plane", plane()}};
+    return primitives.value(kind);
+}
+
+QVector3D unitVector(const QVector3D &vector) {
+    const double x = vector.x(), y = vector.y(), z = vector.z();
+    const double length = std::sqrt(x * x + y * y + z * z);
+    return length < 1e-12 ? QVector3D() : QVector3D(float(x / length), float(y / length), float(z / length));
 }
 
 QVector3D faceNormal(const PolyMesh &mesh, int face) {
@@ -224,7 +222,7 @@ QVector3D faceNormal(const PolyMesh &mesh, int face) {
         const QVector3D b = mesh.vertices[corners[(i + 1) % corners.size()]] - center;
         sum += QVector3D::crossProduct(a, b);
     }
-    return sum.lengthSquared() < 1e-24f ? QVector3D() : sum.normalized();
+    return unitVector(sum);
 }
 
 QVector3D faceCenter(const PolyMesh &mesh, int face) {
@@ -271,7 +269,8 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
                 if (corner.face == f || QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit)
                     sum += normals[corner.face] * corner.angle;
             // A face with no area has no direction of its own to share.
-            out[c] = sum.lengthSquared() > 1e-24f ? sum.normalized() : normals[f];
+            const QVector3D shared = unitVector(sum);
+            out[c] = shared.isNull() ? normals[f] : shared;
         }
     }
     return result;

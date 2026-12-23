@@ -1,10 +1,13 @@
 #include "look.h"
 
 #include <QFontMetricsF>
+#include <QHash>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numeric>
 
 #include "backend.h"
 #include "modifiers.h"
@@ -394,10 +397,12 @@ QColor lookShade(const QColor &color, int index) {
 
 QVector<LookMark> lookMarks(const QVector<SceneObject> &objects) {
     QVector<LookMark> marks;
+    const QVector<int> parents = parentRows(objects);
     for (int row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
         LookMark mark;
         mark.index = row;
+        mark.parent = parents[row];
         mark.name = object.name;
         mark.kind = object.kind;
         mark.color = object.hasMesh() ? lookShade(object.color, row) : object.color;
@@ -415,19 +420,68 @@ QVector<LookMark> lookMarks(const QVector<SceneObject> &objects) {
     return marks;
 }
 
-QVector<bool> behindOthers(const QVector<SceneObject> &objects, const QVector<LookMark> &marks, const LookView &view) {
-    // Each visible mesh as triangles, placed, once.
-    struct Solid {
-        int row;
-        Mesh mesh;
-        QMatrix4x4 transform;
+QVector<LookSolid> lookSolids(const QVector<SceneObject> &objects) {
+    QVector<LookSolid> solids;
+    // A large scene is mostly copies, so each shape is made into triangles
+    // once: found again by its first corners, then compared whole.
+    struct Shape {
+        PolyMesh mesh;
+        Mesh triangles;
     };
-    QVector<Solid> solids;
+    QHash<size_t, QVector<Shape>> shapes;
     for (int row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
-        if (object.visible && object.hasMesh())
-            solids << Solid{row, triangulate(evaluatedMesh(object)), objectTransform(object)};
+        if (!object.visible || !object.hasMesh())
+            continue;
+        const PolyMesh mesh = evaluatedMesh(object);
+        size_t key = qHashMulti(0, mesh.vertices.size(), mesh.faces.size());
+        for (int v = 0; v < qMin<qsizetype>(mesh.vertices.size(), 8); ++v)
+            key = qHashMulti(key, mesh.vertices[v].x(), mesh.vertices[v].y(), mesh.vertices[v].z());
+        QVector<Shape> &alike = shapes[key];
+        auto known = std::find_if(alike.cbegin(), alike.cend(), [&](const Shape &shape) { return shape.mesh == mesh; });
+        if (known == alike.cend()) {
+            // Smooth has the fewest corners, and only their places matter.
+            alike << Shape{mesh, triangulate(mesh, Shading::Smooth)};
+            known = alike.cend() - 1;
+        }
+        solids << LookSolid{row, known->triangles, objectTransform(object), objectBox(object)};
     }
+    return solids;
+}
+
+QVector<bool> behindOthers(const QVector<SceneObject> &objects, const QVector<LookMark> &marks, const LookView &view) {
+    return behindOthers(lookSolids(objects), marks, view);
+}
+
+namespace {
+// Whether the ray is in the box anywhere before `limit` along it: most
+// objects are nowhere near a ray, and this turns them away far quicker than
+// asking their meshes.
+bool meetsBox(const Ray &ray, const LookBox &box, float limit) {
+    float from = 0, to = limit;
+    const float slack = 1e-4f * (1 + box.radius());
+    for (int axis = 0; axis < 3; ++axis) {
+        const float low = box.min[axis] - slack - ray.origin[axis], high = box.max[axis] + slack - ray.origin[axis];
+        const float along = ray.direction[axis];
+        if (std::abs(along) < 1e-9f) {
+            if (low > 0 || high < 0)
+                return false;
+            continue;
+        }
+        const float a = low / along, b = high / along;
+        from = qMax(from, qMin(a, b));
+        to = qMin(to, qMax(a, b));
+        if (from > to)
+            return false;
+    }
+    return true;
+}
+} // namespace
+
+QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookMark> &marks, const LookView &view) {
+    QHash<int, int> solidOf;
+    for (int i = 0; i < solids.size(); ++i)
+        solidOf.insert(solids[i].row, i);
     QVector<bool> behind;
     for (const LookMark &mark : marks) {
         // From the eye to the middle; in an orthographic view the eye is
@@ -443,20 +497,363 @@ QVector<bool> behindOthers(const QVector<SceneObject> &objects, const QVector<Lo
             reach = to.length();
             ray = {view.position, reach > 0 ? to / reach : view.forward()};
         }
-        float own = -1, nearest = -1;
-        for (const Solid &solid : std::as_const(solids)) {
-            const float t = rayHitsMesh(ray, solid.mesh, solid.transform);
-            if (t < 0)
-                continue;
-            if (solid.row == mark.index)
-                own = t;
-            else if (nearest < 0 || t < nearest)
-                nearest = t;
-        }
+        const int self = solidOf.value(mark.index, -1);
+        const float own = self < 0 ? -1 : rayHitsMesh(ray, solids[self].mesh, solids[self].transform);
         const float limit = own >= 0 ? own : reach;
-        behind << (nearest >= 0 && nearest < limit - 1e-4f * qMax(1.0f, limit));
+        const float before = limit - 1e-4f * qMax(1.0f, limit);
+        behind << std::any_of(solids.cbegin(), solids.cend(), [&](const LookSolid &solid) {
+            if (solid.row == mark.index || solid.box.empty || !meetsBox(ray, solid.box, before))
+                return false;
+            const float t = rayHitsMesh(ray, solid.mesh, solid.transform);
+            return t >= 0 && t < before;
+        });
     }
     return behind;
+}
+
+QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view) {
+    const int width = view.area.width(), height = view.area.height();
+    QVector<int> rows(width * height, -1);
+    // How near each pixel's surface is: the distance along the view, less
+    // than nothing, in an orthographic view, and one over it in perspective.
+    // Both change evenly across a triangle on the screen.
+    QVector<float> nearness(width * height, -std::numeric_limits<float>::infinity());
+    int *const rowAt = rows.data();
+    float *const nearAt = nearness.data();
+    struct Corner {
+        double x, y, near;
+    };
+    const double half = std::tan(qDegreesToRadians(view.fieldOfView) / 2);
+    const double perUnit = view.orthographic ? view.pixelsPerUnit : height / 2.0 / half;
+    const auto onScreen = [&](const QVector3D &local) {
+        const double scale = view.orthographic ? perUnit : perUnit / -local.z();
+        return Corner{width / 2.0 + local.x() * scale, height / 2.0 - local.y() * scale,
+                      view.orthographic ? local.z() : 1.0 / -local.z()};
+    };
+    const auto fill = [&](const Corner &a, const Corner &b, const Corner &c, int row) {
+        const double area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (area == 0 || !std::isfinite(area))
+            return;
+        // The pixels whose middles may be inside.
+        const int left = int(qMax(0.0, std::ceil(std::min({a.x, b.x, c.x}) - 0.5)));
+        const int right = int(qMin(width - 1.0, std::floor(std::max({a.x, b.x, c.x}) - 0.5)));
+        const int top = int(qMax(0.0, std::ceil(std::min({a.y, b.y, c.y}) - 0.5)));
+        const int bottom = int(qMin(height - 1.0, std::floor(std::max({a.y, b.y, c.y}) - 0.5)));
+        // Each corner's weight at the first pixel and its steps: from either
+        // side, as a plane is drawn from both.
+        const double ax = (b.y - c.y) / area, ay = (c.x - b.x) / area;
+        const double bx = (c.y - a.y) / area, by = (a.x - c.x) / area;
+        for (int y = top; y <= bottom; ++y) {
+            const double dy = y + 0.5 - c.y;
+            double wa = ax * (left + 0.5 - c.x) + ay * dy, wb = bx * (left + 0.5 - c.x) + by * dy;
+            for (int x = left; x <= right; ++x, wa += ax, wb += bx) {
+                const double wc = 1 - wa - wb;
+                if (wa < 0 || wb < 0 || wc < 0)
+                    continue;
+                const float near = float(wa * a.near + wb * b.near + wc * c.near);
+                const int at = y * width + x;
+                if (near > nearAt[at])
+                    nearAt[at] = near, rowAt[at] = row;
+            }
+        }
+    };
+    QMatrix4x4 eye;
+    eye.rotate(view.rotation.inverted());
+    eye.translate(-view.position);
+    const float closest = view.orthographic ? std::numeric_limits<float>::infinity() : -0.05f;
+    QVector<QVector3D> local;
+    for (const LookSolid &solid : solids) {
+        const QMatrix4x4 place = eye * solid.transform;
+        local.resize(solid.mesh.positions.size());
+        std::transform(solid.mesh.positions.cbegin(), solid.mesh.positions.cend(), local.begin(),
+                       [&](const QVector3D &p) { return place.map(p); });
+        const QVector<quint32> &indices = solid.mesh.indices;
+        for (qsizetype i = 0; i + 2 < indices.size(); i += 3) {
+            const QVector3D *corners[] = {&local[indices[i]], &local[indices[i + 1]], &local[indices[i + 2]]};
+            const int behindEye = int(std::count_if(std::begin(corners), std::end(corners),
+                                                    [&](const QVector3D *p) { return p->z() > closest; }));
+            if (behindEye == 3)
+                continue;
+            if (behindEye == 0) {
+                fill(onScreen(*corners[0]), onScreen(*corners[1]), onScreen(*corners[2]), solid.row);
+                continue;
+            }
+            // Cut where it passes behind the eye, as a room's floor does
+            // under a camera standing in it.
+            Corner cut[4];
+            int count = 0;
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D &from = *corners[k], &to = *corners[(k + 1) % 3];
+                if (from.z() <= closest)
+                    cut[count++] = onScreen(from);
+                if ((from.z() <= closest) != (to.z() <= closest)) {
+                    QVector3D edge = from + (to - from) * ((closest - from.z()) / (to.z() - from.z()));
+                    edge.setZ(closest);
+                    cut[count++] = onScreen(edge);
+                }
+            }
+            for (int k = 2; k < count; ++k)
+                fill(cut[0], cut[k - 1], cut[k], solid.row);
+        }
+    }
+    return rows;
+}
+
+namespace {
+// A name's words without the number that tells copies apart: "Chair leg 2"
+// and "Chair_leg.002" are "Chair", "leg".
+QStringList nameWords(const QString &name) {
+    QStringList words;
+    QString word;
+    for (const QChar c : name + ' ') {
+        if (!c.isSpace() && c != '_' && c != '-' && c != '.') {
+            word += c;
+        } else if (!word.isEmpty()) {
+            words << word;
+            word.clear();
+        }
+    }
+    const auto number = [](const QChar c) { return c.isDigit(); };
+    while (words.size() > 1 && std::all_of(words.last().cbegin(), words.last().cend(), number))
+        words.removeLast();
+    if (!words.isEmpty())
+        while (words.last().size() > 1 && words.last().back().isDigit())
+            words.last().chop(1);
+    return words;
+}
+
+// Whether two objects touch or go into each other, give or take a hair.
+bool touching(const LookMark &a, const LookMark &b) {
+    LookBox one = a.box, other = b.box;
+    if (one.empty)
+        one.add(a.at);
+    if (other.empty)
+        other.add(b.at);
+    const float slack = 1e-3f + 0.02f * qMin(one.radius(), other.radius());
+    for (int axis = 0; axis < 3; ++axis)
+        if (one.min[axis] > other.max[axis] + slack || other.min[axis] > one.max[axis] + slack)
+            return false;
+    return true;
+}
+} // namespace
+
+QVector<LookGroup> lookGroups(const QVector<LookMark> &marks, const QVector<int> &apart) {
+    const int count = int(marks.size());
+    QVector<LookGroup> groups;
+    QVector<bool> taken(count, false);
+    const auto alone = [&](int i) { return !marks[i].visible || apart.contains(marks[i].index); };
+
+    // Parents with all below them, from the top down: one that is too much
+    // of the scene stands alone and those below it are tried in turn.
+    QVector<QVector<int>> children(count);
+    QVector<int> open;
+    for (int i = 0; i < count; ++i) {
+        if (marks[i].parent >= 0 && marks[i].parent < count)
+            children[marks[i].parent] << i;
+        else
+            open << i;
+    }
+    const int most = qMax(8, count / 3);
+    while (!open.isEmpty()) {
+        const int top = open.takeLast();
+        if (children[top].isEmpty())
+            continue;
+        QVector<int> below{top};
+        for (int k = 0; k < below.size(); ++k)
+            below << children[below[k]];
+        if (below.size() > most || std::any_of(below.cbegin(), below.cend(), alone)) {
+            open << children[top];
+            continue;
+        }
+        std::sort(below.begin(), below.end());
+        LookGroup group{marks[top].name, {}};
+        for (int i : std::as_const(below))
+            taken[i] = true, group.rows << marks[i].index;
+        groups << group;
+    }
+
+    // The rest by name and touch. Each one's words, its whole name without
+    // a number, and whether the name says anything.
+    QVector<QStringList> words(count);
+    QVector<QString> bases(count);
+    QHash<QString, int> uses;
+    for (int i = 0; i < count; ++i) {
+        words[i] = nameWords(marks[i].name);
+        bases[i] = words[i].join(' ').toLower();
+        ++uses[bases[i]];
+    }
+    const auto free = [&](int i) { return !taken[i] && !alone(i); };
+    const auto telling = [&](int i) {
+        return !bases[i].isEmpty() && uses[bases[i]] * 4 <= count * 3 && !meshKinds().contains(bases[i])
+            && bases[i] != importedKind;
+    };
+    QVector<int> leader(count);
+    std::iota(leader.begin(), leader.end(), 0);
+    const auto leaderOf = [&](int i) {
+        while (leader[i] != i)
+            i = leader[i] = leader[leader[i]];
+        return i;
+    };
+    const auto join = [&](int a, int b) {
+        a = leaderOf(a), b = leaderOf(b);
+        leader[qMax(a, b)] = qMin(a, b);
+    };
+    // Alike and touching.
+    QHash<QString, QVector<int>> alike;
+    for (int i = 0; i < count; ++i)
+        if (free(i) && telling(i))
+            alike[bases[i]] << i;
+    for (const QVector<int> &same : std::as_const(alike))
+        for (int a = 0; a < same.size(); ++a)
+            for (int b = a + 1; b < same.size(); ++b)
+                if (leaderOf(same[a]) != leaderOf(same[b]) && touching(marks[same[a]], marks[same[b]]))
+                    join(same[a], same[b]);
+    // One after another in the list with one first word.
+    for (int i = 0; i < count; ++i)
+        for (int j = i + 1; j < count && free(i) && telling(i) && free(j) && telling(j)
+             && words[i].first().compare(words[j].first(), Qt::CaseInsensitive) == 0;
+             ++j)
+            if (leaderOf(i) != leaderOf(j) && touching(marks[i], marks[j]))
+                join(i, j);
+    // Names that follow one another and touch, and do so again elsewhere in
+    // the scene. A chair's back touches its seat but not the legs listed
+    // between them, so a few places back count too.
+    QHash<QString, QVector<QPair<int, int>>> repeats;
+    for (int i = 1; i < count; ++i)
+        for (int back = 1; back <= 3 && i - back >= 0 && free(i) && telling(i); ++back) {
+            const int before = i - back;
+            if (!free(before) || !telling(before) || bases[before] == bases[i])
+                break;
+            if (touching(marks[before], marks[i]))
+                repeats[bases[before] + '\n' + bases[i]] << qMakePair(before, i);
+        }
+    for (const auto &places : std::as_const(repeats))
+        if (places.size() > 1)
+            for (const auto &[before, i] : places)
+                join(before, i);
+
+    QHash<int, int> groupOf;
+    for (int i = 0; i < count; ++i) {
+        if (taken[i])
+            continue;
+        const int first = leaderOf(i);
+        if (!groupOf.contains(first)) {
+            groupOf.insert(first, int(groups.size()));
+            groups << LookGroup{marks[first].name, {}};
+        }
+        groups[groupOf[first]].rows << marks[i].index;
+    }
+    // Named by the words they share, or by all their names.
+    for (LookGroup &group : groups) {
+        if (group.rows.size() < 2 || taken[group.rows.first()])
+            continue;
+        QStringList shared = words[group.rows.first()], names;
+        for (int i : std::as_const(group.rows)) {
+            int same = 0;
+            while (same < shared.size() && same < words[i].size()
+                   && shared[same].compare(words[i][same], Qt::CaseInsensitive) == 0)
+                ++same;
+            shared.resize(same);
+            const QString name = words[i].join(' ');
+            if (!names.contains(name))
+                names << name;
+        }
+        group.name = shared.isEmpty() ? names.join('+') : shared.join(' ');
+    }
+    std::sort(groups.begin(), groups.end(),
+              [](const LookGroup &a, const LookGroup &b) { return a.rows.first() < b.rows.first(); });
+    return groups;
+}
+
+QString rowRanges(const QVector<int> &rows, int most) {
+    QStringList runs;
+    for (int i = 0; i < rows.size();) {
+        int last = i;
+        while (last + 1 < rows.size() && rows[last + 1] == rows[last] + 1)
+            ++last;
+        if (most > 0 && runs.size() == most) {
+            runs << "…";
+            break;
+        }
+        runs << (last == i ? QString::number(rows[i]) : QString("%1-%2").arg(rows[i]).arg(rows[last]));
+        i = last + 1;
+    }
+    return runs.join(", ");
+}
+
+QString LegendLine::text(int plainer) const {
+    QString line = rowRanges(rows, 3) + ' ' + names.join(span ? QStringLiteral(" … ") : QStringLiteral(", "));
+    if (groups > 1 && groups < rows.size())
+        line += QString(" ×%1").arg(groups);
+    if (plainer < 2 && span && !kind.isEmpty())
+        line += QString(" (%1)").arg(kind);
+    if (plainer < 1 && rows.size() > 1)
+        line += QString(", %1 objects").arg(rows.size());
+    return visible ? line : line + " (hidden)";
+}
+
+QVector<LegendLine> legendLines(const QVector<LookMark> &marks, int room) {
+    QVector<LegendLine> lines;
+    for (const LookGroup &group : lookGroups(marks)) {
+        const LookMark &first = marks[group.rows.first()];
+        const bool alone = group.rows.size() == 1;
+        const LegendLine line{group.rows, {alone ? first.name : group.name},
+                              nameWords(alone ? first.name : group.name).join(' '), alone ? first.kind : QString(),
+                              1, first.visible, false};
+        lines << line;
+    }
+    const auto joinAlike = [&](bool anyKind) {
+        QVector<LegendLine> joined;
+        for (const LegendLine &line : std::as_const(lines)) {
+            LegendLine *last = joined.isEmpty() ? nullptr : &joined.last();
+            const bool same = last && last->visible == line.visible && !line.base.isEmpty() && last->base == line.base;
+            if (same && !last->span && !line.span && last->names == line.names) {
+                last->rows << line.rows;
+                ++last->groups;
+            } else if (same && (last->span || last->groups == 1) && !line.kind.isEmpty()
+                       && (last->kind == line.kind || anyKind)) {
+                last->rows << line.rows;
+                last->names = {last->names.first(), line.names.last()};
+                last->span = true;
+                if (last->kind != line.kind)
+                    last->kind.clear();
+            } else {
+                joined << line;
+            }
+        }
+        lines = joined;
+    };
+    joinAlike(false);
+    if (lines.size() > room)
+        joinAlike(true);
+    QVector<qsizetype> lengths;
+    for (const LegendLine &line : std::as_const(lines))
+        lengths << line.text(2).size();
+    while (lines.size() > qMax(room, 1)) {
+        // What is hidden stays apart from what shows as long as it can.
+        int shortest = 0;
+        qsizetype least = std::numeric_limits<qsizetype>::max();
+        for (int i = 0; i + 1 < lines.size(); ++i) {
+            const qsizetype length = lengths[i] + lengths[i + 1] + (lines[i].visible == lines[i + 1].visible ? 0 : 100000);
+            if (length < least)
+                least = length, shortest = i;
+        }
+        LegendLine &line = lines[shortest];
+        const LegendLine next = lines.takeAt(shortest + 1);
+        lengths.removeAt(shortest + 1);
+        line.rows << next.rows;
+        for (const QString &name : next.names)
+            if (!line.names.contains(name))
+                line.names << name;
+        line.base.clear();
+        line.groups = 1;
+        line.span = false;
+        line.visible = line.visible || next.visible;
+        lengths[shortest] = line.text(2).size();
+    }
+    for (LegendLine &line : lines)
+        std::sort(line.rows.begin(), line.rows.end());
+    return lines;
 }
 
 namespace {
@@ -482,6 +879,10 @@ QFont sheetFont(int pixels, bool bold = false) {
     font.setBold(bold);
     return font;
 }
+
+// A crowded tile's labels, and its tags, which are the index alone.
+QFont crowdedFont() { return sheetFont(11, true); }
+QFont tagFont() { return sheetFont(10, true); }
 
 // The world coordinate on the axis a view direction runs along, of a point
 // `along` units that way from the origin.
@@ -676,60 +1077,403 @@ QRectF drawnRect(const LookView &view, const LookBox &box, const QPointF &offset
 
 // The legend, in a slot the tiles leave free: every object by index, name
 // and kind, in its colour, hidden ones said so; then the frame and scale.
-void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet) {
+// With more objects than lines, legendLines() instead.
+void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet, bool leftOut) {
     painter.save();
     painter.setClipRect(slot);
     painter.fillRect(slot, groundColor);
     const QRect strip(slot.topLeft(), QSize(slot.width(), sheet.layout.caption));
     painter.fillRect(strip, captionColor);
     painter.setPen(textColor);
-    painter.setFont(sheetFont(13, true));
-    painter.drawText(strip.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter, "objects · index name (kind)");
     QStringList notes{QString("frame %1 · grid %2").arg(sheet.frame).arg(shortNumber(sheet.gridSpacing))};
     for (const LookView &view : sheet.views)
         if (view.orthographic) {
             notes << QString("side views: 1 px = %1 units").arg(QString::number(1 / view.pixelsPerUnit, 'g', 3));
             break;
         }
-    const QFont font = sheetFont(12);
-    const QFontMetricsF metrics(font);
-    const double line = metrics.height() + 3;
+    if (leftOut)
+        notes.prepend("not all labelled: --object <index> looks closer");
+    QFont font = sheetFont(12);
+    double line = QFontMetricsF(font).height() + 3;
     const QRectF body = QRectF(slot).adjusted(10, sheet.layout.caption + 6, -10, -6 - notes.size() * line);
-    const int perColumn = qMax(1, int(body.height() / line));
-    const int columns = sheet.marks.size() > perColumn ? 2 : 1;
+    int perColumn = qMax(1, int(body.height() / line));
+    int columns = sheet.marks.size() > perColumn ? 2 : 1;
+    const bool grouped = sheet.marks.size() > perColumn * columns;
+    painter.setFont(sheetFont(13, true));
+    painter.drawText(strip.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                     grouped ? QString("%1 objects · index name").arg(sheet.marks.size())
+                             : QString("objects · index name (kind)"));
+    QVector<LegendLine> lines;
+    if (grouped) {
+        // Smaller, as there is more to say.
+        font = sheetFont(11);
+        const double small = QFontMetricsF(font).height() + 1;
+        perColumn = qMax(1, int(body.height() / small));
+        lines = legendLines(sheet.marks, perColumn * 2);
+        columns = lines.size() > perColumn ? 2 : 1;
+        perColumn = columns == 2 ? int(lines.size() + 1) / 2 : perColumn;
+        line = small;
+    }
+    const QFontMetricsF metrics(font);
     const double width = body.width() / columns;
-    const int room = perColumn * columns;
     painter.setFont(font);
     painter.setRenderHint(QPainter::Antialiasing);
-    for (int i = 0; i < sheet.marks.size() && i < room; ++i) {
-        const LookMark &mark = sheet.marks[i];
+    for (int i = 0; i < (grouped ? lines.size() : sheet.marks.size()); ++i) {
+        const LookMark &mark = sheet.marks[grouped ? lines[i].rows.first() : i];
         const QPointF at(body.left() + (i / perColumn) * width, body.top() + (i % perColumn) * line);
+        const double wide = width - 17;
         QString text = QString("%1 %2 (%3)").arg(mark.index).arg(mark.name, mark.kind);
-        if (i == room - 1 && sheet.marks.size() > room)
-            text = QString("… and %1 more").arg(sheet.marks.size() - room + 1);
-        else {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(mark.color);
-            painter.drawRoundedRect(QRectF(at.x(), at.y() + (line - 10) / 2, 10, 10), 2, 2);
-            if (!mark.visible)
-                text += " (hidden)";
+        const bool visible = grouped ? lines[i].visible : mark.visible;
+        if (grouped) {
+            text = lines[i].text();
+            for (int plainer = 1; plainer <= 2 && metrics.horizontalAdvance(text) > wide; ++plainer)
+                text = lines[i].text(plainer);
+        } else if (!visible) {
+            text += " (hidden)";
         }
-        painter.setPen(mark.visible ? textColor : tickColor);
-        painter.drawText(QRectF(at.x() + 15, at.y(), width - 17, line), Qt::AlignLeft | Qt::AlignVCenter,
-                         metrics.elidedText(text, Qt::ElideRight, width - 17));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(mark.color);
+        painter.drawRoundedRect(QRectF(at.x(), at.y() + (line - 10) / 2, 10, 10), 2, 2);
+        painter.setPen(visible ? textColor : tickColor);
+        painter.drawText(QRectF(at.x() + 15, at.y(), wide, line), Qt::AlignLeft | Qt::AlignVCenter,
+                         metrics.elidedText(text, Qt::ElideRight, wide));
     }
+    const QFont noteFont = sheetFont(12);
+    const double noteLine = QFontMetricsF(noteFont).height() + 3;
+    painter.setFont(noteFont);
     painter.setPen(textColor);
     for (int n = 0; n < notes.size(); ++n)
-        painter.drawText(QRectF(slot.left() + 10, slot.bottom() - 4 - (notes.size() - n) * line, slot.width() - 20, line),
+        painter.drawText(QRectF(slot.left() + 10, slot.bottom() - 4 - (notes.size() - n) * noteLine, slot.width() - 20, noteLine),
                          Qt::AlignLeft | Qt::AlignVCenter, notes[n]);
     painter.setPen(QPen(QColor("#0b0b0e"), 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(QRectF(slot).adjusted(0.5, 0.5, -0.5, -0.5));
     painter.restore();
 }
+
+// The marks a view shows: each visible object whose middle is in its
+// picture, with where that is in the tile's drawing area.
+QVector<QPair<int, QPointF>> marksInView(const LookSheet &sheet, const LookView &view) {
+    QVector<QPair<int, QPointF>> shown;
+    for (int m = 0; m < sheet.marks.size(); ++m) {
+        bool front = false;
+        const QPointF at = projectToTile(view, sheet.marks[m].at, &front);
+        if (sheet.marks[m].visible && front && QRectF(view.area).contains(at))
+            shown << qMakePair(m, at);
+    }
+    return shown;
+}
+
+// How much of each of `count` things shows in a picture that has the number
+// of one at every pixel (or -1), and the pixel best placed for a label on
+// it: the furthest from its edges, sideways counting a quarter, as labels
+// are wide.
+struct Spot {
+    int seen = 0;
+    QPoint at;
+    float room = 0;
+};
+QVector<Spot> findSpots(const QVector<int> &picture, const QSize &size, int count) {
+    const int width = size.width(), height = size.height();
+    const float across = 0.25f;
+    QVector<Spot> spots(count);
+    QVector<float> room(picture.size(), 0);
+    const auto from = [&](int at, int x, int y, int dx, int dy, float step) {
+        const int nx = x + dx, ny = y + dy, other = ny * width + nx;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || picture[other] != picture[at])
+            return step;
+        return room[other] + step;
+    };
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (const int at = y * width + x; picture[at] >= 0)
+                room[at] = qMin(from(at, x, y, -1, 0, across), from(at, x, y, 0, -1, 1));
+    for (int y = height - 1; y >= 0; --y)
+        for (int x = width - 1; x >= 0; --x) {
+            const int at = y * width + x;
+            if (picture[at] < 0)
+                continue;
+            room[at] = qMin(room[at], qMin(from(at, x, y, 1, 0, across), from(at, x, y, 0, 1, 1)));
+            Spot &spot = spots[picture[at]];
+            ++spot.seen;
+            if (room[at] > spot.room)
+                spot.room = room[at], spot.at = QPoint(x, y);
+        }
+    return spots;
+}
+
+// What a crowded tile labels as one: a group, or an object alone.
+struct Unit {
+    QVector<int> rows;
+    QString name;
+    Spot spot;
+    QPointF middle;
+    bool marker = false, focus = false;
+};
+
+// The labels of a crowded tile, in the sheet's pixels, and what became of
+// every object: see composeLookSheet() in look.h for the rules.
+QVector<LookLabel> crowdedLabels(const LookSheet &sheet, int i, const QVector<LookGroup> &groups, LookMarking *marking) {
+    const LookView &view = sheet.views[i];
+    const QSize size = view.area.size();
+    const int width = size.width(), height = size.height();
+    const QPointF offset = sheet.layout.pictures[i].topLeft() + view.area.topLeft();
+    const QVector<int> &seen = sheet.seen[i];
+    const QVector<bool> behind = sheet.behind.value(i);
+    const QFontMetricsF labelMetrics(crowdedFont()), tagMetrics(tagFont());
+    const QRectF bounds = QRectF(QPointF(0, 0), QSizeF(size)).adjusted(1, 1, -1, -1);
+    marking->crowded = true;
+
+    QHash<int, QPointF> middles;
+    for (const auto &[m, at] : marksInView(sheet, view))
+        middles.insert(m, at - view.area.topLeft());
+    const QVector<Spot> each = findSpots(seen, size, int(sheet.marks.size()));
+    const auto textOf = [&](const QVector<int> &rows, const QString &name) {
+        return labelMetrics.elidedText(rowRanges(rows, 2) + ' ' + name, Qt::ElideRight, qMax(60.0, width * 0.4));
+    };
+    const auto labelSize = [&](const QString &text) {
+        return QSizeF(labelMetrics.horizontalAdvance(text) + 7, labelMetrics.height());
+    };
+    // Whether a box this size about the spot is on `thing` nearly all over.
+    const auto fits = [&](const QVector<int> &picture, int thing, const QPoint &at, const QSizeF &box) {
+        const int left = int(at.x() - box.width() / 2), top = int(at.y() - box.height() / 2);
+        const int right = int(left + box.width()), bottom = int(top + box.height());
+        if (left < 0 || top < 0 || right >= width || bottom >= height)
+            return false;
+        int on = 0;
+        for (int y = top; y <= bottom; ++y)
+            for (int x = left; x <= right; ++x)
+                on += picture[y * width + x] == thing;
+        return on >= 0.9 * (right - left + 1) * (bottom - top + 1);
+    };
+
+    // A marker, as a light's, is drawn over everything and small, so it
+    // stands in line as something of a middling size would.
+    const int markerSeen = width * height / 250;
+    QVector<Unit> units;
+    for (const LookGroup &group : groups) {
+        QVector<Unit> parts;
+        bool room = true;
+        for (int row : group.rows) {
+            const LookMark &mark = sheet.marks[row];
+            Unit part{{row}, mark.name, each[row], middles.value(row), mark.marker, sheet.focus.contains(row)};
+            if (mark.marker && middles.contains(row) && !behind.value(row))
+                part.spot = {markerSeen, part.middle.toPoint(), 0};
+            if (part.spot.seen > 0)
+                room = room && !mark.marker && fits(seen, row, part.spot.at, labelSize(textOf(part.rows, part.name)));
+            parts << part;
+        }
+        // Parts with room for their own labels need no shared one.
+        if (group.rows.size() == 1 || room) {
+            units << parts;
+            continue;
+        }
+        Unit whole{group.rows, group.name, {}, {}, false, false};
+        int inView = 0;
+        for (const Unit &part : std::as_const(parts))
+            if (middles.contains(part.rows.first()))
+                whole.middle += part.middle, ++inView;
+        if (inView > 0)
+            whole.middle /= inView;
+        units << whole;
+    }
+    QVector<int> unitOf(sheet.marks.size(), -1);
+    for (int u = 0; u < units.size(); ++u)
+        for (int row : std::as_const(units[u].rows))
+            unitOf[row] = u;
+    QVector<int> picture(seen.size());
+    std::transform(seen.cbegin(), seen.cend(), picture.begin(), [&](int row) { return row < 0 ? -1 : unitOf[row]; });
+    const QVector<Spot> spots = findSpots(picture, size, int(units.size()));
+    for (int u = 0; u < units.size(); ++u)
+        if (!units[u].marker)
+            units[u].spot = spots[u];
+
+    // How much each pixel matters, summed from the top left so a box's share
+    // is read at once: something small under a label is lost altogether, and
+    // a floor still shows all round it.
+    QVector<double> sums((width + 1) * (height + 1), 0);
+    const double labelArea = labelMetrics.height() * 60;
+    QVector<int> filled((width + 1) * (height + 1), 0);
+    QVector<double> matters(units.size());
+    for (int u = 0; u < units.size(); ++u)
+        matters[u] = qBound(0.1, 3 * labelArea / qMax(1, spots[u].seen), 1.0);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const int u = picture[y * width + x], corner = y * (width + 1) + x, under = corner + width + 1;
+            sums[under + 1] = sums[corner + 1] + sums[under] - sums[corner] + (u < 0 ? 0 : matters[u]);
+            filled[under + 1] = filled[corner + 1] + filled[under] - filled[corner] + (u >= 0);
+        }
+    const auto within = [&](const auto &sums, const QRectF &box) {
+        const int left = qBound(0, int(box.left()), width), right = qBound(0, int(box.right()) + 1, width);
+        const int top = qBound(0, int(box.top()), height), bottom = qBound(0, int(box.bottom()) + 1, height);
+        return double(sums[bottom * (width + 1) + right] - sums[top * (width + 1) + right]
+                      - sums[bottom * (width + 1) + left] + sums[top * (width + 1) + left]);
+    };
+
+    QVector<QRectF> taken;
+    for (auto it = middles.cbegin(); it != middles.cend(); ++it)
+        if (sheet.marks[it.key()].marker)
+            taken << QRectF(it.value() - QPointF(7, 7), QSizeF(14, 14));
+    // The best place for a box within `reach` of the unit: on it when it
+    // fits there, or else just off its edge, near and over nothing that
+    // matters. False when there is none.
+    const auto place = [&](int u, const QSizeF &box, double reach, QRectF *best) {
+        const Unit &unit = units[u];
+        const QPointF spot = QPointF(unit.spot.at) + QPointF(0.5, 0.5);
+        const auto free = [&](const QRectF &at) {
+            const QRectF padded = at.adjusted(-2, -2, 2, 2);
+            return bounds.contains(at)
+                && std::none_of(taken.cbegin(), taken.cend(), [&](const QRectF &other) { return padded.intersects(other); });
+        };
+        const QRectF on(spot - QPointF(box.width() / 2, box.height() / 2), box);
+        if (!unit.marker && fits(picture, u, unit.spot.at, box) && free(on)) {
+            *best = on;
+            return true;
+        }
+        double least = 1e18;
+        for (int turn = 0; turn < 16; ++turn) {
+            const double angle = turn * M_PI / 8, dx = std::cos(angle), dy = std::sin(angle);
+            // Out to the unit's edge that way.
+            double edge = unit.marker ? 8 : 0;
+            if (!unit.marker)
+                for (int x, y; edge < reach; ++edge) {
+                    x = int(spot.x() + dx * edge), y = int(spot.y() + dy * edge);
+                    if (x < 0 || y < 0 || x >= width || y >= height || picture[y * width + x] != u)
+                        break;
+                }
+            for (double out : {2.0, 7.0, 13.0, 20.0, 28.0, 38.0, 50.0}) {
+                const double distance = edge + out;
+                if (distance > reach)
+                    break;
+                // The box's near edge there, or its corner on a slant.
+                const QPointF centre = spot + QPointF(dx, dy) * distance
+                    + QPointF(qBound(-1.0, dx * 1.5, 1.0) * box.width() / 2, qBound(-1.0, dy * 1.5, 1.0) * box.height() / 2);
+                const QRectF at(centre - QPointF(box.width() / 2, box.height() / 2), box);
+                if (!free(at))
+                    continue;
+                const double cost = distance + 90 * within(sums, at) / (box.width() * box.height());
+                if (cost < least)
+                    least = cost, *best = at;
+            }
+        }
+        return least < 1e18;
+    };
+
+    // What is asked for first, hidden or not; then what shows the most.
+    // Among those that show about as much, a step of the golden ratio from
+    // one to the next, which spreads the labels over a field of copies
+    // rather than spending them all on its first rows.
+    QVector<int> order;
+    for (int u = 0; u < units.size(); ++u) {
+        const Unit &unit = units[u];
+        if (unit.focus && unit.spot.seen == 0 && middles.contains(unit.rows.first()))
+            units[u].spot.at = unit.middle.toPoint(), order << u;
+        else if (unit.spot.seen > 0)
+            order << u;
+    }
+    const auto sizeClass = [&](int u) { return int(2 * std::log2(units[u].spot.seen + 1)); };
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        if (units[a].focus != units[b].focus)
+            return units[a].focus;
+        const int sizeA = sizeClass(a), sizeB = sizeClass(b);
+        return sizeA != sizeB ? sizeA > sizeB : std::fmod(a * 0.6180339887, 1) < std::fmod(b * 0.6180339887, 1);
+    });
+    // The shares of what the picture shows that labels may cover, and labels
+    // and tags together, and the share of the whole picture they may take.
+    const double shows = filled.last(), whole = double(width) * height;
+    const double labelShare = 0.12, tagShare = 0.18, pictureShare = 0.2;
+    double covered = 0, used = 0;
+    QVector<int> how(units.size(), 0);
+    QVector<LookLabel> labels;
+    for (int u : std::as_const(order)) {
+        const Unit &unit = units[u];
+        if (!unit.focus && (used >= pictureShare * whole || covered > tagShare * shows))
+            break;
+        const int first = unit.rows.first();
+        LookLabel label{first, unit.name, view.name, unit.middle + offset, {}, behind.value(first), false, unit.rows, {}};
+        if (unit.rows.size() > 1)
+            label.behind = false;
+        const QSizeF full = labelSize(textOf(unit.rows, unit.name));
+        const QSizeF tag(tagMetrics.horizontalAdvance(rowRanges(unit.rows, 1)) + 5, tagMetrics.height() - 1);
+        QRectF box;
+        const auto affords = [&](double part) {
+            return used + box.width() * box.height() <= pictureShare * whole && covered + within(filled, box) <= part * shows;
+        };
+        if (!place(u, full, unit.focus ? 160 : 60, &box) || !(unit.focus || affords(labelShare))) {
+            // A speck needs no tag: nobody can tell what it points at.
+            if (unit.spot.seen < 12 || !place(u, tag, 34, &box) || !affords(tagShare))
+                continue;
+            label.tag = true;
+        }
+        used += box.width() * box.height();
+        covered += within(filled, box);
+        taken << box;
+        how[u] = label.tag ? 2 : 1;
+        label.box = box.translated(offset);
+        label.point = QPointF(unit.spot.at) + QPointF(0.5, 0.5) + offset;
+        labels << label;
+    }
+    for (int row = 0; row < sheet.marks.size(); ++row) {
+        const int u = unitOf[row];
+        const bool inSight = each[row].seen > 0 || (sheet.marks[row].marker && middles.contains(row) && !behind.value(row));
+        if (how[u] > 0)
+            (units[u].rows.size() > 1 ? marking->grouped : how[u] == 1 ? marking->labelled : marking->tagged) << row;
+        else if (inSight)
+            marking->leftOut << row;
+        else
+            (middles.contains(row) ? marking->hidden : marking->outOfView) << row;
+    }
+    return labels;
+}
+
+// Crowded labels as drawn: the text on a dark plate with an edge in the
+// object's colour, and where it isn't on its object a line to it.
+void drawCrowdedLabels(QPainter &painter, const LookSheet &sheet, const QVector<LookLabel> &labels) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (const LookLabel &label : labels) {
+        if (label.box.contains(label.point))
+            continue;
+        const QPointF nearest(qBound(label.box.left(), label.point.x(), label.box.right()),
+                              qBound(label.box.top(), label.point.y(), label.box.bottom()));
+        painter.setPen(QPen(QColor(16, 16, 20, 200), 3));
+        painter.drawLine(label.point, nearest);
+        painter.setPen(QPen(QColor(255, 255, 255, 220), 1));
+        painter.drawLine(label.point, nearest);
+        if (sheet.marks[label.index].marker)
+            continue;
+        painter.setBrush(Qt::white);
+        painter.setPen(QPen(QColor(16, 16, 20), 1));
+        painter.drawEllipse(label.point, 2, 2);
+    }
+    for (const LookLabel &label : labels) {
+        const QFont font = label.tag ? tagFont() : crowdedFont();
+        const QString text = label.tag ? rowRanges(label.rows, 1) : rowRanges(label.rows, 2) + ' ' + label.name;
+        painter.setFont(font);
+        painter.setPen(QPen(sheet.marks[label.index].color, 1.2));
+        painter.setBrush(QColor(16, 16, 20, 205));
+        painter.drawRoundedRect(label.box, 2.5, 2.5);
+        painter.setPen(textColor);
+        painter.drawText(label.box, Qt::AlignCenter,
+                         QFontMetricsF(font).elidedText(text, Qt::ElideRight, label.box.width() - 2));
+    }
+    painter.restore();
+}
 } // namespace
 
-QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures, QVector<LookLabel> *labels) {
+bool crowdedTile(const LookSheet &sheet, int view) {
+    const QFontMetricsF metrics(sheetFont(12, true));
+    const LookView &tile = sheet.views[view];
+    double covered = 0;
+    for (const auto &[m, at] : marksInView(sheet, tile)) {
+        const QString text = QString::number(sheet.marks[m].index) + ' ' + sheet.marks[m].name;
+        covered += (metrics.horizontalAdvance(text) + 8) * (metrics.height() + 2);
+    }
+    return covered * 3 > double(tile.area.width()) * tile.area.height();
+}
+
+QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures, QVector<LookLabel> *labels,
+                        QVector<LookMarking> *markings) {
     const SheetLayout &layout = sheet.layout;
     QImage image(layout.sheet, QImage::Format_ARGB32_Premultiplied);
     image.fill(letterboxColor);
@@ -745,6 +1489,11 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
         all.add(QVector3D(0, 0, 0));
     if (labels)
         labels->clear();
+    if (markings)
+        markings->clear();
+    const bool crowded = std::any_of(sheet.seen.cbegin(), sheet.seen.cend(), [](const auto &rows) { return !rows.isEmpty(); });
+    const QVector<LookGroup> groups = crowded ? lookGroups(sheet.marks, sheet.focus) : QVector<LookGroup>();
+    bool leftOut = false;
 
     for (int i = 0; i < sheet.views.size() && i < layout.tiles.size(); ++i) {
         const LookView &view = sheet.views[i];
@@ -766,19 +1515,27 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
         // What this view shows: each visible object whose middle is in it.
         QVector<int> shown;
         QVector<QPointF> anchors;
-        for (int m = 0; m < sheet.marks.size(); ++m) {
-            const LookMark &mark = sheet.marks[m];
-            bool front = false;
-            const QPointF at = projectToTile(view, mark.at, &front) + offset;
-            if (!mark.visible || !front || !QRectF(area).contains(at))
-                continue;
+        for (const auto &[m, at] : marksInView(sheet, view)) {
             shown << m;
-            anchors << at;
+            anchors << at + offset;
         }
         for (int s = 0; s < shown.size(); ++s)
             if (sheet.marks[shown[s]].marker)
                 drawMarker(painter, anchors[s], sheet.marks[shown[s]]);
-        if (sheet.labels) {
+        LookMarking marking;
+        marking.tile = view.name;
+        if (sheet.labels && !sheet.seen.value(i).isEmpty()) {
+            const QVector<LookLabel> drawn = crowdedLabels(sheet, i, groups, &marking);
+            drawCrowdedLabels(painter, sheet, drawn);
+            leftOut = leftOut || !marking.leftOut.isEmpty();
+            if (labels)
+                *labels << drawn;
+        } else if (sheet.labels) {
+            for (int m = 0, s = 0; m < sheet.marks.size(); ++m) {
+                const bool here = s < shown.size() && shown[s] == m;
+                (here ? marking.labelled : marking.outOfView) << sheet.marks[m].index;
+                s += here;
+            }
             QVector<QSizeF> sizes;
             QStringList texts;
             QVector<QPointF> wanted;
@@ -865,10 +1622,13 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
                 painter.setPen(hiddenHere ? QColor(230, 230, 233, 150) : textColor);
                 painter.drawText(boxes[s], Qt::AlignCenter, texts[s]);
                 if (labels)
-                    *labels << LookLabel{mark.index, mark.name, view.name, anchors[s], boxes[s], hiddenHere};
+                    *labels << LookLabel{mark.index, mark.name, view.name, anchors[s], boxes[s], hiddenHere, false,
+                                         {mark.index}, anchors[s]};
             }
             painter.restore();
         }
+        if (markings && sheet.labels)
+            *markings << marking;
 
         // The caption strip over the tile.
         painter.setClipRect(tile);
@@ -891,7 +1651,7 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
         const int free = int(sheet.views.size());
         const QRect slot(QPoint((free % layout.columns) * layout.tile.width(), (free / layout.columns) * layout.tile.height()),
                          layout.tile);
-        drawLegend(painter, slot, sheet);
+        drawLegend(painter, slot, sheet, leftOut);
     }
     painter.end();
     return image;

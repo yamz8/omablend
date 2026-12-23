@@ -21,7 +21,7 @@ public:
     void openScene(const QString &folder) override;
     void saveScene(const QString &suggestedPath) override;
     void exportObj(const QString &suggestedPath) override;
-    void importObj(const QString &folder) override;
+    void importModel(const QString &folder) override;
     void exportGltf(const QString &suggestedPath) override;
     void exportStl(const QString &suggestedPath) override;
     void saveRender(const QString &suggestedPath) override;

@@ -23,6 +23,11 @@ Item {
     // the axis it is locked to: "", "x", "y", or "z".
     readonly property string mode: tool.mode
     readonly property string axis: tool.axis
+    readonly property string typed: tool.typed
+    readonly property real shapeAmount: tool.amount
+    readonly property int shapePieces: tool.pieces
+    // A shaping tool found nothing it could work on: "inset", "bevel" or "cut".
+    signal refused(string mode)
     // Qt Quick 3D draws only on a scene graph built on Qt's RHI. On the
     // software renderer it draws nothing, and the window says why. Unknown,
     // before the scene graph starts, counts as able, so nothing flashes.
@@ -39,6 +44,10 @@ Item {
         return hover.hovered ? hover.point.position : Qt.point(width / 2, height / 2)
     }
     function begin(mode) { tool.begin(mode, hover.point.position, hover.hovered) }
+    function shape(mode) {
+        if (!tool.shape(mode, hover.point.position, hover.hovered))
+            refused(mode)
+    }
     function extrude() { tool.extrude(hover.point.position, hover.hovered) }
     readonly property color editedColor: backend.selected.color !== undefined ? backend.selected.color : "#b8bcc4"
     readonly property bool darkObject: 0.299 * editedColor.r + 0.587 * editedColor.g + 0.114 * editedColor.b < 0.4
@@ -159,6 +168,17 @@ Item {
     Shortcut { sequence: "X"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("x") }
     Shortcut { sequence: "Y"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("y") }
     Shortcut { sequence: "Z"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("z") }
+    // An exact amount, typed: G X 2 moves two units along X. The keypad's
+    // keys reach these as they do the digits below.
+    Instantiator {
+        model: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", ",", "-", "Backspace"]
+        delegate: Shortcut {
+            required property string modelData
+            sequence: modelData
+            enabled: viewport.keysEnabled && tool.mode !== ""
+            onActivated: tool.type(modelData === "Backspace" ? "back" : modelData)
+        }
+    }
     Shortcut { sequence: "Return"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
     Shortcut { sequence: "Enter"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
     Shortcut { sequence: "Escape"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.cancel() }
@@ -207,6 +227,13 @@ Item {
     Shortcut { sequence: "Alt+A"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
     Shortcut { sequence: "Escape"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
     Shortcut { sequence: "E"; enabled: viewport.editKeys; onActivated: viewport.extrude() }
+    Shortcut { sequence: "I"; enabled: viewport.editKeys; onActivated: viewport.shape("inset") }
+    Shortcut { sequence: "Ctrl+B"; enabled: viewport.editKeys; onActivated: viewport.shape("bevel") }
+    Shortcut { sequence: "Ctrl+R"; enabled: viewport.editKeys; onActivated: viewport.shape("cut") }
+    // More or fewer of a bevel's segments or a cut's loops, as the wheel does.
+    readonly property bool counts: keysEnabled && (tool.mode === "bevel" || tool.mode === "cut")
+    Shortcut { sequence: "Up"; enabled: viewport.counts; onActivated: tool.adjust(1) }
+    Shortcut { sequence: "Down"; enabled: viewport.counts; onActivated: tool.adjust(-1) }
     Shortcut { sequence: "W"; enabled: viewport.editKeys; onActivated: backend.subdivideElements() }
     Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
     Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
@@ -530,6 +557,8 @@ Item {
         onWheel: (event) => {
             if (tool.mode === "")
                 orbit.zoom(event.angleDelta.y / 120)
+            else if (viewport.counts && event.angleDelta.y !== 0)
+                tool.adjust(event.angleDelta.y > 0 ? 1 : -1)
         }
     }
 }

@@ -215,7 +215,7 @@ Shape makeShape(const SceneObject &object) {
             const QVector3D d = points[face[(c + 1) % face.size()]] - points[face[c]];
             if (d.lengthSquared() <= 1e-18f)
                 continue;
-            const QVector3D e = d.normalized();
+            const QVector3D e = unitVector(d);
             if (edgeKeys[p].insert(directionKey(e)).second)
                 part.edges << e;
         }
@@ -875,6 +875,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
 
     // What an agent would want pointed out.
     QJsonArray warnings;
+    for (const QString &unknown : options.unknownFields)
+        warnings << warning("unknown-field", unknown);
     if (cameraRow < 0)
         warnings << warning("no-camera", "The scene has no camera: render has nothing to render from. Add an object "
                                          "of kind camera.");

@@ -3,7 +3,9 @@
 #include <QAbstractListModel>
 #include <QColor>
 #include <QElapsedTimer>
+#include <QFileSystemWatcher>
 #include <QImage>
+#include <QJsonObject>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -93,6 +95,10 @@ struct SceneObject {
     // world-space values like the rest pose; see shownscene.h for how a
     // frame is shown.
     QVector<Track> tracks;
+    // Fields of its entry in the file that Omablend doesn't know (a newer
+    // version's, another tool's notes, a typo), kept so that saving never
+    // drops them; see unknownFields() in scenefile.h.
+    QJsonObject extra;
     // evaluatedMesh()'s result, kept with the object. Not part of its
     // content: it is checked against the mesh, modifiers and scale on use.
     mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
@@ -109,7 +115,7 @@ struct SceneObject {
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && tracks == other.tracks;
+            && modifiers == other.modifiers && tracks == other.tracks && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
 };
@@ -141,6 +147,12 @@ struct SceneError {
         UnknownKind,     // file, object number, kind
         BadField,        // file, object number, field
         SaveFailed,      // file, the system's reason
+        ChangedOnDisk,   // file: another program changed it since it was read.
+        SceneBusy,       // file: another program holds its lock.
+        NotSolid,        // object: its surface is open, so it has no inside.
+        NothingLeft,     // object: a boolean would leave nothing of it.
+        ImportFormat,    // file: not a format Omablend imports.
+        NoAgent,         // Omarchy's agent launcher isn't there.
         ExportFailed,    // file, the system's reason
         ExportOverScene, // file
         NoDialog,
@@ -219,6 +231,11 @@ class Backend : public QAbstractListModel {
     // The scene's file, empty for one never saved, and its name alone.
     Q_PROPERTY(QString filePath READ filePath NOTIFY fileChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY fileChanged)
+    // The file was changed by another program while the scene here has work
+    // that isn't saved, so neither can replace the other unasked:
+    // loadFromDisk() takes the file's, as a step to undo, and keepOverDisk()
+    // lets the next save write over it.
+    Q_PROPERTY(bool diskConflict READ diskConflict NOTIFY diskConflictChanged)
     // What went wrong with the last file action, in the user's language, or
     // empty. The window shows it.
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -378,6 +395,8 @@ public:
     // Faces the last OBJ import left out because they fold back on
     // themselves; 0 when it left none, or before any import.
     int droppedFaces() const { return m_droppedFaces; }
+    // What else the last import couldn't bring in, a sentence each.
+    QStringList leftOut() const { return m_leftOut; }
 
     // Objects. Each call that changes the scene is one undo step. add() names
     // the object after its kind ("Cube", "Cube 2"), selects it, and returns
@@ -572,8 +591,44 @@ public:
     // with chooseSaveAs().
     Q_INVOKABLE void newScene();
     Q_INVOKABLE bool open(const QString &path);
+    // save() also refuses when another program changed the file since it was
+    // read, setting diskConflict; saveAs() writes over whatever is there, as
+    // the one who chose the path was asked. See backendfile.cpp.
     Q_INVOKABLE bool save();
     Q_INVOKABLE bool saveAs(const QString &path);
+    // saveAs() for a caller that holds the scene's lock (scenelock.h).
+    bool saveLocked(const QString &path);
+    // The scene from a file's bytes, as open() reads them, path being where
+    // they belong; and the bytes save() would write to a file in folder
+    // (image paths absolute when it is empty).
+    bool openData(const QByteArray &data, const QString &path);
+    QByteArray sceneData(const QString &folder) const;
+    // Work brought back after a crash (see recovery.h): opens path, if it is
+    // still there, and takes the scene in data over it as one step, not
+    // saved. disk is the hash of the file the work was based on, so a save
+    // still asks if it has changed since.
+    bool recover(const QByteArray &data, const QString &path, const QByteArray &disk);
+    QByteArray diskHash() const { return m_diskHash; }
+    // Gives the person's Omarchy agent something to do to the scene, which
+    // must have a file (see askagent.h).
+    Q_INVOKABLE bool askAgent(const QString &request);
+    // Whether to follow the file as other programs change it, as the window
+    // does: a scene with nothing unsaved loads the change as one step to
+    // undo, and one with unsaved work sets diskConflict.
+    void setWatching(bool watching);
+    bool diskConflict() const { return m_diskConflict; }
+    bool changedOnDisk() const;
+    Q_INVOKABLE bool loadFromDisk();
+    Q_INVOKABLE void keepOverDisk();
+    // The file's root fields Omablend doesn't know, kept as objects' are.
+    QJsonObject extraFields() const { return m_extra; }
+    // For edits made on a copy (see livesession.h): startFrom() makes this
+    // Backend that copy, ids and all, and takeFrom() takes a copy's scene
+    // back as one step, keeping the selection where it is.
+    void startFrom(const Backend &other);
+    void takeFrom(const Backend &other, int operations);
+    // Whether a transform or a slider is being dragged out.
+    bool dragging() const { return !m_dragIds.isEmpty(); }
     Q_INVOKABLE bool exportObj(const QString &path);
     // glTF as one binary .glb, and binary STL; see gltfexport.h and
     // stlexport.h. Like exportObj, never over the scene's own file.
@@ -583,7 +638,7 @@ public:
     // step, and selects the last; see objimport.h. A file it refuses
     // changes nothing. It reads the file before returning, so the window
     // goes through chooseImportObj(), which reads it on another thread.
-    Q_INVOKABLE bool importObj(const QString &path);
+    Q_INVOKABLE bool importModel(const QString &path);
 
     // The same through the desktop's file dialog, which answers later:
     // finished() carries which action it was ("open", "save", "export",
@@ -747,11 +802,28 @@ public:
     // move of position, rotation or scale carries the descendants' rest
     // poses as any rest move does.
     int addMesh(const PolyMesh &mesh);
+    // Gives an object another shape, as one step.
+    bool setMesh(int id, const PolyMesh &mesh);
+    // Objects from elsewhere, added at the end as one step, the last selected.
+    void addObjects(QVector<SceneObject> objects);
+    // Edit mode: shows the edited object with this shape and selection, as a
+    // drag that commitTransform() makes a step of and cancelTransform() puts
+    // back, selection too.
+    void previewShape(const PolyMesh &mesh, const QSet<int> &faces, const QSet<MeshEdge> &edges);
+    // Object mode: cuts the other selected objects out of the active one
+    // ("difference"), joins them into it ("union") or keeps what they share
+    // ("intersection"); they go, and what they did to it stays, as one step.
+    Q_INVOKABLE bool combineSelected(const QString &how);
     bool setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease = {});
     bool removeKeyAt(int id, const QString &channel, int frame);
     bool setRestValue(int id, const QString &channel, const QVector3D &value);
 
 signals:
+    void diskConflictChanged();
+    // The scene was changed, saved, or replaced: anything that keeps a copy
+    // of it may be out of date.
+    void sceneTouched();
+    void dragEnded();
     void countChanged();
     void selectionChanged();
     void selectedChanged();
@@ -809,6 +881,18 @@ private:
     // What the last parenting key did, for `notice`.
     enum class ParentNotice { None, Parented, Cleared, NeedsTwo, Loop };
     void setParentNotice(ParentNotice kind, int count = 0, const QString &name = {});
+    // What another program did to the scene, for `notice`.
+    enum class FileNotice { None, Reloaded, EditedLive, LeftOut };
+    void setFileNotice(FileNotice kind, int operations = 0);
+    void startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
+                    const QJsonObject &extra, const QString &path);
+    void takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing);
+    QVector<int> matchingIds(const QVector<SceneObject> &objects);
+    bool writeTo(const QString &path, bool overwrite);
+    void markSaved();
+    void watchFile();
+    void checkDisk();
+    void setDiskConflict(bool conflict);
     bool wouldLoop(int child, int parent) const;
     bool writeScene(const QVector<SceneObject> &scene, const QList<int> &firstRows = {});
     bool setVisibility(const QList<int> &rows, bool visible);
@@ -843,7 +927,6 @@ private:
     bool exportWith(const QString &path, SceneWriter write);
     void startImport(const QString &path);
     bool applyImport(const ObjImport &result);
-    void addObjects(QVector<SceneObject> objects);
     void updateStage();
     void restoreRender(const RenderSettings &render);
     // Changes the stored object, given what it shows and the current frame,
@@ -880,6 +963,15 @@ private:
     QVector<SceneObject> m_saved;
     bool m_dirty = false;
     QString m_filePath;
+    // The file's bytes as last read or written, by hash: anything else there
+    // is another program's work.
+    QByteArray m_diskHash;
+    bool m_diskConflict = false;
+    bool m_diskWaiting = false;
+    bool m_watching = false;
+    QFileSystemWatcher m_watcher;
+    QTimer m_diskTimer;
+    QJsonObject m_extra;
     SceneError m_error;
 
     bool m_editing = false;
@@ -899,9 +991,12 @@ private:
     bool m_importing = false;
     // The notice: faces an import dropped, and the file's name.
     int m_droppedFaces = 0;
+    QStringList m_leftOut;
     QString m_noticeFile;
     ParentNotice m_parentNotice = ParentNotice::None;
     int m_parentNoticeCount = 0;
+    FileNotice m_fileNotice = FileNotice::None;
+    int m_fileNoticeCount = 0;
     QString m_parentNoticeName;
 
     // What the lights and cameras add up to, kept so a change notifies once.

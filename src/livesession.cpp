@@ -1,0 +1,298 @@
+#include "livesession.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QMetaProperty>
+#include <QQuickWindow>
+#include <algorithm>
+#include <cmath>
+
+#include "agentcommands.h"
+#include "backend.h"
+#include "orbitcamera.h"
+#include "scenelock.h"
+#include "sceneops.h"
+
+namespace {
+// Far more than any batch of operations; a guard, not a limit to meet.
+constexpr qint64 maxRequest = 256ll * 1024 * 1024;
+
+QByteArray line(const QJsonObject &json) { return QJsonDocument(json).toJson(QJsonDocument::Compact) + '\n'; }
+
+QJsonObject refusal(const QString &error) { return {{"ok", false}, {"error", error}}; }
+
+QJsonArray numbers(const QVector3D &v) {
+    // To a thousandth, which is plenty to say where someone is looking from.
+    const auto short3 = [](float n) { return std::round(double(n) * 1000) / 1000; };
+    return {short3(v.x()), short3(v.y()), short3(v.z())};
+}
+
+QJsonArray sorted(QList<int> values) {
+    std::sort(values.begin(), values.end());
+    QJsonArray list;
+    for (int value : values)
+        list << value;
+    return list;
+}
+
+// Sends a request to a socket and waits for its one line of answer.
+LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait) {
+    QLocalSocket socket;
+    socket.connectToServer(socketFile);
+    // A socket left by a window that died refuses at once.
+    if (!socket.waitForConnected(1000))
+        return {};
+    socket.write(line(request));
+    QElapsedTimer timer;
+    timer.start();
+    QByteArray reply;
+    while (!reply.endsWith('\n')) {
+        const int left = wait - int(timer.elapsed());
+        if (left <= 0 || (!socket.bytesAvailable() && !socket.waitForReadyRead(left)))
+            break;
+        reply += socket.readAll();
+    }
+    if (!reply.endsWith('\n'))
+        return {LiveAnswer::NoAnswer, {}};
+    return {LiveAnswer::Answered, QJsonDocument::fromJson(reply).object()};
+}
+} // namespace
+
+LiveSession::LiveSession(Backend *backend, QObject *parent) : QObject(parent), m_backend(backend) {
+    m_server.setSocketOptions(QLocalServer::UserAccessOption);
+    connect(&m_server, &QLocalServer::newConnection, this, &LiveSession::accept);
+    connect(m_backend, &Backend::fileChanged, this, &LiveSession::listen);
+    // After the drag's own step is made, not in the middle of making it.
+    connect(m_backend, &Backend::dragEnded, this, &LiveSession::flush, Qt::QueuedConnection);
+    listen();
+}
+
+LiveSession::~LiveSession() { m_server.close(); }
+
+void LiveSession::setWindow(QObject *window) {
+    m_window = window;
+    if (!window)
+        return;
+    const QMetaObject *meta = window->metaObject();
+    const int index = meta->indexOfProperty("holdsScene");
+    if (index >= 0 && meta->property(index).hasNotifySignal())
+        connect(window, meta->property(index).notifySignal(), this,
+                metaObject()->method(metaObject()->indexOfSlot("flushSoon()")), Qt::QueuedConnection);
+}
+
+// The socket is named after the file, so it moves when the file does. A
+// scene never saved, or one another window has already, still gets one, by
+// this program's number, for `session` to list.
+void LiveSession::listen() {
+    m_server.close();
+    const QString folder = sceneRuntimeFolder();
+    if (folder.isEmpty())
+        return;
+    QString name = m_backend->filePath().isEmpty() ? QString() : sceneRuntimeFile(m_backend->filePath(), "sock");
+    if (!name.isEmpty()) {
+        QLocalSocket other;
+        other.connectToServer(name);
+        if (other.waitForConnected(200))
+            name.clear();
+    }
+    if (name.isEmpty())
+        name = QString("%1/window-%2-%3.sock").arg(folder).arg(QCoreApplication::applicationPid()).arg(quintptr(this), 0, 16);
+    // What a window that died left behind.
+    QLocalServer::removeServer(name);
+    m_server.listen(name);
+}
+
+void LiveSession::accept() {
+    while (QLocalSocket *socket = m_server.nextPendingConnection()) {
+        connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket] { read(socket); });
+        read(socket);
+    }
+}
+
+void LiveSession::read(QLocalSocket *socket) {
+    if (socket->bytesAvailable() > maxRequest) {
+        socket->abort();
+        return;
+    }
+    if (!socket->canReadLine())
+        return;
+    m_waiting << Waiting{socket, QJsonDocument::fromJson(socket->readLine()).object()};
+    flush();
+}
+
+void LiveSession::flushSoon() { flush(); }
+
+bool LiveSession::held() const {
+    return m_backend->dragging() || (m_window && m_window->property("holdsScene").toBool());
+}
+
+void LiveSession::flush() {
+    for (int i = 0; i < m_waiting.size();) {
+        const QString what = m_waiting[i].request.value("do").toString();
+        const bool changes = what == "edit" || what == "select";
+        if (changes && held()) {
+            ++i;
+            continue;
+        }
+        const Waiting next = m_waiting.takeAt(i);
+        // Whoever asked may have given up while it waited.
+        if (!next.socket || next.socket->state() != QLocalSocket::ConnectedState)
+            continue;
+        next.socket->write(line(answer(next.request)));
+        next.socket->flush();
+        next.socket->disconnectFromServer();
+    }
+}
+
+QJsonObject LiveSession::answer(const QJsonObject &request) {
+    const QString what = request.value("do").toString();
+    if (what == "state")
+        return state();
+    if (what == "scene")
+        return {{"ok", true},
+                {"dirty", m_backend->dirty()},
+                {"scene", QString::fromUtf8(m_backend->sceneData(QFileInfo(m_backend->filePath()).absolutePath()))}};
+    if (what == "edit")
+        return edit(request);
+    if (what == "select")
+        return select(request);
+    if (what == "picture")
+        return picture(request);
+    return refusal("The window doesn't know this request; it may be an older Omablend.");
+}
+
+QJsonObject LiveSession::edit(const QJsonObject &request) {
+    const QJsonArray ops = request.value("ops").toArray();
+    Backend copy;
+    copy.startFrom(*m_backend);
+    QJsonArray results;
+    QString error;
+    int failedAt = -1;
+    if (!applyOps(copy, ops, &results, &error, &failedAt)) {
+        const QJsonValue op = failedAt >= 0 ? ops[failedAt].toObject().value("op") : QJsonValue();
+        QJsonObject reply = refusal(error);
+        reply.insert("failedAt", failedAt >= 0 ? QJsonValue(failedAt) : QJsonValue());
+        reply.insert("op", op.isString() ? op : QJsonValue());
+        return reply;
+    }
+    const bool clean = !m_backend->dirty() && !m_backend->filePath().isEmpty() && !m_backend->changedOnDisk();
+    m_backend->takeFrom(copy, int(ops.size()));
+    // Saving says nothing in the window, so the notice of the edit stays.
+    const bool saved = clean && m_backend->save();
+    return {{"ok", true}, {"applied", int(ops.size())}, {"results", results}, {"objects", m_backend->count()}, {"saved", saved}};
+}
+
+QJsonObject LiveSession::select(const QJsonObject &request) {
+    if (m_backend->editing())
+        return refusal("The person is editing a mesh; the selection is theirs until they leave edit mode.");
+    QList<int> ids;
+    for (const QJsonValue &reference : request.value("objects").toArray()) {
+        QString error;
+        const int row = resolveObject(m_backend->storedObjects(), reference, &error);
+        if (row < 0)
+            return refusal(error);
+        ids << m_backend->storedObjects()[row].id;
+    }
+    if (ids.isEmpty())
+        m_backend->select(-1);
+    else
+        m_backend->selectObjects(ids);
+    if (QObject *viewport = m_window && !ids.isEmpty() ? m_window->findChild<QObject *>("viewport") : nullptr)
+        QMetaObject::invokeMethod(viewport, "frameSelected");
+    return state();
+}
+
+QJsonObject LiveSession::picture(const QJsonObject &request) const {
+    auto *window = qobject_cast<QQuickWindow *>(m_window.data());
+    if (!window)
+        return refusal("There is no window to take a picture of.");
+    const QImage image = window->grabWindow();
+    const QString file = request.value("file").toString();
+    if (image.isNull() || !image.save(file, "PNG"))
+        return refusal(QString("Could not write the picture to %1.").arg(file));
+    return {{"ok", true}, {"png", file}, {"width", image.width()}, {"height", image.height()}};
+}
+
+QJsonObject LiveSession::state() const {
+    const QVector<SceneObject> &objects = m_backend->storedObjects();
+    QJsonArray selected;
+    QJsonValue active;
+    for (int row = 0; row < objects.size(); ++row) {
+        const QJsonObject reference{{"index", row}, {"name", objects[row].name}};
+        if (m_backend->isSelected(objects[row].id))
+            selected << reference;
+        if (objects[row].id == m_backend->selectedId())
+            active = reference;
+    }
+    QJsonObject state{{"ok", true},
+                      {"file", m_backend->filePath().isEmpty() ? QJsonValue() : QJsonValue(m_backend->filePath())},
+                      {"unsaved", m_backend->dirty()},
+                      {"objects", m_backend->count()},
+                      {"selected", selected},
+                      {"active", active},
+                      {"frame", m_backend->currentFrame()},
+                      {"busy", held()}};
+    if (m_backend->editing()) {
+        // Which elements, by their numbers in the object's mesh: what "this
+        // face" means when the person says it.
+        const ElementSelection &elements = m_backend->elements();
+        QJsonArray edges;
+        for (const MeshEdge &edge : elements.edges)
+            edges << QJsonArray{edge.a, edge.b};
+        state.insert("editing", QJsonObject{{"elements", m_backend->elementMode()},
+                                            {"vertices", sorted(elements.vertices.values())},
+                                            {"edges", edges},
+                                            {"faces", sorted(elements.faces.values())}});
+    }
+    if (const auto *orbit = m_window ? m_window->findChild<OrbitCamera *>("orbit") : nullptr) {
+        QJsonObject view{{"position", numbers(orbit->position())},
+                         {"rotation", numbers({float(orbit->property("pitch").toDouble()), float(orbit->property("yaw").toDouble()), 0})},
+                         {"fov", orbit->fieldOfView()},
+                         {"throughCamera", orbit->property("lookingThrough").toBool()}};
+        if (const QObject *viewport = m_window->findChild<QObject *>("viewport"))
+            view.insert("shading", viewport->property("viewMode").toString());
+        state.insert("view", view);
+    }
+    return state;
+}
+
+LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds) {
+    const QString socket = sceneRuntimeFile(scenePath, "sock");
+    if (socket.isEmpty() || !QFileInfo::exists(socket))
+        return {};
+    return ask(socket, request, waitMilliseconds);
+}
+
+QVector<QJsonObject> openWindows() {
+    QVector<QJsonObject> windows;
+    const QDir folder(sceneRuntimeFolder());
+    if (folder.path().isEmpty() || folder.path() == ".")
+        return windows;
+    for (const QFileInfo &socket : folder.entryInfoList({"*.sock"}, QDir::System | QDir::Files, QDir::Name)) {
+        const LiveAnswer answer = ask(socket.absoluteFilePath(), {{"do", "state"}}, 2000);
+        if (answer.status == LiveAnswer::Answered && answer.reply.value("ok").toBool())
+            windows << answer.reply;
+    }
+    return windows;
+}
+
+bool openAsShown(Backend *backend, const QString &path, bool *inWindow) {
+    if (inWindow)
+        *inWindow = false;
+    const LiveAnswer answer = askWindow(path, {{"do", "scene"}});
+    if (answer.status == LiveAnswer::Answered && answer.reply.value("ok").toBool()) {
+        if (inWindow)
+            *inWindow = true;
+        // With nothing unsaved the file says the same, and reads as ever.
+        if (answer.reply.value("dirty").toBool())
+            return backend->openData(answer.reply.value("scene").toString().toUtf8(), path);
+    }
+    return backend->open(path);
+}

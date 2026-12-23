@@ -145,7 +145,7 @@ private slots:
             QCOMPARE(result.code, 0);
             QVERIFY(result.out.contains("check <scene>"));
             QVERIFY(result.out.contains("export <scene> <out>"));
-            QVERIFY(result.out.contains("import <in.obj> <out.omablend>"));
+            QVERIFY(result.out.contains("import <in> <out.omablend>"));
         }
         const Result command = run({"help", "export"});
         QCOMPARE(command.code, 0);
