@@ -52,6 +52,23 @@ ShapeResult shapedAtScale(const SceneObject &object, const std::function<ShapeRe
     return result;
 }
 
+Unwrapped unwrappedAtScale(const SceneObject &object, const UnwrapOptions &options) {
+    Unwrapped result;
+    const ShapeResult laid = shapedAtScale(object, [&](const PolyMesh &mesh) {
+        result = unwrapped(mesh, options);
+        ShapeResult shape;
+        shape.mesh = result.mesh;
+        shape.error = result.error;
+        return shape;
+    });
+    result.error = laid.error;
+    // Only the coordinates are new; the shape is the object's own.
+    result.mesh = object.mesh;
+    if (laid.ok())
+        result.mesh.attributes = laid.mesh.attributes;
+    return result;
+}
+
 QSet<MeshEdge> sharpEdges(const SceneObject &object, float degrees) {
     const QVector<QVector3D> points = inScene(object);
     QHash<MeshEdge, QVector<QVector3D>> beside;

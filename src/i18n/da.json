@@ -195,6 +195,8 @@
   "Shift+click": "Shift+klik",
   "Shift+drag": "Shift+træk",
   "Show every object": "Vis alle objekter",
+  "Mark the selected edges as seams, or unmark them": "Markér de valgte kanter som sømme, eller fjern mærket",
+  "Unwrap the mesh for its texture": "Fold nettet ud til dets tekstur",
   "Subdivide the selected faces": "Underdel de markerede flader",
   "The same, in edit mode too": "Det samme, også i redigeringstilstand",
   "Vertices": "Punkter",

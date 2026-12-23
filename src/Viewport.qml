@@ -273,6 +273,8 @@ Item {
     Shortcut { sequence: "Up"; enabled: viewport.counts; onActivated: tool.adjust(1) }
     Shortcut { sequence: "Down"; enabled: viewport.counts; onActivated: tool.adjust(-1) }
     Shortcut { sequence: "W"; enabled: viewport.editKeys; onActivated: backend.subdivideElements() }
+    Shortcut { sequence: "M"; enabled: viewport.editKeys; onActivated: backend.toggleSeams() }
+    Shortcut { sequence: "U"; enabled: viewport.editKeys; onActivated: backend.unwrap() }
     Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
     Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
     Shortcut { sequence: "Backspace"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
@@ -473,7 +475,7 @@ Item {
         // covers the plain ones. A part with a great many pieces draws its
         // vertices apart from its edges.
         Q3D.Repeater3D {
-            model: ["wire", "wirePoints", "chosen", "chosenPoints"]
+            model: ["wire", "wirePoints", "seams", "chosen", "chosenPoints"]
             delegate: Q3D.Model {
                 id: editPart
                 required property string modelData
@@ -483,11 +485,13 @@ Item {
                 // one, whatever the theme; the accent stands out from both.
                 // In the wireframe there is no surface behind them, only the
                 // background.
+                readonly property bool seams: modelData === "seams"
                 readonly property color partColor: chosen ? theme.accent
+                    : seams ? theme.colors.red
                     : viewport.viewMode === "wireframe" ? theme.foreground
                     : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
                 readonly property real vertexSize: chosen ? 7 : 5
-                readonly property real lift: chosen ? 0.003 : 0.002
+                readonly property real lift: chosen ? 0.003 : seams ? 0.0025 : 0.002
                 visible: backend.editing
                 castsShadows: false
                 geometry: EditOverlayGeometry {
@@ -500,7 +504,7 @@ Item {
                     id: wide
                     toScene: partGeometry.toScene
                     lineColor: linearColor(editPart.partColor, 1)
-                    edgeWidth: editPart.chosen ? 2.5 : 1.5
+                    edgeWidth: editPart.seams ? 3.5 : editPart.chosen ? 2.5 : 1.5
                     vertexSize: editPart.vertexSize
                     lift: editPart.lift
                 }

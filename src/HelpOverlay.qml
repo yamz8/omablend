@@ -167,6 +167,8 @@ Popup {
                 { keys: "Ctrl+B", action: qsTr("Bevel the selected edges") },
                 { keys: "Ctrl+R", action: qsTr("Cut a loop across the edge under the pointer") },
                 { keys: "W", action: qsTr("Subdivide the selected faces") },
+                { keys: "M", action: qsTr("Mark the selected edges as seams, or unmark them") },
+                { keys: "U", action: qsTr("Unwrap the mesh for its texture") },
                 { keys: qsTr("X, Delete"), action: qsTr("Delete the selection") }
             ]
         },

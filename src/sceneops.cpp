@@ -218,6 +218,14 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"attribute\", \"object\": \"Box\", \"name\": \"paint\", \"on\": \"face\", \"type\": \"color\", "
                       "\"faces\": \"top\", \"value\": [1, 0, 0, 1]}"};
 
+        ops << OpSpec{"unwrap",
+                      "Lay a mesh out flat for a texture, as its \"uv\": parted along edges marked in the flag attribute \"seam\", "
+                      "and where its faces turn away from one another.",
+                      {objectField(), objectsField(),
+                       {"angle", Type::Number, 1, 80, "how far faces may lean from their island's direction, default 66; more makes fewer islands, stretched more"},
+                       {"margin", Type::Number, 0, 0.2, "the space between islands as a part of the image's side, default 0.01"}},
+                      "{\"op\": \"unwrap\", \"object\": \"Vase\"}"};
+
         QVector<Field> set{
             objectField(), objectsField(),
             {"frame", Type::Whole, Timing::minFrame, lastFrame, "set keys at this frame (only on channels with keys)"},
@@ -2013,13 +2021,24 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         outcome->ids = ids;
         return applySet(run, ids, op, error);
     }
-    if (name == "bevel" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute") {
+    if (name == "bevel" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
                 return false;
             }
         outcome->ids = ids;
+        if (name == "unwrap") {
+            QJsonArray reports;
+            for (int id : std::as_const(ids)) {
+                QJsonObject report;
+                if (!unwrapObject(backend, SceneObject(run.object(id)), op, &report, error))
+                    return false;
+                reports << report;
+            }
+            outcome->extra.insert("unwrapped", reports);
+            return true;
+        }
         if (name != "boolean") {
             for (int id : std::as_const(ids))
                 if (!(name == "attribute" ? changeAttribute : changeShape)(backend, SceneObject(run.object(id)), op, error))

@@ -594,6 +594,11 @@ public:
     // vertex or an edge. Subdividing cuts the faces the selection covers.
     Q_INVOKABLE bool deleteElements();
     Q_INVOKABLE bool subdivideElements();
+    // Marks the edges the selection covers as seams, where unwrap() parts the
+    // mesh, or unmarks them when all are marked already.
+    Q_INVOKABLE bool toggleSeams();
+    // Lays the edited mesh out for its texture (see unwrap.h).
+    Q_INVOKABLE bool unwrap();
     // Extrudes the faces the selection covers, or failing those its edges,
     // and selects the copies at the front. It is left open as a drag, so
     // the move that follows makes one step with it: commitTransform() keeps
