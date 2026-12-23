@@ -1,5 +1,7 @@
 #include "meshboolean.h"
 
+#include "attributes.h"
+
 #include <QHash>
 
 #include <algorithm>
@@ -1723,5 +1725,6 @@ ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind) 
     if (result.mesh.faces.isEmpty())
         return failed(kind == BooleanKind::Intersection ? "The solids don't overlap, so they have nothing in common."
                                                         : "Nothing is left: the second solid covers the whole of the first.");
+    carryByPlace({&a, &b}, &result.mesh);
     return result;
 }

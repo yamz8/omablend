@@ -7,6 +7,8 @@
 #include <QtMath>
 #include <cmath>
 
+#include "attributejson.h"
+#include "attributes.h"
 #include "modelling.h"
 #include "objimport.h"
 #include "picking.h"
@@ -184,6 +186,102 @@ bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject 
         return false;
     }
     return backend.setMesh(object.id, result.mesh);
+}
+
+bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error) {
+    const QString name = op.value("name").toString();
+    PolyMesh mesh = object.mesh;
+    const Attribute *old = attributeNamed(mesh, name);
+    const auto fail = [&](const QString &why) {
+        *error = quoted(object.name) + ": " + why;
+        return false;
+    };
+    if (op.contains("remove")) {
+        if (!old)
+            return fail("it has no attribute " + quoted(name));
+        mesh.attributes.removeIf([&](const Attribute &attribute) { return attribute.name == name; });
+        return backend.setMesh(object.id, mesh);
+    }
+    // One it has already needn't be described again.
+    if (!old && (!op.contains("on") || !op.contains("type")))
+        return fail(QString("it has no attribute %1 yet, so on (point, edge, face or corner) and type (number, whole, flag, "
+                            "vector2, vector3 or color) are needed to make it").arg(quoted(name)));
+    QJsonObject entry{{"name", name},
+                      {"on", op.contains("on") ? op.value("on") : QJsonValue(attributeOnName(old->on))},
+                      {"type", op.contains("type") ? op.value("type") : QJsonValue(attributeTypeName(old->type))}};
+    QString why;
+    if (op.contains("values")) {
+        entry.insert("values", op.value("values"));
+        if (op.contains("edges"))
+            entry.insert("edges", op.value("edges"));
+        if (!attributeFromJson(entry, &mesh, &why))
+            return fail(quoted(name) + ' ' + why);
+        return backend.setMesh(object.id, mesh);
+    }
+
+    Attribute attribute{name, AttributeOn::Point, AttributeType::Number, {}};
+    attributeOnFromName(entry.value("on").toString(), &attribute.on);
+    attributeTypeFromName(entry.value("type").toString(), &attribute.type);
+    if (old && !old->isLike(attribute))
+        return fail(QString("%1 is a %2 on each %3 already: give values for all of it to replace it, or remove it first")
+                        .arg(quoted(name), attributeTypeName(old->type), attributeOnName(old->on)));
+    const int width = attribute.width();
+    attribute.values = old ? old->values : QVector<float>(countOn(mesh, attribute.on) * width, 0);
+    float value[4] = {};
+    if (!attributeValueFromJson(op.value("value"), attribute.type, value, &why))
+        return fail("value " + why);
+    const auto put = [&](qsizetype at) { std::copy_n(value, width, attribute.values.data() + at * width); };
+
+    if (op.contains("points")) {
+        if (attribute.on != AttributeOn::Point)
+            return fail("points are for an attribute on points");
+        for (const QJsonValue &point : op.value("points").toArray()) {
+            if (point.toDouble() >= double(mesh.vertices.size()))
+                return fail(QString("it has %1 points, 0 to %2, and %3 isn't one of them")
+                                .arg(mesh.vertices.size()).arg(mesh.vertices.size() - 1).arg(point.toDouble()));
+            put(point.toInt());
+        }
+    } else if (op.contains("edges")) {
+        if (attribute.on != AttributeOn::Edge)
+            return fail("edges are for an attribute on edges");
+        QSet<MeshEdge> edges;
+        if (!chosenEdges(object, op.value("edges"), &edges, error))
+            return false;
+        const QVector<MeshEdge> all = meshEdges(mesh);
+        for (const MeshEdge &edge : std::as_const(edges))
+            put(edgeNumber(all, edge));
+    } else {
+        // Of the faces chosen, or of all of them: themselves, or their
+        // corners, points or edges.
+        QSet<int> faces;
+        if (!chosenFaces(object, op.contains("faces") ? op.value("faces") : QJsonValue("all"), &faces, error))
+            return false;
+        const QVector<MeshEdge> all = attribute.on == AttributeOn::Edge ? meshEdges(mesh) : QVector<MeshEdge>();
+        qsizetype corner = 0;
+        for (int f = 0; f < mesh.faces.size(); ++f) {
+            const Face face = std::as_const(mesh.faces)[f];
+            if (faces.contains(f)) {
+                if (attribute.on == AttributeOn::Face)
+                    put(f);
+                for (qsizetype c = 0; c < face.size(); ++c) {
+                    if (attribute.on == AttributeOn::Corner)
+                        put(corner + c);
+                    else if (attribute.on == AttributeOn::Point)
+                        put(face[c]);
+                    else if (attribute.on == AttributeOn::Edge)
+                        put(edgeNumber(all, makeEdge(face[c], face[(c + 1) % face.size()])));
+                }
+            }
+            corner += face.size();
+        }
+    }
+    // Counted first: writing to the list may move what old points at.
+    const qsizetype place = old ? old - mesh.attributes.constData() : -1;
+    if (place >= 0)
+        mesh.attributes[place] = attribute;
+    else
+        mesh.attributes << attribute;
+    return backend.setMesh(object.id, mesh);
 }
 
 bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how,

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "attributes.h"
 #include "recent.h"
 #include "topology.h"
 
@@ -87,6 +88,15 @@ PolyMesh withoutUnusedVertices(const PolyMesh &mesh, QVector<int> *remap) {
     }
     out.faces = mesh.faces;
     out.faces.renumber([&](int vertex) { return renumber[vertex]; });
+    if (!mesh.attributes.isEmpty()) {
+        Origins origins;
+        for (int v = 0; v < renumber.size(); ++v)
+            if (renumber[v] >= 0)
+                origins.addVertex(v);
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            origins.addFace(f);
+        carry(mesh, &out, origins);
+    }
     if (remap)
         *remap = renumber;
     return out;
@@ -212,6 +222,7 @@ Extrusion extrudeFaces(const PolyMesh &mesh, const QSet<int> &faces) {
         if (it.value() == 1)
             stays << it.key().a << it.key().b;
 
+    Origins origins = Origins::same(mesh);
     QHash<int, int> moved;
     auto movedOf = [&](int v) {
         auto it = moved.find(v);
@@ -221,6 +232,7 @@ Extrusion extrudeFaces(const PolyMesh &mesh, const QSet<int> &faces) {
         if (stays.contains(v)) {
             to = int(result.mesh.vertices.size());
             result.mesh.vertices << mesh.vertices[v];
+            origins.addVertex(v);
         }
         moved.insert(v, to);
         result.vertices.insert(to);
@@ -244,14 +256,17 @@ Extrusion extrudeFaces(const PolyMesh &mesh, const QSet<int> &faces) {
         // round.
         for (qsizetype i = 0; i < face.size(); ++i) {
             const int u = face[i], v = face[(i + 1) % face.size()];
-            if (uses.value(makeEdge(u, v)) == 1)
+            if (uses.value(makeEdge(u, v)) == 1) {
                 result.mesh.faces << QVector<int>{u, v, movedOf(v), movedOf(u)};
+                origins.addFace(f);
+            }
         }
         result.mesh.faces[f] = lifted;
         result.faces.insert(f);
     }
     if (sum.lengthSquared() > 1e-12f)
         result.normal = sum.normalized();
+    carry(mesh, &result.mesh, origins);
     return result;
 }
 
@@ -263,14 +278,20 @@ Extrusion extrudeEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
     // Which way each edge runs in a face that has it, so its quad can run
     // the other way and sit beside that face the right way round.
     QHash<MeshEdge, bool> forward;
-    for (const Face face : mesh.faces) {
+    // And which face that is, for the quad to take after.
+    QHash<MeshEdge, int> beside;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
         for (qsizetype i = 0; i < face.size(); ++i) {
             const int u = face[i], v = face[(i + 1) % face.size()];
             const MeshEdge edge = makeEdge(u, v);
-            if (edges.contains(edge) && !forward.contains(edge))
+            if (edges.contains(edge) && !forward.contains(edge)) {
                 forward.insert(edge, u == edge.a);
+                beside.insert(edge, f);
+            }
         }
     }
+    Origins origins = Origins::same(mesh);
     QHash<int, int> copies;
     auto copyOf = [&](int v) {
         auto it = copies.find(v);
@@ -278,6 +299,7 @@ Extrusion extrudeEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
             return *it;
         const int to = int(result.mesh.vertices.size());
         result.mesh.vertices << mesh.vertices[v];
+        origins.addVertex(v);
         copies.insert(v, to);
         result.vertices.insert(to);
         return to;
@@ -293,8 +315,10 @@ Extrusion extrudeEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
         const int u = forward.value(edge) ? edge.a : edge.b;
         const int v = u == edge.a ? edge.b : edge.a;
         result.mesh.faces << QVector<int>{v, u, copyOf(u), copyOf(v)};
+        origins.addFace(beside.value(edge));
         result.edges.insert(makeEdge(copyOf(u), copyOf(v)));
     }
+    carry(mesh, &result.mesh, origins);
     return result;
 }
 
@@ -303,9 +327,16 @@ PolyMesh deleteFaces(const PolyMesh &mesh, const QSet<int> &faces) {
         return mesh;
     PolyMesh out;
     out.vertices = mesh.vertices;
-    for (int f = 0; f < mesh.faces.size(); ++f)
-        if (!faces.contains(f))
-            out.faces << mesh.faces[f];
+    Origins origins;
+    for (int v = 0; v < mesh.vertices.size(); ++v)
+        origins.addVertex(v);
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        if (faces.contains(f))
+            continue;
+        out.faces << mesh.faces[f];
+        origins.addFace(f);
+    }
+    carry(mesh, &out, origins);
     return withoutUnusedVertices(out);
 }
 
@@ -339,6 +370,9 @@ PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> 
     // The middle of each edge of a face being cut, made once and shared by
     // both faces along it.
     QHash<MeshEdge, int> middles;
+    Origins origins;
+    for (int v = 0; v < mesh.vertices.size(); ++v)
+        origins.addVertex(v);
     QVector<int> ordered(faces.cbegin(), faces.cend());
     std::sort(ordered.begin(), ordered.end());
     for (int f : std::as_const(ordered)) {
@@ -348,6 +382,7 @@ PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> 
             if (!middles.contains(edge)) {
                 middles.insert(edge, int(out.vertices.size()));
                 out.vertices << (mesh.vertices[edge.a] + mesh.vertices[edge.b]) / 2;
+                origins.addVertexAmong({edge.a, edge.b});
             }
         }
     }
@@ -365,6 +400,7 @@ PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> 
                     kept << *middle;
             }
             out.faces << kept;
+            origins.addFace(f);
             continue;
         }
         QVector<int> middle(n);
@@ -377,12 +413,16 @@ PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> 
         } else {
             const int center = int(out.vertices.size());
             out.vertices << faceCenter(mesh, f);
+            origins.addVertexAmong(face);
             for (qsizetype i = 0; i < n; ++i)
                 out.faces << QVector<int>{face[i], middle[i], center, middle[(i + n - 1) % n]};
         }
-        if (newFaces)
-            for (int g = first; g < out.faces.size(); ++g)
+        for (int g = first; g < out.faces.size(); ++g) {
+            origins.addFace(f);
+            if (newFaces)
                 newFaces->insert(g);
+        }
     }
+    carry(mesh, &out, origins);
     return out;
 }

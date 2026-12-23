@@ -1,5 +1,7 @@
 #include "modifiers.h"
 
+#include "attributes.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -41,6 +43,7 @@ void mirror(PolyMesh *mesh, int axis, bool *cut) {
     const qsizetype vertexCount = mesh->vertices.size(), faceCount = mesh->faces.size();
     QVector<int> copyOf(vertexCount);
     QVector<QVector3D> added;
+    Origins origins = Origins::same(*mesh);
     for (qsizetype v = 0; v < vertexCount; ++v) {
         const QVector3D &point = mesh->vertices[v];
         if (std::abs(point[axis]) <= mirrorWeld) {
@@ -51,6 +54,7 @@ void mirror(PolyMesh *mesh, int axis, bool *cut) {
         reflected[axis] = -reflected[axis];
         copyOf[v] = int(vertexCount + added.size());
         added << reflected;
+        origins.addVertex(int(v));
     }
     FaceList faces;
     for (qsizetype f = 0; f < faceCount; ++f) {
@@ -63,13 +67,16 @@ void mirror(PolyMesh *mesh, int axis, bool *cut) {
         for (qsizetype c = face.size() - 1; c >= 0; --c)
             reversed << copyOf[face[c]];
         faces << reversed;
+        origins.addFace(int(f));
     }
     if (!fits(*mesh, added.size(), faces.size())) {
         *cut = true;
         return;
     }
+    const PolyMesh before = *mesh;
     mesh->vertices += added;
     mesh->faces += faces;
+    carry(before, mesh, origins);
 }
 
 // The mesh and count - 1 copies of it, each a step further along.
@@ -88,6 +95,8 @@ void array(PolyMesh *mesh, const Modifier &modifier, const QVector3D &scale, boo
         *cut = true;
         copies = std::max<qint64>(room, 0);
     }
+    const PolyMesh before = *mesh;
+    Origins origins = Origins::same(before);
     mesh->vertices.reserve(vertexCount * (copies + 1));
     mesh->faces.reserve(faceCount * (copies + 1));
     for (qint64 i = 1; i <= copies; ++i) {
@@ -101,7 +110,12 @@ void array(PolyMesh *mesh, const Modifier &modifier, const QVector3D &scale, boo
                 corner += shift;
             mesh->faces << face;
         }
+        for (qsizetype v = 0; v < vertexCount; ++v)
+            origins.addVertex(int(v));
+        for (qsizetype f = 0; f < faceCount; ++f)
+            origins.addFace(int(f));
     }
+    carry(before, mesh, origins);
 }
 
 // The mesh subdivided, at the highest level up to the one asked for whose

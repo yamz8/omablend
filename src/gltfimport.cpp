@@ -1,5 +1,8 @@
 #include "gltfimport.h"
 
+#include "attributes.h"
+#include "texcoords.h"
+
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -234,9 +237,7 @@ PolyMesh baked(PolyMesh mesh, const Place &place) {
     // they face out again.
     const Vector a{place.m[0][0], place.m[1][0], place.m[2][0]}, b{place.m[0][1], place.m[1][1], place.m[2][1]},
         c{place.m[0][2], place.m[1][2], place.m[2][2]};
-    if (dot(cross(a, b), c) < 0)
-        mesh.faces.turnOver();
-    return mesh;
+    return dot(cross(a, b), c) < 0 ? turnedOver(mesh) : mesh;
 }
 
 // glTF's colours are linear, and the scene's sRGB.
@@ -296,6 +297,10 @@ struct Surface {
 struct Part {
     PolyMesh mesh;
     int material = -1;
+    // Texture coordinates for each corner so far, and whether the file gave
+    // any of them.
+    QVector<float> uv;
+    bool hasUv = false;
 };
 
 class Reader {
@@ -336,6 +341,7 @@ private:
     bool isCompressed(int accessor) const;
     bool readPrimitive(const QJsonObject &primitive, const QString &where, QVector<std::array<quint32, 3>> *triangles,
                        const Accessor **positions);
+    const Accessor *textureCoordinatesOf(const QJsonObject &primitive);
     bool readMesh(int index, const QVector<Part> **out);
     const Surface &surface(int index);
     bool local(const QJsonObject &node, const QString &where, Place *place, Vector *signs);
@@ -657,7 +663,7 @@ bool Reader::accessor(int index, const char *type, const Accessor **out) {
         *out = &found->second;
         return true;
     }
-    const int parts = qstrcmp(type, "SCALAR") == 0 ? 1 : qstrcmp(type, "VEC3") == 0 ? 3 : 16;
+    const int parts = qstrcmp(type, "SCALAR") == 0 ? 1 : qstrcmp(type, "VEC2") == 0 ? 2 : qstrcmp(type, "VEC3") == 0 ? 3 : 16;
     Accessor read;
     qint64 component = 0, offset = 0;
     int from = -1;
@@ -802,6 +808,20 @@ bool Reader::readPrimitive(const QJsonObject &primitive, const QString &where, Q
     return true;
 }
 
+// A primitive's first texture coordinates, or null when it has none. Ones
+// that can't be read are gone without: the shape is still worth having.
+const Accessor *Reader::textureCoordinatesOf(const QJsonObject &primitive) {
+    const SceneError before = error;
+    const Accessor *uvs = nullptr;
+    int at = -1;
+    if (!place(primitive.value("attributes").toObject(), "TEXCOORD_0", m_accessors, &at, "its texture coordinates")
+        || (at >= 0 && !isCompressed(at) && !accessor(at, "VEC2", &uvs))) {
+        error = before;
+        return nullptr;
+    }
+    return uvs;
+}
+
 bool Reader::readMesh(int index, const QVector<Part> **out) {
     if (auto found = m_meshData.find(index); found != m_meshData.end()) {
         *out = &found->second;
@@ -825,6 +845,8 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
     QHash<Spot, int> vertexAt;
     Part part;
     auto finish = [&] {
+        if (part.hasUv && !part.mesh.isEmpty())
+            part.mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, part.uv};
         // A corner only of faces left out belongs to none.
         part.mesh = withoutUnusedVertices(part.mesh);
         if (!part.mesh.isEmpty())
@@ -838,6 +860,10 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
         const Accessor *positions = nullptr;
         if (!readPrimitive(primitives[p].toObject(), where, &triangles, &positions))
             return false;
+        const Accessor *uvs = positions ? textureCoordinatesOf(primitives[p].toObject()) : nullptr;
+        if (uvs && uvs->count < positions->count)
+            uvs = nullptr;
+        part.hasUv = part.hasUv || uvs;
         QHash<quint32, int> vertexOf;
         for (const std::array<quint32, 3> &triangle : std::as_const(triangles)) {
             QVector<int> face;
@@ -859,10 +885,17 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
                 }
                 face << *known;
             }
-            if (face[0] == face[1] || face[1] == face[2] || face[2] == face[0])
+            if (face[0] == face[1] || face[1] == face[2] || face[2] == face[0]) {
                 ++droppedFaces;
-            else
-                part.mesh.faces << face;
+                continue;
+            }
+            part.mesh.faces << face;
+            for (quint32 corner : triangle) {
+                // glTF's V runs down the image, and ours up it.
+                const double u = uvs ? uvs->part(corner, 0) : 0, v = uvs ? 1 - uvs->part(corner, 1) : 0;
+                const bool fine = std::abs(u) <= farthest && std::abs(v) <= farthest;
+                part.uv << (fine ? float(u) : 0) << (fine ? float(v) : 0);
+            }
         }
         part.material = materials[p];
         if (!together)

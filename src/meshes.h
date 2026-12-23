@@ -9,6 +9,7 @@
 
 #include <array>
 
+#include "attribute.h"
 #include "facelist.h"
 
 // An object's own shape: welded vertices and polygon faces. Each face lists
@@ -20,9 +21,11 @@
 struct PolyMesh {
     QVector<QVector3D> vertices;
     FaceList faces;
+    // Named values kept with it (see attributes.h).
+    QVector<Attribute> attributes;
 
     bool isEmpty() const { return faces.isEmpty(); }
-    bool operator==(const PolyMesh &other) const { return vertices == other.vertices && faces == other.faces; }
+    bool operator==(const PolyMesh &other) const { return vertices == other.vertices && faces == other.faces && attributes == other.attributes; }
     bool operator!=(const PolyMesh &other) const { return !(*this == other); }
 };
 Q_DECLARE_METATYPE(PolyMesh)

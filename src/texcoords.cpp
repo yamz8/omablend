@@ -1,5 +1,7 @@
 #include "texcoords.h"
 
+#include "attributes.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -112,6 +114,14 @@ bool fitsWrap(const PolyMesh &mesh, const QVector<QVector3D> &points, const QVec
 }
 } // namespace
 
+const Attribute *ownTextureCoordinates(const PolyMesh &mesh) {
+    const Attribute *uv = attributeNamed(mesh, uvName);
+    return uv && uv->on == AttributeOn::Corner && uv->type == AttributeType::Vector2
+            && uv->values.size() == mesh.faces.cornerCount() * 2
+        ? uv
+        : nullptr;
+}
+
 QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const TextureMapping &mapping) {
     QVector<QVector<QVector2D>> result(mesh.faces.size());
     if (mesh.vertices.isEmpty())
@@ -120,6 +130,16 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
     const float size = mapping.size > 0 ? mapping.size : 1;
     const float turn = mapping.rotation * Pi / 180;
     const float cosTurn = std::cos(turn), sinTurn = std::sin(turn);
+    auto rotate = [&](float u, float v) { return QVector2D(u * cosTurn - v * sinTurn, u * sinTurn + v * cosTurn); };
+
+    // Its own, when it has them: a size of 1 lays the image once over 0 to 1.
+    if (const Attribute *own = ownTextureCoordinates(mesh)) {
+        const float *uv = own->values.constData();
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            for (qsizetype c = 0; c < mesh.faces[f].size(); ++c, uv += 2)
+                result[f] << rotate(uv[0] / size, uv[1] / size);
+        return result;
+    }
 
     // The mesh as big as it is in the scene, and its box.
     QVector<QVector3D> points;
@@ -145,7 +165,6 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
     // On a tall cylinder (a table leg) the grain runs along it.
     const bool grainAlong = turned && !mapping.upright && extent.y() > grainRatio * ellipse(radii.x(), radii.z());
 
-    auto rotate = [&](float u, float v) { return QVector2D(u * cosTurn - v * sinTurn, u * sinTurn + v * cosTurn); };
 
     for (int f = 0; f < mesh.faces.size(); ++f) {
         const Face face = mesh.faces[f];

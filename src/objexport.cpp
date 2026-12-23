@@ -128,6 +128,8 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
 
         // What the window draws: the mesh with its modifiers applied.
         const PolyMesh mesh = evaluatedMesh(object);
+        // Its own texture coordinates go along with or without an image.
+        textured = textured || ownTextureCoordinates(mesh);
         obj += "\no " + name + "\nusemtl " + name + "\n";
         for (const QVector3D &p : mesh.vertices) {
             const QVector3D v = model.map(p);

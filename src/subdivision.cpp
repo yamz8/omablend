@@ -1,5 +1,7 @@
 #include "subdivision.h"
 
+#include "attributes.h"
+
 #include <algorithm>
 #include <vector>
 
@@ -48,13 +50,17 @@ bool isCleanFace(const Face &face, int vertexCount) {
 // that is fine is kept as it is (and stays shared with the input), one with
 // neighbouring corners repeated has them merged, and anything else is left
 // out.
-FaceList keptFaces(const PolyMesh &mesh) {
+// from gets which of the mesh's faces each was.
+FaceList keptFaces(const PolyMesh &mesh, std::vector<int> *from = nullptr) {
     const int vertexCount = int(mesh.vertices.size());
     FaceList kept;
     kept.reserve(mesh.faces.size());
-    for (const Face face : mesh.faces) {
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
         if (isCleanFace(face, vertexCount)) {
             kept << face;
+            if (from)
+                from->push_back(f);
             continue;
         }
         QVector<int> merged;
@@ -64,8 +70,11 @@ FaceList keptFaces(const PolyMesh &mesh) {
         // The polygon closes, so its last corner neighbours its first.
         while (merged.size() > 1 && merged.first() == merged.last())
             merged.removeLast();
-        if (isCleanFace(merged, vertexCount))
+        if (isCleanFace(merged, vertexCount)) {
             kept << merged;
+            if (from)
+                from->push_back(f);
+        }
     }
     return kept;
 }
@@ -238,9 +247,42 @@ PolyMesh subdivided(const PolyMesh &mesh, int levels) {
     levels = clampLevels(levels);
     if (levels == 0)
         return mesh;
-    PolyMesh result = subdivideOnce(mesh.vertices, keptFaces(mesh));
-    for (int level = 1; level < levels; ++level)
-        result = subdivideOnce(result.vertices, result.faces);
+    if (mesh.attributes.isEmpty()) {
+        PolyMesh result = subdivideOnce(mesh.vertices, keptFaces(mesh));
+        for (int level = 1; level < levels; ++level)
+            result = subdivideOnce(result.vertices, result.faces);
+        return result;
+    }
+    // The faces that are subdivided, with what they have.
+    PolyMesh result;
+    std::vector<int> from;
+    result.vertices = mesh.vertices;
+    result.faces = keptFaces(mesh, &from);
+    Origins kept;
+    for (int v = 0; v < mesh.vertices.size(); ++v)
+        kept.addVertex(v);
+    for (int f : from)
+        kept.addFace(f);
+    carry(mesh, &result, kept);
+    for (int level = 0; level < levels; ++level) {
+        const PolyMesh before = result;
+        result = subdivideOnce(before.vertices, before.faces);
+        // The new vertices are the old ones, then the edges' middles in the
+        // order of meshEdges(), then the faces'; the new faces are each old
+        // one's corners. Values are blended evenly rather than smoothed as
+        // the shape is, so a texture stays within its bounds.
+        Origins origins;
+        for (int v = 0; v < before.vertices.size(); ++v)
+            origins.addVertex(v);
+        for (const MeshEdge &edge : meshEdges(before))
+            origins.addVertexAmong({edge.a, edge.b});
+        for (int f = 0; f < before.faces.size(); ++f) {
+            origins.addVertexAmong(before.faces.at(f));
+            for (qsizetype c = 0; c < before.faces.at(f).size(); ++c)
+                origins.addFace(f);
+        }
+        carry(before, &result, origins);
+    }
     return result;
 }
 

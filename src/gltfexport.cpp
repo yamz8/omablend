@@ -125,11 +125,14 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
         // texcoords.h), made at its own scale.
         const SceneTexture &texture = object.material.texture;
         const int colorTexture = texture.isSet() ? textureFor(texture.image, false) : -1;
-        const Mesh mesh = colorTexture >= 0 || (texture.isSet() && (textureFor(texture.normalMap(), false) >= 0
+        // A mesh's own coordinates go along whether or not it has a texture,
+        // for the next program to use, and as they are when it has none.
+        const PolyMesh shape = evaluatedMesh(object);
+        const Mesh mesh = colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false) >= 0
                                                                      || textureFor(texture.roughnessMap(), true) >= 0))
-                              ? triangulateTextured(evaluatedMesh(object), drawnShading(object),
+                              ? triangulateTextured(shape, drawnShading(object),
                                                     textureMapping(object.kind, object.scale, texture))
-                              : triangulate(evaluatedMesh(object), drawnShading(object));
+                              : triangulate(shape, drawnShading(object));
         if (!mesh.indices.isEmpty()) {
             const int vertexCount = int(mesh.positions.size());
             qsizetype from = bin.size();

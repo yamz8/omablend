@@ -11,6 +11,7 @@
 #include <limits>
 #include <utility>
 
+#include "attributejson.h"
 #include "environment.h"
 #include "depthoffield.h"
 #include "meshedit.h"
@@ -59,12 +60,16 @@ QJsonObject meshToJson(const PolyMesh &mesh) {
             corners << corner;
         faces << corners;
     }
-    return {{"vertices", vertices}, {"faces", faces}};
+    QJsonObject object{{"vertices", vertices}, {"faces", faces}};
+    if (!mesh.attributes.isEmpty())
+        object.insert("attributes", attributesToJson(mesh));
+    return object;
 }
 
 // A mesh as the file has it, or false for one that isn't whole: a vertex
 // that isn't three numbers, or a face with fewer than three corners, a
-// corner that isn't a vertex, or one corner twice. Vertices no face uses
+// corner that isn't a vertex, or one corner twice, or an attribute that
+// doesn't fit it. Vertices no face uses
 // are dropped, as a mesh has none.
 bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
     const QJsonObject object = value.toObject();
@@ -90,6 +95,9 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
         read.faces << corners;
     }
     if (!isValidMesh(read))
+        return false;
+    QString why;
+    if (object.contains("attributes") && !attributesFromJson(object.value("attributes"), &read, &why))
         return false;
     *mesh = withoutUnusedVertices(read);
     return true;
