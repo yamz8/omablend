@@ -330,6 +330,8 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case MetallicRole: return object.material.metallic;
     case RoughnessRole: return object.material.roughness;
     case EmissionRole: return object.material.emission;
+    case TransmissionRole: return object.material.transmission;
+    case IorRole: return object.material.ior;
     case ShadingRole: return shadingName(drawnShading(m_objects[index.row()]));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
@@ -352,6 +354,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"},
             {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"},
             {MetallicRole, "itemMetallic"}, {RoughnessRole, "itemRoughness"}, {EmissionRole, "itemEmission"},
+            {TransmissionRole, "itemTransmission"}, {IorRole, "itemIor"},
             {ShadingRole, "itemShading"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
@@ -499,6 +502,8 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("metallic", object.material.metallic);
         map.insert("roughness", object.material.roughness);
         map.insert("emission", object.material.emission);
+        map.insert("transmission", object.material.transmission);
+        map.insert("ior", object.material.ior);
         map.insert("shading", shadingName(object.material.shading));
         map.insert("texture", textureStatus(object.material.texture));
         QVariantList modifiers;
@@ -622,7 +627,7 @@ void Backend::insert(int row, const SceneObject &object) {
 
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
-Backend::Snapshot Backend::snapshot() const {
+Backend::Snapshot Backend::whole() const {
     return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing};
 }
 
@@ -630,7 +635,8 @@ Backend::Snapshot Backend::snapshot() const {
 void Backend::record(const Snapshot &before) {
     // A notice is about the change before this one.
     setNotice(0, {});
-    m_undo << before;
+    if (m_keepsHistory)
+        m_undo << before;
     m_redo.clear();
     emit undoChanged();
     updateDirty();
@@ -667,7 +673,7 @@ void Backend::beginDrag(const QSet<int> &ids, bool material, bool pending) {
     setPlaying(false);
     m_dragIds = ids;
     m_materialDrag = material;
-    m_dragStart = snapshot();
+    m_dragStart = whole();
     m_pendingDrag = pending;
     if (pending)
         m_pending = m_objects;
@@ -1028,6 +1034,10 @@ bool withField(SurfaceMaterial material, const QString &field, const QVariant &v
             material.roughness = float(std::clamp(number, 0.0, 1.0));
         else if (field == "emission")
             material.emission = float(std::clamp(number, 0.0, double(SurfaceMaterial::maxEmission)));
+        else if (field == "transmission")
+            material.transmission = float(std::clamp(number, 0.0, 1.0));
+        else if (field == "ior")
+            material.ior = float(std::clamp(number, double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
         else
             return false;
     }

@@ -29,7 +29,7 @@ jobs:
           if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
             source "$RUNNER_TEMP/PKGBUILD"
           else
-            depends=(qt6-base qt6-declarative qt6-quick3d qt6-wayland ffmpeg hicolor-icon-theme)
+            depends=(qt6-base qt6-declarative qt6-quick3d qt6-wayland embree openimagedenoise ffmpeg hicolor-icon-theme)
             makedepends=(cmake)
             checkdepends=(ttf-liberation)
           fi

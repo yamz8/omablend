@@ -62,13 +62,18 @@ every object is already where it is. A parent that isn't in the list, an
 object its own parent, or parents that loop back make the file fail to
 check. Leave it out for an object with no parent.
 
-An object's material is four more optional fields, each left out for its
+An object's material is six more optional fields, each left out for its
 default:
 
 - `"metallic"`: 0 (default) to 1, from plastic to metal.
 - `"roughness"`: 0 to 1, from mirror to matte; 0.6 by default.
 - `"emission"`: 0 (default) up to 1000, how strongly the object glows in its
   own colour; 1 is its colour at full strength.
+- `"transmission"`: 0 (default) to 1, how much light goes through: 1 is clear
+  glass, tinted by the object's colour (white for clear). Give it a low
+  roughness, and render it with `--traced`, which bends light properly.
+- `"ior"`: how strongly glass bends light, 1 to 3: water 1.33, glass 1.5
+  (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),
   `"flat"` (every face faceted) or `"smooth"` (smoothed across every edge).
 
@@ -467,6 +472,15 @@ You may write or edit the file directly. Then:
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
      slicers read as a millimetre, so scale the scene first if that matters.
+
+For a final picture, add `--traced`: light bounces between surfaces, glowing
+objects light what is near them, shadows soften with distance, metal reflects
+the scene and glass (`transmission`) bends what is behind it. It needs no GPU
+and no display, only processor time. Check composition with `look` or a plain
+render first, preview with `--traced --seconds 5 --size 640x360`, and finish
+with `--traced --samples 256`. Light adds up as it bounces, so a closed or
+pale room comes out brighter than in the plain render: read the exposure line
+again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
 
 To render: `omablend render scene.omablend out.png --json` draws the active
 camera's view at the scene's render size (or `--size 640x360`), with each

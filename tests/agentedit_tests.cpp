@@ -105,6 +105,43 @@ class AgentEditTests : public QObject {
     }
 
 private slots:
+    // Modifiers over the limit make less than was asked, and edit says so.
+    void modifiersThatStopShortAreSaid() {
+        Backend backend;
+        const auto levels = [](int first, int second) {
+            const auto subdivision = [](int count) { return QJsonObject{{"type", "subdivision"}, {"levels", count}}; };
+            return QJsonArray{QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", "Pebble"},
+                                          {"modifiers", QJsonArray{subdivision(first), subdivision(second)}}}};
+        };
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(backend, levels(1, 1), &results, &error, &failedAt), qPrintable(error));
+        QCOMPARE(cutShort(backend.storedObjects()), QStringList());
+        QVERIFY2(applyOps(backend, levels(maxSubdivisionLevel, maxSubdivisionLevel), &results, &error, &failedAt), qPrintable(error));
+        QCOMPARE(cutShort(backend.storedObjects()).size(), qsizetype(1));
+    }
+
+    // A scene changed once and thrown away keeps no undo, and is otherwise
+    // the same scene.
+    void aThrowawaySceneKeepsNoHistory() {
+        Backend kept, thrown;
+        thrown.keepNoHistory();
+        const QJsonArray batch{QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", "Box"}},
+                               QJsonObject{{"op", "add"}, {"kind", "sphere"}, {"name", "Ball"}, {"parent", "Box"}},
+                               QJsonObject{{"op", "set"}, {"object", "Box"}, {"position", QJsonArray{1, 2, 3}}},
+                               QJsonObject{{"op", "remove"}, {"object", "Ball"}}};
+        for (Backend *backend : {&kept, &thrown}) {
+            QJsonArray results;
+            QString error;
+            int failedAt = -1;
+            QVERIFY2(applyOps(*backend, batch, &results, &error, &failedAt), qPrintable(error));
+        }
+        QVERIFY(kept.canUndo());
+        QVERIFY(!thrown.canUndo());
+        QCOMPARE(thrown.storedObjects(), kept.storedObjects());
+    }
+
     // Shapes.
 
     void shapesAreMade() {

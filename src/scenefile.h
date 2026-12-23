@@ -43,6 +43,9 @@
 // mesh has a material: a light or a camera that names one of these fields
 // fails to open, as one with a mesh does.
 //
+// Glass is two more, added the same way: "transmission" from 0 to 1, how much
+// light goes through, and "ior" from 1 to 3 (1.5), how strongly it bends.
+//
 // A mesh object's material may also carry a "texture" (see texture.h), an
 // image on its surface with optional normal and roughness maps; only a
 // textured object writes it. Its paths are written as they are held, so

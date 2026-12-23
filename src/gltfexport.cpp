@@ -71,6 +71,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
     // One material for each distinct colour and material together.
     QHash<QString, int> materialOf;
     bool emissiveStrength = false;
+    bool glass = false;
 
     // A buffer view over what was just appended to the buffer.
     // An image's view has no target.
@@ -185,6 +186,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
             const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false) : -1;
             const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true) : -1;
             const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
+                + QString(" %1 %2").arg(surface.transmission).arg(surface.ior)
                 + (texcoords >= 0 ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString());
             auto found = materialOf.constFind(key);
             if (found == materialOf.constEnd()) {
@@ -224,6 +226,14 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                                                      QJsonObject{{"emissiveStrength", shortest(surface.emission)}}}});
                         emissiveStrength = true;
                     }
+                }
+                // Glass, as the transmission and ior extensions have it.
+                if (surface.transmission > 0) {
+                    QJsonObject extensions = material.value("extensions").toObject();
+                    extensions.insert("KHR_materials_transmission", QJsonObject{{"transmissionFactor", shortest(surface.transmission)}});
+                    extensions.insert("KHR_materials_ior", QJsonObject{{"ior", shortest(surface.ior)}});
+                    material.insert("extensions", extensions);
+                    glass = true;
                 }
                 materials << material;
                 found = materialOf.insert(key, int(materials.size() - 1));
@@ -267,8 +277,13 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
         root.insert("samplers", QJsonArray{QJsonObject{{"magFilter", 9729}, {"minFilter", 9987}, {"wrapS", 10497}, {"wrapT", 10497}}});
     put("accessors", accessors);
     put("bufferViews", views);
+    QJsonArray extensions;
     if (emissiveStrength)
-        root.insert("extensionsUsed", QJsonArray{"KHR_materials_emissive_strength"});
+        extensions << "KHR_materials_emissive_strength";
+    if (glass)
+        extensions << "KHR_materials_transmission" << "KHR_materials_ior";
+    if (!extensions.isEmpty())
+        root.insert("extensionsUsed", extensions);
     if (!bin.isEmpty())
         root.insert("buffers", QJsonArray{QJsonObject{{"byteLength", int(bin.size())}}});
     return {root, bin, counted};

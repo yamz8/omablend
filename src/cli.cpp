@@ -2,7 +2,9 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <cmath>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -27,6 +29,7 @@
 #include "stlexport.h"
 #include "exposure.h"
 #include "offscreenrender.h"
+#include "pathtrace.h"
 
 // The command line speaks English, as the tools agents drive do: what it
 // prints is read by scripts, not shown in the window.
@@ -212,6 +215,10 @@ int check(const QStringList &arguments) {
                 entry.insert("metallic", toJson(object.material.metallic));
                 entry.insert("roughness", toJson(object.material.roughness));
                 entry.insert("emission", toJson(object.material.emission));
+                if (object.material.transmission > 0) {
+                    entry.insert("transmission", toJson(object.material.transmission));
+                    entry.insert("ior", toJson(object.material.ior));
+                }
                 entry.insert("shading", shadingName(object.material.shading));
                 if (object.material.texture.isSet())
                     entry.insert("texture", textureReport(object.material.texture, QFileInfo(backend.filePath()).absolutePath()));
@@ -324,6 +331,8 @@ int check(const QStringList &arguments) {
                             .arg(material.roughness)
                             .arg(material.emission)
                             .arg(shadingName(material.shading));
+            if (material.transmission > 0)
+                line += QString("  transmission %1  ior %2").arg(material.transmission).arg(material.ior);
             if (material.texture.isSet())
                 line += "  " + textureText(textureReport(material.texture, QFileInfo(backend.filePath()).absolutePath()));
         }
@@ -558,7 +567,12 @@ int render(const QStringList &arguments) {
                     "the output: shot.png writes shot-0001.png, shot-0002.png and on. An output ending in .mp4, or "
                     "--video, renders the range to an H.264 MP4 at the scene's frame rate through ffmpeg, a "
                     "transparent background laid over the render's colour; its frames are removed after, or kept "
-                    "beside it with --keep-frames (shot.mp4 keeps shot-0001.png ...). Progress goes to stderr.");
+                    "beside it with --keep-frames (shot.mp4 keeps shot-0001.png ...). Progress goes to stderr.\n\n"
+                    "--traced follows light through the scene instead: it bounces between surfaces, glowing objects "
+                    "light what is near them, shadows soften and metal reflects the scene. It needs no GPU and no "
+                    "display, only time: --samples says how many paths each pixel takes (128 unless given; four "
+                    "times as many halve the grain) and --seconds stops a picture there with what it has. The "
+                    "grain left is cleaned away unless --no-denoise.");
     command.scene();
     command.parser.addPositionalArgument("output", "The image to write, ending in .png, or the video, ending in .mp4",
                                          "<out.png|out.mp4>");
@@ -568,6 +582,10 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of A-B", "A-B"});
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
     command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
+    command.parser.addOption({"traced", "Follow light through the scene, on the processor: slower, and true to life"});
+    command.parser.addOption({"samples", "Paths per pixel of a traced render (128 unless given)", "N"});
+    command.parser.addOption({"seconds", "Stop each traced picture after about this long", "S"});
+    command.parser.addOption({"no-denoise", "Leave a traced render's grain as it is"});
     command.parser.process(withFramesValue(arguments));
     const QString output = command.argument(2);
     const bool json = command.parser.isSet("json");
@@ -590,6 +608,27 @@ int render(const QStringList &arguments) {
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
     }
+    const bool traced = command.parser.isSet("traced");
+    PathTrace::Settings trace;
+    for (const char *option : {"samples", "seconds", "no-denoise"})
+        if (!traced && command.parser.isSet(option))
+            return fail(QString("--%1 is for a traced render; add --traced.").arg(option));
+    if (command.parser.isSet("samples")) {
+        bool number = false;
+        trace.samples = command.parser.value("samples").toInt(&number);
+        if (!number || trace.samples < 1 || trace.samples > PathTrace::maxSamples)
+            return fail(QString("--samples takes a number from 1 to %1.").arg(PathTrace::maxSamples));
+    }
+    if (command.parser.isSet("seconds")) {
+        bool number = false;
+        trace.seconds = command.parser.value("seconds").toDouble(&number);
+        if (!number || !(trace.seconds > 0 && trace.seconds <= 86400))
+            return fail("--seconds takes a number of seconds above 0, up to 86400.");
+        // The time is the limit then, unless both are given.
+        if (!command.parser.isSet("samples"))
+            trace.samples = PathTrace::maxSamples;
+    }
+    trace.denoise = !command.parser.isSet("no-denoise");
     const QString rangeText = command.parser.value("frames");
     int first = 0, last = 0;
     const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
@@ -641,6 +680,29 @@ int render(const QStringList &arguments) {
                  "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.";
     };
     const QString camera = objectName(backend, backend.activeCameraId());
+    if (traced && !PathTrace::available())
+        return refuse("This Omablend was built without Embree, which traced renders need; leave out --traced.");
+    trace.size = QSize(backend.renderWidth(), backend.renderHeight());
+    trace.background = backend.renderBackground();
+    trace.transparent = backend.renderTransparent();
+    // The scene as it shows now, traced.
+    const auto drawTraced = [&](bool tell) {
+        const QVector<SceneObject> objects = backend.objects();
+        SceneObject eye;
+        for (const SceneObject &object : objects)
+            if (object.id == backend.activeCameraId())
+                eye = object;
+        QElapsedTimer sinceTold;
+        sinceTold.start();
+        return PathTrace::render(objects, eye, backend.environment(), trace, [&](int done, int total) {
+            if (tell && sinceTold.elapsed() > 5000) {
+                sinceTold.restart();
+                print(stderr, trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
+                                                : QString("Traced %1 of %2 samples").arg(done).arg(total));
+            }
+            return true;
+        });
+    };
 
     if (frames || video) {
         // The frames one by one through one offscreen window, written as
@@ -652,7 +714,14 @@ int render(const QStringList &arguments) {
         QObject::connect(&animation, &AnimationRender::frameRequested, &animation, [&](int at) {
             SceneError::Kind problem = SceneError::None;
             QString detail;
-            const QImage image = renderer.render(&problem, &detail);
+            QImage image;
+            if (traced) {
+                const PathTrace::Result result = drawTraced(false);
+                image = result.image;
+                detail = result.problem;
+            } else {
+                image = renderer.render(&problem, &detail);
+            }
             if (image.isNull()) {
                 animation.failFrame(at, problem == SceneError::RenderNeedsGpu ? AnimationRender::NeedsGpu
                                                                               : AnimationRender::RenderFailed,
@@ -742,7 +811,15 @@ int render(const QStringList &arguments) {
     if (!environment.isStudio())
         EnvironmentProbe::bakedFile(environment.kind, environment.image, environment.sunHeight, &imageProblem);
     OffscreenRenderer renderer(&backend);
-    const QImage image = renderer.render(&problem, &detail);
+    PathTrace::Result tracedResult;
+    QImage image;
+    if (traced) {
+        tracedResult = drawTraced(true);
+        image = tracedResult.image;
+        detail = tracedResult.problem;
+    } else {
+        image = renderer.render(&problem, &detail);
+    }
     if (problem == SceneError::RenderNeedsGpu)
         return refuse(gpuMessage(detail));
     if (image.isNull()) {
@@ -762,7 +839,9 @@ int render(const QStringList &arguments) {
     // frame is drawn with the plain background instead, which tells it from
     // the scene, so a bright sky is never counted as blown out.
     const bool backdrop = environment.visible && !backend.renderTransparent();
-    if (glows || backdrop)
+    if (traced)
+        withoutGlow = tracedResult.withoutGlow;
+    else if (glows || backdrop)
         withoutGlow = renderer.render(image.size(), {{"glowOff", glows}, {"backdropOff", backdrop}}, &problem, &detail);
     Exposure exposure = measureExposure(image, backend.renderBackground(), backend.renderTransparent(), withoutGlow);
     exposure.glowLeftOut = glows;
@@ -784,6 +863,11 @@ int render(const QStringList &arguments) {
                            {"lights", lights.join(" and ")},
                            {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
                            {"exposure", exposure.toJson()}};
+        if (traced)
+            result.insert("traced", QJsonObject{{"samples", tracedResult.samples},
+                                                {"seconds", std::round(tracedResult.seconds * 10) / 10},
+                                                {"noise", std::round(tracedResult.noise * 10000) / 10000},
+                                                {"denoised", tracedResult.denoised}});
         if (one)
             result.insert("frame", frame);
         if (environment != Environment())
@@ -797,6 +881,12 @@ int render(const QStringList &arguments) {
                           .arg(image.width())
                           .arg(image.height())
                           .arg(one ? QString(", frame %1").arg(frame) : QString()));
+        if (traced)
+            print(stdout, QString("Traced: %1 samples in %2 s, grain %3%%4")
+                              .arg(tracedResult.samples)
+                              .arg(tracedResult.seconds, 0, 'f', 1)
+                              .arg(tracedResult.noise * 100, 0, 'f', 2)
+                              .arg(tracedResult.denoised ? " before it was cleaned" : ""));
         print(stdout, exposure.line());
         if (const QString advice = exposure.advice(); !advice.isEmpty())
             print(stdout, advice);

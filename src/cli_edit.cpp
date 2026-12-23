@@ -141,6 +141,7 @@ int editCommand(const QStringList &arguments) {
     // While a window has it open, the scene is the window's.
     bool inWindow = false;
     Backend backend;
+    backend.keepNoHistory();
     if (fresh) {
         if (QFileInfo::exists(path))
             return failWith(QString("%1 exists already; leave out --new to edit it.").arg(path), {{"file", file}});
@@ -233,6 +234,7 @@ int editCommand(const QStringList &arguments) {
                    {"applied", int(ops.size())},
                    {"results", results},
                    {"objects", backend.count()},
-                   {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields()))}},
+                   {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
+                                                              + cutShort(backend.storedObjects()))}},
                   target, write);
 }

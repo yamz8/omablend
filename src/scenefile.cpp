@@ -99,6 +99,7 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
 const QStringList rootFields{"format", "version", "objects", "render", "environment", "animation"};
 const QStringList objectFields{"name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
+                               "transmission", "ior",
                                "texture",   "modifiers", "parent",  "tracks",   "light",   "camera"};
 const QStringList lightFields{"strength", "angle", "shadows"};
 const QStringList cameraFields{"fov", "active", "focus", "blur"};
@@ -640,6 +641,10 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
             entry.insert("roughness", shortest(material.roughness));
         if (material.emission != plain.emission)
             entry.insert("emission", shortest(material.emission));
+        if (material.transmission != plain.transmission)
+            entry.insert("transmission", shortest(material.transmission));
+        if (material.ior != plain.ior)
+            entry.insert("ior", shortest(material.ior));
         if (material.shading != plain.shading)
             entry.insert("shading", shadingName(material.shading));
         if (material.texture.isSet())
@@ -780,6 +785,10 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad("roughness");
         if (!readNumber("emission", 0, SurfaceMaterial::maxEmission, &object.material.emission))
             return bad("emission");
+        if (!readNumber("transmission", 0, 1, &object.material.transmission))
+            return bad("transmission");
+        if (!readNumber("ior", SurfaceMaterial::minIor, SurfaceMaterial::maxIor, &object.material.ior))
+            return bad("ior");
         if (entry.contains("shading")
             && (!entry.value("shading").isString()
                 || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
@@ -795,7 +804,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
                 return bad("mesh");
-            for (const char *field : {"metallic", "roughness", "emission", "shading", "texture"})
+            for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"})
                 if (entry.contains(field))
                     return bad(field);
             object.scale = {1, 1, 1};

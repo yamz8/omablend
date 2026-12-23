@@ -84,6 +84,8 @@ Item {
                 required property bool itemVisible
                 required property real itemRoughness
                 required property real itemEmission
+                required property real itemTransmission
+                required property real itemIor
                 required property string itemShading
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
@@ -97,6 +99,8 @@ Item {
                     color: index < look.colors.length ? look.colors[index] : itemColor
                     roughness: itemRoughness
                     emission: itemEmission
+                    transmission: itemTransmission
+                    ior: itemIor
                 }
             }
         }

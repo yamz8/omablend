@@ -2,8 +2,9 @@
 
 # Omablend
 
-Omablend is a small 3D modeler for Omarchy, driven from the keyboard the way
-Blender is: add primitives, move, rotate and scale them with G, R and S, shape
+Omablend is an agent-first 3D studio for Omarchy: you and your coding agent
+model, light, animate and render the same scene, at the same time. You drive
+it from the keyboard the way you would Blender: add primitives, move, rotate and scale them with G, R and S, shape
 their meshes in edit mode, give them materials, light the scene, and render a
 camera's view to a PNG. A scene is one readable `.omablend` JSON file, and
 coding agents work on it from the command line, on the same scene you have
@@ -34,6 +35,9 @@ It does:
 - Sun, point and spot lights, and cameras; looking through the active camera.
 - Rendering the camera's view to PNG, with the materials, shadows, ambient
   occlusion and a glow around emissive objects.
+- Traced renders, `omablend render --traced`: light bounces, glowing objects
+  light the room, shadows soften, metal reflects the scene and glass bends
+  what is behind it. They need no GPU and no display.
 - glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`) and STL.
 - Work not saved is kept through a crash, and a scene changed by another
@@ -42,8 +46,9 @@ It does:
   strength, a camera's field of view and whether it is shown.
 
 It doesn't do booleans or bevels as modifiers, skeletal animation or curve
-editing, UV mapping, sculpting, or any rendering beyond the real-time one
-above. Imported models leave their textures behind.
+editing, UV mapping or sculpting, and traced renders are made from the command line,
+not yet in the window. Imported models leave their textures behind. Where it
+is going is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 

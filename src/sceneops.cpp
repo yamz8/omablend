@@ -93,6 +93,8 @@ QVector<Field> lookFields() {
         {"metallic", Type::Number, 0, 1, "mesh; default 0"},
         {"roughness", Type::Number, 0, 1, "mesh; default 0.6"},
         {"emission", Type::Number, 0, SurfaceMaterial::maxEmission, "mesh; glow in its own colour, default 0"},
+        {"transmission", Type::Number, 0, 1, "mesh; 1 is clear glass tinted by its colour, default 0; use a low roughness"},
+        {"ior", Type::Number, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, "mesh; how strongly glass bends light: water 1.33, glass 1.5 (default), diamond 2.4"},
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
         {"texture", Type::Texture, 0, 0,
          "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\"}; "
@@ -1060,7 +1062,7 @@ QString nameOf(const SceneObject &object) { return quoted(object.name); }
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
@@ -1450,6 +1452,10 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             const double value = op.value(field).toDouble();
             channel(field, field, {float(value), 0, 0}, [&] { backend.setMaterial({id}, field, value); });
         }
+        // Glass has no channel to key.
+        for (const QString field : {"transmission", "ior"})
+            if (op.contains(field))
+                backend.setMaterial({id}, field, op.value(field).toDouble());
         const double strength = op.value("strength").toDouble();
         channel("strength", "strength", {float(strength), 0, 0}, [&] { backend.setStrength({id}, strength); });
         const float lit = brightnessStrength.value(id);
@@ -2028,6 +2034,20 @@ QString sentence(const QString &text) {
     return result;
 }
 } // namespace
+
+QStringList cutShort(const QVector<SceneObject> &objects) {
+    QStringList sentences;
+    for (const SceneObject &object : objects) {
+        bool cut = false;
+        if (!object.modifiers.isEmpty())
+            evaluatedMesh(object, &cut);
+        if (cut)
+            sentences << QString("%1's modifiers stop short: they would make more than %2 faces. Use fewer levels or copies, or a lighter mesh.")
+                             .arg(object.name)
+                             .arg(maxEvaluatedFaces);
+    }
+    return sentences;
+}
 
 bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt) {
     *failedAt = -1;

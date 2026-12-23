@@ -18,6 +18,8 @@ Q3D.PrincipledMaterial {
     property color color: "#b8bcc4"
     property real metallic: 0
     property real emission: 0
+    property real transmission: 0
+    property real ior: 1.5
     // The object's itemTexture: {"image", "normal", "roughness"} as paths
     // or builtins, "" for none, or empty for no texture. Its coordinates
     // are the geometry's (see MeshGeometry).
@@ -34,6 +36,10 @@ Q3D.PrincipledMaterial {
     baseColor: color
     metalness: viewMode === "material" ? metallic : 0
     emissiveFactor: Qt.vector3d(linear(color.r) * emission, linear(color.g) * emission, linear(color.b) * emission)
+    // Glass shows what is behind it, a little bent. The traced render does
+    // it in full.
+    transmissionFactor: viewMode === "material" ? transmission : 0
+    indexOfRefraction: ior
     opacity: viewMode === "wireframe" ? 0 : 1
     // A plane is seen from below as well.
     cullMode: Q3D.Material.NoCulling

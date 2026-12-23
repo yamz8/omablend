@@ -901,6 +901,12 @@ const Surface &Reader::surface(int index) {
         out.material.metallic = mapped && metallic == 1 ? 0 : float(metallic);
         out.material.roughness = mapped && roughness == 1 ? SurfaceMaterial::defaultRoughness : float(roughness);
 
+        const QJsonObject extensions = entry.value("extensions").toObject();
+        out.material.transmission = float(std::clamp(
+            extensions.value("KHR_materials_transmission").toObject().value("transmissionFactor").toDouble(0), 0.0, 1.0));
+        out.material.ior = float(std::clamp(extensions.value("KHR_materials_ior").toObject().value("ior").toDouble(SurfaceMaterial::defaultIor),
+                                            double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
+
         // An object glows in its own colour. A glow of the colour's own hue
         // is so many times it; another hue takes the colour over when it is
         // the brighter of the two, as for a lamp that is black but for its
@@ -934,7 +940,6 @@ const Surface &Reader::surface(int index) {
             return std::any_of(keys.cbegin(), keys.cend(), [](const QString &key) { return key.endsWith("Texture"); });
         };
         m_left.textures = m_left.textures || hasTexture(entry) || hasTexture(pbr);
-        const QJsonObject extensions = entry.value("extensions").toObject();
         for (const QJsonValue &extension : extensions)
             m_left.textures = m_left.textures || hasTexture(extension.toObject());
     }

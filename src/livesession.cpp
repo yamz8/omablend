@@ -183,6 +183,7 @@ QJsonObject LiveSession::answer(const QJsonObject &request) {
 QJsonObject LiveSession::edit(const QJsonObject &request) {
     const QJsonArray ops = request.value("ops").toArray();
     Backend copy;
+    copy.keepNoHistory();
     copy.startFrom(*m_backend);
     QJsonArray results;
     QString error;
@@ -198,7 +199,8 @@ QJsonObject LiveSession::edit(const QJsonObject &request) {
     m_backend->takeFrom(copy, int(ops.size()));
     // Saving says nothing in the window, so the notice of the edit stays.
     const bool saved = clean && m_backend->save();
-    return {{"ok", true}, {"applied", int(ops.size())}, {"results", results}, {"objects", m_backend->count()}, {"saved", saved}};
+    return {{"ok", true}, {"applied", int(ops.size())}, {"results", results}, {"objects", m_backend->count()}, {"saved", saved},
+            {"warnings", QJsonArray::fromStringList(cutShort(m_backend->storedObjects()))}};
 }
 
 QJsonObject LiveSession::select(const QJsonObject &request) {

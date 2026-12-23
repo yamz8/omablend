@@ -8,7 +8,10 @@ QStringList lightKinds() { return {"sun", "point", "spot"}; }
 
 QStringList lightAndCameraKinds() { return lightKinds() << cameraKind; }
 
-bool isLightKind(const QString &kind) { return lightKinds().contains(kind); }
+// Asked of every object after every change, so it makes no list to look in.
+bool isLightKind(const QString &kind) {
+    return kind == QLatin1String("sun") || kind == QLatin1String("point") || kind == QLatin1String("spot");
+}
 
 bool isCameraKind(const QString &kind) { return kind == cameraKind; }
 

@@ -142,6 +142,8 @@ Q3D.View3D {
             required property real itemMetallic
             required property real itemRoughness
             required property real itemEmission
+            required property real itemTransmission
+            required property real itemIor
             required property string itemShading
             required property var itemTexture
 
@@ -166,6 +168,8 @@ Q3D.View3D {
                 metallic: itemMetallic
                 roughness: itemRoughness
                 emission: view.glowOff ? 0 : itemEmission
+                transmission: itemTransmission
+                ior: itemIor
                 texture: itemTexture
             }
         }

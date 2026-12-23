@@ -36,6 +36,12 @@ struct SurfaceMaterial {
     float metallic = 0;
     float roughness = defaultRoughness;
     float emission = 0;
+    // How much light goes through rather than being scattered, 0 for none to
+    // 1 for clear glass, tinted by the colour; and how strongly it bends
+    // there: 1 not at all, water 1.33, glass 1.5, diamond 2.4.
+    static constexpr float defaultIor = 1.5f, minIor = 1, maxIor = 3;
+    float transmission = 0;
+    float ior = defaultIor;
     Shading shading = Shading::Auto;
     // An image on the surface (see texture.h); unset for none.
     SceneTexture texture;
@@ -43,7 +49,8 @@ struct SurfaceMaterial {
     bool isDefault() const { return *this == SurfaceMaterial(); }
     bool operator==(const SurfaceMaterial &other) const {
         return metallic == other.metallic && roughness == other.roughness && emission == other.emission
-            && shading == other.shading && texture == other.texture;
+            && transmission == other.transmission && ior == other.ior && shading == other.shading
+            && texture == other.texture;
     }
     bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
 };
@@ -323,8 +330,14 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(QVariantMap channelKeys READ channelKeys NOTIFY frameKeysChanged)
 
 public:
+    // A scene changed once and thrown away (the command line's, or the copy a
+    // window tries an edit on) needs no undo. A step holds the whole list of
+    // objects, so thousands of operations on thousands of objects would take
+    // gigabytes for steps nobody can take back.
+    void keepNoHistory() { m_keepsHistory = false; }
+
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
-                MetallicRole, RoughnessRole, EmissionRole, ShadingRole,
+                MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
                 ParentRole, ParentNameRole, TextureRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
@@ -878,7 +891,11 @@ private:
     QString copyName(const QString &name) const;
     QString uniqueName(const QString &base) const;
     void insert(int row, const SceneObject &object);
-    Snapshot snapshot() const;
+    // The scene as it stands; and the same for an undo step, which is empty
+    // where no history is kept.
+    Snapshot whole() const;
+    Snapshot snapshot() const { return m_keepsHistory ? whole() : Snapshot(); }
+    bool m_keepsHistory = true;
     void record(const Snapshot &before);
     void finishDrag();
     void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);

@@ -1,4 +1,4 @@
-// omablend — a small 3D scene modeler: add primitives, move, rotate and
+// omablend — 3D modelling, animation and rendering for people and agents: add primitives, move, rotate and
 // scale them from the keyboard, and save or export the scene.
 
 #include <QGuiApplication>

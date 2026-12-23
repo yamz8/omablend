@@ -20,6 +20,19 @@ target_include_directories(omablend_core PUBLIC src)
 target_link_libraries(omablend_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::DBus)
 target_compile_options(omablend_core PUBLIC -Wall -Wextra)
+# Traced renders (pathtrace.h): Embree finds what a ray meets and Open Image
+# Denoise cleans the grain. Without them the app builds and says so.
+find_package(embree 4 CONFIG QUIET)
+if(embree_FOUND)
+  target_link_libraries(omablend_core PRIVATE embree)
+  target_compile_definitions(omablend_core PRIVATE OMABLEND_EMBREE)
+  find_package(OpenImageDenoise 2 CONFIG QUIET)
+  if(OpenImageDenoise_FOUND)
+    target_link_libraries(omablend_core PRIVATE OpenImageDenoise)
+    target_compile_definitions(omablend_core PRIVATE OMABLEND_OIDN)
+  endif()
+endif()
+message(STATUS "Traced renders: ${embree_FOUND}, denoised: ${OpenImageDenoise_FOUND}")
 # The studio image, baked already prefiltered (tools/bake-studio-probe.py):
 # 4 MB, so it is compiled once here rather than into every binary that
 # carries resources.qrc.
@@ -112,8 +125,8 @@ target_link_libraries(cli_tests PRIVATE omablend_core Qt6::Test)
 add_dependencies(cli_tests omablend)
 add_test(NAME cli_tests COMMAND cli_tests)
 # The agent's commands, each tested against the built binary and its own
-# functions: edit, describe and look.
-foreach(test agentedit_tests describe_tests look_tests)
+# functions: edit, describe, look and the traced render.
+foreach(test agentedit_tests describe_tests look_tests pathtrace_tests)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_dependencies(${test} omablend)

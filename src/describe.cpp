@@ -679,6 +679,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                      {"metallic", typed(object.material.metallic)},
                                      {"roughness", typed(object.material.roughness)},
                                      {"emission", typed(object.material.emission)},
+                                     {"transmission", typed(object.material.transmission)},
+                                     {"ior", typed(object.material.ior)},
                                      {"shading", shadingName(object.material.shading)},
                                      {"texture", textureReport(object.material.texture, QFileInfo(file).absolutePath())}});
         } else {
