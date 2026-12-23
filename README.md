@@ -45,8 +45,8 @@ It does:
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do booleans or bevels as modifiers, skeletal animation or curve
-editing, UV mapping or sculpting, and traced renders are made from the command line,
+It doesn't do booleans or bevels as modifiers, skeletal animation, curve
+editing or sculpting, and traced renders are made from the command line,
 not yet in the window. Imported models leave their textures behind. Where it
 is going is in [docs/roadmap.md](docs/roadmap.md).
 

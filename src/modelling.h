@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include "unwrap.h"
 #include "backend.h"
 #include "meshboolean.h"
 #include "meshshape.h"
@@ -14,6 +15,10 @@
 // result put back at the mesh's own size, so a bevel on a cube stretched into
 // a table top is as wide along it as across it.
 ShapeResult shapedAtScale(const SceneObject &object, const std::function<ShapeResult(const PolyMesh &)> &shape);
+
+// The object's mesh laid out for a texture as large as the object shows it,
+// so the image isn't stretched where its scale is uneven.
+Unwrapped unwrappedAtScale(const SceneObject &object, const UnwrapOptions &options = {});
 
 // The edges where two faces meet at more than this many degrees: what "the
 // edges" of a thing usually means, and never the seams of a smooth surface.

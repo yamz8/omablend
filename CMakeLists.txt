@@ -72,6 +72,12 @@ target_link_libraries(attribute_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME attribute_tests COMMAND attribute_tests)
 set_tests_properties(attribute_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Unwrapping: many shapes, each laid flat and looked over.
+add_executable(unwrap_tests tests/unwrap_tests.cpp)
+target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME unwrap_tests COMMAND unwrap_tests)
+set_tests_properties(unwrap_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Interchange: OBJ import, glTF and STL export, and the window's keys for them.
 add_executable(interchange_tests tests/interchange_tests.cpp src/resources.qrc)
 target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)

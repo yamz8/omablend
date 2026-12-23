@@ -1,5 +1,8 @@
 #include "viewportgeometry.h"
 
+#include "attributes.h"
+#include "unwrap.h"
+
 #include <QVector3D>
 #include <QVector>
 #include <QtMath>
@@ -262,6 +265,16 @@ void EditOverlayGeometry::rebuild() {
         if (vertexMode)
             vertices = m_backend->elements().vertices;
     }
+    const bool seams = m_part == "seams";
+    if (object && seams) {
+        const ::Attribute *marks = attributeNamed(mesh, seamName);
+        if (marks && marks->on == AttributeOn::Edge && marks->width() == 1) {
+            const QVector<MeshEdge> all = meshEdges(mesh);
+            for (qsizetype i = 0; i < all.size(); ++i)
+                if (marks->values[i] != 0)
+                    chosenEdges.insert(all[i]);
+        }
+    }
     if (!m_empty && mode == m_mode && mesh == m_mesh && vertices == m_vertices && faces == m_faces && chosenEdges == m_edges)
         return;
     // With the same elements to draw, only where they are is new.
@@ -316,7 +329,7 @@ void EditOverlayGeometry::rebuild() {
     } else {
         QVector<MeshEdge> edges;
         QVector<int> squares;
-        if (chosen) {
+        if (chosen || seams) {
             edges = QVector<MeshEdge>(chosenEdges.cbegin(), chosenEdges.cend());
             squares = QVector<int>(vertices.cbegin(), vertices.cend());
         } else if (object) {

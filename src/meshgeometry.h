@@ -54,6 +54,9 @@ private:
     void rebuild();
     bool follow();
     void draw(const Mesh &triangles);
+    // Its own texture coordinates as they are drawn, a corner after another,
+    // when it has a texture laid by them.
+    QVector<QVector2D> m_uvs;
 
     PolyMesh m_mesh;
     Shading m_shading = Shading::Auto;

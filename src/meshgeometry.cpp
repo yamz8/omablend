@@ -8,7 +8,11 @@ void MeshGeometry::setMesh(const QVariant &value) {
         return;
     // The same faces with vertices moved, as dragging them gives: large ones
     // are followed rather than made anew. A small one is as quick to remake.
-    const bool dragged = m_built && !textured() && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
+    // A texture laid by the mesh's shape shifts as that does, all over; one
+    // laid by its own coordinates goes with it.
+    const bool stays = !textured()
+        || (ownTextureCoordinates(mesh) && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh));
+    const bool dragged = m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
         && mesh.faces == m_mesh.faces;
     m_mesh = mesh;
     m_built = true;
@@ -67,7 +71,7 @@ void MeshGeometry::setObjectScale(const QVector3D &scale) {
 // written, unless there are more positions than there were.
 bool MeshGeometry::follow() {
     const qsizetype before = m_live.drawn().positions.size();
-    const bool partly = m_live.update(m_mesh, m_shading) && m_isLive;
+    const bool partly = m_live.update(m_mesh, m_shading, m_uvs) && m_isLive;
     const Mesh &surface = m_live.drawn();
     if (!partly || surface.positions.size() != before) {
         draw(surface);
@@ -81,9 +85,16 @@ bool MeshGeometry::follow() {
     QVector3D low = boundsMin(), high = boundsMax();
     for (int i : m_live.changedPositions()) {
         const QVector3D &p = surface.positions[i], &n = surface.normals[i];
-        float *out = all + qsizetype(i) * 6;
+        float *out = all + qsizetype(i) * (m_uvs.isEmpty() ? 6 : 14);
         *out++ = p.x(), *out++ = p.y(), *out++ = p.z();
         *out++ = n.x(), *out++ = n.y(), *out++ = n.z();
+        if (!m_uvs.isEmpty()) {
+            const QVector2D &t = surface.texcoords[i];
+            const QVector3D &tangent = surface.tangents[i], &binormal = surface.binormals[i];
+            *out++ = t.x(), *out++ = t.y();
+            *out++ = tangent.x(), *out++ = tangent.y(), *out++ = tangent.z();
+            *out++ = binormal.x(), *out++ = binormal.y(), *out++ = binormal.z();
+        }
         low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
         high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
     }
@@ -99,6 +110,7 @@ bool MeshGeometry::follow() {
 
 void MeshGeometry::rebuild() {
     m_isLive = false;
+    m_uvs.clear();
     Mesh triangles;
     if (textured()) {
         TextureMapping mapping;
@@ -107,7 +119,14 @@ void MeshGeometry::rebuild() {
         mapping.size = m_texture.value("size").toFloat();
         mapping.rotation = m_texture.value("rotation").toFloat();
         mapping.upright = m_texture.value("upright").toBool();
-        triangles = triangulateTextured(m_mesh, m_shading, mapping);
+        const QVector<QVector<QVector2D>> laid = textureCoordinates(m_mesh, mapping);
+        triangles = triangulate(m_mesh, m_shading, laid);
+        // Kept for a drag to go on from.
+        if (ownTextureCoordinates(m_mesh)) {
+            m_uvs.reserve(m_mesh.faces.cornerCount());
+            for (const QVector<QVector2D> &face : laid)
+                m_uvs += face;
+        }
     } else {
         triangles = triangulate(m_mesh, m_shading);
     }

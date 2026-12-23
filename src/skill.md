@@ -646,6 +646,13 @@ degrees):
   (see "Attributes" below): `object(s)`, `name`, and to make one, `on` and
   `type`; then `value` (one for all of `faces`, `edges` or `points`, or for
   the whole mesh), `values` (one for each), or `"remove": true`.
+- `unwrap`: `object(s)`, `angle`, `margin`. Lays the mesh out flat as its
+  `uv` (see "Attributes"), so any shape takes a texture without stretching.
+  The result's `unwrapped` gives `islands`, `coverage` (how much of the image
+  is used, 0 to 1) and `stretch` (1 is none; over about 1.2 shows). To choose
+  where it parts, mark edges first with an `attribute` named `seam`, a `flag`
+  on `edge`: a tube wants both rims and one line along its back. Unwrap last,
+  after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: `file` (.glb, .gltf or .obj, relative to the scene's folder),
   `position`, `rotation`, `scale` (one number), `name`, `parent`. The result's
   `leftOut` says what didn't come in (textures, skins, animation).

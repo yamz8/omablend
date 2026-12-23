@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include "attributes.h"
+
 #include <QRegularExpression>
 #include <QBuffer>
 #include <QDir>
@@ -376,6 +378,7 @@ QString Backend::error() const {
     case SceneError::NotAScene: return tr("%1 is not an Omablend scene.").arg(arg(0));
     case SceneError::NewerVersion: return tr("%1 was saved by a newer version of Omablend.").arg(arg(0));
     case SceneError::UnknownKind: return tr("%1: object %2 is a %3, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2));
+    case SceneError::BadMesh: return tr("%1: object %2 has no valid mesh: %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::BadField: return tr("%1: object %2 has no valid %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::SaveFailed: return tr("Could not save %1: %2").arg(arg(0), arg(1));
     case SceneError::ChangedOnDisk: return tr("%1 was changed by another program since it was opened. Nothing was saved.").arg(arg(0));
@@ -2192,6 +2195,37 @@ bool Backend::subdivideElements() {
     else
         elements.faces = made;
     setEditedMesh(mesh, elements);
+    return true;
+}
+
+bool Backend::toggleSeams() {
+    const SceneObject *object = editedStored();
+    const QSet<MeshEdge> chosen = coveredEdges();
+    if (!object || chosen.isEmpty())
+        return false;
+    PolyMesh mesh = object->mesh;
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    Attribute seams{seamName, AttributeOn::Edge, AttributeType::Flag, QVector<float>(edges.size(), 0)};
+    if (const Attribute *old = attributeNamed(mesh, seamName); old && old->isLike(seams))
+        seams.values = old->values;
+    const bool mark = std::any_of(chosen.cbegin(), chosen.cend(), [&](const MeshEdge &edge) { return seams.values[edgeNumber(edges, edge)] == 0; });
+    for (const MeshEdge &edge : chosen)
+        seams.values[edgeNumber(edges, edge)] = mark ? 1 : 0;
+    mesh.attributes.removeIf([](const Attribute &old) { return old.name == seamName; });
+    if (seams.values.contains(1.0f))
+        mesh.attributes << seams;
+    setEditedMesh(mesh, m_elements);
+    return true;
+}
+
+bool Backend::unwrap() {
+    const SceneObject *object = editedStored();
+    if (!object)
+        return false;
+    const Unwrapped result = unwrappedAtScale(*object);
+    if (!result.ok() || result.mesh == object->mesh)
+        return false;
+    setEditedMesh(result.mesh, m_elements);
     return true;
 }
 

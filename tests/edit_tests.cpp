@@ -810,8 +810,8 @@ private slots:
         Backend backend;
         const int kept = backend.add("cone");
         QVERIFY(!backend.open(dir.filePath("bad.omablend")));
-        QCOMPARE(backend.errorKind().kind, SceneError::BadField);
-        QCOMPARE(backend.errorKind().args.last(), QString("mesh"));
+        QCOMPARE(backend.errorKind().kind, SceneError::BadMesh);
+        QVERIFY(!backend.errorKind().args.last().isEmpty()); // What is wrong.
         // Nothing changed.
         QCOMPARE(backend.count(), 1);
         QCOMPARE(backend.objects()[0].id, kept);
@@ -1224,32 +1224,93 @@ private slots:
         }
     }
 
+    void aTexturedSurfaceFollowsADragToo() {
+        // With coordinates of its own, parted along every fourth face's
+        // border as a seam parts them.
+        const PolyMesh start = subdivided(makePrimitive("cube"), 3);
+        QVector<QVector2D> uvs;
+        QVector<QVector<QVector2D>> byFace;
+        for (int f = 0; f < start.faces.size(); ++f) {
+            QVector<QVector2D> face;
+            for (int v : start.faces.at(f)) {
+                const QVector3D &p = start.vertices[v];
+                face << QVector2D(p.x() + p.z() * 0.3f + (f % 4 == 0 ? 3 : 0), p.y() - p.z() * 0.6f);
+            }
+            uvs += face;
+            byFace << face;
+        }
+        PolyMesh mesh = start;
+        LiveSurface live;
+        QVERIFY(!live.update(mesh, Shading::Auto, uvs));
+        for (int step = 0; step < 40; ++step) {
+            mesh.vertices[step * 37 % mesh.vertices.size()] += QVector3D(0.02f, -0.01f, 0.03f) * float(step % 3 - 1);
+            QVERIFY(live.update(mesh, Shading::Auto, uvs));
+            const Mesh &a = live.drawn(), b = triangulate(mesh, Shading::Auto, byFace);
+            QCOMPARE(a.faceOf, b.faceOf);
+            QCOMPARE(a.tangents.size(), a.positions.size());
+            for (qsizetype i = 0; i < b.indices.size(); ++i) {
+                const quint32 x = a.indices[i], y = b.indices[i];
+                QCOMPARE(a.positions[x], b.positions[y]);
+                QCOMPARE(a.texcoords[x], b.texcoords[y]);
+                QVERIFY((a.normals[x] - b.normals[y]).length() < 1e-4f);
+                QVERIFY2((a.tangents[x] - b.tangents[y]).length() < 1e-2f, qPrintable(QString("step %1 index %2").arg(step).arg(i)));
+                QVERIFY((a.binormals[x] - b.binormals[y]).length() < 1e-2f);
+            }
+        }
+        // Other coordinates are not gone on from.
+        uvs[0] += QVector2D(1, 0);
+        QVERIFY(!live.update(mesh, Shading::Auto, uvs));
+    }
+
+    void theDrawnSurfaceFollowsADrag_data() {
+        QTest::addColumn<bool>("textured");
+        QTest::newRow("plain") << false;
+        QTest::newRow("textured") << true;
+    }
     void theDrawnSurfaceFollowsADrag() {
+        QFETCH(bool, textured);
         // What reaches the graphics card, patched, says the same as one
         // built from nothing.
         PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
         QVERIFY(mesh.faces.size() >= 1000);
+        const QVariantMap texture{{"image", "builtin:checker"}, {"size", 0.5}, {"rotation", 30}};
+        if (textured) {
+            Attribute uv{"uv", AttributeOn::Corner, AttributeType::Vector2, {}};
+            for (const Face face : std::as_const(mesh.faces))
+                for (int v : face)
+                    uv.values << mesh.vertices[v].x() + mesh.vertices[v].z() << mesh.vertices[v].y();
+            mesh.attributes << uv;
+        }
         MeshGeometry followed;
+        if (textured)
+            followed.setTexture(texture);
         followed.setMesh(QVariant::fromValue(mesh));
-        const auto corners = [](const MeshGeometry &geometry) {
+        const int floats = textured ? 14 : 6;
+        const auto corners = [floats](const MeshGeometry &geometry) {
             const QByteArray points = geometry.vertexData(), order = geometry.indexData();
             const auto *p = reinterpret_cast<const float *>(points.constData());
             const auto *index = reinterpret_cast<const quint32 *>(order.constData());
             QVector<QVector3D> out;
             for (qsizetype i = 0; i < order.size() / 4; ++i)
-                out << QVector3D(p[index[i] * 6], p[index[i] * 6 + 1], p[index[i] * 6 + 2]);
+                for (int k = 0; k < floats; k += k == 6 ? 2 : 3)
+                    out << QVector3D(p[index[i] * floats + k], p[index[i] * floats + k + 1], k == 6 ? 0 : p[index[i] * floats + k + 2]);
             return out;
         };
         for (int step = 0; step < 20; ++step) {
             mesh.vertices[step * 7] += QVector3D(0.1f, 0.2f, -0.1f);
             followed.setMesh(QVariant::fromValue(mesh));
             MeshGeometry fresh;
+            if (textured)
+                fresh.setTexture(texture);
             fresh.setMesh(QVariant::fromValue(mesh));
-            QVERIFY(corners(followed) == corners(fresh));
+            const QVector<QVector3D> a = corners(followed), b = corners(fresh);
+            QCOMPARE(a.size(), b.size());
+            for (qsizetype i = 0; i < a.size(); ++i)
+                QVERIFY((a[i] - b[i]).length() < 1e-2f);
         }
         // Another shape altogether, then back to following.
         followed.setMesh(QVariant::fromValue(makePrimitive("cube")));
-        QCOMPARE(corners(followed).size(), 36);
+        QCOMPARE(corners(followed).size(), 36 * (textured ? 5 : 2));
     }
 
     void aFewElementsAreFoundAsAllAre() {

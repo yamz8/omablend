@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "meshes.h"
+#include "topology.h"
 
 // A mesh as triangles, kept up to date while its vertices are dragged: only
 // the faces around those that moved are worked out again. It is the same
@@ -13,7 +14,9 @@ class LiveSurface {
 public:
     // Brings it to this mesh. False when there was nothing to go on, or too
     // much moved, so that all of it was made anew.
-    bool update(const PolyMesh &mesh, Shading shading);
+    // uvs, for a textured one, are its texture coordinates, a corner after
+    // another; they stay with the corners as those move.
+    bool update(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs = {});
     const Mesh &drawn() const { return m_drawn; }
 
     // What the last update changed, when it returned true: the positions
@@ -23,10 +26,12 @@ public:
     bool indicesChanged() const { return m_indicesChanged; }
 
 private:
-    void build(const PolyMesh &mesh, Shading shading);
+    void build(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs);
+    void setTangent(int vertex, int position, const VertexFaces &around);
 
     PolyMesh m_mesh;
     Shading m_shading = Shading::Auto;
+    QVector<QVector2D> m_uvs;
     bool m_built = false;
     Mesh m_drawn;
     std::vector<QVector3D> m_ways;          // Each face's normal.

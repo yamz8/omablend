@@ -133,7 +133,8 @@ private:
 
 // Edit mode's drawing of the edited mesh, one part of it: "wire" is every edge
 // (and every vertex, when choosing vertices), "chosen" the selected ones over
-// it, and "faces" the selected faces' triangles. A part with a great many
+// it, "seams" the edges marked as
+// seams, and "faces" the selected faces' triangles. A part with a great many
 // pieces is compact: its edges are plain lines over the mesh's own vertices, a
 // pixel wide, which take a tenth of the memory, and its vertices are left to
 // "wirePoints" and "chosenPoints", which are empty otherwise. Everything is in the mesh's

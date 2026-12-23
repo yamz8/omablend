@@ -284,6 +284,20 @@ bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObj
     return backend.setMesh(object.id, mesh);
 }
 
+bool unwrapObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QJsonObject *report, QString *error) {
+    UnwrapOptions options;
+    options.angle = number(op, "angle", options.angle);
+    options.margin = number(op, "margin", options.margin);
+    const Unwrapped result = unwrappedAtScale(object, options);
+    if (!result.ok()) {
+        *error = quoted(object.name) + ": " + result.error;
+        return false;
+    }
+    const auto rounded = [](float value) { return std::round(double(value) * 1000) / 1000; };
+    *report = {{"islands", result.islands}, {"coverage", rounded(result.coverage)}, {"stretch", rounded(result.stretch)}};
+    return backend.setMesh(object.id, result.mesh);
+}
+
 bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how,
                     QString *error) {
     BooleanKind kind = BooleanKind::Difference;

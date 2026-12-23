@@ -270,6 +270,25 @@ private slots:
         QVERIFY(!sceneToJson(plain.objects()).contains("attributes"));
     }
 
+    void aFileSaysWhatIsWrongWithAMesh() {
+        const auto why = [](const char *mesh) {
+            const QByteArray file = QByteArray("{'format': 'omablend', 'version': 2, 'objects': [{'name': 'A', 'kind': 'cube', 'position': [0, 0, 0], "
+                                                "'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'mesh': ") + mesh + "}]}";
+            QVector<SceneObject> objects;
+            SceneError error;
+            const bool read = sceneFromJson(QByteArray(file).replace('\'', '"'), &objects, &error);
+            return read ? QString() : error.kind == SceneError::BadMesh ? error.args.value(1) : QString("another error");
+        };
+        QCOMPARE(why("{'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,2]]}"), QString());
+        QCOMPARE(why("5"), QString("it needs vertices and faces, each a list"));
+        QCOMPARE(why("{'vertices': [[0,0,0],[1,0],[0,1,0]], 'faces': [[0,1,2]]}"), QString("vertices[1] must be three numbers"));
+        QCOMPARE(why("{'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,3]]}"), QString("faces[0][2] must be a vertex's number, from 0 to 2"));
+        QCOMPARE(why("{'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,1]]}"), QString("faces[0] names vertex 1 twice"));
+        QCOMPARE(why("{'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1]]}"), QString("faces[0] must list three or more vertices"));
+        QCOMPARE(why("{'vertices': [[0,0,0],[1,0,0],[0,1,0]], 'faces': [[0,1,2]], 'attributes': [{'name': 'w', 'on': 'point', 'type': 'number', 'values': [1]}]}"),
+                 QString("attributes[0] has 1 values, but the mesh has 3 points"));
+    }
+
     void whatDoesNotFitIsRefused() {
         const PolyMesh cube = makePrimitive("cube");
         const auto refusal = [&](const char *json) {

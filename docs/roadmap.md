@@ -37,8 +37,7 @@ objects several times; and a scene is one text file written whole.
    keys, creases, vertex colours, sculpting. Here so far: flat arrays, threads
    for shading and picking, an edit overlay the graphics card draws, drags
    that work out only what moved, and attributes that every edit and modifier
-   carries. Next: unwrapping, then drawing only what of a very large mesh is
-   in view.
+   carries. Next: drawing only what of a very large mesh is in view.
 2. **Things that are shared and have lasting names.** Meshes, materials and
    collections apart from the objects that use them, each with an id kept in
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks
@@ -54,7 +53,7 @@ objects several times; and a scene is one text file written whole.
 - **Looks:** traced renders and glass are here; next, tracing in the viewport,
   shared and several materials per object, clear coat, skin, fog, procedural
   textures, passes, a GPU tracer.
-- **Shape:** UV unwrapping (xatlas), live booleans (Manifold), bevel, solidify,
+- **Shape:** UV unwrapping (here), live booleans (Manifold), bevel, solidify,
   curves, text, knife, bridge, geometry nodes, sculpting, remeshing.
 - **Motion:** curve editing, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.

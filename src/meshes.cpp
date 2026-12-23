@@ -400,6 +400,35 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
 }
 
 namespace {
+// How position changes with U and with V over the triangle whose indices
+// start here; false when its coordinates have no area to say.
+bool acrossTriangle(const Mesh &mesh, qsizetype first, QVector3D *du, QVector3D *dv) {
+    const quint32 a = mesh.indices.at(first), b = mesh.indices.at(first + 1), c = mesh.indices.at(first + 2);
+    const QVector3D e1 = mesh.positions.at(b) - mesh.positions.at(a), e2 = mesh.positions.at(c) - mesh.positions.at(a);
+    const QVector2D s1 = mesh.texcoords.at(b) - mesh.texcoords.at(a), s2 = mesh.texcoords.at(c) - mesh.texcoords.at(a);
+    const float det = s1.x() * s2.y() - s2.x() * s1.y();
+    if (std::abs(det) < 1e-12f)
+        return false;
+    *du = (e1 * s2.y() - e2 * s1.y()) / det;
+    *dv = (e2 * s1.x() - e1 * s2.x()) / det;
+    return true;
+}
+
+void squareToNormal(const QVector3D &n, const QVector3D &du, const QVector3D &dv, QVector3D *tangent, QVector3D *binormal) {
+    *tangent = du - n * QVector3D::dotProduct(n, du);
+    // No coordinates to go by: any direction along the surface.
+    if (tangent->lengthSquared() < 1e-20f)
+        *tangent = QVector3D::crossProduct(n, std::abs(n.y()) < 0.9f ? QVector3D(0, 1, 0) : QVector3D(1, 0, 0));
+    tangent->normalize();
+    *binormal = QVector3D::crossProduct(n, *tangent);
+    // The binormal follows V; where the coordinates are mirrored it points
+    // the other way.
+    if (QVector3D::dotProduct(*binormal, dv) < 0)
+        *binormal = -*binormal;
+}
+
+bool sameCoordinate(const QVector2D &a, const QVector2D &b) { return (a - b).lengthSquared() < 1e-12f; }
+
 Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> *texcoords) {
     Mesh out;
     const std::vector<int> starts = cornerStarts(mesh);
@@ -436,7 +465,7 @@ Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVecto
         int last = -1;
         for (int index = firstOf[size_t(vertex)]; index >= 0; index = nextOf[size_t(index)]) {
             if (sameNormal(out.normals.at(index), normal)
-                && (!texcoords || (out.texcoords.at(index) - uv).lengthSquared() < 1e-12f))
+                && (!texcoords || sameCoordinate(out.texcoords.at(index), uv)))
                 return quint32(index);
             last = index;
         }
@@ -466,35 +495,16 @@ Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVecto
     const qsizetype count = out.positions.size();
     QVector<QVector3D> du(count), dv(count);
     for (qsizetype t = 0; t + 2 < out.indices.size(); t += 3) {
-        const quint32 a = out.indices[t], b = out.indices[t + 1], c = out.indices[t + 2];
-        const QVector3D e1 = out.positions[b] - out.positions[a], e2 = out.positions[c] - out.positions[a];
-        const QVector2D s1 = out.texcoords[b] - out.texcoords[a], s2 = out.texcoords[c] - out.texcoords[a];
-        const float det = s1.x() * s2.y() - s2.x() * s1.y();
-        if (std::abs(det) < 1e-12f)
+        QVector3D tangent, binormal;
+        if (!acrossTriangle(out, t, &tangent, &binormal))
             continue;
-        const QVector3D tangent = (e1 * s2.y() - e2 * s1.y()) / det;
-        const QVector3D binormal = (e2 * s1.x() - e1 * s2.x()) / det;
-        for (quint32 v : {a, b, c})
-            du[v] += tangent, dv[v] += binormal;
+        for (qsizetype k = t; k < t + 3; ++k)
+            du[out.indices[k]] += tangent, dv[out.indices[k]] += binormal;
     }
     out.tangents.resize(count);
     out.binormals.resize(count);
-    for (qsizetype v = 0; v < count; ++v) {
-        const QVector3D n = out.normals[v];
-        QVector3D tangent = du[v] - n * QVector3D::dotProduct(n, du[v]);
-        if (tangent.lengthSquared() < 1e-20f) {
-            // No coordinates to go by: any direction along the surface.
-            tangent = QVector3D::crossProduct(n, std::abs(n.y()) < 0.9f ? QVector3D(0, 1, 0) : QVector3D(1, 0, 0));
-        }
-        tangent.normalize();
-        QVector3D binormal = QVector3D::crossProduct(n, tangent);
-        // The binormal follows V; where the coordinates are mirrored it
-        // points the other way.
-        if (QVector3D::dotProduct(binormal, dv[v]) < 0)
-            binormal = -binormal;
-        out.tangents[v] = tangent;
-        out.binormals[v] = binormal;
-    }
+    for (qsizetype v = 0; v < count; ++v)
+        squareToNormal(out.normals.at(v), du.at(v), dv.at(v), &out.tangents[v], &out.binormals[v]);
     return out;
 }
 } // namespace
@@ -540,11 +550,19 @@ bool shadingFromName(const QString &name, Shading *shading) {
 
 Mesh makeMesh(const QString &kind) { return triangulate(makePrimitive(kind)); }
 
-void LiveSurface::build(const PolyMesh &mesh, Shading shading) {
+void LiveSurface::build(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs) {
     m_mesh = mesh;
     m_shading = shading;
-    m_drawn = triangulate(mesh, shading);
+    m_uvs = uvs;
     m_starts = cornerStarts(mesh);
+    if (uvs.isEmpty()) {
+        m_drawn = triangulate(mesh, shading);
+    } else {
+        QVector<QVector<QVector2D>> byFace(mesh.faces.size());
+        for (qsizetype f = 0; f < byFace.size(); ++f)
+            byFace[f] = uvs.mid(m_starts[size_t(f)], m_starts[size_t(f) + 1] - m_starts[size_t(f)]);
+        m_drawn = triangulate(mesh, shading, byFace);
+    }
     const qsizetype faceCount = mesh.faces.size(), triangles = m_drawn.faceOf.size();
     m_ways.resize(size_t(faceCount));
     m_firstTriangle.assign(size_t(faceCount) + 1, 0);
@@ -583,11 +601,30 @@ void LiveSurface::build(const PolyMesh &mesh, Shading shading) {
     m_built = true;
 }
 
-bool LiveSurface::update(const PolyMesh &mesh, Shading shading) {
+// The directions of U and V at one of a vertex's positions, from the
+// triangles that use it.
+void LiveSurface::setTangent(int vertex, int position, const VertexFaces &around) {
+    QVector3D du, dv;
+    for (const VertexFaces::Corner &corner : around.at(vertex)) {
+        if (m_positionOf[size_t(m_starts[size_t(corner.face)] + corner.corner)] != position)
+            continue;
+        for (int triangle = m_firstTriangle[size_t(corner.face)]; triangle < m_firstTriangle[size_t(corner.face) + 1]; ++triangle) {
+            const auto &cut = m_cuts[size_t(triangle)];
+            QVector3D alongU, alongV;
+            if (std::find(cut.begin(), cut.end(), int(corner.corner)) != cut.end()
+                && acrossTriangle(m_drawn, qsizetype(triangle) * 3, &alongU, &alongV))
+                du += alongU, dv += alongV;
+        }
+    }
+    squareToNormal(m_drawn.normals.at(position), du, dv, &m_drawn.tangents[position], &m_drawn.binormals[position]);
+}
+
+bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs) {
     m_changed.clear();
     m_indicesChanged = false;
-    if (!m_built || shading != m_shading || mesh.vertices.size() != m_mesh.vertices.size() || mesh.faces != m_mesh.faces) {
-        build(mesh, shading);
+    if (!m_built || shading != m_shading || mesh.vertices.size() != m_mesh.vertices.size() || mesh.faces != m_mesh.faces
+        || uvs != m_uvs) {
+        build(mesh, shading, uvs);
         return false;
     }
     // What moved.
@@ -603,7 +640,7 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading) {
     for (const std::vector<int> &some : found)
         moved.insert(moved.end(), some.begin(), some.end());
     if (qsizetype(moved.size()) > mesh.vertices.size() / 8) {
-        build(mesh, shading);
+        build(mesh, shading, uvs);
         return false;
     }
     m_mesh = mesh;
@@ -637,6 +674,8 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading) {
     const float limit = sharingLimit(shading);
     QVarLengthArray<Corner, 32> corners;
     QVarLengthArray<int, 32> given;
+    const bool textured = !uvs.isEmpty();
+    std::vector<std::pair<int, int>> turned; // Vertices' positions whose tangents to set.
     for (int v : touched) {
         const VertexFaces::Corners here = around->at(v);
         corners.clear();
@@ -646,13 +685,15 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading) {
         given.clear();
         int free = m_firstOf[size_t(v)], last = -1;
         for (const VertexFaces::Corner &corner : here) {
-            int &position = m_positionOf[size_t(m_starts[size_t(corner.face)] + corner.corner)];
+            const int number = m_starts[size_t(corner.face)] + corner.corner;
+            int &position = m_positionOf[size_t(number)];
             if (position < 0)
                 continue; // On a face too small to draw.
             const QVector3D normal = normalAmong(corner.face, corners.cbegin(), corners.cend(), m_ways, limit);
             int chosen = -1;
             for (int each : std::as_const(given))
-                if (sameNormal(m_drawn.normals.at(each), normal)) {
+                if (sameNormal(m_drawn.normals.at(each), normal)
+                    && (!textured || sameCoordinate(m_drawn.texcoords.at(each), uvs.at(number)))) {
                     chosen = each;
                     break;
                 }
@@ -662,14 +703,23 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading) {
                     free = m_nextOf[size_t(free)];
                     m_drawn.positions[chosen] = mesh.vertices[v];
                     m_drawn.normals[chosen] = normal;
+                    if (textured)
+                        m_drawn.texcoords[chosen] = uvs.at(number);
                     m_changed.push_back(chosen);
                 } else {
                     chosen = int(m_drawn.positions.size());
                     m_drawn.positions << mesh.vertices[v];
                     m_drawn.normals << normal;
+                    if (textured) {
+                        m_drawn.texcoords << uvs.at(number);
+                        m_drawn.tangents << QVector3D();
+                        m_drawn.binormals << QVector3D();
+                    }
                     m_nextOf.push_back(-1);
                     (last < 0 ? m_firstOf[size_t(v)] : m_nextOf[size_t(last)]) = chosen;
                 }
+                if (textured)
+                    turned.push_back({v, chosen});
                 last = chosen;
                 given << chosen;
             }
@@ -692,5 +742,8 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading) {
             }
         }
     }
+    // Last, when every triangle has its corners.
+    for (const auto &[vertex, position] : turned)
+        setTangent(vertex, position, *around);
     return true;
 }
