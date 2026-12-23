@@ -13,7 +13,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "attributes.h"
 #include "backend.h"
+#include "describe.h"
 #include "lightlevel.h"
 #include "meshes.h"
 #include "modelling.h"
@@ -202,6 +204,51 @@ private slots:
         // A smooth ball has no sharp edges to cut.
         const Applied ball = apply(backend, "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball'}, {'op': 'bevel', 'object': 'Ball'}]");
         QVERIFY(!ball.ok && ball.error.contains("no edges sharper"));
+    }
+
+    // A named value set on a part, kept through an edit, changed and removed.
+    void attributesAreSetByName() {
+        Backend backend;
+        const Applied made = apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box'},"
+                                            "{'op': 'attribute', 'object': 'Box', 'name': 'paint', 'on': 'face', 'type': 'color',"
+                                            " 'faces': 'top', 'value': [1, 0, 0, 1]},"
+                                            "{'op': 'attribute', 'object': 'Box', 'name': 'crease', 'on': 'edge', 'type': 'number',"
+                                            " 'edges': 'top', 'value': 0.5},"
+                                            "{'op': 'attribute', 'object': 'Box', 'name': 'paint', 'faces': [0], 'value': [0, 1, 0, 1]},"
+                                            "{'op': 'inset', 'object': 'Box', 'amount': 0.1}]");
+        QVERIFY2(made.ok, qPrintable(made.error));
+        const PolyMesh mesh = backend.objects()[0].mesh;
+        QVERIFY(attributesFit(mesh));
+        const Attribute *paint = attributeNamed(mesh, "paint"), *crease = attributeNamed(mesh, "crease");
+        QVERIFY(paint && crease);
+        // The top's middle and the four faces of its border are red, the
+        // front green, and four edges are creased.
+        int red = 0, green = 0;
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            red += paint->values[f * 4] == 1, green += paint->values[f * 4 + 1] == 1;
+        QCOMPARE(red, 5);
+        QCOMPARE(green, 1);
+        QCOMPARE(crease->values.count(0.5f), 4);
+
+        const QJsonObject said = describeScene(backend.objects(), Timing(), 1, {})
+                                     .value("objects").toArray()[0].toObject();
+        const QJsonArray list = said.value("attributes").toArray();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[0]["name"].toString(), QString("paint"));
+        QCOMPARE(list[1]["max"].toDouble(), 0.5);
+
+        const auto refusal = [&](const char *text) { return apply(backend, text).error; };
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'new', 'value': 1}]").contains("no attribute"));
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'paint', 'value': 1}]").contains("list of 4 numbers"));
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'paint', 'on': 'point', 'value': [1, 1, 1, 1]}]").contains("already"));
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'paint'}]").contains("needs one of value"));
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'w', 'on': 'point', 'type': 'number', 'points': [99], 'value': 1}]").contains("isn't one of them"));
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'w', 'on': 'point', 'type': 'number', 'values': [1]}]").contains("1 values"));
+        QVERIFY(backend.objects()[0].mesh == mesh);
+
+        QVERIFY(apply(backend, "[{'op': 'attribute', 'object': 'Box', 'name': 'paint', 'remove': true}]").ok);
+        QCOMPARE(backend.objects()[0].mesh.attributes.size(), 1);
+        QVERIFY(refusal("[{'op': 'attribute', 'object': 'Box', 'name': 'paint', 'remove': true}]").contains("no attribute"));
     }
 
     void insetAndExtrudeMakeARecess() {

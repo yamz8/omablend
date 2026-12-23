@@ -132,6 +132,33 @@ and keeps it in the cache folder. glTF export embeds the images and the
 coordinates; OBJ writes `vt`, `map_Kd` and copies the images beside the
 .mtl. The window shows textures in the material view, not in solid.
 
+### Attributes
+
+A mesh may keep named values, in the file under its `mesh` as `attributes`:
+
+```json
+"attributes": [
+  {"name": "uv", "on": "corner", "type": "vector2", "values": [[0, 0], [1, 0], [1, 1], [0, 1], ...]},
+  {"name": "crease", "on": "edge", "type": "number", "edges": [[0, 1]], "values": [1]}
+]
+```
+
+- `on`: `point` (one for each vertex), `face`, `corner` (one for each corner
+  of the first face, then of the second, and so on), or `edge`, which lists
+  only the edges that aren't 0.
+- `type`: `number`, `whole`, `flag` (true or false), `vector2`, `vector3` or
+  `color` ([r, g, b, a]).
+- Every edit and modifier brings them along: new points and corners blend
+  the values around them, new faces take those of the face they came from,
+  and `whole` and `flag` are never blended.
+- `uv`, a `vector2` on corners, is where a texture lies: U along the image,
+  V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
+  laid by its shape, as above; remove it to go back to that. glTF and OBJ
+  bring it in and take it out. Omablend draws by no other attribute yet:
+  the rest are kept for you to read.
+- `omablend describe --json` gives each one's name, kind, count, `min` and
+  `max`; the values themselves are in the file.
+
 An object with a mesh may carry `"modifiers"`, applied in the order listed,
 which change how its mesh is drawn, exported and rendered without changing
 the `mesh` the file holds:
@@ -521,8 +548,8 @@ may leave its frames).
 To bring a model in: `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
 named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it. Texture coordinates, normals, lines and curves
-are left out. It refuses a file with no faces, a face naming a missing
+when the `.mtl` is beside it, with its texture coordinates as the `uv`
+attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
 itself (fewer than three distinct corners) can't be kept: the import goes
@@ -615,6 +642,10 @@ degrees):
   middle face keeps its number and the border faces the same way, so name the
   middle by number for a recess (a cube's faces are 0 front, 1 back, 2 right,
   3 left, 4 top, 5 bottom).
+- `attribute`: a named value on a mesh's points, edges, faces or corners
+  (see "Attributes" below): `object(s)`, `name`, and to make one, `on` and
+  `type`; then `value` (one for all of `faces`, `edges` or `points`, or for
+  the whole mesh), `values` (one for each), or `"remove": true`.
 - `import`: `file` (.glb, .gltf or .obj, relative to the scene's folder),
   `position`, `rotation`, `scale` (one number), `name`, `parent`. The result's
   `leftOut` says what didn't come in (textures, skins, animation).

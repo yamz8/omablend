@@ -43,6 +43,13 @@ struct TextureMapping {
     bool upright = false;
 };
 
+// The attribute (see attribute.h) that holds a mesh's own texture
+// coordinates: a vector2 on its corners, U along the image and V up it.
+inline const QString uvName = QStringLiteral("uv");
+// That attribute, or null for a mesh that has none, whose coordinates are
+// worked out from its shape.
+const Attribute *ownTextureCoordinates(const PolyMesh &mesh);
+
 // One coordinate per corner of each face (result[face][corner]), in tiles:
 // 1 is one tile across. V runs up the image.
 QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const TextureMapping &mapping);

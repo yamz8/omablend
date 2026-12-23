@@ -66,6 +66,12 @@ target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME edit_tests COMMAND edit_tests)
 set_tests_properties(edit_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Attributes, through every operation that makes a mesh from another.
+add_executable(attribute_tests tests/attribute_tests.cpp)
+target_link_libraries(attribute_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME attribute_tests COMMAND attribute_tests)
+set_tests_properties(attribute_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Interchange: OBJ import, glTF and STL export, and the window's keys for them.
 add_executable(interchange_tests tests/interchange_tests.cpp src/resources.qrc)
 target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)

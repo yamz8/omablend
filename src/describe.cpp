@@ -17,6 +17,7 @@
 #include "backend.h"
 #include "depthoffield.h"
 #include "lights.h"
+#include "attributes.h"
 #include "modifiers.h"
 #include "picking.h"
 #include "shownscene.h"
@@ -399,6 +400,32 @@ QString refText(const QJsonValue &value) {
     return QString("%1 [%2]").arg(object.value("name").toString()).arg(object.value("index").toInt());
 }
 
+// What a mesh's attributes are, and between what values: the values
+// themselves are in the file.
+QJsonArray attributesReport(const PolyMesh &mesh) {
+    QJsonArray list;
+    for (const Attribute &attribute : mesh.attributes) {
+        QJsonObject entry{{"name", attribute.name},
+                          {"on", attributeOnName(attribute.on)},
+                          {"type", attributeTypeName(attribute.type)},
+                          {"count", attribute.values.size() / attribute.width()}};
+        QJsonArray low, high;
+        for (int i = 0; i < attribute.width() && !attribute.values.isEmpty(); ++i) {
+            float least = attribute.values[i], most = least;
+            for (qsizetype at = i; at < attribute.values.size(); at += attribute.width()) {
+                least = std::min(least, attribute.values[at]);
+                most = std::max(most, attribute.values[at]);
+            }
+            low << clean(least);
+            high << clean(most);
+        }
+        entry.insert("min", attribute.width() == 1 && !low.isEmpty() ? low[0] : QJsonValue(low));
+        entry.insert("max", attribute.width() == 1 && !high.isEmpty() ? high[0] : QJsonValue(high));
+        list << entry;
+    }
+    return list;
+}
+
 QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
     QJsonArray list;
     for (const Modifier &modifier : modifiers) {
@@ -667,6 +694,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                           {"animated", animated[row]},
                           {"keyFrames", keyFrames},
                           {"restsOn", rests}};
+        if (object.hasMesh() && !object.mesh.attributes.isEmpty())
+            entry.insert("attributes", attributesReport(object.mesh));
         if (shape.parts.size() > describeMaxParts)
             entry.insert("partsTruncated", int(shape.parts.size()) - describeMaxParts);
         if (shape.cut)
@@ -1198,6 +1227,13 @@ QString describeText(const QJsonObject &d) {
         const QString texture = textureText(o.value("material").toObject().value("texture"));
         if (!texture.isEmpty())
             detail << texture;
+        const QJsonArray attributes = o.value("attributes").toArray();
+        if (!attributes.isEmpty()) {
+            QStringList names;
+            for (const QJsonValue &attribute : attributes)
+                names << QString("%1 (%2 on each %3)").arg(attribute["name"].toString(), attribute["type"].toString(), attribute["on"].toString());
+            detail << "attributes " + names.join(", ");
+        }
         if (!o.value("modifiers").toArray().isEmpty()) {
             QStringList mods;
             for (const QJsonValue &m : o.value("modifiers").toArray()) {
@@ -1230,7 +1266,7 @@ QString describeText(const QJsonObject &d) {
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty()))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty()))
             lines << "   " + detail.join("  ");
     }
 

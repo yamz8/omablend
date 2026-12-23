@@ -1,5 +1,7 @@
 #include "meshshape.h"
 
+#include "attributes.h"
+
 #include <QHash>
 
 #include <algorithm>
@@ -220,7 +222,7 @@ double meshVolume(const PolyMesh &mesh) {
 
 // Inset.
 
-ShapeResult insetFaces(const PolyMesh &mesh, const QSet<int> &chosen, float amount) {
+static ShapeResult insetFacesBare(const PolyMesh &mesh, const QSet<int> &chosen, float amount) {
     if (!(amount > 0) || !std::isfinite(amount))
         return failed("An inset needs an amount above 0.");
     QVector<int> faces;
@@ -337,6 +339,13 @@ ShapeResult insetFaces(const PolyMesh &mesh, const QSet<int> &chosen, float amou
     return result;
 }
 
+ShapeResult insetFaces(const PolyMesh &mesh, const QSet<int> &chosen, float amount) {
+    ShapeResult result = insetFacesBare(withoutAttributes(mesh), chosen, amount);
+    if (result.ok())
+        carryByPlace({&mesh}, &result.mesh);
+    return result;
+}
+
 // Bevel.
 
 namespace {
@@ -363,7 +372,7 @@ struct Fan {
 
 } // namespace
 
-ShapeResult bevelEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges, float width, int segments) {
+static ShapeResult bevelEdgesBare(const PolyMesh &mesh, const QSet<MeshEdge> &edges, float width, int segments) {
     if (!(width > 0) || !std::isfinite(width))
         return failed("A bevel needs a width above 0.");
     if (segments < 1 || segments > maxBevelSegments)
@@ -722,9 +731,16 @@ ShapeResult bevelEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges, float 
     return result;
 }
 
+ShapeResult bevelEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges, float width, int segments) {
+    ShapeResult result = bevelEdgesBare(withoutAttributes(mesh), edges, width, segments);
+    if (result.ok())
+        carryByPlace({&mesh}, &result.mesh);
+    return result;
+}
+
 // Loop cut.
 
-ShapeResult loopCut(const PolyMesh &mesh, const MeshEdge &edge, int cuts, float slide) {
+static ShapeResult loopCutBare(const PolyMesh &mesh, const MeshEdge &edge, int cuts, float slide) {
     if (cuts < 1 || cuts > maxLoopCuts)
         return failed(QString("A loop cut makes 1 to %1 cuts, not %2.").arg(maxLoopCuts).arg(cuts));
     if (!std::isfinite(slide))
@@ -806,6 +822,13 @@ ShapeResult loopCut(const PolyMesh &mesh, const MeshEdge &edge, int cuts, float 
         for (int s = 0; s < cuts; ++s)
             result.edges.insert(makeEdge(near[s], far[s]));
     }
+    return result;
+}
+
+ShapeResult loopCut(const PolyMesh &mesh, const MeshEdge &edge, int cuts, float slide) {
+    ShapeResult result = loopCutBare(withoutAttributes(mesh), edge, cuts, slide);
+    if (result.ok())
+        carryByPlace({&mesh}, &result.mesh);
     return result;
 }
 

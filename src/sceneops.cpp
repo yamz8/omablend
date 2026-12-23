@@ -12,6 +12,8 @@
 #include <optional>
 
 #include "agentcommands.h"
+#include "attributejson.h"
+#include "attributes.h"
 #include "backend.h"
 #include "environment.h"
 #include "depthoffield.h"
@@ -65,6 +67,10 @@ enum class Type {
     Faces,        // A side's name, or a list of face numbers.
     Edges,        // "sharp", a side's name, or a list of [a, b].
     Combine,      // union, difference or intersection.
+    AttributeOn,  // point, edge, face or corner.
+    AttributeType,
+    Values,       // An attribute's values, checked with its type and mesh.
+    Points,       // A list of vertex numbers.
 };
 
 struct Field {
@@ -195,6 +201,22 @@ const QVector<OpSpec> &specs() {
                        {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
                        {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"}},
                       "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"]}"};
+
+        ops << OpSpec{"attribute",
+                      "Keep a named value on a mesh's points, edges, faces or corners; edits and modifiers carry it along. "
+                      "\"uv\", a vector2 on corners, is where a texture lies.",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "required"},
+                       {"on", Type::AttributeOn, 0, 0, "needed to make one; a corner is one face's hold on a point"},
+                       {"type", Type::AttributeType, 0, 0, "needed to make one; a color is [r, g, b, a]"},
+                       {"value", Type::Value, 0, 0, "one value for all of faces, edges or points, or for the whole mesh when none is given"},
+                       {"values", Type::Values, 0, 0, "instead of value: one for each point or face, or each face's corners in turn; on edges, one for each of edges"},
+                       {"faces", Type::Faces, 0, 0, "with value: only these, or their corners, points or edges"},
+                       {"edges", Type::Edges, 0, 0, "on edges: which"},
+                       {"points", Type::Points, 0, 0, "on points, with value: which"},
+                       {"remove", Type::True, 0, 0, "remove it"}},
+                      "{\"op\": \"attribute\", \"object\": \"Box\", \"name\": \"paint\", \"on\": \"face\", \"type\": \"color\", "
+                      "\"faces\": \"top\", \"value\": [1, 0, 0, 1]}"};
 
         QVector<Field> set{
             objectField(), objectsField(),
@@ -391,6 +413,10 @@ QString typeText(const Field &field) {
     case Type::Faces: return sideNames().join("|") + " or [face, ...]";
     case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
     case Type::Combine: return "difference|union|intersection";
+    case Type::AttributeOn: return "point|edge|face|corner";
+    case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
+    case Type::Values: return "[value, ...]";
+    case Type::Points: return "[point, ...]";
     }
     return {};
 }
@@ -460,8 +486,8 @@ bool parseMesh(const QJsonValue &value, PolyMesh *out, QString *why) {
         return false;
     }
     for (auto it = object.begin(); it != object.end(); ++it)
-        if (it.key() != "vertices" && it.key() != "faces") {
-            *why = QString("mesh has an unknown field %1: it takes vertices and faces").arg(quoted(it.key()));
+        if (it.key() != "vertices" && it.key() != "faces" && it.key() != "attributes") {
+            *why = QString("mesh has an unknown field %1: it takes vertices, faces and attributes").arg(quoted(it.key()));
             return false;
         }
     PolyMesh mesh;
@@ -503,6 +529,13 @@ bool parseMesh(const QJsonValue &value, PolyMesh *out, QString *why) {
             face << corner.toInt();
         }
         mesh.faces << face;
+    }
+    if (object.contains("attributes")) {
+        QString wrong;
+        if (!attributesFromJson(object.value("attributes"), &mesh, &wrong)) {
+            *why = "mesh." + wrong;
+            return false;
+        }
     }
     if (out)
         *out = mesh;
@@ -645,6 +678,21 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::Combine: {
         BooleanKind kind;
         return booleanFromName(value.toString(), &kind) || fail("difference, union or intersection");
+    }
+    case Type::AttributeOn: {
+        ::AttributeOn on;
+        return attributeOnFromName(value.toString(), &on) || fail("point, edge, face or corner");
+    }
+    case Type::AttributeType: {
+        ::AttributeType type;
+        return attributeTypeFromName(value.toString(), &type) || fail("number, whole, flag, vector2, vector3 or color");
+    }
+    case Type::Values:
+        return value.isArray() || fail("a list of values");
+    case Type::Points: {
+        const QJsonArray list = value.toArray();
+        return (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isWhole(one) && one.toDouble() >= 0; }))
+            || fail("a list of points by their numbers");
     }
     case Type::Index:
         return isWhole(value) || fail("a whole number (from 0, or -1 for the last)");
@@ -962,7 +1010,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"import", "file"},
-             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}})
+             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
             return false;
@@ -985,6 +1033,26 @@ bool checkShape(QJsonObject *op, QString *why) {
             *why = QString("%1 is for values keys can hold (%2); the other fields have no keys")
                        .arg(op->contains("frame") ? "frame" : "rest")
                        .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, visible");
+            return false;
+        }
+    }
+    if (name == "attribute") {
+        const bool one = op->contains("value"), all = op->contains("values"), remove = op->contains("remove");
+        if (one + all + remove != 1) {
+            *why = "attribute needs one of value (the same for all it is set on), values (one for each) or remove";
+            return false;
+        }
+        const int chosen = op->contains("faces") + op->contains("edges") + op->contains("points");
+        if (chosen > 1) {
+            *why = "give one of faces, edges or points";
+            return false;
+        }
+        if (remove && op->size() != 4) {
+            *why = "remove takes the object and the attribute's name, and nothing else";
+            return false;
+        }
+        if (all && (op->contains("faces") || op->contains("points") || op->value("edges").isString())) {
+            *why = "values gives one for each of the whole mesh, or for each of edges as a list of [a, b]; for a part of it, use value";
             return false;
         }
     }
@@ -1945,7 +2013,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         outcome->ids = ids;
         return applySet(run, ids, op, error);
     }
-    if (name == "bevel" || name == "inset" || name == "extrudeFaces" || name == "boolean") {
+    if (name == "bevel" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
@@ -1954,7 +2022,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         outcome->ids = ids;
         if (name != "boolean") {
             for (int id : std::as_const(ids))
-                if (!changeShape(backend, SceneObject(run.object(id)), op, error))
+                if (!(name == "attribute" ? changeAttribute : changeShape)(backend, SceneObject(run.object(id)), op, error))
                     return false;
             return true;
         }

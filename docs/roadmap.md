@@ -25,7 +25,7 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | Moving 10,000 objects in one batch | 47 s | 1.9 s, the whole run |
 | Faces a modifier may make | 250,000 | no such limit |
 
-The causes: a mesh has nowhere to keep UVs, weights or creases; an object owns its mesh and
+The causes: an object owns its mesh and
 material, so nothing is shared; every operation walks the whole list of
 objects several times; and a scene is one text file written whole.
 
@@ -35,9 +35,10 @@ objects several times; and a scene is one text file written whole.
    points, edges, faces and corners, work spread over threads. Done when 1M
    faces can be edited at 30 frames a second. Unlocks UVs, weights, shape
    keys, creases, vertex colours, sculpting. Here so far: flat arrays, threads
-   for shading and picking, an edit overlay the graphics card draws, and drags
-   that work out only what moved. Next: attributes, then drawing only what of a
-   very large mesh is in view.
+   for shading and picking, an edit overlay the graphics card draws, drags
+   that work out only what moved, and attributes that every edit and modifier
+   carries. Next: unwrapping, then drawing only what of a very large mesh is
+   in view.
 2. **Things that are shared and have lasting names.** Meshes, materials and
    collections apart from the objects that use them, each with an id kept in
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks
