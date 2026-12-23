@@ -137,7 +137,8 @@ private:
 // seams, and "faces" the selected faces' triangles. A part with a great many
 // pieces is compact: its edges are plain lines over the mesh's own vertices, a
 // pixel wide, which take a tenth of the memory, and its vertices are left to
-// "wirePoints" and "chosenPoints", which are empty otherwise. Everything is in the mesh's
+// "wirePoints" and "chosenPoints", which are empty otherwise. "wire" itself is
+// then empty too, and EditBlocks draws it. Everything is in the mesh's
 // own space and says nothing of the view, so turning the view or moving the
 // object rebuilds nothing: editoverlay.vert gives each piece its width on
 // screen, from toScene and perPixel.

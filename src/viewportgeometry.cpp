@@ -260,6 +260,11 @@ void EditOverlayGeometry::rebuild() {
     if (object && m_part == "faces")
         faces = m_backend->coveredFaces();
     const bool chosen = m_part.startsWith("chosen"), points = m_part.endsWith("Points");
+    const bool plain = m_part.startsWith("wire");
+    // A drag of a very large mesh changes nothing here: EditBlocks draws it.
+    if (object && plain && m_compact && !m_empty && mode == m_mode && mesh.vertices.size() == m_mesh.vertices.size()
+        && mesh.faces == m_mesh.faces)
+        return;
     if (object && chosen) {
         chosenEdges = m_backend->coveredEdges();
         if (vertexMode)
@@ -275,6 +280,10 @@ void EditOverlayGeometry::rebuild() {
                     chosenEdges.insert(all[i]);
         }
     }
+    // Nor does one with nothing chosen.
+    const bool nothing = !plain && vertices.isEmpty() && faces.isEmpty() && chosenEdges.isEmpty();
+    if (nothing && !m_empty && m_triangles == 0 && vertexData().isEmpty())
+        return;
     if (!m_empty && mode == m_mode && mesh == m_mesh && vertices == m_vertices && faces == m_faces && chosenEdges == m_edges)
         return;
     // With the same elements to draw, only where they are is new.
@@ -341,7 +350,9 @@ void EditOverlayGeometry::rebuild() {
         }
         const qsizetype edgeCount = edges.size(), pieces = edgeCount + squares.size();
         m_compact = pieces >= manyPieces;
-        if (m_compact) {
+        if (m_compact && plain) {
+            // EditBlocks draws these.
+        } else if (m_compact) {
             primitive = points ? PrimitiveType::Points : PrimitiveType::Lines;
             corners = ownVertices();
             static_assert(sizeof(MeshEdge) == 2 * sizeof(quint32));

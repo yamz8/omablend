@@ -21,6 +21,9 @@
 #include <QTest>
 
 #include "animationrender.h"
+#include "texcoords.h"
+#include "attributes.h"
+#include "editblocks.h"
 #include "backend.h"
 #include "livesurface.h"
 #include "meshedit.h"
@@ -1185,6 +1188,188 @@ private slots:
         QCOMPARE(wire.triangleCount(), 0);
         QCOMPARE(chosen.triangleCount(), 0);
         QCOMPARE(faces.triangleCount(), 0);
+    }
+
+    void aVeryLargeMeshIsDrawnInBlocks() {
+        // A sheet with a wave in it, 360,000 faces.
+        const int n = 600;
+        PolyMesh mesh;
+        for (int z = 0; z <= n; ++z)
+            for (int x = 0; x <= n; ++x)
+                mesh.vertices << QVector3D(x * 0.01f, 0.1f * std::sin(x * 0.1f), z * 0.01f);
+        for (int z = 0; z < n; ++z)
+            for (int x = 0; x < n; ++x) {
+                const int a = z * (n + 1) + x;
+                mesh.faces << QVector<int>{a, a + n + 1, a + n + 2, a + 1};
+            }
+        Backend backend;
+        OrbitCamera camera;
+        EditOverlayGeometry wire;
+        wire.setScene(&backend);
+        EditBlocks blocks;
+        blocks.setScene(&backend);
+        QVERIFY(backend.addMesh(mesh) >= 0);
+        QVERIFY(blocks.blocks().isEmpty()); // Not in edit mode.
+        backend.setEditing(true);
+        QVERIFY(wire.compact());
+        QVERIFY(wire.vertexData().isEmpty());
+        const QList<QObject *> made = blocks.blocks();
+        QVERIFY2(made.size() > 8 && made.size() < 200, qPrintable(QString::number(made.size())));
+
+        // Every edge once between them, where the mesh has it.
+        const auto points = [](const QQuick3DGeometry *geometry) {
+            const QByteArray data = geometry->vertexData();
+            const auto *at = reinterpret_cast<const QVector3D *>(data.constData());
+            return QVector<QVector3D>(at, at + data.size() / qsizetype(sizeof(QVector3D)));
+        };
+        const auto drawnLength = [&](const QList<QObject *> &all, qsizetype *count) {
+            double length = 0;
+            *count = 0;
+            for (QObject *each : all) {
+                auto *geometry = static_cast<EditBlock *>(each)->edges();
+                const QVector<QVector3D> places = points(geometry);
+                const QByteArray order = geometry->indexData();
+                const auto *at = reinterpret_cast<const quint32 *>(order.constData());
+                for (qsizetype i = 0; i < order.size() / 8; ++i, ++*count)
+                    length += double((places.at(at[i * 2]) - places.at(at[i * 2 + 1])).length());
+            }
+            return length;
+        };
+        const auto meshLength = [](const PolyMesh &of) {
+            double length = 0;
+            for (const MeshEdge &edge : meshEdges(of))
+                length += double((of.vertices.at(edge.a) - of.vertices.at(edge.b)).length());
+            return length;
+        };
+        qsizetype count = 0;
+        QVERIFY(std::abs(drawnLength(made, &count) - meshLength(mesh)) < 0.01);
+        QCOMPARE(count, meshEdges(mesh).size());
+
+        // A drag writes only the blocks the vertex is in.
+        QVector<QByteArray> before;
+        for (QObject *each : made)
+            before << static_cast<EditBlock *>(each)->edges()->vertexData();
+        PolyMesh dragged = mesh;
+        dragged.vertices[n / 2 * (n + 1) + n / 2].setY(1);
+        backend.previewMesh(backend.editId(), dragged);
+        QCOMPARE(blocks.blocks(), made);
+        int written = 0;
+        for (qsizetype b = 0; b < made.size(); ++b)
+            written += static_cast<EditBlock *>(made[b])->edges()->vertexData() != before[b];
+        QVERIFY2(written >= 1 && written <= 4, qPrintable(QString::number(written)));
+        QVERIFY(std::abs(drawnLength(made, &count) - meshLength(dragged)) < 0.01);
+        backend.cancelTransform(backend.editId());
+        QVERIFY(std::abs(drawnLength(blocks.blocks(), &count) - meshLength(mesh)) < 0.01);
+
+        // Far off, the edges would only cover the surface; near, those in
+        // view show, and closer still the vertices.
+        const auto shown = [&] {
+            QPair<int, int> number;
+            for (QObject *each : blocks.blocks()) {
+                number.first += static_cast<EditBlock *>(each)->edgesShown();
+                number.second += static_cast<EditBlock *>(each)->pointsShown();
+            }
+            return number;
+        };
+        const int all = int(blocks.blocks().size());
+        QCOMPARE(shown(), qMakePair(all, all)); // No camera: everything.
+        camera.setTarget({3, 0, 3});
+        camera.setPitch(-60);
+        camera.setDistance(50);
+        blocks.setCamera(&camera);
+        QCOMPARE(shown(), qMakePair(0, 0));
+        blocks.setAlways(true);
+        QCOMPARE(shown(), qMakePair(all, 0));
+        blocks.setAlways(false);
+        camera.setDistance(1);
+        QVERIFY(shown().first > 0 && shown().first < all);
+        QVERIFY(shown().second > 0);
+        backend.setElementMode("face");
+        QCOMPARE(shown().second, 0);
+        // Looking the other way there is nothing of it.
+        camera.setTarget({3, 50, 3});
+        camera.setPitch(80);
+        QCOMPARE(shown(), qMakePair(0, 0));
+        backend.setEditing(false);
+        QVERIFY(blocks.blocks().isEmpty());
+    }
+
+    void aVeryLargeSurfaceIsDrawnInBlocks_data() {
+        QTest::addColumn<bool>("textured");
+        QTest::newRow("plain") << false;
+        QTest::newRow("textured") << true;
+    }
+    void aVeryLargeSurfaceIsDrawnInBlocks() {
+        QFETCH(bool, textured);
+        PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
+        mesh = subdivided(mesh, 4); // 393,216 faces.
+        QVERIFY(mesh.faces.size() * 2 > MeshGeometry::manyTriangles);
+        if (textured) {
+            Attribute uv{uvName, AttributeOn::Corner, AttributeType::Vector2, {}};
+            for (const Face face : mesh.faces)
+                for (int v : face)
+                    uv.values << mesh.vertices[v].x() + 0.5f << mesh.vertices[v].y() + 0.5f;
+            mesh.attributes << uv;
+        }
+        // Every triangle's corners as they are drawn, put in an order of
+        // their own, since blocks have another.
+        const auto triangles = [](const QList<const QQuick3DGeometry *> &all) {
+            std::vector<QByteArray> found;
+            for (const QQuick3DGeometry *geometry : all) {
+                const QByteArray vertices = geometry->vertexData(), order = geometry->indexData();
+                const auto *at = reinterpret_cast<const quint32 *>(order.constData());
+                const int stride = geometry->stride();
+                for (qsizetype t = 0; t < order.size() / 12; ++t) {
+                    QByteArray one;
+                    for (int k = 0; k < 3; ++k)
+                        one += vertices.mid(qsizetype(at[t * 3 + k]) * stride, 12);
+                    found.push_back(one);
+                }
+            }
+            std::sort(found.begin(), found.end());
+            return found;
+        };
+        const auto blocksOf = [](const MeshGeometry &geometry) {
+            QList<const QQuick3DGeometry *> all;
+            for (QObject *each : geometry.blocks())
+                all << static_cast<QQuick3DGeometry *>(each);
+            return all;
+        };
+        const auto give = [&](MeshGeometry *geometry) {
+            if (textured)
+                geometry->setTexture({{"image", "builtin:checker"}, {"size", 1.0}});
+            geometry->setMesh(QVariant::fromValue(mesh));
+        };
+        MeshGeometry blocks, whole;
+        blocks.setInBlocks(true);
+        give(&blocks);
+        give(&whole);
+        QVERIFY(blocks.vertexData().isEmpty());
+        QVERIFY(blocksOf(blocks).size() > 4);
+        QVERIFY(whole.blocks().isEmpty());
+        QVERIFY(triangles(blocksOf(blocks)) == triangles({&whole}));
+
+        // Dragged, bending it sharply so corners part, it stays the same
+        // surface, and only the blocks it touches are written.
+        for (int step = 0; step < 4; ++step) {
+            QVector<QByteArray> before;
+            for (const auto *each : blocksOf(blocks))
+                before << each->vertexData();
+            mesh.vertices[1000] += QVector3D(0.01f, 0.02f, 0) * float(step + 1);
+            blocks.setMesh(QVariant::fromValue(mesh));
+            whole.setMesh(QVariant::fromValue(mesh));
+            QVERIFY(triangles(blocksOf(blocks)) == triangles({&whole}));
+            if (step == 0)
+                continue; // The first makes the surface that is followed.
+            int written = 0;
+            for (qsizetype b = 0; b < before.size(); ++b)
+                written += blocksOf(blocks)[b]->vertexData() != before[b];
+            QVERIFY2(written >= 1 && written <= 4, qPrintable(QString::number(written)));
+        }
+        // A smaller mesh is drawn whole again.
+        blocks.setMesh(QVariant::fromValue(makePrimitive("cube")));
+        QVERIFY(blocks.blocks().isEmpty());
+        QVERIFY(!blocks.vertexData().isEmpty());
     }
 
     void aDraggedSurfaceIsTheOneMadeAnew() {

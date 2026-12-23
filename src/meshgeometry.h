@@ -26,6 +26,11 @@ class MeshGeometry : public QQuick3DGeometry {
     Q_PROPERTY(QString shading READ shading WRITE setShading NOTIFY shadingChanged)
     Q_PROPERTY(QVariantMap texture READ texture WRITE setTexture NOTIFY textureChanged)
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
+    // For a view it is dragged in: a very large mesh is drawn by blocks, a
+    // geometry for each part of it, so that a change sends the graphics card
+    // only the parts it touches. This geometry itself is empty then.
+    Q_PROPERTY(bool inBlocks READ inBlocks WRITE setInBlocks NOTIFY inBlocksChanged)
+    Q_PROPERTY(QList<QObject *> blocks READ blocks NOTIFY blocksChanged)
     Q_PROPERTY(QVector3D objectScale READ objectScale WRITE setObjectScale NOTIFY objectScaleChanged)
 
 public:
@@ -41,6 +46,12 @@ public:
     void setKind(const QString &kind);
     QVector3D objectScale() const { return m_scale; }
     void setObjectScale(const QVector3D &scale);
+    bool inBlocks() const { return m_inBlocks; }
+    void setInBlocks(bool inBlocks);
+    QList<QObject *> blocks() const;
+
+    // As many triangles as this are drawn by blocks.
+    static constexpr qsizetype manyTriangles = 200000;
 
 signals:
     void meshChanged();
@@ -48,12 +59,28 @@ signals:
     void textureChanged();
     void kindChanged();
     void objectScaleChanged();
+    void inBlocksChanged();
+    void blocksChanged();
 
 private:
     bool textured() const { return !m_texture.isEmpty(); }
     void rebuild();
     bool follow();
     void draw(const Mesh &triangles);
+    void drawBlocks(const Mesh &surface);
+    void followBlocks(const Mesh &surface);
+    void dropBlocks();
+
+    struct Block {
+        QQuick3DGeometry *geometry = nullptr;
+        QVector<int> triangles;
+        QVector<int> positions; // Those its triangles use, in order.
+    };
+    static void fill(Block *block, const Mesh &surface);
+    static void place(const Block &block, const Mesh &surface);
+    bool m_inBlocks = false;
+    std::vector<Block> m_blocks;
+    std::vector<int> m_blockOf; // Each triangle's.
     // Its own texture coordinates as they are drawn, a corner after another,
     // when it has a texture laid by them.
     QVector<QVector2D> m_uvs;
