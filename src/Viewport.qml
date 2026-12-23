@@ -244,6 +244,11 @@ Item {
         objectName: "sceneView"
         anchors.fill: parent
         camera: sceneCamera
+        // Drawn at the scale that suits the scene's shadows, as a render is
+        // (see shadowfit.h). Picking and transforms never see it.
+        readonly property var fit: backend.shadowFit
+        readonly property real unit: fit.scale
+        Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
         environment: StudioEnvironment {
             id: viewEnvironment
             clearColor: theme.background
@@ -271,8 +276,8 @@ Item {
             position: orbit.position
             rotation: orbit.rotation
             fieldOfView: orbit.fieldOfView
-            clipNear: 0.05
-            clipFar: 2000
+            clipNear: 0.05 * view.unit
+            clipFar: 2000 * view.unit
 
             // A soft light from the eye, so the faces the key light misses
             // still show their shape rather than going flat. The material
@@ -288,12 +293,14 @@ Item {
             preview: viewport.viewMode === "material"
             strength: viewEnvironment.strength
             turn: viewEnvironment.rotation
+            fit: view.fit
         }
         // A sky's sun, in the material preview.
         EnvironmentSun {
             objectName: "environmentSun"
             environment: viewEnvironment
             shadows: false
+            fit: view.fit
         }
         SceneLights {
             objectName: "sceneLights"
@@ -385,7 +392,7 @@ Item {
                 Q3D.Model {
                     visible: itemSelected && !backend.editing
                     castsShadows: false
-                    geometry: SelectionBoxGeometry { mesh: itemMesh }
+                    geometry: SelectionBoxGeometry { mesh: itemMesh; objectScale: itemScale }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
                         baseColor: itemActive ? theme.accent

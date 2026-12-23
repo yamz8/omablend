@@ -104,6 +104,17 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
         result = meshBoolean(before, mesh, kind);
         if (!result.ok())
             return result;
+        // A cutter that never reaches the solid, or only touches a face of
+        // it, leaves it as it was. The cutter would be gone and nothing cut,
+        // so that is an error rather than a success that did nothing.
+        if (kind == BooleanKind::Difference && result.faces.isEmpty()) {
+            const double was = std::abs(meshVolume(before));
+            if (std::abs(was - std::abs(meshVolume(result.mesh))) <= was * 1e-6) {
+                result.missed = other.name;
+                result.error = '"' + other.name + "\" doesn't reach into it, so there is nothing to cut out";
+                return result;
+            }
+        }
     }
     return result;
 }

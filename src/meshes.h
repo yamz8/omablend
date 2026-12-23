@@ -77,7 +77,9 @@ QVector3D faceCenter(const PolyMesh &mesh, int face);
 
 // The normal at each corner of each face (normals[face][corner]): the mean
 // of the faces around the corner's vertex that lie within smoothAngle of
-// this one, each weighted by its angle at the vertex. Flat shading gives
+// this one, each weighted by its angle at the vertex, and less the shorter it
+// is beside the longest of them, so a wide face stays flat to its edge next
+// to a narrow bevel. Flat shading gives
 // every corner its face's own normal, and Smooth takes in every face around
 // the vertex.
 QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading = Shading::Auto);

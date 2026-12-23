@@ -89,6 +89,7 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 //       "modifiers": [...as check writes them...],
 //       "animated": false, "keyFrames": [],
 //       "onFloor": true, "restsOn": [{"index": 4, "name": "Floor"}],
+//       "tolerance": 0.005,
 //       "inCameraView": "full" | "partial" | "none" | null
 //     }
 //   ],
@@ -111,7 +112,9 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 // a camera has position only: null bounds, no parts. "inCameraView" is
 // about the camera's frustum only, not about what hides what, and the
 // output says so. For a light or a camera "material" and "onFloor" are
-// null too. describe.cpp adds to this shape (warnings, below/above gaps,
+// null too. "tolerance" is how near something must be to count as touching
+// the object: 0.005, or a fiftieth of its longest side when that is less;
+// between two objects it is the smaller one's. describe.cpp adds to this shape (warnings, below/above gaps,
 // screen boxes, light and camera details); readers ignore keys they don't
 // know.
 

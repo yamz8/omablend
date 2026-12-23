@@ -34,6 +34,8 @@ struct ShapeResult {
     float used = 0;
     // Why it couldn't be done, or empty.
     QString error;
+    // For a cut by several solids, the one that took nothing off, or empty.
+    QString missed;
 
     bool ok() const { return error.isEmpty(); }
 };

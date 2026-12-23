@@ -180,12 +180,21 @@ int editCommand(const QStringList &arguments) {
     const bool write = !parser.isSet("dry-run");
     const bool inPlace = write && !parser.isSet("out");
     if (inWindow && inPlace) {
-        // A minute, as the person may be in the middle of a drag or a dialog.
-        const LiveAnswer answer = askWindow(path, {{"do", "edit"}, {"ops", ops}}, 60000);
-        if (answer.status == LiveAnswer::NoAnswer)
-            return failWith("The window that has the scene open didn't answer in a minute; a dialog may be waiting for the "
-                            "person. Run omablend describe to see whether the edit was made before trying again.",
-                            {{"file", file}});
+        // Long enough for the person to finish a drag or answer a dialog,
+        // and said on stderr, so whoever waits knows what for.
+        constexpr int wait = 30000;
+        const LiveAnswer answer = askWindow(path, {{"do", "edit"}, {"ops", ops}}, wait, [&] {
+            print(stderr, QString("Waiting up to %1 seconds: the person's window is %2.")
+                              .arg(wait / 1000)
+                              .arg(busyText(windowBusyWith(path))));
+        });
+        if (answer.status == LiveAnswer::NoAnswer) {
+            const QString with = windowBusyWith(path);
+            QJsonObject extra{{"file", file}};
+            if (!with.isEmpty())
+                extra.insert("busyWith", with);
+            return failWith(noAnswerText(with, wait), extra);
+        }
         if (answer.status == LiveAnswer::Answered) {
             if (!answer.reply.value("ok").toBool()) {
                 QJsonObject extra = answer.reply;

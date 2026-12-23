@@ -21,6 +21,7 @@
 #include "meshedit.h"
 #include "meshes.h"
 #include "modifiers.h"
+#include "shadowfit.h"
 #include "texture.h"
 
 // How an object's surface looks beyond its colour: how metallic it is and
@@ -151,6 +152,7 @@ struct SceneError {
         SceneBusy,       // file: another program holds its lock.
         NotSolid,        // object: its surface is open, so it has no inside.
         NothingLeft,     // object: a boolean would leave nothing of it.
+        CutMissed,       // cutter, object: the one doesn't reach into the other.
         ImportFormat,    // file: not a format Omablend imports.
         NoAgent,         // Omarchy's agent launcher isn't there.
         ExportFailed,    // file, the system's reason
@@ -263,6 +265,9 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(QStringList lightAndCameraKinds READ lightAndCameraKindList CONSTANT)
     Q_PROPERTY(int lightCount READ lightCount NOTIFY stageChanged)
     Q_PROPERTY(bool sceneLit READ sceneLit NOTIFY stageChanged)
+    // How shadows are drawn to suit the scene's size (see shadowfit.h):
+    // "scale", "sun", and "lamps" by the light's id as text.
+    Q_PROPERTY(QVariantMap shadowFit READ shadowFit NOTIFY shadowFitChanged)
     Q_PROPERTY(int cameraCount READ cameraCount NOTIFY stageChanged)
     Q_PROPERTY(int activeCameraId READ activeCameraId NOTIFY stageChanged)
     Q_PROPERTY(QVariantMap activeCamera READ activeCamera NOTIFY stageChanged)
@@ -660,6 +665,7 @@ public:
     // solid and wireframe views always use the studio lighting (see
     // Viewport.qml's sceneLights). A hidden light doesn't count.
     bool sceneLit() const { return m_stage.lights > 0; }
+    QVariantMap shadowFit() const;
     int cameraCount() const { return m_stage.cameras; }
     // The camera marked active, or else the first in the list, or -1.
     int activeCameraId() const { return m_stage.activeCamera; }
@@ -839,6 +845,7 @@ signals:
     void selectedMaterialChanged();
     void noticeChanged();
     void stageChanged();
+    void shadowFitChanged();
     void renderSettingsChanged();
     void savingRenderChanged();
     void currentFrameChanged();
@@ -1011,6 +1018,12 @@ private:
         }
     };
     Stage m_stage;
+    // Worked out when asked for, after a change that can change it.
+    mutable MeshBoxes m_meshBoxes;
+    mutable QVariantMap m_shadowFit;
+    mutable bool m_shadowFitValid = false;
+    // Whether everyone has been told of the last change that can change it.
+    bool m_shadowFitTold = true;
     RenderSettings m_render;
     RenderSettings m_savedRender;
     // The render waiting on the file dialog, and whether one is being saved.

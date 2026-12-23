@@ -42,7 +42,8 @@ QJsonArray sorted(QList<int> values) {
 }
 
 // Sends a request to a socket and waits for its one line of answer.
-LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait) {
+LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait, const std::function<void()> &slow = {},
+               int slowAfter = 0) {
     QLocalSocket socket;
     socket.connectToServer(socketFile);
     // A socket left by a window that died refuses at once.
@@ -52,11 +53,20 @@ LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait) 
     QElapsedTimer timer;
     timer.start();
     QByteArray reply;
+    bool told = !slow;
     while (!reply.endsWith('\n')) {
         const int left = wait - int(timer.elapsed());
-        if (left <= 0 || (!socket.bytesAvailable() && !socket.waitForReadyRead(left)))
+        if (left <= 0)
             break;
-        reply += socket.readAll();
+        const int untilSlow = told ? left : std::max(0, slowAfter - int(timer.elapsed()));
+        if (socket.bytesAvailable() || socket.waitForReadyRead(std::min(left, untilSlow))) {
+            reply += socket.readAll();
+        } else if (socket.state() != QLocalSocket::ConnectedState) {
+            break;
+        } else if (!told && timer.elapsed() >= slowAfter) {
+            told = true;
+            slow();
+        }
     }
     if (!reply.endsWith('\n'))
         return {LiveAnswer::NoAnswer, {}};
@@ -80,7 +90,7 @@ void LiveSession::setWindow(QObject *window) {
     if (!window)
         return;
     const QMetaObject *meta = window->metaObject();
-    const int index = meta->indexOfProperty("holdsScene");
+    const int index = meta->indexOfProperty("sceneHolder");
     if (index >= 0 && meta->property(index).hasNotifySignal())
         connect(window, meta->property(index).notifySignal(), this,
                 metaObject()->method(metaObject()->indexOfSlot("flushSoon()")), Qt::QueuedConnection);
@@ -129,15 +139,17 @@ void LiveSession::read(QLocalSocket *socket) {
 
 void LiveSession::flushSoon() { flush(); }
 
-bool LiveSession::held() const {
-    return m_backend->dragging() || (m_window && m_window->property("holdsScene").toBool());
+QString LiveSession::holder() const {
+    if (m_backend->dragging())
+        return "drag";
+    return m_window ? m_window->property("sceneHolder").toString() : QString();
 }
 
 void LiveSession::flush() {
     for (int i = 0; i < m_waiting.size();) {
         const QString what = m_waiting[i].request.value("do").toString();
         const bool changes = what == "edit" || what == "select";
-        if (changes && held()) {
+        if (changes && !holder().isEmpty()) {
             ++i;
             continue;
         }
@@ -238,7 +250,9 @@ QJsonObject LiveSession::state() const {
                       {"selected", selected},
                       {"active", active},
                       {"frame", m_backend->currentFrame()},
-                      {"busy", held()}};
+                      {"busy", !holder().isEmpty()}};
+    if (const QString with = holder(); !with.isEmpty())
+        state.insert("busyWith", with);
     if (m_backend->editing()) {
         // Which elements, by their numbers in the object's mesh: what "this
         // face" means when the person says it.
@@ -263,11 +277,36 @@ QJsonObject LiveSession::state() const {
     return state;
 }
 
-LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds) {
+LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds, const std::function<void()> &slow,
+                     int slowMilliseconds) {
     const QString socket = sceneRuntimeFile(scenePath, "sock");
     if (socket.isEmpty() || !QFileInfo::exists(socket))
         return {};
-    return ask(socket, request, waitMilliseconds);
+    return ask(socket, request, waitMilliseconds, slow, slowMilliseconds);
+}
+
+QString windowBusyWith(const QString &scenePath) {
+    return askWindow(scenePath, {{"do", "state"}}, 2000).reply.value("busyWith").toString();
+}
+
+QString busyText(const QString &busyWith) {
+    return busyWith == "drag"     ? QString("in the middle of a drag")
+           : busyWith == "render" ? QString("rendering")
+           : busyWith == "dialog" ? QString("showing a dialog that waits for them")
+                                  : QString("busy");
+}
+
+QString noAnswerText(const QString &busyWith, int waitedMilliseconds) {
+    const int seconds = (waitedMilliseconds + 500) / 1000;
+    // Held, it was still waiting its turn, and the window drops a request
+    // whose asker has gone.
+    if (!busyWith.isEmpty())
+        return QString("After %1 seconds the person's window is still %2, so the edit was not made. Try again shortly; "
+                       "omablend session says when the window is free.")
+            .arg(seconds)
+            .arg(busyText(busyWith));
+    return QString("The window that has the scene open gave no answer, so the edit may or may not have been made. Run "
+                   "omablend describe to see before trying again.");
 }
 
 QVector<QJsonObject> openWindows() {

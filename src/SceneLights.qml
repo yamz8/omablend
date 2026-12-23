@@ -20,6 +20,14 @@ Q3D.Node {
     // A little light from everywhere, so a face no light reaches is dark
     // rather than black, as the world in a render is.
     property color ambient: Qt.rgba(0.05, 0.05, 0.055, 1)
+    // How the shadows suit the scene's size (see shadowfit.h). The view
+    // these are in must be drawn at its scale.
+    readonly property var fit: scene ? scene.shadowFit : ({scale: 1, sun: 1, lamps: {}})
+    readonly property real unit: fit.scale
+    // Qt Quick 3D takes no more than 1000 for this and divides it by 10000,
+    // so a light falls off as 1 / (1 + d² / 10) with the distance d in scene
+    // units (see lightlevel.h).
+    readonly property real fade: 1000 / (unit * unit)
 
     Q3D.DirectionalLight {
         brightness: 0
@@ -30,6 +38,7 @@ Q3D.Node {
         model: lights.scene
         delegate: Q3D.Node {
             id: light
+            required property int itemId
             required property string itemKind
             required property vector3d itemPosition
             required property vector3d itemRotation
@@ -41,6 +50,10 @@ Q3D.Node {
 
             readonly property bool shadowed: lights.shadows && itemCastsShadow
             readonly property int quality: lights.fine ? Q3D.Light.ShadowMapQualityVeryHigh : Q3D.Light.ShadowMapQualityHigh
+
+            // The lengths of this light's shadows, in Qt Quick 3D's units.
+            readonly property real reach: 60 * lights.unit
+            readonly property real edge: 0.03 * lights.unit * (itemKind === "sun" ? lights.fit.sun : lights.fit.lamps[itemId] ?? 1)
 
             position: itemPosition
             eulerRotation: itemRotation
@@ -61,14 +74,12 @@ Q3D.Node {
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
                     shadowFactor: 75
-                    shadowBias: 0.03
-                    shadowMapFar: 60
-                    pcfFactor: 0.03
+                    shadowBias: light.edge
+                    shadowMapFar: light.reach
+                    pcfFactor: light.edge
                     softShadowQuality: Q3D.Light.PCF16
                 }
             }
-            // Qt Quick 3D scales the quadratic fade by 1/10000, so this is
-            // a fall off of 1 / (1 + d²) with the distance d in scene units.
             Component {
                 id: point
                 Q3D.PointLight {
@@ -76,13 +87,13 @@ Q3D.Node {
                     brightness: light.itemStrength
                     constantFade: 1
                     linearFade: 0
-                    quadraticFade: 10000
+                    quadraticFade: lights.fade
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
                     shadowFactor: 75
-                    shadowBias: 0.03
-                    shadowMapFar: 60
-                    pcfFactor: 0.03
+                    shadowBias: light.edge
+                    shadowMapFar: light.reach
+                    pcfFactor: light.edge
                     softShadowQuality: Q3D.Light.PCF16
                 }
             }
@@ -95,19 +106,18 @@ Q3D.Node {
                     brightness: light.itemStrength
                     constantFade: 1
                     linearFade: 0
-                    quadraticFade: 10000
+                    quadraticFade: lights.fade
                     coneAngle: light.itemSpotAngle
                     innerConeAngle: light.itemSpotAngle * 0.75
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
                     shadowFactor: 75
-                    // A spot's shadow map measures depth on another scale than a
-                    // sun's or a point light's: at their 0.03 the whole cone
-                    // shadows itself and nothing casts. 1.5 holds from a spot
-                    // right over an object to one ten units off.
-                    shadowBias: 1.5
-                    shadowMapFar: 60
-                    pcfFactor: 0.03
+                    // Qt Quick 3D draws a spot's shadow map from one of its
+                    // units ahead of the light but compares it with distances
+                    // from the light itself, so that unit is added.
+                    shadowBias: 1 + light.edge
+                    shadowMapFar: light.reach
+                    pcfFactor: light.edge
                     softShadowQuality: Q3D.Light.PCF16
                 }
             }

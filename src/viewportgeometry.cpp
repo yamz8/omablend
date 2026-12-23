@@ -143,27 +143,48 @@ void SelectionBoxGeometry::setMesh(const QVariant &value) {
         return;
     m_mesh = mesh;
     m_built = true;
-    if (mesh.vertices.isEmpty()) {
-        setLines(this, {});
-    } else {
-        QVector3D low = mesh.vertices.first(), high = low;
-        for (const QVector3D &p : mesh.vertices) {
-            low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
-            high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
-        }
-        // A little outside the faces, so the box never sinks into them.
-        const QVector3D pad(0.04f, 0.04f, 0.04f);
-        low -= pad, high += pad;
-        auto corner = [&](int i) { return QVector3D(i & 1 ? high.x() : low.x(), i & 2 ? high.y() : low.y(), i & 4 ? high.z() : low.z()); };
-        QVector<QVector3D> points;
-        // Each pair of corners that differ in one coordinate is an edge.
-        for (int a = 0; a < 8; ++a)
-            for (int bit = 1; bit < 8; bit <<= 1)
-                if (!(a & bit))
-                    points << corner(a) << corner(a | bit);
-        setLines(this, points);
-    }
+    rebuild();
     emit meshChanged();
+}
+
+void SelectionBoxGeometry::setObjectScale(const QVector3D &scale) {
+    if (scale == m_scale)
+        return;
+    m_scale = scale;
+    if (m_built)
+        rebuild();
+    emit objectScaleChanged();
+}
+
+void SelectionBoxGeometry::rebuild() {
+    if (m_mesh.vertices.isEmpty()) {
+        setLines(this, {});
+        return;
+    }
+    QVector3D low = m_mesh.vertices.first(), high = low;
+    for (const QVector3D &p : std::as_const(m_mesh.vertices)) {
+        low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
+        high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
+    }
+    // A little outside the faces, so the box never sinks into them: in the
+    // scene the same all round, less on a small object, and more on a very
+    // large one, which is seen from so far that a hair couldn't be told apart.
+    const QVector3D size = (high - low) * m_scale;
+    const float longest = qMax(qMax(qAbs(size.x()), qAbs(size.y())), qAbs(size.z()));
+    const float gap = qMax(0.04f * qMin(1.0f, longest), 0.003f * longest);
+    for (int i = 0; i < 3; ++i) {
+        const float pad = gap / qMax(qAbs(m_scale[i]), 1e-6f);
+        low[i] -= pad;
+        high[i] += pad;
+    }
+    auto corner = [&](int i) { return QVector3D(i & 1 ? high.x() : low.x(), i & 2 ? high.y() : low.y(), i & 4 ? high.z() : low.z()); };
+    QVector<QVector3D> points;
+    // Each pair of corners that differ in one coordinate is an edge.
+    for (int a = 0; a < 8; ++a)
+        for (int bit = 1; bit < 8; bit <<= 1)
+            if (!(a & bit))
+                points << corner(a) << corner(a | bit);
+    setLines(this, points);
 }
 
 void MeshWireGeometry::setMesh(const QVariant &value) {

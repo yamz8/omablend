@@ -222,6 +222,44 @@ private slots:
         QVERIFY2(!missing.ok && missing.error.contains("with: ") && !missing.error.contains("objects:"), qPrintable(missing.error));
     }
 
+    // A cutter that cuts nothing is an error, not a cutter gone for nothing:
+    // well away, only touching a face, or in the hole an earlier one made.
+    void aCutThatMissesIsRefused() {
+        const char *scene = "[{'op': 'add', 'kind': 'cube', 'name': 'Block'},"
+                            "{'op': 'add', 'kind': 'cube', 'name': 'Hit', 'scale': [0.5, 2, 0.5]},"
+                            "{'op': 'add', 'kind': 'cube', 'name': 'Tool', 'scale': 0.25, 'position': [%1]},"
+                            "{'op': 'boolean', 'object': 'Block', 'with': ['Hit', 'Tool']}]";
+        for (const char *where : {"3, 0, 0", "0.625, 0, 0", "0, 0, 0"}) {
+            Backend backend;
+            const Applied cut = apply(backend, qPrintable(QString(scene).arg(where)));
+            QVERIFY2(!cut.ok && cut.error.contains("\"Block\": \"Tool\" doesn't reach into it"), qPrintable(where + (": " + cut.error)));
+        }
+        // A nick in a corner is a cut, and so is taking off a whole part.
+        Backend backend;
+        const Applied nick = apply(backend, qPrintable(QString(scene).arg("0.62, 0.62, 0.62")));
+        QVERIFY2(nick.ok, qPrintable(nick.error));
+        const Applied part = apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Pair'},"
+                                            "{'op': 'add', 'kind': 'cube', 'name': 'Second', 'position': [3, 0, 0]},"
+                                            "{'op': 'boolean', 'object': 'Pair', 'with': ['Second'], 'how': 'union'},"
+                                            "{'op': 'add', 'kind': 'cube', 'name': 'Eater', 'position': [3, 0, 0], 'scale': 2},"
+                                            "{'op': 'boolean', 'object': 'Pair', 'with': ['Eater']}]");
+        QVERIFY2(part.ok, qPrintable(part.error));
+
+        // In the window the same is said, and nothing changes.
+        Backend window;
+        const int block = window.add("cube"), tool = window.add("sphere");
+        window.previewTransform(tool, {4, 0, 0}, {}, {1, 1, 1});
+        window.commitTransform(tool);
+        window.select(block);
+        window.selectObjects({tool, block});
+        QCOMPARE(window.selectedId(), block);
+        QVERIFY(!window.combineSelected("difference"));
+        QCOMPARE(window.count(), 2);
+        QCOMPARE(window.error(), QString("Sphere doesn't reach into Cube, so there is nothing to cut out."));
+        QVERIFY(window.combineSelected("union"));
+        QCOMPARE(window.error(), QString());
+    }
+
     void importsLandInTheScene() {
         // Written by Omablend itself, and read back beside what is there.
         Backend source;

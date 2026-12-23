@@ -30,6 +30,7 @@
 #include "picking.h"
 #include "qmltypes.h"
 #include "scenefile.h"
+#include "shadowfit.h"
 #include "transformtool.h"
 
 namespace {
@@ -858,6 +859,47 @@ private slots:
         const double pixels = camera.project(point + right * float(camera.unitsPerPixel(point) * 50)).x()
                             - camera.project(point).x();
         QVERIFY(qAbs(pixels - 50) < 0.01);
+    }
+
+    // How large a small scene is drawn so its shadows show (shadowfit.h).
+    void shadowsSuitTheSceneSize() {
+        QCOMPARE(shadowShare(0), 1.0);
+        QCOMPARE(shadowShare(4), 1.0);
+        QCOMPARE(shadowShare(200), 1.0);
+        QCOMPARE(shadowShare(0.1), 0.1 / 16);
+        for (double reach = 0.01; reach < 5; reach *= 1.1) // Never a jump, never less for more.
+            QVERIFY(shadowShare(reach * 1.1) >= shadowShare(reach) && shadowShare(reach * 1.1) < shadowShare(reach) * 1.25);
+
+        Backend backend;
+        QSignalSpy fitted(&backend, &Backend::shadowFitChanged);
+        const auto fit = [&] { return backend.shadowFit(); };
+        QCOMPARE(fit().value("scale").toDouble(), 1.0); // Nothing in it.
+        const int cube = backend.add("cube"), lamp = backend.add("point");
+        const auto put = [&](int id, const QVector3D &position, float size) {
+            backend.previewTransform(id, position, {}, QVector3D(size, size, size));
+            backend.commitTransform(id);
+        };
+        // Said once for all that changed together.
+        QVERIFY(fitted.wait());
+        QCOMPARE(fitted.count(), 1);
+        put(lamp, {0, 5, 0}, 1);
+        QCOMPARE(fit().value("scale").toDouble(), 1.0);
+        QCOMPARE(fit().value("lamps").toMap().value(QString::number(lamp)).toDouble(), 1.0);
+        // The lamp half a unit off a small cube: drawn 32 times larger.
+        put(lamp, {0, 0.5f, 0}, 1);
+        put(cube, {0, 0, 0}, 0.1f);
+        QCOMPARE(fit().value("scale").toDouble(), 32.0);
+        QCOMPARE(fit().value("lamps").toMap().value(QString::number(lamp)).toDouble(), 1 / 32.0);
+        QVERIFY(qAbs(fit().value("sun").toDouble() - 0.1 / 16) < 1e-6);
+        // One that casts no shadow, or is hidden, asks for nothing; nor does a sun.
+        backend.setVisible(lamp, false);
+        QCOMPARE(fit().value("scale").toDouble(), 1.0);
+        backend.add("sun");
+        QCOMPARE(fit().value("scale").toDouble(), 1.0);
+        backend.setVisible(lamp, true);
+        QCOMPARE(fit().value("scale").toDouble(), 32.0);
+        backend.undo();
+        QCOMPARE(fit().value("scale").toDouble(), 1.0);
     }
 
     void theRenderSceneLoadsCleanly() {

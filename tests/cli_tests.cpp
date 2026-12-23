@@ -541,7 +541,7 @@ private slots:
         const QJsonArray objects = json.value("objects").toArray();
         QCOMPARE(objects.size(), 4);
         QCOMPARE(objects[2].toObject().value("light").toObject().value("strength").toDouble(), 2.0);
-        QCOMPARE(objects[3].toObject().value("camera").toObject(), (QJsonObject{{"fov", 40}, {"active", true}}));
+        QCOMPARE(objects[3].toObject().value("camera").toObject(), (QJsonObject{{"fov", 40}, {"focus", 0}, {"blur", 0}, {"active", true}}));
         QCOMPARE(json.value("render").toObject().value("width").toInt(), 320);
         QVERIFY(json.value("render").toObject().value("transparent").toBool());
         // A mesh has a material; a light and a camera have none.
@@ -855,6 +855,46 @@ private slots:
         const Result over = run({"render", "odd.png", "odd.png"}, gpu);
         QCOMPARE(over.code, 1);
         QCOMPARE(read(path("odd.png")), litScene(true));
+    }
+
+    // A box a tenth across casts the shadow one a unit across does, whatever
+    // the light: Qt's own lengths would lose it (see shadowfit.h).
+    void smallThingsCastShadows() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        // How bright the floor just beside the box is, on its far side from
+        // the light, with the box a size across; -1 with no GPU to draw it.
+        const auto beside = [&](const char *kind, double size, bool shadows) {
+            const auto at = [size](double x, double y, double z) { return QJsonArray{x * size, y * size, z * size}; };
+            const auto thing = [](const char *kind, const QJsonArray &position, const QJsonArray &rotation, const QJsonArray &scale,
+                                  const QJsonObject &more = {}) {
+                QJsonObject object{{"kind", kind}, {"name", kind}, {"position", position}, {"rotation", rotation},
+                                   {"scale", scale}, {"color", "#808080"}, {"visible", true}};
+                for (auto it = more.begin(); it != more.end(); ++it)
+                    object.insert(it.key(), it.value());
+                return object;
+            };
+            QJsonObject light{{"strength", 0.6}, {"shadows", shadows}};
+            if (!strcmp(kind, "spot"))
+                light.insert("angle", 100);
+            const QJsonArray objects{thing("plane", at(0, 0, 0), {0, 0, 0}, at(12, 1, 12)),
+                                     thing("cube", at(0, 0.5, 0), {0, 0, 0}, at(1, 1, 1)),
+                                     thing(kind, at(-1.5, 2, 0), {-53.13, -90, 0}, {1, 1, 1}, {{"color", "#ffffff"}, {"light", light}}),
+                                     thing("camera", at(0.8, 4, 0), {-90, 0, 0}, {1, 1, 1}, {{"camera", QJsonObject{{"fov", 40}}}})};
+            write(path("shadow.omablend"),
+                  QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", 2}, {"objects", objects}}).toJson());
+            const Result result = run({"render", "shadow.omablend", "shadow.png", "--size", "120x120"}, gpu);
+            return result.code == 0 ? QImage(path("shadow.png")).pixelColor(60, 60).lightnessF() : -1.0;
+        };
+        if (beside("sun", 1, true) < 0)
+            QSKIP("No GPU renderer here, so shadows aren't checked.");
+        for (const char *kind : {"spot", "point", "sun"}) {
+            for (const double size : {1.0, 0.1}) {
+                const double dark = beside(kind, size, true), light = beside(kind, size, false);
+                QVERIFY2(dark > 0 && dark < 0.85 * light, qPrintable(QString("%1 at %2: %3 of %4").arg(kind).arg(size).arg(dark).arg(light)));
+            }
+        }
     }
 
     void anAnimationIsNeverRenderedOverTheScene() {

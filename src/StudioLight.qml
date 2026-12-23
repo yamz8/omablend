@@ -8,6 +8,11 @@ import QtQuick3D as Q3D
 // as the studio image lights every side already. The viewport and the
 // render both use it, so the two match.
 Q3D.DirectionalLight {
+    // How the shadows suit the scene's size, a Backend's shadowFit (see
+    // shadowfit.h).
+    property var fit: ({scale: 1, sun: 1})
+    readonly property real unit: fit.scale
+    readonly property real edge: fit.scale * fit.sun
     // The material preview's (and the render's) version of it.
     property bool preview: false
     // A render casts its shadows; the viewport doesn't need to.
@@ -24,8 +29,8 @@ Q3D.DirectionalLight {
     // Tuned to a scene a few units across, as SceneLights' are.
     shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
     shadowFactor: 60
-    shadowBias: 0.03
-    shadowMapFar: 60
-    pcfFactor: 0.03
+    shadowBias: 0.03 * edge
+    shadowMapFar: 60 * unit
+    pcfFactor: 0.03 * edge
     softShadowQuality: Q3D.Light.PCF16
 }

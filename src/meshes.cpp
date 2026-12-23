@@ -243,6 +243,8 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
     struct Corner {
         int face;
         float angle;
+        // How far the face runs from here: the shorter of its two edges.
+        float reach;
     };
     QVector<QVector<Corner>> around(mesh.vertices.size());
     for (int f = 0; f < faceCount; ++f) {
@@ -251,9 +253,27 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
         for (qsizetype c = 0; c < n; ++c) {
             const QVector3D &previous = mesh.vertices[face[(c + n - 1) % n]];
             const QVector3D &next = mesh.vertices[face[(c + 1) % n]];
-            around[face[c]] << Corner{f, cornerAngle(previous, mesh.vertices[face[c]], next)};
+            const QVector3D &here = mesh.vertices[face[c]];
+            around[face[c]] << Corner{f, cornerAngle(previous, here, next), std::min((previous - here).length(), (next - here).length())};
         }
     }
+    // Faces that lie flat together are one surface, however it was cut up,
+    // so each reaches as far as the farthest of them.
+    for (QVector<Corner> &corners : around) {
+        const QVector<Corner> own = corners;
+        for (Corner &corner : corners)
+            for (const Corner &other : own)
+                if (other.reach > corner.reach && QVector3D::dotProduct(normals[corner.face], normals[other.face]) > 0.99999f)
+                    corner.reach = other.reach;
+    }
+    // A face much shorter than the longest it meets has no say in the normal
+    // they share. Without this the narrow strips of a rounded edge tip the
+    // normals of the wide faces beside them, and a flat side looks dished. A
+    // sphere's faces, and any even mesh's, are near enough of a length that
+    // all have their full say.
+    const auto say = [](const Corner &corner, float longest) {
+        return corner.angle * std::clamp(corner.reach / std::max(longest, 1e-12f) * 4 - 1, 0.0f, 1.0f);
+    };
 
     // How alike two faces' directions must be to share a normal: exactly
     // alike for flat, anything at all for smooth.
@@ -264,10 +284,17 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
         QVector<QVector3D> &out = result[f];
         out.resize(face.size());
         for (qsizetype c = 0; c < face.size(); ++c) {
+            const auto shares = [&](const Corner &corner) {
+                return corner.face == f || QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit;
+            };
+            float longest = 0;
+            for (const Corner &corner : std::as_const(around[face[c]]))
+                if (shares(corner))
+                    longest = std::max(longest, corner.reach);
             QVector3D sum;
             for (const Corner &corner : std::as_const(around[face[c]]))
-                if (corner.face == f || QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit)
-                    sum += normals[corner.face] * corner.angle;
+                if (shares(corner))
+                    sum += normals[corner.face] * say(corner, longest);
             // A face with no area has no direction of its own to share.
             const QVector3D shared = unitVector(sum);
             out[c] = shared.isNull() ? normals[f] : shared;

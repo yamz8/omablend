@@ -23,7 +23,6 @@
 
 namespace {
 constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr float tol = describeTolerance;
 
 // A number as an agent wants to read it: worked-out values (a turned
 // corner, a sum of offsets) carry float noise in their last digits, so
@@ -87,13 +86,13 @@ struct Patch {
 
 // Whether two spans on one axis share more than a sliver: a point lying in
 // the other span counts, two boxes standing flush side by side don't.
-bool spansMeet(float a0, float a1, float b0, float b1) {
+bool spansMeet(float a0, float a1, float b0, float b1, float tol) {
     const float overlap = std::min(a1, b1) - std::max(a0, b0);
     const float narrow = std::min(a1 - a0, b1 - b0);
     return overlap >= std::min(narrow * 0.5f, tol) - 1e-5f;
 }
-bool patchesMeet(const Patch &a, const Patch &b) {
-    return spansMeet(a.x0, a.x1, b.x0, b.x1) && spansMeet(a.z0, a.z1, b.z0, b.z1);
+bool patchesMeet(const Patch &a, const Patch &b, float tol) {
+    return spansMeet(a.x0, a.x1, b.x0, b.x1, tol) && spansMeet(a.z0, a.z1, b.z0, b.z1, tol);
 }
 
 // A direction with its sign put so that it and its opposite are one key,
@@ -138,7 +137,11 @@ struct Shape {
     bool cut = false;
     // Where its lowest and highest points are, seen from above.
     Patch bottom, top;
+    // How near counts as touching it (see describeTolerance).
+    float tolerance = describeTolerance;
 };
+
+float toleranceOf(const Shape &a, const Shape &b) { return std::min(a.tolerance, b.tolerance); }
 
 int findRoot(QVector<int> &up, int v) {
     while (up[v] != v) {
@@ -224,6 +227,12 @@ Shape makeShape(const SceneObject &object) {
             part.edges.clear();
         }
     }
+    if (shape.box.valid()) {
+        const QVector3D size = shape.box.size();
+        shape.tolerance = std::clamp(describeToleranceShare * std::max({size.x(), size.y(), size.z()}), describeLeastTolerance,
+                                     describeTolerance);
+    }
+    const float tol = shape.tolerance;
     for (Part &part : shape.parts) {
         for (const QVector3D &p : std::as_const(part.points)) {
             if (p.y() <= part.box.min.y() + tol)
@@ -265,7 +274,7 @@ constexpr double maxPairBudget = 4e6, minPairBudget = 1e5, sceneBudget = 1.5e8;
 // far one must move to come clear along that axis (the depth); negative,
 // how far apart they are along the axis that parts them best.
 // sampled, if given, is set when the normals had to be sampled.
-float leastOverlap(const Part &a, const Part &b, double pairBudget, bool *sampled) {
+float leastOverlap(const Part &a, const Part &b, float tol, double pairBudget, bool *sampled) {
     QVector<QVector3D> axes = fixedAxes();
     const double points = double(a.points.size() + b.points.size());
     const int normals = int(a.normals.size() + b.normals.size());
@@ -315,6 +324,7 @@ struct PairResult {
 
 // How many pairs of parts of the two lie within the tolerance by their boxes.
 int candidatePairs(const Shape &a, const Shape &b) {
+    const float tol = toleranceOf(a, b);
     int pairs = 0;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return 0;
@@ -328,6 +338,7 @@ int candidatePairs(const Shape &a, const Shape &b) {
 }
 
 PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
+    const float tol = toleranceOf(a, b);
     PairResult result;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return result;
@@ -337,7 +348,7 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
         for (const Part &pb : b.parts) {
             if (boxGap(pa.box, pb.box) > tol)
                 continue;
-            const float least = leastOverlap(pa, pb, pairBudget, &result.sampled);
+            const float least = leastOverlap(pa, pb, tol, pairBudget, &result.sampled);
             if (least < -tol)
                 continue;
             Box where;
@@ -369,9 +380,10 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
 // Whether some part of a sits on top of some part of b: its lowest point
 // within the tolerance of b's highest, where the two are, seen from above.
 bool restsOn(const Shape &a, const Shape &b) {
+    const float tol = toleranceOf(a, b);
     for (const Part &pa : a.parts) {
         for (const Part &pb : b.parts) {
-            if (std::abs(pa.box.min.y() - pb.box.max.y()) <= tol && patchesMeet(pa.bottom, pb.top))
+            if (std::abs(pa.box.min.y() - pb.box.max.y()) <= tol && patchesMeet(pa.bottom, pb.top, tol))
                 return true;
         }
     }
@@ -509,14 +521,15 @@ const QString relationsMethod =
     "pair says sampled) and the cross products of their edge directions when they have few, which is exact for "
     "convex flat-faced parts such as boxes and array-built pieces, while a part that is not convex (a torus, an "
     "L-shaped mesh) counts as its hull and a round one as its faces, so things can read as touching or overlapping "
-    "when they only come close, never the other way round.";
+    "when they only come close, never the other way round. Two objects touch when they are within the smaller of "
+    "their two tolerances: each object's is a fiftieth of its longest side, and at most the one given here.";
 const QString depthMeans =
     "How far one of the two would have to move to come clear, along the axis where they overlap least: for boxes "
     "the smallest side of their overlap, for something sunk through a plane how deep it is sunk; where is the "
     "overlap of the two parts' boxes.";
 const QString supportMethod =
-    "onFloor: the object's lowest point is within the tolerance of y = 0. restsOn: a part of it has its lowest "
-    "point within the tolerance of the highest point of a part of another visible object, where the two meet seen "
+    "onFloor: the object's lowest point is within its tolerance of y = 0. restsOn: a part of it has its lowest "
+    "point within the tolerance (the smaller of the two objects') of the highest point of a part of another visible object, where the two meet seen "
     "from above. below and above: the nearest part of another visible object (or the floor) under its lowest "
     "point and over its highest, where they meet seen from above, with the gap between (negative when sunk into "
     "it by less than half its height). Each part is judged by its highest and lowest level only, so something on "
@@ -556,7 +569,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     for (int i = 0; i < meshRows.size(); ++i) {
         for (int j = i + 1; j < meshRows.size(); ++j) {
             const int a = meshRows[i], b = meshRows[j];
-            if (boxGap(shapes[a].box, shapes[b].box) > tol)
+            if (boxGap(shapes[a].box, shapes[b].box) > toleranceOf(shapes[a], shapes[b]))
                 continue;
             near << qMakePair(a, b);
             // Counted whether listed or not, so a pair gets the same
@@ -673,7 +686,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         }
         if (shape.box.valid()) {
             const float bottom = shape.box.min.y();
-            entry.insert("onFloor", std::abs(bottom) <= tol);
+            entry.insert("onFloor", std::abs(bottom) <= shape.tolerance);
+            entry.insert("tolerance", clean(shape.tolerance));
             const float top = shape.box.max.y();
             // What is nearest under its lowest point, where the two meet
             // seen from above: the floor, or a part of another visible
@@ -687,13 +701,14 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             for (int other : std::as_const(meshRows)) {
                 if (other == row)
                     continue;
+                const float tol = toleranceOf(shape, shapes[other]);
                 for (const Part &part : shapes[other].parts) {
                     const float under = bottom - part.box.max.y();
                     // Sunk counts while most of it stands out above: a shelf
                     // run through the legs isn't sunk into them.
                     const float half = (top - bottom) / 2;
                     const bool sunk = under < -tol && -under < half && part.box.min.y() < top;
-                    if ((under >= -tol || sunk) && patchesMeet(shape.bottom, part.top)
+                    if ((under >= -tol || sunk) && patchesMeet(shape.bottom, part.top, tol)
                         && (std::abs(under) < std::abs(belowGap) - 1e-5f
                             || (belowRow < 0 && std::abs(under) <= std::abs(belowGap) + 1e-5f))) {
                         belowGap = under;
@@ -701,7 +716,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                     }
                     const float over = part.box.min.y() - top;
                     const bool poked = over < -tol && -over < half && part.box.max.y() > bottom;
-                    if ((over >= -tol || poked) && std::abs(over) < std::abs(aboveGap) && patchesMeet(shape.top, part.bottom)) {
+                    if ((over >= -tol || poked) && std::abs(over) < std::abs(aboveGap) && patchesMeet(shape.top, part.bottom, tol)) {
                         aboveGap = over;
                         aboveRow = other;
                     }
@@ -914,6 +929,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                 QString("The camera %1 sees none of the scene's visible objects.").arg(refPlain(stored, cameraRow)),
                                 QJsonArray{ref(stored, cameraRow)});
         for (int row : std::as_const(meshRows)) {
+            const float tol = shapes[row].tolerance;
             for (const Part &part : shapes[row].parts) {
                 bool in = true;
                 for (int i = 0; i < 3; ++i)
@@ -959,7 +975,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         }
         const QVector3D size = shape.box.size();
         const float big = std::max({size.x(), size.y(), size.z()});
-        if (shape.box.max.y() < -tol)
+        if (shape.box.max.y() < -shape.tolerance)
             warnings << warning("below-floor",
                                 QString("%1 is entirely below the floor (its top is at y %2).").arg(refPlain(stored, row)).arg(clean(shape.box.max.y())),
                                 QJsonArray{ref(stored, row)});
@@ -1029,11 +1045,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         {"units", "scene units; Y is up"},
         {"bounds", boxJson(sceneBox)},
         {"boundsOf", "visible objects with a mesh"},
-        {"tolerance", clean(tol)},
+        {"tolerance", clean(describeTolerance)},
         {"objects", objects},
         {"relations", QJsonObject{{"overlaps", overlaps},
                                   {"touching", touching},
-                                  {"tolerance", clean(tol)},
+                                  {"tolerance", clean(describeTolerance)},
                                   {"method", relationsMethod},
                                   {"depthMeans", depthMeans}}},
         {"supportMethod", supportMethod},
@@ -1053,6 +1069,11 @@ namespace {
 QString num(double value) {
     const double rounded = std::round(value * 1000) / 1000;
     return QString::number(rounded == 0 ? 0.0 : rounded);
+}
+// A gap: to the hundred-thousandth when it is small, as a hair's breadth is
+// what matters on something modelled in metres.
+QString gapText(double value) {
+    return std::abs(value) < 0.01 ? QString::number(std::round(value * 1e5) / 1e5, 'g', 4) : num(value);
 }
 QString vecText(const QJsonValue &value) {
     const QJsonArray a = value.toArray();
@@ -1100,7 +1121,7 @@ QString describeText(const QJsonObject &d) {
             line += QString("  size %1  at %2  y %3 to %4")
                         .arg(sizeText(b.value("size")), vecText(b.value("center")))
                         .arg(num(b.value("min").toArray()[1].toDouble()), num(b.value("max").toArray()[1].toDouble()));
-            if ((toVector(b.value("center")) - toVector(o.value("position"))).length() > describeTolerance)
+            if ((toVector(b.value("center")) - toVector(o.value("position"))).length() > o.value("tolerance").toDouble(describeTolerance))
                 line += QString("  (origin %1)").arg(vecText(o.value("position")));
             const QVector3D r = toVector(o.value("rotation"));
             if (!r.isNull())
@@ -1116,9 +1137,9 @@ QString describeText(const QJsonObject &d) {
                 const double gap = below.value("gap").toDouble();
                 const QString what = below.value("object").isObject() ? refText(below.value("object")) : QString("the floor");
                 if (gap > 0)
-                    line += QString("  floats %1 above %2").arg(num(gap), what);
+                    line += QString("  floats %1 above %2").arg(gapText(gap), what);
                 else
-                    line += QString("  sunk %1 into %2").arg(num(-gap), what);
+                    line += QString("  sunk %1 into %2").arg(gapText(-gap), what);
             } else {
                 line += "  " + support.join(", ");
             }
@@ -1128,9 +1149,9 @@ QString describeText(const QJsonObject &d) {
                 const QJsonObject above = o.value("above").toObject();
                 const double gap = above.value("gap").toDouble();
                 const double height = b.value("size").toArray()[1].toDouble();
-                if (std::abs(gap) > describeTolerance && std::abs(gap) <= std::max(0.05, 0.1 * height))
-                    line += gap > 0 ? QString("  %1 short of %2 above").arg(num(gap), refText(above.value("object")))
-                                    : QString("  pokes %1 into %2 above").arg(num(-gap), refText(above.value("object")));
+                if (std::abs(gap) > o.value("tolerance").toDouble(describeTolerance) && std::abs(gap) <= std::max(0.05, 0.1 * height))
+                    line += gap > 0 ? QString("  %1 short of %2 above").arg(gapText(gap), refText(above.value("object")))
+                                    : QString("  pokes %1 into %2 above").arg(gapText(-gap), refText(above.value("object")));
             }
         } else if (o.value("position").isArray()) {
             line += QString("  at %1").arg(vecText(o.value("position")));

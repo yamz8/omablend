@@ -31,7 +31,7 @@ class QLocalSocket;
 // the file and the window stay the same; when it had, saving is left to the
 // person. One that arrives in the middle of a drag, or while a dialog or a
 // render holds the scene still, waits for its end; if the one who asked
-// has gone by then, it is dropped.
+// has gone by then, it is dropped. The state says which it is, "busyWith".
 class LiveSession : public QObject {
     Q_OBJECT
 
@@ -39,14 +39,14 @@ public:
     explicit LiveSession(Backend *backend, QObject *parent = nullptr);
     ~LiveSession() override;
 
-    // The window, for what only it knows: the view, and whether something
-    // holds the scene still (its holdsScene property).
+    // The window, for what only it knows: the view, and what holds the scene
+    // still, if anything (its sceneHolder property: "dialog", "render" or "").
     void setWindow(QObject *window);
     // What {"do": "state"} answers.
     QJsonObject state() const;
 
 private slots:
-    // For a signal known only by name, the window's holdsSceneChanged.
+    // For a signal known only by name, the window's sceneHolderChanged.
     void flushSoon();
 
 private:
@@ -58,7 +58,8 @@ private:
     void accept();
     void read(QLocalSocket *socket);
     void flush();
-    bool held() const;
+    // "drag", "dialog", "render", or "" when nothing holds the scene.
+    QString holder() const;
     QJsonObject answer(const QJsonObject &request);
     QJsonObject edit(const QJsonObject &request);
     QJsonObject select(const QJsonObject &request);
@@ -81,7 +82,17 @@ struct LiveAnswer {
     Status status = NoWindow;
     QJsonObject reply;
 };
-LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds = 10000);
+// slow, if given, is called once when no answer has come in slowMilliseconds.
+LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds = 10000,
+                     const std::function<void()> &slow = {}, int slowMilliseconds = 2000);
+// What holds the scene in the window that has it open, as its state's
+// "busyWith": empty when nothing does, or when no window answers.
+QString windowBusyWith(const QString &scenePath);
+// That in words, for the end of "The person's window is ...".
+QString busyText(const QString &busyWith);
+// Why an edit got no answer in the time it waited: what held it, and whether
+// it can have been made.
+QString noAnswerText(const QString &busyWith, int waitedMilliseconds);
 // The state of every window open now.
 QVector<QJsonObject> openWindows();
 // Opens the scene as the person has it: from the window that has it open, or

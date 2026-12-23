@@ -52,7 +52,7 @@ QString stateText(const QJsonObject &state) {
                      .arg(view.value("shading").toString(),
                           view.value("throughCamera").toBool() ? ", through the scene's camera" : "");
     if (state.value("busy").toBool())
-        lines << "  busy: a drag, a dialog or a render is under way, so an edit waits for it";
+        lines << QString("  busy: %1, so an edit waits for it").arg(busyText(state.value("busyWith").toString()));
     return lines.join('\n');
 }
 } // namespace
@@ -111,7 +111,7 @@ int sessionCommand(const QStringList &arguments) {
         const LiveAnswer answer = askWindow(path, what);
         *reply = answer.reply;
         *error = answer.status == LiveAnswer::NoWindow ? QString("No window has %1 open.").arg(path)
-               : answer.status == LiveAnswer::NoAnswer ? QString("The window didn't answer; it may be busy. Try again.")
+               : answer.status == LiveAnswer::NoAnswer ? QString("The person's window is %1. Try again shortly.").arg(busyText(windowBusyWith(path)))
                                                        : answer.reply.value("error").toString();
         return answer.status == LiveAnswer::Answered && answer.reply.value("ok").toBool();
     };

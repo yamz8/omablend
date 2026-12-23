@@ -75,22 +75,31 @@ private:
 };
 
 // The edges of a box just outside a mesh, marking its object as selected.
-// mesh is the PolyMesh the scene's itemMesh role holds.
+// mesh is the PolyMesh the scene's itemMesh role holds. The box is drawn in
+// the mesh's own space, under the object's scale, so it is given that scale
+// to stay just outside whatever the scale is.
 class SelectionBoxGeometry : public QQuick3DGeometry {
     Q_OBJECT
     Q_PROPERTY(QVariant mesh READ mesh WRITE setMesh NOTIFY meshChanged)
+    Q_PROPERTY(QVector3D objectScale READ objectScale WRITE setObjectScale NOTIFY objectScaleChanged)
 
 public:
     explicit SelectionBoxGeometry(QQuick3DObject *parent = nullptr) : QQuick3DGeometry(parent) {}
 
     QVariant mesh() const { return QVariant::fromValue(m_mesh); }
     void setMesh(const QVariant &mesh);
+    QVector3D objectScale() const { return m_scale; }
+    void setObjectScale(const QVector3D &scale);
 
 signals:
     void meshChanged();
+    void objectScaleChanged();
 
 private:
+    void rebuild();
+
     PolyMesh m_mesh;
+    QVector3D m_scale{1, 1, 1};
     bool m_built = false;
 };
 

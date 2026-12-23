@@ -132,6 +132,7 @@
   "Normal": "Normal",
   "Nothing is selected, so it is about the whole scene.": "Intet er markeret, så det gælder hele scenen.",
   "Nothing would be left of %1.": "Der ville ikke være noget tilbage af %1.",
+  "%1 doesn't reach into %2, so there is nothing to cut out.": "%1 når ikke ind i %2, så der er ikke noget at skære ud.",
   "Nudge the number being typed": "Skub tallet, der skrives, lidt",
   "Omablend closed before the changes to %1 were saved. A copy was kept, from %2.": "Omablend lukkede, før ændringerne i %1 blev gemt. En kopi blev bevaret fra %2.",
   "Omarchy's agent launcher, omarchy-agent-prompt, didn't start.": "Omarchys agentstarter, omarchy-agent-prompt, startede ikke.",

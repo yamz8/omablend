@@ -16,6 +16,7 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <future>
 #include <memory>
 #include <vector>
 
@@ -401,6 +402,58 @@ private slots:
         QCOMPARE(edit.finish(), 0);
         QCOMPARE(names(open.backend), (QStringList{"A", "B"}));
         QCOMPARE(open.backend.storedObjects()[0].position, QVector3D(5, 0, 0));
+    }
+
+    // What holds the scene is said, by the session and to whoever waits, and
+    // an edit given up on is never made after all.
+    void whatHoldsTheSceneIsSaid() {
+        const QString file = scene({"A"});
+        Open open(file);
+        const int a = open.backend.storedObjects()[0].id;
+        QCOMPARE(open.session->state().value("busy").toBool(), false);
+        QVERIFY(!open.session->state().contains("busyWith"));
+        open.backend.previewTransform(a, {5, 0, 0}, {}, {1, 1, 1});
+        QCOMPARE(open.session->state().value("busyWith").toString(), QString("drag"));
+        Run session({"session", file});
+        QCOMPARE(session.finish(), 0);
+        QVERIFY2(session.out.contains("busy: in the middle of a drag"), session.out.constData());
+
+        // From a thread of its own, as it blocks and the window is here.
+        bool slow = false;
+        auto given = std::async(std::launch::async, [&] {
+            const LiveAnswer answer = askWindow(file, {{"do", "edit"}, {"ops", QJsonDocument::fromJson(addOp("Late")).array()}}, 600,
+                                                [&] { slow = true; }, 200);
+            return qMakePair(answer.status, windowBusyWith(file));
+        });
+        QVERIFY(QTest::qWaitFor([&] { return given.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }));
+        const auto [status, with] = given.get();
+        QCOMPARE(status, LiveAnswer::NoAnswer);
+        QVERIFY(slow);
+        QCOMPARE(with, QString("drag"));
+        const QString said = noAnswerText(with, 600);
+        QVERIFY2(said.contains("in the middle of a drag") && said.contains("was not made"), qPrintable(said));
+        QVERIFY(noAnswerText({}, 600).contains("may or may not"));
+
+        // The program itself says what it waits for, then goes on.
+        Run edit({"edit", file, "--json"}, addOp("B"));
+        QByteArray note;
+        QVERIFY(QTest::qWaitFor([&] {
+            note += edit.process.readAllStandardError();
+            return note.contains("in the middle of a drag");
+        }, 10000));
+        open.backend.commitTransform(a);
+        QCOMPARE(edit.finish(), 0);
+        QVERIFY(edit.json().value("ok").toBool());
+        QCOMPARE(names(open.backend), (QStringList{"A", "B"}));
+
+        // A dialog that holds the scene says so too.
+        open.backend.add("cube");
+        scene({"A", "B", "Theirs"});
+        QVERIFY(open.asked());
+        QCOMPARE(open.session->state().value("busyWith").toString(), QString("dialog"));
+        QVERIFY(open.answer("keep"));
+        QVERIFY(QTest::qWaitFor([&] { return !open.session->state().value("busy").toBool(); }));
+        QCOMPARE(open.warnings, QStringList());
     }
 
     void anEditLeavesEditModeAlone() {

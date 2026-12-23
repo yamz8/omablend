@@ -132,6 +132,7 @@
   "Normal": "Normal",
   "Nothing is selected, so it is about the whole scene.": "Nothing is selected, so it is about the whole scene.",
   "Nothing would be left of %1.": "Nothing would be left of %1.",
+  "%1 doesn't reach into %2, so there is nothing to cut out.": "%1 doesn't reach into %2, so there is nothing to cut out.",
   "Nudge the number being typed": "Nudge the number being typed",
   "Omablend closed before the changes to %1 were saved. A copy was kept, from %2.": "Omablend closed before the changes to %1 were saved. A copy was kept, from %2.",
   "Omarchy's agent launcher, omarchy-agent-prompt, didn't start.": "Omarchy's agent launcher, omarchy-agent-prompt, didn't start.",

@@ -23,8 +23,13 @@ struct SceneObject;
 
 // How near two surfaces must be, in scene units, to count as touching, and
 // an object's lowest point to count as on the floor or on another object.
-// Well under anything a render shows, well over float noise.
+// Well under anything a render shows, well over float noise. That is the
+// most: an object less than a quarter unit long takes a fiftieth of its longest
+// side, or things modelled in metres would touch across gaps anyone can see.
+// Between two objects it is the smaller one's.
 constexpr float describeTolerance = 0.005f;
+constexpr float describeToleranceShare = 0.02f;
+constexpr float describeLeastTolerance = 2e-5f;
 // The most parts listed per object; the rest are counted in partsTruncated.
 // Relations use every part whatever the cap.
 constexpr int describeMaxParts = 64;

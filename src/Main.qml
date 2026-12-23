@@ -44,10 +44,10 @@ ApplicationWindow {
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
-    // The scene must stay as it is: an edit from the command line waits
-    // (see livesession.h).
-    readonly property bool holdsScene: awaitingDialog || renderAnimation.active || renderAnimation.busy
-        || unsavedDialog.active || diskDialog.active || recoveryDialog.active
+    // What keeps the scene as it is, if anything: an edit from the command
+    // line waits for it, and is told which it is (see livesession.h).
+    readonly property string sceneHolder: renderAnimation.busy ? "render"
+        : awaitingDialog || renderAnimation.active || unsavedDialog.active || diskDialog.active || recoveryDialog.active ? "dialog" : ""
     function drawsIn(view) { return view.canRender !== false }
 
     // In edit mode the viewport owns Delete, Backspace and Escape, which act

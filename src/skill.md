@@ -193,7 +193,8 @@ Every field of `light` and `camera` is optional:
   light; `edit` adds point and spot lights at 4). What it gives is under
   "Lighting that works the first time" below: much less than you may guess.
 - `light.angle`: a spot's cone, edge to edge, 1 to 170 degrees (default 45).
-- `light.shadows`: whether it casts shadows (default true).
+- `light.shadows`: whether it casts shadows (default true). They suit the
+  scene's size: a lamp 10 cm tall in a scene built in metres casts one too.
 - `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
 - `camera.active`: the camera renders come from; at most one. With none
   marked, the first camera renders.
@@ -589,7 +590,8 @@ degrees):
 - `boolean`: `object`, `with` [objects], `how` (difference, the default;
   union; intersection). The others are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the
-  surface it cuts through.
+  surface it cuts through. One that doesn't reach into the object is an
+  error, so nothing is lost when it is in the wrong place.
 - `bevel`: `object(s)`, `width`, `segments` (3 or more is round), `edges`
   (sharp, the default; all; a side; or [[a, b], ...]). Hard edges with a
   small bevel (0.01 to 0.03 on furniture) catch the light and look real.
@@ -648,7 +650,9 @@ Run it after every change and read it before rendering:
 
 - Something that should stand reads "on the floor" or "rests on X". "floats
   0.03 above Floor" or "sunk 0.015 into Floor" means move it by that much.
-  "0.015 short of Seat above" on a leg means the leg is short.
+  "0.015 short of Seat above" on a leg means the leg is short. Within 0.005
+  counts as touching, or within a fiftieth of an object's longest side when
+  that is less, so a scene built in metres is judged as closely.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
   (touching is fine). Overlaps are tested on each connected piece's convex
   hull, so a ring or a bowl can read as overlapping what sits in its hollow.
@@ -696,10 +700,14 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
   commands read it as they see it, changes they haven't saved included. The
   result says `inWindow`, and `written: false` when the scene had unsaved
   changes of theirs, which are left for them to save. Never write the file
-  itself then: it would come up against their work.
+  itself then: it would come up against their work. While a drag, a dialog or
+  a render of theirs holds the scene, `edit` waits up to 30 seconds for it to
+  end; if it gives up, the error says whether anything was changed.
 - `omablend session scene.omablend` says what they have selected (in edit
   mode, which vertices, edges and faces), the frame and where they are looking
   from: what "this" and "here" mean. With no scene it lists every open window.
+  `busyWith` is there while a "drag", a "dialog" or a "render" of theirs holds
+  the scene still.
 - `omablend session scene.omablend --select Leg --select 3` selects objects in
   their window and brings them into view: a way to point at what you mean.
   `--picture out.png` saves the window as they see it.

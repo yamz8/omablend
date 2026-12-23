@@ -222,6 +222,8 @@ int check(const QStringList &arguments) {
                 entry.insert("light", light);
             } else if (object.isCamera()) {
                 entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
+                                                   {"focus", toJson(object.focus)},
+                                                   {"blur", toJson(object.blur)},
                                                    {"active", object.id == backend.activeCameraId()}});
             }
             // The base mesh's counts above; with modifiers, what they make
@@ -296,6 +298,8 @@ int check(const QStringList &arguments) {
             line += object.castsShadow ? "  shadows" : "  no shadows";
         } else if (object.isCamera()) {
             line += QString("  field of view %1").arg(object.fieldOfView);
+            if (object.blur > 0)
+                line += QString("  blur %1  focus %2").arg(object.blur).arg(object.focus > 0 ? QString::number(object.focus) : "not set");
             if (object.id == backend.activeCameraId())
                 line += "  renders";
         } else {

@@ -275,6 +275,25 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(paren
     connect(this, &QAbstractItemModel::rowsRemoved, this, &Backend::updateStage);
     connect(this, &QAbstractItemModel::modelReset, this, &Backend::updateStage);
     connect(this, &QAbstractItemModel::dataChanged, this, &Backend::updateStage);
+    // So are the shadows' lengths, after whatever changes a shape or a place.
+    // They depend on every object, and a drag of many changes them one by one,
+    // so it is said once, when all of them have.
+    const auto refit = [this] {
+        m_shadowFitValid = false;
+        if (std::exchange(m_shadowFitTold, false))
+            QMetaObject::invokeMethod(this, [this] {
+                m_shadowFitTold = true;
+                emit shadowFitChanged();
+            }, Qt::QueuedConnection);
+    };
+    connect(this, &QAbstractItemModel::rowsInserted, this, refit);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, refit);
+    connect(this, &QAbstractItemModel::modelReset, this, refit);
+    connect(this, &QAbstractItemModel::dataChanged, this,
+            [refit](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                if (touchesShown(roles))
+                    refit();
+            });
     // The material the panel shows follows the selection, and any change to
     // a selected object, whichever path it came from.
     connect(this, &Backend::selectionChanged, this, &Backend::selectedMaterialChanged);
@@ -360,6 +379,7 @@ QString Backend::error() const {
     case SceneError::SceneBusy: return tr("Another program is still changing %1. Try again.").arg(arg(0));
     case SceneError::NotSolid: return tr("%1 isn't solid: its surface has an open edge, so it has no inside to cut or join.").arg(arg(0));
     case SceneError::NothingLeft: return tr("Nothing would be left of %1.").arg(arg(0));
+    case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
     case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf) and OBJ.").arg(arg(0));
     case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
@@ -2253,6 +2273,18 @@ QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects) {
     return meshes;
 }
 
+QVariantMap Backend::shadowFit() const {
+    if (!m_shadowFitValid) {
+        const ShadowFit fit = fitShadows(objects(), &m_meshBoxes);
+        QVariantMap lamps;
+        for (auto it = fit.lamps.cbegin(); it != fit.lamps.cend(); ++it)
+            lamps.insert(QString::number(it.key()), it.value());
+        m_shadowFit = {{"scale", fit.scale}, {"sun", fit.sun}, {"lamps", lamps}};
+        m_shadowFitValid = true;
+    }
+    return m_shadowFit;
+}
+
 void Backend::updateStage() {
     Stage stage;
     int first = -1, marked = -1;
@@ -3052,7 +3084,10 @@ bool Backend::combineSelected(const QString &how) {
     }
     const ShapeResult result = combined(object, others, kind);
     if (!result.ok()) {
-        setError(SceneError::NothingLeft, {object.name});
+        if (result.missed.isEmpty())
+            setError(SceneError::NothingLeft, {object.name});
+        else
+            setError(SceneError::CutMissed, {result.missed, object.name});
         return false;
     }
     clearError();
