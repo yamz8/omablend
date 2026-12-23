@@ -260,7 +260,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     // Every face's corners must be vertices the file has.
     int line = 0;
     for (const Group &group : std::as_const(groups)) {
-        for (const QVector<int> &face : group.faces) {
+        for (const Face face : group.faces) {
             for (int corner : face) {
                 if (corner >= vertices.size())
                     return fail(SceneError::ImportBadIndex, {QString::number(faceLines[line])});

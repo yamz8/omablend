@@ -359,7 +359,9 @@ private slots:
         // Faces wound against each other still subdivide, and the result is
         // still closed to a count of faces per edge.
         PolyMesh flipped = makePrimitive("cube");
-        std::reverse(flipped.faces[0].begin(), flipped.faces[0].end());
+        QVector<int> over = flipped.faces[0];
+        std::reverse(over.begin(), over.end());
+        flipped.faces[0] = over;
         const PolyMesh mixed = subdivided(flipped, 2);
         QCOMPARE(mixed.faces.size(), 96);
         QCOMPARE(euler(mixed), 2);

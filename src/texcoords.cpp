@@ -86,7 +86,7 @@ bool fitsWrap(const PolyMesh &mesh, const QVector<QVector3D> &points, const QVec
             c += points[corner];
         c /= float(mesh.faces[f].size());
         QVector3D n;
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         for (qsizetype i = 0; i < face.size(); ++i)
             n += QVector3D::crossProduct(points[face[i]] - c, points[face[(i + 1) % face.size()]] - c);
         n = unitVector(n);
@@ -148,7 +148,7 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
     auto rotate = [&](float u, float v) { return QVector2D(u * cosTurn - v * sinTurn, u * sinTurn + v * cosTurn); };
 
     for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         QVector<QVector2D> &out = result[f];
         out.resize(face.size());
         // The normal as the face stands in the scene: a normal is scaled by

@@ -173,7 +173,7 @@ Shape makeShape(const SceneObject &object) {
     for (int v = 0; v < count; ++v)
         up[v] = v;
     QVector<bool> used(count, false);
-    for (const QVector<int> &face : evaluated.faces) {
+    for (const Face face : evaluated.faces) {
         for (int corner : face) {
             used[corner] = true;
             const int a = findRoot(up, face.first()), b = findRoot(up, corner);
@@ -185,7 +185,7 @@ Shape makeShape(const SceneObject &object) {
     QVector<int> partOf(count, -1);
     // Numbered in the order their first faces come, so the original of an
     // array is part 0 and its copies follow.
-    for (const QVector<int> &face : evaluated.faces) {
+    for (const Face face : evaluated.faces) {
         const int root = findRoot(up, face.first());
         if (!partOfRoot.contains(root)) {
             partOfRoot.insert(root, int(shape.parts.size()));
@@ -203,7 +203,7 @@ Shape makeShape(const SceneObject &object) {
     }
     QVector<std::unordered_set<quint64>> normalKeys(shape.parts.size()), edgeKeys(shape.parts.size());
     for (int f = 0; f < evaluated.faces.size(); ++f) {
-        const QVector<int> &face = evaluated.faces[f];
+        const Face face = evaluated.faces[f];
         const int p = partOf[face.first()];
         Part &part = shape.parts[p];
         const QVector3D normal = faceNormal(shape.world, f);
@@ -486,7 +486,7 @@ View viewOf(const Shape &shape, const Frustum &frustum) {
         if (-locals.last().z() >= describeClipNear)
             take(locals.last());
     }
-    for (const QVector<int> &face : shape.world.faces) {
+    for (const Face face : shape.world.faces) {
         for (int c = 0; c < face.size(); ++c) {
             const QVector3D &p = locals[face[c]], &q = locals[face[(c + 1) % face.size()]];
             const float dp = -p.z() - describeClipNear, dq = -q.z() - describeClipNear;

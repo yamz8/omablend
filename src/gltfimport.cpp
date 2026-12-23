@@ -235,8 +235,7 @@ PolyMesh baked(PolyMesh mesh, const Place &place) {
     const Vector a{place.m[0][0], place.m[1][0], place.m[2][0]}, b{place.m[0][1], place.m[1][1], place.m[2][1]},
         c{place.m[0][2], place.m[1][2], place.m[2][2]};
     if (dot(cross(a, b), c) < 0)
-        for (QVector<int> &face : mesh.faces)
-            std::reverse(face.begin(), face.end());
+        mesh.faces.turnOver();
     return mesh;
 }
 

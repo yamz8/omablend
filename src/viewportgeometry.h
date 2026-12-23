@@ -1,11 +1,14 @@
 #pragma once
 
 #include <QColor>
+#include <QMatrix4x4>
 #include <QPointer>
 #include <QQuick3DGeometry>
+#include <QSet>
 #include <QVariant>
 #include <QVector3D>
 
+#include "meshedit.h"
 #include "meshes.h"
 #include "orbitcamera.h"
 
@@ -128,42 +131,29 @@ private:
     int m_lines = 0;
 };
 
-// Edit mode drawn over the edited object, in the scene's own space: its
-// edges and, in vertex mode, its vertices as "wire", or the selected faces
-// as "faces" for a see-through tint. Edges and vertices keep a width on
-// screen however far away they are, and everything is lifted a hair toward
-// the camera so it sits on the faces rather than in them. Selected elements
-// take selectedColor, the rest color. It follows the scene and the camera
-// by itself.
+// Edit mode's drawing of the edited mesh, one part of it: "wire" is every edge
+// (and every vertex, when choosing vertices), "chosen" the selected ones over
+// it, and "faces" the selected faces' triangles. Everything is in the mesh's
+// own space and says nothing of the view, so turning the view or moving the
+// object rebuilds nothing: editoverlay.vert gives each piece its width on
+// screen, from toScene and perPixel.
 class EditOverlayGeometry : public QQuick3DGeometry {
     Q_OBJECT
     Q_PROPERTY(QObject *scene READ scene WRITE setScene NOTIFY changed)
-    Q_PROPERTY(OrbitCamera *camera READ camera WRITE setCamera NOTIFY changed)
     Q_PROPERTY(QString part READ part WRITE setPart NOTIFY changed)
-    Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY changed)
-    Q_PROPERTY(QColor selectedColor READ selectedColor WRITE setSelectedColor NOTIFY changed)
+    // Where the edited object puts its mesh in the scene.
+    Q_PROPERTY(QMatrix4x4 toScene READ toScene NOTIFY changed)
     // How many triangles it holds, for tests that can't see it drawn.
     Q_PROPERTY(int triangleCount READ triangleCount NOTIFY changed)
 
 public:
-    // Widths on screen in logical pixels.
-    static constexpr double edgeWidth = 1.5;
-    static constexpr double selectedEdgeWidth = 2.5;
-    static constexpr double vertexSize = 5;
-    static constexpr double selectedVertexSize = 7;
-
     explicit EditOverlayGeometry(QQuick3DObject *parent = nullptr);
 
     QObject *scene() const;
     void setScene(QObject *scene);
-    OrbitCamera *camera() const { return m_camera; }
-    void setCamera(OrbitCamera *camera);
     QString part() const { return m_part; }
     void setPart(const QString &part);
-    QColor color() const { return m_color; }
-    void setColor(const QColor &color);
-    QColor selectedColor() const { return m_selectedColor; }
-    void setSelectedColor(const QColor &color);
+    QMatrix4x4 toScene() const { return m_toScene; }
     int triangleCount() const { return m_triangles; }
 
 signals:
@@ -171,12 +161,18 @@ signals:
 
 private:
     void rebuild();
+    void place();
 
     QPointer<Backend> m_backend;
-    QPointer<OrbitCamera> m_camera;
     QString m_part = "wire";
-    QColor m_color{"#101014"}, m_selectedColor{"#FFD60A"};
+    QMatrix4x4 m_toScene;
     int m_triangles = 0;
+    // What it was last built from, to know when nothing it draws has changed.
+    PolyMesh m_mesh;
+    int m_mode = -1;
+    QSet<int> m_vertices, m_faces;
+    QSet<MeshEdge> m_edges;
+    bool m_empty = true;
 };
 
 // A light's or camera's gizmo, the lines gizmoLines() gives (see lights.h),

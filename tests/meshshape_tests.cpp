@@ -279,7 +279,9 @@ private slots:
         QVERIFY(!problemWith(open).isEmpty());
         QVERIFY(!isClosedMesh(open));
         PolyMesh turned = makePrimitive("cube");
-        std::reverse(turned.faces[0].begin(), turned.faces[0].end());
+        QVector<int> over = turned.faces[0];
+        std::reverse(over.begin(), over.end());
+        turned.faces[0] = over;
         QVERIFY(!problemWith(turned).isEmpty());
         QCOMPARE(meshVolume(makePrimitive("cube")), 1.0);
         QVERIFY(std::abs(windingAt(drawn(makePrimitive("cube")), {0.1f, 0.2f, 0.3f}) - 1) < 1e-4);
@@ -1168,8 +1170,7 @@ private slots:
         FINE(joined.mesh);
         NEAR(meshVolume(joined.mesh), 2 * 0.32 - 0.064, 1e-5);
         PolyMesh inward = makePrimitive("cube");
-        for (QVector<int> &face : inward.faces)
-            std::reverse(face.begin(), face.end());
+        inward.faces.turnOver();
         checkBooleans(inward, box({0, 0, 0}, {1, 1, 1}), "inside out", 30, 0.125);
         // A shell: a ball with a ball-shaped hollow.
         QMatrix4x4 half;

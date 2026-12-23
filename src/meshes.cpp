@@ -1,5 +1,12 @@
 #include "meshes.h"
 
+#include <QVarLengthArray>
+
+#include <vector>
+
+#include "parallel.h"
+#include "recent.h"
+
 #include <QHash>
 #include <QPointF>
 
@@ -117,9 +124,10 @@ PolyMesh torus() {
 // editing still fills only itself. Corners on a straight line, which
 // subdividing a neighbour leaves, are never cut alone, so they make no
 // sliver triangles while there is any other choice.
-QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVector3D &normal) {
+using Triangles = QVarLengthArray<std::array<int, 3>, 16>;
+Triangles earClip(const QVarLengthArray<QVector3D, 16> &points, const QVector3D &normal) {
     const int n = int(points.size());
-    QVector<std::array<int, 3>> triangles;
+    Triangles triangles;
     if (n < 3)
         return triangles;
     if (n == 3 || normal.lengthSquared() < 1e-20f) {
@@ -131,7 +139,7 @@ QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVec
     const QVector3D w = unitVector(normal);
     const QVector3D u = (std::abs(w.x()) < 0.9f ? QVector3D::crossProduct(w, {1, 0, 0}) : QVector3D::crossProduct(w, {0, 1, 0})).normalized();
     const QVector3D v = QVector3D::crossProduct(w, u);
-    QVector<QPointF> p;
+    QVarLengthArray<QPointF, 16> p;
     double extent = 0;
     for (const QVector3D &point : points) {
         p << QPointF(QVector3D::dotProduct(point, u), QVector3D::dotProduct(point, v));
@@ -149,7 +157,7 @@ QVector<std::array<int, 3>> earClip(const QVector<QVector3D> &points, const QVec
         return cross(a, b, q) >= -eps && cross(b, c, q) >= -eps && cross(c, a, q) >= -eps;
     };
 
-    QVector<int> left;
+    QVarLengthArray<int, 16> left;
     for (int i = 0; i < n; ++i)
         left << i;
     while (left.size() > 3) {
@@ -212,7 +220,7 @@ QVector3D unitVector(const QVector3D &vector) {
 }
 
 QVector3D faceNormal(const PolyMesh &mesh, int face) {
-    const QVector<int> &corners = mesh.faces[face];
+    const Face corners = mesh.faces[face];
     // Measured from the centre, which keeps the sum precise far from the
     // origin.
     const QVector3D center = faceCenter(mesh, face);
@@ -226,19 +234,37 @@ QVector3D faceNormal(const PolyMesh &mesh, int face) {
 }
 
 QVector3D faceCenter(const PolyMesh &mesh, int face) {
-    const QVector<int> &corners = mesh.faces[face];
+    const Face corners = mesh.faces[face];
     QVector3D sum;
     for (int corner : corners)
         sum += mesh.vertices[corner];
     return corners.isEmpty() ? sum : sum / float(corners.size());
 }
 
-QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading) {
-    const qsizetype faceCount = mesh.faces.size();
-    QVector<QVector3D> normals(faceCount);
-    for (int f = 0; f < faceCount; ++f)
-        normals[f] = faceNormal(mesh, f);
+namespace {
+// Where each face's corners begin when all are numbered one after another,
+// and how many there are at the end.
+std::vector<int> cornerStarts(const PolyMesh &mesh) {
+    std::vector<int> starts;
+    starts.reserve(size_t(mesh.faces.size()) + 1);
+    int corners = 0;
+    for (const Face face : mesh.faces) {
+        starts.push_back(corners);
+        corners += int(face.size());
+    }
+    starts.push_back(corners);
+    return starts;
+}
 
+// Too few faces to share out between threads take less time done at once.
+constexpr qsizetype facesPerRun = 4000;
+
+// cornerNormals(), every corner one after another; ways gets each face's own.
+std::vector<QVector3D> flatNormals(const PolyMesh &mesh, Shading shading, const std::vector<int> &starts,
+                                   std::vector<QVector3D> *ways) {
+    const qsizetype faceCount = mesh.faces.size(), vertexCount = mesh.vertices.size();
+    std::vector<QVector3D> &normals = *ways;
+    normals.resize(size_t(faceCount));
     // Every corner at each vertex, as its face and its angle there.
     struct Corner {
         int face;
@@ -246,26 +272,54 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
         // How far the face runs from here: the shorter of its two edges.
         float reach;
     };
-    QVector<QVector<Corner>> around(mesh.vertices.size());
-    for (int f = 0; f < faceCount; ++f) {
-        const QVector<int> &face = mesh.faces[f];
-        const qsizetype n = face.size();
-        for (qsizetype c = 0; c < n; ++c) {
-            const QVector3D &previous = mesh.vertices[face[(c + n - 1) % n]];
-            const QVector3D &next = mesh.vertices[face[(c + 1) % n]];
-            const QVector3D &here = mesh.vertices[face[c]];
-            around[face[c]] << Corner{f, cornerAngle(previous, here, next), std::min((previous - here).length(), (next - here).length())};
+    std::vector<Corner> own(size_t(starts.back()));
+    inRuns(faceCount, facesPerRun, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype f = begin; f < end; ++f) {
+            normals[size_t(f)] = faceNormal(mesh, int(f));
+            const Face face = mesh.faces[f];
+            const qsizetype n = face.size();
+            for (qsizetype c = 0; c < n; ++c) {
+                const QVector3D &previous = mesh.vertices[face[(c + n - 1) % n]];
+                const QVector3D &next = mesh.vertices[face[(c + 1) % n]];
+                const QVector3D &here = mesh.vertices[face[c]];
+                own[size_t(starts[size_t(f)] + c)] = {int(f), cornerAngle(previous, here, next),
+                                                      std::min((previous - here).length(), (next - here).length())};
+            }
         }
+    });
+    // Put by vertex, the faces at each in order.
+    std::vector<int> firstAt(size_t(vertexCount) + 1, 0);
+    for (const Face face : mesh.faces)
+        for (int vertex : face)
+            ++firstAt[size_t(vertex) + 1];
+    for (size_t v = 1; v < firstAt.size(); ++v)
+        firstAt[v] += firstAt[v - 1];
+    std::vector<Corner> around(own.size());
+    {
+        std::vector<int> next(firstAt.begin(), firstAt.end() - 1);
+        size_t corner = 0;
+        for (const Face face : mesh.faces)
+            for (int vertex : face)
+                around[size_t(next[size_t(vertex)]++)] = own[corner++];
     }
     // Faces that lie flat together are one surface, however it was cut up,
     // so each reaches as far as the farthest of them.
-    for (QVector<Corner> &corners : around) {
-        const QVector<Corner> own = corners;
-        for (Corner &corner : corners)
-            for (const Corner &other : own)
-                if (other.reach > corner.reach && QVector3D::dotProduct(normals[corner.face], normals[other.face]) > 0.99999f)
-                    corner.reach = other.reach;
-    }
+    inRuns(vertexCount, facesPerRun, [&](qsizetype begin, qsizetype end, int) {
+        QVarLengthArray<float, 32> reaches;
+        for (qsizetype v = begin; v < end; ++v) {
+            const int from = firstAt[size_t(v)], count = firstAt[size_t(v) + 1] - from;
+            reaches.clear();
+            for (int i = 0; i < count; ++i)
+                reaches << around[size_t(from + i)].reach;
+            for (int i = 0; i < count; ++i) {
+                Corner &corner = around[size_t(from + i)];
+                for (int j = 0; j < count; ++j)
+                    if (reaches[j] > corner.reach
+                        && QVector3D::dotProduct(normals[size_t(corner.face)], normals[size_t(around[size_t(from + j)].face)]) > 0.99999f)
+                        corner.reach = reaches[j];
+            }
+        }
+    });
     // A face much shorter than the longest it meets has no say in the normal
     // they share. Without this the narrow strips of a rounded edge tip the
     // normals of the wide faces beside them, and a flat side looks dished. A
@@ -278,63 +332,108 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
     // How alike two faces' directions must be to share a normal: exactly
     // alike for flat, anything at all for smooth.
     const float limit = shading == Shading::Flat ? 2.0f : shading == Shading::Smooth ? -2.0f : std::cos(smoothAngle * Pi / 180);
-    QVector<QVector<QVector3D>> result(faceCount);
-    for (int f = 0; f < faceCount; ++f) {
-        const QVector<int> &face = mesh.faces[f];
-        QVector<QVector3D> &out = result[f];
-        out.resize(face.size());
-        for (qsizetype c = 0; c < face.size(); ++c) {
-            const auto shares = [&](const Corner &corner) {
-                return corner.face == f || QVector3D::dotProduct(normals[f], normals[corner.face]) >= limit;
-            };
-            float longest = 0;
-            for (const Corner &corner : std::as_const(around[face[c]]))
-                if (shares(corner))
-                    longest = std::max(longest, corner.reach);
-            QVector3D sum;
-            for (const Corner &corner : std::as_const(around[face[c]]))
-                if (shares(corner))
-                    sum += normals[corner.face] * say(corner, longest);
-            // A face with no area has no direction of its own to share.
-            const QVector3D shared = unitVector(sum);
-            out[c] = shared.isNull() ? normals[f] : shared;
+    std::vector<QVector3D> result(own.size());
+    inRuns(faceCount, facesPerRun, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype f = begin; f < end; ++f) {
+            const Face face = mesh.faces[f];
+            const QVector3D &way = normals[size_t(f)];
+            for (qsizetype c = 0; c < face.size(); ++c) {
+                const Corner *first = around.data() + firstAt[size_t(face[c])];
+                const Corner *last = around.data() + firstAt[size_t(face[c]) + 1];
+                const auto shares = [&](const Corner &corner) {
+                    return corner.face == f || QVector3D::dotProduct(way, normals[size_t(corner.face)]) >= limit;
+                };
+                float longest = 0;
+                for (const Corner *corner = first; corner != last; ++corner)
+                    if (shares(*corner))
+                        longest = std::max(longest, corner->reach);
+                QVector3D sum;
+                for (const Corner *corner = first; corner != last; ++corner)
+                    if (shares(*corner))
+                        sum += normals[size_t(corner->face)] * say(*corner, longest);
+                // A face with no area has no direction of its own to share.
+                const QVector3D shared = unitVector(sum);
+                result[size_t(starts[size_t(f)] + c)] = shared.isNull() ? way : shared;
+            }
         }
-    }
+    });
+    return result;
+}
+} // namespace
+
+QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading) {
+    const std::vector<int> starts = cornerStarts(mesh);
+    std::vector<QVector3D> ways;
+    const std::vector<QVector3D> flat = flatNormals(mesh, shading, starts, &ways);
+    QVector<QVector<QVector3D>> result(mesh.faces.size());
+    for (qsizetype f = 0; f < result.size(); ++f)
+        result[f] = QVector<QVector3D>(flat.begin() + starts[size_t(f)], flat.begin() + starts[size_t(f) + 1]);
     return result;
 }
 
 namespace {
 Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> *texcoords) {
     Mesh out;
-    const QVector<QVector<QVector3D>> normals = cornerNormals(mesh, shading);
-    // The drawn vertices made so far for each mesh vertex, to share one
-    // between corners that have the same normal (and coordinate).
-    QHash<int, QVector<quint32>> made;
+    const std::vector<int> starts = cornerStarts(mesh);
+    std::vector<QVector3D> ways;
+    const std::vector<QVector3D> normals = flatNormals(mesh, shading, starts, &ways);
+    // Each face's triangles, as its corners' numbers there.
+    struct Cut {
+        int face;
+        std::array<int, 3> corners;
+    };
+    std::vector<std::vector<Cut>> cuts;
+    cuts.resize(size_t(mostRuns()));
+    const int runs = inRuns(mesh.faces.size(), facesPerRun, [&](qsizetype begin, qsizetype end, int run) {
+        std::vector<Cut> &made = cuts[size_t(run)];
+        made.reserve(size_t(end - begin) * 2);
+        QVarLengthArray<QVector3D, 16> points;
+        for (qsizetype f = begin; f < end; ++f) {
+            points.clear();
+            for (int corner : mesh.faces[f])
+                points << mesh.vertices[corner];
+            for (const auto &triangle : earClip(points, ways[size_t(f)]))
+                made.push_back({int(f), triangle});
+        }
+    });
+    size_t triangles = 0;
+    for (const std::vector<Cut> &made : cuts)
+        triangles += made.size();
+    out.indices.reserve(qsizetype(triangles) * 3);
+    out.faceOf.reserve(qsizetype(triangles));
+    out.positions.reserve(mesh.vertices.size());
+    out.normals.reserve(mesh.vertices.size());
+
+    // The drawn vertices made so far for each mesh vertex, the first of them
+    // and from each the next, to share one between corners that have the same
+    // normal (and coordinate).
+    std::vector<int> firstOf(size_t(mesh.vertices.size()), -1), nextOf;
+    nextOf.reserve(size_t(mesh.vertices.size()));
     auto vertexFor = [&](int vertex, const QVector3D &normal, const QVector2D &uv) {
-        QVector<quint32> &list = made[vertex];
-        for (quint32 index : std::as_const(list))
-            if ((out.normals[index] - normal).lengthSquared() < 1e-10f
-                && (!texcoords || (out.texcoords[index] - uv).lengthSquared() < 1e-12f))
-                return index;
+        int last = -1;
+        for (int index = firstOf[size_t(vertex)]; index >= 0; index = nextOf[size_t(index)]) {
+            if ((out.normals.at(index) - normal).lengthSquared() < 1e-10f
+                && (!texcoords || (out.texcoords.at(index) - uv).lengthSquared() < 1e-12f))
+                return quint32(index);
+            last = index;
+        }
+        const int made = int(out.positions.size());
         out.positions << mesh.vertices[vertex];
         out.normals << normal;
         if (texcoords)
             out.texcoords << uv;
-        list << quint32(out.positions.size() - 1);
-        return list.last();
+        (last < 0 ? firstOf[size_t(vertex)] : nextOf[size_t(last)]) = made;
+        nextOf.push_back(-1);
+        return quint32(made);
     };
-    for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
-        QVector<QVector3D> points;
-        for (int corner : face)
-            points << mesh.vertices[corner];
-        for (const auto &triangle : earClip(points, faceNormal(mesh, f))) {
-            for (int corner : triangle)
-                out.indices << vertexFor(face[corner], normals[f][corner],
-                                         texcoords ? (*texcoords)[f].value(corner) : QVector2D());
-            out.faceOf << f;
+    for (int run = 0; run < runs; ++run)
+        for (const Cut &cut : cuts[size_t(run)]) {
+            const Face face = mesh.faces[cut.face];
+            for (int corner : cut.corners)
+                out.indices << vertexFor(face[corner], normals[size_t(starts[size_t(cut.face)] + corner)],
+                                         texcoords ? (*texcoords)[cut.face].value(corner) : QVector2D());
+            out.faceOf << cut.face;
         }
-    }
     if (!texcoords)
         return out;
 
@@ -377,7 +476,21 @@ Mesh triangulateWith(const PolyMesh &mesh, Shading shading, const QVector<QVecto
 }
 } // namespace
 
-Mesh triangulate(const PolyMesh &mesh, Shading shading) { return triangulateWith(mesh, shading, nullptr); }
+namespace {
+struct ShadedMesh {
+    PolyMesh mesh;
+    Shading shading;
+    bool isSameAs(const ShadedMesh &other) const {
+        return shading == other.shading && mesh.vertices.constData() == other.mesh.vertices.constData()
+            && mesh.vertices.size() == other.mesh.vertices.size() && mesh.faces.isSameAs(other.mesh.faces);
+    }
+};
+} // namespace
+
+Mesh triangulate(const PolyMesh &mesh, Shading shading) {
+    static Recent<ShadedMesh, Mesh> recent;
+    return recent.get({mesh, shading}, mesh.faces.size(), [&] { return triangulateWith(mesh, shading, nullptr); });
+}
 
 Mesh triangulate(const PolyMesh &mesh, Shading shading, const QVector<QVector<QVector2D>> &texcoords) {
     return triangulateWith(mesh, shading, &texcoords);

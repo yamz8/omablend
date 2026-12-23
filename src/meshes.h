@@ -7,6 +7,8 @@
 #include <QVector3D>
 #include <QVector>
 
+#include "facelist.h"
+
 // An object's own shape: welded vertices and polygon faces. Each face lists
 // three or more vertex indices counter-clockwise as seen from outside, so a
 // quad stays a quad and a cylinder's cap is one polygon. There are no loose
@@ -15,7 +17,7 @@
 // until one is changed, and comparing a mesh with its own copy is instant.
 struct PolyMesh {
     QVector<QVector3D> vertices;
-    QVector<QVector<int>> faces;
+    FaceList faces;
 
     bool isEmpty() const { return faces.isEmpty(); }
     bool operator==(const PolyMesh &other) const { return vertices == other.vertices && faces == other.faces; }

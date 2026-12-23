@@ -196,7 +196,7 @@ QVector<QVector<int>> withoutRepeats(const QVector<int> &walk) {
 
 bool isClosedMesh(const PolyMesh &mesh) {
     QHash<MeshEdge, int> balance;
-    for (const QVector<int> &face : mesh.faces) {
+    for (const Face face : mesh.faces) {
         for (qsizetype i = 0; i < face.size(); ++i) {
             const int a = face[i], b = face[(i + 1) % face.size()];
             balance[makeEdge(a, b)] += a < b ? 1 : -1;
@@ -786,7 +786,7 @@ ShapeResult loopCut(const PolyMesh &mesh, const MeshEdge &edge, int cuts, float 
         return failed("A loop cut needs a quad beside the edge, and this one has none.");
 
     for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         if (!ring.contains(f)) {
             QVector<int> kept;
             for (qsizetype i = 0; i < face.size(); ++i)

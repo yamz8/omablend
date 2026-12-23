@@ -55,7 +55,7 @@ ShapeResult shapedAtScale(const SceneObject &object, const std::function<ShapeRe
 QSet<MeshEdge> sharpEdges(const SceneObject &object, float degrees) {
     const QVector<QVector3D> points = inScene(object);
     QHash<MeshEdge, QVector<QVector3D>> beside;
-    for (const QVector<int> &face : object.mesh.faces) {
+    for (const Face face : object.mesh.faces) {
         const QVector3D normal = unitVector(normalOf(points, face));
         for (qsizetype i = 0; i < face.size(); ++i)
             beside[makeEdge(face[i], face[(i + 1) % face.size()])] << normal;

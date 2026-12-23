@@ -14,6 +14,23 @@ import Omablend
 // The contract the window relies on is the properties and functions on the
 // root below. The viewport writes no visible text of its own.
 Item {
+    // Edit mode's edges and vertices: see editoverlay.vert. Widths are on
+    // screen, in logical pixels.
+    component EditLineMaterial: Q3D.CustomMaterial {
+        shadingMode: Q3D.CustomMaterial.Unshaded
+        cullMode: Q3D.Material.NoCulling
+        vertexShader: "qrc:/editoverlay.vert"
+        fragmentShader: "qrc:/editoverlay.frag"
+        property matrix4x4 toScene
+        property color lineColor
+        property real edgeWidth
+        property real vertexSize
+        // How much of the way to the eye it is brought nearer.
+        property real lift
+        // The scene's units a pixel covers, for each unit from the eye.
+        property real perPixel: 2 * Math.tan(orbit.fieldOfView * Math.PI / 360) / Math.max(1, orbit.viewHeight)
+    }
+
     id: viewport
 
     // The window turns the viewport's own shortcuts off while a text field
@@ -412,37 +429,58 @@ Item {
             visible: backend.editing
             castsShadows: false
             geometry: EditOverlayGeometry {
+                id: editFaces
                 part: "faces"
                 scene: backend
-                camera: orbit
-                selectedColor: theme.accent
             }
-            materials: Q3D.PrincipledMaterial {
-                lighting: Q3D.PrincipledMaterial.NoLighting
-                vertexColorsEnabled: true
-                opacity: 0.3
+            materials: Q3D.CustomMaterial {
+                shadingMode: Q3D.CustomMaterial.Unshaded
                 cullMode: Q3D.Material.NoCulling
+                sourceBlend: Q3D.CustomMaterial.SrcAlpha
+                destinationBlend: Q3D.CustomMaterial.OneMinusSrcAlpha
+                vertexShader: "qrc:/editfaces.vert"
+                fragmentShader: "qrc:/editoverlay.frag"
+                property matrix4x4 toScene: editFaces.toScene
+                property color lineColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.3)
+                property real lift: 0.001
             }
         }
         Q3D.Model {
             visible: backend.editing
             castsShadows: false
             geometry: EditOverlayGeometry {
+                id: editWire
                 part: "wire"
                 scene: backend
-                camera: orbit
-                selectedColor: theme.accent
+            }
+            materials: EditLineMaterial {
+                toScene: editWire.toScene
                 // Dark lines on a light object and light ones on a dark
                 // one, whatever the theme; the accent stands out from both.
                 // In the wireframe there is no surface behind them, only the
                 // background.
-                color: viewport.viewMode === "wireframe" ? theme.foreground
-                     : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+                lineColor: viewport.viewMode === "wireframe" ? theme.foreground
+                         : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+                edgeWidth: 1.5
+                vertexSize: 5
+                lift: 0.002
             }
-            materials: Q3D.PrincipledMaterial {
-                lighting: Q3D.PrincipledMaterial.NoLighting
-                vertexColorsEnabled: true
-                cullMode: Q3D.Material.NoCulling
+        }
+        // What is chosen, wider and nearer, so it covers the plain ones.
+        Q3D.Model {
+            visible: backend.editing
+            castsShadows: false
+            geometry: EditOverlayGeometry {
+                id: editChosen
+                part: "chosen"
+                scene: backend
+            }
+            materials: EditLineMaterial {
+                toScene: editChosen.toScene
+                lineColor: theme.accent
+                edgeWidth: 2.5
+                vertexSize: 7
+                lift: 0.003
             }
         }
 

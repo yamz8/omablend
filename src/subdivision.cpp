@@ -22,7 +22,7 @@ struct Point {
 
 // Whether the face can be subdivided as it is: three or more corners, each
 // a vertex that exists, none twice.
-bool isCleanFace(const QVector<int> &face, int vertexCount) {
+bool isCleanFace(const Face &face, int vertexCount) {
     const qsizetype n = face.size();
     if (n < 3)
         return false;
@@ -48,11 +48,11 @@ bool isCleanFace(const QVector<int> &face, int vertexCount) {
 // that is fine is kept as it is (and stays shared with the input), one with
 // neighbouring corners repeated has them merged, and anything else is left
 // out.
-QVector<QVector<int>> keptFaces(const PolyMesh &mesh) {
+FaceList keptFaces(const PolyMesh &mesh) {
     const int vertexCount = int(mesh.vertices.size());
-    QVector<QVector<int>> kept;
+    FaceList kept;
     kept.reserve(mesh.faces.size());
-    for (const QVector<int> &face : mesh.faces) {
+    for (const Face face : mesh.faces) {
         if (isCleanFace(face, vertexCount)) {
             kept << face;
             continue;
@@ -70,9 +70,9 @@ QVector<QVector<int>> keptFaces(const PolyMesh &mesh) {
     return kept;
 }
 
-qsizetype cornerCount(const QVector<QVector<int>> &faces) {
+qsizetype cornerCount(const FaceList &faces) {
     qsizetype corners = 0;
-    for (const QVector<int> &face : faces)
+    for (const Face face : faces)
         corners += face.size();
     return corners;
 }
@@ -80,7 +80,7 @@ qsizetype cornerCount(const QVector<QVector<int>> &faces) {
 // One level of Catmull-Clark over faces that are all clean, which the
 // first level's keptFaces() makes sure of and every later level's quads are
 // by construction.
-PolyMesh subdivideOnce(const QVector<QVector3D> &vertices, const QVector<QVector<int>> &faces) {
+PolyMesh subdivideOnce(const QVector<QVector3D> &vertices, const FaceList &faces) {
     const int vertexCount = int(vertices.size());
     const int faceCount = int(faces.size());
 
@@ -116,7 +116,7 @@ PolyMesh subdivideOnce(const QVector<QVector3D> &vertices, const QVector<QVector
     std::vector<Use> uses;
     uses.reserve(corners);
     for (int f = 0; f < faceCount; ++f) {
-        const QVector<int> &face = faces[f];
+        const Face face = faces[f];
         const qsizetype n = face.size();
         for (qsizetype i = 0; i < n; ++i) {
             const quint32 a = quint32(face[i]), b = quint32(face[(i + 1) % n]);
@@ -222,7 +222,7 @@ PolyMesh subdivideOnce(const QVector<QVector3D> &vertices, const QVector<QVector
     out.faces.reserve(corners);
     const int edgeBase = vertexCount, faceBase = vertexCount + edgeCount;
     for (int f = 0; f < faceCount; ++f) {
-        const QVector<int> &face = faces[f];
+        const Face face = faces[f];
         const int n = int(face.size());
         const int start = firstCorner[f];
         for (int i = 0; i < n; ++i)
@@ -256,11 +256,11 @@ qsizetype subdividedVertexCount(const PolyMesh &mesh, int levels) {
     levels = clampLevels(levels);
     if (levels == 0)
         return mesh.vertices.size();
-    const QVector<QVector<int>> faces = keptFaces(mesh);
+    const FaceList faces = keptFaces(mesh);
     // The first level's edges, each once, as subdivideOnce() numbers them.
     std::vector<quint64> edges;
     edges.reserve(cornerCount(faces));
-    for (const QVector<int> &face : faces) {
+    for (const Face face : faces) {
         const qsizetype n = face.size();
         for (qsizetype i = 0; i < n; ++i) {
             const quint32 a = quint32(face[i]), b = quint32(face[(i + 1) % n]);

@@ -53,7 +53,7 @@ QJsonObject meshToJson(const PolyMesh &mesh) {
     QJsonArray vertices, faces;
     for (const QVector3D &vertex : mesh.vertices)
         vertices << toArray(vertex);
-    for (const QVector<int> &face : mesh.faces) {
+    for (const Face face : mesh.faces) {
         QJsonArray corners;
         for (int corner : face)
             corners << corner;

@@ -1,11 +1,13 @@
 #include "picking.h"
 
 #include <QLineF>
+#include <QVarLengthArray>
 
 #include <algorithm>
 #include <cmath>
 
 #include "meshedit.h"
+#include "parallel.h"
 
 QMatrix4x4 objectTransform(const SceneObject &object) {
     QMatrix4x4 matrix;
@@ -157,33 +159,46 @@ float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform,
     if (b * b - a * c < 0 || (c > 0 && b > 0))
         return -1;
 
-    // Möller and Trumbore's ray-triangle test.
-    float nearest = -1;
+    // Möller and Trumbore's ray-triangle test. A large mesh is shared out
+    // between threads, each finding its own nearest; of two as near, the
+    // first in the mesh is taken, however many looked.
+    struct Hit {
+        float t = -1;
+        qsizetype triangle = -1;
+    };
+    QVarLengthArray<Hit, 32> hits(mostRuns());
     const auto &p = mesh.positions;
-    for (qsizetype i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        const QVector3D &v0 = p[mesh.indices[i]], &v1 = p[mesh.indices[i + 1]], &v2 = p[mesh.indices[i + 2]];
-        const QVector3D e1 = v1 - v0, e2 = v2 - v0;
-        const QVector3D h = QVector3D::crossProduct(direction, e2);
-        const float det = QVector3D::dotProduct(e1, h);
-        if (std::abs(det) < 1e-12f)
-            continue;
-        const float f = 1 / det;
-        const QVector3D s = origin - v0;
-        const float u = f * QVector3D::dotProduct(s, h);
-        if (u < 0 || u > 1)
-            continue;
-        const QVector3D q = QVector3D::crossProduct(s, e1);
-        const float v = f * QVector3D::dotProduct(direction, q);
-        if (v < 0 || u + v > 1)
-            continue;
-        const float t = f * QVector3D::dotProduct(e2, q);
-        if (t > 1e-5f && (nearest < 0 || t < nearest)) {
-            nearest = t;
-            if (triangle)
-                *triangle = int(i / 3);
+    inRuns(mesh.indices.size() / 3, 50000, [&](qsizetype begin, qsizetype end, int run) {
+        Hit nearest;
+        for (qsizetype i = begin * 3; i < end * 3; i += 3) {
+            const QVector3D &v0 = p[mesh.indices[i]], &v1 = p[mesh.indices[i + 1]], &v2 = p[mesh.indices[i + 2]];
+            const QVector3D e1 = v1 - v0, e2 = v2 - v0;
+            const QVector3D h = QVector3D::crossProduct(direction, e2);
+            const float det = QVector3D::dotProduct(e1, h);
+            if (std::abs(det) < 1e-12f)
+                continue;
+            const float f = 1 / det;
+            const QVector3D s = origin - v0;
+            const float u = f * QVector3D::dotProduct(s, h);
+            if (u < 0 || u > 1)
+                continue;
+            const QVector3D q = QVector3D::crossProduct(s, e1);
+            const float v = f * QVector3D::dotProduct(direction, q);
+            if (v < 0 || u + v > 1)
+                continue;
+            const float t = f * QVector3D::dotProduct(e2, q);
+            if (t > 1e-5f && (nearest.t < 0 || t < nearest.t))
+                nearest = {t, i / 3};
         }
-    }
-    return nearest;
+        hits[run] = nearest;
+    });
+    Hit nearest;
+    for (const Hit &hit : hits)
+        if (hit.t >= 0 && (nearest.t < 0 || hit.t < nearest.t))
+            nearest = hit;
+    if (triangle)
+        *triangle = int(nearest.triangle);
+    return nearest.t;
 }
 
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {

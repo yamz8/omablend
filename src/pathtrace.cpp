@@ -437,7 +437,7 @@ float reflected(float cosine, float bend) {
 // Whether every edge has a face on both sides, so the mesh has an inside.
 bool closed(const PolyMesh &mesh) {
     QHash<quint64, int> sides;
-    for (const QVector<int> &face : mesh.faces)
+    for (const Face face : mesh.faces)
         for (qsizetype i = 0; i < face.size(); ++i) {
             const quint64 a = quint64(face[i]), b = quint64(face[(i + 1) % face.size()]);
             ++sides[std::min(a, b) << 32 | std::max(a, b)];

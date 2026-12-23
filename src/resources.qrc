@@ -3,6 +3,9 @@
         <file alias="Main.qml">Main.qml</file>
         <file alias="grid.vert">grid.vert</file>
         <file alias="grid.frag">grid.frag</file>
+        <file alias="editoverlay.vert">editoverlay.vert</file>
+        <file alias="editoverlay.frag">editoverlay.frag</file>
+        <file alias="editfaces.vert">editfaces.vert</file>
         <file alias="Viewport.qml">Viewport.qml</file>
         <file alias="AddMenu.qml">AddMenu.qml</file>
         <file alias="EditInfo.qml">EditInfo.qml</file>

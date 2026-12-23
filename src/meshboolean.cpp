@@ -1059,7 +1059,7 @@ void separateTouchingEdges(PolyMesh *mesh) {
     std::vector<int> first;
     int corners = 0;
     for (int f = 0; f < mesh->faces.size(); ++f) {
-        const QVector<int> &face = std::as_const(mesh->faces)[f];
+        const Face face = std::as_const(mesh->faces)[f];
         first.push_back(corners);
         corners += int(face.size());
         for (int i = 0; i < face.size(); ++i)
@@ -1078,7 +1078,7 @@ void separateTouchingEdges(PolyMesh *mesh) {
         return first[side.face] + int((side.corner + after) % before.faces[side.face].size());
     };
     const auto goesUp = [&](const Side &side) {
-        const QVector<int> &face = before.faces[side.face];
+        const Face face = before.faces[side.face];
         return face[side.corner] < face[(side.corner + 1) % face.size()];
     };
     Groups parts(corners);
@@ -1093,7 +1093,7 @@ void separateTouchingEdges(PolyMesh *mesh) {
             return Vec{v.x(), v.y(), v.z()};
         };
         const auto normalOf = [&](const Side &side) {
-            const QVector<int> &face = before.faces[side.face];
+            const Face face = before.faces[side.face];
             Vec sum;
             for (qsizetype i = 1; i + 1 < face.size(); ++i)
                 sum = sum + cross(at(face[i]) - at(face[0]), at(face[i + 1]) - at(face[0]));
@@ -1144,7 +1144,7 @@ void separateTouchingEdges(PolyMesh *mesh) {
                 vertexOf.insert(part, int(mesh->vertices.size()));
                 mesh->vertices << before.vertices[vertex];
             }
-            mesh->faces[f][i] = vertexOf[part];
+            mesh->faces.setCorner(f, i, vertexOf[part]);
         }
     }
     // Two parts that are one again at both ends of the edge are kept apart
@@ -1165,9 +1165,10 @@ void separateTouchingEdges(PolyMesh *mesh) {
             const int middle = int(mesh->vertices.size());
             mesh->vertices << (mesh->vertices[a] + mesh->vertices[b]) / 2;
             for (const Side &side : {up, down}) {
-                QVector<int> &face = mesh->faces[side.face];
+                QVector<int> face = mesh->faces[side.face];
                 const int from = side.face == up.face ? a : b;
                 face.insert(face.indexOf(from) + 1, middle);
+                mesh->faces[side.face] = face;
             }
         }
     }
@@ -1219,7 +1220,7 @@ struct Pieces {
 // skin between two surfaces that nearly meet, taken out of it.
 void dropSkins(PolyMesh *mesh, QSet<int> *faces, double near) {
     Groups parts(mesh->vertices.size());
-    for (const QVector<int> &face : std::as_const(mesh->faces))
+    for (const Face face : std::as_const(mesh->faces))
         for (int corner : face)
             parts.join(face[0], corner);
     struct Part {
@@ -1230,7 +1231,7 @@ void dropSkins(PolyMesh *mesh, QSet<int> *faces, double near) {
         const QVector3D v = mesh->vertices[vertex] - mesh->vertices[0];
         return Vec{v.x(), v.y(), v.z()};
     };
-    for (const QVector<int> &face : std::as_const(mesh->faces)) {
+    for (const Face face : std::as_const(mesh->faces)) {
         Vec sum;
         for (qsizetype i = 1; i + 1 < face.size(); ++i)
             sum = sum + cross(at(face[i]) - at(face[0]), at(face[i + 1]) - at(face[0]));
@@ -1624,7 +1625,7 @@ ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind) 
         }
         std::vector<QVector<QVector<int>>> drawn;
         for (int f = 0; f < mesh.faces.size(); ++f) {
-            const QVector<int> &corners = mesh.faces[f];
+            const Face corners = mesh.faces[f];
             QVector<int> face;
             for (int corner : corners)
                 if (face.isEmpty() || face.last() != number[corner])

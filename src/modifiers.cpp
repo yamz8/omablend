@@ -52,9 +52,9 @@ void mirror(PolyMesh *mesh, int axis, bool *cut) {
         copyOf[v] = int(vertexCount + added.size());
         added << reflected;
     }
-    QVector<QVector<int>> faces;
+    FaceList faces;
     for (qsizetype f = 0; f < faceCount; ++f) {
-        const QVector<int> &face = mesh->faces[f];
+        const Face face = mesh->faces[f];
         if (std::all_of(face.cbegin(), face.cend(), [&](int v) { return copyOf[v] == v; }))
             continue;
         // Reversed, so the reflected face still faces out.
