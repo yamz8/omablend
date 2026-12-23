@@ -133,7 +133,10 @@ private:
 
 // Edit mode's drawing of the edited mesh, one part of it: "wire" is every edge
 // (and every vertex, when choosing vertices), "chosen" the selected ones over
-// it, and "faces" the selected faces' triangles. Everything is in the mesh's
+// it, and "faces" the selected faces' triangles. A part with a great many
+// pieces is compact: its edges are plain lines over the mesh's own vertices, a
+// pixel wide, which take a tenth of the memory, and its vertices are left to
+// "wirePoints" and "chosenPoints", which are empty otherwise. Everything is in the mesh's
 // own space and says nothing of the view, so turning the view or moving the
 // object rebuilds nothing: editoverlay.vert gives each piece its width on
 // screen, from toScene and perPixel.
@@ -143,6 +146,7 @@ class EditOverlayGeometry : public QQuick3DGeometry {
     Q_PROPERTY(QString part READ part WRITE setPart NOTIFY changed)
     // Where the edited object puts its mesh in the scene.
     Q_PROPERTY(QMatrix4x4 toScene READ toScene NOTIFY changed)
+    Q_PROPERTY(bool compact READ compact NOTIFY changed)
     // How many triangles it holds, for tests that can't see it drawn.
     Q_PROPERTY(int triangleCount READ triangleCount NOTIFY changed)
 
@@ -154,6 +158,9 @@ public:
     QString part() const { return m_part; }
     void setPart(const QString &part);
     QMatrix4x4 toScene() const { return m_toScene; }
+    // As many pieces as this are drawn compact.
+    static constexpr qsizetype manyPieces = 500000;
+    bool compact() const { return m_compact; }
     int triangleCount() const { return m_triangles; }
 
 signals:
@@ -173,6 +180,7 @@ private:
     QSet<int> m_vertices, m_faces;
     QSet<MeshEdge> m_edges;
     bool m_empty = true;
+    bool m_compact = false;
 };
 
 // A light's or camera's gizmo, the lines gizmoLines() gives (see lights.h),

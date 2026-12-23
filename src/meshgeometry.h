@@ -5,6 +5,7 @@
 #include <QVariantMap>
 #include <QVector3D>
 
+#include "livesurface.h"
 #include "meshes.h"
 
 // An object's mesh as Qt Quick 3D geometry, cut into triangles with its
@@ -51,6 +52,8 @@ signals:
 private:
     bool textured() const { return !m_texture.isEmpty(); }
     void rebuild();
+    bool follow();
+    void draw(const Mesh &triangles);
 
     PolyMesh m_mesh;
     Shading m_shading = Shading::Auto;
@@ -58,4 +61,8 @@ private:
     QString m_kind;
     QVector3D m_scale{1, 1, 1};
     bool m_built = false;
+    // Made once a large mesh starts to change shape.
+    LiveSurface m_live;
+    // Whether what is drawn is m_live's.
+    bool m_isLive = false;
 };

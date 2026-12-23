@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "recent.h"
+#include "topology.h"
 
 namespace {
 QVector<MeshEdge> edgesIn(const PolyMesh &mesh) {
@@ -91,37 +92,70 @@ PolyMesh withoutUnusedVertices(const PolyMesh &mesh, QVector<int> *remap) {
     return out;
 }
 
+namespace {
+// Whether a selection is small enough that asking what is around each of its
+// elements beats walking the whole mesh.
+bool isFew(qsizetype chosen, const PolyMesh &mesh) { return chosen * 16 < mesh.faces.size(); }
+} // namespace
+
 QSet<int> facesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
     QSet<int> faces;
-    for (int f = 0; f < mesh.faces.size(); ++f) {
+    const auto consider = [&](int f) {
         const Face face = mesh.faces[f];
         if (std::all_of(face.cbegin(), face.cend(), [&](int v) { return vertices.contains(v); }))
             faces.insert(f);
+    };
+    if (isFew(vertices.size(), mesh)) {
+        const auto around = vertexFaces(mesh);
+        for (int v : vertices)
+            for (const VertexFaces::Corner &corner : around->at(v))
+                consider(corner.face);
+    } else {
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            consider(f);
     }
     return faces;
 }
 
 QSet<int> facesWithin(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
     QSet<int> faces;
-    for (int f = 0; f < mesh.faces.size(); ++f) {
+    const auto consider = [&](int f) {
         const Face face = mesh.faces[f];
         bool all = true;
         for (qsizetype i = 0; i < face.size() && all; ++i)
             all = edges.contains(makeEdge(face[i], face[(i + 1) % face.size()]));
         if (all)
             faces.insert(f);
+    };
+    if (isFew(edges.size(), mesh)) {
+        const auto around = vertexFaces(mesh);
+        for (const MeshEdge &edge : edges)
+            for (const VertexFaces::Corner &corner : around->at(edge.a))
+                consider(corner.face);
+    } else {
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            consider(f);
     }
     return faces;
 }
 
 QSet<MeshEdge> edgesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
     QSet<MeshEdge> edges;
-    for (const Face face : mesh.faces) {
-        for (qsizetype i = 0; i < face.size(); ++i) {
-            const int a = face[i], b = face[(i + 1) % face.size()];
-            if (vertices.contains(a) && vertices.contains(b))
-                edges.insert(makeEdge(a, b));
-        }
+    const auto consider = [&](const Face &face, qsizetype i) {
+        const int a = face[i], b = face[(i + 1) % face.size()];
+        if (vertices.contains(a) && vertices.contains(b))
+            edges.insert(makeEdge(a, b));
+    };
+    if (isFew(vertices.size(), mesh)) {
+        // Each edge starts at one of them on every face it is on.
+        const auto around = vertexFaces(mesh);
+        for (int v : vertices)
+            for (const VertexFaces::Corner &corner : around->at(v))
+                consider(mesh.faces[corner.face], corner.corner);
+    } else {
+        for (const Face face : mesh.faces)
+            for (qsizetype i = 0; i < face.size(); ++i)
+                consider(face, i);
     }
     return edges;
 }

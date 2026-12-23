@@ -6,9 +6,14 @@ void MeshGeometry::setMesh(const QVariant &value) {
     const PolyMesh mesh = value.value<PolyMesh>();
     if (m_built && mesh == m_mesh)
         return;
+    // The same faces with vertices moved, as dragging them gives: large ones
+    // are followed rather than made anew. A small one is as quick to remake.
+    const bool dragged = m_built && !textured() && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
+        && mesh.faces == m_mesh.faces;
     m_mesh = mesh;
     m_built = true;
-    rebuild();
+    if (!dragged || !follow())
+        rebuild();
     emit meshChanged();
 }
 
@@ -58,7 +63,42 @@ void MeshGeometry::setObjectScale(const QVector3D &scale) {
     emit objectScaleChanged();
 }
 
+// Brings the live surface, and what is drawn, to the mesh. Only what moved is
+// written, unless there are more positions than there were.
+bool MeshGeometry::follow() {
+    const qsizetype before = m_live.drawn().positions.size();
+    const bool partly = m_live.update(m_mesh, m_shading) && m_isLive;
+    const Mesh &surface = m_live.drawn();
+    if (!partly || surface.positions.size() != before) {
+        draw(surface);
+        m_isLive = true;
+        return true;
+    }
+    QByteArray vertices = vertexData();
+    // Given back below: holding the only copy saves making another.
+    setVertexData(QByteArray());
+    auto *all = reinterpret_cast<float *>(vertices.data());
+    QVector3D low = boundsMin(), high = boundsMax();
+    for (int i : m_live.changedPositions()) {
+        const QVector3D &p = surface.positions[i], &n = surface.normals[i];
+        float *out = all + qsizetype(i) * 6;
+        *out++ = p.x(), *out++ = p.y(), *out++ = p.z();
+        *out++ = n.x(), *out++ = n.y(), *out++ = n.z();
+        low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
+        high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
+    }
+    setVertexData(vertices);
+    if (m_live.indicesChanged())
+        setIndexData(QByteArray(reinterpret_cast<const char *>(surface.indices.constData()),
+                                surface.indices.size() * qsizetype(sizeof(quint32))));
+    // Never drawn in: a little too large does no harm.
+    setBounds(low, high);
+    update();
+    return true;
+}
+
 void MeshGeometry::rebuild() {
+    m_isLive = false;
     Mesh triangles;
     if (textured()) {
         TextureMapping mapping;
@@ -71,6 +111,10 @@ void MeshGeometry::rebuild() {
     } else {
         triangles = triangulate(m_mesh, m_shading);
     }
+    draw(triangles);
+}
+
+void MeshGeometry::draw(const Mesh &triangles) {
     clear();
 
     // Position then normal, three floats each, for every vertex; a textured

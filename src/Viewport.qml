@@ -14,6 +14,13 @@ import Omablend
 // The contract the window relies on is the properties and functions on the
 // root below. The viewport writes no visible text of its own.
 Item {
+    // A colour as a shader draws with it. Qt's own conversion for a material's
+    // colour property is a rough one, and near black visibly darker.
+    function linearColor(color: color, opacity: real): vector4d {
+        const linear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        return Qt.vector4d(linear(color.r), linear(color.g), linear(color.b), opacity)
+    }
+
     // Edit mode's edges and vertices: see editoverlay.vert. Widths are on
     // screen, in logical pixels.
     component EditLineMaterial: Q3D.CustomMaterial {
@@ -22,13 +29,27 @@ Item {
         vertexShader: "qrc:/editoverlay.vert"
         fragmentShader: "qrc:/editoverlay.frag"
         property matrix4x4 toScene
-        property color lineColor
+        property vector4d lineColor
         property real edgeWidth
         property real vertexSize
         // How much of the way to the eye it is brought nearer.
         property real lift
         // The scene's units a pixel covers, for each unit from the eye.
         property real perPixel: 2 * Math.tan(orbit.fieldOfView * Math.PI / 360) / Math.max(1, orbit.viewHeight)
+    }
+
+    // The same for a part drawn compact, as plain lines and points: see
+    // editfaces.vert.
+    component EditPlainMaterial: Q3D.CustomMaterial {
+        shadingMode: Q3D.CustomMaterial.Unshaded
+        cullMode: Q3D.Material.NoCulling
+        vertexShader: "qrc:/editfaces.vert"
+        fragmentShader: "qrc:/editoverlay.frag"
+        property matrix4x4 toScene
+        property vector4d lineColor
+        property real lift
+        // In the screen's own pixels.
+        property real pointSize: 1
     }
 
     id: viewport
@@ -436,51 +457,60 @@ Item {
             materials: Q3D.CustomMaterial {
                 shadingMode: Q3D.CustomMaterial.Unshaded
                 cullMode: Q3D.Material.NoCulling
-                sourceBlend: Q3D.CustomMaterial.SrcAlpha
+                // The shader gives its colour already multiplied by its opacity,
+                // which leaves the picture as opaque as it was.
+                sourceBlend: Q3D.CustomMaterial.One
                 destinationBlend: Q3D.CustomMaterial.OneMinusSrcAlpha
                 vertexShader: "qrc:/editfaces.vert"
                 fragmentShader: "qrc:/editoverlay.frag"
                 property matrix4x4 toScene: editFaces.toScene
-                property color lineColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.3)
+                property vector4d lineColor: linearColor(theme.accent, 0.3)
                 property real lift: 0.001
+                property real pointSize: 1
             }
         }
-        Q3D.Model {
-            visible: backend.editing
-            castsShadows: false
-            geometry: EditOverlayGeometry {
-                id: editWire
-                part: "wire"
-                scene: backend
-            }
-            materials: EditLineMaterial {
-                toScene: editWire.toScene
+        // Every edge and vertex, then what is chosen, wider and nearer so it
+        // covers the plain ones. A part with a great many pieces draws its
+        // vertices apart from its edges.
+        Q3D.Repeater3D {
+            model: ["wire", "wirePoints", "chosen", "chosenPoints"]
+            delegate: Q3D.Model {
+                id: editPart
+                required property string modelData
+                readonly property bool points: modelData.endsWith("Points")
+                readonly property bool chosen: modelData.startsWith("chosen")
                 // Dark lines on a light object and light ones on a dark
                 // one, whatever the theme; the accent stands out from both.
                 // In the wireframe there is no surface behind them, only the
                 // background.
-                lineColor: viewport.viewMode === "wireframe" ? theme.foreground
-                         : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
-                edgeWidth: 1.5
-                vertexSize: 5
-                lift: 0.002
-            }
-        }
-        // What is chosen, wider and nearer, so it covers the plain ones.
-        Q3D.Model {
-            visible: backend.editing
-            castsShadows: false
-            geometry: EditOverlayGeometry {
-                id: editChosen
-                part: "chosen"
-                scene: backend
-            }
-            materials: EditLineMaterial {
-                toScene: editChosen.toScene
-                lineColor: theme.accent
-                edgeWidth: 2.5
-                vertexSize: 7
-                lift: 0.003
+                readonly property color partColor: chosen ? theme.accent
+                    : viewport.viewMode === "wireframe" ? theme.foreground
+                    : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+                readonly property real vertexSize: chosen ? 7 : 5
+                readonly property real lift: chosen ? 0.003 : 0.002
+                visible: backend.editing
+                castsShadows: false
+                geometry: EditOverlayGeometry {
+                    id: partGeometry
+                    part: editPart.modelData
+                    scene: backend
+                }
+                materials: partGeometry.compact ? plain : wide
+                EditLineMaterial {
+                    id: wide
+                    toScene: partGeometry.toScene
+                    lineColor: linearColor(editPart.partColor, 1)
+                    edgeWidth: editPart.chosen ? 2.5 : 1.5
+                    vertexSize: editPart.vertexSize
+                    lift: editPart.lift
+                }
+                EditPlainMaterial {
+                    id: plain
+                    toScene: partGeometry.toScene
+                    lineColor: linearColor(editPart.partColor, 1)
+                    lift: editPart.points ? editPart.lift + 0.002 : editPart.lift
+                    pointSize: editPart.vertexSize * Screen.devicePixelRatio
+                }
             }
         }
 

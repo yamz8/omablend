@@ -1,5 +1,5 @@
-// Edit mode's edges and vertices, in one colour, unlit.
+// Edit mode's edges, vertices and faces, in one colour, unlit.
 void MAIN()
 {
-    FRAGCOLOR = lineColor;
+    FRAGCOLOR = vec4(lineColor.rgb * lineColor.a, lineColor.a);
 }

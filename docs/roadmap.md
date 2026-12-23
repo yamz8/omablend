@@ -16,16 +16,16 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | | Omablend | Blender |
 |---|---|---|
 | Turning the view in edit mode, 100k faces | 16 ms a frame (was 1.5 s) | not measured |
-| Turning the view in edit mode, 1M faces | 66 ms a frame (was 10.8 s) | not measured |
-| Dragging one vertex, 1M faces | 460 ms a step | not measured |
+| Turning the view in edit mode, 1M faces | 52 ms a frame (was 10.8 s) | not measured |
+| Dragging one vertex, 500k faces | 34 ms a frame | not measured |
+| Dragging one vertex, 1M faces | 57 ms a frame, about half of it drawing | not measured |
 | Bevelling every edge, 100k faces | 3.9 s with loading and saving | 1.1 s, the bevel alone |
 | Union of two 100k-face meshes | 6.0 s with loading and saving | 0.34 s with Manifold, the union alone |
 | Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
 | Moving 10,000 objects in one batch | 47 s | 1.9 s, the whole run |
 | Faces a modifier may make | 250,000 | no such limit |
 
-The causes: a mesh has nowhere to keep UVs, weights or creases, and moving one
-vertex works its whole surface out again; an object owns its mesh and
+The causes: a mesh has nowhere to keep UVs, weights or creases; an object owns its mesh and
 material, so nothing is shared; every operation walks the whole list of
 objects several times; and a scene is one text file written whole.
 
@@ -35,8 +35,9 @@ objects several times; and a scene is one text file written whole.
    points, edges, faces and corners, work spread over threads. Done when 1M
    faces can be edited at 30 frames a second. Unlocks UVs, weights, shape
    keys, creases, vertex colours, sculpting. Here so far: flat arrays, threads
-   for shading and picking, and an edit overlay the graphics card draws. Next:
-   working out only the part of a surface that moved, then attributes.
+   for shading and picking, an edit overlay the graphics card draws, and drags
+   that work out only what moved. Next: attributes, then drawing only what of a
+   very large mesh is in view.
 2. **Things that are shared and have lasting names.** Meshes, materials and
    collections apart from the objects that use them, each with an id kept in
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks

@@ -22,12 +22,15 @@
 
 #include "animationrender.h"
 #include "backend.h"
+#include "livesurface.h"
 #include "meshedit.h"
 #include "meshes.h"
+#include "meshgeometry.h"
 #include "objexport.h"
 #include "orbitcamera.h"
 #include "picking.h"
 #include "qmltypes.h"
+#include "subdivision.h"
 #include "theme.h"
 #include "transformtool.h"
 #include "translator.h"
@@ -1182,6 +1185,97 @@ private slots:
         QCOMPARE(wire.triangleCount(), 0);
         QCOMPARE(chosen.triangleCount(), 0);
         QCOMPARE(faces.triangleCount(), 0);
+    }
+
+    void aDraggedSurfaceIsTheOneMadeAnew() {
+        // Followed through many drags, each surface is the one triangulate()
+        // makes of the same mesh, triangle for triangle.
+        PolyMesh ball = subdivided(makePrimitive("cube"), 4);
+        // A bend sharp enough that corners part and join as things move.
+        PolyMesh block = subdivided(makePrimitive("cylinder"), 1);
+        for (const PolyMesh &start : {ball, block, makePrimitive("cylinder")}) {
+            for (Shading shading : {Shading::Auto, Shading::Flat, Shading::Smooth}) {
+                PolyMesh mesh = start;
+                LiveSurface live;
+                QVERIFY(!live.update(mesh, shading));
+                bool parted = false;
+                quint32 seed = 7;
+                const auto next = [&](int below) {
+                    seed = seed * 1664525u + 1013904223u;
+                    return int((seed >> 8) % quint32(below));
+                };
+                for (int step = 0; step < 60; ++step) {
+                    const qsizetype before = live.drawn().positions.size();
+                    for (int k = 0; k < 1 + step % 3; ++k)
+                        mesh.vertices[next(int(mesh.vertices.size()))] += QVector3D(next(9) - 4, next(9) - 4, next(9) - 4) * 0.05f;
+                    QVERIFY(live.update(mesh, shading));
+                    parted |= live.drawn().positions.size() != before;
+                    const Mesh &a = live.drawn(), b = triangulate(mesh, shading);
+                    QCOMPARE(a.faceOf, b.faceOf);
+                    for (qsizetype i = 0; i < b.indices.size(); ++i) {
+                        QCOMPARE(a.positions[a.indices[i]], b.positions[b.indices[i]]);
+                        const QVector3D apart = a.normals[a.indices[i]] - b.normals[b.indices[i]];
+                        QVERIFY2(apart.length() < 3e-5f, qPrintable(QString("step %1, off by %2").arg(step).arg(apart.length())));
+                    }
+                }
+                if (shading == Shading::Auto)
+                    QVERIFY(parted);
+            }
+        }
+    }
+
+    void theDrawnSurfaceFollowsADrag() {
+        // What reaches the graphics card, patched, says the same as one
+        // built from nothing.
+        PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
+        QVERIFY(mesh.faces.size() >= 1000);
+        MeshGeometry followed;
+        followed.setMesh(QVariant::fromValue(mesh));
+        const auto corners = [](const MeshGeometry &geometry) {
+            const QByteArray points = geometry.vertexData(), order = geometry.indexData();
+            const auto *p = reinterpret_cast<const float *>(points.constData());
+            const auto *index = reinterpret_cast<const quint32 *>(order.constData());
+            QVector<QVector3D> out;
+            for (qsizetype i = 0; i < order.size() / 4; ++i)
+                out << QVector3D(p[index[i] * 6], p[index[i] * 6 + 1], p[index[i] * 6 + 2]);
+            return out;
+        };
+        for (int step = 0; step < 20; ++step) {
+            mesh.vertices[step * 7] += QVector3D(0.1f, 0.2f, -0.1f);
+            followed.setMesh(QVariant::fromValue(mesh));
+            MeshGeometry fresh;
+            fresh.setMesh(QVariant::fromValue(mesh));
+            QVERIFY(corners(followed) == corners(fresh));
+        }
+        // Another shape altogether, then back to following.
+        followed.setMesh(QVariant::fromValue(makePrimitive("cube")));
+        QCOMPARE(corners(followed).size(), 36);
+    }
+
+    void aFewElementsAreFoundAsAllAre() {
+        // Small selections are looked up around their vertices and large ones
+        // by walking the mesh; both ways give the same.
+        const PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
+        const QVector<MeshEdge> edges = meshEdges(mesh);
+        for (int few : {1, 9, 60}) {
+            QSet<int> vertices;
+            for (int f = 0; f < few / 4 + 1; ++f)
+                for (int v : mesh.faces.at(f))
+                    vertices.insert(v);
+            QSet<int> faces;
+            QSet<MeshEdge> within;
+            for (int f = 0; f < mesh.faces.size(); ++f) {
+                const Face face = mesh.faces.at(f);
+                if (std::all_of(face.begin(), face.end(), [&](int v) { return vertices.contains(v); }))
+                    faces.insert(f);
+            }
+            for (const MeshEdge &edge : edges)
+                if (vertices.contains(edge.a) && vertices.contains(edge.b))
+                    within.insert(edge);
+            QCOMPARE(facesWithin(mesh, vertices), faces);
+            QCOMPARE(edgesWithin(mesh, vertices), within);
+            QVERIFY(facesWithin(mesh, within).contains(faces));
+        }
     }
 
     // The window.

@@ -7,6 +7,8 @@
 #include <QVector3D>
 #include <QVector>
 
+#include <array>
+
 #include "facelist.h"
 
 // An object's own shape: welded vertices and polygon faces. Each face lists
@@ -76,6 +78,8 @@ QVector3D unitVector(const QVector3D &vector);
 QVector3D faceNormal(const PolyMesh &mesh, int face);
 // The face's centre: the mean of its corners.
 QVector3D faceCenter(const PolyMesh &mesh, int face);
+// The face cut into triangles, as triples of its vertices.
+QVector<std::array<int, 3>> faceTriangles(const PolyMesh &mesh, int face);
 
 // The normal at each corner of each face (normals[face][corner]): the mean
 // of the faces around the corner's vertex that lie within smoothAngle of

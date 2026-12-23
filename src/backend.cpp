@@ -2020,8 +2020,11 @@ void Backend::trimElements() {
         m_elements.faces.removeIf([&](int f) { return f >= faces; });
         if (!m_elements.edges.isEmpty()) {
             const QVector<MeshEdge> all = meshEdges(object->mesh);
-            const QSet<MeshEdge> existing(all.cbegin(), all.cend());
-            m_elements.edges.removeIf([&](const MeshEdge &edge) { return !existing.contains(edge); });
+            m_elements.edges.removeIf([&](const MeshEdge &edge) {
+                return !std::binary_search(all.cbegin(), all.cend(), edge, [](const MeshEdge &x, const MeshEdge &y) {
+                    return x.a != y.a ? x.a < y.a : x.b < y.b;
+                });
+            });
         }
     }
 }
