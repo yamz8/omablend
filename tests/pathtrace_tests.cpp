@@ -1,0 +1,234 @@
+// The traced render: light neither made nor lost where the answer is known
+// exactly, the same light laws as the window's, glass, and the command with
+// no display. Compared with Blender's Cycles by hand; see pathtrace.h.
+
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+#include <cmath>
+
+#include "backend.h"
+#include "gltfexport.h"
+#include "pathtrace.h"
+#include "scenefile.h"
+#include "sceneops.h"
+
+namespace {
+QJsonArray ops(const char *text) {
+    QByteArray json(text);
+    json.replace('\'', '"');
+    const QJsonDocument document = QJsonDocument::fromJson(json);
+    if (!document.isArray())
+        qFatal("Bad test JSON: %s", json.constData());
+    return document.array();
+}
+bool apply(Backend &backend, const char *text, QString *error = nullptr) {
+    QJsonArray results;
+    QString why;
+    int failedAt = -1;
+    const bool ok = applyOps(backend, ops(text), &results, &why, &failedAt);
+    if (error)
+        *error = why;
+    return ok;
+}
+float linear(int byte) {
+    const float c = byte / 255.0f;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+// The mean light of the middle of a picture, green.
+float middle(const QImage &image, int half = 4) {
+    float sum = 0;
+    int count = 0;
+    for (int y = image.height() / 2 - half; y < image.height() / 2 + half; ++y)
+        for (int x = image.width() / 2 - half; x < image.width() / 2 + half; ++x, ++count)
+            sum += linear(qGreen(image.pixel(x, y)));
+    return sum / count;
+}
+// Light 0.2 of full white from everywhere: whatever sends on all it gets,
+// and makes none, can't be told from it.
+constexpr int greyByte = 124;
+const char *const eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
+} // namespace
+
+class PathTraceTests : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_folder;
+    QString m_grey;
+
+    PathTrace::Result draw(Backend &backend, const Environment &environment, int samples = 64, bool transparent = false) {
+        PathTrace::Settings settings;
+        settings.size = {64, 48};
+        settings.samples = samples;
+        settings.denoise = false;
+        settings.transparent = transparent;
+        settings.background = QColor(10, 200, 30);
+        SceneObject camera;
+        for (const SceneObject &object : backend.objects())
+            if (object.isCamera())
+                camera = object;
+        return PathTrace::render(backend.objects(), camera, environment, settings);
+    }
+    Environment grey(double strength = 1) const {
+        Environment environment;
+        environment.kind = "image";
+        environment.image = m_grey;
+        environment.strength = strength;
+        return environment;
+    }
+
+private slots:
+    void initTestCase() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        QVERIFY(m_folder.isValid());
+        m_grey = m_folder.filePath("grey.png");
+        QImage image(32, 16, QImage::Format_RGB888);
+        image.fill(QColor(greyByte, greyByte, greyByte));
+        QVERIFY(image.save(m_grey));
+    }
+
+    void evenLightIsNeitherMadeNorLost_data() {
+        QTest::addColumn<QByteArray>("look");
+        QTest::newRow("matte") << QByteArray("'roughness': 1");
+        QTest::newRow("plastic") << QByteArray("'roughness': 0.3");
+        QTest::newRow("mirror") << QByteArray("'metallic': 1, 'roughness': 0");
+        QTest::newRow("rough metal") << QByteArray("'metallic': 1, 'roughness': 1");
+        QTest::newRow("glass") << QByteArray("'transmission': 1, 'roughness': 0");
+        QTest::newRow("half glass") << QByteArray("'transmission': 0.5, 'roughness': 0.1");
+    }
+    void evenLightIsNeitherMadeNorLost() {
+        QFETCH(QByteArray, look);
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'color': '#ffffff', 'shading': 'smooth', "
+                                   + look + "}, " + eye + "]"));
+        const float light = middle(draw(backend, grey(), 256).image, 6);
+        const float expected = linear(greyByte);
+        QVERIFY2(std::abs(light - expected) < 0.03f * expected, qPrintable(QString("%1, not %2").arg(light).arg(expected)));
+    }
+
+    // As lightlevel.h has it for the window's render: the surface's own colour
+    // times the light, a sun's its strength and a lamp's over 1 + d² / 10.
+    void lampsGiveTheLightTheWindowShows_data() {
+        QTest::addColumn<QByteArray>("lamp");
+        QTest::addColumn<float>("light");
+        QTest::newRow("sun") << QByteArray("'kind': 'sun', 'position': [0, 0, 3], 'strength': 0.5") << 0.5f;
+        QTest::newRow("point") << QByteArray("'kind': 'point', 'position': [0, 0, 3], 'strength': 0.8") << 0.8f / 1.9f;
+        QTest::newRow("spot") << QByteArray("'kind': 'spot', 'position': [0, 0, 3], 'strength': 0.8") << 0.8f / 1.9f;
+    }
+    void lampsGiveTheLightTheWindowShows() {
+        QFETCH(QByteArray, lamp);
+        QFETCH(float, light);
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Card', 'scale': [4, 4, 0.1], 'position': [0, 0, -0.05], "
+                               "'color': '#ffffff', 'roughness': 1}, {'op': 'add', 'name': 'Lamp', 'rotation': [0, 0, 0], "
+                                   + lamp + "}, " + eye + "]"));
+        const float seen = middle(draw(backend, grey(0)).image);
+        QVERIFY2(std::abs(seen - light) < 0.04f * light, qPrintable(QString("%1, not %2").arg(seen).arg(light)));
+    }
+
+    void whatGlowsLightsWhatIsNear() {
+        const char *const scene = "[{'op': 'add', 'kind': 'cube', 'name': 'Card', 'scale': [4, 4, 0.1], 'position': [0, 0, -0.05]},"
+                                  "{'op': 'add', 'kind': 'cube', 'name': 'Tube', 'scale': [2, 0.2, 0.2], 'position': [0, 0.9, 0.3], 'emission': %1},"
+                                  "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 20}]";
+        Backend off, on;
+        QVERIFY(apply(off, QString(scene).arg(0).toUtf8()));
+        QVERIFY(apply(on, QString(scene).arg(3).toUtf8()));
+        QCOMPARE(middle(draw(off, grey(0)).image), 0.0f);
+        QVERIFY(middle(draw(on, grey(0)).image) > 0.02f);
+    }
+
+    // A wood ball's shadow is black with no other light; a glass one's isn't.
+    void glassLetsLightThrough() {
+        const char *const scene = "[{'op': 'add', 'kind': 'cube', 'name': 'Card', 'scale': [6, 6, 0.1], 'position': [0, 0, -0.05], 'color': '#ffffff', 'roughness': 1},"
+                                  "{'op': 'add', 'kind': 'cube', 'name': 'Pane', 'scale': [1, 1, 0.1], 'position': [1.5, 0, 1.5], 'color': '#ffffff', 'transmission': %1, 'roughness': 0},"
+                                  "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [0, 45, 0], 'strength': 0.5},"
+                                  "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 15}]";
+        Backend wood, glass;
+        QVERIFY(apply(wood, QString(scene).arg(0).toUtf8()));
+        QVERIFY(apply(glass, QString(scene).arg(1).toUtf8()));
+        const float straight = 0.5f * std::sqrt(0.5f);
+        QVERIFY(middle(draw(wood, grey(0)).image) < 0.02f);
+        const float light = middle(draw(glass, grey(0)).image);
+        QVERIFY2(light > 0.8f * straight && light < straight, qPrintable(QString::number(light)));
+    }
+
+    void theBackgroundStaysExact() {
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Cube'}, ") + eye + "]"));
+        const PathTrace::Result plain = draw(backend, grey(), 8);
+        QCOMPARE(plain.image.size(), QSize(64, 48));
+        QCOMPARE(plain.image.pixelColor(0, 0), QColor(10, 200, 30));
+        QCOMPARE(plain.samples, 8);
+        QCOMPARE(qAlpha(draw(backend, grey(), 8, true).image.pixel(0, 0)), 0);
+        QCOMPARE(qAlpha(draw(backend, grey(), 8, true).image.pixel(32, 24)), 255);
+    }
+
+    void theSamePictureTwice() {
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'torus', 'name': 'Ring'}, ") + eye + "]"));
+        QCOMPARE(draw(backend, grey(), 8).image, draw(backend, grey(), 8).image);
+    }
+
+    void aNegativeAnswerStopsIt() {
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Cube'}, ") + eye + "]"));
+        PathTrace::Settings settings;
+        settings.size = {32, 32};
+        QVERIFY(PathTrace::render(backend.objects(), backend.objects().last(), grey(), settings,
+                                  [](int done, int) { return done < 4; }).image.isNull());
+    }
+
+    void glassIsKeptInTheFile() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Block', 'transmission': 0.75, 'ior': 1.33}, {'op': 'add', 'kind': 'sun', 'name': 'Sun'}]"));
+        const QString path = m_folder.filePath("glass.omablend");
+        QVERIFY(backend.saveAs(path));
+        Backend again;
+        QVERIFY(again.open(path));
+        QCOMPARE(again.objects().first().material.transmission, 0.75f);
+        QCOMPARE(again.objects().first().material.ior, 1.33f);
+        QString error;
+        QVERIFY(!apply(backend, "[{'op': 'set', 'object': 'Block', 'ior': 9}]", &error));
+        QVERIFY2(error.contains("ior"), qPrintable(error));
+        QVERIFY(!apply(backend, "[{'op': 'set', 'object': 'Sun', 'transmission': 1}]", &error));
+        QVERIFY2(error.contains("transmission"), qPrintable(error));
+    }
+
+    // The command, with no display to draw on.
+    void theCommandNeedsNoDisplay() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty())
+            QSKIP("OMABLEND doesn't say where the built program is.");
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Cube'}, ") + eye + "]"));
+        const QString scene = m_folder.filePath("cube.omablend"), png = m_folder.filePath("cube.png");
+        QVERIFY(backend.saveAs(scene));
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.remove("DISPLAY");
+        environment.remove("WAYLAND_DISPLAY");
+        const auto run = [&](const QStringList &arguments, QByteArray *out) {
+            QProcess process;
+            process.setProcessEnvironment(environment);
+            process.start(program, QStringList{"render", scene, png, "--size", "64x48", "--json"} + arguments);
+            process.waitForFinished();
+            *out = process.readAllStandardOutput() + process.readAllStandardError();
+            return process.exitCode();
+        };
+        QByteArray out;
+        QCOMPARE(run({"--traced", "--samples", "4"}, &out), 0);
+        const QJsonObject traced = QJsonDocument::fromJson(out).object().value("traced").toObject();
+        QCOMPARE(traced.value("samples").toInt(), 4);
+        QCOMPARE(QImage(png).size(), QSize(64, 48));
+        QCOMPARE(run({"--samples", "4"}, &out), 1);
+        QVERIFY2(out.contains("--traced"), out.constData());
+        QCOMPARE(run({"--traced", "--samples", "0"}, &out), 1);
+    }
+};
+
+QTEST_GUILESS_MAIN(PathTraceTests)
+#include "pathtrace_tests.moc"

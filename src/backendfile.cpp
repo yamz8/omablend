@@ -1,0 +1,408 @@
+#include <QCryptographicHash>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <algorithm>
+
+#include "askagent.h"
+#include "backend.h"
+#include "environment.h"
+#include "scenefile.h"
+#include "sceneimage.h"
+#include "scenelock.h"
+
+// The Backend and its scene's file: opening and saving, noticing when
+// another program (an agent, a text editor, git) changes the file, and
+// taking a changed scene in as one step to undo. The rule throughout is that
+// nobody's work is lost without being asked: a save never writes over a
+// file that changed since it was read, and a changed file never replaces
+// edits that aren't saved.
+
+namespace {
+// How long the window waits for another program to finish with the file.
+constexpr int lockWait = 3000;
+
+QByteArray hashOf(const QByteArray &data) { return QCryptographicHash::hash(data, QCryptographicHash::Sha256); }
+
+// The bytes' hash, or empty for a file that isn't there or can't be read.
+QByteArray hashOnDisk(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return hashOf(file.readAll());
+}
+
+struct ReadScene {
+    QVector<SceneObject> objects; // Ids and parents as the reader gives them, from 1.
+    RenderSettings render;
+    Timing timing;
+    QJsonObject extra;
+};
+
+bool readScene(const QByteArray &data, const QString &path, ReadScene *scene, SceneError *problem) {
+    if (!sceneFromJson(data, &scene->objects, problem, &scene->render, &scene->timing, &scene->extra))
+        return false;
+    // Image paths are held absolute while the scene is open (see
+    // environment.h and sceneimage.h).
+    const QString folder = QFileInfo(path).absolutePath();
+    scene->render.environment.image = EnvironmentFile::resolve(scene->render.environment.image, folder);
+    for (SceneObject &object : scene->objects)
+        object.material.texture = absoluteTexture(object.material.texture, folder);
+    return true;
+}
+
+// Gives the objects these ids, their parents following them.
+void renumber(QVector<SceneObject> *objects, const QVector<int> &ids) {
+    for (int row = 0; row < objects->size(); ++row) {
+        SceneObject &object = (*objects)[row];
+        object.id = ids[row];
+        object.parent = object.parent > 0 && object.parent <= ids.size() ? ids[object.parent - 1] : 0;
+    }
+}
+} // namespace
+
+bool Backend::open(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        const QString name = QFileInfo(path).fileName();
+        setError(SceneError::ReadFailed, {name.isEmpty() ? path : name, file.errorString()});
+        return false;
+    }
+    return openData(file.readAll(), path);
+}
+
+bool Backend::openData(const QByteArray &data, const QString &path) {
+    ReadScene scene;
+    SceneError problem;
+    if (!readScene(data, path, &scene, &problem)) {
+        setError(problem.kind, QStringList{QFileInfo(path).fileName()} + problem.args);
+        return false;
+    }
+    // Ids go on from the running count, so no id ever comes back meaning a
+    // different object.
+    QVector<int> fresh;
+    for (int row = 0; row < scene.objects.size(); ++row)
+        fresh << m_nextId++;
+    renumber(&scene.objects, fresh);
+    startScene(scene.objects, scene.render, scene.timing, scene.extra, path);
+    m_diskHash = hashOf(data);
+    return true;
+}
+
+// A scene opened or made new: nothing selected, nothing to undo, at its
+// first frame, and saved as it stands.
+void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
+                         const QJsonObject &extra, const QString &path) {
+    setEditing(false);
+    setPlaying(false);
+    m_dragIds.clear();
+    m_pendingDrag = false;
+    m_pending.clear();
+    const int countBefore = count();
+    const int selectedBefore = m_selectedId;
+    const int frameBefore = m_frame;
+    beginResetModel();
+    m_objects = objects;
+    m_selectedId = -1;
+    m_selected.clear();
+    m_frame = timing.first;
+    endResetModel();
+    resetAnnounced();
+    if (m_frame != frameBefore)
+        emit currentFrameChanged();
+    if (count() != countBefore)
+        emit countChanged();
+    if (selectedBefore >= 0) {
+        emit selectionChanged();
+        emit selectedChanged();
+    }
+    m_undo.clear();
+    m_redo.clear();
+    emit undoChanged();
+    m_extra = extra;
+    m_saved = m_objects;
+    restoreRender(render);
+    m_savedRender = m_render;
+    restoreTiming(timing);
+    m_savedTiming = m_timing;
+    updateDirty();
+    m_diskHash.clear();
+    setDiskConflict(false);
+    setFilePath(path);
+    clearError();
+    setNotice(0, {});
+    emit dragEnded();
+}
+
+void Backend::newScene() { startScene({}, {}, {}, {}, {}); }
+
+QByteArray Backend::sceneData(const QString &folder) const {
+    QVector<SceneObject> written = m_objects;
+    if (!folder.isEmpty())
+        for (SceneObject &object : written)
+            object.material.texture = relativeTexture(object.material.texture, folder);
+    return sceneToJson(written, m_render, m_timing, folder, m_extra);
+}
+
+bool Backend::changedOnDisk() const {
+    if (m_filePath.isEmpty() || m_diskHash.isEmpty())
+        return false;
+    // A file taken away holds nothing to lose: saving puts it back.
+    const QByteArray now = hashOnDisk(m_filePath);
+    return !now.isEmpty() && now != m_diskHash;
+}
+
+bool Backend::save() {
+    if (m_filePath.isEmpty()) {
+        setError(SceneError::NoFile);
+        return false;
+    }
+    return writeTo(m_filePath, false);
+}
+
+bool Backend::saveAs(const QString &path) { return writeTo(path, true); }
+
+bool Backend::writeTo(const QString &path, bool overwrite) {
+    const QString name = QFileInfo(path).fileName();
+    const SceneLock lock(path, lockWait);
+    if (!lock.held()) {
+        setError(SceneError::SceneBusy, {name});
+        return false;
+    }
+    if (!overwrite && changedOnDisk()) {
+        setDiskConflict(true);
+        setError(SceneError::ChangedOnDisk, {name});
+        return false;
+    }
+    return saveLocked(path);
+}
+
+bool Backend::saveLocked(const QString &path) {
+    const QString name = QFileInfo(path).fileName();
+    // Image paths are written relative to the folder the scene goes to.
+    const QByteArray data = sceneData(QFileInfo(path).absolutePath());
+    // Written beside the file and renamed over it, so a failure halfway
+    // leaves the last good save; never rewritten in place.
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        setError(SceneError::SaveFailed, {name.isEmpty() ? path : name, file.errorString()});
+        return false;
+    }
+    m_diskHash = hashOf(data);
+    markSaved();
+    setFilePath(path);
+    // The rename put another file in the watched one's place.
+    watchFile();
+    clearError();
+    return true;
+}
+
+void Backend::markSaved() {
+    m_saved = m_objects;
+    m_savedRender = m_render;
+    m_savedTiming = m_timing;
+    setDiskConflict(false);
+    updateDirty();
+}
+
+// Watching the file. The folder is watched too: a save by renaming replaces
+// the file, which ends the watch on it, and one that was deleted comes back
+// as a new one.
+
+void Backend::setWatching(bool watching) {
+    if (watching == m_watching)
+        return;
+    m_watching = watching;
+    if (watching) {
+        m_diskTimer.setSingleShot(true);
+        m_diskTimer.setInterval(60);
+        connect(&m_diskTimer, &QTimer::timeout, this, &Backend::checkDisk);
+        connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_diskTimer, qOverload<>(&QTimer::start));
+        connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_diskTimer, qOverload<>(&QTimer::start));
+        connect(this, &Backend::fileChanged, this, &Backend::watchFile);
+        // A change that came in the middle of a drag waits for its end.
+        connect(this, &Backend::dragEnded, this, [this] {
+            if (std::exchange(m_diskWaiting, false))
+                m_diskTimer.start();
+        });
+    } else {
+        m_diskTimer.disconnect(this);
+        m_watcher.disconnect(&m_diskTimer);
+    }
+    watchFile();
+}
+
+void Backend::watchFile() {
+    const QStringList before = m_watcher.files() + m_watcher.directories();
+    QStringList wanted;
+    if (m_watching && !m_filePath.isEmpty())
+        for (const QString &path : {m_filePath, QFileInfo(m_filePath).absolutePath()})
+            if (QFileInfo::exists(path))
+                wanted << path;
+    if (before == wanted)
+        return;
+    if (!before.isEmpty())
+        m_watcher.removePaths(before);
+    if (!wanted.isEmpty())
+        m_watcher.addPaths(wanted);
+}
+
+void Backend::checkDisk() {
+    watchFile();
+    if (m_filePath.isEmpty())
+        return;
+    if (!m_dragIds.isEmpty()) {
+        m_diskWaiting = true;
+        return;
+    }
+    if (!changedOnDisk()) {
+        // Put back as it was, by git or by an undo elsewhere.
+        if (m_diskConflict) {
+            setDiskConflict(false);
+            clearError();
+        }
+        return;
+    }
+    if (m_dirty)
+        setDiskConflict(true);
+    else
+        loadFromDisk();
+}
+
+void Backend::setDiskConflict(bool conflict) {
+    if (conflict == m_diskConflict)
+        return;
+    m_diskConflict = conflict;
+    emit diskConflictChanged();
+}
+
+bool Backend::loadFromDisk() {
+    const QString name = QFileInfo(m_filePath).fileName();
+    QFile file(m_filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setError(SceneError::ReadFailed, {name, file.errorString()});
+        return false;
+    }
+    const QByteArray data = file.readAll();
+    ReadScene scene;
+    SceneError problem;
+    if (!readScene(data, m_filePath, &scene, &problem)) {
+        // The scene in the window stays, and so does the last hash: a save
+        // still asks before it writes over what is there.
+        setError(problem.kind, QStringList{name} + problem.args);
+        return false;
+    }
+    renumber(&scene.objects, matchingIds(scene.objects));
+    m_extra = scene.extra;
+    takeScene(scene.objects, scene.render, scene.timing);
+    m_diskHash = hashOf(data);
+    markSaved();
+    clearError();
+    setFileNotice(FileNotice::Reloaded);
+    return true;
+}
+
+void Backend::keepOverDisk() {
+    if (!m_diskConflict)
+        return;
+    m_diskHash = hashOnDisk(m_filePath);
+    setDiskConflict(false);
+    clearError();
+}
+
+// A file has no ids, so each object it holds is taken for the one here with
+// the same place, name and kind; failing that, for the first left with its
+// name and kind. The selection, edit mode and the undo steps go by id, so
+// they then stay on the same things. The rest are new.
+QVector<int> Backend::matchingIds(const QVector<SceneObject> &objects) {
+    QVector<int> ids(objects.size(), 0);
+    QSet<int> used;
+    const auto alike = [](const SceneObject &a, const SceneObject &b) { return a.name == b.name && a.kind == b.kind; };
+    for (int row = 0; row < objects.size() && row < count(); ++row) {
+        if (alike(objects[row], m_objects[row])) {
+            ids[row] = m_objects[row].id;
+            used.insert(ids[row]);
+        }
+    }
+    QHash<QPair<QString, QString>, QVector<int>> left;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (!used.contains(object.id))
+            left[{object.name, object.kind}] << object.id;
+    for (int row = 0; row < objects.size(); ++row) {
+        if (ids[row])
+            continue;
+        const auto found = left.find({objects[row].name, objects[row].kind});
+        ids[row] = found != left.end() && !found->isEmpty() ? found->takeFirst() : m_nextId++;
+    }
+    return ids;
+}
+
+// The whole scene changed by something other than the person's own hand: one
+// step, with the selection left where they had it.
+void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing) {
+    finishDrag();
+    const Snapshot before = snapshot();
+    const QSet<int> selected = m_selected;
+    const int active = m_selectedId;
+    Snapshot target = before;
+    target.objects = objects;
+    target.render = render;
+    target.timing = timing;
+    restore(target);
+    if (!m_editing)
+        setSelection(selected, active);
+    if (!sameScene(before.objects, m_objects) || before.render != m_render || before.timing != m_timing)
+        record(before);
+}
+
+void Backend::startFrom(const Backend &other) {
+    startScene(other.m_objects, other.m_render, other.m_timing, other.m_extra, other.m_filePath);
+    m_nextId = other.m_nextId;
+    m_imageFolder = other.m_imageFolder;
+}
+
+void Backend::takeFrom(const Backend &other, int operations) {
+    m_nextId = std::max(m_nextId, other.m_nextId);
+    takeScene(other.m_objects, other.m_render, other.m_timing);
+    setFileNotice(FileNotice::EditedLive, operations);
+}
+
+void Backend::setFileNotice(FileNotice kind, int operations) {
+    m_fileNotice = kind;
+    m_fileNoticeCount = operations;
+    emit noticeChanged();
+}
+
+bool Backend::recover(const QByteArray &data, const QString &path, const QByteArray &disk) {
+    ReadScene scene;
+    SceneError problem;
+    if (!readScene(data, path, &scene, &problem)) {
+        setError(problem.kind, QStringList{QFileInfo(path).fileName()} + problem.args);
+        return false;
+    }
+    // The step back is to what the file holds, when it can still be read.
+    if (path.isEmpty() || !QFileInfo::exists(path) || !open(path)) {
+        newScene();
+        setFilePath(path);
+    }
+    renumber(&scene.objects, matchingIds(scene.objects));
+    m_extra = scene.extra;
+    takeScene(scene.objects, scene.render, scene.timing);
+    if (!disk.isEmpty())
+        m_diskHash = disk;
+    clearError();
+    updateDirty();
+    return true;
+}
+
+bool Backend::askAgent(const QString &request) {
+    if (request.trimmed().isEmpty() || m_filePath.isEmpty())
+        return false;
+    if (!startAgent(*this, request.trimmed())) {
+        setError(SceneError::NoAgent);
+        return false;
+    }
+    clearError();
+    return true;
+}

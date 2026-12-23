@@ -20,6 +20,19 @@ target_include_directories(omablend_core PUBLIC src)
 target_link_libraries(omablend_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::DBus)
 target_compile_options(omablend_core PUBLIC -Wall -Wextra)
+# Traced renders (pathtrace.h): Embree finds what a ray meets and Open Image
+# Denoise cleans the grain. Without them the app builds and says so.
+find_package(embree 4 CONFIG QUIET)
+if(embree_FOUND)
+  target_link_libraries(omablend_core PRIVATE embree)
+  target_compile_definitions(omablend_core PRIVATE OMABLEND_EMBREE)
+  find_package(OpenImageDenoise 2 CONFIG QUIET)
+  if(OpenImageDenoise_FOUND)
+    target_link_libraries(omablend_core PRIVATE OpenImageDenoise)
+    target_compile_definitions(omablend_core PRIVATE OMABLEND_OIDN)
+  endif()
+endif()
+message(STATUS "Traced renders: ${embree_FOUND}, denoised: ${OpenImageDenoise_FOUND}")
 # The studio image, baked already prefiltered (tools/bake-studio-probe.py):
 # 4 MB, so it is compiled once here rather than into every binary that
 # carries resources.qrc.
@@ -59,6 +72,13 @@ target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME interchange_tests COMMAND interchange_tests)
 set_tests_properties(interchange_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# glTF import: every way an accessor can hold a shape, the node tree, and
+# malformed files, each written by the test itself.
+add_executable(gltfimport_tests tests/gltfimport_tests.cpp)
+target_link_libraries(gltfimport_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME gltfimport_tests COMMAND gltfimport_tests)
+set_tests_properties(gltfimport_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Image textures: the field, image paths, texture coordinates, builtins,
 # edit and describe, and the exports.
 add_executable(texture_tests tests/texture_tests.cpp)
@@ -71,6 +91,14 @@ add_executable(subdivision_tests tests/subdivision_tests.cpp)
 target_link_libraries(subdivision_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME subdivision_tests COMMAND subdivision_tests)
 set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# The modelling operations: insets, bevels, loop cuts, lathes, extruded
+# outlines, sweeps, and solids cut by one another, checked for closing up and
+# for the volume they hold over many sizes, turns and seeds. No window.
+add_executable(meshshape_tests tests/meshshape_tests.cpp)
+target_link_libraries(meshshape_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME meshshape_tests COMMAND meshshape_tests)
+set_tests_properties(meshshape_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Animation: tracks and keys on their own; the timeline strip against a fake
 # model; rendering a frame sequence and encoding it; glTF animation; and
@@ -97,8 +125,8 @@ target_link_libraries(cli_tests PRIVATE omablend_core Qt6::Test)
 add_dependencies(cli_tests omablend)
 add_test(NAME cli_tests COMMAND cli_tests)
 # The agent's commands, each tested against the built binary and its own
-# functions: edit, describe and look.
-foreach(test agentedit_tests describe_tests look_tests)
+# functions: edit, describe, look and the traced render.
+foreach(test agentedit_tests describe_tests look_tests pathtrace_tests)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_dependencies(${test} omablend)
@@ -107,6 +135,14 @@ foreach(test agentedit_tests describe_tests look_tests)
     "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 endforeach()
 set_tests_properties(cli_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+# The scene's file shared by several programs: the lock, the window that
+# follows its file, and the session the command line edits it through.
+add_executable(livesession_tests tests/livesession_tests.cpp src/resources.qrc)
+target_link_libraries(livesession_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(livesession_tests omablend)
+add_test(NAME livesession_tests COMMAND livesession_tests)
+set_tests_properties(livesession_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 # The agent benchmark's scorer (bench/), tested on saved describe output and
 # on the reference scenes through today's check and export, never through
@@ -123,4 +159,5 @@ include(GNUInstallDirs)
 install(TARGETS omablend RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/omablend.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/omablend.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES share/omablend.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/omablend)

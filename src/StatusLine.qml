@@ -15,6 +15,11 @@ Rectangle {
     // it is locked to ("", "x", "y", "z").
     property string mode
     property string axis
+    // The exact amount typed so far, if any.
+    property string typed
+    // How wide an inset or a bevel is, and a bevel's segments or a cut's loops.
+    property real shapeAmount: 0
+    property int shapePieces: 1
     // The viewport's view mode: "solid", "wireframe" or "material".
     property string viewMode: "solid"
     // What a key action just did ("Key set at frame 12"), for a moment;
@@ -45,8 +50,20 @@ Rectangle {
         if (mode === "scale")
             return axis === "" ? qsTr("Scaling evenly") : axis === "normal" ? qsTr("Scaling along the normal")
                  : qsTr("Scaling along %1").arg(along)
+        const wide = shapeAmount.toLocaleString(Qt.locale(), "f", 3)
+        if (mode === "inset")
+            return qsTr("Insetting by %1").arg(typed || wide)
+        if (mode === "bevel")
+            return qsTr("Bevelling by %1, %Ln segments", "", shapePieces).arg(typed || wide)
+        if (mode === "cut")
+            return qsTr("Cutting %Ln loops", "", shapePieces)
         return ""
     }
+
+    readonly property bool shaping: mode === "inset" || mode === "bevel" || mode === "cut"
+    readonly property string shapeHint: mode === "inset" ? qsTr("Type an exact amount · Return confirms · Escape cancels")
+        : mode === "bevel" ? qsTr("Type an exact amount · ↑ ↓ change the segments · Return confirms · Escape cancels")
+        : qsTr("Type how many, or ↑ ↓ · Move to slide · Return confirms · Escape cancels")
 
     readonly property string modeText: {
         if (!backend.editing)
@@ -67,7 +84,7 @@ Rectangle {
     readonly property bool lightUnseen: viewMode !== "material"
                                         && ["sun", "point", "spot"].includes(backend.selected.kind)
     // A key action's message is the newest thing to say, so it comes first.
-    readonly property string noticeText: backend.importing ? qsTr("Reading the OBJ file…")
+    readonly property string noticeText: backend.importing ? qsTr("Reading the file…")
                                        : message !== "" ? message
                                        : backend.notice !== "" ? backend.notice
                                        : lightUnseen ? qsTr("Lights shine in the material preview: Z changes the view") : ""
@@ -123,7 +140,8 @@ Rectangle {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             visible: status.mode !== ""
-            text: status.transformText + "  ·  " + qsTr("X, Y or Z locks an axis · Ctrl snaps · Return confirms · Escape cancels")
+            text: status.transformText + (status.typed === "" || status.shaping ? "" : ": " + status.typed + (status.mode === "rotate" ? "°" : status.mode === "scale" ? "×" : ""))
+                + "  ·  " + (status.shaping ? status.shapeHint : qsTr("X, Y or Z locks an axis · Type an exact amount · Ctrl snaps · Return confirms · Escape cancels"))
             elide: Text.ElideRight
             font.pixelSize: 12
             color: theme.accent

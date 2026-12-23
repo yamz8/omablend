@@ -5,7 +5,8 @@ description: |
   (.omablend files) from the command line. Use for ANY request to make or
   change a 3D scene, model or animation, to inspect, validate, or convert an
   .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
-  another 3D tool or a 3D printer, to turn an OBJ into a scene, or to render
+  another 3D tool or a 3D printer, to turn a glTF or OBJ into a scene, to work
+  on the scene a person has open in the Omablend window, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an
   MP4 video.
 ---
@@ -27,7 +28,9 @@ than writing this JSON by hand.
   "version": 2,
   "objects": [
     {"name": "Cube", "kind": "cube", "position": [0, 0.5, 0],
-     "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#b8bcc4",
+     "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#b8bcc4"},
+    {"name": "Wedge", "kind": "mesh", "position": [2, 0, 0],
+     "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": "#b8bcc4",
      "mesh": {"vertices": [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], ...],
               "faces": [[4, 5, 7, 6], [1, 0, 2, 3], ...]}}
   ]
@@ -36,11 +39,15 @@ than writing this JSON by hand.
 
 The mesh is in the object's own space, before its transform. Each face lists
 three or more vertex numbers, counting from 0, counter-clockwise as seen from
-outside; quads and larger polygons are kept as they are. Leave `mesh` out and
-the object gets its kind's primitive, which is also how version 1 files (which
-had no meshes) open; a `mesh` object has no primitive and must carry its
+outside; quads and larger polygons are kept as they are. An object without a
+`mesh` has its kind's primitive, and one is only written once its shape was
+changed; a `mesh` object has no primitive and must carry its
 mesh. A face that names a vertex that doesn't exist, or one vertex twice,
 makes the file fail to open.
+
+A field Omablend doesn't know (`"metalic"`) doesn't stop a scene opening and
+is kept in the file, but does nothing: `check`, `describe` and `edit` warn
+about it and name the field it was probably meant to be.
 
 An object may also have `"visible": false`: it is hidden in the window's
 viewport, but is still part of the scene and of every export. Leave it out
@@ -55,13 +62,18 @@ every object is already where it is. A parent that isn't in the list, an
 object its own parent, or parents that loop back make the file fail to
 check. Leave it out for an object with no parent.
 
-An object's material is four more optional fields, each left out for its
+An object's material is six more optional fields, each left out for its
 default:
 
 - `"metallic"`: 0 (default) to 1, from plastic to metal.
 - `"roughness"`: 0 to 1, from mirror to matte; 0.6 by default.
 - `"emission"`: 0 (default) up to 1000, how strongly the object glows in its
   own colour; 1 is its colour at full strength.
+- `"transmission"`: 0 (default) to 1, how much light goes through: 1 is clear
+  glass, tinted by the object's colour (white for clear). Give it a low
+  roughness, and render it with `--traced`, which bends light properly.
+- `"ior"`: how strongly glass bends light, 1 to 3: water 1.33, glass 1.5
+  (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),
   `"flat"` (every face faceted) or `"smooth"` (smoothed across every edge).
 
@@ -186,7 +198,8 @@ Every field of `light` and `camera` is optional:
   light; `edit` adds point and spot lights at 4). What it gives is under
   "Lighting that works the first time" below: much less than you may guess.
 - `light.angle`: a spot's cone, edge to edge, 1 to 170 degrees (default 45).
-- `light.shadows`: whether it casts shadows (default true).
+- `light.shadows`: whether it casts shadows (default true). They suit the
+  scene's size: a lamp 10 cm tall in a scene built in metres casts one too.
 - `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
 - `camera.active`: the camera renders come from; at most one. With none
   marked, the first camera renders.
@@ -460,6 +473,15 @@ You may write or edit the file directly. Then:
      transforms baked in, turned Z up. One scene unit is one STL unit, which
      slicers read as a millimetre, so scale the scene first if that matters.
 
+For a final picture, add `--traced`: light bounces between surfaces, glowing
+objects light what is near them, shadows soften with distance, metal reflects
+the scene and glass (`transmission`) bends what is behind it. It needs no GPU
+and no display, only processor time. Check composition with `look` or a plain
+render first, preview with `--traced --seconds 5 --size 640x360`, and finish
+with `--traced --samples 256`. Light adds up as it bounces, so a closed or
+pale room comes out brighter than in the plain render: read the exposure line
+again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
+
 To render: `omablend render scene.omablend out.png --json` draws the active
 camera's view at the scene's render size (or `--size 640x360`), with each
 object's material (metal reflecting the studio image, emission glowing),
@@ -570,6 +592,32 @@ degrees):
   faces there, to aim cameras and lights), `restOn` (an object; moves it
   along Y so its bottom touches that object's top), `onFloor: true` (its
   bottom touches y = 0). Bounds include modifiers.
+- Shapes no primitive has, each a new object that takes `add`'s fields too
+  (name, position, color, modifiers, onFloor, ...):
+  - `lathe`: `profile` [[radius, height], ...] turned about Y; `segments`,
+    `degrees`. Vases, bowls, mugs (draw the inside of the wall too), wheels.
+  - `extrude`: `outline` [[x, y], ...] made `depth` thick along Z, with
+    `holes` [[[x, y], ...], ...]. Walls with windows, brackets, gears.
+  - `sweep`: `path` [[x, y, z], ...] with a `radius`, or a `profile`
+    [[x, y], ...] across it; `closed`, `twist`, `scales`. Pipes, handles,
+    cables, frames.
+- `boolean`: `object`, `with` [objects], `how` (difference, the default;
+  union; intersection). The others are removed unless `keep` is true. Every
+  one must be solid (closed); a cutter should pass a little beyond the
+  surface it cuts through. One that doesn't reach into the object is an
+  error, so nothing is lost when it is in the wrong place.
+- `bevel`: `object(s)`, `width`, `segments` (3 or more is round), `edges`
+  (sharp, the default; all; a side; or [[a, b], ...]). Hard edges with a
+  small bevel (0.01 to 0.03 on furniture) catch the light and look real.
+- `inset` and `extrudeFaces`: `object(s)`, `faces` (top, the default, bottom,
+  left, right, front, back, all, or face numbers) and `amount`. Widths and
+  amounts are in scene units whatever the object's scale. After an inset the
+  middle face keeps its number and the border faces the same way, so name the
+  middle by number for a recess (a cube's faces are 0 front, 1 back, 2 right,
+  3 left, 4 top, 5 bottom).
+- `import`: `file` (.glb, .gltf or .obj, relative to the scene's folder),
+  `position`, `rotation`, `scale` (one number), `name`, `parent`. The result's
+  `leftOut` says what didn't come in (textures, skins, animation).
 - `remove`: `object(s)`. Children go to their parent.
 - `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count`,
   `name`. Keys and modifiers are copied; children are not.
@@ -596,6 +644,10 @@ keys. `"frame"` on a channel without keys is refused: start keys with `key`.
 The result lists each operation's objects as {"index", "name"}, numbered as
 the scene stands after the batch.
 
+Edits made at the same moment by several agents wait for one another, and
+none is lost; but indexes may have moved in between, so name objects when you
+don't work alone.
+
 ### omablend describe
 
 `omablend describe scene.omablend` says what is in the scene in numbers,
@@ -612,7 +664,9 @@ Run it after every change and read it before rendering:
 
 - Something that should stand reads "on the floor" or "rests on X". "floats
   0.03 above Floor" or "sunk 0.015 into Floor" means move it by that much.
-  "0.015 short of Seat above" on a leg means the leg is short.
+  "0.015 short of Seat above" on a leg means the leg is short. Within 0.005
+  counts as touching, or within a fiftieth of an object's longest side when
+  that is less, so a scene built in metres is judged as closely.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
   (touching is fine). Overlaps are tested on each connected piece's convex
   hull, so a ring or a bowl can read as overlapping what sits in its hollow.
@@ -635,6 +689,9 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
 - Labels are `index name`: pass the index back to edit. A faint dashed label
   means that object's middle is hidden in this view, and a white dashed box
   shows where the hidden object is.
+- On a crowded scene only what shows the most is labelled, and objects that
+  belong together share one label (`9-14 Chair`); the legend still lists every
+  index, and the command suggests an `--object` to look closer at the rest.
 - Colours in the tiles other than the camera's are shaded per object so
   neighbours separate; only the camera tile shows true colours.
 - An object hidden behind an identical one (a leg behind a leg) shows only
@@ -652,5 +709,25 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
 
 - `omablend scene.omablend` opens the scene in the window for them; it needs
   their desktop, so do not wait on it.
+- When they have the scene open, work on it as ever: `edit` changes it in
+  their window at once, as one step they can undo with Ctrl+Z, and the other
+  commands read it as they see it, changes they haven't saved included. The
+  result says `inWindow`, and `written: false` when the scene had unsaved
+  changes of theirs, which are left for them to save. Never write the file
+  itself then: it would come up against their work. While a drag, a dialog or
+  a render of theirs holds the scene, `edit` waits up to 30 seconds for it to
+  end; if it gives up, the error says whether anything was changed.
+- `omablend session scene.omablend` says what they have selected (in edit
+  mode, which vertices, edges and faces), the frame and where they are looking
+  from: what "this" and "here" mean. With no scene it lists every open window.
+  `busyWith` is there while a "drag", a "dialog" or a "render" of theirs holds
+  the scene still.
+- `omablend session scene.omablend --select Leg --select 3` selects objects in
+  their window and brings them into view: a way to point at what you mean.
+  `--picture out.png` saves the window as they see it.
+- They can call you from the window: `/` there sends a request to their
+  Omarchy agent with the scene and what is selected.
+- `omablend import model.glb scene.omablend` turns a glTF or OBJ into a new
+  scene; the `import` operation adds one to a scene that is there.
 - Every command takes `--json`, exits 0 on success and 1 on failure, and writes
   errors to stderr. `omablend help <command>` lists a command's options.

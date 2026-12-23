@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include "backend.h"
@@ -39,6 +40,7 @@ constexpr qint64 maxObjBytes = 64ll * 1024 * 1024;
 struct ObjImport {
     QVector<SceneObject> objects; // Ids left at 0 for the scene to give.
     int droppedFaces = 0;         // Faces that folded back on themselves.
+    QStringList leftOut;          // What else didn't come in, a sentence each, in English.
     QString file;                 // The file's name, for saying so.
     SceneError error;             // The file's name first, then the details.
     bool ok() const { return error.kind == SceneError::None; }
@@ -47,3 +49,7 @@ struct ObjImport {
 // Reads the file. Touches nothing but the file and its .mtl, so it may run
 // on any thread.
 ObjImport readObj(const QString &path, qint64 limit = maxObjBytes);
+// Any file Omablend imports, by its name: glTF (see gltfimport.h), or else
+// OBJ. One named as something else that turns out not to be an OBJ is refused
+// as a format Omablend doesn't read.
+ObjImport readModel(const QString &path);

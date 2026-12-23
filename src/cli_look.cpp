@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "backend.h"
+#include "livesession.h"
 #include "look.h"
 #include "offscreenrender.h"
 
@@ -45,9 +46,11 @@ int lookCommand(const QStringList &arguments) {
         "and the scene's camera as render draws it when it has one. The side views and the three-quarter view are "
         "lit as the viewport's solid view, whatever lights the scene has; each has a grid on its own plane (the "
         "ground, seen from the side, is the coloured line), with the spacing in its caption. Every visible object "
-        "is labelled with its index and name at its middle; lights and cameras get a marker. --json says where "
-        "each tile is in the image, the scene units a pixel spans in it, and where each label is. Never writes "
-        "the scene. Needs a GPU, as render does.");
+        "is labelled with its index and name at its middle; lights and cameras get a marker. Where that would "
+        "cover the picture, what shows the most is labelled, parts that belong together as one (9-14 Chair), "
+        "then by index alone, and the legend lists every index; --object looks closer. --json says where each "
+        "tile is in the image, the scene units a pixel spans in it, where each label is, and which objects each "
+        "tile labelled or left out. Never writes the scene. Needs a GPU, as render does.");
     parser.addHelpOption();
     parser.addPositionalArgument("look", "Draw the scene from several sides", "look");
     parser.addPositionalArgument("scene", "An .omablend scene", "<scene>");
@@ -103,7 +106,7 @@ int lookCommand(const QStringList &arguments) {
     }
 
     Backend backend;
-    if (!backend.open(scenePath))
+    if (!openAsShown(&backend, scenePath))
         return fail(backend.error());
     file = backend.filePath();
     if (parser.isSet("frame"))
@@ -197,11 +200,17 @@ int lookCommand(const QStringList &arguments) {
     contents.gridSpacing = gridSpacing;
     contents.labels = !parser.isSet("no-labels");
     contents.frame = frame;
-    if (contents.labels)
-        for (const LookView &view : std::as_const(views))
-            contents.behind << behindOthers(objects, contents.marks, view);
+    contents.focus = focus;
+    if (contents.labels) {
+        const QVector<LookSolid> solids = lookSolids(objects);
+        for (int i = 0; i < views.size(); ++i) {
+            contents.behind << behindOthers(solids, contents.marks, views[i]);
+            contents.seen << (crowdedTile(contents, i) ? rowsSeen(solids, views[i]) : QVector<int>());
+        }
+    }
     QVector<LookLabel> labels;
-    const QImage sheet = composeLookSheet(contents, pictures, &labels);
+    QVector<LookMarking> markings;
+    const QImage sheet = composeLookSheet(contents, pictures, &labels, &markings);
     if (!backend.saveRender(sheet, output))
         return fail(backend.error());
 
@@ -212,6 +221,15 @@ int lookCommand(const QStringList &arguments) {
                           .arg(sheet.width())
                           .arg(sheet.height())
                           .arg(names.join(", "), shortNumber(gridSpacing)));
+        // Where labels were dropped, and how to see what they would say.
+        QStringList dropped;
+        for (const LookMarking &marking : std::as_const(markings))
+            if (!marking.leftOut.isEmpty())
+                dropped << QString("%1 (%2)").arg(marking.tile).arg(marking.leftOut.size());
+        if (!dropped.isEmpty())
+            print(stdout, QString("Objects that show but had no room for a label: %1. Look closer at some with --object "
+                                  "<index or name>, repeatable; --json lists them per tile.")
+                              .arg(dropped.join(", ")));
         return 0;
     }
     QJsonArray tiles;
@@ -237,6 +255,18 @@ int lookCommand(const QStringList &arguments) {
         }
         if (view.name == "camera")
             entry.insert("camera", QJsonObject{{"index", cameraRow}, {"name", view.cameraName}});
+        // Every object is in one of these lists, written "0-3, 9", as a
+        // list of a thousand numbers per tile would be.
+        if (i < markings.size()) {
+            const LookMarking &marking = markings[i];
+            entry.insert("marking", QJsonObject{{"crowded", marking.crowded},
+                                                {"labelled", rowRanges(marking.labelled)},
+                                                {"tagged", rowRanges(marking.tagged)},
+                                                {"grouped", rowRanges(marking.grouped)},
+                                                {"leftOut", rowRanges(marking.leftOut)},
+                                                {"hidden", rowRanges(marking.hidden)},
+                                                {"outOfView", rowRanges(marking.outOfView)}});
+        }
         tiles << entry;
     }
     QJsonArray labelList;
@@ -247,7 +277,10 @@ int lookCommand(const QStringList &arguments) {
                                  {"at", QJsonArray{rounded(label.at.x()), rounded(label.at.y())}},
                                  {"box", QJsonArray{rounded(label.box.x()), rounded(label.box.y()),
                                                     rounded(label.box.width()), rounded(label.box.height())}},
-                                 {"behind", label.behind}};
+                                 {"behind", label.behind},
+                                 {"style", label.tag ? "tag" : "label"},
+                                 {"objects", rowRanges(label.rows)},
+                                 {"point", QJsonArray{rounded(label.point.x()), rounded(label.point.y())}}};
     QJsonArray focusList;
     for (int row : std::as_const(focus))
         focusList << QJsonObject{{"index", row}, {"name", objects[row].name}};

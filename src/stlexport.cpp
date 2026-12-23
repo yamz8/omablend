@@ -48,7 +48,7 @@ QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles) {
             // The facet's own normal, from where its corners ended up; zero
             // for one squashed flat, which readers take as "work it out".
             const QVector3D cross = QVector3D::crossProduct(corners[1] - corners[0], corners[2] - corners[0]);
-            append(&facets, cross.lengthSquared() > 1e-24f ? cross.normalized() : QVector3D());
+            append(&facets, unitVector(cross));
             for (const QVector3D &corner : corners)
                 append(&facets, corner);
             facets.append(2, '\0'); // No attributes.

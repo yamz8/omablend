@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QImage>
+#include <QMatrix4x4>
 #include <QPointF>
 #include <QQuaternion>
 #include <QRect>
@@ -11,6 +12,8 @@
 #include <QStringList>
 #include <QVector3D>
 #include <QVector>
+
+#include "meshes.h"
 
 struct SceneObject;
 
@@ -153,10 +156,14 @@ struct LookMark {
     LookBox box;
     bool marker = false;
     bool visible = true;
+    int parent = -1; // The row of the object it is parented to, or -1.
 };
 // A label as drawn: the tile it is in, where its object's middle is in the
 // sheet, its box, and whether something else is in front of that middle in
-// that view.
+// that view. In a crowded tile (see LookSheet) it may stand for a group,
+// `rows` then being all of it and index and name the first one's and the
+// group's; it may be a tag, which has the index alone; and it points at a
+// spot of the object that shows rather than at the middle.
 struct LookLabel {
     int index = 0;
     QString name;
@@ -164,6 +171,18 @@ struct LookLabel {
     QPointF at;
     QRectF box;
     bool behind = false;
+    bool tag = false;
+    QVector<int> rows;
+    QPointF point;
+};
+// What became of every object in one tile, as rows, each in one list:
+// labelled with its index and name, tagged with its index alone, under a
+// group's label or tag, shown but left out for want of room, hidden behind
+// others, or out of the view (or hidden in the scene).
+struct LookMarking {
+    QString tile;
+    bool crowded = false;
+    QVector<int> labelled, tagged, grouped, leftOut, hidden, outOfView;
 };
 
 // The colour an object is drawn in by look's own views: its own, or 28%
@@ -179,6 +198,60 @@ QVector<LookMark> lookMarks(const QVector<SceneObject> &objects);
 // something else is nearer than it.
 QVector<bool> behindOthers(const QVector<SceneObject> &objects, const QVector<LookMark> &marks, const LookView &view);
 
+// The visible objects' meshes as triangles, placed, with the boxes that hold
+// them. Making them takes longer than asking one view about them, so they
+// are made once for all the views.
+struct LookSolid {
+    int row = 0;
+    Mesh mesh;
+    QMatrix4x4 transform;
+    LookBox box;
+};
+QVector<LookSolid> lookSolids(const QVector<SceneObject> &objects);
+QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookMark> &marks, const LookView &view);
+// The row of the object seen at each pixel of the view's picture, line by
+// line, or -1 for none: the picture worked out from the meshes, which needs
+// no GPU, to tell how much of an object shows and where.
+QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view);
+
+// Objects that belong together, which a crowded tile labels as one and a
+// long legend lists as one: rows in list order, under one name.
+struct LookGroup {
+    QString name;
+    QVector<int> rows;
+};
+// Every mark in one group, those that belong with no other in one of their
+// own, ordered by their first row. A parent and all below it are a group
+// named after it, unless that is most of the scene. Of the rest, objects
+// that touch are when they share a name or, following one another in the
+// list, its first word ("Chair seat", "Chair leg": "Chair"), or when the
+// same names follow one another and touch elsewhere too ("Pot", "Plant").
+// Names that say nothing, such as a primitive's or one three quarters of
+// the scene has, join nothing. The rows in apart, and hidden objects, stay alone.
+QVector<LookGroup> lookGroups(const QVector<LookMark> &marks, const QVector<int> &apart = {});
+// Rows as a person writes them, "0-3, 9, 12-41", ending in "…" after `most`
+// runs when that is given.
+QString rowRanges(const QVector<int> &rows, int most = 0);
+
+// A line of a long legend, which has every index however many there are.
+struct LegendLine {
+    QVector<int> rows;
+    QStringList names;
+    QString base, kind;
+    int groups = 1;     // How many of one name, as chairs of six parts each.
+    bool visible = true;
+    bool span = false;  // Names that differ in their number alone: first and last.
+
+    // In full, or the plainer the less it has room for: 1 leaves out how
+    // many objects, which the numbers say too, and 2 their kind.
+    QString text(int plainer = 0) const;
+};
+// The groups by name, those of one name that follow one another on one line,
+// and names that differ in a number alone too, one kind to a line; and while
+// there are more lines than room, the kinds together, then neighbours, the
+// shortest first.
+QVector<LegendLine> legendLines(const QVector<LookMark> &marks, int room);
+
 // Everything the sheet is drawn from but the pictures.
 struct LookSheet {
     SheetLayout layout;
@@ -190,17 +263,35 @@ struct LookSheet {
     double gridSpacing = 1;
     bool labels = true;
     int frame = 0;
+    // Per view, rowsSeen() for a crowded one (see crowdedTile()), empty for
+    // the others; a crowded tile without it is labelled as a roomy one.
+    QVector<QVector<int>> seen;
+    // The rows asked for by name, labelled first and never in a group.
+    QVector<int> focus;
 };
+// Whether a label on every object in the view would cover more than a third
+// of its picture, which then shows labels rather than the scene.
+bool crowdedTile(const LookSheet &sheet, int view);
 
 // The sheet drawn: per tile its grid (the side views' in their own plane,
 // the others' on the ground), its picture over that, the lights' and
 // cameras' markers, the labels and the caption; and in a slot the tiles
 // leave free, a legend of every object and the scale. pictures[i] is
 // views[i]'s, of its area's size; one of another size is scaled to it.
-// labels, when given, gets every label drawn.
+// labels, when given, gets every label drawn, and markings what became of
+// every object in each tile.
 //
 // A label sits on its object's middle when it fits inside the object as
 // drawn, and beside it with a thin line to the middle when it doesn't, so a
 // leg or a rod stays in sight; a label behind something else is drawn
 // faint with a dashed edge.
-QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures, QVector<LookLabel> *labels = nullptr);
+//
+// A crowded tile has labels only as far as the scene still shows between
+// them: what is asked for first, then what shows the most of itself, a group
+// (see lookGroups()) under one label unless its parts have room for their
+// own. Once the labels have taken their share the rest get a tag, the index
+// alone, and then nothing; what is behind others gets nothing at all. The
+// legend, when it has too few lines for the objects, lists the groups, and
+// neighbours together on a line as far as it must, so every index is in it.
+QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures, QVector<LookLabel> *labels = nullptr,
+                        QVector<LookMarking> *markings = nullptr);

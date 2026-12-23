@@ -42,8 +42,10 @@ The whole template:
 
 ```
 You are building a 3D scene with Omablend, a command-line 3D modelling tool.
-The program is `<path to omablend>`. Its guide is `omablend-guide.md` in your
-working folder; read it first.
+The program is `<path to omablend>`. Always run it by that whole path, also where this
+text or the guide says just `omablend`: any other on this computer is a
+different version. Its guide is `omablend-guide.md` in your working folder;
+read it first.
 
 Work in the folder `<workdir>` and nowhere else: do not read or search other
 folders, and do not look for example scenes. You have no window and no one to
@@ -140,7 +142,10 @@ render` or `look` yourself from a shell without one, prefix `DISPLAY=:0`.
    ```
    A run that saved nothing, or saved a file that doesn't load, scores 0. A
    run whose `omablendCalls` has a `refused ...` tried to leave its surface;
-   note it, and if the refusal changed what the agent did, run it again.
+   note it, and if the refusal changed what the agent did, run it again. A run
+   with no calls logged, or fewer than its transcript shows, used some other
+   `omablend` (an installed one, on the `PATH`), which is an older version and
+   isn't kept to the surface: discard it and run it again.
 6. Keep the working folder (the scene, the renders and the transcript) beside
    the results until the comparison is written up.
 

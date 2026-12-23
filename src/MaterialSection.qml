@@ -21,7 +21,7 @@ ColumnLayout {
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     // A slider is being dragged. The window's single keys wait meanwhile,
     // as they do for a field, and Escape takes the drag back.
-    readonly property bool dragging: metallicRow.pressed || roughnessRow.pressed || emissionRow.pressed
+    readonly property bool dragging: metallicRow.pressed || roughnessRow.pressed || emissionRow.pressed || transmissionRow.pressed
 
     visible: selected.id !== undefined
     spacing: 6
@@ -30,7 +30,7 @@ ColumnLayout {
         sequence: "Escape"
         enabled: section.dragging
         onActivated: {
-            for (const row of [metallicRow, roughnessRow, emissionRow])
+            for (const row of [metallicRow, roughnessRow, emissionRow, transmissionRow])
                 row.cancel()
         }
     }
@@ -174,6 +174,11 @@ ColumnLayout {
         field: "emission"
         title: qsTr("Emission")
         to: 5
+    }
+    MaterialRow {
+        id: transmissionRow
+        field: "transmission"
+        title: qsTr("Glass")
     }
 
     RowLayout {

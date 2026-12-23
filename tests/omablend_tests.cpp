@@ -530,7 +530,7 @@ private slots:
         const QPointF top = color->mapToScene(QPointF(0, 0));
         QVERIFY2(top.y() + color->height() <= w.window->height() - 28, qPrintable(QString::number(top.y())));
         // On through the material, to the shading at the very bottom.
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 5; ++i)
             QTest::keyClick(w.window, Qt::Key_Tab);
         QQuickItem *shading = w.item("shadingChoice");
         QVERIFY(shading->hasActiveFocus());

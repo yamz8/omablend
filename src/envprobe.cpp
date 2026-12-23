@@ -273,7 +273,7 @@ QByteArray bake(const Radiance &sharp, const Radiance &soft, int size) {
         // which is far finer than it needs at these roughnesses, it costs a
         // fraction and looks the same.
         const double span = 4 * std::atan(alpha);
-        const int worked = std::clamp(int(std::pow(2, std::ceil(std::log2(2 * M_PI / span)))), 8, side);
+        const int worked = std::min(side, std::max(8, int(std::pow(2, std::ceil(std::log2(2 * M_PI / span))))));
         CubeLevel filtered(worked);
         parallel(6 * worked, [&](int row) {
             const int face = row / worked, y = row % worked;

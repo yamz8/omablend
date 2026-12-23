@@ -19,6 +19,8 @@
 #include "lightlevel.h"
 #include "picking.h"
 #include "shownscene.h"
+#include "modelling.h"
+#include "shapeops.h"
 
 // The operations are described once, in a table of each one's fields with
 // their types and ranges: the shape check reads it, and so do the help and
@@ -56,6 +58,13 @@ enum class Type {
     Index,        // A whole number, counting from the end when negative.
     Environment,  // The scene's environment as the file has it, or null.
     Texture,      // A texture field as the file has it, or null for none.
+    Points2,      // [[x, y], ...], at least min of them.
+    Points3,      // [[x, y, z], ...], at least min of them.
+    Outlines,     // A list of those, for holes.
+    Sizes,        // [number, ...], none below 0.
+    Faces,        // A side's name, or a list of face numbers.
+    Edges,        // "sharp", a side's name, or a list of [a, b].
+    Combine,      // union, difference or intersection.
 };
 
 struct Field {
@@ -84,6 +93,8 @@ QVector<Field> lookFields() {
         {"metallic", Type::Number, 0, 1, "mesh; default 0"},
         {"roughness", Type::Number, 0, 1, "mesh; default 0.6"},
         {"emission", Type::Number, 0, SurfaceMaterial::maxEmission, "mesh; glow in its own colour, default 0"},
+        {"transmission", Type::Number, 0, 1, "mesh; 1 is clear glass tinted by its colour, default 0; use a low roughness"},
+        {"ior", Type::Number, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, "mesh; how strongly glass bends light: water 1.33, glass 1.5 (default), diamond 2.4"},
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
         {"texture", Type::Texture, 0, 0,
          "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\"}; "
@@ -126,6 +137,64 @@ const QVector<OpSpec> &specs() {
         ops << OpSpec{"add", "Add an object; later operations can name it.", add,
                       "{\"op\": \"add\", \"kind\": \"cube\", \"name\": \"Top\", \"position\": [0, 1, 0], "
                       "\"scale\": [2.4, 0.08, 1.4], \"color\": \"#8b5a2b\"}"};
+
+        // The operations that make a shape take what add does as well.
+        const auto making = [&add](QVector<Field> own) {
+            for (const Field &field : std::as_const(add))
+                if (field.name != "kind" && field.name != "mesh")
+                    own << field;
+            return own;
+        };
+        ops << OpSpec{"lathe", "Add a solid made by turning a profile about the Y axis: vases, bottles, bowls, knobs, wheels.",
+                      making({{"profile", Type::Points2, 2, 0, "required: [radius, height] from one end to the other; radius 0 is on the axis"},
+                              {"segments", Type::Whole, 3, maxLatheSegments, "around; default 32"},
+                              {"degrees", Type::Number, 1, 360, "default 360, all the way round"}}),
+                      "{\"op\": \"lathe\", \"name\": \"Vase\", \"profile\": [[0, 0], [0.3, 0], [0.45, 0.4], [0.2, 0.9], [0.26, 1]], \"color\": \"#3a6ea5\"}"};
+        ops << OpSpec{"extrude", "Add a solid made by giving a flat outline depth: letters, brackets, gears, walls with windows.",
+                      making({{"outline", Type::Points2, 3, 0, "required: [x, y] round the shape, seen from the front"},
+                              {"holes", Type::Outlines, 0, 0, "outlines cut through it"},
+                              {"depth", Type::Number, 0.0001, 10000, "along Z, half to each side; default 1"}}),
+                      "{\"op\": \"extrude\", \"name\": \"Wall\", \"outline\": [[-2, 0], [2, 0], [2, 2.5], [-2, 2.5]], "
+                      "\"holes\": [[[-0.5, 1], [0.5, 1], [0.5, 2], [-0.5, 2]]], \"depth\": 0.2}"};
+        ops << OpSpec{"sweep", "Add a solid made by drawing a section along a path: pipes, cables, rails, frames, handles.",
+                      making({{"path", Type::Points3, 2, 0, "required: the points it goes through"},
+                              {"radius", Type::Number, 0.0001, 10000, "a round section; or give profile"},
+                              {"profile", Type::Points2, 3, 0, "the section's outline, [x, y] across the path"},
+                              {"segments", Type::Whole, 3, 128, "round a radius; default 16"},
+                              {"closed", Type::Bool, 0, 0, "join the end to the start; default false"},
+                              {"twist", Type::Number, -36000, 36000, "degrees over the whole path"},
+                              {"scales", Type::Sizes, 0, 0, "the section's size: [throughout], [start, end], or one a point"}}),
+                      "{\"op\": \"sweep\", \"name\": \"Pipe\", \"radius\": 0.05, \"path\": [[0, 0, 0], [0, 1, 0], [1, 1, 0]]}"};
+        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf) or OBJ file holds.",
+                      {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
+                       {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
+                       {"position", Type::Vec3, 0, 0, "where the file's origin goes, default [0, 0, 0]"},
+                       {"rotation", Type::Vec3, 0, 0, "degrees, about the file's origin"},
+                       {"scale", Type::Number, 0.000001, 1000000, "default 1; a file in millimetres is 0.001"},
+                       {"parent", Type::Ref, 0, 0, "link all of them to a parent"}},
+                      "{\"op\": \"import\", \"file\": \"chair.glb\", \"position\": [1, 0, 0]}"};
+        ops << OpSpec{"bevel", "Cut edges back, flat or rounded; a little of it makes hard shapes look real.",
+                      {objectField(), objectsField(),
+                       {"width", Type::Number, 0.00001, 10000, "in scene units, whatever the object's scale; default 0.05"},
+                       {"segments", Type::Whole, 1, maxBevelSegments, "1 is flat (default), 3 or more rounds"},
+                       {"edges", Type::Edges, 0, 0, "default sharp: where faces meet at over 30 degrees; a side takes the sharp edges round it"}},
+                      "{\"op\": \"bevel\", \"object\": \"Top\", \"width\": 0.02, \"segments\": 3}"};
+        ops << OpSpec{"inset", "Draw a border inside faces, to extrude or to frame.",
+                      {objectField(), objectsField(),
+                       {"faces", Type::Faces, 0, 0, "default top; a side is the scene's, +Z the front"},
+                       {"amount", Type::Number, 0.00001, 10000, "required: how far in, in scene units"}},
+                      "{\"op\": \"inset\", \"object\": \"Box\", \"faces\": \"top\", \"amount\": 0.1}"};
+        ops << OpSpec{"extrudeFaces", "Push faces out along the way they face, or in: after inset, a recess or a raised panel.",
+                      {objectField(), objectsField(),
+                       {"faces", Type::Faces, 0, 0, "default top; inset and extrudeFaces leave the faces' numbers as they were"},
+                       {"amount", Type::Number, -10000, 10000, "required: out, or in when below 0, in scene units"}},
+                      "{\"op\": \"extrudeFaces\", \"object\": \"Box\", \"faces\": \"top\", \"amount\": -0.3}"};
+        ops << OpSpec{"boolean", "Cut a solid by others, join them into it, or keep what they share.",
+                      {objectField(),
+                       {"with", Type::Refs, 0, 0, "required: the other objects, as a list; they are removed unless keep is given"},
+                       {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
+                       {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"}},
+                      "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"]}"};
 
         QVector<Field> set{
             objectField(), objectsField(),
@@ -315,6 +384,13 @@ QString typeText(const Field &field) {
     case Type::Index: return "whole number";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
     case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
+    case Type::Points2: return "[[x, y], ...]";
+    case Type::Points3: return "[[x, y, z], ...]";
+    case Type::Outlines: return "[[[x, y], ...], ...]";
+    case Type::Sizes: return "[number, ...]";
+    case Type::Faces: return sideNames().join("|") + " or [face, ...]";
+    case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
+    case Type::Combine: return "difference|union|intersection";
     }
     return {};
 }
@@ -537,6 +613,39 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::Whole:
         return (isWhole(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
             || fail("a whole number from " + rangeText(field));
+    case Type::Points2:
+        return isPoints2(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y]").arg(int(field.min)));
+    case Type::Points3:
+        return isPoints3(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y, z]").arg(int(field.min)));
+    case Type::Outlines: {
+        const QJsonArray list = value.toArray();
+        return (value.isArray() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isPoints2(one, 3); }))
+            || fail("a list of outlines, each a list of at least 3 points [x, y]");
+    }
+    case Type::Sizes: {
+        const QJsonArray list = value.toArray();
+        return (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isFinite(one) && one.toDouble() >= 0; }))
+            || fail("a list of numbers, none below 0");
+    }
+    case Type::Faces: {
+        const QJsonArray list = value.toArray();
+        return sideNames().contains(value.toString())
+            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isWhole(one) && one.toDouble() >= 0; }))
+            || fail("a side (" + sideNames().join(", ") + ") or a list of face numbers");
+    }
+    case Type::Edges: {
+        const QJsonArray list = value.toArray();
+        return value.toString() == "sharp" || sideNames().contains(value.toString())
+            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) {
+                    const QJsonArray pair = one.toArray();
+                    return pair.size() == 2 && isWhole(pair[0]) && isWhole(pair[1]) && pair[0].toDouble() >= 0 && pair[1].toDouble() >= 0;
+                }))
+            || fail("sharp, a side (" + sideNames().join(", ") + ") or a list of edges [a, b] by their vertices' numbers");
+    }
+    case Type::Combine: {
+        BooleanKind kind;
+        return booleanFromName(value.toString(), &kind) || fail("difference, union or intersection");
+    }
     case Type::Index:
         return isWhole(value) || fail("a whole number (from 0, or -1 for the last)");
     case Type::Bool:
@@ -768,7 +877,7 @@ const QVector<QPair<QString, QString>> &clashes() {
         {"object", "objects"}, {"position", "move"}, {"rotation", "rotate"}, {"rotation", "lookAt"},
         {"rotate", "lookAt"},  {"scale", "scaleBy"}, {"restOn", "onFloor"},  {"frame", "rest"},
         {"frame", "keys"},     {"value", "keys"},    {"frame", "frames"},    {"remove", "apply"},
-        {"strength", "brightness"},
+        {"strength", "brightness"}, {"radius", "profile"},
     };
     return pairs;
 }
@@ -788,7 +897,8 @@ bool normalise(QJsonObject *op, QString *why) {
     return true;
 }
 
-bool needsObjects(const QString &op) { return op != "add" && op != "scene"; }
+bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep"; }
+bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && !makesShape(op); }
 
 // The shape of one operation, with no scene: its name, its fields, their
 // types and ranges, and what must or mustn't go together.
@@ -849,6 +959,17 @@ bool checkShape(QJsonObject *op, QString *why) {
                                         : QString("a mesh is given with kind mesh; a %1 is made from its own primitive").arg(kind);
             return false;
         }
+    }
+    for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
+             {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"import", "file"},
+             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}})
+        if (name == needing && !op->contains(field)) {
+            *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
+            return false;
+        }
+    if (name == "sweep" && !op->contains("radius") && !op->contains("profile")) {
+        *why = "sweep needs a section: \"radius\" for a round one, or \"profile\", its outline as [[x, y], ...]";
+        return false;
     }
     if (name == "set") {
         bool changes = false, channels = false;
@@ -941,7 +1062,7 @@ QString nameOf(const SceneObject &object) { return quoted(object.name); }
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
@@ -1065,9 +1186,12 @@ struct Run {
 
     // The ids that "object" or "objects" name, each once, in the order given.
     bool targets(const QJsonObject &op, QVector<int> *ids, QString *error) const {
-        const QJsonArray list = op.contains("objects") ? op.value("objects").toArray() : QJsonArray{op.value("object")};
         const QString field = op.contains("objects") ? "objects" : "object";
-        for (const QJsonValue &reference : list) {
+        return resolveAll(op.contains("objects") ? op.value("objects").toArray() : QJsonArray{op.value("object")}, field, ids, error);
+    }
+
+    bool resolveAll(const QJsonArray &references, const QString &field, QVector<int> *ids, QString *error) const {
+        for (const QJsonValue &reference : references) {
             const int id = resolve(reference, field, error);
             if (id < 0)
                 return false;
@@ -1328,6 +1452,10 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             const double value = op.value(field).toDouble();
             channel(field, field, {float(value), 0, 0}, [&] { backend.setMaterial({id}, field, value); });
         }
+        // Glass has no channel to key.
+        for (const QString field : {"transmission", "ior"})
+            if (op.contains(field))
+                backend.setMaterial({id}, field, op.value(field).toDouble());
         const double strength = op.value("strength").toDouble();
         channel("strength", "strength", {float(strength), 0, 0}, [&] { backend.setStrength({id}, strength); });
         const float lit = brightnessStrength.value(id);
@@ -1451,9 +1579,17 @@ int addModifier(Run &run, int id, const QJsonObject &fields, QString *error) {
 
 bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
-    const QString kind = op.value("kind").toString();
+    const QString made = op.value("op").toString();
+    const QString kind = makesShape(made) ? importedKind : op.value("kind").toString();
     int id = -1;
-    if (kind == importedKind) {
+    if (makesShape(made)) {
+        const std::optional<PolyMesh> mesh = shapeFrom(op, error);
+        if (!mesh)
+            return false;
+        id = backend.addMesh(*mesh);
+        // Named after what made it until it is given a name.
+        backend.rename(id, made.left(1).toUpper() + made.mid(1));
+    } else if (kind == importedKind) {
         PolyMesh mesh;
         parseMesh(op.value("mesh"), &mesh, error);
         id = backend.addMesh(mesh);
@@ -1471,6 +1607,9 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     QJsonObject fields = op, resting;
     for (const char *field : {"op", "kind", "mesh", "modifiers"})
         fields.remove(field);
+    if (makesShape(made))
+        for (const char *field : {"profile", "segments", "degrees", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales"})
+            fields.remove(field);
     for (const char *field : {"restOn", "onFloor"})
         if (fields.contains(field))
             resting.insert(field, fields.take(field));
@@ -1782,8 +1921,21 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
 bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const QString name = op.value("op").toString();
-    if (name == "add")
+    if (name == "add" || makesShape(name))
         return applyAdd(run, op, outcome, error);
+    if (name == "import") {
+        const int parent = op.contains("parent") ? run.resolve(op.value("parent"), "parent", error) : -1;
+        if (op.contains("parent") && parent < 0)
+            return false;
+        QStringList leftOut;
+        if (!importInto(backend, op, &outcome->ids, &leftOut, error))
+            return false;
+        if (parent >= 0)
+            backend.setParent(QList<int>(outcome->ids.cbegin(), outcome->ids.cend()), parent);
+        if (!leftOut.isEmpty())
+            outcome->extra.insert("leftOut", QJsonArray::fromStringList(leftOut));
+        return true;
+    }
     if (name == "scene")
         return applyScene(run, op, outcome, error);
     QVector<int> ids;
@@ -1792,6 +1944,37 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     if (name == "set") {
         outcome->ids = ids;
         return applySet(run, ids, op, error);
+    }
+    if (name == "bevel" || name == "inset" || name == "extrudeFaces" || name == "boolean") {
+        for (int id : std::as_const(ids))
+            if (!run.object(id).hasMesh()) {
+                *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
+                return false;
+            }
+        outcome->ids = ids;
+        if (name != "boolean") {
+            for (int id : std::as_const(ids))
+                if (!changeShape(backend, SceneObject(run.object(id)), op, error))
+                    return false;
+            return true;
+        }
+        QVector<int> others;
+        if (!run.resolveAll(op.value("with").toArray(), "with", &others, error))
+            return false;
+        QVector<SceneObject> solids;
+        for (int other : std::as_const(others)) {
+            if (ids.contains(other) || !run.object(other).hasMesh()) {
+                *error = QString("with: %1 is %2").arg(nameOf(run.object(other)), ids.contains(other) ? QString("the object itself") : kindOf(run.object(other)) + ", which has no shape");
+                return false;
+            }
+            solids << run.object(other);
+        }
+        if (!combineObjects(backend, SceneObject(run.object(ids.first())), solids, op.value("how").toString("difference"), error))
+            return false;
+        if (!op.value("keep").toBool())
+            for (int other : std::as_const(others))
+                backend.remove(other);
+        return true;
     }
     if (name == "remove") {
         for (int id : ids)
@@ -1851,6 +2034,20 @@ QString sentence(const QString &text) {
     return result;
 }
 } // namespace
+
+QStringList cutShort(const QVector<SceneObject> &objects) {
+    QStringList sentences;
+    for (const SceneObject &object : objects) {
+        bool cut = false;
+        if (!object.modifiers.isEmpty())
+            evaluatedMesh(object, &cut);
+        if (cut)
+            sentences << QString("%1's modifiers stop short: they would make more than %2 faces. Use fewer levels or copies, or a lighter mesh.")
+                             .arg(object.name)
+                             .arg(maxEvaluatedFaces);
+    }
+    return sentences;
+}
 
 bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt) {
     *failedAt = -1;

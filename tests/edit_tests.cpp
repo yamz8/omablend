@@ -22,12 +22,15 @@
 
 #include "animationrender.h"
 #include "backend.h"
+#include "livesurface.h"
 #include "meshedit.h"
 #include "meshes.h"
+#include "meshgeometry.h"
 #include "objexport.h"
 #include "orbitcamera.h"
 #include "picking.h"
 #include "qmltypes.h"
+#include "subdivision.h"
 #include "theme.h"
 #include "transformtool.h"
 #include "translator.h"
@@ -253,6 +256,22 @@ private slots:
             QVERIFY(qAbs(n.y()) < 1e-5f);
         for (const QVector3D &n : cylinderNormals[32])
             COMPARE_VECTOR(n, QVector3D(0, 1, 0));
+    }
+
+    void tinyFacesHaveADirection() {
+        // A face's direction comes from a cross product as small as its
+        // area, down to where QVector3D::normalized() answers zero.
+        for (const float size : {0.01f, 0.002f, 0.0005f, 0.00005f}) {
+            PolyMesh tiny = makePrimitive("cube");
+            for (QVector3D &vertex : tiny.vertices)
+                vertex *= size;
+            const PolyMesh cube = makePrimitive("cube");
+            for (int f = 0; f < cube.faces.size(); ++f)
+                COMPARE_VECTOR(faceNormal(tiny, f), faceNormal(cube, f));
+            for (const QVector3D &normal : triangulate(tiny).normals)
+                QVERIFY2(qAbs(normal.length() - 1) < 1e-5f, qPrintable(QString::number(size)));
+        }
+        QVERIFY(unitVector({}).isNull());
     }
 
     void triangulationFillsOnlyThePolygon() {
@@ -638,13 +657,12 @@ private slots:
         // Whoever hears of a change to the edited mesh (the overlay, the
         // counts) finds only elements the mesh has, through undo and redo
         // of steps that change how many there are.
-        OrbitCamera camera;
         Backend backend;
-        EditOverlayGeometry wire, faces;
+        EditOverlayGeometry wire, chosen, faces;
+        chosen.setScene(&backend);
+        chosen.setPart("chosen");
         wire.setScene(&backend);
-        wire.setCamera(&camera);
         faces.setScene(&backend);
-        faces.setCamera(&camera);
         faces.setPart("faces");
         QStringList problems;
         auto check = [&] {
@@ -737,17 +755,14 @@ private slots:
         QVERIFY(backend.objects()[1].mesh == makePrimitive("sphere"));
         QVERIFY(!backend.dirty());
 
-        // Saved again, it is version 2 with its meshes, and reads back the
-        // same.
+        // Saved again, it is version 2, and reads back the same.
         QVERIFY(backend.saveAs(dir.filePath("new.omablend")));
         const QByteArray data = read(dir.filePath("new.omablend"));
         const QJsonObject root = QJsonDocument::fromJson(data).object();
         QCOMPARE(root.value("version").toInt(), 2);
-        const QJsonObject mesh = root.value("objects").toArray()[0].toObject().value("mesh").toObject();
-        QCOMPARE(mesh.value("vertices").toArray().size(), 8);
-        QCOMPARE(mesh.value("faces").toArray()[0].toArray(), QJsonArray({4, 5, 7, 6}));
+        // Neither has been edited, so neither needs its mesh written.
+        QVERIFY(!root.value("objects").toArray()[0].toObject().contains("mesh"));
         // Lists of numbers sit on one line each.
-        QVERIFY(data.contains("[4, 5, 7, 6]"));
         QVERIFY(data.contains("\"position\": [0, 0.5, 0]"));
         Backend other;
         QVERIFY(other.open(dir.filePath("new.omablend")));
@@ -1072,14 +1087,83 @@ private slots:
         QVERIFY(backend.editing());
     }
 
-    void theOverlayDrawsTheEditedMesh() {
-        OrbitCamera camera;
+    void facesKeepTheirCornersInOneArray() {
+        FaceList faces{{0, 1, 2}, {2, 1, 3, 4}};
+        const FaceList before = faces;
+        QVERIFY(faces.isSameAs(before));
+        // One that grows moves to the end; the others, and copies, stay.
+        faces[0] = QVector<int>{5, 6, 7, 8, 9};
+        QCOMPARE(faces[0].toVector(), (QVector<int>{5, 6, 7, 8, 9}));
+        QCOMPARE(faces[1].toVector(), (QVector<int>{2, 1, 3, 4}));
+        QCOMPARE(before[0].toVector(), (QVector<int>{0, 1, 2}));
+        faces[0] = QVector<int>{1, 2, 3};
+        QCOMPARE(faces.cornerCount(), 7);
+        // Equal however the corners came to lie.
+        QVERIFY(faces == (FaceList{{1, 2, 3}, {2, 1, 3, 4}}));
+        // A list may be given its own faces, which move as it grows.
+        for (int i = 0; i < 100; ++i)
+            faces << faces.at(1);
+        QCOMPARE(faces.last().toVector(), (QVector<int>{2, 1, 3, 4}));
+        faces += faces;
+        QCOMPARE(faces.size(), 204);
+        QVERIFY(faces.mid(102, 102) == faces.mid(0, 102));
+        faces.turnOver();
+        QCOMPARE(faces[1].toVector(), (QVector<int>{4, 3, 1, 2}));
+        faces.renumber([](int vertex) { return vertex + 10; });
+        QCOMPARE(faces[203].toVector(), (QVector<int>{14, 13, 11, 12}));
+    }
+
+    void aLargeMeshIsWorkedOnByManyThreads() {
+        // Enough faces that every threaded part shares them out.
+        const int n = 200;
+        PolyMesh mesh;
+        for (int z = 0; z <= n; ++z)
+            for (int x = 0; x <= n; ++x)
+                mesh.vertices << QVector3D(x, 0, z);
+        for (int z = 0; z < n; ++z)
+            for (int x = 0; x < n; ++x) {
+                const int a = z * (n + 1) + x;
+                mesh.faces << QVector<int>{a, a + n + 1, a + n + 2, a + 1};
+            }
         Backend backend;
-        EditOverlayGeometry wire, faces;
+        EditOverlayGeometry wire, chosen;
         wire.setScene(&backend);
-        wire.setCamera(&camera);
+        chosen.setScene(&backend);
+        chosen.setPart("chosen");
+        QVERIFY(backend.addMesh(mesh) >= 0);
+        backend.setEditing(true);
+        const int edges = 2 * n * (n + 1);
+        for (int round = 0; round < 10; ++round) {
+            backend.setElementMode("face");
+            backend.selectElement(round);
+            QCOMPARE(wire.triangleCount(), edges * 2);
+            QCOMPARE(chosen.triangleCount(), 4 * 2);
+            backend.setElementMode("vertex");
+            QCOMPARE(wire.triangleCount(), (edges + (n + 1) * (n + 1)) * 2);
+        }
+        const Mesh drawn = triangulate(mesh);
+        QCOMPARE(drawn.faceOf.size(), n * n * 2);
+        QCOMPARE(drawn.positions.size(), mesh.vertices.size());
+        QVERIFY(std::is_sorted(drawn.faceOf.cbegin(), drawn.faceOf.cend()));
+        for (int face : {0, 12345, n * n - 1}) {
+            int triangle = -1;
+            const Ray down{QVector3D(face % n + 0.5f, 5, face / n + 0.25f), {0, -1, 0}};
+            QCOMPARE(rayHitsMesh(down, drawn, QMatrix4x4(), &triangle), 5.0f);
+            QCOMPARE(drawn.faceOf[triangle], face);
+        }
+        // Moving a vertex isn't answered with what was worked out before.
+        mesh.vertices[0].setY(3);
+        QVERIFY(!drawn.positions.contains(mesh.vertices[0]));
+        QVERIFY(triangulate(mesh).positions.contains(mesh.vertices[0]));
+    }
+
+    void theOverlayDrawsTheEditedMesh() {
+        Backend backend;
+        EditOverlayGeometry wire, chosen, faces;
+        chosen.setScene(&backend);
+        chosen.setPart("chosen");
+        wire.setScene(&backend);
         faces.setScene(&backend);
-        faces.setCamera(&camera);
         faces.setPart("faces");
         backend.add("cube");
         QCOMPARE(wire.triangleCount(), 0); // Not in edit mode.
@@ -1091,9 +1175,107 @@ private slots:
         QCOMPARE(wire.triangleCount(), 12 * 2);
         backend.selectElement(0);
         QCOMPARE(faces.triangleCount(), 2);
+        QCOMPARE(chosen.triangleCount(), 4 * 2);
+        // Moving the object moves the overlay, and builds nothing anew.
+        const QByteArray built = wire.vertexData();
+        backend.setTransform(backend.editId(), {3, 0, 0}, {}, {1, 1, 1});
+        QCOMPARE(wire.toScene().map(QVector3D()), QVector3D(3, 0, 0));
+        QVERIFY(wire.vertexData().isSharedWith(built));
         backend.setEditing(false);
         QCOMPARE(wire.triangleCount(), 0);
+        QCOMPARE(chosen.triangleCount(), 0);
         QCOMPARE(faces.triangleCount(), 0);
+    }
+
+    void aDraggedSurfaceIsTheOneMadeAnew() {
+        // Followed through many drags, each surface is the one triangulate()
+        // makes of the same mesh, triangle for triangle.
+        PolyMesh ball = subdivided(makePrimitive("cube"), 4);
+        // A bend sharp enough that corners part and join as things move.
+        PolyMesh block = subdivided(makePrimitive("cylinder"), 1);
+        for (const PolyMesh &start : {ball, block, makePrimitive("cylinder")}) {
+            for (Shading shading : {Shading::Auto, Shading::Flat, Shading::Smooth}) {
+                PolyMesh mesh = start;
+                LiveSurface live;
+                QVERIFY(!live.update(mesh, shading));
+                bool parted = false;
+                quint32 seed = 7;
+                const auto next = [&](int below) {
+                    seed = seed * 1664525u + 1013904223u;
+                    return int((seed >> 8) % quint32(below));
+                };
+                for (int step = 0; step < 60; ++step) {
+                    const qsizetype before = live.drawn().positions.size();
+                    for (int k = 0; k < 1 + step % 3; ++k)
+                        mesh.vertices[next(int(mesh.vertices.size()))] += QVector3D(next(9) - 4, next(9) - 4, next(9) - 4) * 0.05f;
+                    QVERIFY(live.update(mesh, shading));
+                    parted |= live.drawn().positions.size() != before;
+                    const Mesh &a = live.drawn(), b = triangulate(mesh, shading);
+                    QCOMPARE(a.faceOf, b.faceOf);
+                    for (qsizetype i = 0; i < b.indices.size(); ++i) {
+                        QCOMPARE(a.positions[a.indices[i]], b.positions[b.indices[i]]);
+                        const QVector3D apart = a.normals[a.indices[i]] - b.normals[b.indices[i]];
+                        QVERIFY2(apart.length() < 3e-5f, qPrintable(QString("step %1, off by %2").arg(step).arg(apart.length())));
+                    }
+                }
+                if (shading == Shading::Auto)
+                    QVERIFY(parted);
+            }
+        }
+    }
+
+    void theDrawnSurfaceFollowsADrag() {
+        // What reaches the graphics card, patched, says the same as one
+        // built from nothing.
+        PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
+        QVERIFY(mesh.faces.size() >= 1000);
+        MeshGeometry followed;
+        followed.setMesh(QVariant::fromValue(mesh));
+        const auto corners = [](const MeshGeometry &geometry) {
+            const QByteArray points = geometry.vertexData(), order = geometry.indexData();
+            const auto *p = reinterpret_cast<const float *>(points.constData());
+            const auto *index = reinterpret_cast<const quint32 *>(order.constData());
+            QVector<QVector3D> out;
+            for (qsizetype i = 0; i < order.size() / 4; ++i)
+                out << QVector3D(p[index[i] * 6], p[index[i] * 6 + 1], p[index[i] * 6 + 2]);
+            return out;
+        };
+        for (int step = 0; step < 20; ++step) {
+            mesh.vertices[step * 7] += QVector3D(0.1f, 0.2f, -0.1f);
+            followed.setMesh(QVariant::fromValue(mesh));
+            MeshGeometry fresh;
+            fresh.setMesh(QVariant::fromValue(mesh));
+            QVERIFY(corners(followed) == corners(fresh));
+        }
+        // Another shape altogether, then back to following.
+        followed.setMesh(QVariant::fromValue(makePrimitive("cube")));
+        QCOMPARE(corners(followed).size(), 36);
+    }
+
+    void aFewElementsAreFoundAsAllAre() {
+        // Small selections are looked up around their vertices and large ones
+        // by walking the mesh; both ways give the same.
+        const PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
+        const QVector<MeshEdge> edges = meshEdges(mesh);
+        for (int few : {1, 9, 60}) {
+            QSet<int> vertices;
+            for (int f = 0; f < few / 4 + 1; ++f)
+                for (int v : mesh.faces.at(f))
+                    vertices.insert(v);
+            QSet<int> faces;
+            QSet<MeshEdge> within;
+            for (int f = 0; f < mesh.faces.size(); ++f) {
+                const Face face = mesh.faces.at(f);
+                if (std::all_of(face.begin(), face.end(), [&](int v) { return vertices.contains(v); }))
+                    faces.insert(f);
+            }
+            for (const MeshEdge &edge : edges)
+                if (vertices.contains(edge.a) && vertices.contains(edge.b))
+                    within.insert(edge);
+            QCOMPARE(facesWithin(mesh, vertices), faces);
+            QCOMPARE(edgesWithin(mesh, vertices), within);
+            QVERIFY(facesWithin(mesh, within).contains(faces));
+        }
     }
 
     // The window.

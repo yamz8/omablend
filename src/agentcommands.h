@@ -58,6 +58,12 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 // value underneath the keys. Nothing ever depends on a current frame the
 // caller can't see.
 //
+// While a window has the scene open the batch is done there instead (see
+// session below), and --json then has "inWindow": true; "written" is false
+// when the window had unsaved changes, which stay the person's to save.
+// "warnings" are sentences about fields of the file that do nothing, there
+// only when it has any.
+//
 // ## omablend describe <scene> [--frame n] [--object <ref>]... [--json]
 //
 // What is in the scene, in numbers, at a frame (the first by default). No
@@ -79,10 +85,12 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 //       "bounds": {"min": [..], "max": [..], "size": [..], "center": [..]},
 //       "vertices": 32, "faces": 24,
 //       "parts": [ {"min": [..], "max": [..], "size": [..], "center": [..]} ],
-//       "material": {"color": "#b8bcc4", "metallic": 0, "roughness": 0.6, "emission": 0, "shading": "auto"},
+//       "material": {"color": "#b8bcc4", "metallic": 0, "roughness": 0.6, "emission": 0,
+//                    "transmission": 0, "ior": 1.5, "shading": "auto", "texture": null},
 //       "modifiers": [...as check writes them...],
 //       "animated": false, "keyFrames": [],
 //       "onFloor": true, "restsOn": [{"index": 4, "name": "Floor"}],
+//       "tolerance": 0.005,
 //       "inCameraView": "full" | "partial" | "none" | null
 //     }
 //   ],
@@ -105,10 +113,20 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 // a camera has position only: null bounds, no parts. "inCameraView" is
 // about the camera's frustum only, not about what hides what, and the
 // output says so. For a light or a camera "material" and "onFloor" are
-// null too. describe.cpp adds to this shape (warnings, below/above gaps,
+// null too. "tolerance" is how near something must be to count as touching
+// the object: 0.005, or a fiftieth of its longest side when that is less;
+// between two objects it is the smaller one's. describe.cpp adds to this shape (warnings, below/above gaps,
 // screen boxes, light and camera details); readers ignore keys they don't
 // know.
 
+// ## omablend session [scene] [--select <ref>]... [--picture <out.png>] [--json]
+//
+// What the person has open in the window: selection, edit mode's elements,
+// the frame, the view. Every command above goes by the window too: while a
+// window has the scene open, edit changes it there, as one step to undo,
+// and the others read it as the window has it, unsaved work included. See
+// livesession.h.
+int sessionCommand(const QStringList &arguments);
 int editCommand(const QStringList &arguments);
 int describeCommand(const QStringList &arguments);
 
@@ -119,5 +137,7 @@ int describeCommand(const QStringList &arguments);
 // one), each tile captioned with its view, objects labelled with their
 // index and name, and a ground grid for scale. Small and quick by default.
 // Needs a GPU, as render does. It never writes the scene. --json says which
-// tile is where in the image and where each object's label is in it.
+// tile is where in the image and where each object's label is in it, and
+// for a tile with too many objects to label them all ("marking"), which were
+// labelled, grouped, given only their index, left out, hidden or out of view.
 int lookCommand(const QStringList &arguments);

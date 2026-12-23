@@ -321,6 +321,34 @@ private slots:
         QVERIFY(named(d, "Ball").value("above").isNull());
     }
 
+    // Things modelled in metres: a gap of 4 mm under a 2 cm cube is a gap,
+    // though it is nothing under one a unit across.
+    void theToleranceSuitsTheSize() {
+        const auto stack = [](double size, double gap) {
+            return describe({item("Under", "cube", v3(0, size / 2, 0), v3(size, size, size)),
+                             item("Over", "cube", v3(0, size * 1.5 + gap, 0), v3(size, size, size))});
+        };
+        const QJsonObject apart = stack(0.02, 0.004);
+        QVERIFY(named(apart, "Over").value("restsOn").toArray().isEmpty());
+        QCOMPARE(named(apart, "Over").value("below").toObject().value("gap").toDouble(), 0.004);
+        QVERIFY(apart.value("relations").toObject().value("touching").toArray().isEmpty());
+        QCOMPARE(named(apart, "Over").value("tolerance").toDouble(), 0.0004);
+        QVERIFY2(describeText(apart).contains("floats 0.004 above Under"), qPrintable(describeText(apart)));
+        const QJsonObject hair = stack(0.02, 0.0008);
+        QVERIFY2(describeText(hair).contains("floats 0.0008 above Under"), qPrintable(describeText(hair)));
+        const QJsonObject resting = stack(0.02, 0);
+        QCOMPARE(names(named(resting, "Over").value("restsOn").toArray()), QStringList{"Under"});
+        QCOMPARE(pairs(resting.value("relations").toObject().value("touching").toArray()), QStringList{"Under+Over"});
+        const QJsonObject large = stack(1, 0.004);
+        QCOMPARE(names(named(large, "Over").value("restsOn").toArray()), QStringList{"Under"});
+        QCOMPARE(named(large, "Over").value("tolerance").toDouble(), 0.005);
+        // Between a small thing and a large one, the small one's counts.
+        const QJsonObject bean = describe({item("Table", "cube", v3(0, -0.02, 0), v3(2, 0.04, 1)),
+                                           item("Bean", "sphere", v3(0, 0.007, 0), v3(0.008, 0.008, 0.008))});
+        QVERIFY(named(bean, "Bean").value("restsOn").toArray().isEmpty());
+        QCOMPARE(named(bean, "Bean").value("onFloor").toBool(), false);
+    }
+
     // An array of a hundred lists the first 64 parts and counts the rest,
     // and what touches a part past the cap is still found.
     void manyPartsAreCut() {
@@ -513,6 +541,7 @@ private slots:
         const QStringList objectKeys{"index", "name", "kind", "parent", "children", "visible", "position", "rotation",
                                      "scale", "bounds", "vertices", "faces", "parts", "material", "modifiers",
                                      "animated", "keyFrames", "onFloor", "restsOn", "inCameraView"};
+        QVERIFY(named(d, "Leg").contains("tolerance"));
         for (const QJsonValue &value : d.value("objects").toArray())
             has(value.toObject(), objectKeys, "object");
         const QJsonObject leg = named(d, "Leg");

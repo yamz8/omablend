@@ -2,10 +2,11 @@
 Type=Application
 Name=Omablend
 Name[da]=Omablend
-Comment=Model small 3D scenes from the keyboard
+Comment=Model, animate and render 3D scenes together with your agent
 Comment[da]=Modellér små 3D-scener fra tastaturet
 Exec=omablend %f
 Icon=omablend
 Terminal=false
+MimeType=application/x-omablend;
 Categories=Graphics;3DGraphics;
 StartupWMClass=omablend

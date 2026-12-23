@@ -8,6 +8,8 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "livesession.h"
+#include "scenefile.h"
 
 // omablend describe: the scene in numbers, worked out by describeScene()
 // with no window and no GPU. See agentcommands.h for the shape it prints.
@@ -45,7 +47,7 @@ int describeCommand(const QStringList &arguments) {
     if (parser.positionalArguments().size() > 2)
         return refuse("Describe one scene at a time.", QFileInfo(path).absoluteFilePath());
     Backend backend;
-    if (!backend.open(path))
+    if (!openAsShown(&backend, path))
         return refuse(backend.error(), QFileInfo(path).absoluteFilePath());
     const QString file = backend.filePath();
     const Timing timing = backend.timing();
@@ -60,6 +62,7 @@ int describeCommand(const QStringList &arguments) {
     options.renderWidth = backend.renderWidth();
     options.renderHeight = backend.renderHeight();
     options.environment = backend.environment();
+    options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
     for (const QString &reference : parser.values("object")) {
         QString error;
         const int row = resolveObject(backend.storedObjects(), reference, &error);

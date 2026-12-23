@@ -1,11 +1,14 @@
 #include "picking.h"
 
 #include <QLineF>
+#include <QVarLengthArray>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "meshedit.h"
+#include "parallel.h"
 
 QMatrix4x4 objectTransform(const SceneObject &object) {
     QMatrix4x4 matrix;
@@ -157,33 +160,46 @@ float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform,
     if (b * b - a * c < 0 || (c > 0 && b > 0))
         return -1;
 
-    // Möller and Trumbore's ray-triangle test.
-    float nearest = -1;
+    // Möller and Trumbore's ray-triangle test. A large mesh is shared out
+    // between threads, each finding its own nearest; of two as near, the
+    // first in the mesh is taken, however many looked.
+    struct Hit {
+        float t = -1;
+        qsizetype triangle = -1;
+    };
+    QVarLengthArray<Hit, 32> hits(mostRuns());
     const auto &p = mesh.positions;
-    for (qsizetype i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        const QVector3D &v0 = p[mesh.indices[i]], &v1 = p[mesh.indices[i + 1]], &v2 = p[mesh.indices[i + 2]];
-        const QVector3D e1 = v1 - v0, e2 = v2 - v0;
-        const QVector3D h = QVector3D::crossProduct(direction, e2);
-        const float det = QVector3D::dotProduct(e1, h);
-        if (std::abs(det) < 1e-12f)
-            continue;
-        const float f = 1 / det;
-        const QVector3D s = origin - v0;
-        const float u = f * QVector3D::dotProduct(s, h);
-        if (u < 0 || u > 1)
-            continue;
-        const QVector3D q = QVector3D::crossProduct(s, e1);
-        const float v = f * QVector3D::dotProduct(direction, q);
-        if (v < 0 || u + v > 1)
-            continue;
-        const float t = f * QVector3D::dotProduct(e2, q);
-        if (t > 1e-5f && (nearest < 0 || t < nearest)) {
-            nearest = t;
-            if (triangle)
-                *triangle = int(i / 3);
+    inRuns(mesh.indices.size() / 3, 50000, [&](qsizetype begin, qsizetype end, int run) {
+        Hit nearest;
+        for (qsizetype i = begin * 3; i < end * 3; i += 3) {
+            const QVector3D &v0 = p[mesh.indices[i]], &v1 = p[mesh.indices[i + 1]], &v2 = p[mesh.indices[i + 2]];
+            const QVector3D e1 = v1 - v0, e2 = v2 - v0;
+            const QVector3D h = QVector3D::crossProduct(direction, e2);
+            const float det = QVector3D::dotProduct(e1, h);
+            if (std::abs(det) < 1e-12f)
+                continue;
+            const float f = 1 / det;
+            const QVector3D s = origin - v0;
+            const float u = f * QVector3D::dotProduct(s, h);
+            if (u < 0 || u > 1)
+                continue;
+            const QVector3D q = QVector3D::crossProduct(s, e1);
+            const float v = f * QVector3D::dotProduct(direction, q);
+            if (v < 0 || u + v > 1)
+                continue;
+            const float t = f * QVector3D::dotProduct(e2, q);
+            if (t > 1e-5f && (nearest.t < 0 || t < nearest.t))
+                nearest = {t, i / 3};
         }
-    }
-    return nearest;
+        hits[run] = nearest;
+    });
+    Hit nearest;
+    for (const Hit &hit : hits)
+        if (hit.t >= 0 && (nearest.t < 0 || hit.t < nearest.t))
+            nearest = hit;
+    if (triangle)
+        *triangle = int(nearest.triangle);
+    return nearest.t;
 }
 
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
@@ -310,14 +326,20 @@ int pickVertex(const SceneObject &object, const OrbitCamera &camera, const QPoin
         int vertex;
         QVector3D point;
     };
+    std::vector<QVector<Candidate>> found;
+    found.resize(size_t(mostRuns()));
+    inRuns(object.mesh.vertices.size(), 5000, [&](qsizetype begin, qsizetype end, int run) {
+        for (qsizetype v = begin; v < end; ++v) {
+            const QVector3D point = transform.map(object.mesh.vertices[v]);
+            bool inFront = false;
+            const double distance = QLineF(camera.project(point, &inFront), pixel).length();
+            if (inFront && distance <= elementTolerance)
+                found[size_t(run)] << Candidate{distance, int(v), point};
+        }
+    });
     QVector<Candidate> near;
-    for (int v = 0; v < object.mesh.vertices.size(); ++v) {
-        const QVector3D point = transform.map(object.mesh.vertices[v]);
-        bool inFront = false;
-        const double distance = QLineF(camera.project(point, &inFront), pixel).length();
-        if (inFront && distance <= elementTolerance)
-            near << Candidate{distance, v, point};
-    }
+    for (const QVector<Candidate> &some : found)
+        near += some;
     std::sort(near.begin(), near.end(), [](const Candidate &a, const Candidate &b) { return a.distance < b.distance; });
     if (near.isEmpty())
         return -1;
@@ -331,28 +353,39 @@ int pickVertex(const SceneObject &object, const OrbitCamera &camera, const QPoin
 int pickEdge(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel) {
     const QMatrix4x4 transform = objectTransform(object);
     const QVector<MeshEdge> edges = meshEdges(object.mesh);
-    QVector<QVector3D> points;
-    QVector<QPointF> projected;
-    QVector<bool> inFront;
-    for (const QVector3D &vertex : object.mesh.vertices) {
-        points << transform.map(vertex);
-        bool ok = false;
-        projected << camera.project(points.last(), &ok);
-        inFront << ok;
-    }
+    struct Placed {
+        QVector3D point;
+        QPointF pixel;
+        bool inFront = false;
+    };
+    std::vector<Placed> placed;
+    placed.resize(size_t(object.mesh.vertices.size()));
+    inRuns(object.mesh.vertices.size(), 5000, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype v = begin; v < end; ++v) {
+            Placed &one = placed[size_t(v)];
+            one.point = transform.map(object.mesh.vertices[v]);
+            one.pixel = camera.project(one.point, &one.inFront);
+        }
+    });
     struct Candidate {
         double distance;
         int edge;
     };
+    std::vector<QVector<Candidate>> found;
+    found.resize(size_t(mostRuns()));
+    inRuns(edges.size(), 5000, [&](qsizetype begin, qsizetype end, int run) {
+        for (qsizetype e = begin; e < end; ++e) {
+            const Placed &a = placed[size_t(edges[e].a)], &b = placed[size_t(edges[e].b)];
+            if (!a.inFront || !b.inFront)
+                continue;
+            const double distance = distanceToSegment(pixel, a.pixel, b.pixel);
+            if (distance <= elementTolerance)
+                found[size_t(run)] << Candidate{distance, int(e)};
+        }
+    });
     QVector<Candidate> near;
-    for (int e = 0; e < edges.size(); ++e) {
-        const MeshEdge &edge = edges[e];
-        if (!inFront[edge.a] || !inFront[edge.b])
-            continue;
-        const double distance = distanceToSegment(pixel, projected[edge.a], projected[edge.b]);
-        if (distance <= elementTolerance)
-            near << Candidate{distance, e};
-    }
+    for (const QVector<Candidate> &some : found)
+        near += some;
     std::sort(near.begin(), near.end(), [](const Candidate &a, const Candidate &b) { return a.distance < b.distance; });
     if (near.isEmpty())
         return -1;
@@ -360,7 +393,7 @@ int pickEdge(const SceneObject &object, const OrbitCamera &camera, const QPointF
     const Ray ray = camera.ray(pixel);
     for (const Candidate &candidate : std::as_const(near)) {
         const MeshEdge &edge = edges[candidate.edge];
-        if (unhidden(nearestOnSegment(ray, points[edge.a], points[edge.b]), mesh, transform, camera))
+        if (unhidden(nearestOnSegment(ray, placed[size_t(edge.a)].point, placed[size_t(edge.b)].point), mesh, transform, camera))
             return candidate.edge;
     }
     return -1;

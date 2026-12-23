@@ -5,10 +5,12 @@
 #include <QtMath>
 
 #include <cmath>
+#include <numeric>
 
 #include "backend.h"
 #include "lights.h"
 #include "meshedit.h"
+#include "parallel.h"
 #include "picking.h"
 
 namespace {
@@ -143,27 +145,48 @@ void SelectionBoxGeometry::setMesh(const QVariant &value) {
         return;
     m_mesh = mesh;
     m_built = true;
-    if (mesh.vertices.isEmpty()) {
-        setLines(this, {});
-    } else {
-        QVector3D low = mesh.vertices.first(), high = low;
-        for (const QVector3D &p : mesh.vertices) {
-            low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
-            high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
-        }
-        // A little outside the faces, so the box never sinks into them.
-        const QVector3D pad(0.04f, 0.04f, 0.04f);
-        low -= pad, high += pad;
-        auto corner = [&](int i) { return QVector3D(i & 1 ? high.x() : low.x(), i & 2 ? high.y() : low.y(), i & 4 ? high.z() : low.z()); };
-        QVector<QVector3D> points;
-        // Each pair of corners that differ in one coordinate is an edge.
-        for (int a = 0; a < 8; ++a)
-            for (int bit = 1; bit < 8; bit <<= 1)
-                if (!(a & bit))
-                    points << corner(a) << corner(a | bit);
-        setLines(this, points);
-    }
+    rebuild();
     emit meshChanged();
+}
+
+void SelectionBoxGeometry::setObjectScale(const QVector3D &scale) {
+    if (scale == m_scale)
+        return;
+    m_scale = scale;
+    if (m_built)
+        rebuild();
+    emit objectScaleChanged();
+}
+
+void SelectionBoxGeometry::rebuild() {
+    if (m_mesh.vertices.isEmpty()) {
+        setLines(this, {});
+        return;
+    }
+    QVector3D low = m_mesh.vertices.first(), high = low;
+    for (const QVector3D &p : std::as_const(m_mesh.vertices)) {
+        low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
+        high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
+    }
+    // A little outside the faces, so the box never sinks into them: in the
+    // scene the same all round, less on a small object, and more on a very
+    // large one, which is seen from so far that a hair couldn't be told apart.
+    const QVector3D size = (high - low) * m_scale;
+    const float longest = qMax(qMax(qAbs(size.x()), qAbs(size.y())), qAbs(size.z()));
+    const float gap = qMax(0.04f * qMin(1.0f, longest), 0.003f * longest);
+    for (int i = 0; i < 3; ++i) {
+        const float pad = gap / qMax(qAbs(m_scale[i]), 1e-6f);
+        low[i] -= pad;
+        high[i] += pad;
+    }
+    auto corner = [&](int i) { return QVector3D(i & 1 ? high.x() : low.x(), i & 2 ? high.y() : low.y(), i & 4 ? high.z() : low.z()); };
+    QVector<QVector3D> points;
+    // Each pair of corners that differ in one coordinate is an edge.
+    for (int a = 0; a < 8; ++a)
+        for (int bit = 1; bit < 8; bit <<= 1)
+            if (!(a & bit))
+                points << corner(a) << corner(a | bit);
+    setLines(this, points);
 }
 
 void MeshWireGeometry::setMesh(const QVariant &value) {
@@ -192,8 +215,8 @@ void EditOverlayGeometry::setScene(QObject *scene) {
         disconnect(m_backend, nullptr, this, nullptr);
     m_backend = backend;
     if (backend) {
-        // Anything in the scene may move the edited mesh; the rebuild is
-        // cheap, and nothing is built outside edit mode.
+        // Anything in the scene may change the edited mesh; finding that
+        // nothing has is quick, and nothing is built outside edit mode.
         for (auto signal : {&Backend::editingChanged, &Backend::elementModeChanged, &Backend::elementsChanged})
             connect(backend, signal, this, &EditOverlayGeometry::rebuild);
         connect(backend, &QAbstractItemModel::dataChanged, this, &EditOverlayGeometry::rebuild);
@@ -204,132 +227,163 @@ void EditOverlayGeometry::setScene(QObject *scene) {
     emit changed();
 }
 
-void EditOverlayGeometry::setCamera(OrbitCamera *camera) {
-    if (camera == m_camera)
-        return;
-    if (m_camera)
-        disconnect(m_camera, nullptr, this, nullptr);
-    m_camera = camera;
-    if (camera) {
-        connect(camera, &OrbitCamera::changed, this, &EditOverlayGeometry::rebuild);
-        connect(camera, &OrbitCamera::viewSizeChanged, this, &EditOverlayGeometry::rebuild);
-    }
-    rebuild();
-    emit changed();
-}
-
 void EditOverlayGeometry::setPart(const QString &part) {
     if (part == m_part)
         return;
     m_part = part;
+    m_mode = -1;
     rebuild();
     emit changed();
 }
 
-void EditOverlayGeometry::setColor(const QColor &color) {
-    if (color == m_color)
+// Follows the object where it goes, which leaves what is built as it is.
+void EditOverlayGeometry::place() {
+    const SceneObject *object = m_backend ? m_backend->editObject() : nullptr;
+    const QMatrix4x4 to = object ? objectTransform(*object) : QMatrix4x4();
+    if (to == m_toScene)
         return;
-    m_color = color;
-    rebuild();
-    emit changed();
-}
-
-void EditOverlayGeometry::setSelectedColor(const QColor &color) {
-    if (color == m_selectedColor)
-        return;
-    m_selectedColor = color;
-    rebuild();
+    m_toScene = to;
     emit changed();
 }
 
 void EditOverlayGeometry::rebuild() {
-    // Position then color, three floats and four, for every corner of every
-    // triangle.
-    QVector<float> data;
+    place();
     const SceneObject *object = m_backend ? m_backend->editObject() : nullptr;
-    if (object && m_camera && m_camera->viewHeight() > 0) {
-        const QMatrix4x4 transform = objectTransform(*object);
-        const PolyMesh &mesh = object->mesh;
-        QVector<QVector3D> points;
-        for (const QVector3D &vertex : mesh.vertices)
-            points << transform.map(vertex);
-        const QVector3D eye = m_camera->position();
-        // World units per logical pixel at a distance from the camera.
-        const double perPixel = 2 * std::tan(qDegreesToRadians(m_camera->fieldOfView()) / 2) / m_camera->viewHeight();
-        auto lift = [&](const QVector3D &p, float amount) { return p + (eye - p) * amount; };
-        auto corner = [&](const QVector3D &p, const QColor &color) {
-            data << p.x() << p.y() << p.z() << linear(color.redF()) << linear(color.greenF()) << linear(color.blueF())
-                 << float(color.alphaF());
-        };
-        auto quad = [&](const QVector3D &a, const QVector3D &b, const QVector3D &c, const QVector3D &d, const QColor &color) {
-            corner(a, color), corner(b, color), corner(c, color);
-            corner(a, color), corner(c, color), corner(d, color);
-        };
+    const PolyMesh mesh = object ? object->mesh : PolyMesh();
+    const int mode = object ? int(m_backend->elementModeValue()) : -1;
+    const bool vertexMode = object && m_backend->elementModeValue() == Backend::VertexMode;
+    QSet<int> vertices, faces;
+    QSet<MeshEdge> chosenEdges;
+    if (object && m_part == "faces")
+        faces = m_backend->coveredFaces();
+    const bool chosen = m_part.startsWith("chosen"), points = m_part.endsWith("Points");
+    if (object && chosen) {
+        chosenEdges = m_backend->coveredEdges();
+        if (vertexMode)
+            vertices = m_backend->elements().vertices;
+    }
+    if (!m_empty && mode == m_mode && mesh == m_mesh && vertices == m_vertices && faces == m_faces && chosenEdges == m_edges)
+        return;
+    // With the same elements to draw, only where they are is new.
+    const bool onlyMoved = !m_empty && mode == m_mode && mesh.faces == m_mesh.faces
+        && mesh.vertices.size() == m_mesh.vertices.size() && vertices == m_vertices && faces == m_faces
+        && chosenEdges == m_edges;
+    m_empty = false;
+    m_mode = mode;
+    m_mesh = mesh;
+    m_vertices = vertices;
+    m_faces = faces;
+    m_edges = chosenEdges;
 
-        if (m_part == "faces") {
-            const QSet<int> faces = m_backend->coveredFaces();
-            const Mesh triangles = triangulate(mesh);
-            for (qsizetype t = 0; t < triangles.faceOf.size(); ++t) {
-                if (!faces.contains(triangles.faceOf[t]))
-                    continue;
-                for (int k = 0; k < 3; ++k)
-                    corner(lift(transform.map(triangles.positions[triangles.indices[t * 3 + k]]), 0.001f), m_selectedColor);
+    QVector3D low, high;
+    if (!mesh.vertices.isEmpty()) {
+        low = high = mesh.vertices.first();
+        for (const QVector3D &p : mesh.vertices) {
+            low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
+            high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
+        }
+    }
+    static_assert(sizeof(QVector3D) == 3 * sizeof(float));
+    const auto ownVertices = [&] {
+        return QByteArray(reinterpret_cast<const char *>(mesh.vertices.constData()), mesh.vertices.size() * qsizetype(sizeof(QVector3D)));
+    };
+    if (onlyMoved && m_compact) {
+        if (!indexData().isEmpty())
+            setVertexData(ownVertices());
+        setBounds(low, high);
+        update();
+        emit changed();
+        return;
+    }
+
+    QByteArray corners, indices;
+    int stride = 3 * sizeof(float);
+    PrimitiveType primitive = PrimitiveType::Triangles;
+    m_compact = false;
+    if (m_part == "faces") {
+        // Only the chosen faces, each with corners of its own.
+        QVector<int> order(faces.cbegin(), faces.cend());
+        std::sort(order.begin(), order.end());
+        QVector<QVector3D> places;
+        for (int f : std::as_const(order))
+            for (const auto &triangle : faceTriangles(mesh, f))
+                for (int vertex : triangle)
+                    places << mesh.vertices[vertex];
+        QVector<quint32> each(places.size());
+        std::iota(each.begin(), each.end(), 0);
+        corners = QByteArray(reinterpret_cast<const char *>(places.constData()), places.size() * qsizetype(sizeof(QVector3D)));
+        indices = QByteArray(reinterpret_cast<const char *>(each.constData()), each.size() * qsizetype(sizeof(quint32)));
+    } else {
+        QVector<MeshEdge> edges;
+        QVector<int> squares;
+        if (chosen) {
+            edges = QVector<MeshEdge>(chosenEdges.cbegin(), chosenEdges.cend());
+            squares = QVector<int>(vertices.cbegin(), vertices.cend());
+        } else if (object) {
+            edges = meshEdges(mesh);
+            if (vertexMode) {
+                squares.resize(mesh.vertices.size());
+                std::iota(squares.begin(), squares.end(), 0);
             }
-        } else {
-            const QSet<MeshEdge> selected = m_backend->coveredEdges();
-            // Unselected first, so a selected edge drawn over the same
-            // pixels wins.
-            for (int pass = 0; pass < 2; ++pass) {
-                for (const MeshEdge &edge : meshEdges(mesh)) {
-                    const bool on = selected.contains(edge);
-                    if (on != (pass == 1))
-                        continue;
-                    const QVector3D a = lift(points[edge.a], on ? 0.003f : 0.002f);
-                    const QVector3D b = lift(points[edge.b], on ? 0.003f : 0.002f);
-                    // A ribbon square to the line of sight, as wide on screen
-                    // at each end as the edge should be.
-                    const QVector3D middle = (a + b) / 2;
-                    QVector3D side = QVector3D::crossProduct(b - a, eye - middle);
-                    if (side.lengthSquared() < 1e-12f)
-                        continue;
-                    side.normalize();
-                    const float width = float((on ? selectedEdgeWidth : edgeWidth) / 2 * perPixel);
-                    const QVector3D sa = side * width * (eye - a).length(), sb = side * width * (eye - b).length();
-                    quad(a - sa, b - sb, b + sb, a + sa, on ? m_selectedColor : m_color);
-                }
-            }
-            if (m_backend->elementModeValue() == Backend::VertexMode) {
-                const QSet<int> chosen = m_backend->elements().vertices;
-                const QVector3D right = m_camera->right(), up = m_camera->up();
-                for (int pass = 0; pass < 2; ++pass) {
-                    for (int v = 0; v < points.size(); ++v) {
-                        const bool on = chosen.contains(v);
-                        if (on != (pass == 1))
-                            continue;
-                        const QVector3D p = lift(points[v], 0.004f);
-                        const float half = float((on ? selectedVertexSize : vertexSize) / 2 * perPixel * (eye - p).length());
-                        const QVector3D r = right * half, u = up * half;
-                        quad(p - r - u, p + r - u, p + r + u, p - r + u, on ? m_selectedColor : m_color);
+        }
+        const qsizetype edgeCount = edges.size(), pieces = edgeCount + squares.size();
+        m_compact = pieces >= manyPieces;
+        if (m_compact) {
+            primitive = points ? PrimitiveType::Points : PrimitiveType::Lines;
+            corners = ownVertices();
+            static_assert(sizeof(MeshEdge) == 2 * sizeof(quint32));
+            indices = points ? QByteArray(reinterpret_cast<const char *>(squares.constData()), squares.size() * qsizetype(sizeof(int)))
+                             : QByteArray(reinterpret_cast<const char *>(edges.constData()), edgeCount * qsizetype(sizeof(MeshEdge)));
+        } else if (!points) {
+            // Four corners a piece: this end, the other end and which corner.
+            stride = 8 * sizeof(float);
+            corners.resize(pieces * 4 * stride);
+            indices.resize(pieces * 6 * qsizetype(sizeof(quint32)));
+            auto *floats = reinterpret_cast<float *>(corners.data());
+            auto *order = reinterpret_cast<quint32 *>(indices.data());
+            // Read by several threads at once, so through what never detaches.
+            const MeshEdge *edgeAt = edges.constData();
+            const int *squareAt = squares.constData();
+            inRuns(pieces, 20000, [&](qsizetype begin, qsizetype end, int) {
+                float *out = floats + begin * 32;
+                quint32 *index = order + begin * 6;
+                const auto corner = [&](const QVector3D &here, const QVector3D &there, float which) {
+                    *out++ = here.x(), *out++ = here.y(), *out++ = here.z();
+                    *out++ = there.x(), *out++ = there.y(), *out++ = there.z();
+                    *out++ = which, *out++ = 0;
+                };
+                for (qsizetype i = begin; i < end; ++i) {
+                    if (i < edgeCount) {
+                        // The far end sees the edge run the other way, so its
+                        // sides are the other way round.
+                        const QVector3D &a = mesh.vertices[edgeAt[i].a], &b = mesh.vertices[edgeAt[i].b];
+                        corner(a, b, 0), corner(a, b, 1), corner(b, a, 0), corner(b, a, 1);
+                    } else {
+                        const QVector3D &p = mesh.vertices[squareAt[i - edgeCount]];
+                        corner(p, p, 2), corner(p, p, 3), corner(p, p, 4), corner(p, p, 5);
                     }
+                    const quint32 first = quint32(i * 4);
+                    for (quint32 step : {0, 1, 2, 0, 2, 3})
+                        *index++ = first + step;
                 }
-            }
+            });
         }
     }
 
-    m_triangles = int(data.size() / 21);
-    QVector3D low, high;
-    for (qsizetype i = 0; i + 6 < data.size(); i += 7) {
-        const QVector3D p(data[i], data[i + 1], data[i + 2]);
-        low = i ? QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z())) : p;
-        high = i ? QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z())) : p;
-    }
+    // Lines and points aren't triangles.
+    m_triangles = m_compact ? 0 : int(indices.size() / qsizetype(3 * sizeof(quint32)));
     clear();
-    setVertexData(QByteArray(reinterpret_cast<const char *>(data.constData()), data.size() * qsizetype(sizeof(float))));
-    setStride(7 * sizeof(float));
+    setVertexData(corners);
+    setIndexData(indices);
+    setStride(stride);
     setBounds(low, high);
-    setPrimitiveType(PrimitiveType::Triangles);
+    setPrimitiveType(primitive);
     addAttribute(Attribute::PositionSemantic, 0, Attribute::F32Type);
-    addAttribute(Attribute::ColorSemantic, 3 * sizeof(float), Attribute::F32Type);
+    if (stride > 3 * int(sizeof(float))) {
+        addAttribute(Attribute::NormalSemantic, 3 * sizeof(float), Attribute::F32Type);
+        addAttribute(Attribute::TexCoord0Semantic, 6 * sizeof(float), Attribute::F32Type);
+    }
+    addAttribute(Attribute::IndexSemantic, 0, Attribute::U32Type);
     update();
     emit changed();
 }

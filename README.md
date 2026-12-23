@@ -2,13 +2,14 @@
 
 # Omablend
 
-Omablend is a small 3D modeler for Omarchy, driven from the keyboard the way
-Blender is: add primitives, move, rotate and scale them with G, R and S, shape
+Omablend is an agent-first 3D studio for Omarchy: you and your coding agent
+model, light, animate and render the same scene, at the same time. You drive
+it from the keyboard the way you would Blender: add primitives, move, rotate and scale them with G, R and S, shape
 their meshes in edit mode, give them materials, light the scene, and render a
-camera's view to a PNG. A scene is one readable `.omablend` JSON file, and a
-command line checks, exports, imports and renders scenes without opening the
-window, so coding agents can work with them too. It follows the Omarchy theme
-and language live.
+camera's view to a PNG. A scene is one readable `.omablend` JSON file, and
+coding agents work on it from the command line, on the same scene you have
+open: what an agent changes appears in your window as one step you can undo.
+It follows the Omarchy theme and language live.
 
 ## What it does, and doesn't
 
@@ -17,7 +18,12 @@ It does:
 - Primitives (cube, sphere, cylinder, cone, torus, plane), each with its own
   polygon mesh.
 - Edit mode on vertices, edges and faces: move, rotate, scale, extrude,
-  subdivide, delete.
+  inset, bevel, loop cut, subdivide, delete.
+- Exact amounts typed into any of them: `G` `X` `2` moves two units along X.
+- Solids cut out of, joined into or intersected with one another.
+- An agent beside you: `/` asks your Omarchy agent to change the scene, and
+  its changes appear in the window.
+- Image and built-in textures on materials.
 - Multi-selection by click, Shift+click and box; hiding and showing objects;
   undo and redo.
 - Parenting: an object linked to another moves, turns and scales with it.
@@ -29,13 +35,20 @@ It does:
 - Sun, point and spot lights, and cameras; looking through the active camera.
 - Rendering the camera's view to PNG, with the materials, shadows, ambient
   occlusion and a glow around emissive objects.
-- OBJ import, and export to OBJ (with its `.mtl`), glTF (`.glb`) and STL.
+- Traced renders, `omablend render --traced`: light bounces, glowing objects
+  light the room, shadows soften, metal reflects the scene and glass bends
+  what is behind it. They need no GPU and no display.
+- glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
+  glTF (`.glb`) and STL.
+- Work not saved is kept through a crash, and a scene changed by another
+  program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do other modifiers (booleans, bevels), skeletal animation or
-curve editing, textures or UV mapping, sculpting, or any rendering beyond the
-real-time one above.
+It doesn't do booleans or bevels as modifiers, skeletal animation or curve
+editing, UV mapping or sculpting, and traced renders are made from the command line,
+not yet in the window. Imported models leave their textures behind. Where it
+is going is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 
@@ -135,6 +148,7 @@ edit mode, which holds the frame still.
 | `Alt+H` | Show every object |
 | `Ctrl+P` | Parent the selection to the active object |
 | `Alt+P` | Clear the selection's parents |
+| `Ctrl+-` / `Ctrl++` / `Ctrl+*` | Cut the others out of the active object / join them into it / keep what they have in common |
 
 ### Move, rotate, scale
 
@@ -142,6 +156,7 @@ edit mode, which holds the frame still.
 | --- | --- |
 | `G` / `R` / `S` | Move / rotate / scale the selection |
 | `X` `Y` `Z` | Lock to an axis |
+| `0`–`9` `.` `-` | Type an exact amount |
 | `Ctrl` | Snap while held |
 | `Return`, click | Confirm |
 | `Esc`, right click, `Ctrl+Z` | Cancel |
@@ -204,6 +219,9 @@ edit mode, which holds the frame still.
 | `Alt+A`, `Esc` | Select none |
 | `G` `R` `S` | Move, rotate, or scale the selection |
 | `E` | Extrude, then move along the normal |
+| `I` | Inset the selected faces |
+| `Ctrl+B` | Bevel the selected edges (`↑` `↓` or the wheel change the segments) |
+| `Ctrl+R` | Cut a loop across the edge under the pointer (`↑` `↓`, the wheel or a number say how many) |
 | `W` | Subdivide the selected faces |
 | `X`, `Delete` | Delete the selection |
 
@@ -216,7 +234,8 @@ edit mode, which holds the frame still.
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` | Export as OBJ, glTF, or STL |
-| `Ctrl+I` | Import an OBJ |
+| `Ctrl+I` | Import a glTF or OBJ |
+| `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
 
@@ -229,7 +248,8 @@ omablend edit scene.omablend --ops ops.json    # change it by a JSON list of ope
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
-omablend import model.obj model.omablend       # an OBJ as a new scene
+omablend import model.glb model.omablend       # a glTF or OBJ as a new scene
+omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
 omablend render scene.omablend shot.mp4        # the animation as an H.264 MP4 (ffmpeg)
@@ -239,6 +259,11 @@ omablend skill install                         # the skill for coding agents
 Every command takes `--json`, exits 0 or 1, and writes errors to stderr;
 `omablend help <command>` lists its options. `omablend skill` prints the
 scene format for agents.
+
+While a window has the scene open, the commands work on it there: `edit`
+appears in the window at once, saved too unless you have unsaved changes, and
+the others see what you see. They meet over a socket in `$XDG_RUNTIME_DIR`
+that only your own programs can reach.
 
 A scene file may carry keyframe animation: the frame range and speed as
 `"animation": {"first": 1, "last": 120, "fps": 24}` at its root, and per

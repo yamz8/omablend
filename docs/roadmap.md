@@ -1,0 +1,81 @@
+# Where Omablend is going
+
+The goal: a 3D studio where a person and their agents do together what people
+do in Blender today, on the same scene at the same time, and where an agent's
+work can be trusted because it can be checked.
+
+Two rules decide the order. Foundations come before the features that stand
+on them, because sculpting, rigging or nodes built on today's mesh would be
+built twice. And every feature arrives in the command line, in `describe` and
+in the window together, or it isn't done.
+
+## What stands in the way
+
+Measured in December 2026 on a four-core laptop, next to Blender 5.3:
+
+| | Omablend | Blender |
+|---|---|---|
+| Turning the view in edit mode, 100k faces | 16 ms a frame (was 1.5 s) | not measured |
+| Turning the view in edit mode, 1M faces | 52 ms a frame (was 10.8 s) | not measured |
+| Dragging one vertex, 500k faces | 34 ms a frame | not measured |
+| Dragging one vertex, 1M faces | 57 ms a frame, about half of it drawing | not measured |
+| Bevelling every edge, 100k faces | 3.9 s with loading and saving | 1.1 s, the bevel alone |
+| Union of two 100k-face meshes | 6.0 s with loading and saving | 0.34 s with Manifold, the union alone |
+| Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
+| Moving 10,000 objects in one batch | 47 s | 1.9 s, the whole run |
+| Faces a modifier may make | 250,000 | no such limit |
+
+The causes: a mesh has nowhere to keep UVs, weights or creases; an object owns its mesh and
+material, so nothing is shared; every operation walks the whole list of
+objects several times; and a scene is one text file written whole.
+
+## 1. Foundations
+
+1. **Meshes made for size.** Flat arrays, stored edges, named attributes on
+   points, edges, faces and corners, work spread over threads. Done when 1M
+   faces can be edited at 30 frames a second. Unlocks UVs, weights, shape
+   keys, creases, vertex colours, sculpting. Here so far: flat arrays, threads
+   for shading and picking, an edit overlay the graphics card draws, and drags
+   that work out only what moved. Next: attributes, then drawing only what of a
+   very large mesh is in view.
+2. **Things that are shared and have lasting names.** Meshes, materials and
+   collections apart from the objects that use them, each with an id kept in
+   the file. Done when 10,000 copies of a chair cost one chair. Unlocks
+   instancing, asset libraries, comparing two versions of a scene.
+3. **A graph that works out only what changed.** Modifiers, constraints,
+   drivers, simulations and nodes as one kind of thing. A lathe or a boolean
+   stays adjustable after it is made.
+4. **One list of operations.** The command line, the window, the help and undo
+   made from it, each change recorded with who made it. Plugins add to it.
+
+## 2. What people do in Blender
+
+- **Looks:** traced renders and glass are here; next, tracing in the viewport,
+  shared and several materials per object, clear coat, skin, fog, procedural
+  textures, passes, a GPU tracer.
+- **Shape:** UV unwrapping (xatlas), live booleans (Manifold), bevel, solidify,
+  curves, text, knife, bridge, geometry nodes, sculpting, remeshing.
+- **Motion:** curve editing, bones, skinning, inverse kinematics, shape keys,
+  constraints, rigid bodies (Jolt), then cloth, hair and particles.
+- **Exchange:** USD, FBX (ufbx), textures and skins from glTF, `.blend` through
+  an installed Blender.
+
+## 3. What Blender with an agent bolted on can't do well
+
+- **Promises a scene keeps.** "The cup rests on the tray", "the seat is 45 cm
+  high": saved with the scene and checked after every change, whoever made it.
+- **Changes you can read.** "Moved 3, recoloured 1, broke 1 contact", with
+  before and after pictures, for every edit.
+- **Branches.** Several agents try variants at once; the person compares them
+  side by side and takes parts of each.
+- **Checking its own work.** Pictures from unseen sides, exact contact and
+  collision, watertightness, stability, likeness to a reference picture.
+- **A harder benchmark.** Today's is passed at 100 by every model, so it no
+  longer tells better from worse. Scenes with characters, rooms, mechanisms
+  and motion, scored against Blender driven by the same agent.
+
+## Unreal
+
+Not yet. A game engine is another product. What serves both is a USD and glTF
+export that Unreal takes without repair, and, once meshes are shared and
+instanced, a walk through the scene in real time.

@@ -7,6 +7,10 @@
 #include <QVector3D>
 #include <QVector>
 
+#include <array>
+
+#include "facelist.h"
+
 // An object's own shape: welded vertices and polygon faces. Each face lists
 // three or more vertex indices counter-clockwise as seen from outside, so a
 // quad stays a quad and a cylinder's cap is one polygon. There are no loose
@@ -15,7 +19,7 @@
 // until one is changed, and comparing a mesh with its own copy is instant.
 struct PolyMesh {
     QVector<QVector3D> vertices;
-    QVector<QVector<int>> faces;
+    FaceList faces;
 
     bool isEmpty() const { return faces.isEmpty(); }
     bool operator==(const PolyMesh &other) const { return vertices == other.vertices && faces == other.faces; }
@@ -63,15 +67,25 @@ inline const QString importedKind = QStringLiteral("mesh");
 // on the origin, Y up. Empty for a kind that isn't one of meshKinds().
 PolyMesh makePrimitive(const QString &kind);
 
+// The vector made one long, or zero if it has no direction to speak of.
+// QVector3D::normalized() gives up on anything shorter than 0.00001, and the
+// cross product that is a face's direction is as small as its area: a bevel
+// of a few thousandths would have faces with no direction.
+QVector3D unitVector(const QVector3D &vector);
+
 // A face's normal by Newell's method, which holds for any polygon, flat or
 // slightly bent, convex or not; zero for one with no area.
 QVector3D faceNormal(const PolyMesh &mesh, int face);
 // The face's centre: the mean of its corners.
 QVector3D faceCenter(const PolyMesh &mesh, int face);
+// The face cut into triangles, as triples of its vertices.
+QVector<std::array<int, 3>> faceTriangles(const PolyMesh &mesh, int face);
 
 // The normal at each corner of each face (normals[face][corner]): the mean
 // of the faces around the corner's vertex that lie within smoothAngle of
-// this one, each weighted by its angle at the vertex. Flat shading gives
+// this one, each weighted by its angle at the vertex, and less the shorter it
+// is beside the longest of them, so a wide face stays flat to its edge next
+// to a narrow bevel. Flat shading gives
 // every corner its face's own normal, and Smooth takes in every face around
 // the vertex.
 QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading = Shading::Auto);

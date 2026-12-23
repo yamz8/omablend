@@ -9,6 +9,9 @@
 #include <cstdio>
 
 #include "backend.h"
+#include "livesession.h"
+#include "scenefile.h"
+#include "scenelock.h"
 #include "sceneops.h"
 
 // omablend edit: see agentcommands.h for the contract, and sceneops.h for
@@ -78,6 +81,50 @@ int editCommand(const QStringList &arguments) {
         print(stderr, message);
         return 1;
     };
+    // What was done, by the window or here, as JSON or as a line each.
+    const auto report = [&](QJsonObject result, const QString &target, bool written) {
+        const bool live = result.contains("saved");
+        const bool saved = result.value("saved").toBool(true);
+        if (json) {
+            result.insert("file", QFileInfo(target).absoluteFilePath());
+            result.insert("inWindow", live);
+            if (!written || !saved)
+                result.insert("written", false);
+            result.remove("saved");
+            print(result);
+            return 0;
+        }
+        for (const QJsonValue &value : result.value("results").toArray()) {
+            const QJsonObject one = value.toObject();
+            QStringList named;
+            for (const QJsonValue &object : one.value("objects").toArray()) {
+                const QJsonValue index = object.toObject().value("index");
+                named << QString("%1 \"%2\"").arg(index.isNull() ? QString("(gone)") : QString::number(index.toInt()),
+                                                 object.toObject().value("name").toString());
+            }
+            QString line = one.value("op").toString() + " → " + (named.isEmpty() ? QString("done") : named.join(", "));
+            if (one.value("removed").toBool())
+                line += " (removed)";
+            if (one.contains("modifiers")) {
+                QStringList places;
+                for (const QJsonValue &index : one.value("modifiers").toArray())
+                    places << QString::number(index.toInt());
+                line += "  modifier " + places.join(", ");
+            }
+            print(stdout, line);
+        }
+        for (const QJsonValue &warning : result.value("warnings").toArray())
+            print(stdout, "warning: " + warning.toString());
+        const int objects = result.value("objects").toInt();
+        const QString what = !written ? QString("Would save (dry run) %1").arg(target)
+                           : !live    ? QString("Saved %1").arg(target)
+                           : saved    ? QString("Changed in the open window, and saved %1").arg(target)
+                                      : QString("Changed in the open window, which has unsaved changes of the person's, so %1 "
+                                                "is not saved yet")
+                                            .arg(target);
+        print(stdout, QString("%1: %2 object%3").arg(what).arg(objects).arg(objects == 1 ? "" : "s"));
+        return 0;
+    };
     if (!parser.parse(arguments.mid(1)))
         return failWith(parser.errorText() + ". See omablend edit --help.");
     const QStringList positional = parser.positionalArguments();
@@ -91,7 +138,10 @@ int editCommand(const QStringList &arguments) {
 
     // The scene, before the operations, so a scene that can't be opened is
     // said before a batch that may be long.
+    // While a window has it open, the scene is the window's.
+    bool inWindow = false;
     Backend backend;
+    backend.keepNoHistory();
     if (fresh) {
         if (QFileInfo::exists(path))
             return failWith(QString("%1 exists already; leave out --new to edit it.").arg(path), {{"file", file}});
@@ -99,7 +149,7 @@ int editCommand(const QStringList &arguments) {
         backend.setImageFolder(QFileInfo(file).absolutePath());
     } else if (!QFileInfo::exists(path)) {
         return failWith(QString("%1 doesn't exist; add --new to start an empty scene there.").arg(path), {{"file", file}});
-    } else if (!backend.open(path)) {
+    } else if (!openAsShown(&backend, path, &inWindow)) {
         return failWith(backend.error(), {{"file", file}});
     }
 
@@ -127,6 +177,47 @@ int editCommand(const QStringList &arguments) {
                         {{"failedAt", QJsonValue()}, {"op", QJsonValue()}});
     const QJsonArray ops = document.array();
 
+    const QString target = parser.isSet("out") ? parser.value("out") : path;
+    const bool write = !parser.isSet("dry-run");
+    const bool inPlace = write && !parser.isSet("out");
+    if (inWindow && inPlace) {
+        // Long enough for the person to finish a drag or answer a dialog,
+        // and said on stderr, so whoever waits knows what for.
+        constexpr int wait = 30000;
+        const LiveAnswer answer = askWindow(path, {{"do", "edit"}, {"ops", ops}}, wait, [&] {
+            print(stderr, QString("Waiting up to %1 seconds: the person's window is %2.")
+                              .arg(wait / 1000)
+                              .arg(busyText(windowBusyWith(path))));
+        });
+        if (answer.status == LiveAnswer::NoAnswer) {
+            const QString with = windowBusyWith(path);
+            QJsonObject extra{{"file", file}};
+            if (!with.isEmpty())
+                extra.insert("busyWith", with);
+            return failWith(noAnswerText(with, wait), extra);
+        }
+        if (answer.status == LiveAnswer::Answered) {
+            if (!answer.reply.value("ok").toBool()) {
+                QJsonObject extra = answer.reply;
+                extra.remove("ok");
+                extra.remove("error");
+                return failWith(answer.reply.value("error").toString(), extra);
+            }
+            return report(answer.reply, target, true);
+        }
+        // Closed just now: the file is what there is.
+    }
+
+    // From here to the save no other Omablend may write the scene, and it is
+    // read again if one did while the operations were coming in.
+    const SceneLock lock(target, write ? 30000 : 0);
+    if (write && !lock.held())
+        return failWith(QString("Another program has been changing %1 for 30 seconds; try again.").arg(target), {{"file", file}});
+    if (fresh && write && QFileInfo::exists(target))
+        return failWith(QString("%1 exists already; leave out --new to edit it.").arg(target), {{"file", file}});
+    if (!fresh && inPlace && (inWindow || backend.changedOnDisk()) && !backend.open(path))
+        return failWith(backend.error(), {{"file", file}});
+
     QJsonArray results;
     QString error;
     int failedAt = -1;
@@ -136,44 +227,14 @@ int editCommand(const QStringList &arguments) {
                                 {"op", op.isString() ? op : QJsonValue()}});
     }
 
-    const QString target = parser.isSet("out") ? parser.value("out") : path;
-    const bool write = !parser.isSet("dry-run");
-    if (write && !backend.saveAs(target))
+    if (write && !backend.saveLocked(target))
         return failWith(backend.error(), {{"file", QFileInfo(target).absoluteFilePath()}});
 
-    if (json) {
-        QJsonObject result{{"ok", true},
-                           {"file", QFileInfo(target).absoluteFilePath()},
-                           {"applied", int(ops.size())},
-                           {"results", results},
-                           {"objects", backend.count()}};
-        if (!write)
-            result.insert("written", false);
-        print(result);
-        return 0;
-    }
-    for (const QJsonValue &value : std::as_const(results)) {
-        const QJsonObject result = value.toObject();
-        QStringList named;
-        for (const QJsonValue &object : result.value("objects").toArray()) {
-            const QJsonValue index = object.toObject().value("index");
-            named << QString("%1 \"%2\"").arg(index.isNull() ? QString("(gone)") : QString::number(index.toInt()),
-                                             object.toObject().value("name").toString());
-        }
-        QString line = result.value("op").toString() + " → " + (named.isEmpty() ? QString("done") : named.join(", "));
-        if (result.value("removed").toBool())
-            line += " (removed)";
-        if (result.contains("modifiers")) {
-            QStringList places;
-            for (const QJsonValue &index : result.value("modifiers").toArray())
-                places << QString::number(index.toInt());
-            line += "  modifier " + places.join(", ");
-        }
-        print(stdout, line);
-    }
-    print(stdout, QString("%1 %2: %3 object%4")
-                      .arg(write ? "Saved" : "Would save (dry run)", target)
-                      .arg(backend.count())
-                      .arg(backend.count() == 1 ? "" : "s"));
-    return 0;
+    return report({{"ok", true},
+                   {"applied", int(ops.size())},
+                   {"results", results},
+                   {"objects", backend.count()},
+                   {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
+                                                              + cutShort(backend.storedObjects()))}},
+                  target, write);
 }

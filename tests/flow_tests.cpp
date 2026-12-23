@@ -27,6 +27,7 @@
 #include "animationrender.h"
 #include "backend.h"
 #include "filepicker.h"
+#include "modelling.h"
 #include "orbitcamera.h"
 #include "qmltypes.h"
 #include "theme.h"
@@ -52,7 +53,7 @@ public:
     void openScene(const QString &folder) override { asked << "open", suggested << folder; }
     void saveScene(const QString &path) override { asked << "save", suggested << path; }
     void exportObj(const QString &path) override { asked << "export", suggested << path; }
-    void importObj(const QString &folder) override { asked << "import", suggested << folder; }
+    void importModel(const QString &folder) override { asked << "import", suggested << folder; }
     void exportGltf(const QString &path) override { asked << "export", suggested << path; }
     void exportStl(const QString &path) override { asked << "export", suggested << path; }
     void saveRender(const QString &path) override { asked << "render", suggested << path; }
@@ -829,6 +830,174 @@ private slots:
         QCOMPARE(w.mode(), QString());
         QCOMPARE(w.backend.selectedId(), cube);
         QCOMPARE(undoSteps(w.backend), 3);
+        QVERIFY(w.clean());
+    }
+
+    void typedAmountsAreExact() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        const QPoint start = w.at({0, 0.5f, 0});
+        QTest::mouseMove(w.window, start);
+        // G Z 1 . 5: the pointer no longer matters.
+        w.key(Qt::Key_G);
+        w.key(Qt::Key_Z);
+        w.type("1.5");
+        QTest::mouseMove(w.window, start + QPoint(90, 30));
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, 1.5f));
+        QVERIFY(w.text("statusHint").contains("Moving along Z: 1.5 "));
+        // The other way, a digit taken back, and the lock moved to Y.
+        w.type("-");
+        QCOMPARE(position(w.backend, cube), QVector3D(0, 0.5f, -1.5f));
+        w.key(Qt::Key_Backspace);
+        w.key(Qt::Key_Backspace);
+        w.key(Qt::Key_Y);
+        QCOMPARE(position(w.backend, cube), QVector3D(0, -0.5f, 0));
+        w.key(Qt::Key_Return);
+        QCOMPARE(undoSteps(w.backend), 2);
+        QCOMPARE(w.backend.count(), 1); // Backspace removed a digit, not the cube.
+
+        // With no axis, a grab's number goes along X.
+        w.key(Qt::Key_G);
+        w.type("2");
+        w.key(Qt::Key_Return);
+        QCOMPARE(position(w.backend, cube), QVector3D(2, -0.5f, 0));
+        // A turn is about the axis itself, seen from whichever side.
+        for (const char axis : {'x', 'y', 'z'}) {
+            w.backend.setTransform(cube, {}, {}, {1, 1, 1});
+            w.key(Qt::Key_R);
+            w.type(QByteArray(1, axis).constData());
+            w.type("30");
+            w.key(Qt::Key_Return);
+            const QVector3D turned = w.backend.get(cube).value("rotation").value<QVector3D>();
+            QVERIFY(qAbs(turned[axis - 'x'] - 30) < 1e-3f);
+        }
+        w.backend.setTransform(cube, {}, {}, {1, 1, 1});
+        w.key(Qt::Key_S);
+        w.type("x0.25");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("scale").value<QVector3D>(), QVector3D(0.25f, 1, 1));
+        // Everything taken back leaves it to the pointer again.
+        w.key(Qt::Key_G);
+        w.type("4");
+        w.key(Qt::Key_Backspace);
+        w.key(Qt::Key_Escape);
+        QCOMPARE(position(w.backend, cube), QVector3D());
+        QVERIFY(w.clean());
+    }
+
+    void typedAmountsInEditMode() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        w.key(Qt::Key_Tab);
+        w.key(Qt::Key_3);
+        w.key(Qt::Key_A);
+        QCOMPARE(w.backend.elementMode(), QString("face"));
+        // Flattened, which also shows the digits don't change the mode.
+        w.key(Qt::Key_S);
+        w.type("y0");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.elementMode(), QString("face"));
+        for (const QVector3D &vertex : w.backend.storedObjects()[0].mesh.vertices)
+            QCOMPARE(vertex.y(), 0.0f);
+        QVERIFY(w.clean());
+    }
+
+    void shapingTools() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        const auto mesh = [&] { return w.backend.storedObjects()[0].mesh; };
+        const PolyMesh cube = mesh();
+        w.key(Qt::Key_Tab);
+        w.key(Qt::Key_3);
+        w.backend.selectElement(0);
+
+        // Inset, by an exact amount: one step, its middle still selected.
+        QTest::mouseMove(w.window, w.at({}));
+        w.key(Qt::Key_I);
+        QCOMPARE(w.mode(), QString("inset"));
+        w.type("0.2");
+        QVERIFY2(w.text("statusHint").startsWith("Insetting by 0.2"), qPrintable(w.text("statusHint")));
+        w.key(Qt::Key_Return);
+        QCOMPARE(mesh().faces.size(), 10);
+        QCOMPARE(w.backend.elements().faces, QSet<int>{0});
+        // Escape puts back the mesh and what was selected.
+        w.key(Qt::Key_I);
+        w.type("0.1");
+        w.key(Qt::Key_Escape);
+        QCOMPARE(mesh().faces.size(), 10);
+        QCOMPARE(w.backend.elements().faces, QSet<int>{0});
+        // Confirmed at nothing, it leaves no step: one undo takes back the
+        // inset before it.
+        w.key(Qt::Key_I);
+        w.key(Qt::Key_Return);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(mesh(), cube);
+
+        // Bevel every edge, rounder with Up and drawn out by the pointer.
+        w.key(Qt::Key_2);
+        w.key(Qt::Key_A);
+        w.key(Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(w.mode(), QString("bevel"));
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        w.type("0.1");
+        QVERIFY2(w.text("statusHint").startsWith("Bevelling by 0.1, 3 segments"), qPrintable(w.text("statusHint")));
+        w.key(Qt::Key_Return);
+        QVERIFY(mesh().faces.size() > 6 + 12 * 3);
+        QVERIFY(isClosedMesh(mesh()));
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(mesh(), cube);
+
+        // A loop cut through the one selected edge, three at once.
+        w.backend.selectElement(0);
+        w.key(Qt::Key_R, Qt::ControlModifier);
+        QCOMPARE(w.mode(), QString("cut"));
+        QCOMPARE(mesh().faces.size(), 10);
+        w.type("3");
+        QVERIFY(w.text("statusHint").startsWith("Cutting 3 loops"));
+        w.key(Qt::Key_Return);
+        QCOMPARE(mesh().faces.size(), 6 + 4 * 3);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(mesh(), cube);
+
+        // Every face of a closed mesh has no border to inset from: it says so.
+        w.key(Qt::Key_3);
+        w.key(Qt::Key_A);
+        w.key(Qt::Key_I);
+        QCOMPARE(w.mode(), QString());
+        QVERIFY(w.text("statusNotice").contains("Select faces with an edge around them"));
+        QCOMPARE(mesh(), cube);
+        QVERIFY(w.clean());
+    }
+
+    void solidsCutEachOther() {
+        Flow w;
+        QVERIFY(w.load());
+        const int hole = w.backend.add("cylinder", {0, 0, 0});
+        w.backend.setTransform(hole, {}, {}, {0.5f, 2, 0.5f});
+        const int block = w.backend.add("cube", {0, 0, 0});
+        w.key(Qt::Key_A);
+        w.backend.selectObjects({hole, block});
+        const int steps = undoSteps(w.backend);
+        w.backend.selectObjects({hole, block});
+        w.key(Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(w.backend.storedObjects()[0].id, block);
+        const double volume = meshVolume(w.backend.storedObjects()[0].mesh);
+        QVERIFY2(volume < 0.81 && volume > 0.8, qPrintable(QString::number(volume)));
+        QCOMPARE(undoSteps(w.backend), steps + 1);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 2);
+
+        // A sheet has no inside.
+        const int sheet = w.backend.add("plane");
+        w.backend.selectObjects({sheet, block});
+        w.key(Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 3);
+        QVERIFY(w.text("statusError").contains("isn't solid"));
         QVERIFY(w.clean());
     }
 
@@ -1736,7 +1905,7 @@ private slots:
         // Tab brings the keyboard to it, after the numbers; the window's
         // single keys wait while it has it.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 14; ++i)
+        for (int i = 0; i < 15; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("shadingChoice")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -1763,7 +1932,7 @@ private slots:
         // A click picks one for every selected object, as one step. The
         // keyboard brings it into view first, as it is below the fold.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 14; ++i)
+        for (int i = 0; i < 15; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Escape);
         QTest::qWait(50);
@@ -1780,7 +1949,7 @@ private slots:
     void theModifiersSectionEditsTheStack() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1100);
+        w.window->resize(w.window->width(), 1140);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addArray"));
         QTest::qWait(50);
@@ -1790,7 +1959,7 @@ private slots:
         // The keyboard reaches the add buttons by Tab, after the shading.
         // While one holds it the window's single keys wait.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 16; ++i)
+        for (int i = 0; i < 17; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("addArray")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -1825,7 +1994,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 21; ++i)
+        for (int i = 0; i < 22; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -1838,7 +2007,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 21; ++i)
+        for (int i = 0; i < 22; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -1851,7 +2020,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 23; ++i)
+        for (int i = 0; i < 24; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -1861,7 +2030,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 23; ++i)
+        for (int i = 0; i < 24; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -1924,7 +2093,7 @@ private slots:
         // Tab reaches the levels past the three add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 21; ++i)
+        for (int i = 0; i < 22; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -1938,7 +2107,7 @@ private slots:
         // While typing the window's single keys are dead; Up and Down nudge
         // within 1 to 4, and one Return is one step.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 21; ++i)
+        for (int i = 0; i < 22; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -1961,7 +2130,7 @@ private slots:
         // Typed past the top, it is held there, and the same again is no
         // step; Escape puts back what was typed.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 21; ++i)
+        for (int i = 0; i < 22; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("9");
@@ -1969,7 +2138,7 @@ private slots:
         QCOMPARE(modifier(0).value("levels").toInt(), 4);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 21; ++i)
+        for (int i = 0; i < 22; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Down);
         w.key(Qt::Key_Escape);
@@ -2573,15 +2742,27 @@ private slots:
         w.key(Qt::Key_G);
         QCOMPARE(w.mode(), QString("grab"));
         QVERIFY(oneEach("grab"));
-        QVERIFY(has("Z") && has("Esc") && !has("F12") && !has("0"));
+        QVERIFY(has("Z") && has("Esc") && !has("F12"));
+        // The digits type an amount then, and nothing else of theirs is on.
+        QVERIFY(has("0") && has("7") && has(".") && has("Backspace") && !has("Del"));
+        w.key(Qt::Key_0);
+        QVERIFY(!w.orbit()->lookingThrough());
+        QCOMPARE(w.viewport()->property("typed").toString(), QString("0"));
         w.key(Qt::Key_Escape);
         w.key(Qt::Key_Tab);
         QVERIFY(w.backend.editing());
         QVERIFY(oneEach("edit mode"));
         QVERIFY(has("1") && has("Z") && has("0") && has("X") && has("Del") && !has("Ctrl+0"));
         QVERIFY(!has("Ctrl+P") && !has("Alt+P"));
-        QVERIFY(!has("I") && !has("P") && !has("Left") && !has("Shift+Right"));
+        QVERIFY(!has("P") && !has("Left") && !has("Shift+Right"));
+        // I insets here, where in object mode it keys.
+        QVERIFY(has("I") && has("Ctrl+B") && has("Ctrl+R") && !has("Ctrl+-"));
         w.key(Qt::Key_A);
+        w.key(Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(w.mode(), QString("bevel"));
+        QVERIFY(oneEach("bevel"));
+        QVERIFY(has("Up") && has("Down") && has("1") && has("Return") && !has("I"));
+        w.key(Qt::Key_Escape);
         w.key(Qt::Key_G);
         QCOMPARE(w.mode(), QString("grab"));
         QVERIFY(oneEach("edit mode grab"));
@@ -2600,6 +2781,11 @@ private slots:
         QVERIFY(has("0") && has("7") && !has("Z") && !has("F12"));
         w.key(Qt::Key_Escape);
         QTRY_VERIFY(!w.window->findChild<QObject *>("addMenu")->property("visible").toBool());
+
+        w.backend.selectObjects({cube, camera});
+        QVERIFY(oneEach("several selected"));
+        QVERIFY(has("Ctrl+-") && has("Ctrl++") && has("/"));
+        w.backend.select(cube);
 
         w.key(Qt::Key_E, Qt::ControlModifier);
         QTRY_VERIFY(w.window->findChild<QObject *>("exportMenu")->property("opened").toBool());

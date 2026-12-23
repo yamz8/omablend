@@ -21,6 +21,7 @@
 #include "filepicker.h"
 #include "gltfexport.h"
 #include "meshes.h"
+#include "modelling.h"
 #include "objexport.h"
 #include "objimport.h"
 #include "picking.h"
@@ -274,6 +275,25 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(paren
     connect(this, &QAbstractItemModel::rowsRemoved, this, &Backend::updateStage);
     connect(this, &QAbstractItemModel::modelReset, this, &Backend::updateStage);
     connect(this, &QAbstractItemModel::dataChanged, this, &Backend::updateStage);
+    // So are the shadows' lengths, after whatever changes a shape or a place.
+    // They depend on every object, and a drag of many changes them one by one,
+    // so it is said once, when all of them have.
+    const auto refit = [this] {
+        m_shadowFitValid = false;
+        if (std::exchange(m_shadowFitTold, false))
+            QMetaObject::invokeMethod(this, [this] {
+                m_shadowFitTold = true;
+                emit shadowFitChanged();
+            }, Qt::QueuedConnection);
+    };
+    connect(this, &QAbstractItemModel::rowsInserted, this, refit);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, refit);
+    connect(this, &QAbstractItemModel::modelReset, this, refit);
+    connect(this, &QAbstractItemModel::dataChanged, this,
+            [refit](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                if (touchesShown(roles))
+                    refit();
+            });
     // The material the panel shows follows the selection, and any change to
     // a selected object, whichever path it came from.
     connect(this, &Backend::selectionChanged, this, &Backend::selectedMaterialChanged);
@@ -310,6 +330,8 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case MetallicRole: return object.material.metallic;
     case RoughnessRole: return object.material.roughness;
     case EmissionRole: return object.material.emission;
+    case TransmissionRole: return object.material.transmission;
+    case IorRole: return object.material.ior;
     case ShadingRole: return shadingName(drawnShading(m_objects[index.row()]));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
@@ -332,6 +354,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ColorRole, "itemColor"}, {SelectedRole, "itemSelected"}, {MeshRole, "itemMesh"},
             {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"},
             {MetallicRole, "itemMetallic"}, {RoughnessRole, "itemRoughness"}, {EmissionRole, "itemEmission"},
+            {TransmissionRole, "itemTransmission"}, {IorRole, "itemIor"},
             {ShadingRole, "itemShading"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
@@ -355,6 +378,13 @@ QString Backend::error() const {
     case SceneError::UnknownKind: return tr("%1: object %2 is a %3, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2));
     case SceneError::BadField: return tr("%1: object %2 has no valid %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::SaveFailed: return tr("Could not save %1: %2").arg(arg(0), arg(1));
+    case SceneError::ChangedOnDisk: return tr("%1 was changed by another program since it was opened. Nothing was saved.").arg(arg(0));
+    case SceneError::SceneBusy: return tr("Another program is still changing %1. Try again.").arg(arg(0));
+    case SceneError::NotSolid: return tr("%1 isn't solid: its surface has an open edge, so it has no inside to cut or join.").arg(arg(0));
+    case SceneError::NothingLeft: return tr("Nothing would be left of %1.").arg(arg(0));
+    case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
+    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf) and OBJ.").arg(arg(0));
+    case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));
     case SceneError::RenderOverScene: return tr("Save the render to a file other than the scene %1.").arg(arg(0));
@@ -399,6 +429,13 @@ QString Backend::error() const {
 QString Backend::notice() const {
     if (m_droppedFaces > 0)
         return tr("%n faces of %1 fold back on themselves and were left out.", "", m_droppedFaces).arg(m_noticeFile);
+    switch (m_fileNotice) {
+    case FileNotice::None: break;
+    case FileNotice::Reloaded: return tr("The file changed and was loaded again. Ctrl+Z goes back.");
+    case FileNotice::LeftOut: return tr("%1 has things Omablend doesn't hold, which were left out.").arg(m_noticeFile);
+    case FileNotice::EditedLive:
+        return tr("%n changes made from the command line. Ctrl+Z takes them back.", "", m_fileNoticeCount);
+    }
     switch (m_parentNotice) {
     case ParentNotice::None: return {};
     case ParentNotice::Parented: return tr("Parented %n objects to %1.", "", m_parentNoticeCount).arg(m_parentNoticeName);
@@ -413,6 +450,7 @@ void Backend::setParentNotice(ParentNotice kind, int count, const QString &name)
     // A parenting notice replaces an import's: it is about what was just done.
     m_droppedFaces = 0;
     m_noticeFile.clear();
+    m_fileNotice = FileNotice::None;
     m_parentNotice = kind;
     m_parentNoticeCount = count;
     m_parentNoticeName = name;
@@ -420,8 +458,10 @@ void Backend::setParentNotice(ParentNotice kind, int count, const QString &name)
 }
 
 void Backend::setNotice(int droppedFaces, const QString &file) {
-    if (droppedFaces == m_droppedFaces && file == m_noticeFile && m_parentNotice == ParentNotice::None)
+    if (droppedFaces == m_droppedFaces && file == m_noticeFile && m_parentNotice == ParentNotice::None
+        && m_fileNotice == FileNotice::None)
         return;
+    m_fileNotice = FileNotice::None;
     m_droppedFaces = droppedFaces;
     m_noticeFile = file;
     m_parentNotice = ParentNotice::None;
@@ -462,6 +502,8 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("metallic", object.material.metallic);
         map.insert("roughness", object.material.roughness);
         map.insert("emission", object.material.emission);
+        map.insert("transmission", object.material.transmission);
+        map.insert("ior", object.material.ior);
         map.insert("shading", shadingName(object.material.shading));
         map.insert("texture", textureStatus(object.material.texture));
         QVariantList modifiers;
@@ -585,7 +627,7 @@ void Backend::insert(int row, const SceneObject &object) {
 
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
-Backend::Snapshot Backend::snapshot() const {
+Backend::Snapshot Backend::whole() const {
     return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing};
 }
 
@@ -593,7 +635,8 @@ Backend::Snapshot Backend::snapshot() const {
 void Backend::record(const Snapshot &before) {
     // A notice is about the change before this one.
     setNotice(0, {});
-    m_undo << before;
+    if (m_keepsHistory)
+        m_undo << before;
     m_redo.clear();
     emit undoChanged();
     updateDirty();
@@ -617,6 +660,7 @@ void Backend::finishDrag() {
     }
     if (m_objects != m_dragStart.objects)
         record(m_dragStart);
+    emit dragEnded();
 }
 
 // Opens a drag of these objects, unless one of the same objects is open
@@ -629,7 +673,7 @@ void Backend::beginDrag(const QSet<int> &ids, bool material, bool pending) {
     setPlaying(false);
     m_dragIds = ids;
     m_materialDrag = material;
-    m_dragStart = snapshot();
+    m_dragStart = whole();
     m_pendingDrag = pending;
     if (pending)
         m_pending = m_objects;
@@ -646,6 +690,7 @@ void Backend::cancelDrag() {
         m_pending.clear();
         m_shownValid = false;
         updateDirty();
+        emit dragEnded();
         return;
     }
     const int edited = editId();
@@ -662,6 +707,7 @@ void Backend::cancelDrag() {
     if (ids.contains(edited))
         checkElements();
     updateDirty();
+    emit dragEnded();
 }
 
 // Puts the scene back as it was in target with the fewest model changes, so
@@ -758,6 +804,7 @@ void Backend::updateDirty() {
     // the frame and the keys it has follow from it too.
     syncShown();
     updateKeys();
+    emit sceneTouched();
 }
 
 void Backend::setFilePath(const QString &path) {
@@ -987,6 +1034,10 @@ bool withField(SurfaceMaterial material, const QString &field, const QVariant &v
             material.roughness = float(std::clamp(number, 0.0, 1.0));
         else if (field == "emission")
             material.emission = float(std::clamp(number, 0.0, double(SurfaceMaterial::maxEmission)));
+        else if (field == "transmission")
+            material.transmission = float(std::clamp(number, 0.0, 1.0));
+        else if (field == "ior")
+            material.ior = float(std::clamp(number, double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
         else
             return false;
     }
@@ -1638,149 +1689,6 @@ void Backend::redo() {
     updateDirty();
 }
 
-void Backend::newScene() {
-    setEditing(false);
-    setPlaying(false);
-    m_dragIds.clear();
-    m_pendingDrag = false;
-    m_pending.clear();
-    const int countBefore = count();
-    const int selectedBefore = m_selectedId;
-    const int frameBefore = m_frame;
-    beginResetModel();
-    m_objects.clear();
-    m_selectedId = -1;
-    m_selected.clear();
-    m_frame = Timing().first;
-    endResetModel();
-    resetAnnounced();
-    if (m_frame != frameBefore)
-        emit currentFrameChanged();
-    if (countBefore)
-        emit countChanged();
-    if (selectedBefore >= 0) {
-        emit selectionChanged();
-        emit selectedChanged();
-    }
-    m_undo.clear();
-    m_redo.clear();
-    emit undoChanged();
-    m_saved = m_objects;
-    restoreRender({});
-    m_savedRender = m_render;
-    restoreTiming({});
-    m_savedTiming = m_timing;
-    updateDirty();
-    setFilePath({});
-    clearError();
-    setNotice(0, {});
-}
-
-bool Backend::open(const QString &path) {
-    const QString name = QFileInfo(path).fileName();
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        setError(SceneError::ReadFailed, {name.isEmpty() ? path : name, file.errorString()});
-        return false;
-    }
-    const QByteArray data = file.readAll();
-    QVector<SceneObject> objects;
-    RenderSettings render;
-    Timing timing;
-    SceneError problem;
-    if (!sceneFromJson(data, &objects, &problem, &render, &timing)) {
-        setError(problem.kind, QStringList{name} + problem.args);
-        return false;
-    }
-    // The environment's image is held absolute: see environment.h.
-    render.environment.image = EnvironmentFile::resolve(render.environment.image, QFileInfo(path).absolutePath());
-
-    // Ids go on from the running count, so no id ever comes back meaning a
-    // different object.
-    // The file's links name objects by their place in it, which the reader
-    // gives as ids from 1; they follow their objects to the new ids.
-    QVector<int> fresh;
-    for (SceneObject &object : objects) {
-        fresh << m_nextId;
-        object.id = m_nextId++;
-    }
-    for (SceneObject &object : objects)
-        object.parent = object.parent > 0 && object.parent <= fresh.size() ? fresh[object.parent - 1] : 0;
-    // Image paths are held absolute while the scene is open (see sceneimage.h).
-    const QString folder = QFileInfo(path).absolutePath();
-    for (SceneObject &object : objects)
-        object.material.texture = absoluteTexture(object.material.texture, folder);
-    setEditing(false);
-    setPlaying(false);
-    m_dragIds.clear();
-    m_pendingDrag = false;
-    m_pending.clear();
-    const int countBefore = count();
-    const int selectedBefore = m_selectedId;
-    const int frameBefore = m_frame;
-    beginResetModel();
-    m_objects = objects;
-    m_selectedId = -1;
-    m_selected.clear();
-    // A scene opens at its first frame.
-    m_frame = timing.first;
-    endResetModel();
-    resetAnnounced();
-    if (m_frame != frameBefore)
-        emit currentFrameChanged();
-    if (count() != countBefore)
-        emit countChanged();
-    if (selectedBefore >= 0) {
-        emit selectionChanged();
-        emit selectedChanged();
-    }
-    m_undo.clear();
-    m_redo.clear();
-    emit undoChanged();
-    m_saved = m_objects;
-    restoreRender(render);
-    m_savedRender = m_render;
-    restoreTiming(timing);
-    m_savedTiming = m_timing;
-    updateDirty();
-    setFilePath(path);
-    clearError();
-    setNotice(0, {});
-    return true;
-}
-
-bool Backend::save() {
-    if (m_filePath.isEmpty()) {
-        setError(SceneError::NoFile);
-        return false;
-    }
-    return saveAs(m_filePath);
-}
-
-bool Backend::saveAs(const QString &path) {
-    // Image paths are written relative to the folder the scene goes to.
-    QVector<SceneObject> written = m_objects;
-    for (SceneObject &object : written)
-        object.material.texture = relativeTexture(object.material.texture, QFileInfo(path).absolutePath());
-    const QByteArray data = sceneToJson(written, m_render, m_timing, QFileInfo(path).absolutePath());
-    // Written beside the file and renamed over it, so a failure halfway
-    // leaves the last good save; never rewritten in place.
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-        const QString name = QFileInfo(path).fileName();
-        setError(SceneError::SaveFailed, {name.isEmpty() ? path : name, file.errorString()});
-        return false;
-    }
-    m_saved = m_objects;
-    m_savedRender = m_render;
-    m_savedTiming = m_timing;
-    updateDirty();
-    setFilePath(path);
-    clearError();
-    return true;
-}
-
 bool Backend::exportObj(const QString &path) {
     const QString name = QFileInfo(path).fileName();
     // A scene whose file has gone has nothing left to overwrite.
@@ -1838,7 +1746,7 @@ bool Backend::exportWith(const QString &path, SceneWriter write) {
     return true;
 }
 
-bool Backend::importObj(const QString &path) { return applyImport(readObj(path)); }
+bool Backend::importModel(const QString &path) { return applyImport(readModel(path)); }
 
 // Reads the file on a thread of its own, so a large one doesn't stop the
 // window, and adds what it read once it is done.
@@ -1847,7 +1755,7 @@ void Backend::startImport(const QString &path) {
     m_importing = true;
     emit importingChanged();
     auto result = std::make_shared<ObjImport>();
-    QThread *thread = QThread::create([path, result] { *result = readObj(path); });
+    QThread *thread = QThread::create([path, result] { *result = readModel(path); });
     // Closing the window quits the event loop; the app stays up, windowless,
     // until the thread is done, rather than ending with it still running.
     auto locker = std::make_shared<QEventLoopLocker>();
@@ -1871,6 +1779,9 @@ bool Backend::applyImport(const ObjImport &result) {
     clearError();
     // Set once the objects are in, as the step they make clears it.
     setNotice(result.droppedFaces, result.file);
+    m_leftOut = result.leftOut;
+    if (!m_leftOut.isEmpty() && result.droppedFaces == 0)
+        setFileNotice(FileNotice::LeftOut);
     return true;
 }
 
@@ -1942,7 +1853,7 @@ void Backend::choose(const QString &action) {
     else if (action == "save")
         m_picker->saveScene(m_filePath.isEmpty() ? QDir(dialogFolder()).filePath(base + ".omablend") : m_filePath);
     else if (action == "import")
-        m_picker->importObj(dialogFolder());
+        m_picker->importModel(dialogFolder());
     else if (action == "render")
         m_picker->saveRender(QDir(dialogFolder()).filePath(base + ".png"));
     else if (action == "environment")
@@ -2109,8 +2020,11 @@ void Backend::trimElements() {
         m_elements.faces.removeIf([&](int f) { return f >= faces; });
         if (!m_elements.edges.isEmpty()) {
             const QVector<MeshEdge> all = meshEdges(object->mesh);
-            const QSet<MeshEdge> existing(all.cbegin(), all.cend());
-            m_elements.edges.removeIf([&](const MeshEdge &edge) { return !existing.contains(edge); });
+            m_elements.edges.removeIf([&](const MeshEdge &edge) {
+                return !std::binary_search(all.cbegin(), all.cend(), edge, [](const MeshEdge &x, const MeshEdge &y) {
+                    return x.a != y.a ? x.a < y.a : x.b < y.b;
+                });
+            });
         }
     }
 }
@@ -2370,6 +2284,18 @@ QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects) {
         if (object.hasMesh())
             meshes << object;
     return meshes;
+}
+
+QVariantMap Backend::shadowFit() const {
+    if (!m_shadowFitValid) {
+        const ShadowFit fit = fitShadows(objects(), &m_meshBoxes);
+        QVariantMap lamps;
+        for (auto it = fit.lamps.cbegin(); it != fit.lamps.cend(); ++it)
+            lamps.insert(QString::number(it.key()), it.value());
+        m_shadowFit = {{"scale", fit.scale}, {"sun", fit.sun}, {"lamps", lamps}};
+        m_shadowFitValid = true;
+    }
+    return m_shadowFit;
 }
 
 void Backend::updateStage() {
@@ -3118,6 +3044,77 @@ bool Backend::clearAnimation() {
     const Snapshot before = snapshot();
     writeScene(scene, rows);
     record(before);
+    return true;
+}
+
+bool Backend::setMesh(int id, const PolyMesh &mesh) {
+    const int row = rowOf(id);
+    if (row < 0 || !m_objects[row].hasMesh() || !isValidMesh(mesh) || mesh.faces.isEmpty())
+        return false;
+    finishDrag();
+    const Snapshot before = snapshot();
+    m_objects[row].mesh = withoutUnusedVertices(mesh);
+    changed(row);
+    record(before);
+    return true;
+}
+
+void Backend::previewShape(const PolyMesh &mesh, const QSet<int> &faces, const QSet<MeshEdge> &edges) {
+    const int id = editId(), row = rowOf(id);
+    if (row < 0)
+        return;
+    beginDrag({id});
+    m_objects[row].mesh = mesh;
+    m_elements = {};
+    if (m_elementMode == FaceMode)
+        m_elements.faces = faces;
+    else if (m_elementMode == EdgeMode)
+        m_elements.edges = edges.isEmpty() ? edgesOf(mesh, faces) : edges;
+    else
+        m_elements.vertices = edges.isEmpty() ? verticesOf(mesh, faces) : verticesOf(edges);
+    changed(row);
+    updateDirty();
+}
+
+bool Backend::combineSelected(const QString &how) {
+    BooleanKind kind;
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || m_editing || m_selected.size() < 2 || !booleanFromName(how, &kind))
+        return false;
+    finishDrag();
+    const SceneObject object = m_objects[row];
+    QVector<SceneObject> others;
+    for (const SceneObject &other : std::as_const(m_objects))
+        if (other.id != object.id && m_selected.contains(other.id) && other.hasMesh())
+            others << other;
+    if (!object.hasMesh() || others.isEmpty())
+        return false;
+    for (const SceneObject &solid : QVector<SceneObject>{object} + others) {
+        if (!isClosedMesh(solid.id == object.id ? solid.mesh : evaluatedMesh(solid))) {
+            setError(SceneError::NotSolid, {solid.name});
+            return false;
+        }
+    }
+    const ShapeResult result = combined(object, others, kind);
+    if (!result.ok()) {
+        if (result.missed.isEmpty())
+            setError(SceneError::NothingLeft, {object.name});
+        else
+            setError(SceneError::CutMissed, {result.missed, object.name});
+        return false;
+    }
+    clearError();
+    // Removing them, and the children they leave to their parents, is part
+    // of the one step, so it is made by hand from before both.
+    const Snapshot before = snapshot();
+    const QVector<Snapshot> undone = m_undo;
+    m_objects[row].mesh = withoutUnusedVertices(result.mesh);
+    changed(row);
+    for (const SceneObject &other : std::as_const(others))
+        remove(other.id);
+    m_undo = undone;
+    record(before);
+    select(object.id);
     return true;
 }
 

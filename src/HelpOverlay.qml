@@ -83,7 +83,10 @@ Popup {
                 { keys: "H", action: qsTr("Hide the selection") },
                 { keys: "Alt+H", action: qsTr("Show every object") },
                 { keys: "Ctrl+P", action: qsTr("Parent the selection to the active object") },
-                { keys: "Alt+P", action: qsTr("Clear the selection's parents") }
+                { keys: "Alt+P", action: qsTr("Clear the selection's parents") },
+                { keys: "Ctrl+-", action: qsTr("Cut the others out of the active object") },
+                { keys: "Ctrl++", action: qsTr("Join the others into the active object") },
+                { keys: "Ctrl+*", action: qsTr("Keep what they have in common") }
             ]
         },
         {
@@ -93,6 +96,7 @@ Popup {
                 { keys: "R", action: qsTr("Rotate the selection") },
                 { keys: "S", action: qsTr("Scale the selection") },
                 { keys: "X  Y  Z", action: qsTr("Lock to an axis") },
+                { keys: "0–9  .  -", action: qsTr("Type an exact amount") },
                 { keys: "Ctrl", action: qsTr("Snap while held") },
                 { keys: qsTr("Return, click"), action: qsTr("Confirm") },
                 { keys: qsTr("Esc, right click"), action: qsTr("Cancel") },
@@ -159,6 +163,9 @@ Popup {
                 { keys: qsTr("Alt+A, Esc"), action: qsTr("Select none") },
                 { keys: "G  R  S", action: qsTr("Move, rotate, or scale the selection") },
                 { keys: "E", action: qsTr("Extrude, then move along the normal") },
+                { keys: "I", action: qsTr("Inset the selected faces") },
+                { keys: "Ctrl+B", action: qsTr("Bevel the selected edges") },
+                { keys: "Ctrl+R", action: qsTr("Cut a loop across the edge under the pointer") },
                 { keys: "W", action: qsTr("Subdivide the selected faces") },
                 { keys: qsTr("X, Delete"), action: qsTr("Delete the selection") }
             ]
@@ -173,7 +180,8 @@ Popup {
                 { keys: "Ctrl+S", action: qsTr("Save") },
                 { keys: "Ctrl+Shift+S", action: qsTr("Save as") },
                 { keys: "Ctrl+E", action: qsTr("Export as OBJ, glTF, or STL") },
-                { keys: "Ctrl+I", action: qsTr("Import an OBJ") },
+                { keys: "Ctrl+I", action: qsTr("Import a glTF or OBJ") },
+                { keys: "/", action: qsTr("Ask your agent to change the scene") },
                 { keys: "?", action: qsTr("Show or hide the shortcuts") },
                 { keys: "Q", action: qsTr("Quit") }
             ]

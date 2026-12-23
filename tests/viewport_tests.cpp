@@ -33,6 +33,7 @@
 #include "transformtool.h"
 #include "viewportgeometry.h"
 #include "meshgeometry.h"
+#include "meshshape.h"
 #include "studioprobe.h"
 
 namespace {
@@ -902,6 +903,17 @@ private slots:
         // Twelve edges.
         QCOMPARE(box.vertexData().size(), qsizetype(24 * 3 * sizeof(float)));
         QVERIFY(box.boundsMin().x() < -0.5f && box.boundsMax().y() > 0.5f);
+        // As far outside in the scene whatever the object's scale, on every
+        // side, and nearer on one smaller than a unit.
+        const auto outside = [&](const QVector3D &scale) {
+            box.setObjectScale(scale);
+            return (box.boundsMax() - QVector3D(0.5f, 0.5f, 0.5f)) * scale;
+        };
+        QVERIFY(near(outside({1, 1, 1}), {0.04f, 0.04f, 0.04f}));
+        QVERIFY(near(outside({10, 1, 0.1f}), {0.04f, 0.04f, 0.04f}));
+        QVERIFY(near(outside({200, 1, 0.1f}), {0.6f, 0.6f, 0.6f}));
+        QVERIFY(near(outside({0.1f, 0.05f, 0.1f}), {0.004f, 0.004f, 0.004f}, 1e-5f));
+        QVERIFY(qIsFinite(outside({1, 0, 1}).y()) && qIsFinite(box.boundsMax().y()));
         GroundGridGeometry grid;
         QCOMPARE(grid.primitiveType(), QQuick3DGeometry::PrimitiveType::Lines);
         QVERIFY(!grid.vertexData().isEmpty());
@@ -1340,6 +1352,36 @@ private slots:
         // A quad's sides only: no diagonal where it would be cut in two.
         wire.setMesh(QVariant::fromValue(makePrimitive("plane")));
         QCOMPARE(wire.lineCount(), 4);
+    }
+
+    // A rounded edge leaves the wide faces beside it flat: every corner of
+    // one points straight out of it, while the edge itself still turns.
+    void wideFacesStayFlatBesideARoundedEdge() {
+        const PolyMesh cube = makePrimitive("cube");
+        const QVector<MeshEdge> edges = meshEdges(cube);
+        const ShapeResult rounded = bevelEdges(cube, QSet<MeshEdge>(edges.cbegin(), edges.cend()), 0.05f, 3);
+        QVERIFY2(rounded.ok(), qPrintable(rounded.error));
+        const QVector<QVector<QVector3D>> normals = cornerNormals(rounded.mesh, Shading::Auto);
+        int wide = 0, turning = 0;
+        for (int f = 0; f < rounded.mesh.faces.size(); ++f) {
+            const QVector3D n = faceNormal(rounded.mesh, f);
+            const bool flat = qMax(qMax(qAbs(n.x()), qAbs(n.y())), qAbs(n.z())) > 0.9999f;
+            wide += flat;
+            for (const QVector3D &corner : normals[f]) {
+                if (flat)
+                    QVERIFY2(QVector3D::dotProduct(corner, n) > 0.99999f, qPrintable(QString::number(QVector3D::dotProduct(corner, n))));
+                else
+                    turning += QVector3D::dotProduct(corner, n) < 0.999f;
+            }
+        }
+        QCOMPARE(wide, 6);
+        QVERIFY(turning > 50);
+        // A ball is as round as it was: every normal points from its middle.
+        const PolyMesh ball = makePrimitive("sphere");
+        const QVector<QVector<QVector3D>> round = cornerNormals(ball, Shading::Auto);
+        for (int f = 0; f < ball.faces.size(); ++f)
+            for (int c = 0; c < ball.faces[f].size(); ++c)
+                QVERIFY(QVector3D::dotProduct(round[f][c], ball.vertices[ball.faces[f][c]].normalized()) > 0.995f);
     }
 
     void theDrawnMeshFollowsTheShading() {

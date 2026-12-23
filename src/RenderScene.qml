@@ -40,6 +40,12 @@ Q3D.View3D {
     property real lensFocus: 5
     property vector2d lensShift: Qt.vector2d(0, 0)
 
+    // A small scene is drawn larger, so its shadows are as fine as it is (see
+    // shadowfit.h). The camera is scaled with it, so the picture is the same.
+    readonly property var fit: objects ? objects.shadowFit : ({scale: 1, sun: 1, lamps: {}})
+    readonly property real unit: fit.scale
+    Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
+
     camera: lensOn ? lensCamera : renderCamera
     environment: StudioEnvironment {
         id: sceneEnvironment
@@ -73,8 +79,8 @@ Q3D.View3D {
         eulerRotation: view.hasCamera ? view.cameraObject.rotation : Qt.vector3d(0, 0, 0)
         fieldOfView: view.hasCamera ? view.cameraObject.fieldOfView : 50
         fieldOfViewOrientation: Q3D.PerspectiveCamera.Vertical
-        clipNear: 0.05
-        clipFar: 500
+        clipNear: 0.05 * view.unit
+        clipFar: 500 * view.unit
     }
     // The eye on the lens: placed and turned as the camera, moved across
     // its view, and its frustum's window at the near plane slid back by as
@@ -115,9 +121,11 @@ Q3D.View3D {
         shadows: true
         strength: sceneEnvironment.strength
         turn: sceneEnvironment.rotation
+        fit: view.fit
     }
     EnvironmentSun {
         environment: sceneEnvironment
+        fit: view.fit
     }
 
     Q3D.Repeater3D {
@@ -134,6 +142,8 @@ Q3D.View3D {
             required property real itemMetallic
             required property real itemRoughness
             required property real itemEmission
+            required property real itemTransmission
+            required property real itemIor
             required property string itemShading
             required property var itemTexture
 
@@ -158,6 +168,8 @@ Q3D.View3D {
                 metallic: itemMetallic
                 roughness: itemRoughness
                 emission: view.glowOff ? 0 : itemEmission
+                transmission: itemTransmission
+                ior: itemIor
                 texture: itemTexture
             }
         }

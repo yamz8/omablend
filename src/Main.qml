@@ -31,7 +31,8 @@ ApplicationWindow {
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || properties.materialDragging || addMenu.active || help.active || unsavedDialog.active || exportMenu.active
+        || properties.materialDragging || addMenu.active || help.active || unsavedDialog.active || diskDialog.active || askDialog.active
+        || recoveryDialog.active || exportMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
@@ -43,6 +44,10 @@ ApplicationWindow {
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
+    // What keeps the scene as it is, if anything: an edit from the command
+    // line waits for it, and is told which it is (see livesession.h).
+    readonly property string sceneHolder: renderAnimation.busy ? "render"
+        : awaitingDialog || renderAnimation.active || unsavedDialog.active || diskDialog.active || recoveryDialog.active ? "dialog" : ""
     function drawsIn(view) { return view.canRender !== false }
 
     // In edit mode the viewport owns Delete, Backspace and Escape, which act
@@ -57,6 +62,12 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicateSelected() }
     Shortcut { sequence: "H"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.hideSelected() }
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
+    // The solids: the other selected objects cut out of the active one,
+    // joined into it, or only what they share kept.
+    readonly property bool combines: idle && !backend.editing && backend.selectedCount > 1
+    Shortcut { sequence: "Ctrl+-"; enabled: win.combines; onActivated: backend.combineSelected("difference") }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: win.combines; onActivated: backend.combineSelected("union") }
+    Shortcut { sequences: ["Ctrl+*", "Ctrl+8"]; enabled: win.combines; onActivated: backend.combineSelected("intersection") }
     // Ctrl+P parents the other selected objects to the active one, Alt+P
     // unlinks the selected objects; each says what it did in the status line.
     Shortcut { sequence: "Ctrl+P"; enabled: win.idle && !backend.editing; onActivated: backend.parentSelectedToActive() }
@@ -67,6 +78,13 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; enabled: win.idle; onActivated: backend.redo() }
+    // The agent works on the scene's file, through the window, so a scene
+    // that has none is saved first.
+    Shortcut {
+        sequence: "/"
+        enabled: win.idle
+        onActivated: backend.filePath === "" ? win.save(() => askDialog.open()) : askDialog.open()
+    }
     Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }
     Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
     Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
@@ -227,9 +245,33 @@ ApplicationWindow {
             pending = then
             awaitingSave = true
             backend.chooseSaveAs()
-        } else if (backend.save() && then) {
-            then()
+        } else if (backend.save()) {
+            if (then)
+                then()
+        } else if (backend.diskConflict) {
+            // The save waits on the answer: keeping this scene saves it.
+            savingOver = true
+            pending = then
+            diskDialog.open()
         }
+    }
+
+    // Another program changed the file under unsaved work: asked once, when
+    // the window is free, and again by a save.
+    property bool savingOver: false
+    readonly property bool askAboutDisk: backend.diskConflict && idle
+    // Not from inside the change: the open dialog is what ends idle.
+    onAskAboutDiskChanged: if (askAboutDisk) Qt.callLater(askDisk)
+    function askDisk() {
+        if (!askAboutDisk || diskAsked)
+            return
+        diskAsked = true
+        diskDialog.open()
+    }
+    property bool diskAsked: false
+    Connections {
+        target: backend
+        function onDiskConflictChanged() { if (!backend.diskConflict) win.diskAsked = false }
     }
 
     Connections {
@@ -330,6 +372,9 @@ ApplicationWindow {
                         objectName: "viewport"
                         anchors.fill: parent
                         focus: true
+                        onRefused: mode => win.say(mode === "inset" ? qsTr("Select faces with an edge around them to inset")
+                            : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
+                            : qsTr("Point at an edge between four-sided faces to cut across it"))
                         // Nor while any dialog is out (a save, an open or
                         // import, an export, a render): a save or an export
                         // would write an object halfway through a grab, an
@@ -507,6 +552,9 @@ ApplicationWindow {
                 message: win.keyMessage
                 mode: viewport.mode
                 axis: viewport.axis
+                typed: viewport.typed
+                shapeAmount: viewport.shapeAmount
+                shapePieces: viewport.shapePieces
                 viewMode: viewport.viewMode
             }
         }
@@ -542,6 +590,40 @@ ApplicationWindow {
         objectName: "help"
         rightToLeft: win.rightToLeft
         onClosed: viewport.forceActiveFocus()
+    }
+
+    AskDialog {
+        id: askDialog
+        objectName: "askDialog"
+        rightToLeft: win.rightToLeft
+        onAsked: request => backend.askAgent(request)
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    // Opened from main.cpp when an earlier window left work behind.
+    RecoveryDialog {
+        id: recoveryDialog
+        objectName: "recoveryDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    DiskDialog {
+        id: diskDialog
+        objectName: "diskDialog"
+        rightToLeft: win.rightToLeft
+        fileName: backend.fileName
+        onLoadChosen: backend.loadFromDisk()
+        onKeepChosen: {
+            backend.keepOverDisk()
+            if (win.savingOver)
+                win.save(win.pending)
+        }
+        onClosed: {
+            win.savingOver = false
+            win.pending = null
+            viewport.forceActiveFocus()
+        }
     }
 
     UnsavedDialog {

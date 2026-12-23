@@ -2,8 +2,11 @@
 
 #include <QJsonArray>
 #include <QString>
+#include <QStringList>
+#include <QVector>
 
 class Backend;
+struct SceneObject;
 
 // The operations `omablend edit` applies (see agentcommands.h), as a
 // library function so they are tested without a process. A batch is a JSON
@@ -32,6 +35,10 @@ class Backend;
 // animation. lookAt and restOn measure other objects as shown at the
 // operation's frame, or the first.
 bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt);
+
+// A sentence for each object whose modifiers were stopped by the limits in
+// modifiers.h, which would otherwise look like an edit that did nothing.
+QStringList cutShort(const QVector<SceneObject> &objects);
 
 // Every operation with its fields, one line each: what `edit --help` shows.
 QString opsSummary();

@@ -1,7 +1,8 @@
 // omablend look: the views' placement, the scale the side views share,
 // where a scene point lands in a tile and whether its caption tells the
 // truth about it, the sheet's layout, the labels kept apart, the sheet
-// composed from fake pictures, and the command through the built binary:
+// composed from fake pictures, a crowded sheet's groups, labels and legend,
+// and the command through the built binary:
 // its refusals, and one sheet drawn on the GPU, which skips where Qt has no
 // GPU renderer, as cli_tests' render test does.
 
@@ -16,12 +17,15 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <algorithm>
+#include <numeric>
 
 #include "agentcommands.h"
 #include "backend.h"
 #include "look.h"
 #include "meshes.h"
 #include "orbitcamera.h"
+#include "picking.h"
 
 namespace {
 SceneObject object(const QString &name, const QString &kind, const QVector3D &position,
@@ -56,6 +60,61 @@ bool write(const QString &path, const QByteArray &data) {
 QByteArray read(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Rows of chairs, each a seat, four legs and a back, on a floor: far more
+// objects than a tile has room to label.
+QVector<SceneObject> chairs(int count) {
+    QVector<SceneObject> objects{object("Floor", "plane", {8, 0, 8}, {20, 1, 20})};
+    for (int i = 0; i < count; ++i) {
+        const float x = (i % 6) * 3, z = (i / 6) * 3;
+        objects << object("Chair seat", "cube", {x, 0.5f, z}, {1, 0.1f, 1});
+        for (int leg = 0; leg < 4; ++leg)
+            objects << object("Chair leg", "cube", {x + (leg % 2 ? 0.45f : -0.45f), 0.225f, z + (leg / 2 ? 0.45f : -0.45f)},
+                              {0.1f, 0.45f, 0.1f});
+        objects << object("Chair back", "cube", {x, 1, z - 0.45f}, {1, 0.9f, 0.1f});
+    }
+    return objects;
+}
+
+// A sheet of these views, its pictures plain, with what is seen in each
+// crowded one, as the command makes it.
+LookSheet sheetOf(const QVector<SceneObject> &objects, const QStringList &names, const QVector<int> &focus = {}) {
+    LookSheet sheet;
+    sheet.layout = sheetLayout(int(names.size()) + 1, QSize(384, 384), 24);
+    const QSize area = sheet.layout.pictures.first().size();
+    const LookBox box = lookBounds(objects, focus), all = lookBounds(objects);
+    const double scale = commonPixelsPerUnit(box, names, area);
+    for (const QString &name : names)
+        sheet.views << (name == "persp" ? perspectiveView(box, all, area) : orthographicView(name, box, all, scale, area));
+    sheet.marks = lookMarks(objects);
+    sheet.focus = focus;
+    const QVector<LookSolid> solids = lookSolids(objects);
+    for (int i = 0; i < names.size(); ++i) {
+        sheet.behind << behindOthers(solids, sheet.marks, sheet.views[i]);
+        sheet.seen << (crowdedTile(sheet, i) ? rowsSeen(solids, sheet.views[i]) : QVector<int>());
+    }
+    return sheet;
+}
+
+QVector<QImage> plainPictures(const LookSheet &sheet) {
+    QImage image(sheet.layout.pictures.first().size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::darkGray);
+    return QVector<QImage>(sheet.views.size(), image);
+}
+
+// Every row a marking has, in order: each object's once when it is whole.
+QVector<int> allRows(const LookMarking &marking) {
+    QVector<int> rows = marking.labelled + marking.tagged + marking.grouped + marking.leftOut + marking.hidden
+                        + marking.outOfView;
+    std::sort(rows.begin(), rows.end());
+    return rows;
+}
+
+QVector<int> upTo(int count) {
+    QVector<int> rows(count);
+    std::iota(rows.begin(), rows.end(), 0);
+    return rows;
 }
 
 struct Result {
@@ -388,6 +447,226 @@ private slots:
                  QVector<bool>({false}));
     }
 
+    // Only what is near a ray is asked, which must not change the answer:
+    // the same as asking every mesh, in views of every sort.
+    void behindOthersAsksEnough() {
+        QVector<SceneObject> objects;
+        const QStringList kinds{"cube", "sphere", "cone", "torus", "plane"};
+        for (int i = 0; i < 60; ++i) {
+            SceneObject o = object(QString::number(i), kinds[i % 5],
+                                   {float((i * 37) % 11) - 5, float((i * 53) % 7) - 3, float((i * 71) % 13) - 6},
+                                   {0.5f + (i % 4), 0.5f + (i % 3), 1});
+            o.rotation = QVector3D(i * 40, i * 25, i * 70);
+            objects << o;
+        }
+        QVector<Mesh> meshes;
+        for (const SceneObject &o : std::as_const(objects))
+            meshes << triangulate(o.mesh);
+        const QVector<LookMark> marks = lookMarks(objects);
+        const LookBox box = lookBounds(objects);
+        QVector<LookView> views{perspectiveView(box, box, picture)};
+        for (const QString &name : sides)
+            views << orthographicView(name, box, box, commonPixelsPerUnit(box, sides, picture), picture);
+        int hidden = 0;
+        for (const LookView &view : std::as_const(views)) {
+            const QVector<bool> behind = behindOthers(objects, marks, view);
+            for (int row = 0; row < objects.size(); ++row) {
+                const QVector3D from = view.orthographic ? marks[row].at - view.forward() * float(view.clipFar) : view.position;
+                const float reach = (marks[row].at - from).length();
+                const Ray ray{from, (marks[row].at - from) / reach};
+                const auto hit = [&](int other) {
+                    return rayHitsMesh(ray, meshes[other], objectTransform(objects[other]));
+                };
+                const float own = hit(row), limit = own >= 0 ? own : reach;
+                bool expected = false;
+                for (int other = 0; other < objects.size(); ++other)
+                    if (const float t = other == row ? -1 : hit(other); t >= 0 && t < limit - 1e-4f * qMax(1.0f, limit))
+                        expected = true;
+                QVERIFY2(behind[row] == expected, qPrintable(QString("%1 in %2").arg(row).arg(view.name)));
+                hidden += expected;
+            }
+        }
+        QVERIFY(hidden > 50);
+    }
+
+    // The picture worked out from the meshes: an object is seen where it
+    // projects and not through another, and a floor the eye stands on is
+    // cut behind the eye rather than lost.
+    void rowsSeenInAView() {
+        const QVector<SceneObject> objects{object("Front", "cube", {0, 0, 2}), object("Back", "cube", {0, 0, -2}),
+                                           object("Aside", "cube", {3, 0, 0})};
+        const LookBox box = lookBounds(objects);
+        const QVector<LookSolid> solids = lookSolids(objects);
+        const auto at = [&](const LookView &view, const QVector3D &point) {
+            const QPoint pixel = projectToTile(view, point).toPoint();
+            return rowsSeen(solids, view)[pixel.y() * picture.width() + pixel.x()];
+        };
+        const double scale = commonPixelsPerUnit(box, sides, picture);
+        const LookView front = orthographicView("front", box, box, scale, picture);
+        QCOMPARE(at(front, {0, 0, 0}), 0);
+        QCOMPARE(at(front, {3, 0, 0}), 2);
+        QCOMPARE(at(front, {1.5f, 0, 0}), -1);
+        QVERIFY(!rowsSeen(solids, front).contains(1));
+        QCOMPARE(at(orthographicView("back", box, box, scale, picture), {0, 0, 0}), 1);
+        // As many pixels as the scale says, a row or column aside.
+        const double wide = std::sqrt(double(rowsSeen(solids, front).count(0)));
+        QVERIFY2(std::abs(wide - scale) < 1.5, qPrintable(QString("%1 for %2").arg(wide).arg(scale)));
+        const LookView persp = perspectiveView(box, box, picture);
+        for (int row = 0; row < 3; ++row)
+            QCOMPARE(at(persp, objects[row].position), row);
+
+        const QVector<SceneObject> room{object("Floor", "plane", {0, 0, 0}, {20, 1, 20})};
+        const LookView standing = cameraView({0, 1.6f, 0}, {0, 0, 0}, 50, 1, picture, lookBounds(room));
+        const QVector<int> seen = rowsSeen(lookSolids(room), standing);
+        const int width = standing.area.width(), height = standing.area.height();
+        QCOMPARE(seen[(height - 2) * width + width / 2], 0);
+        QCOMPARE(seen[width / 2], -1);
+    }
+
+    // What belongs together is one group, every row in exactly one.
+    void groupsWhatBelongs() {
+        const auto told = [](const QVector<SceneObject> &objects, const QVector<int> &apart = {}) {
+            QStringList out;
+            QVector<int> rows;
+            for (const LookGroup &group : lookGroups(lookMarks(objects), apart)) {
+                out << rowRanges(group.rows) + ' ' + group.name;
+                rows << group.rows;
+            }
+            std::sort(rows.begin(), rows.end());
+            return rows == upTo(int(objects.size())) ? out : QStringList{"rows lost or doubled"};
+        };
+        // By a shared first word, each chair on its own.
+        QCOMPARE(told(chairs(2)), QStringList({"0 Floor", "1-6 Chair", "7-12 Chair"}));
+        // One asked for by name, or hidden, stands alone, here the seat that
+        // held the rest together.
+        QCOMPARE(told(chairs(1), {1}), QStringList({"0 Floor", "1 Chair seat", "2 Chair leg", "3 Chair leg",
+                                                           "4 Chair leg", "5 Chair leg", "6 Chair back"}));
+        // By names that follow one another again and again.
+        QVector<SceneObject> pots;
+        for (int i = 0; i < 3; ++i)
+            pots << object("Pot", "cube", {i * 5.0f, 0.5f, 0}) << object("Plant", "sphere", {i * 5.0f, 1.4f, 0});
+        QCOMPARE(told(pots), QStringList({"0-1 Pot+Plant", "2-3 Pot+Plant", "4-5 Pot+Plant"}));
+        // A name nearly all the scene has, or a primitive's own, says nothing.
+        QVector<SceneObject> heap;
+        for (int i = 0; i < 4; ++i)
+            heap << object(QString("Object %1").arg(i + 1), "cube", {i * 0.5f, 0, 0});
+        QCOMPARE(told(heap).size(), 4);
+        heap << object("Lid", "cube", {9, 0, 0}) << object("Box", "cube", {9, 0, 5}) << object("Pin", "cube", {9, 0, 9});
+        for (int i = 0; i < 2; ++i)
+            heap[i].name = "Cube";
+        QCOMPARE(told(heap).size(), 6); // The two left named Object, now few.
+        // A parent and what is below it, whatever the names and places.
+        QVector<SceneObject> cart{object("Ground", "plane", {0, 0, 0}, {30, 1, 30}), object("Cart", "cube", {0, 1, 0}),
+                                  object("Wheel", "cylinder", {5, 1, 0}), object("Hub", "sphere", {9, 1, 0})};
+        for (int i = 0; i < 4; ++i)
+            cart[i].id = i + 1;
+        cart[2].parent = 2;
+        cart[3].parent = 3;
+        QCOMPARE(told(cart), QStringList({"0 Ground", "1-3 Cart"}));
+        cart[2].visible = false;
+        QVERIFY(!told(cart).contains("1-3 Cart"));
+    }
+
+    void rangesReadAsWritten() {
+        QCOMPARE(rowRanges({}), QString());
+        QCOMPARE(rowRanges({4}), QString("4"));
+        QCOMPARE(rowRanges({0, 1, 2, 3, 9, 12, 13}), QString("0-3, 9, 12-13"));
+        QCOMPARE(rowRanges({0, 1, 5, 8}, 2), QString("0-1, 5, …"));
+        QCOMPARE(rowRanges({0, 1, 5}, 2), QString("0-1, 5"));
+    }
+
+    // However many objects, the legend has them all in the lines it has.
+    void legendHasEveryIndex() {
+        QVector<LegendLine> lines = legendLines(lookMarks(chairs(30)), 36);
+        QCOMPARE(lines.size(), 2);
+        QCOMPARE(lines[0].text(), QString("0 Floor"));
+        QCOMPARE(lines[1].text(), QString("1-180 Chair ×30, 180 objects"));
+        QVector<SceneObject> objects;
+        for (int i = 0; i < 200; ++i)
+            objects << object(QString("Object %1").arg(i + 1), i < 150 ? "cube" : "sphere", {i * 3.0f, 0, 0});
+        lines = legendLines(lookMarks(objects), 36);
+        QCOMPARE(lines.size(), 2);
+        QCOMPARE(lines[0].text(), QString("0-149 Object 1 … Object 150 (cube), 150 objects"));
+        QCOMPARE(lines[0].text(2), QString("0-149 Object 1 … Object 150"));
+        // Names with nothing in common share lines as far as they must.
+        for (int i = 0; i < 200; ++i)
+            objects[i].name = QString(QChar('a' + i % 26)) + QChar('a' + i / 26) + "x";
+        objects[7].visible = false;
+        for (int room : {36, 5, 1}) {
+            lines = legendLines(lookMarks(objects), room);
+            QCOMPARE(lines.size(), room);
+            QVector<int> rows;
+            for (const LegendLine &line : std::as_const(lines)) {
+                rows << line.rows;
+                // Nothing that shows is called hidden.
+                QCOMPARE(line.text().endsWith("(hidden)"), line.rows == QVector<int>{7});
+            }
+            std::sort(rows.begin(), rows.end());
+            QCOMPARE(rows, upTo(200));
+        }
+    }
+
+    // A crowded tile still shows its scene: labels over a small part of it,
+    // none on another or on what is hidden, and every object accounted for.
+    void crowdedTilesStayInSight() {
+        QVector<SceneObject> objects = chairs(30);
+        const QStringList names{"front", "right", "top", "persp"};
+        LookSheet sheet = sheetOf(objects, names);
+        QVector<LookLabel> labels;
+        QVector<LookMarking> markings;
+        composeLookSheet(sheet, plainPictures(sheet), &labels, &markings);
+        QCOMPARE(markings.size(), names.size());
+        for (int i = 0; i < names.size(); ++i) {
+            const LookMarking &marking = markings[i];
+            QVERIFY(marking.crowded);
+            QCOMPARE(marking.tile, names[i]);
+            QCOMPARE(allRows(marking), upTo(int(objects.size())));
+            double covered = 0;
+            int here = 0, tags = 0;
+            for (const LookLabel &label : std::as_const(labels)) {
+                if (label.tile != names[i])
+                    continue;
+                ++here;
+                tags += label.tag;
+                covered += label.box.width() * label.box.height();
+                QVERIFY(QRectF(sheet.layout.pictures[i]).contains(label.box));
+                QCOMPARE(label.index, label.rows.first());
+                // It points at something of its own that shows.
+                const QPointF at = label.point - sheet.layout.pictures[i].topLeft();
+                QVERIFY(label.rows.contains(sheet.seen[i][int(at.y()) * picture.width() + int(at.x())]));
+                for (const LookLabel &other : std::as_const(labels))
+                    if (&other != &label && other.tile == label.tile)
+                        QVERIFY(!label.box.intersects(other.box));
+            }
+            QVERIFY(here >= 5); // The right view shows five rows of chairs.
+            QVERIFY2(covered < 0.21 * picture.width() * picture.height(), qPrintable(names[i]));
+            if (names[i] == "top")
+                QVERIFY(tags > 0 && !marking.grouped.isEmpty());
+        }
+        // From the front only the chairs of the first row can be seen.
+        QVERIFY(!markings[0].hidden.isEmpty() || !markings[0].leftOut.isEmpty());
+
+        // What is asked for has its own label in every tile, hidden or not.
+        const int seat = 1 + 6 * 14;
+        sheet = sheetOf(objects, names, {seat});
+        composeLookSheet(sheet, plainPictures(sheet), &labels, &markings);
+        for (const LookMarking &marking : std::as_const(markings)) {
+            QVERIFY2(marking.labelled.contains(seat), qPrintable(marking.tile));
+            QCOMPARE(allRows(marking), upTo(int(objects.size())));
+        }
+
+        // A small scene is drawn as it was before there were crowded ones.
+        objects = chairs(1);
+        sheet = sheetOf(objects, names);
+        const QImage now = composeLookSheet(sheet, plainPictures(sheet), &labels, &markings);
+        for (int i = 0; i < names.size(); ++i) {
+            QVERIFY(sheet.seen[i].isEmpty() && !markings[i].crowded);
+            QCOMPARE(markings[i].labelled, upTo(7));
+        }
+        sheet.seen.clear();
+        QCOMPARE(now, composeLookSheet(sheet, plainPictures(sheet)));
+    }
+
     void marksAndShades() {
         QVector<SceneObject> objects{object("Cube", "cube", {0, 1, 0}), object("Ghost", "cube", {1, 0, 0})};
         objects[1].visible = false;
@@ -587,6 +866,28 @@ private slots:
         QCOMPARE(labels.size(), 1);
         QCOMPARE(labels[0]["name"].toString(), QString("Leg"));
         QCOMPARE(labels[0]["at"].toArray(), (QJsonArray{192, 204}));
+        QCOMPARE(labels[0]["style"].toString(), QString("label"));
+        QCOMPARE(labels[0]["objects"].toString(), QString("1"));
+        const QJsonValue marking = close.json()["tiles"][0]["marking"];
+        QCOMPARE(marking["crowded"].toBool(true), false);
+        QCOMPARE(marking["labelled"].toString(), QString("1"));
+        QCOMPARE(marking["outOfView"].toString(), QString("0, 2"));
+
+        // Where there is no room for every label the command says so, and how
+        // to see more.
+        QJsonObject many = QJsonDocument::fromJson(scene(false)).object();
+        QJsonArray objects;
+        for (int i = 0; i < 300; ++i) {
+            QJsonObject one = many["objects"][0].toObject();
+            one["name"] = QString("Block %1").arg(i);
+            one["position"] = QJsonArray{(i % 20) * 1.5, 0.5, (i / 20) * 1.5};
+            objects << one;
+        }
+        many["objects"] = objects;
+        QVERIFY(write(path("many.omablend"), QJsonDocument(many).toJson()));
+        const Result crowded = run({"look", "many.omablend", "many.png", "--views", "top"}, gpu);
+        QVERIFY2(crowded.code == 0, crowded.err.constData());
+        QVERIFY2(crowded.out.contains("no room for a label: top (") && crowded.out.contains("--object"), crowded.out.constData());
         // Never a change to the scene.
         QCOMPARE(read(path("draw.omablend")), before);
     }

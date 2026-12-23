@@ -45,7 +45,7 @@ ObjCounts countObj(const QVector<SceneObject> &objects) {
         const PolyMesh mesh = evaluatedMesh(object);
         counts.vertices += int(mesh.vertices.size());
         counts.faces += int(mesh.faces.size());
-        for (const QVector<int> &face : mesh.faces)
+        for (const Face face : mesh.faces)
             counts.triangles += int(face.size()) - 2;
     }
     return counts;
@@ -179,7 +179,7 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         // the other way to keep their front faces outside.
         const bool mirrored = determinant < 0;
         for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
-            const QVector<int> &face = mesh.faces[f];
+            const Face face = mesh.faces[f];
             QString line = "f";
             for (qsizetype i = 0; i < face.size(); ++i) {
                 const qsizetype c = mirrored ? (face.size() - i) % face.size() : i;

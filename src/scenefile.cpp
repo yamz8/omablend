@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QStringList>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -52,7 +53,7 @@ QJsonObject meshToJson(const PolyMesh &mesh) {
     QJsonArray vertices, faces;
     for (const QVector3D &vertex : mesh.vertices)
         vertices << toArray(vertex);
-    for (const QVector<int> &face : mesh.faces) {
+    for (const Face face : mesh.faces) {
         QJsonArray corners;
         for (int corner : face)
             corners << corner;
@@ -92,6 +93,82 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh) {
         return false;
     *mesh = withoutUnusedVertices(read);
     return true;
+}
+
+// The fields each part of the file has. Anything else in it is kept aside.
+const QStringList rootFields{"format", "version", "objects", "render", "environment", "animation"};
+const QStringList objectFields{"name",      "kind",     "position", "rotation", "scale",   "color",
+                               "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
+                               "transmission", "ior",
+                               "texture",   "modifiers", "parent",  "tracks",   "light",   "camera"};
+const QStringList lightFields{"strength", "angle", "shadows"};
+const QStringList cameraFields{"fov", "active", "focus", "blur"};
+const QStringList renderFields{"width", "height", "background", "transparent"};
+const QStringList animationFields{"first", "last", "fps"};
+
+using Parts = QVector<QPair<QString, QStringList>>;
+const Parts rootParts{{"render", renderFields}, {"animation", animationFields}};
+const Parts objectParts{{"light", lightFields}, {"camera", cameraFields}};
+
+// What json has beyond these fields, those of its parts under the part's
+// own name.
+QJsonObject unknownIn(const QJsonObject &json, const QStringList &fields, const Parts &parts) {
+    QJsonObject unknown;
+    for (auto it = json.begin(); it != json.end(); ++it)
+        if (!fields.contains(it.key()))
+            unknown.insert(it.key(), it.value());
+    for (const auto &[part, known] : parts)
+        if (const QJsonObject inside = unknownIn(json.value(part).toObject(), known, {}); !inside.isEmpty())
+            unknown.insert(part, inside);
+    return unknown;
+}
+
+// Puts back what unknownIn() took, never over a field that is written.
+void addUnknown(QJsonObject *json, const QJsonObject &unknown, const Parts &parts) {
+    for (auto it = unknown.begin(); it != unknown.end(); ++it) {
+        const bool part = std::any_of(parts.begin(), parts.end(), [&](const auto &p) { return p.first == it.key(); });
+        if (!part) {
+            json->insert(it.key(), it.value());
+            continue;
+        }
+        QJsonObject inside = json->value(it.key()).toObject();
+        addUnknown(&inside, it.value().toObject(), {});
+        json->insert(it.key(), inside);
+    }
+}
+
+// How many letters to add, drop or change to get from one word to the other.
+int lettersApart(const QString &a, const QString &b) {
+    QVector<int> row(b.size() + 1);
+    for (int j = 0; j <= b.size(); ++j)
+        row[j] = j;
+    for (int i = 1; i <= a.size(); ++i) {
+        int corner = std::exchange(row[0], i);
+        for (int j = 1; j <= b.size(); ++j) {
+            const int change = corner + (a[i - 1].toLower() == b[j - 1].toLower() ? 0 : 1);
+            corner = row[j];
+            row[j] = std::min({row[j] + 1, row[j - 1] + 1, change});
+        }
+    }
+    return row[b.size()];
+}
+
+void describeUnknown(const QString &where, const QJsonObject &unknown, const QStringList &fields, const Parts &parts,
+                     QStringList *lines) {
+    for (auto it = unknown.begin(); it != unknown.end(); ++it) {
+        const auto part = std::find_if(parts.begin(), parts.end(), [&](const auto &p) { return p.first == it.key(); });
+        if (part != parts.end()) {
+            describeUnknown(where + "'s " + it.key(), it.value().toObject(), part->second, {}, lines);
+            continue;
+        }
+        QString near;
+        int best = it.key().size() > 4 ? 3 : 2;
+        for (const QString &field : fields)
+            if (const int apart = lettersApart(it.key(), field); apart < best)
+                best = apart, near = field;
+        *lines << QString("%1 has a field \"%2\" that Omablend doesn't know%3. It is kept in the file but does nothing.")
+                      .arg(where, it.key(), near.isEmpty() ? QString() : QString(" (did you mean \"%1\"?)").arg(near));
+    }
 }
 
 // Indented JSON puts every number on a line of its own. A list of numbers
@@ -535,7 +612,7 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
 } // namespace
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                       const QString &folder) {
+                       const QString &folder, const QJsonObject &extra) {
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
     for (qsizetype row = 0; row < objects.size(); ++row) {
@@ -546,7 +623,8 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
                           {"rotation", toArray(object.rotation)},
                           {"scale", toArray(object.scale)},
                           {"color", colorName(object.color)}};
-        if (object.hasMesh())
+        // A primitive nobody has edited is made again from its kind.
+        if (object.hasMesh() && object.mesh != makePrimitive(object.kind))
             entry.insert("mesh", meshToJson(object.mesh));
         // Only a hidden object says so, so a scene with nothing hidden is
         // written as it always was.
@@ -563,6 +641,10 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
             entry.insert("roughness", shortest(material.roughness));
         if (material.emission != plain.emission)
             entry.insert("emission", shortest(material.emission));
+        if (material.transmission != plain.transmission)
+            entry.insert("transmission", shortest(material.transmission));
+        if (material.ior != plain.ior)
+            entry.insert("ior", shortest(material.ior));
         if (material.shading != plain.shading)
             entry.insert("shading", shadingName(material.shading));
         if (material.texture.isSet())
@@ -579,6 +661,7 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         // Only an animated object says so.
         if (!object.tracks.isEmpty())
             entry.insert("tracks", tracksToJson(object.tracks));
+        addUnknown(&entry, object.extra, objectParts);
         list << entry;
     }
     QJsonObject root{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}};
@@ -591,11 +674,12 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         root.insert("environment", environment);
     if (timing != Timing())
         root.insert("animation", timingToJson(timing));
+    addUnknown(&root, extra, rootParts);
     return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
 
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render,
-                   Timing *timing) {
+                   Timing *timing, QJsonObject *extra) {
     QJsonParseError parse;
     const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
     if (parse.error != QJsonParseError::NoError) {
@@ -701,6 +785,10 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad("roughness");
         if (!readNumber("emission", 0, SurfaceMaterial::maxEmission, &object.material.emission))
             return bad("emission");
+        if (!readNumber("transmission", 0, 1, &object.material.transmission))
+            return bad("transmission");
+        if (!readNumber("ior", SurfaceMaterial::minIor, SurfaceMaterial::maxIor, &object.material.ior))
+            return bad("ior");
         if (entry.contains("shading")
             && (!entry.value("shading").isString()
                 || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
@@ -716,7 +804,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
                 return bad("mesh");
-            for (const char *field : {"metallic", "roughness", "emission", "shading", "texture"})
+            for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"})
                 if (entry.contains(field))
                     return bad(field);
             object.scale = {1, 1, 1};
@@ -752,6 +840,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         }
         if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
             return false;
+        object.extra = unknownIn(entry, objectFields, objectParts);
         read << object;
     }
     // A loop of parents has no top for its objects to hang from: refused,
@@ -771,5 +860,16 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         *render = settings;
     if (timing)
         *timing = frames;
+    if (extra)
+        *extra = unknownIn(root, rootFields, rootParts);
     return true;
+}
+
+QStringList unknownFields(const QVector<SceneObject> &objects, const QJsonObject &extra) {
+    QStringList lines;
+    describeUnknown("The scene", extra, rootFields, rootParts, &lines);
+    for (qsizetype row = 0; row < objects.size(); ++row)
+        describeUnknown(QString("Object %1 \"%2\"").arg(row).arg(objects[row].name), objects[row].extra, objectFields, objectParts,
+                        &lines);
+    return lines;
 }

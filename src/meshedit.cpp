@@ -3,35 +3,65 @@
 #include <QHash>
 
 #include <algorithm>
+#include <vector>
 
-QVector<MeshEdge> meshEdges(const PolyMesh &mesh) {
-    QSet<MeshEdge> seen;
-    QVector<MeshEdge> edges;
-    for (const QVector<int> &face : mesh.faces) {
-        for (qsizetype i = 0; i < face.size(); ++i) {
-            const MeshEdge edge = makeEdge(face[i], face[(i + 1) % face.size()]);
-            if (!seen.contains(edge)) {
-                seen.insert(edge);
-                edges << edge;
+#include "recent.h"
+#include "topology.h"
+
+namespace {
+QVector<MeshEdge> edgesIn(const PolyMesh &mesh) {
+    // Put by their lower vertex, then each vertex's few in order, which is
+    // far less work than sorting them all together.
+    const qsizetype vertexCount = mesh.vertices.size();
+    std::vector<int> firstAt(size_t(vertexCount) + 1, 0);
+    const auto each = [&](const auto &take) {
+        for (const Face face : mesh.faces) {
+            int previous = face.isEmpty() ? 0 : face.last();
+            for (int corner : face) {
+                take(std::min(previous, corner), std::max(previous, corner));
+                previous = corner;
             }
         }
+    };
+    each([&](int low, int) { ++firstAt[size_t(low) + 1]; });
+    for (size_t v = 1; v < firstAt.size(); ++v)
+        firstAt[v] += firstAt[v - 1];
+    std::vector<int> highs(size_t(firstAt.back())), next(firstAt.begin(), firstAt.end() - 1);
+    each([&](int low, int high) { highs[size_t(next[size_t(low)]++)] = high; });
+    QVector<MeshEdge> edges;
+    edges.reserve(qsizetype(highs.size() / 2 + 16));
+    for (qsizetype v = 0; v < vertexCount; ++v) {
+        const auto begin = highs.begin() + firstAt[size_t(v)], end = highs.begin() + firstAt[size_t(v) + 1];
+        std::sort(begin, end);
+        for (auto high = begin; high != end; ++high)
+            if (high == begin || *high != *(high - 1))
+                edges << MeshEdge{int(v), *high};
     }
-    std::sort(edges.begin(), edges.end(), [](const MeshEdge &x, const MeshEdge &y) {
-        return x.a != y.a ? x.a < y.a : x.b < y.b;
-    });
     return edges;
+}
+} // namespace
+
+QVector<MeshEdge> meshEdges(const PolyMesh &mesh) {
+    // Moving vertices leaves the edges what they were.
+    static Recent<FaceList, QVector<MeshEdge>> recent;
+    return recent.get(mesh.faces, mesh.faces.size(), [&] { return edgesIn(mesh); });
 }
 
 bool isValidMesh(const PolyMesh &mesh) {
     const int count = int(mesh.vertices.size());
-    for (const QVector<int> &face : mesh.faces) {
+    for (const Face face : mesh.faces) {
         if (face.size() < 3)
             return false;
+        // Pair by pair for the small faces nearly every mesh is made of.
         QSet<int> corners;
-        for (int corner : face) {
-            if (corner < 0 || corner >= count || corners.contains(corner))
+        const bool small = face.size() <= 16;
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            const int corner = face[i];
+            if (corner < 0 || corner >= count
+                || (small ? std::find(face.begin(), face.begin() + i, corner) != face.begin() + i : corners.contains(corner)))
                 return false;
-            corners.insert(corner);
+            if (!small)
+                corners.insert(corner);
         }
     }
     return true;
@@ -39,7 +69,7 @@ bool isValidMesh(const PolyMesh &mesh) {
 
 PolyMesh withoutUnusedVertices(const PolyMesh &mesh, QVector<int> *remap) {
     QVector<int> renumber(mesh.vertices.size(), -1);
-    for (const QVector<int> &face : mesh.faces)
+    for (const Face face : mesh.faces)
         for (int corner : face)
             renumber[corner] = 0;
     PolyMesh out;
@@ -56,45 +86,76 @@ PolyMesh withoutUnusedVertices(const PolyMesh &mesh, QVector<int> *remap) {
         return mesh;
     }
     out.faces = mesh.faces;
-    for (QVector<int> &face : out.faces)
-        for (int &corner : face)
-            corner = renumber[corner];
+    out.faces.renumber([&](int vertex) { return renumber[vertex]; });
     if (remap)
         *remap = renumber;
     return out;
 }
 
+namespace {
+// Whether a selection is small enough that asking what is around each of its
+// elements beats walking the whole mesh.
+bool isFew(qsizetype chosen, const PolyMesh &mesh) { return chosen * 16 < mesh.faces.size(); }
+} // namespace
+
 QSet<int> facesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
     QSet<int> faces;
-    for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
+    const auto consider = [&](int f) {
+        const Face face = mesh.faces[f];
         if (std::all_of(face.cbegin(), face.cend(), [&](int v) { return vertices.contains(v); }))
             faces.insert(f);
+    };
+    if (isFew(vertices.size(), mesh)) {
+        const auto around = vertexFaces(mesh);
+        for (int v : vertices)
+            for (const VertexFaces::Corner &corner : around->at(v))
+                consider(corner.face);
+    } else {
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            consider(f);
     }
     return faces;
 }
 
 QSet<int> facesWithin(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
     QSet<int> faces;
-    for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
+    const auto consider = [&](int f) {
+        const Face face = mesh.faces[f];
         bool all = true;
         for (qsizetype i = 0; i < face.size() && all; ++i)
             all = edges.contains(makeEdge(face[i], face[(i + 1) % face.size()]));
         if (all)
             faces.insert(f);
+    };
+    if (isFew(edges.size(), mesh)) {
+        const auto around = vertexFaces(mesh);
+        for (const MeshEdge &edge : edges)
+            for (const VertexFaces::Corner &corner : around->at(edge.a))
+                consider(corner.face);
+    } else {
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            consider(f);
     }
     return faces;
 }
 
 QSet<MeshEdge> edgesWithin(const PolyMesh &mesh, const QSet<int> &vertices) {
     QSet<MeshEdge> edges;
-    for (const QVector<int> &face : mesh.faces) {
-        for (qsizetype i = 0; i < face.size(); ++i) {
-            const int a = face[i], b = face[(i + 1) % face.size()];
-            if (vertices.contains(a) && vertices.contains(b))
-                edges.insert(makeEdge(a, b));
-        }
+    const auto consider = [&](const Face &face, qsizetype i) {
+        const int a = face[i], b = face[(i + 1) % face.size()];
+        if (vertices.contains(a) && vertices.contains(b))
+            edges.insert(makeEdge(a, b));
+    };
+    if (isFew(vertices.size(), mesh)) {
+        // Each edge starts at one of them on every face it is on.
+        const auto around = vertexFaces(mesh);
+        for (int v : vertices)
+            for (const VertexFaces::Corner &corner : around->at(v))
+                consider(mesh.faces[corner.face], corner.corner);
+    } else {
+        for (const Face face : mesh.faces)
+            for (qsizetype i = 0; i < face.size(); ++i)
+                consider(face, i);
     }
     return edges;
 }
@@ -135,7 +196,7 @@ Extrusion extrudeFaces(const PolyMesh &mesh, const QSet<int> &faces) {
     // region's border, where a wall goes.
     QHash<MeshEdge, int> uses;
     for (int f : faces) {
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         for (qsizetype i = 0; i < face.size(); ++i)
             ++uses[makeEdge(face[i], face[(i + 1) % face.size()])];
     }
@@ -173,7 +234,7 @@ Extrusion extrudeFaces(const PolyMesh &mesh, const QSet<int> &faces) {
     QVector3D sum;
     for (int f : std::as_const(ordered)) {
         sum += faceNormal(mesh, f);
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         QVector<int> lifted;
         for (int corner : face)
             lifted << movedOf(corner);
@@ -202,7 +263,7 @@ Extrusion extrudeEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
     // Which way each edge runs in a face that has it, so its quad can run
     // the other way and sit beside that face the right way round.
     QHash<MeshEdge, bool> forward;
-    for (const QVector<int> &face : mesh.faces) {
+    for (const Face face : mesh.faces) {
         for (qsizetype i = 0; i < face.size(); ++i) {
             const int u = face[i], v = face[(i + 1) % face.size()];
             const MeshEdge edge = makeEdge(u, v);
@@ -260,7 +321,7 @@ PolyMesh deleteVertices(const PolyMesh &mesh, const QSet<int> &vertices) {
 PolyMesh deleteEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges) {
     QSet<int> faces;
     for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         for (qsizetype i = 0; i < face.size(); ++i)
             if (edges.contains(makeEdge(face[i], face[(i + 1) % face.size()])))
                 faces.insert(f);
@@ -281,7 +342,7 @@ PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> 
     QVector<int> ordered(faces.cbegin(), faces.cend());
     std::sort(ordered.begin(), ordered.end());
     for (int f : std::as_const(ordered)) {
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         for (qsizetype i = 0; i < face.size(); ++i) {
             const MeshEdge edge = makeEdge(face[i], face[(i + 1) % face.size()]);
             if (!middles.contains(edge)) {
@@ -292,7 +353,7 @@ PolyMesh subdivideFaces(const PolyMesh &mesh, const QSet<int> &faces, QSet<int> 
     }
 
     for (int f = 0; f < mesh.faces.size(); ++f) {
-        const QVector<int> &face = mesh.faces[f];
+        const Face face = mesh.faces[f];
         const qsizetype n = face.size();
         if (!faces.contains(f)) {
             // A neighbour gains the middles of its edges that were split.

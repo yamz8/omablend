@@ -14,6 +14,44 @@ import Omablend
 // The contract the window relies on is the properties and functions on the
 // root below. The viewport writes no visible text of its own.
 Item {
+    // A colour as a shader draws with it. Qt's own conversion for a material's
+    // colour property is a rough one, and near black visibly darker.
+    function linearColor(color: color, opacity: real): vector4d {
+        const linear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        return Qt.vector4d(linear(color.r), linear(color.g), linear(color.b), opacity)
+    }
+
+    // Edit mode's edges and vertices: see editoverlay.vert. Widths are on
+    // screen, in logical pixels.
+    component EditLineMaterial: Q3D.CustomMaterial {
+        shadingMode: Q3D.CustomMaterial.Unshaded
+        cullMode: Q3D.Material.NoCulling
+        vertexShader: "qrc:/editoverlay.vert"
+        fragmentShader: "qrc:/editoverlay.frag"
+        property matrix4x4 toScene
+        property vector4d lineColor
+        property real edgeWidth
+        property real vertexSize
+        // How much of the way to the eye it is brought nearer.
+        property real lift
+        // The scene's units a pixel covers, for each unit from the eye.
+        property real perPixel: 2 * Math.tan(orbit.fieldOfView * Math.PI / 360) / Math.max(1, orbit.viewHeight)
+    }
+
+    // The same for a part drawn compact, as plain lines and points: see
+    // editfaces.vert.
+    component EditPlainMaterial: Q3D.CustomMaterial {
+        shadingMode: Q3D.CustomMaterial.Unshaded
+        cullMode: Q3D.Material.NoCulling
+        vertexShader: "qrc:/editfaces.vert"
+        fragmentShader: "qrc:/editoverlay.frag"
+        property matrix4x4 toScene
+        property vector4d lineColor
+        property real lift
+        // In the screen's own pixels.
+        property real pointSize: 1
+    }
+
     id: viewport
 
     // The window turns the viewport's own shortcuts off while a text field
@@ -23,6 +61,11 @@ Item {
     // the axis it is locked to: "", "x", "y", or "z".
     readonly property string mode: tool.mode
     readonly property string axis: tool.axis
+    readonly property string typed: tool.typed
+    readonly property real shapeAmount: tool.amount
+    readonly property int shapePieces: tool.pieces
+    // A shaping tool found nothing it could work on: "inset", "bevel" or "cut".
+    signal refused(string mode)
     // Qt Quick 3D draws only on a scene graph built on Qt's RHI. On the
     // software renderer it draws nothing, and the window says why. Unknown,
     // before the scene graph starts, counts as able, so nothing flashes.
@@ -39,6 +82,10 @@ Item {
         return hover.hovered ? hover.point.position : Qt.point(width / 2, height / 2)
     }
     function begin(mode) { tool.begin(mode, hover.point.position, hover.hovered) }
+    function shape(mode) {
+        if (!tool.shape(mode, hover.point.position, hover.hovered))
+            refused(mode)
+    }
     function extrude() { tool.extrude(hover.point.position, hover.hovered) }
     readonly property color editedColor: backend.selected.color !== undefined ? backend.selected.color : "#b8bcc4"
     readonly property bool darkObject: 0.299 * editedColor.r + 0.587 * editedColor.g + 0.114 * editedColor.b < 0.4
@@ -159,6 +206,17 @@ Item {
     Shortcut { sequence: "X"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("x") }
     Shortcut { sequence: "Y"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("y") }
     Shortcut { sequence: "Z"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("z") }
+    // An exact amount, typed: G X 2 moves two units along X. The keypad's
+    // keys reach these as they do the digits below.
+    Instantiator {
+        model: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", ",", "-", "Backspace"]
+        delegate: Shortcut {
+            required property string modelData
+            sequence: modelData
+            enabled: viewport.keysEnabled && tool.mode !== ""
+            onActivated: tool.type(modelData === "Backspace" ? "back" : modelData)
+        }
+    }
     Shortcut { sequence: "Return"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
     Shortcut { sequence: "Enter"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.confirm() }
     Shortcut { sequence: "Escape"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.cancel() }
@@ -207,6 +265,13 @@ Item {
     Shortcut { sequence: "Alt+A"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
     Shortcut { sequence: "Escape"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
     Shortcut { sequence: "E"; enabled: viewport.editKeys; onActivated: viewport.extrude() }
+    Shortcut { sequence: "I"; enabled: viewport.editKeys; onActivated: viewport.shape("inset") }
+    Shortcut { sequence: "Ctrl+B"; enabled: viewport.editKeys; onActivated: viewport.shape("bevel") }
+    Shortcut { sequence: "Ctrl+R"; enabled: viewport.editKeys; onActivated: viewport.shape("cut") }
+    // More or fewer of a bevel's segments or a cut's loops, as the wheel does.
+    readonly property bool counts: keysEnabled && (tool.mode === "bevel" || tool.mode === "cut")
+    Shortcut { sequence: "Up"; enabled: viewport.counts; onActivated: tool.adjust(1) }
+    Shortcut { sequence: "Down"; enabled: viewport.counts; onActivated: tool.adjust(-1) }
     Shortcut { sequence: "W"; enabled: viewport.editKeys; onActivated: backend.subdivideElements() }
     Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
     Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
@@ -217,6 +282,11 @@ Item {
         objectName: "sceneView"
         anchors.fill: parent
         camera: sceneCamera
+        // Drawn at the scale that suits the scene's shadows, as a render is
+        // (see shadowfit.h). Picking and transforms never see it.
+        readonly property var fit: backend.shadowFit
+        readonly property real unit: fit.scale
+        Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
         environment: StudioEnvironment {
             id: viewEnvironment
             clearColor: theme.background
@@ -244,8 +314,8 @@ Item {
             position: orbit.position
             rotation: orbit.rotation
             fieldOfView: orbit.fieldOfView
-            clipNear: 0.05
-            clipFar: 2000
+            clipNear: 0.05 * view.unit
+            clipFar: 2000 * view.unit
 
             // A soft light from the eye, so the faces the key light misses
             // still show their shape rather than going flat. The material
@@ -261,12 +331,14 @@ Item {
             preview: viewport.viewMode === "material"
             strength: viewEnvironment.strength
             turn: viewEnvironment.rotation
+            fit: view.fit
         }
         // A sky's sun, in the material preview.
         EnvironmentSun {
             objectName: "environmentSun"
             environment: viewEnvironment
             shadows: false
+            fit: view.fit
         }
         SceneLights {
             objectName: "sceneLights"
@@ -314,6 +386,8 @@ Item {
                 required property real itemMetallic
                 required property real itemRoughness
                 required property real itemEmission
+                required property real itemTransmission
+                required property real itemIor
                 required property string itemShading
                 required property var itemTexture
 
@@ -337,6 +411,8 @@ Item {
                     metallic: itemMetallic
                     roughness: itemRoughness
                     emission: itemEmission
+                    transmission: itemTransmission
+                    ior: itemIor
                     texture: itemTexture
                 }
 
@@ -358,7 +434,7 @@ Item {
                 Q3D.Model {
                     visible: itemSelected && !backend.editing
                     castsShadows: false
-                    geometry: SelectionBoxGeometry { mesh: itemMesh }
+                    geometry: SelectionBoxGeometry { mesh: itemMesh; objectScale: itemScale }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
                         baseColor: itemActive ? theme.accent
@@ -374,37 +450,67 @@ Item {
             visible: backend.editing
             castsShadows: false
             geometry: EditOverlayGeometry {
+                id: editFaces
                 part: "faces"
                 scene: backend
-                camera: orbit
-                selectedColor: theme.accent
             }
-            materials: Q3D.PrincipledMaterial {
-                lighting: Q3D.PrincipledMaterial.NoLighting
-                vertexColorsEnabled: true
-                opacity: 0.3
+            materials: Q3D.CustomMaterial {
+                shadingMode: Q3D.CustomMaterial.Unshaded
                 cullMode: Q3D.Material.NoCulling
+                // The shader gives its colour already multiplied by its opacity,
+                // which leaves the picture as opaque as it was.
+                sourceBlend: Q3D.CustomMaterial.One
+                destinationBlend: Q3D.CustomMaterial.OneMinusSrcAlpha
+                vertexShader: "qrc:/editfaces.vert"
+                fragmentShader: "qrc:/editoverlay.frag"
+                property matrix4x4 toScene: editFaces.toScene
+                property vector4d lineColor: linearColor(theme.accent, 0.3)
+                property real lift: 0.001
+                property real pointSize: 1
             }
         }
-        Q3D.Model {
-            visible: backend.editing
-            castsShadows: false
-            geometry: EditOverlayGeometry {
-                part: "wire"
-                scene: backend
-                camera: orbit
-                selectedColor: theme.accent
+        // Every edge and vertex, then what is chosen, wider and nearer so it
+        // covers the plain ones. A part with a great many pieces draws its
+        // vertices apart from its edges.
+        Q3D.Repeater3D {
+            model: ["wire", "wirePoints", "chosen", "chosenPoints"]
+            delegate: Q3D.Model {
+                id: editPart
+                required property string modelData
+                readonly property bool points: modelData.endsWith("Points")
+                readonly property bool chosen: modelData.startsWith("chosen")
                 // Dark lines on a light object and light ones on a dark
                 // one, whatever the theme; the accent stands out from both.
                 // In the wireframe there is no surface behind them, only the
                 // background.
-                color: viewport.viewMode === "wireframe" ? theme.foreground
-                     : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
-            }
-            materials: Q3D.PrincipledMaterial {
-                lighting: Q3D.PrincipledMaterial.NoLighting
-                vertexColorsEnabled: true
-                cullMode: Q3D.Material.NoCulling
+                readonly property color partColor: chosen ? theme.accent
+                    : viewport.viewMode === "wireframe" ? theme.foreground
+                    : viewport.darkObject ? Qt.rgba(0.88, 0.88, 0.9, 1) : Qt.rgba(0.05, 0.05, 0.06, 1)
+                readonly property real vertexSize: chosen ? 7 : 5
+                readonly property real lift: chosen ? 0.003 : 0.002
+                visible: backend.editing
+                castsShadows: false
+                geometry: EditOverlayGeometry {
+                    id: partGeometry
+                    part: editPart.modelData
+                    scene: backend
+                }
+                materials: partGeometry.compact ? plain : wide
+                EditLineMaterial {
+                    id: wide
+                    toScene: partGeometry.toScene
+                    lineColor: linearColor(editPart.partColor, 1)
+                    edgeWidth: editPart.chosen ? 2.5 : 1.5
+                    vertexSize: editPart.vertexSize
+                    lift: editPart.lift
+                }
+                EditPlainMaterial {
+                    id: plain
+                    toScene: partGeometry.toScene
+                    lineColor: linearColor(editPart.partColor, 1)
+                    lift: editPart.points ? editPart.lift + 0.002 : editPart.lift
+                    pointSize: editPart.vertexSize * Screen.devicePixelRatio
+                }
             }
         }
 
@@ -530,6 +636,8 @@ Item {
         onWheel: (event) => {
             if (tool.mode === "")
                 orbit.zoom(event.angleDelta.y / 120)
+            else if (viewport.counts && event.angleDelta.y !== 0)
+                tool.adjust(event.angleDelta.y > 0 ? 1 : -1)
         }
     }
 }

@@ -1,0 +1,34 @@
+// Edit mode's edges and vertices, each a flat piece facing the eye, as wide on
+// screen as it should be however far away it is. The geometry never changes
+// as the view turns: each corner knows where its piece runs and which corner
+// it is, and is put in place here.
+//
+// VERTEX is this end of the edge and NORMAL the other (the same point, for a
+// vertex's square). UV0.x is the corner: 0 and 1 the two sides of an edge at
+// this end, 2 to 5 a square's corners.
+void MAIN()
+{
+    vec3 here = (toScene * vec4(VERTEX, 1.0)).xyz;
+    vec3 there = (toScene * vec4(NORMAL, 1.0)).xyz;
+    // A little nearer the eye, so the surface it lies on doesn't hide it.
+    here += (CAMERA_POSITION - here) * lift;
+    there += (CAMERA_POSITION - there) * lift;
+    float reach = 0.5 * perPixel * length(CAMERA_POSITION - here);
+    int corner = int(UV0.x + 0.5);
+    if (corner < 2) {
+        // Square to the line of sight at the edge's middle.
+        vec3 side = cross(there - here, CAMERA_POSITION - (here + there) * 0.5);
+        float size = length(side);
+        side = size > 1e-12 ? side / size : vec3(0.0);
+        here += side * edgeWidth * reach * (corner == 0 ? 1.0 : -1.0);
+    } else {
+        vec3 right = vec3(VIEW_MATRIX[0][0], VIEW_MATRIX[1][0], VIEW_MATRIX[2][0]);
+        vec3 up = vec3(VIEW_MATRIX[0][1], VIEW_MATRIX[1][1], VIEW_MATRIX[2][1]);
+        float across = corner == 3 || corner == 4 ? 1.0 : -1.0;
+        float along = corner >= 4 ? 1.0 : -1.0;
+        // Squares lie over the edges that meet at them.
+        here += (CAMERA_POSITION - here) * 0.002;
+        here += (right * across + up * along) * vertexSize * reach;
+    }
+    POSITION = VIEWPROJECTION_MATRIX * vec4(here, 1.0);
+}

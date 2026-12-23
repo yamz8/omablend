@@ -8,6 +8,11 @@ import Omablend
 // scene's lights are, and they add to it (a scene's own sun is a second
 // sun). The viewport's material preview and the render both use it.
 Q3D.DirectionalLight {
+    // How the shadows suit the scene's size, a Backend's shadowFit (see
+    // shadowfit.h).
+    property var fit: ({scale: 1, sun: 1})
+    readonly property real unit: fit.scale
+    readonly property real edge: fit.scale * fit.sun
     // The StudioEnvironment it belongs to.
     required property var environment
     // A render casts its shadows; the viewport doesn't need to.
@@ -27,9 +32,9 @@ Q3D.DirectionalLight {
     // still start at what casts them.
     shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
     shadowFactor: 75
-    shadowBias: 0.12
-    shadowMapFar: 60
-    pcfFactor: 0.03
+    shadowBias: 0.12 * edge
+    shadowMapFar: 60 * unit
+    pcfFactor: 0.03 * edge
     softShadowQuality: Q3D.Light.PCF16
 
     // Only for its colour and brightness, which need no bake.

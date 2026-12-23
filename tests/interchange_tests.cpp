@@ -64,7 +64,7 @@ public:
     void openScene(const QString &folder) override { asked << "open", suggested << folder; }
     void saveScene(const QString &path) override { asked << "save", suggested << path; }
     void exportObj(const QString &path) override { asked << "obj", suggested << path; }
-    void importObj(const QString &folder) override { asked << "import", suggested << folder; }
+    void importModel(const QString &folder) override { asked << "import", suggested << folder; }
     void exportGltf(const QString &path) override { asked << "glb", suggested << path; }
     void exportStl(const QString &path) override { asked << "stl", suggested << path; }
 
@@ -771,7 +771,7 @@ private slots:
         backend.add("cube");
         QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
         const State before(backend);
-        QVERIFY(!backend.importObj(dir.filePath("bad.obj")));
+        QVERIFY(!backend.importModel(dir.filePath("bad.obj")));
         QVERIFY(State(backend) == before);
         QCOMPARE(int(backend.errorKind().kind), kind);
         QCOMPARE(backend.errorKind().args.first(), QString("bad.obj"));
@@ -785,7 +785,7 @@ private slots:
         Backend backend;
         backend.add("cube");
         const State before(backend);
-        QVERIFY(!backend.importObj(dir.filePath("missing.obj")));
+        QVERIFY(!backend.importModel(dir.filePath("missing.obj")));
         QVERIFY(State(backend) == before);
         QCOMPARE(backend.errorKind().kind, SceneError::ReadFailed);
         QVERIFY(backend.error().startsWith("Could not open missing.obj"));
@@ -802,7 +802,7 @@ private slots:
         Backend backend;
         backend.add("cube");
         const State before(backend);
-        QVERIFY(!backend.importObj(huge.fileName()));
+        QVERIFY(!backend.importModel(huge.fileName()));
         QVERIFY(State(backend) == before);
         QCOMPARE(backend.errorKind().kind, SceneError::ImportTooLarge);
         QCOMPARE(backend.error(), QString("huge.obj is larger than 64 MB, more than Omablend imports."));
@@ -820,7 +820,7 @@ private slots:
         const int cube = backend.add("cube");
         QVERIFY(backend.saveAs(dir.filePath("scene.omablend")));
         QSignalSpy counted(&backend, &Backend::countChanged);
-        QVERIFY(backend.importObj(dir.filePath("boxes.obj")));
+        QVERIFY(backend.importModel(dir.filePath("boxes.obj")));
         QCOMPARE(counted.count(), 1);
         QCOMPARE(backend.count(), 3);
         QCOMPARE(backend.objects()[0].id, cube);
@@ -844,7 +844,7 @@ private slots:
         Backend backend;
         const int cube = backend.add("cube");
         backend.previewTransform(cube, {1, 0, 0}, {}, {1, 1, 1});
-        QVERIFY(backend.importObj(dir.filePath("boxes.obj")));
+        QVERIFY(backend.importModel(dir.filePath("boxes.obj")));
         // The drag became its own step before the import's.
         QCOMPARE(undoSteps(backend), 3);
         backend.undo();
@@ -853,7 +853,7 @@ private slots:
 
         backend.select(cube);
         backend.setEditing(true);
-        QVERIFY(backend.importObj(dir.filePath("boxes.obj")));
+        QVERIFY(backend.importModel(dir.filePath("boxes.obj")));
         QVERIFY(!backend.editing());
     }
 
@@ -872,7 +872,7 @@ private slots:
         }
         QVERIFY(scene.exportObj(dir.filePath("round.obj")));
         Backend back;
-        QVERIFY(back.importObj(dir.filePath("round.obj")));
+        QVERIFY(back.importModel(dir.filePath("round.obj")));
         QCOMPARE(back.count(), scene.count());
         for (int o = 0; o < scene.count(); ++o) {
             const SceneObject &before = scene.objects()[o];
@@ -1273,7 +1273,7 @@ private slots:
         QVERIFY(write(dir.filePath("bad.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 7\n"));
         Backend backend;
         connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);
-        QVERIFY(!backend.importObj(dir.filePath("bad.obj")));
+        QVERIFY(!backend.importModel(dir.filePath("bad.obj")));
         QCOMPARE(backend.error(), QString("bad.obj: linje 4 nævner et punkt, som filen ikke har."));
         QSignalSpy errorChanged(&backend, &Backend::errorChanged);
         QVERIFY(write(language, "en\n"));
@@ -1367,7 +1367,7 @@ private slots:
 
         // One, in Danish.
         QVERIFY(write(w.path("fold.obj"), "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\nf 1 2 2\n"));
-        QVERIFY(w.backend.importObj(w.path("fold.obj")));
+        QVERIFY(w.backend.importModel(w.path("fold.obj")));
         QCOMPARE(w.backend.notice(), QString("1 face of fold.obj folds back on itself and was left out."));
         QVERIFY(write(w.path("language"), "da\n"));
         QTRY_COMPARE(w.item("statusNotice")->property("text").toString(),
@@ -1376,7 +1376,7 @@ private slots:
         // afterwards doesn't bring it back when it clears.
         w.backend.undo();
         QVERIFY(w.backend.notice().isEmpty());
-        QVERIFY(w.backend.importObj(w.path("fold.obj")));
+        QVERIFY(w.backend.importModel(w.path("fold.obj")));
         QVERIFY(!w.backend.notice().isEmpty());
         QVERIFY(!w.backend.open(w.path("missing.omablend")));
         QVERIFY(w.backend.notice().isEmpty());
@@ -1408,7 +1408,7 @@ private slots:
         QVERIFY(w.backend.importing());
         QVERIFY(!w.idle());
         QVERIFY(w.item("statusNotice")->isVisible());
-        QCOMPARE(w.item("statusNotice")->property("text").toString(), QString("Reading the OBJ file…"));
+        QCOMPARE(w.item("statusNotice")->property("text").toString(), QString("Reading the file…"));
         QTRY_VERIFY(w.idle());
         QVERIFY(!w.item("statusNotice")->isVisible());
         QCOMPARE(w.backend.count(), 3);

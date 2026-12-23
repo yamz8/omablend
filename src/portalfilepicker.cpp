@@ -129,17 +129,23 @@ void PortalFilePicker::exportObj(const QString &suggestedPath) {
     requestFile(QStringLiteral("SaveFile"), tr("Export OBJ"), options);
 }
 
-void PortalFilePicker::importObj(const QString &folder) {
-    const PortalFileFilter obj{tr("Wavefront OBJ"), {{0, QStringLiteral("*.obj")}, {0, QStringLiteral("*.OBJ")}}};
+void PortalFilePicker::importModel(const QString &folder) {
+    const PortalFileFilter models{tr("3D models"),
+                                  {{0, QStringLiteral("*.glb")},
+                                   {0, QStringLiteral("*.gltf")},
+                                   {0, QStringLiteral("*.obj")},
+                                   {0, QStringLiteral("*.GLB")},
+                                   {0, QStringLiteral("*.GLTF")},
+                                   {0, QStringLiteral("*.OBJ")}}};
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Import"));
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("multiple"), false);
     options.insert(QStringLiteral("current_folder"), portalPathBytes(folder));
     options.insert(QStringLiteral("filters"),
-                   QVariant::fromValue(PortalFileFilters{obj, {tr("All files"), {{0, QStringLiteral("*")}}}}));
-    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(obj));
-    requestFile(QStringLiteral("OpenFile"), tr("Import OBJ"), options);
+                   QVariant::fromValue(PortalFileFilters{models, {tr("All files"), {{0, QStringLiteral("*")}}}}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(models));
+    requestFile(QStringLiteral("OpenFile"), tr("Import a model"), options);
 }
 
 void PortalFilePicker::openEnvironmentImage(const QString &folder) {

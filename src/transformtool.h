@@ -6,8 +6,10 @@
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QVector>
+#include <optional>
 
 #include "backend.h"
+#include "meshedit.h"
 #include "meshes.h"
 #include "orbitcamera.h"
 
@@ -38,11 +40,19 @@ class TransformTool : public QObject {
     // no axis is locked).
     Q_PROPERTY(QVector3D origin READ origin NOTIFY modeChanged)
     Q_PROPERTY(QVector3D axisDirection READ axisVector NOTIFY modeChanged)
+    // The exact amount typed so far ("-1.5"): units for a grab, degrees for
+    // a rotation, times for a scale. Empty while the pointer decides.
+    Q_PROPERTY(QString typed READ typed NOTIFY typedChanged)
+    // How wide the inset or bevel is, in scene units, and how many segments
+    // the bevel has or loops the cut makes; typing in a cut sets that.
+    Q_PROPERTY(double amount READ amount NOTIFY typedChanged)
+    Q_PROPERTY(int pieces READ pieces NOTIFY typedChanged)
 
 public:
     static constexpr float gridStep = 0.25f;
     static constexpr float angleStep = 15;
     static constexpr float scaleStep = 0.1f;
+    static constexpr float shapeStep = 0.05f;
 
     explicit TransformTool(QObject *parent = nullptr);
 
@@ -54,6 +64,9 @@ public:
     QString axis() const { return m_axis; }
     QVector3D origin() const { return m_startPosition; }
     QVector3D axisVector() const;
+    QString typed() const { return m_typed; }
+    double amount() const { return m_amount; }
+    int pieces() const { return m_pieces; }
 
     // Selects the object under a pixel alone, or clears the selection when
     // there is none; with toggle, adds it to the selection or takes it out,
@@ -81,6 +94,16 @@ public:
     // with nothing done, when there is nothing to extrude.
     Q_INVOKABLE bool extrude(const QPointF &pointer, bool pointerKnown = true);
 
+    // Edit mode's shaping tools, each driven by the pointer and typed amounts
+    // as a transform is: "inset" draws a border inside the selected faces,
+    // wider as the pointer nears their middle; "bevel" cuts the selected
+    // edges back, wider as it leaves theirs; and "cut" cuts across the ring
+    // of quads at the one selected edge, or else the edge under the pointer,
+    // sliding along it. Returns false, with nothing done, where there is
+    // nothing that can be shaped so.
+    Q_INVOKABLE bool shape(const QString &mode, const QPointF &pointer, bool pointerKnown = true);
+    // More (or, below 0, fewer) of a bevel's segments or a cut's loops.
+    Q_INVOKABLE void adjust(int steps);
     // Starts transforming the selected objects (in edit mode, the selected
     // elements), or switches an active transform to another mode from where
     // it began. The pointer is where
@@ -93,6 +116,12 @@ public:
     Q_INVOKABLE void move(const QPointF &pointer, bool snap = false);
     // Locks to an axis; the axis already locked unlocks.
     Q_INVOKABLE void toggleAxis(const QString &axis);
+    // A key of a typed amount: a digit, "." (or ","), "-" to turn it the
+    // other way at any time, or "back". From the first digit the amount is
+    // the one typed, wherever the pointer goes. A grab with no axis locked
+    // goes along X, as a number needs one; edit mode's scale may be 0, which
+    // flattens, but objects keep a size, and nothing scales by less than 0.
+    Q_INVOKABLE void type(const QString &key);
     Q_INVOKABLE void confirm();
     Q_INVOKABLE void cancel();
 
@@ -100,11 +129,16 @@ signals:
     void cameraChanged();
     void sceneChanged();
     void modeChanged();
+    void typedChanged();
 
 private:
     void frameObjects(const QVector<SceneObject> &objects);
     Backend *backend() const;
     void apply();
+    std::optional<float> typedAmount() const;
+    bool shaping() const { return m_mode == "inset" || m_mode == "bevel" || m_mode == "cut"; }
+    bool applyShape();
+    void setTyped(const QString &typed);
     void finish();
     void sceneChangedUnderneath();
     void applyToMesh(const QVector3D &delta, const QQuaternion &turn, float factor);
@@ -114,6 +148,13 @@ private:
     QPointer<Backend> m_backend;
     QString m_mode;
     QString m_axis;
+    QString m_typed;
+    // A shaping tool's own: what it works on, and what it last gave.
+    QSet<int> m_shapeFaces;
+    QSet<MeshEdge> m_shapeEdges;
+    MeshEdge m_cutEdge;
+    float m_amount = 0;
+    int m_pieces = 1;
     // The object in edit mode, or the objects transformed together, in
     // list order, each with where it began; and their centre.
     int m_id = -1;

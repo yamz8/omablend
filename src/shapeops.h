@@ -1,0 +1,26 @@
+#pragma once
+
+#include <QJsonObject>
+#include <optional>
+
+#include "backend.h"
+
+// The modelling operations of `omablend edit` that make or change a shape:
+// lathe, extrude, sweep and import make objects, and bevel, inset,
+// extrudeFaces and boolean change them. sceneops.cpp declares their fields
+// beside every other operation's and checks them; here they are done.
+
+// The mesh a lathe, extrude or sweep operation describes, or nothing, with
+// why in *error.
+std::optional<PolyMesh> shapeFrom(const QJsonObject &op, QString *error);
+// A bevel, inset or extrudeFaces operation on one object.
+bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error);
+// Joins objects into the first, or cuts it by them.
+bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how,
+                    QString *error);
+// The ids of the objects a file added.
+bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStringList *leftOut, QString *error);
+
+// The shapes of the fields only these take: why is what would be accepted.
+bool isPoints2(const QJsonValue &value, int atLeast);
+bool isPoints3(const QJsonValue &value, int atLeast);
