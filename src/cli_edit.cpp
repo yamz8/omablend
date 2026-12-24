@@ -10,6 +10,7 @@
 
 #include "backend.h"
 #include "changepicture.h"
+#include "pictureregion.h"
 #include "livesession.h"
 #include "scenefile.h"
 #include "scenelock.h"
@@ -29,7 +30,8 @@ QString help() {
            "all or none: the first that can't be done stops the batch and nothing is written. The scene is\n"
            "saved over itself, or to --out. --new starts an empty scene, for a file that doesn't exist yet;\n"
            "--dry-run applies the batch and reports it but writes nothing. --picture draws the scene before and\n"
-           "after side by side, framed on what changed, with --dry-run too; it needs a GPU. Exits 0, or 1 with the reason on\n"
+           "after side by side, framed on what changed, with --dry-run too; it needs a GPU. --camera NAME has it show what that\n"
+           "camera sees instead, and --region x,y,w,h that part of it (shares of the picture, 0 to 1). Exits 0, or 1 with the reason on\n"
            "stderr (and as JSON with --json).\n\n"
            "Operations and their fields (omablend edit --ops-help for types, ranges and examples):\n"
          + opsSummary()
@@ -81,6 +83,8 @@ int editCommand(const QStringList &arguments) {
             for (auto it = extra.begin(); it != extra.end(); ++it)
                 result.insert(it.key(), it.value());
             print(result);
+    parser.addOption({"camera", "Have the picture show what this camera sees, by its index or name after the edit", "ref"});
+    parser.addOption({"region", "Have the picture show this part of what the camera sees", "x,y,w,h"});
         }
         print(stderr, message);
         return 1;
@@ -92,7 +96,17 @@ int editCommand(const QStringList &arguments) {
             return;
         const QString path = parser.value("picture");
         QString error;
-        if (drawChange(before, after, diffScenes(SceneState::of(*before), SceneState::of(*after)), path, &error))
+        ChangeLook look;
+        parseRegion(parser.value("region"), &look.region);
+        if (parser.isSet("camera")) {
+            const int row = resolveObject(after->storedObjects(), parser.value("camera"), &error);
+            if (row < 0 || !after->storedObjects()[row].isCamera()) {
+                result->insert("pictureError", row < 0 ? "--camera: " + error : QString("--camera: that is no camera."));
+                return;
+            }
+            look.camera = after->storedObjects()[row].key;
+        }
+        if (drawChange(before, after, diffScenes(SceneState::of(*before), SceneState::of(*after)), path, &error, look))
             result->insert("picture", QFileInfo(path).absoluteFilePath());
         else
             result->insert("pictureError", error);
@@ -178,6 +192,11 @@ int editCommand(const QStringList &arguments) {
     const QString file = QFileInfo(path).absoluteFilePath();
     const bool fresh = parser.isSet("new");
 
+    for (const char *option : {"camera", "region"})
+        if (parser.isSet(option) && !parser.isSet("picture"))
+            return failWith(QString("--%1 is for the picture; name one with --picture out.png.").arg(option));
+    if (QRectF region; parser.isSet("region") && !parseRegion(parser.value("region"), &region))
+        return failWith(regionAdvice());
     // The scene, before the operations, so a scene that can't be opened is
     // said before a batch that may be long.
     // While a window has it open, the scene is the window's.

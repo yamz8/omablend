@@ -1006,7 +1006,8 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
 - Colours in the tiles other than the camera's are shaded per object so
   neighbours separate; only the camera tile shows true colours.
 - An object hidden behind an identical one (a leg behind a leg) shows only
-  from the other side or in a close-up: `--object <ref>` (repeatable) frames
+  from the other side or in a close-up; glass (`transmission` from 0.5) is
+see-through and hides nothing: `--object <ref>` (repeatable) frames
   the views on those objects, `--collection <name>` on what is in one, and
   `--views front,right,back,left,persp`
   chooses the sides.
@@ -1033,6 +1034,9 @@ omablend variant take room.omablend cosy --only Lamp --only Sofa
 omablend variant drop room.omablend cosy                   # to the trash
 ```
 
+- `look` takes `--size 512x512` and `--no-labels`, which leaves the outlines
+  out too. What was added, moved or reshaped is outlined, things that belong
+  together by one box; what only looks different is left for the picture to show.
 - The scene may be worked on meanwhile. Taking keeps what each side alone
   changed since the variant was made, field by field: a chair the person moved
   and the variant coloured is both. New objects keep their ids.

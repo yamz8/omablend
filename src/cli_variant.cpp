@@ -26,8 +26,9 @@ QString help() {
            "      other, for edit, look, render and the rest.\n"
            "  list <scene>\n"
            "      The variants, each with its note and what it changed.\n"
-           "  look <scene> <out.png> [<name>...] [--views persp,front]\n"
-           "      The scene and its variants, or those named, side by side at one scale; needs a GPU.\n"
+           "  look <scene> <out.png> [<name>...] [--views persp,front] [--size 512x512] [--no-labels]\n"
+           "      The scene and its variants, or those named, side by side at one scale; needs a GPU. What was\n"
+           "      added, moved or reshaped is outlined, things that belong together as one; --no-labels has no outlines.\n"
            "  diff <scene> <name>\n"
            "      What taking it would change in the scene as it is now.\n"
            "  take <scene> <name> [--only <object>]... [--prefer scene|variant] [--dry-run]\n"
@@ -58,6 +59,8 @@ int variantCommand(const QStringList &arguments) {
     parser.addOption({"note", "What it is for, in a few words", "text"});
     parser.addOption({"from", "Begin as another variant is", "variant"});
     parser.addOption({"views", "Which views the picture has", "list"});
+    parser.addOption({"size", "Each tile's size in the picture", "WxH"});
+    parser.addOption({"no-labels", "Outline nothing in the picture"});
     parser.addOption({"only", "Take only this object; may be repeated", "object"});
     parser.addOption({"prefer", "Whose to go by where both changed one thing: scene or variant", "side"});
     parser.addOption({"dry-run", "Say what would be done and do nothing"});
@@ -75,7 +78,7 @@ int variantCommand(const QStringList &arguments) {
         return failWith(parser.errorText() + ". See omablend variant --help.");
     const QStringList given = parser.positionalArguments();
     const QString what = given.value(0);
-    static const QHash<QString, QStringList> takes{{"new", {"note", "from"}}, {"list", {}}, {"look", {"views"}}, {"diff", {}},
+    static const QHash<QString, QStringList> takes{{"new", {"note", "from"}}, {"list", {}}, {"look", {"views", "size", "no-labels"}}, {"diff", {}},
                                                    {"take", {"only", "prefer", "dry-run"}}, {"update", {"prefer"}}, {"drop", {}}};
     if (!takes.contains(what))
         return failWith(QString("\"%1\" is nothing to do with a variant: use new, list, look, diff, take, update or drop.").arg(what));
@@ -178,15 +181,18 @@ int variantCommand(const QStringList &arguments) {
             const QJsonObject diff = diffScenes(open.begun, open.now);
             versions << SceneVersion{scenes.back().get(), one + ": " + changedText(diff), diff};
         }
-        QStringList views{"persp"};
+        VersionsLook look;
+        look.outlines = !parser.isSet("no-labels");
+        if (parser.isSet("size") && !parseTile(parser.value("size"), &look.tile, &error))
+            return failWith(error);
         if (parser.isSet("views")) {
             bool camera = true;
             for (const SceneVersion &one : std::as_const(versions))
                 camera = camera && one.scene->activeCameraId() >= 0;
-            if (!parseLookViews(parser.value("views"), camera, &views, &error))
+            if (!parseLookViews(parser.value("views"), camera, &look.views, &error))
                 return failWith(error);
         }
-        if (!drawVersions(versions, name, &error, views))
+        if (!drawVersions(versions, name, &error, look))
             return failWith(error, {{"file", file}});
         result.insert("picture", QFileInfo(name).absoluteFilePath());
         result.insert("shows", QJsonArray::fromStringList(QStringList{QString()} + names));

@@ -231,10 +231,25 @@ LookView perspectiveView(const LookBox &box, const LookBox &scene, const QSize &
     return view;
 }
 
+bool parseTile(const QString &text, QSize *tile, QString *error) {
+    constexpr int least = 160, caption = 24, most = 2048;
+    const QStringList parts = text.split('x');
+    bool w = false, h = false;
+    const QSize size(parts.value(0).toInt(&w), parts.value(1).toInt(&h));
+    if (parts.size() != 2 || !w || !h || size.width() < least || size.height() < least + caption || size.width() > most || size.height() > most) {
+        *error = QString("--size takes each tile's width and height, %1 to %2 (the height at least %3, for the caption), like 512x512.")
+                     .arg(least).arg(most).arg(least + caption);
+        return false;
+    }
+    *tile = size;
+    return true;
+}
+
 LookView cameraView(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double renderAspect,
-                    const QSize &picture, const LookBox &scene) {
+                    const QSize &picture, const LookBox &scene, const QRectF &region) {
     LookView view;
     view.name = "camera";
+    view.region = region;
     view.orthographic = false;
     view.position = position;
     view.rotation = QQuaternion::fromEulerAngles(rotation);
@@ -243,10 +258,11 @@ LookView cameraView(const QVector3D &position, const QVector3D &rotation, double
     view.clipFar = 500;
     Q_UNUSED(scene);
     // As large as fits at the render's aspect, centred.
-    int width = picture.width(), height = int(std::round(width / renderAspect));
+    const double aspect = renderAspect * region.width() / region.height();
+    int width = picture.width(), height = std::max(1, int(std::round(width / aspect)));
     if (height > picture.height()) {
         height = picture.height();
-        width = int(std::round(height * renderAspect));
+        width = std::max(1, int(std::round(height * aspect)));
     }
     view.area = QRect((picture.width() - width) / 2, (picture.height() - height) / 2, width, height);
     return view;
@@ -269,10 +285,12 @@ QPointF projectToTile(const LookView &view, const QVector3D &point, bool *inFron
     if (!front)
         return area.center();
     const double half = std::tan(qDegreesToRadians(view.fieldOfView) / 2);
-    const double aspect = area.width() / area.height();
+    const QRectF &part = view.region;
+    const double aspect = area.width() / area.height() * part.height() / part.width();
     const double x = local.x() / -local.z() / (half * aspect);
     const double y = local.y() / -local.z() / half;
-    return {area.left() + (x + 1) / 2 * area.width(), area.top() + (1 - y) / 2 * area.height()};
+    return {area.left() + ((x + 1) / 2 - part.x()) / part.width() * area.width(),
+            area.top() + ((1 - y) / 2 - part.y()) / part.height() * area.height()};
 }
 
 double unitsPerPixel(const LookView &view) { return view.orthographic ? 1 / view.pixelsPerUnit : 0; }
@@ -449,7 +467,7 @@ QVector<LookSolid> lookSolids(const QVector<SceneObject> &objects) {
             alike << Shape{mesh, triangulate(mesh, Shading::Smooth)};
             known = alike.cend() - 1;
         }
-        solids << LookSolid{row, known->triangles, objectTransform(object), objectBox(object)};
+        solids << LookSolid{row, known->triangles, objectTransform(object), objectBox(object), object.material.transmission >= 0.5};
     }
     return solids;
 }
@@ -577,7 +595,7 @@ QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookM
         const float limit = own >= 0 ? own : reach;
         const float before = limit - 1e-4f * qMax(1.0f, limit);
         behind << tree.any([&](const LookBox &box) { return meetsBox(ray, box, before); }, [&](int i) {
-            if (solids[i].row == mark.index)
+            if (solids[i].row == mark.index || solids[i].clear)
                 return false;
             const float t = rayHitsMesh(ray, solids[i].mesh, solids[i].transform);
             return t >= 0 && t < before;
@@ -605,7 +623,7 @@ QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view) {
         return Corner{width / 2.0 + local.x() * scale, height / 2.0 - local.y() * scale,
                       view.orthographic ? local.z() : 1.0 / -local.z()};
     };
-    const auto fill = [&](const Corner &a, const Corner &b, const Corner &c, int row) {
+    const auto fill = [&](const Corner &a, const Corner &b, const Corner &c, const LookSolid &solid) {
         const double area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if (area == 0 || !std::isfinite(area))
             return;
@@ -627,8 +645,10 @@ QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view) {
                     continue;
                 const float near = float(wa * a.near + wb * b.near + wc * c.near);
                 const int at = y * width + x;
-                if (near > nearAt[at])
-                    nearAt[at] = near, rowAt[at] = row;
+                // Glass has every other pixel, and what is behind it the rest,
+                // as both are seen.
+                if (near > nearAt[at] && !(solid.clear && (x + y) % 2))
+                    nearAt[at] = near, rowAt[at] = solid.row;
             }
         }
     };
@@ -650,7 +670,7 @@ QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view) {
             if (behindEye == 3)
                 continue;
             if (behindEye == 0) {
-                fill(onScreen(*corners[0]), onScreen(*corners[1]), onScreen(*corners[2]), solid.row);
+                fill(onScreen(*corners[0]), onScreen(*corners[1]), onScreen(*corners[2]), solid);
                 continue;
             }
             // Cut where it passes behind the eye, as a room's floor does
@@ -668,7 +688,7 @@ QVector<int> rowsSeen(const QVector<LookSolid> &solids, const LookView &view) {
                 }
             }
             for (int k = 2; k < count; ++k)
-                fill(cut[0], cut[k - 1], cut[k], solid.row);
+                fill(cut[0], cut[k - 1], cut[k], solid);
         }
     }
     return rows;

@@ -28,8 +28,6 @@ void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintab
 // on three columns and two rows make a sheet of 1152 by 768.
 constexpr int defaultTile = 384;
 constexpr int captionHeight = 24;
-constexpr int minTile = 160;
-constexpr int maxTile = 2048;
 
 // Numbers as short as they are exact: 0.1, not 0.10000000000000001.
 double tidy(double value, int decimals) { return QString::number(value, 'f', decimals).toDouble(); }
@@ -85,19 +83,8 @@ int lookCommand(const QStringList &arguments) {
         return fail("The output would be written over the scene: name another .png.");
 
     QSize tile(defaultTile, defaultTile);
-    if (parser.isSet("size")) {
-        const QStringList parts = parser.value("size").split('x');
-        bool w = false, h = false;
-        const int width = parts.value(0).toInt(&w), height = parts.value(1).toInt(&h);
-        if (parts.size() != 2 || !w || !h || width < minTile || height < minTile + captionHeight || width > maxTile
-            || height > maxTile)
-            return fail(QString("--size takes each tile's width and height, %1 to %2 (the height at least %3, for the "
-                                "caption), like 512x512.")
-                            .arg(minTile)
-                            .arg(maxTile)
-                            .arg(minTile + captionHeight));
-        tile = QSize(width, height);
-    }
+    if (QString error; parser.isSet("size") && !parseTile(parser.value("size"), &tile, &error))
+        return fail(error);
     int frame = 0;
     if (parser.isSet("frame")) {
         bool number = false;
