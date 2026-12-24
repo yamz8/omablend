@@ -50,8 +50,9 @@ It does:
   what is behind it. They need no GPU and no display. Sheen and light under
   the surface show only here: the window's renderer has neither, though it
   does have the clear coat.
-- glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
-  glTF (`.glb`) and STL. A glTF brings its textures, and takes them along.
+- glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
+  glTF (`.glb`) and STL. A glTF or FBX brings its textures, and a glTF
+  takes them along.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
@@ -344,7 +345,7 @@ panel gives it vertices, edges and faces to edit instead.
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` | Export as OBJ, glTF, or STL |
-| `Ctrl+I` | Import a glTF or OBJ |
+| `Ctrl+I` | Import a glTF, FBX or OBJ |
 | `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
@@ -358,7 +359,7 @@ omablend edit scene.omablend --ops ops.json    # change it by a JSON list of ope
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
-omablend import model.glb model.omablend       # a glTF or OBJ as a new scene
+omablend import model.glb model.omablend       # a glTF, FBX or OBJ as a new scene
 omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
@@ -394,11 +395,13 @@ laid over its background colour, since MP4 has no alpha. Progress goes to
 stderr, and `--json` lists every file written. An export to `.glb` carries
 the animation too, every moving object baked a key per frame.
 
-Importing a glTF brings each material's colour, normal and roughness images.
+Importing a glTF or an FBX brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so
 the two can be moved together. In a window whose scene isn't saved yet they
 wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
-undone first leaves nothing behind.
+undone first leaves nothing behind. An FBX comes in Y up and in metres, with
+its objects parented as they were; its animation, bones and skins are left
+out, and the import says so.
 
 ## Building and testing
 
@@ -420,9 +423,12 @@ they check the scene, the window and its keys rather than pixels.
   desktop), so `DISPLAY` must be set, and it fails rather than write a blank
   picture.
 - A render is at most 4096 pixels on a side.
-- An OBJ import is at most 64 MiB.
+- An OBJ import is at most 64 MiB, and a glTF or FBX 256 MiB with its images
+  and a million faces.
 - Translations are English and Danish.
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). FBX files are read by
+[ufbx](https://github.com/ufbx/ufbx), whose own licence is in
+[third_party/ufbx](third_party/ufbx/LICENSE).

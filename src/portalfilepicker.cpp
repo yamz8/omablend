@@ -133,9 +133,11 @@ void PortalFilePicker::importModel(const QString &folder) {
     const PortalFileFilter models{tr("3D models"),
                                   {{0, QStringLiteral("*.glb")},
                                    {0, QStringLiteral("*.gltf")},
+                                   {0, QStringLiteral("*.fbx")},
                                    {0, QStringLiteral("*.obj")},
                                    {0, QStringLiteral("*.GLB")},
                                    {0, QStringLiteral("*.GLTF")},
+                                   {0, QStringLiteral("*.FBX")},
                                    {0, QStringLiteral("*.OBJ")}}};
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Import"));

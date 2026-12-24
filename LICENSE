@@ -5,6 +5,9 @@ Copyright (c) 2026 z8
 Starter files from the Omarchy app templates (Omacut, Monologue, and the other
 Omarchy apps), Copyright (c) David Heinemeier Hansson, under the same license.
 
+The FBX reader in third_party/ufbx, Copyright (c) 2020 Samuli Raivio, is under
+the license beside it, MIT or public domain.
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

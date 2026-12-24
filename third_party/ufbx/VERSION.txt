@@ -1,0 +1,15 @@
+ufbx, a reader of FBX files, by Samuli Raivio
+https://github.com/ufbx/ufbx
+
+Version 0.25.0, tag v0.25.0, commit 29903ab594e6c569e41ec1bf683aff23a5356116.
+Taken from https://github.com/ufbx/ufbx/archive/refs/tags/v0.25.0.tar.gz
+
+ufbx.c, ufbx.h and LICENSE are the release's own, unchanged. The licence is
+MIT or public domain, whichever one prefers. To move to a newer version, put
+its three files in place of these, change this note, and run
+fbximport_tests.
+
+sha256:
+fec0fc4fc19b5448bda73107a55ad3a64f84a05db87137f00d1cb06e77216f97  ufbx.c
+8143498efaf5d79b78366e1c5017cf6a43302b0d3f80837d051530571ba9ce65  ufbx.h
+0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391  LICENSE
