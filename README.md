@@ -32,6 +32,8 @@ It does:
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
   automatic shading.
 - Solid, wireframe and material preview views.
+- Scenes of many thousands of objects: like ones are drawn together, and far
+  ones with fewer triangles.
 - Sun, point and spot lights, and cameras; looking through the active camera.
 - Rendering the camera's view to PNG, with the materials, shadows, ambient
   occlusion and a glow around emissive objects.

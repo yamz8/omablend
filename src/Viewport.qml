@@ -119,12 +119,7 @@ Item {
     // A line in the wireframe: the object's own colour, taken halfway to the
     // theme's foreground when it is too near the background to see, as a
     // light grey or yellow is on a light theme, so it keeps its hue.
-    function wireColor(color) {
-        const lightness = c => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
-        if (Math.abs(lightness(color) - lightness(theme.background)) >= 0.3)
-            return color
-        return Qt.tint(color, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.55))
-    }
+    function wireColor(color) { return groups.wireColor(color) }
 
     // Which lights the view is lit by. The solid and wireframe views always
     // use the built-in studio lighting, so modelling looks the same whatever
@@ -301,6 +296,22 @@ Item {
     Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
     Shortcut { sequence: "Backspace"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
 
+    ObjectGroups {
+        id: groups
+        objectName: "groups"
+        scene: backend
+        camera: orbit
+        // What is out of view still casts its shadow into it.
+        cull: !viewport.sceneLights
+        apart: backend.editing ? backend.selectedId : -1
+        wires: viewport.viewMode === "wireframe"
+        background: theme.background
+        foreground: theme.foreground
+        accent: theme.accent
+    }
+
+    readonly property ObjectGroups objectGroups: groups
+
     Q3D.View3D {
         id: view
         objectName: "sceneView"
@@ -396,7 +407,7 @@ Item {
         // draws them instead.
         Q3D.Repeater3D {
             objectName: "meshObjects"
-            model: backend
+            model: groups.singles
             delegate: Q3D.Model {
                 required property string itemKind
                 required property var itemMesh
@@ -480,6 +491,22 @@ Item {
                             : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45))
                     }
                 }
+            }
+        }
+
+        GroupedObjects {
+            groups: viewport.objectGroups
+            viewMode: viewport.viewMode
+        }
+        // The selection's boxes round the objects among those.
+        Q3D.Model {
+            visible: groups.boxes.count > 0 && !backend.editing
+            castsShadows: false
+            geometry: SelectionBoxGeometry { unit: true }
+            instancing: groups.boxes
+            materials: Q3D.PrincipledMaterial {
+                lighting: Q3D.PrincipledMaterial.NoLighting
+                baseColor: "white"
             }
         }
 

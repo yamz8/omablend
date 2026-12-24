@@ -930,7 +930,10 @@ private:
 
     const SceneIndex &known() const;
     void tell(int row);
+    void tellPlaced(QVector<int> rows);
     // The objects put in their rows, each told of as changed.
+    void tellMany(const std::function<void()> &work);
+    void removeRowsOf(const QVector<int> &rows);
     void putRows(const QMap<int, SceneObject> &made);
     bool changeLinks(const QMap<int, SceneObject> &made);
     void followLinks(int row);
@@ -939,9 +942,10 @@ private:
     const SceneObject *editedStored() const;
     void changed(int row);
     QString freshName(const QString &kind) const;
-    QString copyName(const QString &name) const;
+    QString copyName(const QString &name, QHash<QString, int> *tried = nullptr) const;
     QString uniqueName(const QString &base) const;
     void insert(int row, const SceneObject &object);
+    void insert(int row, QVector<SceneObject> objects);
     // The scene as it stands; and the same for an undo step, which is empty
     // where no history is kept.
     Snapshot whole() const;
@@ -986,7 +990,7 @@ private:
     void pruneSelection();
     void restore(const Snapshot &target);
     void replaceAll(const QVector<SceneObject> &objects);
-    void updateDirty();
+    void updateDirty(bool saved = false);
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
     void checkElements();
     void trimElements();
@@ -1004,6 +1008,7 @@ private:
     void startImport(const QString &path);
     bool applyImport(const ObjImport &result);
     void updateStage();
+    void settleStage();
     void restoreRender(const RenderSettings &render);
     // Changes the stored object, given what it shows and the current frame,
     // and says whether it did.
@@ -1017,6 +1022,10 @@ private:
     QVector<SceneObject> m_objects;
     mutable SceneIndex m_index;
     bool m_batch = false;
+    // While many objects are changed: see tellMany().
+    bool m_many = false, m_materialStale = false;
+    // Whether a light or a camera has come or gone: see settleStage().
+    bool m_restage = false;
     bool m_stageStale = false;
     // How many shared the panel's object's mesh and material when it last heard.
     QPair<int, int> m_sharedSeen;

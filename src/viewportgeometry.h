@@ -87,6 +87,10 @@ class SelectionBoxGeometry : public QQuick3DGeometry {
     Q_PROPERTY(QVector3D objectScale READ objectScale WRITE setObjectScale NOTIFY objectScaleChanged)
 
 public:
+    // A box one unit across round the origin, whatever the mesh.
+    Q_PROPERTY(bool unit READ unit WRITE setUnit NOTIFY unitChanged)
+    bool unit() const { return m_unit; }
+    void setUnit(bool unit);
     explicit SelectionBoxGeometry(QQuick3DObject *parent = nullptr) : QQuick3DGeometry(parent) {}
 
     QVariant mesh() const { return QVariant::fromValue(m_mesh); }
@@ -97,12 +101,14 @@ public:
 signals:
     void meshChanged();
     void objectScaleChanged();
+    void unitChanged();
 
 private:
     void rebuild();
 
     PolyMesh m_mesh;
     QVector3D m_scale{1, 1, 1};
+    bool m_unit = false;
     bool m_built = false;
 };
 

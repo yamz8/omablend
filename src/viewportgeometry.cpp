@@ -161,12 +161,22 @@ void SelectionBoxGeometry::setObjectScale(const QVector3D &scale) {
     emit objectScaleChanged();
 }
 
+void SelectionBoxGeometry::setUnit(bool unit) {
+    if (unit == m_unit)
+        return;
+    m_unit = unit;
+    rebuild();
+    emit unitChanged();
+}
+
 void SelectionBoxGeometry::rebuild() {
-    if (m_mesh.vertices.isEmpty()) {
+    if (m_mesh.vertices.isEmpty() && !m_unit) {
         setLines(this, {});
         return;
     }
-    QVector3D low = m_mesh.vertices.first(), high = low;
+    QVector3D low(-0.5f, -0.5f, -0.5f), high = -low;
+    if (!m_unit)
+        low = high = m_mesh.vertices.first();
     for (const QVector3D &p : std::as_const(m_mesh.vertices)) {
         low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
         high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
@@ -177,7 +187,7 @@ void SelectionBoxGeometry::rebuild() {
     const QVector3D size = (high - low) * m_scale;
     const float longest = qMax(qMax(qAbs(size.x()), qAbs(size.y())), qAbs(size.z()));
     const float gap = qMax(0.04f * qMin(1.0f, longest), 0.003f * longest);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 3 && !m_unit; ++i) {
         const float pad = gap / qMax(qAbs(m_scale[i]), 1e-6f);
         low[i] -= pad;
         high[i] += pad;

@@ -8,6 +8,14 @@
 #include "livesurface.h"
 #include "meshes.h"
 
+// Puts a surface's triangles in the geometry, in place of what it had.
+void putSurface(QQuick3DGeometry *geometry, const Mesh &surface);
+// A mesh's triangles, with coordinates for the texture its itemTexture tells
+// of, for an object of that kind and scale; without for an empty one. laid,
+// when given, gets the coordinates of each corner of each face.
+Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &texture, const QString &kind, const QVector3D &scale,
+                  QVector<QVector<QVector2D>> *laid = nullptr);
+
 // An object's mesh as Qt Quick 3D geometry, cut into triangles with its
 // smooth and sharp normals:
 //   Model { geometry: MeshGeometry { mesh: itemMesh } }

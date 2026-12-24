@@ -6,7 +6,8 @@ work can be trusted because it can be checked.
 
 Two rules decide the order. Foundations come before the features that stand
 on them, because sculpting, rigging or nodes built on today's mesh would be
-built twice. And every feature arrives in the command line, in `describe` and
+built twice. That a thing takes long is a reason to start it, not to leave it
+out. And every feature arrives in the command line, in `describe` and
 in the window together, or it isn't done.
 
 ## What stands in the way
@@ -21,6 +22,9 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | Dragging one vertex, 1M faces | 24 ms a frame, or 34 ms from close up | not measured |
 | Bevelling every edge, 100k faces | 3.9 s with loading and saving | 1.1 s, the bevel alone |
 | Union of two 100k-face meshes | 6.0 s with loading and saving | 0.34 s with Manifold, the union alone |
+| Opening 10,000 chairs in the window | 0.8 s (was 10.6 s) | not measured |
+| Turning the view, 10,000 chairs | 16 ms a frame, 18 with all in view (was 338) | not measured |
+| Turning the view, 100,000 chairs | 18 ms a frame, 21 with all in view | not measured |
 | Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
 | Moving 10,000 objects in one batch | 0.9 s, the whole run (was 47 s) | 1.9 s, the whole run |
 | Faces a modifier may make | 250,000 | no such limit |
@@ -43,8 +47,8 @@ is one text file written whole.
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks
    instancing, asset libraries, comparing two versions of a scene. Here so
    far: lasting ids, linked copies, and files, glTF exports and large traced renders
-   that hold a shared mesh once. The window still draws each copy on its own,
-   and there are no collections.
+   that hold a shared mesh once, and a window that draws like objects together.
+   There are no collections.
 3. **A graph that works out only what changed.** Modifiers, constraints,
    drivers, simulations and nodes as one kind of thing. A lathe or a boolean
    stays adjustable after it is made.
@@ -77,8 +81,32 @@ is one text file written whole.
   longer tells better from worse. Scenes with characters, rooms, mechanisms
   and motion, scored against Blender driven by the same agent.
 
-## Unreal
+## Unreal and other engines
 
-Not yet. A game engine is another product. What serves both is a USD and glTF
-export that Unreal takes without repair, and, once meshes are shared and
-instanced, a walk through the scene in real time.
+In scope, after the foundations it stands on. First a USD and glTF export that
+Unreal takes without repair: materials, skins, animation, collision and
+levels of detail. Then a live link, so a change here shows in an open Unreal
+level, and a walk through the scene in real time in Omablend itself.
+
+## Drawing many objects
+
+The window draws objects of one shape and look together, leaves out those out
+of view, and draws far ones with fewer triangles, within about a quarter of
+a pixel of the full shape. An object stays on its own while it is edited, or if it is glass,
+is mirrored by its scale, or has fewer than eleven like it. Measured on a
+laptop's Intel UHD 620 in December 2026, with chairs of 768 triangles, all of
+them in view:
+
+| A frame | 10,000 | 100,000 |
+|---|---|---|
+| Turning the view, solid | 18 ms | 21 ms |
+| Turning the view, material preview with shadows | 24 ms | 25 ms |
+| Turning the view, wireframe | 25 ms | 28 ms |
+| Dragging one | 17 ms | 27 ms |
+| Selecting one after another | 16 ms | 33 ms |
+| Moving all of them at once | 44 ms | 311 ms |
+| First picture | 0.8 s | 2.6 s |
+| Memory | 232 MB | 464 MB |
+
+What is left: moving 100,000 at once, where each is still placed on its own,
+and opening them.

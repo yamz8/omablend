@@ -5,6 +5,7 @@
 #include "editblocks.h"
 #include "envprobe.h"
 #include "lensrender.h"
+#include "objectgroups.h"
 #include "orbitcamera.h"
 #include "sceneimagetexture.h"
 #include "studioprobe.h"
@@ -23,6 +24,10 @@ void registerQmlTypes() {
     qmlRegisterType<StudioProbe>("Omablend", 1, 0, "StudioProbe");
     qmlRegisterType<EnvironmentProbe>("Omablend", 1, 0, "EnvironmentProbe");
     qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
+    qmlRegisterType<ObjectGroups>("Omablend", 1, 0, "ObjectGroups");
+    qmlRegisterType<StagedObjects>("Omablend", 1, 0, "StagedObjects");
+    qmlRegisterAnonymousType<ObjectGroup>("Omablend", 1);
+    qmlRegisterAnonymousType<InstanceTable>("Omablend", 1);
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");

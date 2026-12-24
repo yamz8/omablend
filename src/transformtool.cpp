@@ -17,10 +17,9 @@ namespace {
 const SceneObject *findObject(const Backend *backend, int id) {
     if (!backend)
         return nullptr;
-    for (const SceneObject &object : backend->objects())
-        if (object.id == id)
-            return &object;
-    return nullptr;
+    // Asked of each selected object at every step, so not by a walk.
+    const int row = backend->rowOf(id);
+    return row < 0 ? nullptr : &backend->objects()[row];
 }
 
 std::optional<QVector3D> hitPlane(const Ray &ray, const QVector3D &point, const QVector3D &normal) {

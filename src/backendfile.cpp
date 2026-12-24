@@ -113,6 +113,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     m_frame = timing.first;
     endResetModel();
     resetAnnounced();
+    settleStage();
     if (m_frame != frameBefore)
         emit currentFrameChanged();
     if (count() != countBefore)
@@ -232,7 +233,7 @@ void Backend::markSaved() {
     m_savedRender = m_render;
     m_savedTiming = m_timing;
     setDiskConflict(false);
-    updateDirty();
+    updateDirty(true);
 }
 
 // Watching the file. The folder is watched too: a save by renaming replaces
