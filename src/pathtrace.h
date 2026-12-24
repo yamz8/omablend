@@ -24,6 +24,9 @@
 // surfaces face one another, and has no made-up ambient light where nothing
 // reaches.
 //
+// A mesh shaded smooth is lit as the round thing it stands for, so shade falls
+// softly over a coarse one rather than in steps from triangle to triangle.
+//
 // Rays are traced by Embree and the grain left over is cleaned by Open Image
 // Denoise, the libraries Blender's own renderer uses. Both are found when
 // Omablend is built; built without them, available() or canDenoise() is false.
