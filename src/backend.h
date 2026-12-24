@@ -252,6 +252,7 @@ struct SceneError {
 
 // Where one object is put by a transform being dragged out.
 struct Curve;
+struct Text;
 
 struct ObjectPlacement {
     int id = -1;
@@ -282,6 +283,7 @@ class Backend : public QAbstractListModel {
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(QVariantMap curve READ curve NOTIFY curveChanged)
+    Q_PROPERTY(QVariantMap text READ text NOTIFY curveChanged)
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
     // empty when the selection holds no mesh (only lights and cameras).
@@ -715,8 +717,10 @@ public:
     // nothing done, when there is nothing to extrude.
     bool extrude(QVector3D *normal = nullptr);
     // A changed mesh being dragged out, as previewTransform() for a
-    // transform: commitTransform() and cancelTransform() end it the same.
-    void previewMesh(int id, const PolyMesh &mesh);
+    // transform: commitTransform() and cancelTransform() end it the same. One
+    // put back as it was is still what it was made from, where a changed one
+    // is a plain mesh.
+    void previewMesh(int id, const PolyMesh &mesh, bool asItWas = false);
 
     // Files. Each returns whether it worked and sets `error` when it didn't.
     // save() fails for a scene with no file yet; the window then asks for one
@@ -1022,6 +1026,19 @@ public:
     bool extendCurve(const QVector3D &at);
     // Forgets the curve, so that its mesh can be edited.
     Q_INVOKABLE bool curveToMesh(int id);
+    // Makes the object's mesh from a text (see text.h), as setCurve() does.
+    bool setText(int id, const Text &text);
+    // The active object's text for the window: its fields as the file names
+    // them, and fontMissing. Empty for anything else.
+    QVariantMap text() const;
+    // One field of it, in one step; false for a value it can't have.
+    Q_INVOKABLE bool setTextValue(int id, const QString &field, const QVariant &value);
+    // Its words while they are typed, as previewTransform() for a transform:
+    // commitTransform() and cancelTransform() end it. Words there is nothing
+    // to see of leave it as it is.
+    Q_INVOKABLE void previewText(int id, const QString &words);
+    // Forgets the words, so that its mesh can be edited.
+    Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
     void addObjects(QVector<SceneObject> objects);
@@ -1051,7 +1068,7 @@ signals:
     void countChanged();
     void selectionChanged();
     void selectedChanged();
-    void curveChanged();
+    void curveChanged(); // Or the text.
     void undoChanged();
     void dirtyChanged();
     void fileChanged();
@@ -1165,6 +1182,10 @@ private:
     void updateDirty(bool saved = false);
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
     bool setEditedCurve(const Curve &curve, QSet<int> controls);
+    // Gives the object the mesh made from its curve or its text, in one step.
+    bool setMadeMesh(int id, const PolyMesh &mesh);
+    // Leaves it the mesh alone, in one step.
+    bool forgetSource(int row);
     QSet<int> chosenPoints() const;
     bool deleteCurvePoints();
     bool splitChosenPieces();

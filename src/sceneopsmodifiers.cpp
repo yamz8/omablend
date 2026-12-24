@@ -31,11 +31,15 @@ bool canCutBy(const Run &run, int id, int with, QString *error) {
 }
 
 // What each boolean among these objects' modifiers that does nothing has
-// wrong with it, for the result: later operations may yet put it right.
+// wrong with it, for the result: later operations may yet put it right. And
+// what of a text isn't drawn as it was asked for.
 void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
     QJsonArray list;
     for (int id : ids) {
         const SceneObject &object = run.object(id);
+        if (object.mesh.text)
+            if (const QString wrong = textWarning(*object.mesh.text); !wrong.isEmpty())
+                list << nameOf(object) + "'s text: " + wrong;
         if (cutBy(object).isEmpty())
             continue;
         const QVector<ModifierTrouble> troubles = modifierTroubles(object);

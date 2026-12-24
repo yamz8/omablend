@@ -19,6 +19,7 @@
 #include "meshedit.h"
 #include "scenefile.h"
 #include "scenefiletext.h"
+#include "text.h"
 
 // The meshes of a scene file go straight between text and memory. Everything
 // here holds that up against the plain way, through a tree of JSON values:
@@ -234,7 +235,7 @@ private slots:
     }
 
     // A scene with a mesh in every way it can hold one: its objects' own, one
-    // shared, a copy, a primitive shared, a curve's.
+    // shared, a copy, a primitive shared, a curve's, a text's.
     void scenesAreWrittenAsBefore() {
         QRandomGenerator random(3);
         const PolyMesh first = anyMesh(&random, 3, true), second = anyMesh(&random, 4, false);
@@ -242,6 +243,10 @@ private slots:
         QString why;
         QVERIFY2(curveFromJson(QJsonDocument::fromJson(json("{'points': [{'at': [0, 0, 0]}, {'at': [1, 1, 0]}], 'radius': 0.1}")).object(), &curve, &why),
                  qPrintable(why));
+        // Words that look like the file around them stay words.
+        Text words;
+        words.string = "Say \"[\n1, 2]\"";
+        QVERIFY(!textMesh(words).vertices.isEmpty());
         SceneObject cube = object("Cube", makePrimitive("cube"), "pppppppp");
         cube.kind = "cube";
         QVector<SceneObject> objects{object("Own [\n1, 2]", first),
@@ -252,12 +257,15 @@ private slots:
                                      cube,
                                      cube,
                                      object("Tube", curveMesh(curve), "dddddddd"),
-                                     object("Tube of its own", curveMesh(curve))};
+                                     object("Tube of its own", curveMesh(curve)),
+                                     object("Words", textMesh(words), "eeeeeeee"),
+                                     object("Words of its own", textMesh(words))};
         const QByteArray text = sceneToJson(objects);
         QJsonObject root = QJsonDocument::fromJson(text).object();
         QCOMPARE(root.value("objects").toArray().size(), objects.size());
         QJsonObject meshes = root.value("meshes").toObject();
-        QCOMPARE(meshes.keys(), (QStringList{"aaaaaaaa", "cccccccc", "dddddddd", "pppppppp"}));
+        QCOMPARE(meshes.keys(), (QStringList{"aaaaaaaa", "cccccccc", "dddddddd", "eeeeeeee", "pppppppp"}));
+        QCOMPARE(meshes.value("eeeeeeee").toObject(), (QJsonObject{{"text", textToJson(words)}}));
         QCOMPARE(meshes.value("pppppppp").toObject(), (QJsonObject{{"primitive", "cube"}}));
         QCOMPARE(root.value("objects").toArray()[3].toObject().value("mesh").toObject(), (QJsonObject{{"copyOf", "aaaaaaaa"}}));
         // The meshes put in as the tree they were made from: read from the
@@ -278,8 +286,8 @@ private slots:
         for (qsizetype i = 0; i < objects.size(); ++i)
             QVERIFY2(again.objects[i].mesh == objects[i].mesh, qPrintable(objects[i].name));
         QVERIFY(outcome(sceneToJson(again.objects)) == again);
-        // Neither kind of mesh went through the tree but the curves and the
-        // primitive.
+        // Neither kind of mesh went through the tree but the curves, the
+        // texts and the primitive.
         const TakenMeshes taken = takeMeshes(text);
         QCOMPARE(taken.table.size(), 2);
         QCOMPARE(taken.objects.keys(), QList<qsizetype>{0});
@@ -374,6 +382,8 @@ private slots:
         row("a primitive", "'primitive': 'cube'", false);
         row("a wrong primitive", "'primitive': 'cub'", false);
         row("a curve", "'curve': {'points': [{'at': [0, 0, 0]}, {'at': [1, 1, 0]}], 'radius': 0.1}", false);
+        row("a text", "'text': {'string': 'Hi [1, 2]', 'size': 1, 'depth': 0.2}", false);
+        row("a text and more", "'text': {'string': 'Hi'}, " + QByteArray(quad), false);
         row("a curve and more", "'curve': {}, " + QByteArray(quad), false);
         with("no attributes", "", true);
         with("uv", "{'name': 'uv', 'on': 'corner', 'type': 'vector2', 'values': [[0, 0], [1, 0], [1, 1], [0, 1]]}", true);
@@ -421,8 +431,8 @@ private slots:
         QFETCH(bool, taken);
         const QByteArray file = sceneWith(mesh, straight);
         QCOMPARE(takeMeshes(file).table.size(), taken ? 1 : 0);
-        // A curve stands alone, and never went any way but the plain one.
-        const Outcome now = outcome(file), before = outcome(sceneWith(mesh, mesh.startsWith("'curve'") ? straight : plainly));
+        // A curve or a text stands alone, and never went any way but the plain one.
+        const Outcome now = outcome(file), before = outcome(sceneWith(mesh, mesh.startsWith("'curve'") || mesh.startsWith("'text'") ? straight : plainly));
         QCOMPARE(now.error.args, before.error.args);
         QVERIFY(now == before);
         if (taken)

@@ -51,7 +51,7 @@ private:
 };
 
 // The mesh as the file has it, its closing brace this far in: vertices, faces
-// and attributes, not one made from a curve.
+// and attributes, not one made from a curve or from text.
 void writeMesh(const PolyMesh &mesh, int indent, TextOut *out);
 
 // Indented JSON puts every number on a line of its own. A list of numbers (a

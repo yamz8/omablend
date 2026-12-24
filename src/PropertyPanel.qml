@@ -25,6 +25,14 @@ Item {
     // The height the properties want, so the panel can give the list the rest.
     implicitHeight: hasSelection ? form.implicitHeight : empty.implicitHeight + 32
 
+    // Puts the keyboard in the words of a text; false for anything else.
+    function editText() {
+        if (!textSection.isText)
+            return false
+        textSection.edit()
+        return true
+    }
+
     // F2: put the keyboard in the name field with the name selected.
     function rename() {
         if (!hasSelection)
@@ -62,6 +70,13 @@ Item {
         CurveSection {
             id: curveSection
             objectName: "curveSection"
+            Layout.fillWidth: true
+            Layout.bottomMargin: 6
+            keyHome: panel.keyHome
+        }
+        TextSection {
+            id: textSection
+            objectName: "textSection"
             Layout.fillWidth: true
             Layout.bottomMargin: 6
             keyHome: panel.keyHome

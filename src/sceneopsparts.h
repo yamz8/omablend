@@ -32,6 +32,8 @@ enum class Type {
     Bool,
     True,         // true, or left out.
     Text,         // A string that isn't blank.
+    FontName,     // A string, which may be empty.
+    TextAlign,    // "left", "center" or "right".
     Color,        // "#rrggbb", or [r, g, b] from 0 to 1.
     Kind,
     Shading,

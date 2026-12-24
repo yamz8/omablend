@@ -45,7 +45,7 @@ public:
         return cosine < 0.5f ? std::exp(curve(cosine)) : std::exp(2 * curve(0.5f) - curve(1 - cosine));
     }
     // The share sent on, the cosine included.
-    float value(float nv, float nl, float nh, float hiddenV, float hiddenL) const {
+    float value(float nv, float, float nh, float hiddenV, float hiddenL) const {
         const float sine = std::sqrt(std::max(0.0f, 1 - nh * nh));
         const float d = (2 + 1 / m_alpha) * std::pow(sine, 1 / m_alpha) / (2 * pi);
         return d / ((1 + hiddenV + hiddenL) * 4 * std::max(nv, 0.001f));

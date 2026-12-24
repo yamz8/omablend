@@ -74,6 +74,15 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         *mesh = curveMesh(curve);
         return true;
     }
+    if (object.contains("text")) {
+        if (object.size() > 1)
+            return fail("a text makes its own mesh, so it stands alone, with no vertices or faces");
+        Text text;
+        if (!textFromJson(object.value("text"), &text, why))
+            return false;
+        *mesh = textMesh(text, why);
+        return !mesh->isEmpty();
+    }
     if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
         return fail("it needs vertices and faces, each a list");
     PolyMesh read;
@@ -167,6 +176,8 @@ private:
     QJsonValue marked(const PolyMesh &mesh, int indent) {
         if (mesh.curve)
             return QJsonObject{{"curve", curveToJson(*mesh.curve)}};
+        if (mesh.text)
+            return QJsonObject{{"text", textToJson(*mesh.text)}};
         m_marked << QPair<PolyMesh, int>{mesh, indent};
         return m_mark + QString::number(m_marked.size() - 1);
     }
