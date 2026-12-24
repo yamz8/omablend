@@ -163,6 +163,14 @@ QString describeText(const QJsonObject &d) {
         const QString texture = textureText(o.value("material").toObject().value("texture"));
         if (!texture.isEmpty())
             detail << texture;
+        if (o.contains("curve")) {
+            const QJsonObject curve = o.value("curve").toObject();
+            detail << QString("%1curve through %2 points, %3 long, %4")
+                          .arg(curve.value("closed").toBool() ? "closed " : "").arg(curve.value("pointCount").toInt())
+                          .arg(num(curve.value("length").toDouble()),
+                               curve.contains("radius") ? "radius " + num(curve.value("radius").toDouble())
+                                                        : QString("a section of %1 corners").arg(curve.value("profileCorners").toInt()));
+        }
         const QJsonArray attributes = o.value("attributes").toArray();
         if (o.contains("onlyShapes")) {
             QStringList names;
@@ -213,7 +221,7 @@ QString describeText(const QJsonObject &d) {
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || o.contains("onlyShapes")))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || o.contains("onlyShapes") || o.contains("curve")))
             lines << "   " + detail.join("  ");
     }
 

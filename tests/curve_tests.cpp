@@ -7,6 +7,7 @@
 #include "backend.h"
 #include "cuts.h"
 #include "curve.h"
+#include "describe.h"
 #include "meshes.h"
 #include "meshshape.h"
 #include "scenefile.h"
@@ -267,6 +268,60 @@ private slots:
         QVERIFY(isCurve());
         scene.applyModifier(id, 0);
         QVERIFY(!isCurve());
+    }
+
+    void agentsMakeAndBendOne() {
+        Backend scene;
+        const auto edit = [&](const QString &text, QJsonArray *results = nullptr) {
+            QString error;
+            QJsonArray made;
+            int at = -1;
+            applyOps(scene, QJsonDocument::fromJson(QString(text).replace('\'', '"').toUtf8()).array(), results ? results : &made, &error, &at);
+            return error;
+        };
+        const auto curve = [&] { return scene.storedObjects()[0].mesh.curve ? *scene.storedObjects()[0].mesh.curve : Curve(); };
+        QCOMPARE(edit("[{'op':'curve','name':'Cable','radius':0.02,'color':'#ff0000','points':[[0,0,0],[0.5,0.3,0],[1,0,0]]}]"), QString());
+        QCOMPARE(scene.storedObjects()[0].name, QString("Cable"));
+        QCOMPARE(curve().points.size(), 3);
+        QCOMPARE(edit("[{'op':'editCurve','object':'Cable','point':1,'at':[0.5,0.6,0]}]"), QString());
+        QCOMPARE(curve().points[1].at, QVector3D(0.5f, 0.6f, 0));
+        QCOMPARE(curve().radius, 0.02f);
+        QCOMPARE(edit("[{'op':'editCurve','object':'Cable','insertAfter':0},{'op':'editCurve','object':'Cable','point':-1,'corner':true,'size':2}]"), QString());
+        QCOMPARE(curve().points.size(), 4);
+        QCOMPARE(curve().points[3].handles, CurvePoint::Corner);
+        QCOMPARE(edit("[{'op':'editCurve','object':'Cable','insertAfter':-1,'at':[2,0,0]},{'op':'editCurve','object':'Cable','point':1,'remove':true}]"), QString());
+        QCOMPARE(curve().points.size(), 4);
+        QCOMPARE(curve().points[3].at, QVector3D(2, 0, 0));
+        QCOMPARE(edit("[{'op':'editCurve','object':'Cable','point':0,'out':[0.1,0.1,0]},{'op':'editCurve','object':'Cable','point':0,'smooth':true}]"), QString());
+        QCOMPARE(curve().points[0].handles, CurvePoint::Smooth);
+        QCOMPARE(edit("[{'op':'editCurve','object':'Cable','profile':[[0,0],[0.1,0],[0,0.1]],'closed':true}]"), QString());
+        QCOMPARE(curve().profile.size(), 3);
+        QCOMPARE(edit("[{'op':'editCurve','object':'Cable','radius':0.05,'closed':false}]"), QString());
+        QVERIFY(curve().profile.isEmpty());
+
+        const Curve before = curve();
+        QVERIFY(edit("[{'op':'editCurve','object':'Cable','point':9,'at':[0,0,0]}]").contains("4 points, 0 to 3"));
+        QVERIFY(edit("[{'op':'editCurve','object':'Cable','at':[0,0,0]}]").contains("name it with point"));
+        QVERIFY(edit("[{'op':'editCurve','object':'Cable'}]").contains("changes nothing"));
+        QVERIFY(edit("[{'op':'editCurve','object':'Cable','insertAfter':-1}]").contains("needs at"));
+        QVERIFY(edit("[{'op':'curve','points':[[0,0,0]]}]").contains("two points"));
+        QCOMPARE(curve(), before);
+        QCOMPARE(scene.count(), 1);
+
+        // What makes a plain mesh of it says so.
+        QJsonArray results;
+        QCOMPARE(edit("[{'op':'bevel','object':'Cable','edges':'all','width':0.001}]", &results), QString());
+        QCOMPARE(results[0].toObject().value("noLongerCurve").toArray(), QJsonArray{"Cable"});
+        QVERIFY(edit("[{'op':'editCurve','object':'Cable','radius':1}]").contains("isn't a curve"));
+    }
+
+    void describeSaysWhatItIs() {
+        Backend scene;
+        scene.addMesh(curveMesh(through({{0, 0, 0}, {1, 0, 0}, {1, 0, 0.2f}, {0, 0, 0.2f}}, false, 0.3f)));
+        const QJsonObject said = describeScene(scene.storedObjects(), Timing(), 1, "x");
+        const QString text = describeText(said);
+        QVERIFY2(text.contains("curve through 4 points"), qPrintable(text));
+        QVERIFY2(text.contains("folds into itself"), qPrintable(text));
     }
 
     // A curve cuts as anything else does, and goes on being one.

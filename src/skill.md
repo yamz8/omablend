@@ -164,6 +164,10 @@ coordinates; OBJ writes `vt`, `map_Kd` and copies the images beside the
 
 ### Attributes
 
+A curve stands where the mesh would, `"mesh": {"curve": {"points": [[0, 0, 0],
+[1, 1, 0]], "radius": 0.05}}`, with the fields the `curve` operation takes;
+its vertices and faces are made from it and never written.
+
 A mesh may keep named values, in the file under its `mesh` as `attributes`:
 
 ```json
@@ -671,6 +675,21 @@ degrees):
   - `sweep`: `path` [[x, y, z], ...] with a `radius`, or a `profile`
     [[x, y], ...] across it; `closed`, `twist`, `scales`. Pipes, handles,
     cables, frames.
+- `curve`: like `sweep`, but it stays a curve that can be bent again: prefer it
+  for pipes, cables, rails, hoses, handles and stems. `points` are gone
+  through smoothly; `{"at": [x, y, z], "corner": true}` bends sharply, `"in"`
+  and `"out"` are handles measured from the point, `"size"` and `"tilt"`
+  change the section there. `radius` (0.1) or `profile`, `closed`, `sides`,
+  `steps`.
+- `editCurve`: `object(s)` and what to change: the section (`radius`,
+  `profile`, `closed`, ...), all the `points`, or one: `point` (0 is the
+  first, -1 the last) with `at`, `corner`, `smooth`, `in`, `out`, `size`,
+  `tilt` or `"remove": true`; `insertAfter` adds one halfway to the next
+  without changing the path. Points are in the object's own space. What
+  changes its faces or corners (bevel, inset, unwrap, attribute, applying a
+  modifier) makes it a plain mesh, told in `noLongerCurve`; use modifiers to
+  keep it a curve. `describe` gives its points and length, and warns when it
+  bends too tightly for its thickness.
 - `boolean`: `object`, `with` [objects], `how` (difference, the default;
   union; intersection). The others are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the

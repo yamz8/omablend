@@ -123,6 +123,10 @@ QString refText(const QJsonValue &value);
 // themselves are in the file.
 QJsonArray attributesReport(const PolyMesh &mesh);
 
+// The curve it is made from: how many points, how long and how thick, and the
+// points themselves unless there are a great many.
+QJsonObject curveReport(const Curve &curve);
+
 // The row of the object with the lasting id, or -1.
 int rowWith(const QVector<SceneObject> &objects, const QString &key);
 

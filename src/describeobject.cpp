@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <unordered_set>
 
+#include "curve.h"
 #include "attributes.h"
 #include "backend.h"
 #include "cuts.h"
@@ -18,6 +19,18 @@ namespace describing {
 
 // What a mesh's attributes are, and between what values: the values
 // themselves are in the file.
+QJsonObject curveReport(const Curve &curve) {
+    constexpr int mostPoints = 64;
+    QJsonObject report{{"pointCount", int(curve.points.size())}, {"length", clean(curveLength(curve))}, {"closed", curve.closed}};
+    if (curve.profile.isEmpty())
+        report.insert("radius", clean(curve.radius));
+    else
+        report.insert("profileCorners", int(curve.profile.size()));
+    if (curve.points.size() <= mostPoints)
+        report.insert("points", curveToJson(curve).value("points"));
+    return report;
+}
+
 QJsonArray attributesReport(const PolyMesh &mesh) {
     QJsonArray list;
     for (const Attribute &attribute : mesh.attributes) {
