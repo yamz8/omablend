@@ -28,10 +28,37 @@ bool covered(const QVector<SceneObject> &shown, const QVector3D &point) {
     }
     return false;
 }
+
+// What was asked last, and the answer. One render asks several times of the
+// same scene: the command that reports it, and each frame drawn to measure the
+// light. All of a scene's shapes are made and sorted for the rays each time,
+// which for a furnished room is seconds. The scene shares its shapes with the
+// one it came from, so to keep it, and to see that it is the same, is cheap.
+struct Asked {
+    QVector<SceneObject> shown;
+    SceneObject camera;
+    Environment environment;
+    double aspect = 0;
+    RoomLight light;
+
+    bool same(const QVector<SceneObject> &others, const SceneObject &eye, const Environment &around, double shape) const {
+        return aspect == shape && environment == around && camera == eye && shown == others;
+    }
+};
 } // namespace
 
-RoomLight roomLightAt(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment, double aspect) {
+static RoomLight measured(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment, double aspect) {
     if (!camera.isCamera() || !covered(shown, camera.position))
         return {};
-    return PathTrace::roomLight(PathTrace::SceneCopy::of(shown, environment), PathTrace::Eye::of(camera, shown), aspect);
+    // One that is seen is read at its finest, which light alone doesn't need.
+    Environment around = environment;
+    around.visible = false;
+    return PathTrace::roomLight(PathTrace::SceneCopy::of(shown, around), PathTrace::Eye::of(camera, shown), aspect);
+}
+
+RoomLight roomLightAt(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment, double aspect) {
+    thread_local Asked last;
+    if (!last.same(shown, camera, environment, aspect))
+        last = {shown, camera, environment, aspect, measured(shown, camera, environment, aspect)};
+    return last.light;
 }
