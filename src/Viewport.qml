@@ -123,10 +123,16 @@ Item {
 
     // How the scene is drawn: "solid", colours under neutral studio lights;
     // "wireframe", every edge and no surface; "material", the whole material
-    // lit by an image of a studio. A setting of the view, not the scene:
-    // never saved and never undone. Z goes to the next, Shift+Z back.
-    readonly property var viewModes: ["solid", "wireframe", "material"]
+    // lit by an image of a studio; "traced", as a traced render, clearing up
+    // while nothing changes, where this Omablend can trace. A setting of the
+    // view, not the scene: never saved and never undone. Z goes to the next,
+    // Shift+Z back.
+    readonly property var viewModes: traced.available ? ["solid", "wireframe", "material", "traced"] : ["solid", "wireframe", "material"]
     property string viewMode: "solid"
+    // What the 3D view itself draws: under the traced view the material
+    // preview, until there is a picture.
+    readonly property string drawMode: viewMode === "traced" ? "material" : viewMode
+    readonly property alias tracedView: traced
     function cycleViewMode(step) {
         const at = viewModes.indexOf(viewMode)
         viewMode = viewModes[(at + step + viewModes.length) % viewModes.length]
@@ -144,7 +150,7 @@ Item {
     // studio image for reflections, and the studio lighting otherwise, so it
     // is never black. A render is lit as the material preview is (see
     // RenderScene.qml).
-    readonly property bool sceneLights: backend.sceneLit && viewMode === "material"
+    readonly property bool sceneLights: backend.sceneLit && drawMode === "material"
     readonly property bool lookingThrough: orbit.lookingThrough
     readonly property real renderAspect: backend.renderWidth / backend.renderHeight
 
@@ -337,6 +343,18 @@ Item {
 
     readonly property ObjectGroups objectGroups: groups
 
+    // Under the 3D view, which is clear where it lets the picture through.
+    TracedView {
+        id: traced
+        objectName: "tracedView"
+        anchors.fill: parent
+        scene: backend
+        camera: orbit
+        on: viewport.viewMode === "traced"
+        busy: tool.mode !== "" || backend.playing
+        background: theme.background
+    }
+
     Q3D.View3D {
         id: view
         objectName: "sceneView"
@@ -356,17 +374,27 @@ Item {
             // as well as the lights, metal reflects it, and what is
             // emissive glows, as in a render. The background stays the
             // theme's unless the environment is shown behind the scene.
-            preview: viewport.viewMode === "material"
+            preview: viewport.drawMode === "material"
             setting: backend.environment
             sceneLit: viewport.sceneLights
-            glow: (glowLoader.item as EmissionGlow)?.effect ?? null
+            // The traced picture has a glow of its own.
+            glow: traced.shown ? null : (glowLoader.item as EmissionGlow)?.effect ?? null
+            transparent: traced.shown
         }
         // The glow's own pass over the scene costs a frame its time, so it
         // is only there while the material preview shows it.
         Q3D.Loader3D {
             id: glowLoader
-            active: viewport.viewMode === "material"
+            active: viewport.drawMode === "material"
             sourceComponent: Component { EmissionGlow {} }
+        }
+
+        // Draws an object's surface as a hole through to the traced picture.
+        Q3D.CustomMaterial {
+            id: cutout
+            shadingMode: Q3D.CustomMaterial.Unshaded
+            cullMode: Q3D.Material.NoCulling
+            fragmentShader: "qrc:/cutout.frag"
         }
 
         Q3D.PerspectiveCamera {
@@ -380,15 +408,15 @@ Item {
             // A soft light from the eye, so the faces the key light misses
             // still show their shape rather than going flat. The material
             // preview has the studio image for that.
-            Q3D.DirectionalLight { brightness: 0.35; visible: viewport.viewMode !== "material" }
+            Q3D.DirectionalLight { brightness: 0.35; visible: viewport.drawMode !== "material" }
         }
 
         // The studio's key light, unless the material preview is lit by the
         // scene's own lights (see sceneLights above).
         StudioLight {
             objectName: "studioLight"
-            visible: viewport.viewMode !== "material" || (!viewport.sceneLights && viewEnvironment.studioLit)
-            preview: viewport.viewMode === "material"
+            visible: viewport.drawMode !== "material" || (!viewport.sceneLights && viewEnvironment.studioLit)
+            preview: viewport.drawMode === "material"
             strength: viewEnvironment.strength
             turn: viewEnvironment.rotation
             fit: view.fit
@@ -407,6 +435,10 @@ Item {
         }
 
         Q3D.Model {
+            objectName: "ground"
+            // Not the scene's, so nothing the glow should see: EmissionGlow
+            // draws Layer0 alone.
+            layers: Q3D.ContentLayer.Layer1
             castsShadows: false
             geometry: GroundGridGeometry {
                 foreground: theme.foreground
@@ -474,7 +506,8 @@ Item {
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale
-                materials: objectMaterial
+                readonly property Q3D.Material drawn: traced.shown && !inLines ? cutout : objectMaterial
+                materials: drawn
                 // A very large mesh's surface, which the geometry above then
                 // leaves to these.
                 Q3D.Repeater3D {
@@ -482,12 +515,12 @@ Item {
                     delegate: Q3D.Model {
                         required property var modelData
                         geometry: modelData
-                        materials: objectMaterial
+                        materials: drawn
                     }
                 }
                 ObjectMaterial {
                     id: objectMaterial
-                    viewMode: inLines ? "wireframe" : viewport.viewMode
+                    viewMode: inLines ? "wireframe" : viewport.drawMode
                     color: itemColor
                     metallic: itemMetallic
                     roughness: itemRoughness
@@ -531,7 +564,8 @@ Item {
 
         GroupedObjects {
             groups: viewport.objectGroups
-            viewMode: viewport.viewMode
+            viewMode: viewport.drawMode
+            instead: traced.shown ? cutout : null
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {
@@ -584,6 +618,7 @@ Item {
         // its edges and vertices, the selected ones in the accent.
         Q3D.Model {
             visible: backend.editing
+            layers: Q3D.ContentLayer.Layer1
             castsShadows: false
             geometry: EditOverlayGeometry {
                 id: editFaces
@@ -624,6 +659,7 @@ Item {
                 // brought well out in front.
                 readonly property real lift: viewport.curved ? (chosen ? 0.51 : 0.5) : chosen ? 0.003 : seams ? 0.0025 : 0.002
                 visible: backend.editing
+                layers: Q3D.ContentLayer.Layer1
                 castsShadows: false
                 geometry: EditOverlayGeometry {
                     id: partGeometry

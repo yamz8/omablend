@@ -12,6 +12,8 @@ Q3D.Node {
     property string viewMode: "solid"
     // Draws what glows in its plain colour.
     property bool glowOff: false
+    // A material to draw every surface with in place of its own.
+    property Q3D.Material instead: null
 
     Q3D.Repeater3D {
         objectName: "objectGroups"
@@ -43,25 +45,25 @@ Q3D.Node {
                     objectScale: group.modelData.objectScale
                 }
                 instancing: group.modelData.near
-                materials: groupMaterial
+                materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
                 visible: group.surface && group.modelData.middle.count > 0
                 geometry: group.modelData.middleShape
                 instancing: group.modelData.middle
-                materials: groupMaterial
+                materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
                 visible: group.surface && group.modelData.far.count > 0
                 geometry: group.modelData.farShape
                 instancing: group.modelData.far
-                materials: groupMaterial
+                materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
                 visible: group.surface && group.modelData.tiny.count > 0
                 geometry: group.modelData.tinyShape
                 instancing: group.modelData.tiny
-                materials: groupMaterial
+                materials: grouped.instead ?? groupMaterial
             }
             Q3D.Model {
                 visible: !group.surface && group.modelData.near.count > 0

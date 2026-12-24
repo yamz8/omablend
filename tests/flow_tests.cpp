@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "tracedview.h"
 #include "variants.h"
 #include "animationrender.h"
 #include "backend.h"
@@ -1965,10 +1966,16 @@ private slots:
         w.key(Qt::Key_Z);
         QCOMPARE(view(), QString("material"));
         QCOMPARE(w.text("statusView"), QString("Material preview"));
+        // The traced view only where this Omablend can trace.
+        if (LiveTrace::available()) {
+            w.key(Qt::Key_Z);
+            QCOMPARE(view(), QString("traced"));
+        }
         w.key(Qt::Key_Z);
         QCOMPARE(view(), QString("solid"));
         w.key(Qt::Key_Z, Qt::ShiftModifier);
-        QCOMPARE(view(), QString("material"));
+        QCOMPARE(view(), QString(LiveTrace::available() ? "traced" : "material"));
+        w.viewport()->setProperty("viewMode", "material");
         // A view, not an edit: no step, nothing unsaved, nothing in the file.
         QVERIFY(!w.backend.dirty());
         QCOMPARE(undoSteps(w.backend), 1);
@@ -1989,7 +1996,8 @@ private slots:
         w.backend.select(cube);
         w.key(Qt::Key_Tab);
         QVERIFY(w.backend.editing());
-        w.key(Qt::Key_Z);
+        w.viewport()->setProperty("viewMode", "wireframe");
+        w.key(Qt::Key_Z, Qt::ShiftModifier);
         QCOMPARE(view(), QString("solid"));
         QVERIFY(w.backend.editing());
         w.key(Qt::Key_Z);
@@ -2817,6 +2825,64 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void theTracedViewClearsUpAndFollowsTheScene() {
+        if (!LiveTrace::available())
+            QSKIP("This Omablend can't trace");
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QVERIFY(w.backend.saveAs(w.path("scene.omablend")));
+        auto *traced = w.viewport()->findChild<TracedView *>("tracedView");
+        QVERIFY(traced);
+        QObject *scene = w.item("sceneView");
+        auto *environment = scene->property("environment").value<QObject *>();
+        auto clear = [&] { return environment->property("transparent").toBool(); };
+        QVERIFY(!traced->on() && !traced->shown() && !clear());
+
+        QTest::mouseMove(w.window, w.at({0, 0.5f, 0}));
+        w.key(Qt::Key_Z, Qt::ShiftModifier);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("traced"));
+        QCOMPARE(w.text("statusView"), QString("Traced: starting"));
+        // Until there is a picture the 3D view draws the material preview.
+        QVERIFY(!clear());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->shown(), 20000);
+        QVERIFY(clear());
+        QVERIFY(w.text("statusView").startsWith("Traced"));
+
+        // What changes nothing in the picture leaves it there.
+        w.backend.select(-1);
+        w.backend.select(cube);
+        QVERIFY(w.backend.save());
+        QVERIFY(traced->shown());
+
+        // A change takes it away at once, and there is a new one after it.
+        w.backend.setColor(cube, "#ff0000");
+        QVERIFY(!traced->shown() && !clear());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->shown(), 20000);
+        auto *orbit = w.viewport()->findChild<OrbitCamera *>("orbit");
+        orbit->orbit(20, 0);
+        QVERIFY(!traced->shown());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->shown(), 20000);
+
+        // While something is dragged out nothing is traced; until it moves,
+        // the picture is still true.
+        w.key(Qt::Key_G);
+        QVERIFY(traced->busy() && traced->shown());
+        QTest::mouseMove(w.window, w.at({1, 0.5f, 0}));
+        QTRY_VERIFY(!traced->shown());
+        QTest::qWait(400);
+        QVERIFY(!traced->shown());
+        w.key(Qt::Key_Return);
+        QVERIFY(!traced->busy());
+        QTRY_VERIFY_WITH_TIMEOUT(traced->shown(), 20000);
+
+        // Out of the view it is all let go of.
+        w.key(Qt::Key_Z);
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("solid"));
+        QVERIFY(!traced->on() && !traced->shown() && !clear());
+        QVERIFY(w.clean());
+    }
+
     void theSceneLightsLightTheMaterialPreviewAlone() {
         // Solid and wireframe always have the studio lighting; the material
         // preview has the scene's own lights once one is visible.
@@ -2835,7 +2901,7 @@ private slots:
         QTest::mouseMove(w.window, w.center(w.viewport()));
 
         // No lights: the studio in every view.
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < (LiveTrace::available() ? 4 : 3); ++i) {
             QVERIFY2(lit(false), qPrintable(view()));
             w.key(Qt::Key_Z);
         }
@@ -2862,8 +2928,7 @@ private slots:
         QVERIFY(lit(false));
         w.backend.setVisible(sun, true);
         QVERIFY(lit(true));
-        w.key(Qt::Key_Z);
-        QCOMPARE(view(), QString("solid"));
+        w.viewport()->setProperty("viewMode", "solid");
         QVERIFY(lit(false));
         QVERIFY(!environment->property("lightProbe").value<QObject *>());
         QCOMPARE(QQmlListReference(environment, "effects").count(), 0);

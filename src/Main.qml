@@ -603,6 +603,7 @@ ApplicationWindow {
                 shapeAmount: viewport.shapeAmount
                 shapePieces: viewport.shapePieces
                 viewMode: viewport.viewMode
+                traced: viewport.tracedView
             }
         }
     }

@@ -267,7 +267,7 @@ edit mode, which holds the frame still.
 | `Alt+1` `3` `7` | The same, in edit mode too |
 | `Home` | Show the whole scene |
 | `.` | Frame the selection |
-| `Z` / `Shift+Z` | Next / previous view: solid, wireframe, material preview |
+| `Z` / `Shift+Z` | Next / previous view: solid, wireframe, material preview, traced |
 | Middle drag, Alt+drag | Orbit |
 | Shift+middle drag | Pan |
 | Wheel | Zoom |

@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="grid.vert">grid.vert</file>
+        <file alias="cutout.frag">cutout.frag</file>
         <file alias="grid.frag">grid.frag</file>
         <file alias="editoverlay.vert">editoverlay.vert</file>
         <file alias="editoverlay.frag">editoverlay.frag</file>
