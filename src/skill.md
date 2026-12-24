@@ -676,7 +676,8 @@ For a final picture, add `--traced`: light bounces between surfaces, glowing
 objects light what is near them, shadows soften with distance, metal reflects
 the scene and glass (`transmission`) bends what is behind it. It needs no GPU
 and no display, only processor time. Check composition with `look` or a plain
-render first, preview with `--traced --seconds 5 --size 640x360`, and finish
+render first (indoors a plain render only evens out how much light comes in,
+and says `Indoors:`), preview with `--traced --seconds 5 --size 640x360`, and finish
 with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
 times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the

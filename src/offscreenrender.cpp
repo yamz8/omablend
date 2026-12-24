@@ -132,6 +132,8 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
     if (!starting)
         for (auto it = properties.cbegin(); it != properties.cend(); ++it)
             w.root->setProperty(it.key().toUtf8().constData(), it.value());
+    if (!starting && w.root->metaObject()->indexOfMethod("lightRoom()") >= 0)
+        QMetaObject::invokeMethod(w.root.get(), "lightRoom");
     if (w.size != size) {
         w.size = size;
         w.window.resize(size);

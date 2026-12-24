@@ -35,7 +35,8 @@ Helpers.ExtendedSceneEnvironment {
     // bend; it is then drawn as the colour the view turns into the right one.
     property bool glass: false
     property color glassBackground: background
-    readonly property bool developed: preview && (picture.plain === false || exposureOffset !== 0)
+    // What a room lets in of the light, for a render (see roomlight.h).
+    property real roomLight: 1
     readonly property bool backdrop: preview && (setting.visible ?? false)
     readonly property bool laidUnder: developed && !transparent && !backdrop && !glass
     clearColor: developed && glass ? glassBackground : background
@@ -60,7 +61,7 @@ Helpers.ExtendedSceneEnvironment {
     }
 
     lightProbe: preview ? (studioLit ? studio : baked) : null
-    probeExposure: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength
+    probeExposure: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength * roomLight
     // Turned about Y as an object turned by rotation is: Qt Quick 3D turns
     // the probe the other way to its nodes, as a probe of coloured sides
     // showed.

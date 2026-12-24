@@ -6,6 +6,7 @@
 namespace PathTrace {
 bool available() { return false; }
 bool canDenoise() { return false; }
+RoomLight roomLight(const SceneCopy &, const Eye &, double) { return {}; }
 Result render(const SceneCopy &, const Eye &, const Settings &, const std::function<bool(int, int)> &) {
     Result result;
     result.problem = "This Omablend was built without Embree, which traced renders need.";
@@ -677,6 +678,41 @@ public:
             origin = m_eye + shift, way = straight * m_focus - shift;
         }
         follow(origin, unit(way), sampler, pixel);
+    }
+
+    // See PathTrace::roomLight(). Matte light is all that is followed, as
+    // it is the walls' light that is asked for.
+    RoomLight roomLight() const {
+        constexpr int across = 20, down = 12, paths = 16;
+        double wanted = 0, came = 0, bounced = 0;
+        for (int y = 0; y < down; ++y)
+            for (int x = 0; x < across; ++x) {
+                V3 way = unit(m_right * ((2 * (x + 0.5f) / across - 1) * m_halfWidth) + m_up * ((1 - 2 * (y + 0.5f) / down) * m_halfHeight) + m_ahead);
+                V3 tinted{1, 1, 1};
+                const Hit seen = throughGlass(m_eye, way, &tinted);
+                if (seen.body < 0)
+                    continue;
+                for (int path = 0; path < paths; ++path) {
+                    Sampler sampler{quint32(path), hashed(quint32(y * across + x), 0x2f6e2b1u)};
+                    way = Frame(seen.normal).out(onHemisphere(sampler.next()));
+                    wanted += luminance(m_around->table.at(way));
+                    if (seen.opensTo(way))
+                        followMatte(leaving(seen, way), way, sampler, &came, &bounced);
+                }
+            }
+        RoomLight found;
+        if (wanted <= 0)
+            return found;
+        found.reaches = std::min(1.0, came / wanted);
+        if (!found.indoors())
+            return found;
+        // The plain render makes an image as bright as any other, a dusk as a
+        // noon, so there the lamps' light is so much less beside it.
+        const double plainly = m_around->panorama.isNull() ? 1 : PanoramaFile::lightScale(m_around->panorama);
+        // From out in the open to inside it goes over by degrees, so that a
+        // film through a door has no jump in it.
+        found.share = std::min(4.0, 1 + found.shutIn() * ((came + bounced / plainly) / wanted - 1));
+        return found;
     }
 
     // What the middle of a pixel shows, with no lens blur: the parts of the
@@ -1779,6 +1815,16 @@ bool canDenoise() { return Cleaner::available(); }
 Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
               const Settings &settings, const std::function<bool(int, int)> &progress) {
     return render(SceneCopy::of(shown, environment), Eye::of(camera, shown), settings, progress);
+}
+
+RoomLight roomLight(const SceneCopy &scene, const Eye &eye, double aspect) {
+    Settings settings;
+    settings.size = QSize(std::max(1, int(1000 * aspect)), 1000);
+    Tracer tracer(scene, settings);
+    if (!tracer.problem.isEmpty() || tracer.stopped)
+        return {};
+    tracer.look(eye, settings.size, settings.background, false, settings.view);
+    return tracer.roomLight();
 }
 
 Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, const std::function<bool(int, int)> &progress) {

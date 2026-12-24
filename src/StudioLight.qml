@@ -12,6 +12,8 @@ Q3D.DirectionalLight {
     // shadowfit.h).
     property var fit: ({scale: 1, sun: 1})
     readonly property real unit: fit.scale
+    // How dark a shadow is, from as always to wholly (see RenderScene.qml).
+    property real shutIn: 0
     readonly property real edge: fit.scale * fit.sun
     // The material preview's (and the render's) version of it.
     property bool preview: false
@@ -28,7 +30,7 @@ Q3D.DirectionalLight {
     castsShadow: shadows
     // Tuned to a scene a few units across, as SceneLights' are.
     shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
-    shadowFactor: 60
+    shadowFactor: 60 + 40 * shutIn
     shadowBias: 0.03 * edge
     shadowMapFar: 60 * unit
     pcfFactor: 0.03 * edge

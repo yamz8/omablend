@@ -838,6 +838,9 @@ public:
     int cameraCount() const { return m_stage.cameras; }
     // Whether anything in the scene is glass, drawn or hidden.
     bool showsGlass() const;
+    // The light from all around where the render's camera is: "share",
+    // "reaches" and "shutIn" (see roomlight.h). Worked out each time it is asked.
+    Q_INVOKABLE QVariantMap roomLight() const;
     // The camera marked active, or else the first in the list, or -1.
     int activeCameraId() const { return m_stage.activeCamera; }
     QVariantMap activeCamera() const { return get(m_stage.activeCamera); }

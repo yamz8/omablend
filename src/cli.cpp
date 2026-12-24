@@ -1037,6 +1037,13 @@ int render(const QStringList &arguments) {
                                       ? QString()
                                       : QString("Environment: the image %1 is %2, so the studio lit the scene in its place.")
                                             .arg(environment.image, imageProblem);
+    // A plain render can only guess at the light in a room.
+    const double reaches = traced ? 1 : backend.roomLight().value("reaches").toDouble();
+    const QString roomNote = reaches >= RoomLight::open
+                                 ? QString()
+                                 : QString("Indoors: %1% of the light from all around reaches what the camera sees, so it is dimmed to about "
+                                           "that and evenly. For how the light really falls, preview with --traced --seconds 5 --size 640x360.")
+                                       .arg(std::round(reaches * 100));
     if (json) {
         QJsonObject result{{"ok", true},
                            {"file", backend.filePath()},
@@ -1059,12 +1066,14 @@ int render(const QStringList &arguments) {
             result.insert("passes", passes);
             result.insert("written", QJsonArray{QFileInfo(output).absoluteFilePath(), exr});
         }
+        if (!roomNote.isEmpty())
+            result.insert("indoors", QJsonObject{{"reaches", std::round(reaches * 1000) / 1000}});
         if (one)
             result.insert("frame", frame);
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, layersNote})
+        for (const QString &note : {environmentNote, roomNote, layersNote})
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1090,6 +1099,8 @@ int render(const QStringList &arguments) {
             print(stdout, advice);
         if (!environmentNote.isEmpty())
             print(stdout, environmentNote);
+        if (!roomNote.isEmpty())
+            print(stdout, roomNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);
     }

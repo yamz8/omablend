@@ -33,6 +33,13 @@ QVariantMap Backend::shadowFit() const {
     return m_shadowFit;
 }
 
+QVariantMap Backend::roomLight() const {
+    RoomLight found;
+    if (const int row = rowOf(activeCameraId()); row >= 0)
+        found = roomLightAt(objects(), objects()[row], m_render.environment, double(m_render.width) / m_render.height);
+    return {{"share", found.share}, {"reaches", found.reaches}, {"shutIn", found.shutIn()}};
+}
+
 bool Backend::showsGlass() const {
     return std::any_of(m_objects.cbegin(), m_objects.cend(),
                        [](const SceneObject &object) { return object.hasMesh() && object.material.transmission > 0; });

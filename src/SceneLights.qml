@@ -18,9 +18,11 @@ Q3D.Node {
     property bool shadows: true
     // A render draws them finer than the viewport needs to.
     property bool fine: false
+    // How dark a shadow is, from as always to wholly (see RenderScene.qml).
+    property real shutIn: 0
     // A little light from everywhere, so a face no light reaches is dark
     // rather than black, as the world in a render is.
-    property color ambient: Qt.rgba(0.05, 0.05, 0.055, 1)
+    property color ambient: Qt.rgba(0.05 * (1 - shutIn), 0.05 * (1 - shutIn), 0.055 * (1 - shutIn), 1)
     // How the shadows suit the scene's size (see shadowfit.h). The view
     // these are in must be drawn at its scale.
     readonly property var fit: scene ? scene.shadowFit : ({scale: 1, sun: 1, lamps: {}})
@@ -79,7 +81,7 @@ Q3D.Node {
                     brightness: light.itemStrength
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
-                    shadowFactor: 75
+                    shadowFactor: 75 + 25 * lights.shutIn
                     shadowBias: light.edge
                     shadowMapFar: light.reach
                     pcfFactor: light.edge
@@ -117,7 +119,7 @@ Q3D.Node {
                     innerConeAngle: light.itemSpotAngle * 0.75
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
-                    shadowFactor: 75
+                    shadowFactor: 75 + 25 * lights.shutIn
                     // Qt Quick 3D draws a spot's shadow map from one of its
                     // units ahead of the light but compares it with distances
                     // from the light itself, so that unit is added.
@@ -125,6 +127,35 @@ Q3D.Node {
                     shadowMapFar: light.reach
                     pcfFactor: light.edge
                     softShadowQuality: Q3D.Light.PCF16
+                }
+            }
+            // An area light, as near as a light from a point can come to it
+            // (see lightpanel.h): from its middle, over the half it faces and
+            // weaker to the sides as a flat surface is; with the light its
+            // size gives up close, which is that of a disc as large,
+            // 5 x strength / (r² + d²); and with a softer shadow the larger
+            // it is, though the same softness near what casts it as far
+            // away. A traced render has it as it is.
+            Component {
+                id: panel
+                Q3D.SpotLight {
+                    readonly property real radius2: light.itemPanelWidth * light.itemPanelHeight
+                                                    * (light.itemPanelDisc ? 0.25 : 1 / Math.PI)
+                    color: light.itemColor
+                    brightness: light.itemStrength * 0.5
+                    constantFade: radius2 / 10
+                    linearFade: 0
+                    quadraticFade: lights.fade
+                    // Not the whole half: its shadow map is a picture so wide.
+                    coneAngle: 160
+                    innerConeAngle: 50
+                    castsShadow: light.shadowed
+                    shadowMapQuality: light.quality
+                    shadowFactor: 75 + 25 * lights.shutIn
+                    shadowBias: 1 + 1.5 * pcfFactor
+                    shadowMapFar: light.reach
+                    pcfFactor: light.edge + 0.08 * Math.sqrt(radius2) * lights.unit
+                    softShadowQuality: Q3D.Light.PCF64
                 }
             }
         }

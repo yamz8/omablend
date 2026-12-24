@@ -34,6 +34,21 @@ Q3D.View3D {
     // came out too bright once more, darker, to see by how much it is.
     property real exposureOffset: 0
 
+    // What the environment's light is multiplied by where the camera is, as it
+    // is dim in a room (see roomlight.h). Whoever draws a frame asks for it
+    // first, as it takes some rays to know.
+    property real roomLight: 1
+    // How shut in it is, from 0 to 1. A shadow is never quite dark, for the
+    // light that the sky would send into it, so in a room it must be, or the
+    // sun shines through the roof.
+    property real shutIn: 0
+    function lightRoom() {
+        const found = objects ? objects.roomLight() : ({share: 1, shutIn: 0})
+        roomLight = found.share
+        shutIn = found.shutIn
+    }
+    Component.onCompleted: lightRoom()
+
     // Depth of field: LensRender (lensrender.h) draws the frame once for
     // each point on the lens, with the eye moved by lensShift (in scene
     // units, along the camera's own right and up) and the view sheared so
@@ -55,6 +70,7 @@ Q3D.View3D {
         background: view.objects ? view.objects.renderBackground : "#404040"
         picture: view.objects ? view.objects.pictureView : ({plain: true})
         exposureOffset: view.exposureOffset
+        roomLight: view.roomLight
         glass: view.objects ? view.objects.showsGlass : false
         glassBackground: glass && view.objects ? view.objects.beforeView(background) : background
         transparent: view.objects ? view.objects.renderTransparent : false
@@ -121,6 +137,7 @@ Q3D.View3D {
         visible: view.sceneLit
         scene: view.objects
         fine: true
+        shutIn: view.shutIn
     }
     StudioLight {
         visible: !view.sceneLit && sceneEnvironment.studioLit
@@ -128,10 +145,12 @@ Q3D.View3D {
         shadows: true
         strength: sceneEnvironment.strength
         turn: sceneEnvironment.rotation
+        shutIn: view.shutIn
         fit: view.fit
     }
     EnvironmentSun {
         environment: sceneEnvironment
+        shutIn: view.shutIn
         fit: view.fit
     }
 
