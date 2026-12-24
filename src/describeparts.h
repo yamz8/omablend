@@ -140,3 +140,17 @@ QJsonObject warning(const QString &code, const QString &message, const QJsonArra
 bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, int with);
 
 } // namespace describing
+// A number for the text: three decimals at most, no trailing zeros. A gap has
+// more when it is small, as a hair's breadth is what matters on something
+// modelled in metres.
+QString num(double value);
+QString gapText(double value);
+QString vecText(const QJsonValue &value);
+QString sizeText(const QJsonValue &value);
+
+// The parts of the text the short reading of a scene has as the long one does:
+// its first line, and the lines on the lights, the environment and the
+// animation.
+QString headText(const QJsonObject &description);
+QStringList stageText(const QJsonObject &description);
+

@@ -289,10 +289,10 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"collection\", \"name\": \"Kitchen\", \"in\": \"House\", \"objects\": [\"Table\", \"Lamp\"]}"};
         ops << OpSpec{"rule",
                       "Have the scene keep a promise, checked after every change; or remove one.",
-                      {{"rule", Type::Text, 0, 0, "restsOn, onFloor, touches, apart, size, top (the height of its highest point), gap, place or inView"},
-                       {"object", Type::Ref, 0, 0, "the object it is about"},
+                      {{"rule", Type::Text, 0, 0, "restsOn, onFloor, touches, apart, size, top (the height of its highest point), gap, place or inView; or accept: what describe says now is meant, so it is quiet until it changes"},
+                       {"object", Type::Ref, 0, 0, "the object it is about; for accept with its children, and no object or collection is the whole scene"},
                        {"collection", Type::Group, 0, 0, "or a collection: every object in it"},
-                       {"with", Type::Ref, 0, 0, "the other object: for restsOn, touches and gap; for apart when it isn't all of them"},
+                       {"with", Type::Ref, 0, 0, "the other object: for restsOn, touches and gap; for apart and accept when it isn't all of them"},
                        {"axis", Type::Text, 0, 0, "x, y or z: for size, and for gap where it matters"},
                        {"is", Type::Number, -1e6, 1e6, "the amount, for size, top and gap"},
                        {"min", Type::Number, -1e6, 1e6, "or the least"},
@@ -301,6 +301,7 @@ const QVector<OpSpec> &specs() {
                        {"at", Type::Vec3, 0, 0, "for place: where; default where it is"},
                        {"must", Type::Bool, 0, 0, "true has an edit that breaks it refused"},
                        {"note", Type::Text, 0, 0, "why it is there"},
+                       {"what", Type::Text, 0, 0, "for accept: floats, sunk, short, pokes, overlaps, warnings or all (default)"},
                        {"remove", Type::Text, 0, 0, "the \"#id\" of the rule to remove, alone"}},
                       "{\"op\": \"rule\", \"rule\": \"restsOn\", \"object\": \"Cup\", \"with\": \"Tray\", \"must\": true}"};
         ops << OpSpec{"modifier",

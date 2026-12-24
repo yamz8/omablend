@@ -17,6 +17,7 @@
 #include "depthoffield.h"
 #include "describeparts.h"
 #include "modifiers.h"
+#include "scenefile.h"
 #include "shownscene.h"
 
 using namespace describing;
@@ -224,6 +225,16 @@ QJsonArray collectionsReport(const QVector<SceneObject> &stored, const Collectio
                             {"visible", !hidden.contains(collection.key)},
                             {"objects", inside.value(collection.key)}};
     return list;
+DescribeOptions describeOptions(const Backend &backend) {
+    DescribeOptions options;
+    options.renderWidth = backend.renderWidth();
+    options.renderHeight = backend.renderHeight();
+    options.environment = backend.environment();
+    options.collections = backend.collections();
+    options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
+    return options;
+}
+
 }
 
 QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timing, int frame, const QString &file,

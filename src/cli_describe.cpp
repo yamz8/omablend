@@ -4,13 +4,14 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
 #include <cstdio>
 
 #include "backend.h"
 #include "describe.h"
+#include "describeremarks.h"
 #include "livesession.h"
 #include "scenediff.h"
-#include "scenefile.h"
 
 // omablend describe: the scene in numbers, worked out by describeScene()
 // with no window and no GPU. See agentcommands.h for the shape it prints.
@@ -18,6 +19,9 @@
 namespace {
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
+
+// A description longer than this is told in short unless it is asked for.
+constexpr int mostFullLines = 80;
 } // namespace
 
 int describeCommand(const QStringList &arguments) {
@@ -26,14 +30,20 @@ int describeCommand(const QStringList &arguments) {
         "Say what is in a scene in numbers, at a frame (the scene's first by default), with no window and no GPU: "
         "each object's world-space bounds (of its mesh with modifiers applied), its parts, whether it is on the floor "
         "or rests on another object and what it floats above, what overlaps or touches what, what the camera sees "
-        "and where on the render, the lights, and warnings worth acting on. --object limits the objects listed, and "
-        "the relations, to those named, by place (from 0) or by name; repeat it for more.");
+        "and where on the render, the lights, and warnings worth acting on. A scene that would take more than a "
+        "screenful is told in short: what is likeliest a mistake first, then what there is, and how to ask for the "
+        "rest. --object, --tree and --collection limit what is told to those named, by place (from 0) or by name; "
+        "repeat them for more.");
     parser.addHelpOption();
     parser.addPositionalArgument("describe", "Say what is in a scene in numbers", "describe");
     parser.addPositionalArgument("scene", "An .omablend scene", "<scene>");
     parser.addOption({"frame", "Describe the scene as shown at this frame", "N"});
     parser.addOption({"object", "List only this object, by place or name (repeatable)", "ref"});
     parser.addOption({"collection", "List only what is in this collection, by name (repeatable)", "name"});
+    parser.addOption({"tree", "List only this object and its children, by place or name (repeatable)", "ref"});
+    parser.addOption({"list", "Print every line of one kind, the likeliest mistake first: " + listKinds().join(", ") + " (repeatable)", "kind"});
+    parser.addOption({"brief", "Tell it in short, however small it is"});
+    parser.addOption({"all", "Tell everything, however long it is"});
     parser.addOption({"json", "Print the result as JSON"});
     parser.process(arguments);
     const bool json = parser.isSet("json");
@@ -60,19 +70,32 @@ int describeCommand(const QStringList &arguments) {
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return refuse(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame), file);
     }
-    DescribeOptions options;
-    options.renderWidth = backend.renderWidth();
-    options.renderHeight = backend.renderHeight();
-    options.environment = backend.environment();
-    options.collections = backend.collections();
-    options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
+    for (const QString &kind : parser.values("list"))
+        if (!listKinds().contains(kind))
+            return refuse(QString("--list takes %1.%2").arg(listKinds().join(", "), didYouMean(kind, listKinds())), file);
+    if (parser.isSet("brief") && parser.isSet("all"))
+        return refuse("Give --brief or --all, not both.", file);
+    QVector<int> only;
     for (const QString &reference : parser.values("object")) {
         QString error;
         const int row = resolveObject(backend.storedObjects(), reference, &error);
         if (row < 0)
             return refuse(error, file);
-        if (!options.only.contains(row))
-            options.only << row;
+        if (!only.contains(row))
+            only << row;
+    }
+    for (const QString &reference : parser.values("tree")) {
+        QString error;
+        const int row = resolveObject(backend.storedObjects(), reference, &error);
+        if (row < 0)
+            return refuse(error, file);
+        QList<int> rows{row};
+        for (int id : backend.descendantsOf({backend.storedObjects()[row].id}))
+            rows << backend.rowOf(id);
+        std::sort(rows.begin(), rows.end());
+        for (int one : std::as_const(rows))
+            if (!only.contains(one))
+                only << one;
     }
     for (const QString &reference : parser.values("collection")) {
         QString error;
@@ -84,18 +107,33 @@ int describeCommand(const QStringList &arguments) {
         if (inside.isEmpty())
             return refuse(QString("The collection \"%1\" is empty.").arg(reference), file);
         for (int id : inside)
-            if (const int row = backend.rowOf(id); !options.only.contains(row))
-                options.only << row;
+            if (const int row = backend.rowOf(id); !only.contains(row))
+                only << row;
     }
-    QJsonObject description = describeScene(backend.storedObjects(), timing, frame, file, options);
+    // Of the whole scene whatever is asked for, as what holds an object up may
+    // be something that isn't.
+    const QJsonObject whole = describeScene(backend.storedObjects(), timing, frame, file, describeOptions(backend));
+    const SceneReading reading = readScene(whole, backend.rules(), only);
+    QJsonObject description = only.isEmpty() ? whole : onlyRows(whole, only);
     const QJsonArray rules = rulesReport(SceneState::of(backend));
-    description.insert("rules", rules);
     if (json) {
+        description.insert("rules", rules);
+        description.insert("reading", readingJson(whole, reading));
         print(description);
-    } else {
-        QStringList text{describeText(description)};
-        text << rulesText(rules, true);
-        print(stdout, text.join('\n'));
+        return 0;
     }
+    if (parser.isSet("list")) {
+        for (const QString &kind : parser.values("list"))
+            print(stdout, listText(kind, description, reading));
+        return 0;
+    }
+    QString text = parser.isSet("brief") ? QString() : describeText(description, quietOf(reading));
+    // Named one by one, objects are told in full however much there is of them.
+    const bool inFull = parser.isSet("all") || (parser.isSet("object") && !parser.isSet("tree") && !parser.isSet("collection"));
+    if (parser.isSet("brief") || (!inFull && text.count('\n') >= mostFullLines))
+        text = briefText(whole, reading, only);
+    QStringList lines{text};
+    lines << rulesText(rules, true);
+    print(stdout, lines.join('\n'));
     return 0;
 }

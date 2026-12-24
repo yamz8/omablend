@@ -859,7 +859,8 @@ degrees):
   change, yours or the person's. `rule` is `restsOn`, `touches` or `gap` (with
   `with`, the other object), `apart` (overlaps nothing, or not `with`),
   `onFloor`, `size` (with `axis`), `top` (the height of its highest point),
-  `place` (at `at`, or where it is) or `inView`. `size`, `top` and `gap` take
+  `place` (at `at`, or where it is), `inView`, or `accept`, which promises
+  nothing but quietens `describe` (see there). `size`, `top` and `gap` take
   `is`, or `min`, `max` or both; `within` is how far off still counts. It is
   about an `object`, or every object in a `collection`. `"must": true` has an
   edit that breaks it refused; `note` says why it is there. `"remove": "#id"`
@@ -937,11 +938,32 @@ Run it after every change and read it before rendering:
 - To frame a shot, read `sees` (full or partial, with the screen box) and
   `misses`. This is the camera's frustum only, not what hides what.
 
-`--frame N` describes an animated scene at that frame. `--object Name`
-(repeatable; an index or a name) narrows the list, and `--collection Name`
-narrows it to what is in one. An object "hidden by its collection" shows
-again when the collection does. `--json` gives the same
-data with stable keys; it is long, so prefer the text, or `--json --object`.
+A scene that would take over 80 lines is told in short: how large it is, what
+stands in one piece, and what is worth a look, likeliest mistake first, with a
+count of the rest. The short reading names the command for each thing it leaves
+out; read those before the whole:
+
+- `--tree Name` tells of an object and its children, `--collection Name` of
+  what is in one, `--object Name` of that alone and in full (each repeatable).
+- `--list floats` prints every line of one kind: `floats`, `sunk`, `short`,
+  `pokes`, `overlaps`, `warnings`, `touches`, `objects`, `view` or
+  `accepted`.
+- `--all` tells everything, and `--brief` tells even a small scene in short.
+
+What is meant to float or overlap (a picture on a wall, a cushion pressed into
+a seat) can be accepted, so what is left is worth reading. It is kept with the
+scene and is quiet until it changes, and then told with what it was:
+
+    {"op": "rule", "rule": "accept", "object": "Sofa", "what": "overlaps", "note": "Cushions sink in"}
+
+`what` is one of the first six kinds or `all`; `with` accepts it for two objects
+alone; `collection` in place of `object`, or neither for the whole scene. Look
+first, and accept only what you know is meant.
+
+`--frame N` describes an animated scene at that frame. An object "hidden by its collection" shows
+again when the collection does. `--json` gives the
+whole of it with stable keys, however large the scene, and the short reading as
+`reading`; it is long, so prefer the text, or `--json --object`.
 
 ### omablend diff
 

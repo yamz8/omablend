@@ -7,6 +7,8 @@
 #include "agentcommands.h"
 #include "backend.h"
 #include "builtinimages.h"
+#include "describe.h"
+#include "describeremarks.h"
 #include "environment.h"
 #include "scenediff.h"
 #include "sceneindex.h"
@@ -136,6 +138,30 @@ bool applyCollection(Run &run, const QJsonObject &op, Outcome *outcome, QString 
     return true;
 }
 
+namespace {
+
+// Fills an accept rule with what describe says now of what it is about.
+bool takeCases(const Backend &backend, Rule *rule, QString *error) {
+    QSet<int> rows;
+    const int row = rule->object.isEmpty() ? -1 : backend.rowOf(backend.withKey(rule->object));
+    if (row >= 0) {
+        const int id = backend.storedObjects()[row].id;
+        rows << row;
+        for (int child : backend.descendantsOf({id}))
+            rows << backend.rowOf(child);
+    }
+    if (!rule->collection.isEmpty())
+        for (int id : backend.collectionObjects(rule->collection))
+            rows << backend.rowOf(id);
+    const Timing timing = backend.timing();
+    rule->cases = casesFor(*rule, describeScene(backend.storedObjects(), timing, timing.first, backend.filePath(), describeOptions(backend)), rows);
+    if (rule->cases.isEmpty())
+        *error = "describe says nothing of that to accept";
+    return !rule->cases.isEmpty();
+}
+
+} // namespace
+
 bool applyRule(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     Rules rules = backend.rules();
@@ -189,7 +215,15 @@ bool applyRule(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
         *error = "at is for a rule of kind place";
         return false;
     }
+    if (rule.kind == "accept")
+        rule.what = op.value("what").toString("all").trimmed();
+    else if (op.contains("what")) {
+        *error = "what is for a rule of kind accept";
+        return false;
+    }
     if (*error = ruleProblem(rule); !error->isEmpty())
+        return false;
+    if (rule.kind == "accept" && !takeCases(backend, &rule, error))
         return false;
     rules << rule;
     backend.setRules(rules);

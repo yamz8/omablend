@@ -597,6 +597,35 @@ private slots:
         QVERIFY2(out.contains("warning: The scene has no camera"), qPrintable(out));
     }
 
+    // A small scene reads in full and a large one in short, which says how to
+    // have the rest; the JSON is whole for both.
+    void aLargeSceneIsToldInShort() {
+        QJsonArray objects{item("Floor", "cube", v3(0, -0.05, 0), v3(60, 0.1, 60))};
+        for (int i = 0; i < 120; ++i)
+            objects << item(QString("Post %1").arg(i + 1), "cube", v3(i % 12 * 3 - 16, i == 40 ? 0.9 : 0.5, i / 12 * 3 - 14));
+        QVERIFY(write("many.omablend", sceneBytes(objects)));
+        QJsonArray few;
+        for (int i = 0; i < 4; ++i)
+            few << objects[i];
+        QVERIFY(write("few.omablend", sceneBytes(few)));
+        const Result small = run({"describe", "few.omablend"});
+        QCOMPARE(small.code, 0);
+        QVERIFY(small.out.contains("Post 3"));
+        const Result large = run({"describe", "many.omablend"});
+        QCOMPARE(large.code, 0);
+        QVERIFY2(large.out.count('\n') < 40, large.out.constData());
+        QVERIFY2(large.out.contains("Post 41") && large.out.contains("floats 0.4") && large.out.contains("--all"), large.out.constData());
+        QVERIFY(run({"describe", "many.omablend", "--all"}).out.count('\n') > 120);
+        QVERIFY(run({"describe", "few.omablend", "--brief"}).out != small.out);
+        const QByteArray floats = run({"describe", "many.omablend", "--list", "floats"}).out;
+        QVERIFY2(floats.contains("Post 41") && !floats.contains("Post 40"), floats.constData());
+        const Result whole = run({"describe", "many.omablend", "--json"});
+        QCOMPARE(whole.json().value("objects").toArray().size(), 121);
+        QVERIFY(whole.json().contains("reading"));
+        QCOMPARE(run({"describe", "many.omablend", "--list", "flots"}).code, 1);
+        QCOMPARE(run({"describe", "many.omablend", "--brief", "--all"}).code, 1);
+    }
+
     // 500 objects, with modifiers among them, well under a second.
     void fiveHundredObjectsAreQuick() {
         QJsonArray objects;

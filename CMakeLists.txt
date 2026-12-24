@@ -141,6 +141,12 @@ target_link_libraries(rules_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME rules_tests COMMAND rules_tests)
 set_tests_properties(rules_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# What of a large scene is told first.
+add_executable(reading_tests tests/reading_tests.cpp)
+target_link_libraries(reading_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME reading_tests COMMAND reading_tests)
+set_tests_properties(reading_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # What is different between two scenes.
 add_executable(diff_tests tests/diff_tests.cpp)
 target_link_libraries(diff_tests PRIVATE omablend_core Qt6::Test)

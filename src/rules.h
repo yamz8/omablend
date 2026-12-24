@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QVector3D>
@@ -28,6 +29,9 @@ struct SceneState;
 //             where they are farthest apart
 //   place     it is at `at`
 //   inView    the camera renders come from sees all of it
+//   accept    what describe says of it, or of the whole scene, is meant: it is
+//             kept with how far off each thing was, and is told again only
+//             when that changes. It promises nothing, so it never breaks.
 // All are of the first frame, in scene units.
 struct Rule {
     static constexpr double defaultWithin = 0.005;
@@ -43,6 +47,10 @@ struct Rule {
     std::optional<double> is, min, max;
     double within = defaultWithin;
     QVector3D at;
+    // Of accept: a kind describe tells of, or "all", and each case it has, by
+    // Finding::key (describeremarks.h), with its amount.
+    QString what;
+    QMap<QString, double> cases;
     bool must = false;
     // Why it is there, in the words of who made it.
     QString note;
@@ -51,7 +59,8 @@ struct Rule {
 
     bool operator==(const Rule &o) const {
         return key == o.key && kind == o.kind && object == o.object && collection == o.collection && with == o.with && axis == o.axis
-            && is == o.is && min == o.min && max == o.max && within == o.within && at == o.at && must == o.must && note == o.note && extra == o.extra;
+            && is == o.is && min == o.min && max == o.max && within == o.within && at == o.at && must == o.must && note == o.note && extra == o.extra
+            && what == o.what && cases == o.cases;
     }
     bool operator!=(const Rule &o) const { return !(*this == o); }
 };

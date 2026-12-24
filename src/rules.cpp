@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "describe.h"
+#include "describeremarks.h"
 #include "scenediff.h"
 #include "sceneindex.h"
 #include "shadowfit.h"
@@ -15,7 +16,7 @@ namespace {
 const QStringList axes{"x", "y", "z"};
 
 bool needsWith(const QString &kind) { return kind == "restsOn" || kind == "touches" || kind == "gap"; }
-bool takesWith(const QString &kind) { return needsWith(kind) || kind == "apart"; }
+bool takesWith(const QString &kind) { return needsWith(kind) || kind == "apart" || kind == "accept"; }
 bool takesAmount(const QString &kind) { return kind == "size" || kind == "top" || kind == "gap"; }
 
 QString num(double value) { return QString::number(value, 'g', 5); }
@@ -38,7 +39,7 @@ bool holds(const Rule &rule, double now) {
 }
 } // namespace
 
-QStringList ruleKinds() { return {"restsOn", "onFloor", "touches", "apart", "size", "top", "gap", "place", "inView"}; }
+QStringList ruleKinds() { return {"restsOn", "onFloor", "touches", "apart", "size", "top", "gap", "place", "inView", "accept"}; }
 
 QString ruleProblem(const Rule &rule, QString *field) {
     const auto wrong = [&](const QString &name, const QString &why) {
@@ -48,7 +49,8 @@ QString ruleProblem(const Rule &rule, QString *field) {
     };
     if (!ruleKinds().contains(rule.kind))
         return wrong("rule", "rule is one of " + ruleKinds().join(", "));
-    if (rule.object.isEmpty() == rule.collection.isEmpty())
+    const bool accepts = rule.kind == "accept";
+    if (accepts ? !rule.object.isEmpty() && !rule.collection.isEmpty() : rule.object.isEmpty() == rule.collection.isEmpty())
         return wrong("object", "a rule is about an object or about a collection");
     if (needsWith(rule.kind) && rule.with.isEmpty())
         return wrong("with", rule.kind + " needs \"with\", the other object");
@@ -69,6 +71,12 @@ QString ruleProblem(const Rule &rule, QString *field) {
         return wrong("is", "give \"is\", or \"min\" and \"max\", not both");
     if (rule.min && rule.max && *rule.min > *rule.max)
         return wrong("min", "min is more than max");
+    if (accepts && rule.what != "all" && !findingKinds().contains(rule.what))
+        return wrong("what", "\"what\" to accept is all or one of " + findingKinds().join(", "));
+    if (!accepts && (!rule.what.isEmpty() || !rule.cases.isEmpty()))
+        return wrong(rule.what.isEmpty() ? "cases" : "what", "only accept takes \"what\"");
+    if (accepts && rule.must)
+        return wrong("must", "accept promises nothing, so there is nothing that must hold");
     if (!(rule.within >= 0))
         return wrong("within", "within is 0 or more");
     return {};
@@ -81,7 +89,7 @@ QJsonArray rulesToJson(const Rules &rules) {
         entry.insert("id", rule.key);
         entry.insert("rule", rule.kind);
         for (const auto &[name, text] : {std::pair("object", &rule.object), std::pair("collection", &rule.collection), std::pair("with", &rule.with),
-                                         std::pair("axis", &rule.axis), std::pair("note", &rule.note)})
+                                         std::pair("axis", &rule.axis), std::pair("what", &rule.what), std::pair("note", &rule.note)})
             if (!text->isEmpty())
                 entry.insert(name, *text);
         for (const auto &[name, amount] : {std::pair("is", &rule.is), std::pair("min", &rule.min), std::pair("max", &rule.max)})
@@ -94,6 +102,12 @@ QJsonArray rulesToJson(const Rules &rules) {
             for (int i = 0; i < 3; ++i)
                 at << QString::number(rule.at[i], 'g', 9).toDouble();
             entry.insert("at", at);
+        }
+        if (rule.kind == "accept") {
+            QJsonObject cases;
+            for (auto it = rule.cases.cbegin(); it != rule.cases.cend(); ++it)
+                cases.insert(it.key(), it.value());
+            entry.insert("cases", cases);
         }
         if (rule.must)
             entry.insert("must", true);
@@ -120,7 +134,7 @@ bool rulesFromJson(const QJsonValue &value, Rules *rules, int *number, QString *
         keys << rule.key;
         rule.kind = entry.take("rule").toString();
         for (const auto &[name, text] : {std::pair("object", &rule.object), std::pair("collection", &rule.collection), std::pair("with", &rule.with),
-                                         std::pair("axis", &rule.axis), std::pair("note", &rule.note)}) {
+                                         std::pair("axis", &rule.axis), std::pair("what", &rule.what), std::pair("note", &rule.note)}) {
             const QJsonValue given = entry.take(name);
             *field = name;
             if (!given.isUndefined() && !given.isString())
@@ -153,6 +167,16 @@ bool rulesFromJson(const QJsonValue &value, Rules *rules, int *number, QString *
             if (!place[i].isDouble())
                 return false;
             rule.at[i] = float(place[i].toDouble());
+        }
+        const QJsonValue cases = entry.take("cases");
+        *field = "cases";
+        if (!cases.isUndefined() && !cases.isObject())
+            return false;
+        const QJsonObject known = cases.toObject();
+        for (auto it = known.begin(); it != known.end(); ++it) {
+            if (!it.value().isDouble())
+                return false;
+            rule.cases.insert(it.key(), it.value().toDouble());
         }
         if (!ruleProblem(rule, field).isEmpty())
             return false;
@@ -196,6 +220,9 @@ RuleWork gather(const SceneState &state) {
     for (int i = 0; i < state.rules.size(); ++i) {
         const Rule &rule = state.rules[i];
         RuleWork::Subject &subject = work.subjects[i];
+        // It promises nothing, so there is nothing to measure.
+        if (rule.kind == "accept")
+            continue;
         if (!rule.collection.isEmpty()) {
             const QSet<QString> tree = collectionTree(state.collections, rule.collection);
             for (int row = 0; row < state.objects.size(); ++row)
@@ -403,6 +430,13 @@ QString ruleText(const Rule &rule, const SceneState &state) {
         return "(gone #" + key + ")";
     };
     const bool many = !rule.collection.isEmpty();
+    if (rule.kind == "accept") {
+        const QString what = rule.what == "all" ? QString("what is said") : "\"" + rule.what + "\"";
+        const QString of = many ? "everything in " + collectionPath(state.collections, rule.collection)
+            : rule.object.isEmpty() ? QString("the scene") : name(rule.object);
+        return QString("Accepted: %1 of %2%3, %4 case%5")
+            .arg(what, of, rule.with.isEmpty() ? QString() : " with " + name(rule.with)).arg(rule.cases.size()).arg(rule.cases.size() == 1 ? "" : "s");
+    }
     const QString it = !many ? name(rule.object)
         : collectionRow(state.collections, rule.collection) < 0 ? "Everything in (gone #" + rule.collection + ")"
                                                                 : "Everything in " + collectionPath(state.collections, rule.collection);

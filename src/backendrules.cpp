@@ -40,6 +40,7 @@ void Backend::checkRulesNow() {
                             {"object", many ? collectionPath(m_collections, rule.collection) : row >= 0 ? m_objects.at(row).name : QString()},
                             {"id", row >= 0 ? m_objects.at(row).id : -1},
                             {"with", with >= 0 ? m_objects.at(with).name : QString()}, {"clear", rule.with.isEmpty()},
+                            {"whole", rule.kind == "accept" && rule.object.isEmpty() && !many},
                             {"axis", rule.axis}, {"amount", amount}, {"must", rule.must}, {"note", rule.note}};
     }
     if (list.isEmpty()) {
