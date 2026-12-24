@@ -90,7 +90,7 @@ Q3D.View3D {
         aoSampleRate: 4
         aoDither: false
         // The material preview's studio image and glow.
-        sceneLit: view.sceneLit
+        sceneLit: !view.studioKey
         glow: emissionGlow.effect
     }
     // What makes the glow, from the objects' emission alone.
@@ -131,8 +131,10 @@ Q3D.View3D {
     // Backend::sceneLit()); one without gets the material preview's studio
     // key light, casting shadows. A sky or an image environment takes the
     // studio's place: the sky's sun shines whatever the scene's lights,
-    // and they add to it and to the image.
+    // and they add to it and to the image. See studiokey.h for when the key
+    // light shines.
     readonly property bool sceneLit: objects ? objects.sceneLit : false
+    readonly property bool studioKey: objects ? objects.studioKey : true
     SceneLights {
         visible: view.sceneLit
         scene: view.objects
@@ -140,7 +142,7 @@ Q3D.View3D {
         shutIn: view.shutIn
     }
     StudioLight {
-        visible: !view.sceneLit && sceneEnvironment.studioLit
+        visible: view.studioKey && sceneEnvironment.studioLit
         preview: true
         shadows: true
         strength: sceneEnvironment.strength

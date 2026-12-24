@@ -1,4 +1,6 @@
 #include "backendparts.h"
+#include "roomlight.h"
+#include "studiokey.h"
 
 #include <QBuffer>
 #include <QEventLoopLocker>
@@ -53,6 +55,14 @@ void Backend::settleStage() {
         updateStage();
 }
 
+void Backend::updateStudioKey() {
+    if (m_stageStale || m_batch)
+        return;
+    const bool on = studioKeyOn(objects(), m_render.environment);
+    if (std::exchange(m_stage.studioKey, on) != on)
+        emit stageChanged();
+}
+
 void Backend::updateStage() {
     m_stageStale = m_batch;
     if (m_batch)
@@ -71,6 +81,7 @@ void Backend::updateStage() {
                 marked = object.id;
         }
     }
+    stage.studioKey = studioKeyOn(objects(), m_render.environment);
     stage.activeCamera = marked >= 0 ? marked : first;
     const int before = m_stage.activeCamera;
     m_stage.activeCamera = stage.activeCamera;
@@ -286,6 +297,7 @@ QVariantMap Backend::environmentMap() const {
     const Environment &e = m_render.environment;
     return {{"kind", e.kind},          {"image", e.image},         {"strength", e.strength},
             {"rotation", e.rotation},  {"visible", e.visible},     {"sunHeight", e.sunHeight},
+            {"key", e.key},
             {"imageName", QFileInfo(e.image).fileName()}};
 }
 
@@ -310,6 +322,8 @@ void Backend::setEnvironment(const QVariantMap &changes) {
     number("sunHeight", 0, 90, &e.sunHeight);
     if (changes.contains("visible"))
         e.visible = changes.value("visible").toBool();
+    if (changes.contains("key") && EnvironmentFile::keyChoices().contains(changes.value("key").toString()))
+        e.key = changes.value("key").toString();
     // An image environment with no image yet stays as it was until one is
     // chosen.
     if (e.isImage() && e.image.isEmpty())

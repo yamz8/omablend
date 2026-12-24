@@ -388,7 +388,7 @@ Item {
             // theme's unless the environment is shown behind the scene.
             preview: viewport.drawMode === "material"
             setting: backend.environment
-            sceneLit: viewport.sceneLights
+            sceneLit: !backend.studioKey
             // The traced picture has a glow of its own.
             glow: traced.shown ? null : (glowLoader.item as EmissionGlow)?.effect ?? null
             transparent: traced.shown
@@ -427,7 +427,7 @@ Item {
         // scene's own lights (see sceneLights above).
         StudioLight {
             objectName: "studioLight"
-            visible: viewport.drawMode !== "material" || (!viewport.sceneLights && viewEnvironment.studioLit)
+            visible: viewport.drawMode !== "material" || (backend.studioKey && viewEnvironment.studioLit)
             preview: viewport.drawMode === "material"
             strength: viewEnvironment.strength
             turn: viewEnvironment.rotation

@@ -15,9 +15,10 @@ Helpers.ExtendedSceneEnvironment {
 
     // The environment image and the glow are on.
     property bool preview: true
-    // The scene's own lights are on: the studio image is dimmer, so they set
-    // the mood and the image is mostly there for reflections. A sky or a
-    // panorama keeps its strength, as the scene's own light.
+    // The scene's own lights are on, and the studio's key light isn't (see
+    // studiokey.h): the studio image is dimmer, so they set the mood and
+    // the image is mostly there for reflections. A sky or a panorama keeps
+    // its strength, as the scene's own light.
     property bool sceneLit: false
     // The scene's environment, as Backend.environment has it; the studio
     // when not given.

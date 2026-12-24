@@ -18,6 +18,7 @@
 #include "describeparts.h"
 #include "modifiers.h"
 #include "shownscene.h"
+#include "studiokey.h"
 
 using namespace describing;
 
@@ -652,9 +653,15 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     int suns = 0;
     for (const SceneObject &object : shown)
         suns += object.kind == "sun" && object.visible;
-    if (litBy == 0 && (environment.isStudio() || !imageProblem.isEmpty()))
-        warnings << warning("no-light", "The scene has no visible light: renders are lit by the built-in studio light "
-                                        "until it has one.");
+    if ((environment.isStudio() || !imageProblem.isEmpty()) && studioKeyOn(shown, environment)) {
+        if (environment.key.isEmpty() && litBy == 0 && glowingLight(shown) >= enoughGlow)
+            warnings << warning("studio-light-with-glow", "What glows in the scene lights it, and the built-in studio light shines on it "
+                                                          "as well. To light it by the glow alone: "
+                                                          "{\"op\": \"scene\", \"environment\": {\"key\": \"auto\"}}.");
+        else if (litBy == 0)
+            warnings << warning("no-light", "The scene has no visible light: renders are lit by the built-in studio light "
+                                            "until it has one.");
+    }
     if (!imageProblem.isEmpty())
         warnings << warning("environment-image", QString("The environment's image %1 is %2: renders are lit by the "
                                                          "studio in its place.").arg(environment.image, imageProblem));

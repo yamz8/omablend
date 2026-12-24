@@ -329,6 +329,8 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(QStringList lightAndCameraKinds READ lightAndCameraKindList CONSTANT)
     Q_PROPERTY(int lightCount READ lightCount NOTIFY stageChanged)
     Q_PROPERTY(bool sceneLit READ sceneLit NOTIFY stageChanged)
+    // Whether the studio's key light shines as well (see studiokey.h).
+    Q_PROPERTY(bool studioKey READ studioKey NOTIFY stageChanged)
     // How shadows are drawn to suit the scene's size (see shadowfit.h):
     // "scale", "sun", and "lamps" by the light's id as text.
     Q_PROPERTY(QVariantMap shadowFit READ shadowFit NOTIFY shadowFitChanged)
@@ -834,6 +836,7 @@ public:
     // solid and wireframe views always use the studio lighting (see
     // Viewport.qml's sceneLights). A hidden light doesn't count.
     bool sceneLit() const { return m_stage.lights > 0; }
+    bool studioKey() const { return m_stage.studioKey; }
     QVariantMap shadowFit() const;
     int cameraCount() const { return m_stage.cameras; }
     // Whether anything in the scene is glass, drawn or hidden.
@@ -1235,6 +1238,9 @@ private:
     void startImport(const QString &path);
     bool applyImport(const ObjImport &result);
     void updateStage();
+    // Says so when the studio's key light goes on or off by a change to
+    // anything but the lights, as to what glows.
+    void updateStudioKey();
     void settleStage();
     void restoreRender(const RenderSettings &render);
     // Changes the stored object, given what it shows and the current frame,
@@ -1325,11 +1331,12 @@ private:
     // What the lights and cameras add up to, kept so a change notifies once.
     struct Stage {
         int lights = 0;
+        bool studioKey = true;
         int cameras = 0;
         int activeCamera = -1;
         QVariantMap activeCameraMap;
         bool operator==(const Stage &other) const {
-            return lights == other.lights && cameras == other.cameras && activeCamera == other.activeCamera
+            return lights == other.lights && studioKey == other.studioKey && cameras == other.cameras && activeCamera == other.activeCamera
                 && activeCameraMap == other.activeCameraMap;
         }
     };

@@ -1136,6 +1136,7 @@ void Backend::updateDirty(bool saved) {
     // the frame and the keys it has follow from it too.
     syncShown();
     updateKeys();
+    updateStudioKey();
     // Another object's going or its unlinking changes how many share.
     const int source = materialSourceId();
     if (const QPair<int, int> shared{meshUsers(source), materialUsers(source)}; std::exchange(m_sharedSeen, shared) != shared)

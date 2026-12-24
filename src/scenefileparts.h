@@ -33,11 +33,11 @@ inline const QStringList objectFields = QStringList{"id", "material", "name",   
 
 inline const QStringList materialFields = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
 
-inline const QStringList lightFields{"strength", "angle", "shadows"};
+inline const QStringList lightFields{"strength", "angle", "shadows", "width", "height", "shape"};
 
 inline const QStringList cameraFields{"fov", "active", "focus", "blur"};
 
-inline const QStringList renderFields{"width", "height", "background", "transparent"};
+inline const QStringList renderFields{"width", "height", "background", "transparent", "exposure", "view", "whiteBalance", "studioKey"};
 
 inline const QStringList animationFields{"first", "last", "fps"};
 

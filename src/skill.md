@@ -318,7 +318,9 @@ Every field of `light` and `camera` is optional:
 A render is lit by the scene's own lights once it has at least one visible
 light, with a built-in studio image dimly behind them for metal to reflect;
 a scene with no visible light gets the studio's own key light instead, so it
-is never black. (The window's material preview is lit the same way; its
+is never black. In a new scene something glowing brightly (a screen, a lamp's
+shade) counts as a light too and puts that key light out; see `key` under
+"The environment". (The window's material preview is lit the same way; its
 solid and wireframe views always use the studio lighting.) A sky or an image
 can light the scene instead of the studio: see "The environment" below.
 Lights, cameras and the environment are left out of every export.
@@ -452,6 +454,11 @@ the studio, exactly as above.
 - `rotation`: turns it about the vertical, 0 to 360 degrees. At 0 the sky's
   sun is behind a camera that looks along -Z, a little to its right, so
   the front is lit; 90 puts it on the right (+X), 180 ahead (backlight).
+- `key`: whether the studio's key light shines: `on`, `off`, or `auto`, which
+  new scenes have: off once a light, or something that glows enough to light
+  the scene, is there. A file without it follows the old rule, in which only a
+  light puts it out; `describe` warns when what glows then shares the scene with
+  it. `{"op": "scene", "environment": {...}}` without `key` leaves it as it is.
 - `visible`: shows it behind the scene instead of `background`. A
   `transparent` background still wins.
 

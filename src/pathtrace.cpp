@@ -530,7 +530,7 @@ struct Around {
     float strength = 1;
     std::optional<Lamp> sun; // That of a sky, or the studio's key light.
 
-    Around(const Environment &environment, bool sceneLit) {
+    Around(const Environment &environment, bool studioKey) {
         const float turn = float(environment.rotation) * pi / 180;
         strength = float(environment.strength);
         const QQuaternion turned = QQuaternion::fromEulerAngles(0, float(environment.rotation), 0);
@@ -559,13 +559,12 @@ struct Around {
                    linear(SkyModel::sunColor(environment.sunHeight)) * float(SkyModel::sunBrightness(environment.sunHeight) * strength));
             return;
         }
-        // The studio, dimmer beside the scene's own lights, with its key light
-        // when it has none: StudioEnvironment.qml and StudioLight.qml.
+        // The studio, with its key light, and dimmer without (see studiokey.h): StudioEnvironment.qml and StudioLight.qml.
         sharp = [](const QVector3D &way) { return StudioProbe::radiance(way); };
         const float key = strength;
-        strength *= sceneLit ? 0.35f : 0.55f;
+        strength *= studioKey ? 0.55f : 0.35f;
         table.make(sharp, strength, turn);
-        if (!sceneLit)
+        if (studioKey)
             addSun(SkyModel::sunDirection(studioKeyHeight), V3{1, 1, 1} * (studioKeyStrength * key));
     }
     Around(const Around &) = delete;
@@ -584,7 +583,7 @@ struct Kept {
     LikeMeshes like;
     std::vector<std::shared_ptr<Form>> forms;
     Environment environment;
-    bool sceneLit = false;
+    bool studioKey = false;
     std::shared_ptr<const Around> around;
 };
 
@@ -636,13 +635,12 @@ public:
         }
         for (GlowTriangle &triangle : m_glows)
             triangle.density = total > 0 ? triangle.density / total : 0;
-        const bool sceneLit = !scene.lamps.isEmpty();
-        if (kept && kept->around && kept->sceneLit == sceneLit && kept->environment == scene.environment)
+        if (kept && kept->around && kept->studioKey == scene.studioKey && kept->environment == scene.environment)
             m_around = kept->around;
         else
-            m_around = std::make_shared<const Around>(scene.environment, sceneLit);
+            m_around = std::make_shared<const Around>(scene.environment, scene.studioKey);
         if (kept)
-            kept->around = m_around, kept->environment = scene.environment, kept->sceneLit = sceneLit;
+            kept->around = m_around, kept->environment = scene.environment, kept->studioKey = scene.studioKey;
         if (m_around->sun)
             m_lamps.push_back(*m_around->sun);
         m_visible = scene.environment.visible;

@@ -136,6 +136,8 @@ QJsonObject renderToJson(const RenderSettings &render) {
         json.insert("view", viewName(true));
     if (render.view.whiteBalance != PictureView::neutral)
         json.insert("whiteBalance", render.view.whiteBalance);
+    if (!render.environment.key.isEmpty())
+        json.insert("studioKey", render.environment.key);
     return json;
 }
 
@@ -186,6 +188,13 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
     if (json.contains("view") && !viewFromName(json.value("view").toString(), &render->view.filmic)) {
         *field = "view";
         return false;
+    }
+    if (json.contains("studioKey")) {
+        render->environment.key = json.value("studioKey").toString();
+        if (!EnvironmentFile::keyChoices().contains(render->environment.key)) {
+            *field = "studioKey";
+            return false;
+        }
     }
     return true;
 }

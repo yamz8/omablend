@@ -6,12 +6,14 @@
 #include "modifiers.h"
 #include "picking.h"
 #include "textureexport.h"
+#include "studiokey.h"
 
 namespace PathTrace {
 
 SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &environment) {
     SceneCopy copy;
     copy.environment = environment;
+    copy.studioKey = studioKeyOn(shown, environment);
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = shown[row];
         if (!object.visible)
@@ -40,7 +42,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
 }
 
 bool SceneCopy::looksLike(const SceneCopy &other) const {
-    return environment == other.environment
+    return environment == other.environment && studioKey == other.studioKey
         && std::equal(lamps.cbegin(), lamps.cend(), other.lamps.cbegin(), other.lamps.cend(), [](const Lamp &a, const Lamp &b) {
                return a.kind == b.kind && a.color == b.color && a.position == b.position && a.rotation == b.rotation && a.strength == b.strength
                    && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel;

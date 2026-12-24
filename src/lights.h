@@ -85,6 +85,7 @@ struct RenderSettings {
     static RenderSettings forNewScene() {
         RenderSettings fresh;
         fresh.view.filmic = true;
+        fresh.environment.key = "auto";
         return fresh;
     }
     bool operator!=(const RenderSettings &other) const { return !(*this == other); }

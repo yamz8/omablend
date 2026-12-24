@@ -849,6 +849,19 @@ int render(const QStringList &arguments) {
         darker.exposure = measured;
         return bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), darker), darker);
     };
+    // What lights the picture besides the dim image all round.
+    const auto lightsNow = [&] {
+        const Environment environment = backend.environment();
+        const bool studio = environment.isStudio() || !EnvironmentFile::imageProblem(environment).isEmpty();
+        QStringList lights;
+        if (backend.sceneLit() || (studio && !backend.studioKey()))
+            lights << "scene";
+        if (!studio)
+            lights << environment.kind;
+        else if (backend.studioKey())
+            lights << "studio";
+        return lights;
+    };
     const QVariantMap asItIs{{"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}};
 
     if (frames || video) {
@@ -933,7 +946,7 @@ int render(const QStringList &arguments) {
                                {"width", size.width()},
                                {"height", size.height()},
                                {"camera", camera},
-                               {"lights", backend.sceneLit() ? "scene" : "studio"},
+                               {"lights", lightsNow().join(" and ")},
                                {"exposure", QJsonObject{{"stops", traced ? trace.view.exposure : backend.renderSettings().view.exposure}}},
                                {"written", QJsonArray::fromStringList(written)}};
             if (video)
@@ -1051,7 +1064,7 @@ int render(const QStringList &arguments) {
                            {"width", image.width()},
                            {"height", image.height()},
                            {"camera", camera},
-                           {"lights", lights.join(" and ")},
+                           {"lights", lightsNow().join(" and ")},
                            {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
                            {"exposure", exposure.toJson()}};
         if (traced)
