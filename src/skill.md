@@ -573,6 +573,21 @@ times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
 exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
 
+**What is that in the picture?** Add `--passes` to a traced render and it
+writes `out.exr` beside `out.png`; then ask by pixel, from the top left:
+
+    omablend render scene.omablend out.png --traced --passes --samples 16 --json
+    omablend pixel out.exr 320,180 410,95 --json
+
+Each pixel has its `object` (`index`, `name`, `id`, or null), `material`,
+`position` in the scene, `normal`, `depth` ahead of the camera, `albedo` and
+`light`. The render's own `passes` lists every object in view with its `box`
+(x, y, width, height) and `pixels`, which tells what is hidden, tiny or cut
+off by the edge. Glass answers for itself, not for what is behind it. The
+`.exr` holds R G B A and the layers `albedo`, `normal`, `position`, `depth`,
+`objectId` (place in the list + 1, 0 for nothing) and `materialId`, for Blender
+or a compositor. Sequences and videos get one per frame.
+
 To render: `omablend render scene.omablend out.png --json` draws the active
 camera's view at the scene's render size (or `--size 640x360`), with each
 object's material (metal reflecting the studio image, emission glowing),

@@ -118,6 +118,9 @@ struct Body {
     bool thin = false;
     Layers layers;
     Map image, normal, rough;
+    // Its place in the list of what is shown, and its material's number,
+    // from 1, for the passes.
+    int row = -1, material = 0;
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
@@ -458,6 +461,7 @@ struct Pixel {
     V3 light;            // With alpha multiplied in.
     float alpha = 0;
     V3 albedo, normal;   // Of the first surface, for the denoiser.
+    V3 own;              // Its own colour as it is, for the passes.
     float glow = 0;      // The share of paths that met a glow or the backdrop first.
     double squares = 0;
 };
@@ -473,14 +477,15 @@ public:
         }
         countCopies(shown);
         bool sceneLit = false;
-        for (const SceneObject &object : shown) {
+        for (qsizetype row = 0; row < shown.size(); ++row) {
+            const SceneObject &object = shown[row];
             if (!object.visible)
                 continue;
             if (object.isLight()) {
                 addLamp(object);
                 sceneLit = true;
             } else if (object.hasMesh()) {
-                addBody(object);
+                addBody(object, int(row));
             }
         }
         rtcSetSceneFlags(m_embree.scene, RTC_SCENE_FLAG_ROBUST);
@@ -515,6 +520,38 @@ public:
             origin = m_eye + shift, way = straight * m_focus - shift;
         }
         follow(origin, unit(way), sampler, pixel);
+    }
+
+    // What the middle of a pixel shows, with no lens blur: the parts of the
+    // passes that can't be blended.
+    void name(int x, int y, RenderPasses *passes) const {
+        const V3 way = unit(m_right * ((2 * (x + 0.5f) / m_settings.size.width() - 1) * m_halfWidth)
+                            + m_up * ((1 - 2 * (y + 0.5f) / m_settings.size.height()) * m_halfHeight) + m_ahead);
+        const Hit hit = meet(m_eye, way);
+        if (hit.body < 0)
+            return;
+        const Body &body = m_bodies[size_t(hit.body)];
+        const qsizetype at = qsizetype(y) * m_settings.size.width() + x;
+        passes->object[at] = body.row + 1;
+        passes->material[at] = body.material;
+        passes->depth[at] = hit.distance * dot(way, m_ahead);
+        passes->position[3 * at] = hit.point.x, passes->position[3 * at + 1] = hit.point.y, passes->position[3 * at + 2] = hit.point.z;
+    }
+
+    // Who the numbers are. Materials are numbered as the list first has them.
+    void nameAll(const QVector<SceneObject> &shown, RenderPasses *passes) {
+        QHash<QString, int> materials;
+        for (Body &body : m_bodies) {
+            const SceneObject &object = shown[body.row];
+            // One that says nothing of sharing has its own.
+            const QString key = object.materialId.isEmpty() ? QString("row %1").arg(body.row) : object.materialId;
+            if (!materials.contains(key)) {
+                materials.insert(key, int(materials.size()) + 1);
+                passes->materials << RenderPasses::SeenMaterial{int(materials.size()), object.materialId, object.color, {}};
+            }
+            body.material = materials.value(key);
+            passes->objects << RenderPasses::SeenObject{body.row + 1, body.material, object.name, object.key, 0, {}};
+        }
     }
 
 private:
@@ -608,7 +645,7 @@ private:
         return geometry;
     }
 
-    void addBody(const SceneObject &object) {
+    void addBody(const SceneObject &object, int row) {
         const PolyMesh mesh = evaluatedMesh(object);
         if (mesh.isEmpty())
             return;
@@ -655,6 +692,7 @@ private:
             return;
         }
         body.copy = once;
+        body.row = row;
         body.color = linear(object.color);
         body.glow = body.color * object.material.emission;
         body.metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
@@ -1142,6 +1180,7 @@ private:
             if (step == 0) {
                 pixel->alpha += 1;
                 pixel->normal += hit.normal;
+                pixel->own += hit.color;
                 pixel->glow += glows ? 1 : 0;
                 const V3 seen = hit.transmission > 0.5f ? V3{1, 1, 1} : hit.color + hit.glow;
                 pixel->albedo += {std::min(seen.x, 1.0f), std::min(seen.y, 1.0f), std::min(seen.z, 1.0f)};
@@ -1356,7 +1395,7 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         result.problem = "A traced render needs a size and at least one sample.";
         return result;
     }
-    const Tracer tracer(shownObjects, camera, environment, settings);
+    Tracer tracer(shownObjects, camera, environment, settings);
     if (!tracer.problem.isEmpty()) {
         result.problem = tracer.problem;
         return result;
@@ -1409,6 +1448,39 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
     }
     result.noise = counted ? noise / counted : 0;
     result.denoised = settings.denoise && denoise(light, albedo, normal, settings.size);
+
+    if (settings.passes) {
+        RenderPasses &passes = result.passes;
+        passes.size = settings.size;
+        tracer.nameAll(shownObjects, &passes);
+        const qsizetype all = qsizetype(count);
+        passes.light.resize(all * 4), passes.albedo.resize(all * 3), passes.normal.resize(all * 3), passes.position.resize(all * 3);
+        passes.depth.fill(RenderPasses::nothing, all);
+        passes.object.resize(all), passes.material.resize(all);
+        const auto set = [](QVector<float> &values, qsizetype at, V3 value) {
+            values[at] = value.x, values[at + 1] = value.y, values[at + 2] = value.z;
+        };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const qsizetype i = qsizetype(y) * w + x;
+                const Pixel &pixel = pixels[size_t(i)];
+                set(passes.light, i * 4, light[size_t(i)]);
+                passes.light[i * 4 + 3] = std::min(1.0f, pixel.alpha * share);
+                set(passes.albedo, i * 3, pixel.own * share);
+                set(passes.normal, i * 3, pixel.normal * share);
+            }
+        std::atomic<int> row{0};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < threads; ++t)
+            workers.emplace_back([&] {
+                for (int y; (y = row++) < h;)
+                    for (int x = 0; x < w; ++x)
+                        tracer.name(x, y, &passes);
+            });
+        for (std::thread &worker : workers)
+            worker.join();
+        passes.count();
+    }
 
     result.image = QImage(w, h, QImage::Format_RGBA8888);
     const QColor back = settings.background;
