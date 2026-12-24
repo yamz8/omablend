@@ -190,7 +190,7 @@
   "Sheen": "Stofglans",
   "Subsurface": "Gennemskin",
   "Reach": "Rækkevidde",
-  "Sheen and subsurface show in traced renders only.": "Stofglans og gennemskin ses kun i strålesporede gengivelser.",
+  "Sheen and subsurface show only when traced.": "Stofglans og gennemskin ses kun ved strålesporing.",
   "Save Video": "Gem video",
   "Saved %1": "Gemte %1",
   "Select an end of an open curve to extend it": "Vælg en ende af en åben kurve for at forlænge den",

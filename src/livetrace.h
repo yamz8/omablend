@@ -96,7 +96,7 @@ public:
     // Whether this Omablend can trace at all: built with Embree.
     static bool available();
     // Milliseconds from the last change to the start.
-    static constexpr int startDelay = 150;
+    static constexpr int startDelay = 50;
 
     // The objects as shown (Backend::objects()): with the frame's animation
     // and what a drag previews. The hidden are left out here. Nothing of the
