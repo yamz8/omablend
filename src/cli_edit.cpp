@@ -12,6 +12,7 @@
 #include "livesession.h"
 #include "scenefile.h"
 #include "scenelock.h"
+#include "scenediff.h"
 #include "sceneops.h"
 
 // omablend edit: see agentcommands.h for the contract, and sceneops.h for
@@ -122,6 +123,8 @@ int editCommand(const QStringList &arguments) {
             print(stdout, "The scene as it was, for an older Omablend: " + result.value("keptOld").toString());
         for (const QJsonValue &warning : result.value("warnings").toArray())
             print(stdout, "warning: " + warning.toString());
+        if (result.contains("changes"))
+            print(stdout, diffText(result.value("changes").toObject()));
         const int objects = result.value("objects").toInt();
         const QString what = !written ? QString("Would save (dry run) %1").arg(target)
                            : !live    ? QString("Saved %1").arg(target)
@@ -225,6 +228,7 @@ int editCommand(const QStringList &arguments) {
     if (!fresh && inPlace && (inWindow || backend.changedOnDisk()) && !backend.open(path))
         return failWith(backend.error(), {{"file", file}});
 
+    const SceneState before = SceneState::of(backend);
     QJsonArray results;
     QString error;
     int failedAt = -1;
@@ -241,6 +245,7 @@ int editCommand(const QStringList &arguments) {
                        {"applied", int(ops.size())},
                        {"results", results},
                        {"objects", backend.count()},
+                       {"changes", diffShort(diffScenes(before, SceneState::of(backend)))},
                        {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
                                                                   + cutShort(backend.storedObjects()))}};
     if (!backend.keptOld().isEmpty())

@@ -17,6 +17,7 @@
 #include "backend.h"
 #include "orbitcamera.h"
 #include "scenelock.h"
+#include "scenediff.h"
 #include "sceneops.h"
 
 namespace {
@@ -196,10 +197,12 @@ QJsonObject LiveSession::edit(const QJsonObject &request) {
         return reply;
     }
     const bool clean = !m_backend->dirty() && !m_backend->filePath().isEmpty() && !m_backend->changedOnDisk();
+    const QJsonObject changes = diffShort(diffScenes(SceneState::of(*m_backend), SceneState::of(copy)));
     m_backend->takeFrom(copy, int(ops.size()));
     // Saving says nothing in the window, so the notice of the edit stays.
     const bool saved = clean && m_backend->save();
     QJsonObject reply{{"ok", true}, {"applied", int(ops.size())}, {"results", results}, {"objects", m_backend->count()}, {"saved", saved},
+                      {"changes", changes},
                       {"warnings", QJsonArray::fromStringList(cutShort(m_backend->storedObjects()))}};
     if (saved && !m_backend->keptOld().isEmpty())
         reply.insert("keptOld", m_backend->keptOld());
