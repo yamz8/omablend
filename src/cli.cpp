@@ -25,6 +25,7 @@
 #include "objimport.h"
 #include "agentcommands.h"
 #include "livesession.h"
+#include "scenediff.h"
 #include "scenefile.h"
 #include "stlexport.h"
 #include "exposure.h"
@@ -257,6 +258,7 @@ int check(const QStringList &arguments) {
                {"version", sceneVersion},
                {"objects", objects},
                {"collections", collectionsToJson(backend.collections())},
+               {"rules", rulesReport(SceneState::of(backend))},
                {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields()))},
                {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
@@ -352,6 +354,8 @@ int check(const QStringList &arguments) {
             line += QString("  parent %1 (objects[%2])").arg(backend.storedObjects()[parents[row]].name).arg(parents[row]);
         print(stdout, line);
     }
+    for (const QString &line : rulesText(rulesReport(SceneState::of(backend)), true))
+        print(stdout, "  " + line.trimmed());
     // An image that can't be read doesn't stop the scene opening, but it
     // is drawn without it.
     for (const QString &missing : missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))

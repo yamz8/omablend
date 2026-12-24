@@ -198,6 +198,11 @@ QJsonObject LiveSession::edit(const QJsonObject &request) {
     }
     const bool clean = !m_backend->dirty() && !m_backend->filePath().isEmpty() && !m_backend->changedOnDisk();
     const QJsonObject changes = diffShort(diffScenes(SceneState::of(*m_backend), SceneState::of(copy)));
+    if (const QString refused = refusedByRules(changes); !refused.isEmpty()) {
+        QJsonObject reply = refusal(refused);
+        reply.insert("rules", changes.value("rules"));
+        return reply;
+    }
     m_backend->takeFrom(copy, int(ops.size()));
     // Saving says nothing in the window, so the notice of the edit stays.
     const bool saved = clean && m_backend->save();

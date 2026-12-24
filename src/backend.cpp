@@ -280,6 +280,17 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(paren
                 if (!m_announcing && touchesShown(roles))
                     m_shownValid = false;
             });
+    // Checked once the scene has been at rest for a moment, not at every
+    // step of a drag. A program with no event loop checks them itself.
+    m_ruleTimer.setSingleShot(true);
+    m_ruleTimer.setInterval(150);
+    connect(&m_ruleTimer, &QTimer::timeout, this, &Backend::checkRulesNow);
+    const auto checkSoon = [this] {
+        if (!m_rules.isEmpty() || !m_ruleList.isEmpty())
+            m_ruleTimer.start();
+    };
+    connect(this, &Backend::sceneTouched, this, checkSoon);
+    connect(this, &Backend::rulesChanged, this, checkSoon);
     m_wallClock.start();
     m_playTimer.setInterval(16);
     m_playTimer.setTimerType(Qt::PreciseTimer);
@@ -439,6 +450,7 @@ QString Backend::error() const {
     case SceneError::RenderFailed: return tr("The render came back empty.");
     case SceneError::RenderSaveFailed: return tr("Could not save the render to %1: %2").arg(arg(0), arg(1));
     case SceneError::RenderBusy: return tr("The last render is still being saved.");
+    case SceneError::BadRule: return tr("%1: rule %2 has no valid %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::BadCollection: return tr("%1: collection %2 has no valid %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::BadRenderSetting: return tr("%1: the render settings have no valid %2.").arg(arg(0), arg(1));
     case SceneError::ParentLoop: return tr("%1: object %2 is its own parent, or its parents lead back to it.").arg(arg(0), arg(1));
@@ -785,7 +797,7 @@ void Backend::insert(int row, QVector<SceneObject> objects) {
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
 Backend::Snapshot Backend::whole() const {
-    return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing, m_collections};
+    return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing, m_collections, m_rules};
 }
 
 // Called after a change, with the scene from before it, to make it a step.
@@ -986,6 +998,8 @@ void Backend::restore(const Snapshot &target) {
     restoreRender(target.render);
     restoreTiming(target.timing);
     restoreCollections(target.collections);
+    if (std::exchange(m_rules, target.rules) != target.rules)
+        emit rulesChanged();
     if (regrouped)
         emit collectionsChanged();
 
@@ -1037,7 +1051,7 @@ void Backend::updateDirty(bool saved) {
     // when the drag ends: to do so at every step is what takes long in a
     // large scene.
     const bool dirty = (m_dirty && !saved && !m_dragIds.isEmpty()) || !sameScene(m_objects, m_saved) || m_render != m_savedRender
-        || m_timing != m_savedTiming || m_collections != m_savedCollections;
+        || m_timing != m_savedTiming || m_collections != m_savedCollections || m_rules != m_savedRules;
     if (dirty != m_dirty) {
         m_dirty = dirty;
         emit dirtyChanged();

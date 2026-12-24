@@ -1,4 +1,6 @@
 #include "sceneops.h"
+#include "scenediff.h"
+#include "sceneindex.h"
 
 #include <QColor>
 #include <QFileInfo>
@@ -285,6 +287,22 @@ const QVector<OpSpec> &specs() {
                        {"remove", Type::True, 0, 0, "remove it; what is in it goes to the one it was in"},
                        {"removeObjects", Type::True, 0, 0, "remove it with everything in it"}},
                       "{\"op\": \"collection\", \"name\": \"Kitchen\", \"in\": \"House\", \"objects\": [\"Table\", \"Lamp\"]}"};
+        ops << OpSpec{"rule",
+                      "Have the scene keep a promise, checked after every change; or remove one.",
+                      {{"rule", Type::Text, 0, 0, "restsOn, onFloor, touches, apart, size, top (the height of its highest point), gap, place or inView"},
+                       {"object", Type::Ref, 0, 0, "the object it is about"},
+                       {"collection", Type::Group, 0, 0, "or a collection: every object in it"},
+                       {"with", Type::Ref, 0, 0, "the other object: for restsOn, touches and gap; for apart when it isn't all of them"},
+                       {"axis", Type::Text, 0, 0, "x, y or z: for size, and for gap where it matters"},
+                       {"is", Type::Number, -1e6, 1e6, "the amount, for size, top and gap"},
+                       {"min", Type::Number, -1e6, 1e6, "or the least"},
+                       {"max", Type::Number, -1e6, 1e6, "and the most"},
+                       {"within", Type::Number, 0, 1e6, "how far off still counts, default 0.005"},
+                       {"at", Type::Vec3, 0, 0, "for place: where; default where it is"},
+                       {"must", Type::Bool, 0, 0, "true has an edit that breaks it refused"},
+                       {"note", Type::Text, 0, 0, "why it is there"},
+                       {"remove", Type::Text, 0, 0, "the \"#id\" of the rule to remove, alone"}},
+                      "{\"op\": \"rule\", \"rule\": \"restsOn\", \"object\": \"Cup\", \"with\": \"Tray\", \"must\": true}"};
         ops << OpSpec{"modifier",
                       "Add a modifier (give type), or change, remove or apply one (give index).",
                       {objectField(), objectsField(),
@@ -953,7 +971,7 @@ bool normalise(QJsonObject *op, QString *why) {
 }
 
 bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep"; }
-bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && !makesShape(op); }
+bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && !makesShape(op); }
 
 // The shape of one operation, with no scene: its name, its fields, their
 // types and ranges, and what must or mustn't go together.
@@ -2090,6 +2108,67 @@ bool applyCollection(Run &run, const QJsonObject &op, Outcome *outcome, QString 
     return true;
 }
 
+bool applyRule(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    Rules rules = backend.rules();
+    if (op.contains("remove")) {
+        if (op.size() > 2) {
+            *error = "remove takes the rule away and goes with no other field";
+            return false;
+        }
+        const QString key = op.value("remove").toString().trimmed().remove('#');
+        for (int i = 0; i < rules.size(); ++i)
+            if (rules[i].key == key) {
+                outcome->extra.insert("rule", QJsonObject{{"id", key}, {"says", ruleText(rules[i], SceneState::of(backend))}, {"removed", true}});
+                rules.remove(i);
+                backend.setRules(rules);
+                return true;
+            }
+        *error = QString("remove: there is no rule #%1; describe lists them").arg(key);
+        return false;
+    }
+    Rule rule;
+    rule.key = freshId();
+    rule.kind = op.value("rule").toString();
+    if (!ruleKinds().contains(rule.kind)) {
+        *error = QString("rule is one of %1.%2").arg(ruleKinds().join(", "), didYouMean(rule.kind, ruleKinds()));
+        return false;
+    }
+    for (const auto &[field, key] : {std::pair("object", &rule.object), std::pair("with", &rule.with)})
+        if (op.contains(field)) {
+            const int id = run.resolve(op.value(field), field, error);
+            if (id < 0)
+                return false;
+            *key = run.object(id).key;
+        }
+    if (op.contains("collection") && (rule.collection = run.needGroup(op.value("collection").toString(), "collection", error)).isEmpty())
+        return false;
+    rule.axis = op.value("axis").toString().toLower();
+    for (const auto &[field, amount] : {std::pair("is", &rule.is), std::pair("min", &rule.min), std::pair("max", &rule.max)})
+        if (op.contains(field))
+            *amount = op.value(field).toDouble();
+    rule.within = op.value("within").toDouble(Rule::defaultWithin);
+    rule.must = op.value("must").toBool();
+    rule.note = op.value("note").toString().trimmed();
+    if (rule.kind == "place") {
+        if (rule.object.isEmpty()) {
+            *error = "place is about one object";
+            return false;
+        }
+        rule.at = op.contains("at") ? vec(op.value("at"))
+                                    : rulePlace(SceneState::of(backend), backend.rowOf(run.resolve(op.value("object"), "object", error)));
+    } else if (op.contains("at")) {
+        *error = "at is for a rule of kind place";
+        return false;
+    }
+    if (*error = ruleProblem(rule); !error->isEmpty())
+        return false;
+    rules << rule;
+    backend.setRules(rules);
+    outcome->extra.insert("rule", QJsonObject{{"id", rule.key}, {"says", ruleText(rule, SceneState::of(backend))}});
+    return true;
+}
+
 bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const QString name = op.value("op").toString();
@@ -2115,6 +2194,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "scene")
         return applyScene(run, op, outcome, error);
+    if (name == "rule")
+        return applyRule(run, op, outcome, error);
     if (name == "collection")
         return applyCollection(run, op, outcome, error);
     QVector<int> ids;

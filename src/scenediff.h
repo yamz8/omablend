@@ -13,9 +13,10 @@ struct SceneState {
     RenderSettings render;
     Timing timing;
     Collections collections;
+    Rules rules;
 
     static SceneState of(const Backend &backend) {
-        return {backend.storedObjects(), backend.renderSettings(), backend.timing(), backend.collections()};
+        return {backend.storedObjects(), backend.renderSettings(), backend.timing(), backend.collections(), backend.rules()};
     }
 };
 
@@ -37,16 +38,24 @@ constexpr int maxNearObjects = 1000;
 //   "scene": {"width": {"from": 1920, "to": 1280}},
 //   "collections": {"added": ["House"], "removed": [], "changed": []},
 //   "contacts": {"broken": [{"a": {..}, "b": {..}}], "made": [..],
-//                "overlapsMade": [{"a", "b", "depth"}], "overlapsGone": [..]}
+//                "overlapsMade": [{"a", "b", "depth"}], "overlapsGone": [..]},
+//   "rules": {"broken": [..], "stillBroken": 0, "keptAgain": [..], "added": [..], "removed": [..]}
 // }
+//
+// Rules are as rulesReport() lists them; broken ones are those the change
+// broke, or that came with it and don't hold.
 //
 // Contacts are those of the first frame, between objects that are in both
 // scenes and visible in both.
 QJsonObject diffScenes(const SceneState &before, const SceneState &after);
 
-// Of a diff, what an edit's result carries: its summary and contacts. The
-// rest says again, object by object, what the operations asked for.
+// Of a diff, what an edit's result carries: its summary, contacts and rules.
+// The rest says again, object by object, what the operations asked for.
 QJsonObject diffShort(const QJsonObject &diff);
+
+// The rules that must hold and that the change broke, as a sentence that
+// refuses it; or empty.
+QString refusedByRules(const QJsonObject &diff);
 
 // The summary and a line for each change, at most this many.
 QString diffText(const QJsonObject &diff, int most = 40);

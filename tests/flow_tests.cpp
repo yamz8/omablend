@@ -1190,6 +1190,47 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void rulesThroughTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        const int table = w.backend.add("cube", {0, 0.5f, 0});
+        const int cup = w.backend.add("sphere", {0, 1.5f, 0});
+        QVERIFY(!w.item("rulesHeading")->isVisible());
+        QObject *menu = w.window->findChild<QObject *>("collectionMenu");
+
+        // K with two selected keeps the other as it stands to the active one.
+        w.backend.selectObjects({cup, table});
+        const int active = w.backend.selectedId();
+        w.key(Qt::Key_K);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Return);
+        QTRY_COMPARE(w.backend.rules().size(), 1);
+        QCOMPARE(w.backend.rules()[0].kind, "touches");
+        QCOMPARE(w.backend.rules()[0].with, w.backend.storedObjects()[w.backend.rowOf(active)].key);
+        QTRY_VERIFY(w.item("rule0"));
+        QVERIFY(w.item("rulesHeading")->isVisible());
+        QCOMPARE(w.backend.brokenRules(), 0);
+
+        // Moved away, it is said to be broken; undone, no more.
+        w.backend.setTransform(cup, {0, 4, 0}, {}, {1, 1, 1});
+        QTRY_COMPARE(w.backend.brokenRules(), 1);
+        QTRY_VERIFY(w.item("rulesHeading")->property("text").toString().contains("1"));
+        w.backend.undo();
+        QTRY_COMPARE(w.backend.brokenRules(), 0);
+
+        // The lock has it hold for agents, and the cross ends it.
+        w.click(w.item("ruleLock0"));
+        QVERIFY(w.backend.rules()[0].must);
+        QTRY_VERIFY(w.backend.ruleList()[0].toMap().value("must").toBool());
+        QTest::qWait(50); // The list makes its rows anew.
+        w.click(w.item("ruleRemove0"));
+        QVERIFY(w.backend.rules().isEmpty());
+        QTRY_VERIFY(!w.item("rulesHeading")->isVisible());
+        w.backend.undo();
+        QTRY_VERIFY(w.item("rule0"));
+    }
+
     void collectionsThroughTheWindow() {
         Flow w;
         QVERIFY(w.load());

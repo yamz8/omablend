@@ -85,6 +85,7 @@ Popup {
                 { keys: "H", action: qsTr("Hide the selection") },
                 { keys: "Alt+H", action: qsTr("Show every object") },
                 { keys: "M", action: qsTr("Put the selection in a collection") },
+                { keys: "K", action: qsTr("Have the scene keep something as it is") },
                 { keys: "Ctrl+P", action: qsTr("Parent the selection to the active object") },
                 { keys: "Alt+P", action: qsTr("Clear the selection's parents") },
                 { keys: "Ctrl+-", action: qsTr("Cut the others out of the active object") },
