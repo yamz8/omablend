@@ -9,9 +9,11 @@
 // Keyframe animation for the glTF export, kept apart from the exporter so it
 // needs nothing of the scene but each node's rest pose, tracks and parent.
 //
-// The export is flat, a node per object and no hierarchy, so a node's
-// motion can't be left to a parent node to carry. Instead every frame is
-// baked in world space: each node that moves at all over the range, by its
+// A parent carries its children here otherwise than a parent node does in
+// glTF, which hands on its scale too, so a node's motion isn't left to its
+// parent's. Instead every frame is
+// baked in world space, which nestNodes() (see gltfnest.h) then measures from
+// the parent's node: each node that moves at all over the range, by its
 // own tracks or carried by a moving ancestor, gets a translation, a rotation
 // and a scale sampler with one key per frame from timing.first to
 // timing.last, times in seconds from 0, LINEAR in between. Baking every frame
@@ -23,8 +25,8 @@
 // size at all, which every player shows as nothing. So a mesh with keys on
 // Visible that is hidden in the range has a scale of 0 while it is, and its
 // scale steps from frame to frame rather than running evenly, as nothing is
-// between seen and unseen. The file has no hierarchy, so that shrinks nothing
-// else. It is of no use to a light, whose size is nothing to it.
+// between seen and unseen. nestNodes() lets nothing hang from such a node, so
+// that shrinks nothing else. It is of no use to a light, whose size is nothing to it.
 //
 // Nor can it animate a material or a light's or camera's settings: those
 // channels are not exported, and the file shows them as the objects have them

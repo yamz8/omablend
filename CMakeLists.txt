@@ -162,6 +162,30 @@ target_link_libraries(rules_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME rules_tests COMMAND rules_tests)
 set_tests_properties(rules_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# What of a large scene is told first.
+add_executable(reading_tests tests/reading_tests.cpp)
+target_link_libraries(reading_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME reading_tests COMMAND reading_tests)
+set_tests_properties(reading_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# What touches what, measured on hollow and bent shapes.
+add_executable(contact_tests tests/contact_tests.cpp)
+target_link_libraries(contact_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME contact_tests COMMAND contact_tests)
+set_tests_properties(contact_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Placing, copying and naming with operations.
+add_executable(placing_tests tests/placing_tests.cpp)
+target_link_libraries(placing_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME placing_tests COMMAND placing_tests)
+set_tests_properties(placing_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# What hangs from what in a glTF file, and an STL's scale.
+add_executable(gltfnest_tests tests/gltfnest_tests.cpp)
+target_link_libraries(gltfnest_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME gltfnest_tests COMMAND gltfnest_tests)
+set_tests_properties(gltfnest_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # What is different between two scenes.
 add_executable(diff_tests tests/diff_tests.cpp)
 target_link_libraries(diff_tests PRIVATE omablend_core Qt6::Test)

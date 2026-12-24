@@ -1198,7 +1198,84 @@ QVector<QVector<int>> polygonsWithin(const QVector<QVector<int>> &loops, const P
 
 // Solids from points.
 
-ShapeResult lathe(const QVector<QPointF> &profile, int segments, float degrees) {
+namespace {
+
+// The profile and, back along it, the same drawn `thickness` further in: the
+// outline of a wall, ending where it begins. Empty with *error set when it
+// can't be that thick.
+QVector<QPointF> wallOutline(const QVector<QPointF> &profile, double thickness, QString *error) {
+    QVector<QPointF> line;
+    for (const QPointF &point : profile)
+        if (line.isEmpty() || line.last() != point)
+            line << point;
+    if (line.size() < 2) {
+        *error = "A lathe's profile needs at least two points at different places.";
+        return {};
+    }
+    if (line.first() == line.last()) {
+        *error = "A lathe's thickness is for an open profile, and this one comes round to where it began.";
+        return {};
+    }
+    // The side the solid would be on, from the area between the line and the
+    // axis; its sign says which way round the line goes.
+    double area = 0;
+    for (qsizetype i = 0; i + 1 < line.size(); ++i)
+        area += (line[i].x() + line[i + 1].x()) * (line[i + 1].y() - line[i].y());
+    const double side = area < 0 ? -1 : 1;
+    const auto along = [&](qsizetype i) {
+        const QPointF way = line[i + 1] - line[i];
+        return way / std::hypot(way.x(), way.y());
+    };
+    const auto inward = [&](const QPointF &way) { return QPointF(-way.y(), way.x()) * side; };
+    QVector<QPointF> outline = line;
+    for (qsizetype i = line.size() - 1; i >= 0; --i) {
+        const QPointF before = along(std::max<qsizetype>(0, i - 1)), after = along(std::min(i, line.size() - 2));
+        const QPointF a = inward(before), b = inward(after);
+        // As thick on both sides of a corner; a very sharp one is cut short.
+        const double lean = std::max(0.2, 1 + a.x() * b.x() + a.y() * b.y());
+        QPointF place = line[i] + (a + b) * (thickness / lean);
+        if (line[i].x() == 0 && (i == 0 || i == line.size() - 1)) {
+            // An end on the axis stays there, along the line it is on.
+            const QPointF way = i == 0 ? after : before;
+            if (std::abs(way.x()) > 1e-9)
+                place -= way * (place.x() / way.x());
+            place.setX(0);
+        }
+        if (place.x() < 0) {
+            *error = QString("A lathe's wall of %1 is too thick at height %2, where the profile is %3 from the axis.")
+                         .arg(thickness).arg(line[i].y()).arg(line[i].x());
+            return {};
+        }
+        outline << place;
+    }
+    outline << line.first();
+    return outline;
+}
+
+} // namespace
+
+QVector<QPointF> closedEnds(const QVector<QPointF> &profile) {
+    QVector<QPointF> ends;
+    if (profile.size() < 2 || (profile.first() == profile.last() && profile.size() > 3))
+        return ends;
+    for (const QPointF &end : {profile.first(), profile.last()})
+        if (end.x() > 0)
+            ends << end;
+    return ends;
+}
+
+ShapeResult lathe(const QVector<QPointF> &profile, int segments, float degrees, float thickness) {
+    if (thickness > 0 && std::isfinite(thickness) && allFinite(profile)
+        && std::all_of(profile.begin(), profile.end(), [](const QPointF &point) { return point.x() >= 0; })) {
+        QString why;
+        const QVector<QPointF> wall = wallOutline(profile, thickness, &why);
+        if (wall.isEmpty())
+            return failed(why);
+        ShapeResult result = lathe(wall, segments, degrees);
+        if (!result.ok())
+            result.error = QString("A lathe's wall of %1 crosses itself: the profile bends or doubles back too sharply for one so thick.").arg(thickness);
+        return result;
+    }
     if (segments < 3 || segments > maxLatheSegments)
         return failed(QString("A lathe turns in 3 to %1 segments, not %2.").arg(maxLatheSegments).arg(segments));
     if (!(degrees > 0) || !std::isfinite(degrees) || degrees > 360.001f)

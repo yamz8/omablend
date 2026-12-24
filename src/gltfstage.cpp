@@ -91,7 +91,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
 }
 
 QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
-    QStringList lamps, dark, unshadowed, hidden, still, blurred, inner, children, attributes, switched;
+    QStringList lamps, dark, unshadowed, hidden, still, blurred, inner, attributes, switched;
     for (const SceneObject &object : objects) {
         if (!object.wanted || object.tool)
             continue;
@@ -114,8 +114,6 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
                 if (attribute.name != u"uv" && !attributes.contains(attribute.name))
                     attributes << attribute.name;
         }
-        if (object.parent > 0)
-            children << object.name;
         QStringList keyed;
         for (const Track &track : object.tracks) {
             const Channel channel = track.channel;
@@ -147,6 +145,21 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     say(hidden, QStringLiteral("Hidden objects are in the file, where nothing hides them: %1."));
     say(inner, QStringLiteral("glTF has no subsurface yet; it is kept for Omablend alone: %1."));
     say(attributes, QStringLiteral("Attributes other than uv are left out: %1."));
-    say(children, QStringLiteral("Parents are left out; every object stands, and moves, by itself: %1."));
+    return said;
+}
+
+QStringList gltfRehung(const QVector<SceneObject> &objects, const QVector<int> &rows, const QVector<int> &nodeIndex) {
+    const QVector<int> parents = parentRows(objects);
+    QStringList resized, missing;
+    for (int row : rows)
+        (nodeIndex[parents[row]] < 0 ? missing : resized) << objects[row].name;
+    QStringList said;
+    if (!resized.isEmpty())
+        said << QStringLiteral("glTF gives a parent's size to its children, so what has a parent whose size is animated, or that is hidden for a "
+                               "while, hangs from the next one above, or from nothing; it moves as it does here all the same: %1.")
+                    .arg(namedShort(resized));
+    if (!missing.isEmpty())
+        said << QStringLiteral("These have a parent that isn't in the file, and hang from the next one above, or from nothing: %1.")
+                    .arg(namedShort(missing));
     return said;
 }

@@ -87,7 +87,15 @@ ShapeResult loopCut(const PolyMesh &mesh, const MeshEdge &edge, int cuts = 1, fl
 // first again goes round to itself and is closed as it is, so a circle off
 // the axis is a torus. Less than 360 degrees, from +X toward +Z, is capped
 // at both ends with the profile's own shape. `faces` are every face.
-ShapeResult lathe(const QVector<QPointF> &profile, int segments = 32, float degrees = 360);
+//
+// With a thickness the profile isn't closed to the axis but is the outside of
+// a wall that thick, open where its ends are off the axis: a lampshade from a
+// slanted line, a bowl from a line that begins on the axis. The wall goes to
+// the side the solid would be on, so what is drawn stays the size it was.
+ShapeResult lathe(const QVector<QPointF> &profile, int segments = 32, float degrees = 360, float thickness = 0);
+// Which ends of a profile lathe() would close straight across to the axis, as
+// [radius, height]: none for one that comes round to where it began.
+QVector<QPointF> closedEnds(const QVector<QPointF> &profile);
 
 // A flat outline (X right, Y up, either way round) made `depth` thick, from
 // -depth/2 to depth/2 along Z, with the holes cut through it. A face can't

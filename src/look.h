@@ -81,6 +81,8 @@ struct LookView {
     QVector3D target;        // What the view is centred on.
     QRect area;              // The picture in the drawing area.
     QString cameraName;      // The camera's, for the camera view.
+    // The part of the camera's picture that is shown (see pictureregion.h).
+    QRectF region{0, 0, 1, 1};
 
     QVector3D right() const { return rotation.rotatedVector({1, 0, 0}); }
     QVector3D up() const { return rotation.rotatedVector({0, 1, 0}); }
@@ -98,11 +100,14 @@ LookView orthographicView(const QString &name, const LookBox &box, const LookBox
 // The three-quarter view, as near as fits every corner of the box in the
 // picture with the margin free.
 LookView perspectiveView(const LookBox &box, const LookBox &scene, const QSize &picture, double margin = 0.08);
+// "512x512" as a tile's size, its caption strip included; false with *error set.
+bool parseTile(const QString &text, QSize *tile, QString *error);
 // The scene's camera as `render` draws it, at a place and turning (Euler
 // degrees) with its vertical field of view, its picture as large as fits
-// the drawing area at the render's aspect, centred.
+// the drawing area at the render's aspect, centred; with a region, that part of
+// its picture instead.
 LookView cameraView(const QVector3D &position, const QVector3D &rotation, double fieldOfView, double renderAspect,
-                    const QSize &picture, const LookBox &scene);
+                    const QSize &picture, const LookBox &scene, const QRectF &region = {0, 0, 1, 1});
 
 // Where a scene point lands in the tile's drawing area, in pixels; inFront
 // is false for a point behind a perspective eye.
@@ -214,6 +219,7 @@ struct LookSolid {
     Mesh mesh;
     QMatrix4x4 transform;
     LookBox box;
+    bool clear = false; // Glass, which hides nothing.
 };
 QVector<LookSolid> lookSolids(const QVector<SceneObject> &objects);
 QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookMark> &marks, const LookView &view);

@@ -627,8 +627,7 @@ public:
         // A tent two pixels wide, which leaves smooth edges.
         const auto tent = [](float u) { return u < 0.5f ? std::sqrt(2 * u) - 1 : 1 - std::sqrt(2 - 2 * u); };
         const Sampler::Pair at = sampler.next(), lens = sampler.next();
-        const float px = (2 * (x + 0.5f + tent(at.x)) / m_settings.size.width() - 1) * m_halfWidth;
-        const float py = (1 - 2 * (y + 0.5f + tent(at.y)) / m_settings.size.height()) * m_halfHeight;
+        const float px = across(x + 0.5f + tent(at.x)), py = upwards(y + 0.5f + tent(at.y));
         const V3 straight = m_right * px + m_up * py + m_ahead;
         V3 origin = m_eye, way = straight;
         if (m_lensRadius > 0) {
@@ -642,8 +641,7 @@ public:
     // What the middle of a pixel shows, with no lens blur: the parts of the
     // passes that can't be blended.
     void name(int x, int y, RenderPasses *passes) const {
-        const V3 way = unit(m_right * ((2 * (x + 0.5f) / m_settings.size.width() - 1) * m_halfWidth)
-                            + m_up * ((1 - 2 * (y + 0.5f) / m_settings.size.height()) * m_halfHeight) + m_ahead);
+        const V3 way = unit(m_right * across(x + 0.5f) + m_up * upwards(y + 0.5f) + m_ahead);
         const Hit hit = meet(m_eye, way);
         if (hit.body < 0)
             return;
@@ -859,6 +857,10 @@ private:
         m_bodies.push_back(std::move(body));
     }
 
+    // Where a place in the picture is on the window a step ahead of the eye.
+    float across(float x) const { return (2 * (float(m_part.x()) + x / m_settings.size.width() * float(m_part.width())) - 1) * m_halfWidth; }
+    float upwards(float y) const { return (1 - 2 * (float(m_part.y()) + y / m_settings.size.height() * float(m_part.height()))) * m_halfHeight; }
+
     void aim(const Eye &camera) {
         const QQuaternion turn = camera.rotation;
         m_eye = from(camera.position);
@@ -866,7 +868,8 @@ private:
         m_up = from(turn.rotatedVector({0, 1, 0}));
         m_ahead = from(turn.rotatedVector({0, 0, -1}));
         m_halfHeight = std::tan(camera.fieldOfView * pi / 360);
-        m_halfWidth = m_halfHeight * m_settings.size.width() / m_settings.size.height();
+        m_part = camera.region;
+        m_halfWidth = float(m_halfHeight * m_settings.size.width() / m_settings.size.height() * m_part.height() / m_part.width());
         m_lensRadius = camera.blur / 2;
         m_focus = camera.focus;
         if (m_lensRadius > 0 && m_focus <= 0) {
@@ -1395,6 +1398,7 @@ private:
     bool m_glass = false;
     float m_lampRadius = 0.05f;
     V3 m_eye, m_right, m_up, m_ahead;
+    QRectF m_part{0, 0, 1, 1}; // Of the whole picture, what is drawn.
     float m_halfWidth = 1, m_halfHeight = 1, m_lensRadius = 0, m_focus = 1;
 };
 

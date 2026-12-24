@@ -57,8 +57,8 @@ QVector<Field> lookFields() {
         {"blur", Type::Number, 0, maxBlur,
          "camera: the lens's width in scene units, 0 off (default); 0.5 blurs a product shot's background at 5 units, 1 strongly"},
         {"lookAt", Type::Target, 0, 0, "turn to face a point or an object's centre (-Z forward, no roll)"},
-        {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom touches the top of this object"},
-        {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom touches y = 0"},
+        {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom, its children's too, touches the top of this object"},
+        {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom, its children's too, touches y = 0"},
     };
     // The layers sit with the rest of the material, after what glass has.
     qsizetype at = 1 + std::distance(fields.cbegin(), std::find_if(fields.cbegin(), fields.cend(), [](const Field &f) { return f.name == "ior"; }));
@@ -101,8 +101,9 @@ const QVector<OpSpec> &specs() {
                     own << field;
             return own;
         };
-        ops << OpSpec{"lathe", "Add a solid made by turning a profile about the Y axis: vases, bottles, bowls, knobs, wheels.",
-                      making({{"profile", Type::Points2, 2, 0, "required: [radius, height] from one end to the other; radius 0 is on the axis"},
+        ops << OpSpec{"lathe", "Add a solid, or with thickness an open shell, made by turning a profile about the Y axis: vases, bowls, shades, knobs.",
+                      making({{"profile", Type::Points2, 2, 0, "required: [radius, height] from one end to the other; radius 0 is on the axis; an end off the axis is closed with a flat disc, unless thickness is given"},
+                              {"thickness", Type::Number, 0.00001, 10000, "leave the ends open and make a wall this thick, inward from the profile"},
                               {"segments", Type::Whole, 3, maxLatheSegments, "around; default 32"},
                               {"degrees", Type::Number, 1, 360, "default 360, all the way round"}}),
                       "{\"op\": \"lathe\", \"name\": \"Vase\", \"profile\": [[0, 0], [0.3, 0], [0.45, 0.4], [0.2, 0.9], [0.26, 1]], \"color\": \"#3a6ea5\"}"};
@@ -246,6 +247,7 @@ const QVector<OpSpec> &specs() {
             {"move", Type::Vec3, 0, 0, "add to position"},
             {"rotate", Type::Vec3, 0, 0, "add to rotation, degrees"},
             {"scaleBy", Type::Scale, 0, 0, "multiply scale"},
+            {"alone", Type::True, 0, 0, "leave its children where and as large as they are; without it they are carried, and scaled about its position"},
         };
         set += lookFields();
         set += {
@@ -260,7 +262,7 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"remove\", \"object\": \"Cube\"}"};
         ops << OpSpec{"duplicate", "Copy objects (not their children), keys and modifiers included.",
                       {objectField(), objectsField(),
-                       {"name", Type::Text, 0, 0, "the copy's; more copies are numbered after it"},
+                       {"name", Type::Text, 0, 0, "the first copy's; the rest are numbered on: \"Leaf\" goes on with \"Leaf 2\", \"Leaf 5\" with \"Leaf 6\"; without it they go on from the object's own"},
                        {"offset", Type::Vec3, 0, 0, "copy i is moved i × offset, keys too; default [0, 0, 0]"},
                        {"count", Type::Whole, 1, maxCopies, "how many copies, default 1"},
                        {"linked", Type::Bool, 0, 0, "true: the copies share the object's mesh and material, so changing either on one changes it on all; default false"}},
@@ -289,16 +291,17 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"collection\", \"name\": \"Kitchen\", \"in\": \"House\", \"objects\": [\"Table\", \"Lamp\"]}"};
         ops << OpSpec{"rule",
                       "Have the scene keep a promise, checked after every change; or remove one.",
-                      {{"rule", Type::Text, 0, 0, "restsOn, onFloor, touches, apart, size, top (the height of its highest point), gap, place or inView"},
-                       {"object", Type::Ref, 0, 0, "the object it is about"},
+                      {{"rule", Type::Text, 0, 0, "restsOn, onFloor, touches, apart, size, top (the height of its highest point), gap, place or inView; or accept: what describe says now is meant, so it is quiet until it changes"},
+                       {"object", Type::Ref, 0, 0, "the object it is about; for accept with its children, and no object or collection is the whole scene"},
                        {"collection", Type::Group, 0, 0, "or a collection: every object in it"},
-                       {"with", Type::Ref, 0, 0, "the other object: for restsOn, touches and gap; for apart when it isn't all of them"},
+                       {"with", Type::Ref, 0, 0, "the other object: for restsOn, touches and gap; for apart and accept when it isn't all of them"},
                        {"axis", Type::Text, 0, 0, "x, y or z: for size, and for gap where it matters"},
                        {"is", Type::Number, -1e6, 1e6, "the amount, for size, top and gap"},
                        {"min", Type::Number, -1e6, 1e6, "or the least"},
                        {"max", Type::Number, -1e6, 1e6, "and the most"},
                        {"within", Type::Number, 0, 1e6, "how far off still counts, default 0.005"},
                        {"at", Type::Vec3, 0, 0, "for place: where; default where it is"},
+                       {"what", Type::Text, 0, 0, "for accept: floats, sunk, short, pokes, overlaps, warnings or all (default)"},
                        {"must", Type::Bool, 0, 0, "true has an edit that breaks it refused"},
                        {"note", Type::Text, 0, 0, "why it is there"},
                        {"remove", Type::Text, 0, 0, "the \"#id\" of the rule to remove, alone"}},
@@ -427,7 +430,7 @@ QString rangeText(const Field &field) { return QString("%1 to %2").arg(number(fi
 // What a type accepts, as the reference and the errors say it.
 QString typeText(const Field &field) {
     switch (field.type) {
-    case Type::Ref: return "index or name";
+    case Type::Ref: return takesCollection(field.name) ? "index, name or {\"collection\": name}" : "index or name";
     case Type::Refs: return "[index or name or {\"collection\": name}, ...]";
     case Type::RefOrNull: return "index or name, or null";
     case Type::Group: return "a collection's name";
@@ -445,8 +448,8 @@ QString typeText(const Field &field) {
     case Type::Channel: return channelNames().join("|");
     case Type::Ease: return easeNames().join("|");
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
-    case Type::Target: return "[x, y, z] or index or name";
-    case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, or {\"object\": index or name}";
+    case Type::Target: return "[x, y, z], index, name or {\"collection\": name}";
+    case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, {\"object\": index or name} or {\"collection\": name}";
     case Type::Modifiers: return "[modifier, ...]";
     case Type::Keys: return "[{\"frame\", \"value\", \"ease\"}, ...]";
     case Type::Value: return "the channel's value";
@@ -511,8 +514,18 @@ const QVector<QPair<QString, QString>> &clashes() {
     return pairs;
 }
 
+bool isCollectionRef(const QJsonValue &value) {
+    const QJsonObject object = value.toObject();
+    return object.size() == 1 && object.value("collection").isString() && !object.value("collection").toString().trimmed().isEmpty();
+}
+
+bool takesCollection(const QString &field) { return field == "object" || field == "restOn"; }
+
 // The op with the long names of fields put as the file spells them.
 bool normalise(QJsonObject *op, QString *why) {
+    // A rule has a field of its own for a collection.
+    if (op->value("op").toString() == "rule" && isCollectionRef(op->value("object")) && !op->contains("collection"))
+        op->insert("collection", op->take("object").toObject().value("collection"));
     for (auto it = aliases().cbegin(); it != aliases().cend(); ++it) {
         if (!op->contains(it.key()))
             continue;
@@ -532,15 +545,100 @@ bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op
 
 } // namespace sceneops
 
+namespace {
+// Whether two fields are the same one, said the same way.
+bool sameField(const Field &a, const Field &b) {
+    return a.name == b.name && a.type == b.type && a.min == b.min && a.max == b.max && a.help == b.help;
+}
+
+// What an operation's fields come to when nothing is said twice: its own, and
+// which of those another says already it takes as well.
+struct OwnFields {
+    QVector<Field> own;
+    QString also;
+};
+OwnFields ownFields(const OpSpec &spec) {
+    OwnFields fields;
+    QVector<Field> left;
+    bool one = false, several = false;
+    for (const Field &field : spec.fields) {
+        if (sameField(field, objectField()))
+            one = true;
+        else if (sameField(field, objectsField()))
+            several = true;
+        else
+            left << field;
+    }
+    QStringList also;
+    if (one)
+        also << (several ? "object or objects" : "object");
+    // Those of add's that are the same here, once there are too many to say
+    // again.
+    const OpSpec *add = specFor("add");
+    const auto shared = [&](const Field &field) {
+        const Field *same = fieldOf(*add, field.name);
+        return same && sameField(*same, field);
+    };
+    constexpr int many = 10;
+    if (spec.name != "add" && std::count_if(left.cbegin(), left.cend(), shared) >= many) {
+        QStringList without;
+        for (const Field &field : add->fields)
+            if (const Field *here = fieldOf(spec, field.name); !here)
+                without << field.name;
+        also << "every field of add" + (without.isEmpty() ? QString() : " but " + without.join(", "));
+        left.removeIf(shared);
+    }
+    fields.own = left;
+    fields.also = also.join("; ");
+    return fields;
+}
+
+// One operation: what it does, its fields and an example.
+QStringList opLines(const OpSpec &spec) {
+    QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
+    const OwnFields fields = ownFields(spec);
+    for (const Field &field : fields.own) {
+        QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
+        if (!field.help.isEmpty())
+            line += "; " + field.help;
+        lines << line;
+    }
+    if (!fields.also.isEmpty())
+        lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
+    return lines << "  e.g. " + spec.example;
+}
+
+// What the notes at the end are asked for as.
+const QString notesPart = "notes";
+} // namespace
+
 QString opsSummary() {
     QStringList lines;
     for (const OpSpec &spec : specs()) {
+        const OwnFields fields = ownFields(spec);
         QStringList names;
-        for (const Field &field : spec.fields)
+        for (const Field &field : fields.own)
             names << field.name;
+        if (!fields.also.isEmpty())
+            names << (names.isEmpty() ? "" : "+ ") + fields.also;
         lines << QString("  %1  %2").arg(spec.name, -14).arg(names.join(" "));
     }
     return lines.join("\n");
+}
+
+QString opsReference(const QStringList &parts, QString *error) {
+    QStringList names{notesPart};
+    for (const OpSpec &spec : specs())
+        names << spec.name;
+    QStringList said;
+    for (const QString &part : parts) {
+        if (!names.contains(part)) {
+            *error = QString("There is no operation %1.%2 --ops-help takes %3.").arg(quoted(part), didYouMean(part, names), names.join(", "));
+            return {};
+        }
+        said << (part == notesPart ? opsNotes() : opLines(*specFor(part)).join("\n"));
+    }
+    return said.join("\n\n");
 }
 
 QString opsReference() {
@@ -552,17 +650,19 @@ QString opsReference() {
         "A channel with keys needs \"frame\" (sets a key there) or \"rest\": true (the value under the keys);",
         "only \"key\" starts keys.",
         "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
+        "",
+        "Said once for all that take them:",
+        "  object      " + typeText(objectField()) + "; " + objectField().help,
+        "  objects     " + typeText(objectsField()) + "; several, instead of object",
+        "One part at a time: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
         ""};
-    for (const OpSpec &spec : specs()) {
-        lines << QString("%1: %2").arg(spec.name, spec.summary);
-        for (const Field &field : spec.fields) {
-            QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
-            if (!field.help.isEmpty())
-                line += "; " + field.help;
-            lines << line;
-        }
-        lines << "  e.g. " + spec.example << "";
-    }
+    for (const OpSpec &spec : specs())
+        lines << opLines(spec) << "";
+    return lines.join("\n") + "\n" + opsNotes();
+}
+
+QString opsNotes() {
+    QStringList lines;
     lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
           << "emission, strength 0 to 1000; fov 5 to 150; visible true or false; active true, a cut to that camera, which holds"
           << "until another has one. Channels by kind: position, rotation, visible on all; scale, color, metallic, roughness,"

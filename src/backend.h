@@ -854,6 +854,10 @@ public:
     // The camera marked active, or else the first in the list, or -1.
     // The camera looked through at the frame shown.
     int activeCameraId() const { return m_stage.activeCamera; }
+    // Has the scene seen from this camera whatever it says itself, its cuts
+    // between cameras too, until it is called with -1. It isn't part of the
+    // scene: nothing of it is saved, undone or described.
+    void lookFrom(int cameraId);
     QVariantMap activeCamera() const { return get(m_stage.activeCamera); }
 
     // Each sets the setting on every listed object it means something to
@@ -1272,6 +1276,7 @@ private:
     // Whether a light or a camera has come or gone: see settleStage().
     bool m_restage = false;
     bool m_stageStale = false;
+    int m_lookFrom = -1; // See lookFrom().
     // How many shared the panel's object's mesh and material when it last heard.
     QPair<int, int> m_sharedSeen;
     int m_selectedId = -1;

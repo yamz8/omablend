@@ -128,6 +128,11 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
 // What a texture takes, after why one was refused.
 QString textureHelp();
 
+// {"collection": name}, which names all in it, and the fields for one object
+// that take it.
+bool isCollectionRef(const QJsonValue &value);
+bool takesCollection(const QString &field);
+
 // Which modifier type a modifier field belongs to, or -1 for any.
 int modifierFieldType(const QString &field);
 
@@ -225,7 +230,13 @@ struct Run {
     // The ids that "object" or "objects" name, each once, in the order given.
     bool targets(const QJsonObject &op, QVector<int> *ids, QString *error) const {
         const QString field = op.contains("objects") ? "objects" : "object";
-        return resolveAll(op.contains("objects") ? op.value("objects").toArray() : QJsonArray{op.value("object")}, field, ids, error);
+        if (!resolveAll(op.contains("objects") ? op.value("objects").toArray() : QJsonArray{op.value("object")}, field, ids, error))
+            return false;
+        if (ids->isEmpty() && field == "object") {
+            *error = QString("object: the collection %1 is empty").arg(quoted(op.value("object").toObject().value("collection").toString()));
+            return false;
+        }
+        return true;
     }
 
     bool resolveAll(const QJsonArray &references, const QString &field, QVector<int> *ids, QString *error) const {

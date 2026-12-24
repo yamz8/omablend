@@ -133,4 +133,12 @@ bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, in
     return false;
 }
 
+bool madeWith(const SceneObject &a, const SceneObject &b) {
+    const auto uses = [](const SceneObject &object, const SceneObject &other) {
+        return std::any_of(object.modifiers.cbegin(), object.modifiers.cend(),
+                           [&](const Modifier &modifier) { return modifier.enabled && modifier.uses().contains(other.key); });
+    };
+    return uses(a, b) || uses(b, a);
+}
+
 } // namespace describing

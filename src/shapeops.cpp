@@ -126,11 +126,27 @@ QVector<QPointF> circle(double radius, int segments) {
 bool isPoints2(const QJsonValue &value, int atLeast) { return isPoints(value, 2, atLeast); }
 bool isPoints3(const QJsonValue &value, int atLeast) { return isPoints(value, 3, atLeast); }
 
-std::optional<PolyMesh> shapeFrom(const QJsonObject &op, QString *error) {
+namespace {
+// Which ends of a lathe's open profile were closed, and how not to.
+QString closedText(const QVector<QPointF> &ends) {
+    QStringList discs;
+    for (const QPointF &end : ends)
+        discs << QString("at height %1 (radius %2)").arg(end.y()).arg(end.x());
+    return QString("the profile ends off the axis, so it was closed with a flat disc %1, making it solid; give "
+                   "\"thickness\" for an open shell with a wall that thick, or end the profile on the axis or where it begins")
+        .arg(discs.join(" and one "));
+}
+} // namespace
+
+std::optional<PolyMesh> shapeFrom(const QJsonObject &op, QString *error, QString *note) {
     const QString name = op.value("op").toString();
     ShapeResult result;
     if (name == "lathe") {
-        result = lathe(points2(op.value("profile")), op.value("segments").toInt(32), number(op, "degrees", 360));
+        const QVector<QPointF> profile = points2(op.value("profile"));
+        const float thickness = number(op, "thickness", 0);
+        result = lathe(profile, op.value("segments").toInt(32), number(op, "degrees", 360), thickness);
+        if (const QVector<QPointF> ends = closedEnds(profile); thickness <= 0 && !ends.isEmpty())
+            *note = closedText(ends);
     } else if (name == "extrude") {
         QVector<QVector<QPointF>> holes;
         for (const QJsonValue &hole : op.value("holes").toArray())

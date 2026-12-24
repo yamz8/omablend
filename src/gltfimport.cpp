@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QUrl>
 #include <QtEndian>
 #include <QtMath>
@@ -331,7 +332,15 @@ bool Reader::read(const QString &path) {
     if (!placeNodes(&order))
         return false;
 
+    QHash<int, int> firstOf; // The first object each node with any became.
+    QVector<int> nodeOf;     // And each object's node.
     for (int index : std::as_const(order)) {
+        const qsizetype had = objects.size();
+        const auto told = qScopeGuard([&] {
+            if (objects.size() > had)
+                firstOf.insert(index, int(had));
+            nodeOf.resize(objects.size(), index);
+        });
         const QJsonObject node = m_nodes[index].toObject();
         const QString where = QString("its node %1").arg(index);
         const QString name = node.value("name").toString().trimmed();
@@ -357,6 +366,19 @@ bool Reader::read(const QString &path) {
         return false;
     }
     balanceLights(&objects, m_intensities);
+    // Each hangs from the nearest above it in the file that became an object,
+    // by its row counted from 1.
+    QHash<int, int> above;
+    for (int index : std::as_const(order))
+        for (const QJsonValue &child : m_nodes[index].toObject().value("children").toArray())
+            above.insert(child.toInt(-1), index);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        int up = above.value(nodeOf[row], -1);
+        for (qsizetype steps = 0; up >= 0 && !firstOf.contains(up) && steps <= order.size(); ++steps)
+            up = above.value(up, -1);
+        if (up >= 0 && firstOf.contains(up))
+            objects[row].parent = firstOf.value(up) + 1;
+    }
     return true;
 }
 

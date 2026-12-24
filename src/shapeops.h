@@ -11,8 +11,9 @@
 // beside every other operation's and checks them; here they are done.
 
 // The mesh a lathe, extrude or sweep operation describes, or nothing, with
-// why in *error.
-std::optional<PolyMesh> shapeFrom(const QJsonObject &op, QString *error);
+// why in *error. *note gets what was done that the operation didn't say, if
+// anything.
+std::optional<PolyMesh> shapeFrom(const QJsonObject &op, QString *error, QString *note);
 // A bevel, inset or extrudeFaces operation on one object.
 bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error);
 // An attribute operation on one object: sets a named value on some or all of

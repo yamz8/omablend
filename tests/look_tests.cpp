@@ -173,6 +173,53 @@ class LookTests : public QObject {
     }
 
 private slots:
+    // Glass is drawn see-through, so it hides nothing, and still shows in
+    // part of its own pixels.
+    void glassHidesNothingBehindIt() {
+        QVector<SceneObject> objects{object("Hand", "cube", {0, 0, 0}, {0.5f, 0.5f, 0.5f}), object("Crystal", "cube", {0, 0, 1}, {2, 2, 0.1f})};
+        const LookBox box = lookBounds(objects);
+        const LookView view = orthographicView("front", box, box, 50, picture);
+        QVERIFY(behindOthers(lookSolids(objects), lookMarks(objects), view)[0]);
+        QVERIFY(!rowsSeen(lookSolids(objects), view).contains(0));
+        objects[1].material.transmission = 0.9f;
+        QVERIFY(!behindOthers(lookSolids(objects), lookMarks(objects), view)[0]);
+        const QVector<int> seen = rowsSeen(lookSolids(objects), view);
+        QVERIFY(seen.contains(0) && seen.contains(1));
+    }
+
+    // Recolouring marks a thing as changed in its looks alone; those moved in
+    // one piece get one box between them.
+    void whatMovedTogetherIsOneMark() {
+        QVector<SceneObject> old{object("Table", "cube", {0, 0, 0}), object("Leg", "cube", {0, -1, 0}), object("Ball", "sphere", {5, 0, 0})};
+        Backend before, after;
+        for (int i = 0; i < 3; ++i) {
+            for (Backend *backend : {&before, &after}) {
+                const int id = backend->add(old[i].kind);
+                backend->rename(id, old[i].name);
+                backend->setTransform(id, old[i].position, {}, {1, 1, 1});
+            }
+        }
+        QVERIFY(before.saveAs(m_dir.filePath("together.omablend")) && after.open(m_dir.filePath("together.omablend")));
+        before.open(m_dir.filePath("together.omablend"));
+        const auto idOf = [](const Backend &backend, const QString &name) {
+            for (const SceneObject &one : backend.storedObjects())
+                if (one.name == name)
+                    return one.id;
+            return -1;
+        };
+        for (Backend *backend : {&before, &after})
+            backend->setParent({idOf(*backend, "Leg")}, idOf(*backend, "Table"));
+        after.setTransform(idOf(after, "Table"), {0, 3, 0}, {}, {1, 1, 1});
+        after.setColor(idOf(after, "Ball"), QColor("#ff0000"));
+        const QJsonObject diff = diffScenes(SceneState::of(before), SceneState::of(after));
+        const QVector<ChangeMark> marks = changeMarks(diff, before.storedObjects(), after.storedObjects());
+        QCOMPARE(marks.size(), qsizetype(3));
+        for (const ChangeMark &mark : marks)
+            QCOMPARE(mark.looksOnly, mark.name == "Ball");
+        const QVector<ChangeMark> together = marksTogether(diff, marks, before, after);
+        QCOMPARE(together.size(), qsizetype(2));
+    }
+
     void initTestCase() { QVERIFY(m_dir.isValid()); }
 
     // A unit cube at the origin, framed on itself, is in the middle of every

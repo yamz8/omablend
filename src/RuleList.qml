@@ -40,6 +40,7 @@ Item {
         case "top": return qsTr("The top of %1 is at %2").arg(name).arg(amount)
         case "gap": return qsTr("%1 is %2 from %3").arg(name).arg(amount).arg(other)
         case "place": return qsTr("%1 stays where it is").arg(name)
+        case "accept": return rule.whole ? qsTr("The scene is meant as it is") : qsTr("%1 is meant as it is").arg(name)
         case "inView": return qsTr("%1 is in the camera's view").arg(name)
         }
         return rule.kind

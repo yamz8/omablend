@@ -1505,9 +1505,10 @@ private slots:
 
     void glbCarriesTheAnimation() {
         // A cube keyed along X, a sphere at rest, and a cone parented to a
-        // sun keyed upwards: the cube and the carried cone move, so each has
-        // its translation, rotation and scale baked a key per frame, and so
-        // has the sun; the sphere and the camera have none.
+        // sun keyed upwards: the cube and the sun move, so each has its
+        // translation, rotation and scale baked a key per frame. The cone hangs
+        // from the sun's node, which carries it, so it needs no keys, and the
+        // sphere and the camera have none.
         QTemporaryDir dir;
         const QString scene = dir.filePath("moving.omablend");
         // The fields every object must have, around those given.
@@ -1539,22 +1540,24 @@ private slots:
         QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
         QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
 
-        // The nodes are the objects at rest, as an unanimated export has them.
+        // The nodes are the objects at rest, as an unanimated export has them,
+        // the cone's place told from the sun's.
         const QJsonArray nodes = glb.json.value("nodes").toArray();
         QCOMPARE(nodes.size(), 5);
         QCOMPARE(nodes[3].toObject().value("name").toString(), QString("Cone"));
         const QJsonArray coneRest = nodes[3].toObject().value("translation").toArray();
-        QCOMPARE(coneRest, (QJsonArray{1, 0, 0}));
+        QCOMPARE(coneRest, (QJsonArray{1, -2, 0}));
+        QCOMPARE(nodes[2].toObject().value("children").toArray(), QJsonArray{3});
 
         const QJsonArray animations = glb.json.value("animations").toArray();
         QCOMPARE(animations.size(), 1);
         const QJsonObject animation = animations[0].toObject();
         const QJsonArray channels = animation.value("channels").toArray();
-        QCOMPARE(channels.size(), 9);
+        QCOMPARE(channels.size(), 3 + 2);
         QSet<int> targets;
         for (const QJsonValue &c : channels)
             targets << c.toObject().value("target").toObject().value("node").toInt();
-        QCOMPARE(targets, (QSet<int>{0, 2, 3}));
+        QCOMPARE(targets, (QSet<int>{0, 2}));
 
         // 24 frames at 12 a second: keys from 0 to 23/12 seconds.
         const QJsonArray accessors = glb.json.value("accessors").toArray();
@@ -1568,16 +1571,16 @@ private slots:
             }
             return QJsonObject();
         };
-        const QJsonObject coneMove = outputOf(3, "translation");
-        const QJsonObject input = accessors[coneMove.value("input").toInt()].toObject();
+        const QJsonObject sunMove = outputOf(2, "translation");
+        const QJsonObject input = accessors[sunMove.value("input").toInt()].toObject();
         QCOMPARE(input.value("count").toInt(), 24);
         QCOMPARE(float(input.value("max").toArray()[0].toDouble()), float(23 / 12.0));
-        // The cone's last key is where the sun carried it: up by 3.
-        const QJsonObject output = accessors[coneMove.value("output").toInt()].toObject();
+        // The sun's last key is up by 3, and the cone with it.
+        const QJsonObject output = accessors[sunMove.value("output").toInt()].toObject();
         const qint64 at = views[output.value("bufferView").toInt()].toObject().value("byteOffset").toInteger();
         const QVector3D last(floatAt(glb.bin, at + 23 * 12), floatAt(glb.bin, at + 23 * 12 + 4),
                              floatAt(glb.bin, at + 23 * 12 + 8));
-        QVERIFY2((last - QVector3D(1, 3, 0)).length() < 1e-5f, qPrintable(QString("%1 %2 %3").arg(last.x()).arg(last.y()).arg(last.z())));
+        QVERIFY2((last + QVector3D(1, -2, 0) - QVector3D(1, 3, 0)).length() < 1e-5f, qPrintable(QString("%1 %2 %3").arg(last.x()).arg(last.y()).arg(last.z())));
 
         GltfCounts counts;
         sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);

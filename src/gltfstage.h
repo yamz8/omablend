@@ -43,3 +43,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera);
 // A sentence, in English, for each kind of thing that isn't in the file as it
 // is in the scene.
 QStringList gltfLeftOut(const QVector<SceneObject> &objects);
+
+// And on those that couldn't hang from their own parent, by their rows, as
+// nestNodes() (see gltfnest.h) says. nodeIndex is each object's node, or -1.
+QStringList gltfRehung(const QVector<SceneObject> &objects, const QVector<int> &rows, const QVector<int> &nodeIndex);
