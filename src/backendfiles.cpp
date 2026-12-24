@@ -86,7 +86,7 @@ bool Backend::exportUsd(const QString &path) {
     }
     QString detail;
     QStringList leftOut;
-    if (!writeUsd(m_objects, path, &detail, &leftOut)) {
+    if (!writeUsd(m_objects, {m_timing, float(m_render.width) / float(m_render.height)}, path, &detail, &leftOut)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }

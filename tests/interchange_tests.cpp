@@ -1384,7 +1384,7 @@ private slots:
         };
         exportTo("all");
         QCOMPARE(w.backend.notice(), QString());
-        w.backend.add("sun");
+        w.backend.add("point");
         exportTo("less");
         QVERIFY(w.backend.notice().startsWith("less.usda doesn't hold all"));
         QCOMPARE(w.backend.leftOut().size(), 1);

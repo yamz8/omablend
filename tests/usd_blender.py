@@ -80,5 +80,26 @@ for thing in bpy.context.scene.objects:
                     if crease and crease.data[edge.index].value > 0],
         "material": material(thing.material_slots[0]),
     }
+# Lights, cameras and places as time goes by.
+scene = bpy.context.scene
+frames = {}
+for frame in range(scene.frame_start, scene.frame_end + 1):
+    scene.frame_set(frame)
+    things = {}
+    for thing in scene.objects:
+        kind = {"LIGHT": "light", "CAMERA": "camera", "MESH": "mesh"}.get(thing.type)
+        if not kind:
+            continue
+        read = things[id_of(thing)] = {"world": [list(row) for row in thing.matrix_world]}
+        data = thing.data
+        if kind == "light":
+            read |= {"type": data.type, "energy": data.energy, "color": list(data.color), "shadow": data.use_shadow}
+            if data.type == "SPOT":
+                read |= {"angle": data.spot_size, "blend": data.spot_blend}
+        if kind == "camera":
+            fit = data.sensor_height if data.sensor_fit == "VERTICAL" else data.sensor_width
+            read |= {"lens": data.lens, "film": fit, "fit": data.sensor_fit, "near": data.clip_start, "far": data.clip_end,
+                     "blurs": data.dof.use_dof, "focus": data.dof.focus_distance, "stop": data.dof.aperture_fstop}
+    frames[frame] = things
 with open(target, "w") as out:
-    json.dump({"seen": seen, "meshes": meshes}, out)
+    json.dump({"seen": seen, "meshes": meshes, "frames": frames}, out)

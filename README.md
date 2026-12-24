@@ -58,8 +58,8 @@ It does:
   that Blender and compositing tools read.
 - glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`), USD (`.usda`, `.usdz`) and STL. A glTF or FBX brings its textures, and an
-  export takes them along; a USD file holds shapes, parents, attributes and
-  materials so far.
+  export takes them along; a USD file also holds the parents, attributes,
+  lights, cameras and keyframes.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
@@ -416,7 +416,12 @@ attributes, creases, colours and the clear coat. Its paths come from the
 objects' lasting ids, so exporting again after a change leaves the others'
 where they were. A texture's images go into a folder `textures` beside it, and
 never over another file there; a `.usdz` is the same with the images inside.
-Lights, cameras and keyframes aren't in it yet: `export` names what it leaves out on stderr, and as `leftOut` in `--json`.
+Lights, cameras and every keyframe are in it. A sun is as bright there as here;
+lamps fade faster in USD, so theirs are matched at 3.2 units, brighter nearer
+and down to half as bright farther off. Blender's import takes a USD sun for
+four times as bright as the standard says, and doesn't read keys on lights,
+materials or visibility. `export` names what it leaves out on stderr, and as
+`leftOut` in `--json`.
 
 Importing a glTF or an FBX brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so

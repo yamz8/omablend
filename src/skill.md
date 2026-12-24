@@ -568,7 +568,7 @@ You may write or edit the file directly. Then:
      scene's fps; the nodes themselves hold the rest pose. Visibility,
      colour, material, light and camera settings aren't animated in glTF.
      `--json` then reports `animation` (`animatedObjects`, `frames`, `fps`).
-     The other formats hold the scene at rest.
+     `.obj` and `.stl` hold the scene at rest.
    - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
      parent's, with its mesh (modifiers applied, polygons kept, normals as
      drawn) in a child prim of the same name. A prim's name is the object's in
@@ -586,11 +586,23 @@ You may write or edit the file directly. Then:
      a different file there of the same name is never written over; move the
      two together. Its size and rotation are in `st`, so other programs lay it
      as the window does.
+     Lights and cameras go along (`lights` and `cameras` in `--json` count
+     them): a sun as bright as here, and a lamp as bright as here some 3.2 units
+     from it. USD's lamps fade by the square of the distance, faster than ours:
+     1.75 times as bright at 2 units, 5.5 times at 1, down to half as bright
+     far off, so in a scene of small things turn them down there.
+     `userProperties:omablend:strength` holds the strength as it was.
+     Every key goes along too, a sample per frame where something changes: place,
+     turn, scale, visibility, colour, material, light and camera settings.
+     Blender's import reads those of objects and cameras but not of lights,
+     materials or visibility, keeps its own frame rate, and makes a USD sun
+     four times too bright: divide its strength by 4 there. The environment
+     isn't in the file, so a scene lit by it alone is dark there.
    - `.usdz` is the same USD with its images in one file, to send to someone.
-     Not in USD yet: lights, cameras and keyframes. `leftOut` in
-     `--json` (and stderr) has a sentence for each kind of thing left out, and
-     for sheen and subsurface, which are kept as custom properties that other
-     programs don't draw: read it before saying the scene is all there.
+     Of either, `leftOut` in `--json` (and stderr) has a sentence for each kind
+     of thing left out or changed, and for sheen and subsurface, which are kept
+     as custom properties that other programs don't draw: read it before saying
+     the scene is all there.
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
      slicers read as a millimetre, so scale the scene first if that matters.

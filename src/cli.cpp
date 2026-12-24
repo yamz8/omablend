@@ -388,9 +388,9 @@ int exportScene(const QStringList &arguments) {
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
                     "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
                     "its images in a textures folder beside it or, as .usdz, all in one file; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights, cameras and the "
-                    "environment are left out. A .glb of an animated scene carries its animation too, each moving object baked a key per "
-                    "frame over the scene's range; the other formats hold the scene at rest.");
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Only USD has the lights and "
+                    "cameras, and none the environment. A .glb of an animated scene carries what moves, baked a key per frame over "
+                    "the scene's range, and USD all its animation; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
@@ -420,7 +420,7 @@ int exportScene(const QStringList &arguments) {
         }
         backend.exportOnly(ids);
     }
-    // Lights and cameras aren't exported, so they aren't counted.
+    // Lights and cameras are only in USD, which counts them for itself.
     const QVector<SceneObject> exported = meshObjects(backend.objects());
     // The environment has no place in these formats; one that isn't the
     // default studio is named, so nobody expects it in the file.
@@ -440,7 +440,7 @@ int exportScene(const QStringList &arguments) {
     };
     const auto sayEnvironment = [&] {
         if (!environment.isEmpty())
-            print(stdout, QString("The scene's %1 environment is left out: the file carries objects and materials only.")
+            print(stdout, QString("The scene's %1 environment is left out: the file carries none.")
                               .arg(environment));
     };
     if (usd) {
@@ -451,6 +451,11 @@ int exportScene(const QStringList &arguments) {
         }
         for (const QString &leftOut : backend.leftOut())
             print(stderr, leftOut);
+        int lights = 0, cameras = 0;
+        for (const SceneObject &object : backend.storedObjects()) {
+            lights += object.wanted && object.isLight();
+            cameras += object.wanted && object.isCamera();
+        }
         if (command.parser.isSet("json")) {
             const ObjCounts counts = countObj(exported);
             print(noteEnvironment({{"ok", true},
@@ -460,9 +465,15 @@ int exportScene(const QStringList &arguments) {
                                    {"vertices", counts.vertices},
                                    {"faces", counts.faces},
                                    {"triangles", counts.triangles},
+                                   {"lights", lights},
+                                   {"cameras", cameras},
                                    {"leftOut", QJsonArray::fromStringList(backend.leftOut())}}));
         } else {
-            print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
+            QStringList what{objectCount(int(exported.size()))};
+            for (const auto &[count, one] : {qMakePair(lights, QString("light")), qMakePair(cameras, QString("camera"))})
+                if (count > 0)
+                    what << QString("%1 %2%3").arg(count).arg(one, count == 1 ? "" : "s");
+            print(stdout, QString("Exported %1 to %2").arg(what.join(", "), output));
             sayEnvironment();
         }
         return 0;

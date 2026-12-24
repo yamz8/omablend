@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <QVector4D>
 #include <QtMath>
 
 #include <algorithm>
@@ -15,7 +16,10 @@
 #include <vector>
 
 #include "attributes.h"
+#include "cuts.h"
+#include "depthoffield.h"
 #include "importparts.h"
+#include "lightlevel.h"
 #include "likemeshes.h"
 #include "meshedit.h"
 #include "scenefiletext.h"
@@ -105,6 +109,10 @@ Place back(const Place &place) {
     return out;
 }
 
+// The distance, squared, at which a lamp is as bright in USD as here: some
+// 3.2 units.
+constexpr double lampReach2 = LightLevel::fadeDistance2;
+
 // '"Cup", "Plate" and 3 more'
 QString listed(const QStringList &names) {
     constexpr int most = 3;
@@ -115,10 +123,20 @@ QString listed(const QStringList &names) {
     return said.isEmpty() ? last : said.join(", ") + " and " + last;
 }
 
+// Lights and cameras too, unlike in the other exports.
+bool isWritten(const SceneObject &object) { return object.isExported() || (object.wanted && (object.isLight() || object.isCamera())); }
+
+bool changesMaterial(const SceneObject &object) {
+    return std::any_of(object.tracks.cbegin(), object.tracks.cend(), [](const Track &track) {
+        return track.channel == Channel::Color || track.channel == Channel::Metallic || track.channel == Channel::Roughness
+            || track.channel == Channel::Emission;
+    });
+}
+
 class Writer {
 public:
-    Writer(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdImagePlacer &place)
-        : m_objects(objects), m_place(place), m_out(sink) {}
+    Writer(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place)
+        : m_objects(objects), m_stage(stage), m_place(place), m_out(sink) {}
     bool write();
     QStringList leftOut() const;
 
@@ -150,21 +168,37 @@ private:
     };
 
     void arrange();
+    void pose();
     void nameShapes();
     QString imageNamed(const QString &path);
     std::optional<TextureMapping> mappingOf(const SceneObject &object, const PolyMesh &mesh, const Maps &maps) const;
     void line(int depth, QByteArrayView text);
     void open(int depth, QByteArrayView prim, const QList<QByteArray> &metadata = {});
-    void vector(const QVector3D &v);
+    // A value, as a field has it.
+    void write(float number) { m_out.number(number); }
+    void write(const QVector3D &v);
+    void write(const QVector4D &v);
+    void write(bool shown) { m_out.add(shown ? QByteArrayView("\"inherited\"") : QByteArrayView("\"invisible\"")); }
+    template <typename Value>
+    void value(int depth, QByteArrayView field, const Value &value);
+    // What the field is at each frame, where it is ever anything but rest.
+    template <typename Value, typename At>
+    void samples(int depth, QByteArrayView field, const Value &rest, qsizetype count, const At &at);
+    // Both, for one that is worked out from the pose of the object in a row.
+    template <typename Of>
+    void varying(int depth, QByteArrayView field, int row, const Of &of);
     template <typename Entry>
     void list(int depth, QByteArrayView name, qsizetype count, const Entry &entry, const QList<QByteArray> &metadata = {});
 
     void material(int depth, const Material &material);
-    void image(int depth, const QByteArray &material, const char *name, const QString &file, const char *space, const QVector3D &scale,
-               const char *output);
+    template <typename Of>
+    void image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale);
     void startObject(int depth, int row);
-    void value(int depth, QByteArrayView field, const QVector3D &value);
+    void visibility(int depth, int row);
     void surface(int depth, int row);
+    void light(int depth, int row);
+    void camera(int depth, int row);
+    float lampRadius() const;
     void shape(int depth, const Shape &shape);
     void normals(int depth, const Shape &shape);
     void coordinates(int depth, const Shape &shape);
@@ -172,6 +206,7 @@ private:
     void creases(int depth, const PolyMesh &mesh, const Attribute &attribute);
 
     const QVector<SceneObject> &m_objects;
+    const UsdStage &m_stage;
     const UsdImagePlacer &m_place;
     scenefile::TextOut m_out;
     QVector<Node> m_nodes;
@@ -182,6 +217,11 @@ private:
     // Where each row is once written, which is what its children are placed by,
     // so that what rounding took never adds up.
     QVector<Place> m_places;
+    // For a row that moves, how it is shown at each frame, and for one that has
+    // children, where that puts it, until they are written.
+    QVector<QVector<Pose>> m_shown;
+    QVector<std::vector<Place>> m_moved;
+    float m_lampRadius = 0;
     QStringList m_edgeAttributes, m_unfit;
 };
 
@@ -204,7 +244,7 @@ void Writer::open(int depth, QByteArrayView prim, const QList<QByteArray> &metad
     line(depth, "{");
 }
 
-void Writer::vector(const QVector3D &v) {
+void Writer::write(const QVector3D &v) {
     m_out.add('(');
     m_out.number(v.x());
     m_out.add(", ");
@@ -214,12 +254,55 @@ void Writer::vector(const QVector3D &v) {
     m_out.add(')');
 }
 
-void Writer::value(int depth, QByteArrayView field, const QVector3D &value) {
+void Writer::write(const QVector4D &v) {
+    m_out.add('(');
+    for (int i = 0; i < 4; ++i) {
+        if (i)
+            m_out.add(", ");
+        m_out.number(v[i]);
+    }
+    m_out.add(')');
+}
+
+template <typename Value>
+void Writer::value(int depth, QByteArrayView field, const Value &value) {
     m_out.spaces(4 * std::min(depth, 16));
     m_out.add(field);
     m_out.add(" = ");
-    vector(value);
+    write(value);
     m_out.add('\n');
+}
+
+template <typename Value, typename At>
+void Writer::samples(int depth, QByteArrayView field, const Value &rest, qsizetype count, const At &at) {
+    qsizetype same = 0;
+    while (same < count && at(same) == rest)
+        ++same;
+    if (same == count)
+        return;
+    m_out.spaces(4 * std::min(depth, 16));
+    m_out.add(field);
+    m_out.add(".timeSamples = {");
+    bool first = true;
+    for (qsizetype i = 0; i < count; ++i) {
+        // Of a stretch where nothing changes its two ends say it all.
+        if (i > 0 && i + 1 < count && at(i) == at(i - 1) && at(i) == at(i + 1))
+            continue;
+        m_out.add(first ? " " : ", ");
+        first = false;
+        m_out.number(m_stage.timing.first + int(i));
+        m_out.add(": ");
+        write(at(i));
+    }
+    m_out.add(" }\n");
+}
+
+template <typename Of>
+void Writer::varying(int depth, QByteArrayView field, int row, const Of &of) {
+    const auto rest = of(restPose(m_objects[row]));
+    value(depth, field, rest);
+    const QVector<Pose> &shown = m_shown[row];
+    samples(depth, field, rest, shown.size(), [&](qsizetype i) { return of(shown[i]); });
 }
 
 template <typename Entry>
@@ -254,7 +337,7 @@ void Writer::arrange() {
     const auto parentOf = [&](int row) { return m_objects[row].parent > 0 ? rows.value(m_objects[row].parent, -1) : -1; };
 
     for (int row = 0; row < m_objects.size(); ++row)
-        if (m_objects[row].isExported())
+        if (isWritten(m_objects[row]))
             for (int at = row; at >= 0 && !m_nodes[at].written; at = parentOf(at))
                 m_nodes[at].written = true;
 
@@ -270,7 +353,8 @@ void Writer::arrange() {
         (node.parent >= 0 ? m_nodes[node.parent].children : m_roots) << row;
         if (!object.isExported())
             continue;
-        const QString id = object.materialId.isEmpty() ? QStringLiteral("of %1").arg(row) : object.materialId;
+        // Keys are the object's own, so its material is then too.
+        const QString id = object.materialId.isEmpty() || changesMaterial(object) ? QStringLiteral("of %1").arg(row) : object.materialId;
         auto found = byId.constFind(id);
         if (found == byId.constEnd()) {
             found = byId.insert(id, int(m_materials.size()));
@@ -280,6 +364,36 @@ void Writer::arrange() {
             m_materials << made;
         }
         node.material = *found;
+    }
+}
+
+// How each row that moves is shown, frame by frame.
+void Writer::pose() {
+    m_shown.resize(m_objects.size());
+    m_moved.resize(m_objects.size());
+    if (!isAnimated(m_objects))
+        return;
+    const QVector<bool> animated = animatedRows(m_objects);
+    const QVector<AnimatedNode> nodes = animatedNodes(m_objects);
+    // A camera that focuses on what is in front of it does so in every frame.
+    QVector<int> focusing;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const SceneObject &object = m_objects[row];
+        const bool blurs = object.blur > 0 || trackFor(object.tracks, Channel::Blur);
+        if (isWritten(object) && object.isCamera() && blurs && (object.focus <= 0 || trackFor(object.tracks, Channel::Focus)))
+            focusing << row;
+    }
+    for (int frame = m_stage.timing.first; frame <= m_stage.timing.last; ++frame) {
+        const QVector<Pose> poses = posesAt(nodes, frame);
+        for (int row = 0; row < m_objects.size(); ++row)
+            if (m_nodes[row].written && (animated[row] || focusing.contains(row)))
+                m_shown[row] << poses[row];
+        if (focusing.isEmpty())
+            continue;
+        const QVector<SceneObject> shown = shownScene(m_objects, frame);
+        for (const int row : std::as_const(focusing))
+            if (shown[row].blur > 0)
+                m_shown[row].last().focus = float(focusOf(shown, shown[row]));
     }
 }
 
@@ -338,7 +452,21 @@ void Writer::nameShapes() {
 bool Writer::write() {
     arrange();
     nameShapes();
-    m_out.add("#usda 1.0\n(\n    defaultPrim = \"Scene\"\n    doc = \"Omablend\"\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n");
+    pose();
+    m_out.add("#usda 1.0\n(\n    defaultPrim = \"Scene\"\n    doc = \"Omablend\"\n");
+    if (isAnimated(m_objects)) {
+        // A time is a frame, by its own number.
+        const Timing &timing = m_stage.timing;
+        line(1, "endTimeCode = " + QByteArray::number(timing.last));
+        line(1, "framesPerSecond = " + QByteArray::number(timing.fps));
+        line(1, "metersPerUnit = 1");
+        line(1, "startTimeCode = " + QByteArray::number(timing.first));
+        line(1, "timeCodesPerSecond = " + QByteArray::number(timing.fps));
+    } else {
+        line(1, "metersPerUnit = 1");
+    }
+    line(1, "upAxis = \"Y\"");
+    m_out.add(")\n");
     if (std::any_of(m_shapes.cbegin(), m_shapes.cend(), [](const Shape &shape) { return shape.users > 1; })) {
         m_out.add('\n');
         open(0, "class Scope \"Meshes\"");
@@ -364,6 +492,7 @@ bool Writer::write() {
     // down.
     struct Step {
         int row, depth;
+        bool end = false;
     };
     QVector<Step> steps;
     const auto push = [&](const QVector<int> &rows, int depth) {
@@ -373,12 +502,13 @@ bool Writer::write() {
     push(m_roots, 1);
     while (!steps.isEmpty()) {
         const Step step = steps.takeLast();
-        if (step.row < 0) {
+        if (step.end) {
             line(step.depth, "}");
+            m_moved[step.row] = {};
             continue;
         }
         startObject(step.depth, step.row);
-        steps.append({-1, step.depth});
+        steps.append({step.row, step.depth, true});
         push(m_nodes[step.row].children, step.depth + 1);
     }
     line(0, "}");
@@ -390,13 +520,9 @@ void Writer::material(int depth, const Material &material) {
     const QByteArray &name = material.name;
     const Maps &maps = material.maps;
     const SurfaceMaterial &surface = object.material;
-    const QVector3D color = linear(object.color);
+    const auto colorOf = [](const Pose &pose) { return linear(pose.color); };
     const auto numeric = [&](QByteArrayView field, float number) {
-        m_out.spaces(4 * depth + 4);
-        m_out.add(field);
-        m_out.add(" = ");
-        m_out.number(number);
-        m_out.add('\n');
+        value(depth + 1, field, number);
     };
     open(depth, "def Material \"" + name + '"');
     line(depth + 1, "token outputs:surface.connect = </Scene/Materials/" + name + "/Surface.outputs:surface>");
@@ -422,14 +548,14 @@ void Writer::material(int depth, const Material &material) {
         line(depth + 1, input + ".connect = </Scene/Materials/" + name + '/' + output + '>');
     };
     if (maps.color.isEmpty())
-        value(depth + 1, "color3f inputs:diffuseColor", color);
+        varying(depth + 1, "color3f inputs:diffuseColor", material.row, colorOf);
     else
         from("color3f inputs:diffuseColor", "Color.outputs:rgb");
-    if (surface.emission > 0)
-        value(depth + 1, "color3f inputs:emissiveColor", color * surface.emission);
-    numeric("float inputs:metallic", surface.metallic);
+    if (surface.emission > 0 || trackFor(object.tracks, Channel::Emission))
+        varying(depth + 1, "color3f inputs:emissiveColor", material.row, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
+    varying(depth + 1, "float inputs:metallic", material.row, [](const Pose &pose) { return pose.metallic; });
     if (maps.roughness.isEmpty())
-        numeric("float inputs:roughness", surface.roughness);
+        varying(depth + 1, "float inputs:roughness", material.row, [](const Pose &pose) { return pose.roughness; });
     else
         from("float inputs:roughness", "Roughness.outputs:r");
     if (!maps.normal.isEmpty())
@@ -453,30 +579,26 @@ void Writer::material(int depth, const Material &material) {
     }
     // An image's numbers are multiplied by the material's own.
     if (!maps.color.isEmpty())
-        image(depth, name, "Color", maps.color, "sRGB", color, "float3 outputs:rgb");
+        image(depth, material, "Color", maps.color, "sRGB", "float3 outputs:rgb",
+              [](const Pose &pose) { return QVector4D(linear(pose.color), 1); });
     if (!maps.normal.isEmpty())
-        image(depth, name, "Normal", maps.normal, "raw", {2, 2, 2}, "float3 outputs:rgb");
+        image(depth, material, "Normal", maps.normal, "raw", "float3 outputs:rgb", [](const Pose &) { return QVector4D(2, 2, 2, 1); });
     if (!maps.roughness.isEmpty())
-        image(depth, name, "Roughness", maps.roughness, "raw", QVector3D(1, 1, 1) * surface.roughness, "float outputs:r");
+        image(depth, material, "Roughness", maps.roughness, "raw", "float outputs:r",
+              [](const Pose &pose) { return QVector4D(pose.roughness, pose.roughness, pose.roughness, 1); });
     line(depth - 1, "}");
 }
 
-void Writer::image(int depth, const QByteArray &material, const char *name, const QString &file, const char *space, const QVector3D &scale,
-                   const char *output) {
+template <typename Of>
+void Writer::image(int depth, const Material &material, const char *name, const QString &file, const char *space, const char *output, const Of &scale) {
     open(depth, QByteArray("def Shader \"") + name + '"');
     line(depth + 1, "uniform token info:id = \"UsdUVTexture\"");
     line(depth + 1, "asset inputs:file = @" + file.toUtf8() + '@');
     line(depth + 1, QByteArray("token inputs:sourceColorSpace = \"") + space + '"');
-    line(depth + 1, "float2 inputs:st.connect = </Scene/Materials/" + material + "/Coordinates.outputs:result>");
+    line(depth + 1, "float2 inputs:st.connect = </Scene/Materials/" + material.name + "/Coordinates.outputs:result>");
     line(depth + 1, "token inputs:wrapS = \"repeat\"");
     line(depth + 1, "token inputs:wrapT = \"repeat\"");
-    m_out.spaces(4 * depth + 4);
-    m_out.add("float4 inputs:scale = (");
-    for (int i = 0; i < 3; ++i) {
-        m_out.number(scale[i]);
-        m_out.add(", ");
-    }
-    m_out.add("1)\n");
+    varying(depth + 1, "float4 inputs:scale", material.row, scale);
     // A normal map's 0 to 1 stands for -1 to 1.
     if (qstrcmp(name, "Normal") == 0)
         line(depth + 1, "float4 inputs:bias = (-1, -1, -1, 0)");
@@ -492,6 +614,9 @@ void Writer::startObject(int depth, int row) {
     line(depth + 1, "custom string userProperties:omablend:id = " + quoted(object.key));
     line(depth + 1, "custom string userProperties:omablend:name = " + quoted(object.name));
 
+    // Under a parent a place is the way there from the parent's, as that is
+    // written, so what rounding takes never adds up.
+    const bool leads = !node.children.isEmpty();
     Place place = placeOf(object.position, object.rotation);
     QVector3D position = object.position, rotation = object.rotation, whole;
     if (node.parent >= 0) {
@@ -501,16 +626,156 @@ void Writer::startObject(int depth, int row) {
         place = m_places[node.parent] * placeOf(position, rotation);
     }
     m_places[row] = place;
+
+    const QVector<Pose> &shown = m_shown[row];
+    const std::vector<Place> *above = node.parent >= 0 && !m_moved[node.parent].empty() ? &m_moved[node.parent] : nullptr;
+    QVector<QVector3D> positions, rotations;
+    for (qsizetype i = 0; i < shown.size(); ++i) {
+        const Pose &pose = shown[i];
+        if (node.parent < 0) {
+            positions << pose.position;
+            rotations << pose.rotation;
+        } else {
+            const Place &parent = above ? (*above)[size_t(i)] : m_places[node.parent];
+            const Place local = back(parent) * placeOf(pose.position, pose.rotation);
+            QVector3D turned, moved = positionOf(local);
+            split(local, {1, 1, 1}, &turned, &whole);
+            const QVector3D lastTurn = i ? rotations.last() : rotation, lastPlace = i ? positions.last() : position;
+            // The same turn can be said in two ways, each with any whole
+            // turns more; the nearest to the last is what lies between.
+            const QVector3D one = nearestTurn(turned, lastTurn), other = nearestTurn({180 - turned.x(), turned.y() + 180, turned.z() + 180}, lastTurn);
+            turned = (other - lastTurn).lengthSquared() < (one - lastTurn).lengthSquared() ? other : one;
+            // One that only goes along with its parent stays put under it, but
+            // for what rounding makes of it. It is held to where it was as
+            // long as it is no farther off than that.
+            const float reach = std::max({1.0f, std::abs(pose.position.x()), std::abs(pose.position.y()), std::abs(pose.position.z())});
+            if ((moved - lastPlace).length() < 1e-5f * reach)
+                moved = lastPlace;
+            if ((turned - lastTurn).length() < 1e-3f)
+                turned = lastTurn;
+            positions << moved;
+            rotations << turned;
+        }
+        if (leads)
+            m_moved[row].push_back((node.parent < 0 ? Place() : above ? (*above)[size_t(i)] : m_places[node.parent])
+                                   * placeOf(positions.last(), rotations.last()));
+    }
+
     value(depth + 1, "double3 xformOp:translate", position);
+    samples(depth + 1, "double3 xformOp:translate", position, positions.size(), [&](qsizetype i) { return positions[i]; });
     value(depth + 1, "float3 xformOp:rotateZXY", rotation);
+    samples(depth + 1, "float3 xformOp:rotateZXY", rotation, rotations.size(), [&](qsizetype i) { return rotations[i]; });
     // A scale would stretch the children too, which it doesn't do here, so
     // one with children has it on its mesh.
-    if (node.children.isEmpty())
-        value(depth + 1, "float3 xformOp:scale", object.scale);
+    if (!leads)
+        varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
     line(depth + 1, QByteArray("uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateZXY\"")
-                        + (node.children.isEmpty() ? ", \"xformOp:scale\"]" : "]"));
+                        + (leads ? "]" : ", \"xformOp:scale\"]"));
     if (node.shape >= 0)
         surface(depth + 1, row);
+    else if (isWritten(object) && object.isLight())
+        light(depth + 1, row);
+    else if (isWritten(object) && object.isCamera())
+        camera(depth + 1, row);
+}
+
+// Only what is drawn is hidden, never the Xform with what is under it.
+void Writer::visibility(int depth, int row) {
+    const SceneObject &object = m_objects[row];
+    const QVector<Pose> &shown = m_shown[row];
+    const bool rest = object.visible && !object.withheld;
+    const bool changes = !object.withheld && std::any_of(shown.cbegin(), shown.cend(), [rest](const Pose &pose) { return pose.visible != rest; });
+    if (!rest || changes)
+        value(depth, "token visibility", rest);
+    if (changes)
+        samples(depth, "token visibility", rest, shown.size(), [&](qsizetype i) { return shown[i].visible; });
+}
+
+// As the traced render has it: a bulb's size, and less among small things.
+float Writer::lampRadius() const {
+    QVector3D low, high;
+    bool any = false;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const SceneObject &object = m_objects[row];
+        if (m_nodes[row].shape < 0 || !object.visible || object.withheld)
+            continue;
+        QVector3D least, most;
+        const QVector<QVector3D> &points = m_shapes[m_nodes[row].shape].mesh.vertices;
+        for (qsizetype p = 0; p < points.size(); ++p)
+            for (int i = 0; i < 3; ++i)
+                least[i] = p ? std::min(least[i], points[p][i]) : points[p][i], most[i] = p ? std::max(most[i], points[p][i]) : points[p][i];
+        const Place place = placeOf(object.position, object.rotation);
+        for (int corner = 0; corner < 8; ++corner) {
+            const QVector3D at = QVector3D(corner & 1 ? most.x() : least.x(), corner & 2 ? most.y() : least.y(), corner & 4 ? most.z() : least.z())
+                * object.scale;
+            for (int i = 0; i < 3; ++i) {
+                const float there = float(place.m[i][0] * double(at.x()) + place.m[i][1] * double(at.y()) + place.m[i][2] * double(at.z()) + place.at[i]);
+                low[i] = any ? std::min(low[i], there) : there, high[i] = any ? std::max(high[i], there) : there;
+            }
+            any = true;
+        }
+    }
+    return any ? std::clamp(0.05f * (high - low).length() / 4, 0.0005f, 0.05f) : 0.05f;
+}
+
+void Writer::light(int depth, int row) {
+    const SceneObject &object = m_objects[row];
+    const bool sun = object.kind == u"sun", spot = object.kind == u"spot";
+    QByteArray schemas;
+    if (spot)
+        schemas = "\"ShapingAPI\"";
+    if (!object.castsShadow)
+        schemas += QByteArray(schemas.isEmpty() ? "" : ", ") + "\"ShadowAPI\"";
+    m_out.add('\n');
+    open(depth, QByteArray(sun ? "def DistantLight \"" : "def SphereLight \"") + m_nodes[row].name + '"',
+         schemas.isEmpty() ? QList<QByteArray>() : QList<QByteArray>{"prepend apiSchemas = [" + schemas + ']'});
+    varying(depth + 1, "color3f inputs:color", row, [](const Pose &pose) { return linear(pose.color); });
+    // See usdexport.h for where these come from.
+    const float share = float(sun ? M_PI : 4 * M_PI * lampReach2 / (1 + lampReach2 / LightLevel::fadeDistance2));
+    varying(depth + 1, "float inputs:intensity", row, [&](const Pose &pose) { return pose.strength * share; });
+    line(depth + 1, "bool inputs:normalize = 1");
+    if (sun) {
+        line(depth + 1, "float inputs:angle = 1"); // As wide as the traced render's.
+    } else {
+        if (m_lampRadius == 0)
+            m_lampRadius = lampRadius();
+        value(depth + 1, "float inputs:radius", m_lampRadius);
+    }
+    if (spot) {
+        // Half of it, and as here a rim as wide as its last quarter.
+        value(depth + 1, "float inputs:shaping:cone:angle", object.spotAngle / 2);
+        line(depth + 1, "float inputs:shaping:cone:softness = 0.25");
+    }
+    if (!object.castsShadow)
+        line(depth + 1, "bool inputs:shadow:enable = 0");
+    visibility(depth + 1, row);
+    varying(depth + 1, "custom float userProperties:omablend:strength", row, [](const Pose &pose) { return pose.strength; });
+    line(depth, "}");
+}
+
+void Writer::camera(int depth, int row) {
+    const SceneObject &object = m_objects[row];
+    // The film is 36 mm wide, in tenths of a unit as USD counts it, and as high
+    // as the picture's shape has it; the lens is then what gives the angle.
+    constexpr float width = 0.36f;
+    const float height = width / m_stage.aspect;
+    const auto length = [height](const Pose &pose) { return height / 2 / std::tan(qDegreesToRadians(pose.fieldOfView) / 2); };
+    m_out.add('\n');
+    open(depth, "def Camera \"" + m_nodes[row].name + '"');
+    line(depth + 1, "float2 clippingRange = (0.01, 10000)");
+    varying(depth + 1, "float focalLength", row, length);
+    // How wide the lens is open, as a share of its length; 0 is no blur.
+    varying(depth + 1, "float fStop", row, [&](const Pose &pose) { return pose.blur > 0 ? length(pose) / 10 / pose.blur : 0; });
+    float focus = object.focus;
+    if (focus <= 0 && object.blur > 0)
+        focus = float(focusOf(shownScene(m_objects, m_stage.timing.first), object));
+    value(depth + 1, "float focusDistance", focus);
+    samples(depth + 1, "float focusDistance", focus, m_shown[row].size(), [&](qsizetype i) { return m_shown[row][i].focus; });
+    value(depth + 1, "float horizontalAperture", width);
+    line(depth + 1, "token projection = \"perspective\"");
+    value(depth + 1, "float verticalAperture", height);
+    line(depth + 1, QByteArray("custom bool userProperties:omablend:renders = ") + (object.activeCamera ? '1' : '0'));
+    line(depth, "}");
 }
 
 // The object's mesh: its own, or the shared one with what is this object's.
@@ -523,10 +788,9 @@ void Writer::surface(int depth, int row) {
     m_out.add('\n');
     open(depth, "def Mesh \"" + node.name + '"', metadata);
     line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node.material].name + '>');
-    if (!m_objects[row].visible || m_objects[row].withheld)
-        line(depth + 1, "token visibility = \"invisible\"");
+    visibility(depth + 1, row);
     if (!node.children.isEmpty()) {
-        value(depth + 1, "float3 xformOp:scale", m_objects[row].scale);
+        varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
         line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
     }
     if (mesh.users == 1)
@@ -544,7 +808,7 @@ void Writer::shape(int depth, const Shape &shape) {
     // behind. These are the faces themselves, not a cage to be smoothed.
     line(depth, "uniform bool doubleSided = 1");
     line(depth, "uniform token subdivisionScheme = \"none\"");
-    list(depth, "float3[] extent", 2, [&](qsizetype i) { vector(i ? high : low); });
+    list(depth, "float3[] extent", 2, [&](qsizetype i) { write(i ? high : low); });
     list(depth, "int[] faceVertexCounts", mesh.faces.size(), [&](qsizetype i) { m_out.number(int(mesh.faces[i].size())); });
     m_out.spaces(4 * std::min(depth, 16));
     m_out.add("int[] faceVertexIndices = [");
@@ -558,7 +822,7 @@ void Writer::shape(int depth, const Shape &shape) {
         }
     }
     m_out.add("]\n");
-    list(depth, "point3f[] points", mesh.vertices.size(), [&](qsizetype i) { vector(mesh.vertices[i]); });
+    list(depth, "point3f[] points", mesh.vertices.size(), [&](qsizetype i) { write(mesh.vertices[i]); });
     normals(depth, shape);
     if (shape.mapping)
         coordinates(depth, shape);
@@ -588,9 +852,9 @@ void Writer::normals(int depth, const Shape &shape) {
     const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shape.shading);
     const auto alike = [](const QVector3D &a, const QVector3D &b) { return (a - b).lengthSquared() < 1e-12f; };
     // One with no area has none, and gets one that points up.
-    const auto write = [&](const QVector3D &normal) {
+    const auto put = [&](const QVector3D &normal) {
         const QVector3D unit = unitVector(normal);
-        vector(unit.isNull() ? QVector3D(0, 1, 0) : unit);
+        write(unit.isNull() ? QVector3D(0, 1, 0) : unit);
     };
     bool byFace = true, byPoint = true;
     QVector<QVector3D> points(mesh.vertices.size());
@@ -607,13 +871,13 @@ void Writer::normals(int depth, const Shape &shape) {
         }
     }
     if (byFace) {
-        list(depth, "normal3f[] normals", corners.size(), [&](qsizetype i) { write(corners[i][0]); }, {"interpolation = \"uniform\""});
+        list(depth, "normal3f[] normals", corners.size(), [&](qsizetype i) { put(corners[i][0]); }, {"interpolation = \"uniform\""});
     } else if (byPoint) {
-        list(depth, "normal3f[] normals", points.size(), [&](qsizetype i) { write(points[i]); }, {"interpolation = \"vertex\""});
+        list(depth, "normal3f[] normals", points.size(), [&](qsizetype i) { put(points[i]); }, {"interpolation = \"vertex\""});
     } else {
         qsizetype face = 0, corner = 0;
         list(depth, "normal3f[] normals", mesh.faces.cornerCount(), [&](qsizetype) {
-            write(corners[face][corner]);
+            put(corners[face][corner]);
             if (++corner == corners[face].size())
                 ++face, corner = 0;
         }, {"interpolation = \"faceVarying\""});
@@ -697,31 +961,35 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, moving, lights, cameras;
+    QStringList sheens, subsurfaces, cut, lamps;
     const QVector<bool> animated = animatedRows(m_objects);
+    QHash<QString, int> rows;
+    for (int row = 0; row < m_objects.size(); ++row)
+        rows.insert(m_objects[row].key, row);
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
-        if (object.wanted && object.isLight())
-            lights << object.name;
-        if (object.wanted && object.isCamera())
-            cameras << object.name;
+        if (isWritten(object) && object.isLight() && object.kind != u"sun")
+            lamps << object.name;
         if (!object.isExported())
             continue;
         if (object.material.layers.sheen > 0)
             sheens << object.name;
         if (object.material.layers.subsurface > 0)
             subsurfaces << object.name;
-        if (animated[row])
-            moving << object.name;
+        for (const QString &tool : cutBy(object))
+            if (animated[row] || animated[rows.value(tool, row)]) {
+                cut << object.name;
+                break;
+            }
     }
     QStringList said;
     const auto say = [&](const QStringList &names, const QString &sentence) {
         if (!names.isEmpty())
             said << sentence.arg(listed(names));
     };
-    say(lights, QStringLiteral("Lights are left out: %1."));
-    say(cameras, QStringLiteral("Cameras are left out: %1."));
-    say(moving, QStringLiteral("Animation is left out; at rest in the file: %1."));
+    say(lamps, QStringLiteral("Lamps fade faster in USD than here, by the square of the distance; they are as bright as here 3.2 units away, "
+                              "brighter nearer and down to half as bright farther off: %1."));
+    say(cut, QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
     QStringList unread;
     for (auto image = m_images.cbegin(); image != m_images.cend(); ++image)
         if (image->isEmpty())
@@ -736,8 +1004,8 @@ QStringList Writer::leftOut() const {
 }
 } // namespace
 
-bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdImagePlacer &place, QStringList *leftOut) {
-    Writer writer(sink, objects, place);
+bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place, QStringList *leftOut) {
+    Writer writer(sink, objects, stage, place);
     const bool taken = writer.write();
     if (leftOut)
         *leftOut = writer.leftOut();
@@ -758,7 +1026,7 @@ QString imageName(const QString &path, const QString &mime) {
     return (plain.isEmpty() ? QStringLiteral("image") : plain) + ending;
 }
 
-bool sendBeside(QSaveFile *file, const QVector<SceneObject> &objects, QString *why, QStringList *leftOut) {
+bool sendBeside(QSaveFile *file, const QVector<SceneObject> &objects, const UsdStage &stage, QString *why, QStringList *leftOut) {
     const QDir beside(QFileInfo(file->fileName()).absolutePath());
     const QString folder = beside.filePath(QStringLiteral("textures"));
     QSet<QString> taken;
@@ -778,10 +1046,10 @@ bool sendBeside(QSaveFile *file, const QVector<SceneObject> &objects, QString *w
         return {};
     };
     const SceneSink sink = [&](QByteArrayView piece) { return why->isEmpty() && file->write(piece.data(), piece.size()) == piece.size(); };
-    return sendUsda(sink, objects, place, leftOut) && why->isEmpty();
+    return sendUsda(sink, objects, stage, place, leftOut) && why->isEmpty();
 }
 
-bool sendPacked(QSaveFile *file, const QVector<SceneObject> &objects, QString *why, QStringList *leftOut) {
+bool sendPacked(QSaveFile *file, const QVector<SceneObject> &objects, const UsdStage &stage, QString *why, QStringList *leftOut) {
     UsdzFile pack(file);
     // The scene goes first, so the images are named for it and follow it, one
     // in memory at a time.
@@ -808,7 +1076,7 @@ bool sendPacked(QSaveFile *file, const QVector<SceneObject> &objects, QString *w
         *why = pack.error();
         return false;
     };
-    if (!pack.begin("scene.usda") || !sendUsda([&](QByteArrayView piece) { return pack.write(piece); }, objects, place, leftOut) || !pack.end())
+    if (!pack.begin("scene.usda") || !sendUsda([&](QByteArrayView piece) { return pack.write(piece); }, objects, stage, place, leftOut) || !pack.end())
         return failed();
     for (const Image &image : std::as_const(images)) {
         QString mime;
@@ -824,12 +1092,12 @@ bool sendPacked(QSaveFile *file, const QVector<SceneObject> &objects, QString *w
 }
 } // namespace
 
-bool writeUsd(const QVector<SceneObject> &objects, const QString &path, QString *detail, QStringList *leftOut) {
+bool writeUsd(const QVector<SceneObject> &objects, const UsdStage &stage, const QString &path, QString *detail, QStringList *leftOut) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     const auto send = path.endsWith(QLatin1String(".usdz"), Qt::CaseInsensitive) ? sendPacked : sendBeside;
     QString why;
-    if (!file.open(QIODevice::WriteOnly) || !send(&file, objects, &why, leftOut) || !file.commit()) {
+    if (!file.open(QIODevice::WriteOnly) || !send(&file, objects, stage, &why, leftOut) || !file.commit()) {
         *detail = why.isEmpty() ? file.errorString() : why;
         return false;
     }

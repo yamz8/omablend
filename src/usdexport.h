@@ -44,7 +44,40 @@
 // file of the same name is never written over; in a .usdz they are in it. One
 // that can't be read is gone without, as in the window.
 //
-// The scene is written at rest, and what the file can't hold is said.
+// A light keeps its colour, and gives a surface facing it the light it gives
+// it here, which is pi times its strength (a white surface then sends on its
+// strength of light every way, see lightlevel.h). A sun is a DistantLight of
+// that, and the same everywhere. A lamp is a SphereLight the size of the
+// traced render's bulbs. It fades here as strength / (1 + d² / 10), softer
+// than light does, and in USD as light does, with 1 / d²: the two can only
+// meet at one distance. That is √10 units, some 3.2, about how far a lamp
+// hangs from what it lights. Its intensity I gives a surface I / 4d², so
+// I = 4 pi d² strength / (1 + d² / 10) = 20 pi strength. Then a lamp is 1.75
+// times as bright as here at 2 units and 5.5 times at 1, and never less than
+// half as bright however far. The strength it had is kept beside it. A spot's
+// cone is half its angle, as USD measures it, with the rim of the last
+// quarter as its softness. OpenUSD's own renderer, HdEmbree, and Blender's
+// Cycles both give a floor under a lamp what these numbers say. Blender's
+// import takes a DistantLight for four times as bright as UsdLux has it,
+// whatever it says; the file keeps to UsdLux, as others do.
+//
+// A camera has a film 36 mm wide and as high as the render's shape makes it,
+// the lens that gives its field of view, its focus, and an f-number that opens
+// the lens as wide as its blur. One without a focus gets the distance it finds.
+//
+// Keys become time samples, a time being a frame: the scene's range, a sample
+// for each frame where something changes, as USD has no ease but the straight
+// line. An object that a moving parent carries stays put under it. What is
+// keyed of a material is in one of the object's own.
+//
+// What has no time samples is as it is at rest. What the file can't hold is
+// said, the way lamps fade included.
+
+// What the file has of the scene beside its objects.
+struct UsdStage {
+    Timing timing;
+    float aspect = 16.0f / 9; // The render's width by its height.
+};
 
 // Finds a place for an image, by its path or a builtin's name, and returns
 // what the file is to call it: empty for one that can't be read, which is
@@ -55,8 +88,9 @@ using UsdImagePlacer = std::function<QString(const QString &image)>;
 // stored: what isExported() is written. False as soon as sink is. leftOut gets
 // a sentence, in English, for each kind of thing that isn't in the file as it
 // is in the scene.
-bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdImagePlacer &place = {}, QStringList *leftOut = nullptr);
+bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage = {}, const UsdImagePlacer &place = {},
+              QStringList *leftOut = nullptr);
 
 // Writes the file atomically, a .usdz by a path ending so and otherwise a
 // .usda, and returns true, or returns false with the reason in detail.
-bool writeUsd(const QVector<SceneObject> &objects, const QString &path, QString *detail, QStringList *leftOut = nullptr);
+bool writeUsd(const QVector<SceneObject> &objects, const UsdStage &stage, const QString &path, QString *detail, QStringList *leftOut = nullptr);

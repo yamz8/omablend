@@ -438,8 +438,12 @@ private slots:
         QCOMPARE(json.value("format").toString(), QString("usda"));
         QCOMPARE(canonical(json.value("usda").toString()), canonical(path("out/lamp.usda")));
         QCOMPARE(json.value("objects").toInt(), 2);
-        QCOMPARE(json.value("leftOut").toArray(), QJsonArray({"Lights are left out: \"Lamp\"."}));
-        QCOMPARE(usd.err.trimmed(), QString("Lights are left out: \"Lamp\"."));
+        QCOMPARE(json.value("lights").toInt(), 1);
+        QCOMPARE(json.value("cameras").toInt(), 0);
+        QCOMPARE(json.value("leftOut").toArray().size(), 1);
+        QVERIFY(json.value("leftOut")[0].toString().startsWith("Lamps fade faster in USD"));
+        QCOMPARE(usd.err.trimmed(), json.value("leftOut")[0].toString());
+        QVERIFY(run({"export", "lamp.omablend", "out/lamp.usda"}).out.contains("Exported 2 objects, 1 light to out/lamp.usda"));
         QVERIFY(read(path("out/lamp.usda")).startsWith("#usda 1.0\n"));
         const Result whole = run({"export", "scene.omablend", "out/scene.usda"});
         QCOMPARE(whole.code, 0);
