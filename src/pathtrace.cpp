@@ -544,7 +544,7 @@ struct Around {
         };
         QString error;
         if (environment.isImage()) {
-            panorama = PanoramaFile::read(environment.image, &error);
+            panorama = PanoramaFile::read(environment.image, &error, environment.visible ? PanoramaFile::maxSeenWidth : PanoramaFile::maxWidth);
             if (!panorama.isNull()) {
                 sharp = [this](const QVector3D &way) { return panorama.radiance(way); };
                 table.make(sharp, strength, turn);
@@ -1787,7 +1787,15 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
                 V3 seen = show(light.light[i] * (1 / alpha));
                 if (!settings.transparent)
                     seen = mix(background, seen, alpha);
-                out[0] = byte(toSrgb(seen.x)), out[1] = byte(toSrgb(seen.y)), out[2] = byte(toSrgb(seen.z));
+                // A soft gradient has too few of these levels to go through
+                // without steps, so each pixel is rounded up as often as it is
+                // near the next. A colour that is a level stays that.
+                const quint32 speck = hashed(quint32(x), quint32(y) + 0x7f4a7c15u);
+                const auto dithered = [&](float c, int channel) {
+                    const float up = float(hashed(speck, quint32(channel)) >> 8) * 0x1p-24f;
+                    return byte(toSrgb(c) + (up - 0.5f) * 0.98f / 255);
+                };
+                out[0] = dithered(seen.x, 0), out[1] = dithered(seen.y, 1), out[2] = dithered(seen.z, 2);
                 out[3] = settings.transparent ? byte(alpha) : 255;
             }
             if (bare) {

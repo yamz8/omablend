@@ -45,11 +45,14 @@
         <file alias="StudioLight.qml">StudioLight.qml</file>
         <file alias="EnvironmentSun.qml">EnvironmentSun.qml</file>
         <file alias="EnvironmentSection.qml">EnvironmentSection.qml</file>
+        <file alias="BackdropEffect.qml">BackdropEffect.qml</file>
+        <file alias="DevelopEffect.qml">DevelopEffect.qml</file>
         <file alias="EmissionGlow.qml">EmissionGlow.qml</file>
         <file alias="emission.augment">emission.augment</file>
         <file alias="glowdownsample.frag">glowdownsample.frag</file>
         <file alias="glowblur.frag">glowblur.frag</file>
         <file alias="glowcomposite.frag">glowcomposite.frag</file>
+        <file alias="backdrop.frag">backdrop.frag</file>
         <file alias="develop.frag">develop.frag</file>
         <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="AskDialog.qml">AskDialog.qml</file>

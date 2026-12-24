@@ -15,6 +15,17 @@ vec3 eased(vec3 light)
     return mix(light * (peak / most), vec3(peak), pale);
 }
 
+// The colour a hair up or down, by less than half of one of the picture's 256
+// levels, so that a soft gradient has no steps in it and a flat colour stays
+// what it is.
+vec3 dithered(vec3 seen, vec2 at)
+{
+    vec3 shown = mix(seen * 12.92, 1.055 * pow(max(seen, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, seen));
+    vec3 speck = fract(sin(vec3(dot(at, vec2(12.9898, 78.233)), dot(at, vec2(39.346, 11.135)), dot(at, vec2(73.156, 52.235)))) * 43758.5453);
+    shown = clamp(shown + (speck - 0.5) * 0.98 / 255.0, 0.0, 1.0);
+    return mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(0.04045, shown));
+}
+
 void MAIN()
 {
     vec4 frame = texture(INPUT, INPUT_UV);
@@ -23,7 +34,7 @@ void MAIN()
     vec3 seen = max(vec3(dot(balanceRed, light), dot(balanceGreen, light), dot(balanceBlue, light)), vec3(0.0));
     if (filmic > 0.5)
         seen = eased(seen);
-    seen = min(seen, vec3(1.0));
+    seen = dithered(min(seen, vec3(1.0)), floor(INPUT_UV * INPUT_SIZE));
     // The background is a colour that was chosen, not light, so it is laid
     // under the picture as it is.
     if (backing.a > 0.5)

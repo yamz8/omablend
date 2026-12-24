@@ -39,6 +39,12 @@ Helpers.ExtendedSceneEnvironment {
     // What a room lets in of the light, for a render (see roomlight.h).
     property real roomLight: 1
     readonly property bool backdrop: preview && (setting.visible ?? false)
+    // The owner's behind, a BackdropEffect, draws what is behind the scene:
+    // an image, which the probe has too softly, or a sky a room dims, as
+    // Quick 3D draws what is seen of a probe by the light it gives.
+    readonly property bool backdropLaid: backdrop && !transparent && !studioLit && behind !== null
+                                         && (kind === "image" || roomLight !== 1)
+    readonly property bool developed: preview && (picture.plain === false || exposureOffset !== 0)
     readonly property bool laidUnder: developed && !transparent && !backdrop && !glass
     clearColor: developed && glass ? glassBackground : background
 
@@ -69,7 +75,7 @@ Helpers.ExtendedSceneEnvironment {
     probeOrientation: Qt.vector3d(0, -rotation, 0)
     // Shown behind the scene in place of the colour, but a clear
     // background stays clear.
-    backgroundMode: transparent || laidUnder ? Q3D.SceneEnvironment.Transparent
+    backgroundMode: transparent || laidUnder || (backdropLaid && !glass) ? Q3D.SceneEnvironment.Transparent
                   : backdrop ? Q3D.SceneEnvironment.SkyBox
                   : Q3D.SceneEnvironment.Color
 
@@ -85,7 +91,8 @@ Helpers.ExtendedSceneEnvironment {
         background: environment.background
         backed: environment.laidUnder
     }
-    effects: (preview && glow ? [glow] : []).concat(developed ? [develop] : [])
+    effects: (backdropLaid ? [behind] : [])
+             .concat(preview && glow ? [glow] : []).concat(developed ? [develop] : [])
 
     // The studio, baked once and shipped already prefiltered: Qt Quick 3D
     // would otherwise spend over a second of every render's start making a

@@ -92,6 +92,16 @@ Q3D.View3D {
         // The material preview's studio image and glow.
         sceneLit: !view.studioKey
         glow: emissionGlow.effect
+        behind: BackdropEffect {
+            source: !sceneEnvironment.backdropLaid ? "" : sceneEnvironment.kind === "sky" ? "sky:" + sceneEnvironment.sunHeight : sceneEnvironment.setting.image ?? ""
+            strength: sceneEnvironment.strength
+            turn: sceneEnvironment.rotation
+            covered: sceneEnvironment.glass ? 1 : 0
+            rotation: renderCamera.eulerRotation
+            fieldOfView: renderCamera.fieldOfView
+            aspect: view.width / Math.max(1, view.height)
+            shift: view.lensOn ? Qt.vector2d(view.lensShift.x / view.lensFocus, view.lensShift.y / view.lensFocus) : Qt.vector2d(0, 0)
+        }
     }
     // What makes the glow, from the objects' emission alone.
     EmissionGlow { id: emissionGlow }

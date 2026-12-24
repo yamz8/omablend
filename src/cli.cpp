@@ -620,6 +620,16 @@ int importModel(const QStringList &arguments) {
     return 0;
 }
 
+// A time as a person says it: "40 s", "3 min 20 s", "1 h 5 min".
+QString durationText(double seconds) {
+    const int whole = int(std::ceil(seconds));
+    if (whole < 60)
+        return QString("%1 s").arg(whole);
+    if (whole < 3600)
+        return QString("%1 min %2 s").arg(whole / 60).arg(whole % 60);
+    return QString("%1 h %2 min").arg(whole / 3600).arg(whole % 3600 / 60);
+}
+
 QString objectName(const Backend &backend, int id) {
     for (const SceneObject &object : backend.objects())
         if (object.id == id)
@@ -823,13 +833,18 @@ int render(const QStringList &arguments) {
         for (const SceneObject &object : objects)
             if (object.id == backend.activeCameraId())
                 eye = object;
-        QElapsedTimer sinceTold;
+        QElapsedTimer sinceTold, all;
         sinceTold.start();
+        all.start();
         return PathTrace::render(objects, eye, backend.environment(), trace, [&](int done, int total) {
             if (tell && sinceTold.elapsed() > 5000) {
                 sinceTold.restart();
-                print(stderr, trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
-                                                : QString("Traced %1 of %2 samples").arg(done).arg(total));
+                // Every sample takes about as long, so what is left is known.
+                const double spent = all.elapsed() / 1000.0;
+                const double left = trace.seconds > 0 ? std::max(0.0, trace.seconds - spent) : spent / std::max(1, done) * (total - done);
+                const QString samples = trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
+                                                          : QString("Traced %1 of %2 samples").arg(done).arg(total);
+                print(stderr, samples + QString(", about %1 left").arg(durationText(left)));
             }
             return true;
         });
