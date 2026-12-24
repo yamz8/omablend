@@ -180,11 +180,15 @@ and keeps it in the cache folder. glTF export embeds the images and the
 coordinates; OBJ writes `vt`, `map_Kd` and copies the images beside the
 .mtl. The window shows textures in the material view, not in solid.
 
-### Attributes
+### Curves and text
 
 A curve stands where the mesh would, `"mesh": {"curve": {"points": [[0, 0, 0],
 [1, 1, 0]], "radius": 0.05}}`, with the fields the `curve` operation takes;
-its vertices and faces are made from it and never written.
+its vertices and faces are made from it and never written. Text does the
+same: `"mesh": {"text": {"string": "OPEN", "size": 0.4, "depth": 0.05}}`, with
+the fields the `text` operation takes.
+
+### Attributes
 
 A mesh may keep named values, in the file under its `mesh` as `attributes`:
 
@@ -752,6 +756,16 @@ degrees):
   modifier) makes it a plain mesh, told in `noLongerCurve`; use modifiers to
   keep it a curve. `describe` gives its points and length, and warns when it
   bends too tightly for its thickness.
+- `text`: words made solid that stay text, for signs, titles, labels and
+  numbers: never build letters by hand. `string` (`\n` starts a line), `size`
+  (1; a capital is about 0.7 of it), `depth` (0.2), `bold`, `italic`, `align`
+  (center, left or right: which side is at x = 0), `width` to break long
+  lines, `lineSpacing`, `letterSpacing`, `steps`. It faces +Z, its first line
+  standing on y = 0. Without `font` it is in Omablend's own, the same on every
+  computer; another is a family `fc-list : family` lists, and where it isn't
+  installed the text is drawn in Omablend's own, with a warning.
+- `editText`: `object(s)` and the fields of `text` to change. What changes its
+  faces or corners makes it a plain mesh, told in `noLongerText`.
 - `boolean`: `object`, `with` [objects], `how` (difference, the default;
   union; intersection). The others are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the

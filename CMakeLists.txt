@@ -60,6 +60,9 @@ message(STATUS "Traced renders: ${embree_FOUND}, denoised: ${OpenImageDenoise_FO
 # 4 MB, so it is compiled once here rather than into every binary that
 # carries resources.qrc.
 qt_add_resources(omablend_core studio_probe PREFIX / BASE src FILES src/studio.ktx)
+# The font a text object has when it names none, so that it is the same everywhere.
+qt_add_resources(omablend_core text_fonts PREFIX / BASE src
+  FILES src/fonts/LiberationSans-Regular.ttf src/fonts/LiberationSans-Bold.ttf)
 
 # cli.qrc carries the agent skill, which only the command line prints.
 add_executable(omablend src/main.cpp src/resources.qrc src/cli.qrc)
@@ -89,6 +92,12 @@ add_executable(curve_tests tests/curve_tests.cpp)
 target_link_libraries(curve_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME curve_tests COMMAND curve_tests)
 set_tests_properties(curve_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Text: words made solid.
+add_executable(text_tests tests/text_tests.cpp)
+target_link_libraries(text_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME text_tests COMMAND text_tests)
+set_tests_properties(text_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Edit mode: the mesh operations, and the window driven in edit mode.
 add_executable(edit_tests tests/edit_tests.cpp src/resources.qrc)

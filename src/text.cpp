@@ -1,0 +1,328 @@
+#include "text.h"
+
+#include <QFile>
+#include <QFontDatabase>
+#include <QGlyphRun>
+#include <QGuiApplication>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPainterPath>
+#include <QPolygonF>
+#include <QRawFont>
+#include <QTextLayout>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <memory>
+
+#include "meshes.h"
+#include "meshshape.h"
+
+namespace {
+// The letters are laid out this many units to the size, fine enough that
+// nothing the font says is lost.
+constexpr int unitsPerSize = 2048;
+
+double shortest(float value) {
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    return QByteArray(buffer, result.ptr - buffer).toDouble();
+}
+
+// The family of the font that is part of the program.
+QString ownFamily() {
+    static const QString family = [] {
+        QString name;
+        for (const char *file : {":/fonts/LiberationSans-Regular.ttf", ":/fonts/LiberationSans-Bold.ttf"}) {
+            const int id = QFontDatabase::addApplicationFont(file);
+            if (name.isEmpty())
+                name = QFontDatabase::applicationFontFamilies(id).value(0);
+        }
+        return name;
+    }();
+    return family;
+}
+
+bool isInstalled(const QString &family) {
+    return QFontDatabase::families().contains(family, Qt::CaseInsensitive);
+}
+
+QFont fontOf(const Text &text) {
+    const QString own = ownFamily();
+    QFont font(text.font.isEmpty() || !isInstalled(text.font) ? own : text.font);
+    font.setPixelSize(unitsPerSize);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    font.setBold(text.bold);
+    font.setItalic(text.italic);
+    if (text.letterSpacing != 0) {
+        font.setLetterSpacing(QFont::AbsoluteSpacing, text.letterSpacing * unitsPerSize);
+        // Letters that are drawn as one can't be spread.
+        font.setStyleStrategy(QFont::PreferDefault);
+    }
+    return font;
+}
+
+// The letters in their places, X right and Y down, the first line on y = 0.
+struct Placed {
+    QRawFont font;
+    quint32 glyph;
+    QPointF at;
+};
+QVector<Placed> laidOut(const Text &text) {
+    QVector<Placed> placed;
+    const QFont font = fontOf(text);
+    QTextOption option;
+    option.setWrapMode(text.width > 0 ? QTextOption::WordWrap : QTextOption::NoWrap);
+    const double wide = text.width / text.size * unitsPerSize;
+    double baseline = 0;
+    bool first = true;
+    for (const QString &paragraph : text.string.split('\n')) {
+        QTextLayout layout(paragraph, font);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+            line.setLineWidth(text.width > 0 ? wide : 1e7);
+            if (!first)
+                baseline += line.height() * text.lineSpacing;
+            first = false;
+            const double across = line.naturalTextWidth();
+            const double left = text.align == Text::Left ? 0 : text.align == Text::Center ? -across / 2 : -across;
+            // A line that reads from right to left starts at the far side.
+            const double start = line.naturalTextRect().left();
+            for (const QGlyphRun &run : line.glyphRuns()) {
+                const QList<quint32> glyphs = run.glyphIndexes();
+                const QList<QPointF> places = run.positions();
+                for (qsizetype i = 0; i < glyphs.size() && i < places.size(); ++i)
+                    placed.append({run.rawFont(), glyphs[i],
+                                   {places[i].x() - start + left, places[i].y() - (line.y() + line.ascent()) + baseline}});
+            }
+        }
+        layout.endLayout();
+    }
+    return placed;
+}
+
+// An outline with every bend cut into so many straight pieces.
+QPainterPath straightened(const QPainterPath &path, int steps) {
+    QPainterPath straight;
+    straight.setFillRule(Qt::WindingFill);
+    for (int i = 0; i < path.elementCount(); ++i) {
+        const QPainterPath::Element element = path.elementAt(i);
+        if (element.isMoveTo()) {
+            straight.closeSubpath();
+            straight.moveTo(element);
+        } else if (element.isLineTo()) {
+            straight.lineTo(element);
+        } else if (i + 2 < path.elementCount()) {
+            const QPointF a = path.elementAt(i - 1), b = element, c = path.elementAt(i + 1), d = path.elementAt(i + 2);
+            for (int step = 1; step <= steps; ++step) {
+                const double t = double(step) / steps, s = 1 - t;
+                straight.lineTo(step == steps ? d : a * (s * s * s) + b * (3 * s * s * t) + c * (3 * s * t * t) + d * (t * t * t));
+            }
+            i += 2;
+        }
+    }
+    straight.closeSubpath();
+    return straight;
+}
+
+// The outlines of a letter, none crossing another, Y up and one to the size.
+QVector<QVector<QPointF>> outlinesOf(const QPainterPath &path, int steps) {
+    QVector<QVector<QPointF>> outlines;
+    // Many fonts draw a letter as parts that overlap, which are one here.
+    for (const QPolygonF &polygon : straightened(path, steps).simplified().toSubpathPolygons()) {
+        QVector<QPointF> outline;
+        for (const QPointF &point : polygon) {
+            const QPointF at(point.x() / unitsPerSize, -point.y() / unitsPerSize);
+            if (outline.isEmpty() || (at - outline.last()).manhattanLength() > 1e-5)
+                outline << at;
+        }
+        while (outline.size() > 1 && (outline.first() - outline.last()).manhattanLength() <= 1e-5)
+            outline.removeLast();
+        if (outline.size() >= 3)
+            outlines << outline;
+    }
+    return outlines;
+}
+
+// A letter made solid, one to the size and `depth` thick. Its parts are
+// apart, or one within a hole of another, as in an encircled letter.
+PolyMesh letterMesh(const QPainterPath &path, int steps, float depth, bool *whole = nullptr) {
+    const QVector<QVector<QPointF>> outlines = outlinesOf(path, steps);
+    const auto isIn = [&](qsizetype inner, qsizetype outer) {
+        return inner != outer && QPolygonF(outlines[outer]).containsPoint(outlines[inner].first(), Qt::OddEvenFill);
+    };
+    QVector<int> within(outlines.size(), 0);
+    for (qsizetype i = 0; i < outlines.size(); ++i)
+        for (qsizetype j = 0; j < outlines.size(); ++j)
+            within[i] += isIn(i, j);
+    PolyMesh mesh;
+    for (qsizetype i = 0; i < outlines.size(); ++i) {
+        if (within[i] % 2 != 0)
+            continue;
+        QVector<QVector<QPointF>> holes;
+        for (qsizetype j = 0; j < outlines.size(); ++j)
+            if (within[j] == within[i] + 1 && isIn(j, i))
+                holes << outlines[j];
+        const PolyMesh part = extrudeProfile(outlines[i], holes, depth).mesh;
+        if (part.isEmpty() && whole)
+            *whole = false;
+        const int before = int(mesh.vertices.size());
+        mesh.vertices += part.vertices;
+        for (const Face face : part.faces) {
+            QVector<int> corners;
+            for (int corner : face)
+                corners << corner + before;
+            mesh.faces << corners;
+        }
+    }
+    return mesh;
+}
+} // namespace
+
+PolyMesh textMesh(const Text &text, QString *why) {
+    const auto fail = [&](const QString &what) {
+        if (why)
+            *why = what;
+        return PolyMesh();
+    };
+    if (!qGuiApp)
+        return fail("there is no way to draw fonts here");
+    PolyMesh mesh;
+    // A letter that comes again is the same letter somewhere else.
+    QVector<std::pair<QRawFont, QHash<quint32, PolyMesh>>> made;
+    const float depth = text.depth / text.size;
+    for (const Placed &letter : laidOut(text)) {
+        auto of = std::find_if(made.begin(), made.end(), [&](const auto &entry) { return entry.first == letter.font; });
+        if (of == made.end())
+            of = made.insert(made.end(), {letter.font, {}});
+        auto known = of->second.constFind(letter.glyph);
+        if (known == of->second.constEnd())
+            known = of->second.insert(letter.glyph, letterMesh(letter.font.pathForGlyph(letter.glyph), text.steps, depth));
+        const int before = int(mesh.vertices.size());
+        const QVector3D at(float(letter.at.x() / unitsPerSize), float(-letter.at.y() / unitsPerSize), 0);
+        for (const QVector3D &vertex : known->vertices)
+            mesh.vertices << (vertex + at) * text.size;
+        for (const Face face : known->faces) {
+            QVector<int> corners;
+            for (int corner : face)
+                corners << corner + before;
+            mesh.faces << corners;
+        }
+    }
+    if (mesh.isEmpty())
+        return fail("the text has no letters that can be seen");
+    mesh.text = std::make_shared<const Text>(text);
+    return mesh;
+}
+
+bool hasFont(const Text &text) { return text.font.isEmpty() || !qGuiApp || isInstalled(text.font); }
+
+QString textWarning(const Text &text) {
+    if (!qGuiApp)
+        return {};
+    QStringList warnings;
+    const QString own = ownFamily();
+    if (!hasFont(text))
+        warnings << QString("the font \"%1\" isn't installed, so it is drawn in %2").arg(text.font, own);
+    const QVector<Placed> letters = laidOut(text);
+    // Glyph 0 is what a font draws for a letter it hasn't got.
+    if (const auto missing = std::count_if(letters.cbegin(), letters.cend(), [](const Placed &letter) { return letter.glyph == 0; }))
+        warnings << QString("%1 of its letters %2 in no font here").arg(missing).arg(missing == 1 ? "is" : "are");
+    QVector<std::pair<QRawFont, quint32>> looked;
+    int broken = 0;
+    for (const Placed &letter : letters) {
+        const std::pair one{letter.font, letter.glyph};
+        if (looked.contains(one))
+            continue;
+        looked << one;
+        bool whole = true;
+        letterMesh(letter.font.pathForGlyph(letter.glyph), text.steps, text.depth / text.size, &whole);
+        broken += !whole;
+    }
+    if (broken > 0)
+        warnings << QString("%1 of its letters couldn't be made whole: try more steps, or another font").arg(broken);
+    return warnings.join("; ");
+}
+
+QJsonObject textToJson(const Text &text) {
+    static const Text plain;
+    QJsonObject json{{"string", text.string}, {"size", shortest(text.size)}, {"depth", shortest(text.depth)}};
+    if (!text.font.isEmpty())
+        json.insert("font", text.font);
+    if (text.bold)
+        json.insert("bold", true);
+    if (text.italic)
+        json.insert("italic", true);
+    if (text.align != plain.align)
+        json.insert("align", text.align == Text::Left ? "left" : "right");
+    if (text.width != plain.width)
+        json.insert("width", shortest(text.width));
+    if (text.lineSpacing != plain.lineSpacing)
+        json.insert("lineSpacing", shortest(text.lineSpacing));
+    if (text.letterSpacing != plain.letterSpacing)
+        json.insert("letterSpacing", shortest(text.letterSpacing));
+    if (text.steps != plain.steps)
+        json.insert("steps", text.steps);
+    return json;
+}
+
+bool textFromJson(const QJsonValue &value, Text *text, QString *why) {
+    const auto fail = [&](const QString &what) {
+        *why = what;
+        return false;
+    };
+    static const QStringList fields{"string", "font", "bold", "italic", "size", "depth", "align", "width", "lineSpacing",
+                                    "letterSpacing", "steps"};
+    const QJsonObject json = value.toObject();
+    if (!value.isObject() || !json.value("string").isString())
+        return fail("a text needs a string: the words");
+    for (const QString &field : json.keys())
+        if (!fields.contains(field))
+            return fail(QString("a text has no \"%1\": it has %2").arg(field, fields.join(", ")));
+    Text read;
+    read.string = json.value("string").toString();
+    if (read.string.trimmed().isEmpty())
+        return fail("string must have at least one letter");
+    if (read.string.size() > Text::maxLength)
+        return fail(QString("string can have at most %1 letters").arg(Text::maxLength));
+    if (json.contains("font") && !json.value("font").isString())
+        return fail("font must be the name of a font family");
+    read.font = json.value("font").toString().trimmed();
+    for (const auto &[field, out] : {std::pair{"bold", &read.bold}, std::pair{"italic", &read.italic}}) {
+        if (json.contains(field) && !json.value(field).isBool())
+            return fail(QString("%1 must be true or false").arg(field));
+        *out = json.value(field).toBool();
+    }
+    const auto number = [&](const char *field, double low, double high, float *out) {
+        if (!json.contains(field))
+            return true;
+        const double given = json.value(field).toDouble(NAN);
+        // As a float, which is how it is held: a limit's own shortest decimal
+        // may lie a hair past it.
+        if (!std::isfinite(given) || float(given) < float(low) || float(given) > float(high))
+            return fail(QString("%1 must be from %2 to %3").arg(field).arg(low).arg(high));
+        *out = float(given);
+        return true;
+    };
+    if (!number("size", Text::minSize, Text::maxSize, &read.size) || !number("depth", Text::minDepth, Text::maxSize, &read.depth)
+        || !number("width", 0, 1e6, &read.width) || !number("lineSpacing", 0, 10, &read.lineSpacing)
+        || !number("letterSpacing", -1, 10, &read.letterSpacing))
+        return false;
+    if (json.contains("align")) {
+        const qsizetype side = QStringList{"left", "center", "right"}.indexOf(json.value("align").toString());
+        if (side < 0)
+            return fail("align must be left, center or right");
+        read.align = Text::Align(side);
+    }
+    if (json.contains("steps")) {
+        const double given = json.value("steps").toDouble(-1);
+        if (given != std::floor(given) || given < 1 || given > Text::maxSteps)
+            return fail(QString("steps must be a whole number from 1 to %1").arg(Text::maxSteps));
+        read.steps = int(given);
+    }
+    *text = read;
+    return true;
+}

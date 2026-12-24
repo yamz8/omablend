@@ -140,6 +140,8 @@ int editCommand(const QStringList &arguments) {
             print(stdout, line);
             for (const QJsonValue &name : one.value("noLongerCurve").toArray())
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer a curve");
+            for (const QJsonValue &name : one.value("noLongerText").toArray())
+                print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer text");
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }

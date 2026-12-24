@@ -5,23 +5,23 @@ import QtQuick.Layouts
 
 // The menu Space opens: the kinds of object there are, the primitives and
 // then, in a group of their own, the lights and the camera, chosen with Up,
-// Down and Return, a digit (the tenth is 0) or the curve's C, or a click. It opens where the
-// pointer is, or in the middle of the window.
+// Down and Return, a digit (the tenth is 0), the curve's C or the text's T, or
+// a click. It opens where the pointer is, or in the middle of the window.
 Popup {
     id: menu
 
     property bool rightToLeft: false
     property int current: 0
     // Every kind in the order offered: the primitives, then the rest.
-    readonly property var allKinds: backend.kinds.concat(["curve"], backend.lightAndCameraKinds)
-    // The curve, after the primitives, is on C, so that the lights and the
-    // camera keep their digits.
+    readonly property var allKinds: backend.kinds.concat(["curve", "text"], backend.lightAndCameraKinds)
+    // The curve and the text, after the primitives, are on C and T, so that the
+    // lights and the camera keep their digits.
     readonly property int curveAt: backend.kinds.length
-    function keyOf(number) { return number === curveAt ? "C" : String((number > curveAt ? number : number + 1) % 10) }
+    function keyOf(number) { return number === curveAt ? "C" : number === curveAt + 1 ? "T" : String((number > curveAt ? number - 1 : number + 1) % 10) }
     // A digit's kind, 0 being the tenth.
     function chooseDigit(digit) {
         const number = (digit + 9) % 10
-        choose(number >= curveAt ? number + 1 : number)
+        choose(number >= curveAt ? number + 2 : number)
     }
 
     // The chosen kind, for the window to add.
@@ -77,6 +77,7 @@ Popup {
             torus: qsTr("Torus"),
             plane: qsTr("Plane"),
             curve: qsTr("Curve"),
+            text: qsTr("Text"),
             sun: qsTr("Sun"),
             point: qsTr("Point light"),
             spot: qsTr("Spot light"),
@@ -103,6 +104,7 @@ Popup {
     Shortcut { sequence: "9"; enabled: menu.active; onActivated: menu.chooseDigit(9) }
     Shortcut { sequence: "0"; enabled: menu.active; onActivated: menu.chooseDigit(0) }
     Shortcut { sequence: "C"; enabled: menu.active; onActivated: menu.choose(menu.curveAt) }
+    Shortcut { sequence: "T"; enabled: menu.active; onActivated: menu.choose(menu.curveAt + 1) }
 
     ColumnLayout {
         spacing: 2
@@ -124,7 +126,7 @@ Popup {
         }
 
         Repeater {
-            model: backend.kinds.concat(["curve"])
+            model: backend.kinds.concat(["curve", "text"])
             delegate: Entry {}
         }
 
@@ -148,7 +150,7 @@ Popup {
         }
         Repeater {
             model: backend.lightAndCameraKinds
-            delegate: Entry { offset: menu.curveAt + 1 }
+            delegate: Entry { offset: menu.curveAt + 2 }
         }
     }
 

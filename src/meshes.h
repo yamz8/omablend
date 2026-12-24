@@ -13,6 +13,7 @@
 #include "attribute.h"
 #include "curve.h"
 #include "facelist.h"
+#include "text.h"
 
 // An object's own shape: welded vertices and polygon faces. Each face lists
 // three or more vertex indices counter-clockwise as seen from outside, so a
@@ -28,11 +29,17 @@ struct PolyMesh {
     // The curve it was made from (see curve.h), or none. What changes the
     // mesh in any other way than by its curve makes it a plain one.
     std::shared_ptr<const Curve> curve;
+    // Or the text (see text.h), in just the same way.
+    std::shared_ptr<const Text> text;
+
+    // Forgets what it was made from, as it is changed by hand or for good.
+    void makePlain() { curve = nullptr, text = nullptr; }
 
     bool isEmpty() const { return faces.isEmpty(); }
     bool operator==(const PolyMesh &other) const {
         return vertices == other.vertices && faces == other.faces && attributes == other.attributes
-            && (curve == other.curve || (curve && other.curve && *curve == *other.curve));
+            && (curve == other.curve || (curve && other.curve && *curve == *other.curve))
+            && (text == other.text || (text && other.text && *text == *other.text));
     }
     bool operator!=(const PolyMesh &other) const { return !(*this == other); }
 };

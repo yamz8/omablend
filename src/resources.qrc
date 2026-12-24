@@ -12,6 +12,8 @@
         <file alias="AddMenu.qml">AddMenu.qml</file>
         <file alias="EditInfo.qml">EditInfo.qml</file>
         <file alias="CurveSection.qml">CurveSection.qml</file>
+        <file alias="TextSection.qml">TextSection.qml</file>
+        <file alias="PanelButton.qml">PanelButton.qml</file>
         <file alias="CollectionMenu.qml">CollectionMenu.qml</file>
         <file alias="ExportMenu.qml">ExportMenu.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>

@@ -13,9 +13,10 @@ const Curve *Backend::editCurve() const {
     return object ? object->mesh.curve.get() : nullptr;
 }
 
-bool Backend::setCurve(int id, const Curve &curve) {
+bool Backend::setCurve(int id, const Curve &curve) { return setMadeMesh(id, curveMesh(curve)); }
+
+bool Backend::setMadeMesh(int id, const PolyMesh &mesh) {
     const int row = rowOf(id);
-    const PolyMesh mesh = curveMesh(curve);
     if (row < 0 || !m_objects[row].hasMesh() || mesh.isEmpty())
         return false;
     finishDrag();
@@ -239,13 +240,15 @@ bool Backend::extrudeCurve() {
 
 bool Backend::curveToMesh(int id) {
     const int row = rowOf(id);
-    if (row < 0 || !m_objects[row].mesh.curve)
-        return false;
+    return row >= 0 && std::as_const(m_objects)[row].mesh.curve && forgetSource(row);
+}
+
+bool Backend::forgetSource(int row) {
     finishDrag();
     const Snapshot before = snapshot();
-    if (id == editId())
+    if (m_objects[row].id == editId())
         m_elements = {};
-    m_objects[row].mesh.curve = nullptr;
+    m_objects[row].mesh.makePlain();
     changed(row);
     record(before);
     return true;

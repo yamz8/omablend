@@ -1754,6 +1754,68 @@ private slots:
 
     // A curve in the window: its points and handles under the mouse, and its
     // keys.
+    void textIsTypedInTheWindow() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(w.popup("addMenu")->property("opened").toBool());
+        QTest::keyClick(w.window, Qt::Key_T);
+        QTRY_COMPARE(w.backend.count(), 1);
+        const auto text = [&] { return w.backend.storedObjects()[0].mesh.text; };
+        QVERIFY(text());
+        // It stands on the ground.
+        QCOMPARE(w.backend.storedObjects()[0].position.y(), 0.0f);
+        // It is there to be typed over, and shows what is typed at once.
+        QQuickItem *words = w.item("textWords");
+        QTRY_VERIFY(words->hasActiveFocus());
+        for (char letter : QByteArray("Hi"))
+            QTest::keyClick(w.window, letter);
+        QCOMPARE(text()->string, QString("Hi"));
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTest::keyClick(w.window, 'x');
+        QCOMPARE(text()->string, QString("Hi\nx"));
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(!words->hasActiveFocus());
+        // All of it one step.
+        w.backend.undo();
+        QCOMPARE(text()->string, QString("Text"));
+        w.backend.redo();
+        QCOMPARE(text()->string, QString("Hi\nx"));
+
+        // Tab goes to the words, as there are no points to edit, and Escape
+        // takes the typing back.
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTRY_VERIFY(words->hasActiveFocus());
+        QVERIFY(!w.backend.editing());
+        QTest::keyClick(w.window, 'q');
+        QCOMPARE(text()->string, QString("q"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(text()->string, QString("Hi\nx"));
+        QCOMPARE(words->property("text").toString(), QString("Hi\nx"));
+        // With nothing typed the last words stay.
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTRY_VERIFY(words->hasActiveFocus());
+        QTest::keyClick(w.window, Qt::Key_Backspace);
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(text()->string, QString("Hi\nx"));
+
+        const int id = w.backend.selectedId();
+        QVERIFY(w.backend.setTextValue(id, "bold", true));
+        QVERIFY(text()->bold);
+        QVERIFY(!w.backend.setTextValue(id, "size", -1));
+        QCOMPARE(text()->size, 1.0f);
+        QVERIFY(w.backend.setTextValue(id, "font", "No Such Font Anywhere"));
+        QTRY_VERIFY(w.item("textFontMissing")->isVisible());
+
+        // A mesh of it has corners to edit.
+        QVERIFY(w.backend.textToMesh(id));
+        QVERIFY(!text());
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QVERIFY(w.backend.editing());
+        w.backend.undo();
+        QVERIFY(text());
+    }
+
     void aCurveIsBentWithTheMouse() {
         WindowUnderTest w;
         QVERIFY(w.load());
