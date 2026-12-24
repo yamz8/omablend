@@ -1,5 +1,6 @@
 #include "scenefileparts.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <charconv>
 #include <cmath>
@@ -77,6 +78,43 @@ bool materialFromJson(const QJsonObject &entry, QColor *color, SurfaceMaterial *
         QString key;
         if (!textureFromJson(entry.value("texture"), &material->texture, &key))
             return bad(key.isEmpty() ? QStringLiteral("texture") : "texture." + key);
+    }
+    return true;
+}
+
+QJsonArray partsToJson(const QVector<MaterialPart> &parts) {
+    QJsonArray list;
+    for (const MaterialPart &part : parts) {
+        QJsonObject entry = materialToJson(part.color, part.material);
+        entry.insert("name", part.name);
+        list << entry;
+    }
+    return list;
+}
+
+bool partsFromJson(const QJsonValue &value, QVector<MaterialPart> *parts, QString *field) {
+    *field = "parts";
+    const QJsonArray list = value.toArray();
+    if (!value.isArray() || list.size() > maxMaterialParts)
+        return false;
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        const QString place = QString("parts[%1]").arg(i);
+        const QJsonObject entry = list[i].toObject();
+        MaterialPart part;
+        part.name = entry.value("name").toString();
+        *field = place + ".name";
+        if (!partNameProblem(part.name).isEmpty() || partNamed(*parts, part.name) >= 0)
+            return false;
+        // How it is shaded is the object's, and a part has no parts.
+        for (auto it = entry.begin(); it != entry.end(); ++it)
+            if (*field = place + '.' + it.key(); it.key() != "name" && (it.key() == "parts" || it.key() == "shading" || !materialFields.contains(it.key())))
+                return false;
+        QString wrong;
+        if (!materialFromJson(entry, &part.color, &part.material, &wrong)) {
+            *field = place + '.' + wrong;
+            return false;
+        }
+        *parts << part;
     }
     return true;
 }

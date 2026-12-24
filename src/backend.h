@@ -25,6 +25,7 @@
 #include "lights.h"
 #include "meshedit.h"
 #include "materiallayers.h"
+#include "materialparts.h"
 #include "retime.h"
 #include "meshes.h"
 #include "modifiers.h"
@@ -35,39 +36,6 @@
 // Takes a scene's bytes as they are written, a piece at a time, or is false to
 // stop, as when a disk is full.
 using SceneSink = std::function<bool(QByteArrayView)>;
-
-// How an object's surface looks beyond its colour: how metallic it is and
-// how rough, from 0 to 1, how strongly it glows in its own colour, from 0
-// up, and how its faces are shaded. The defaults look as objects did before
-// there were materials.
-struct SurfaceMaterial {
-    static constexpr float defaultRoughness = 0.6f;
-    // Far brighter than anything needs; a guard against a typo of a few
-    // extra digits rather than a limit anyone should meet.
-    static constexpr float maxEmission = 1000;
-    float metallic = 0;
-    float roughness = defaultRoughness;
-    float emission = 0;
-    // How much light goes through rather than being scattered, 0 for none to
-    // 1 for clear glass, tinted by the colour; and how strongly it bends
-    // there: 1 not at all, water 1.33, glass 1.5, diamond 2.4.
-    static constexpr float defaultIor = 1.5f, minIor = 1, maxIor = 3;
-    float transmission = 0;
-    float ior = defaultIor;
-    Shading shading = Shading::Auto;
-    // A clear coat, a sheen and light under the skin (see materiallayers.h).
-    MaterialLayers layers;
-    // An image on the surface (see texture.h); unset for none.
-    SceneTexture texture;
-
-    bool isDefault() const { return *this == SurfaceMaterial(); }
-    bool operator==(const SurfaceMaterial &other) const {
-        return metallic == other.metallic && roughness == other.roughness && emission == other.emission
-            && transmission == other.transmission && ior == other.ior && shading == other.shading
-            && layers == other.layers && texture == other.texture;
-    }
-    bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
-};
 
 // One object in the scene. Rotation is Euler angles in degrees, applied the
 // way Qt Quick 3D's Node.eulerRotation and QQuaternion::fromEulerAngles(x, y, z)
@@ -93,6 +61,7 @@ struct SceneObject {
     // saved, listed, and exported.
     bool visible = true;
     SurfaceMaterial material;
+    QVector<MaterialPart> parts;
 
     // A light's settings (its colour is `color`), and a camera's. Each kind
     // keeps the others' at their defaults. A hidden light doesn't light the
@@ -112,7 +81,7 @@ struct SceneObject {
     // object's own place in the scene, and moving the parent carries it.
     int parent = 0;
     // Which mesh and which material it uses, by lasting id. Objects with the
-    // same id share it: `mesh` and `kind`, or `color` and `material`, are the
+    // same id share it: `mesh` and `kind`, or `color`, `material` and `parts`, are the
     // same in each, and the Backend keeps them so when one is changed. Empty
     // for a light or a camera.
     QString meshId, materialId;
@@ -167,7 +136,7 @@ struct SceneObject {
     bool sameContent(const SceneObject &other) const {
         return parent == other.parent && collection == other.collection && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
-            && material == other.material && strength == other.strength && spotAngle == other.spotAngle
+            && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;

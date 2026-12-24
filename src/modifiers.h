@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "meshboolean.h"
+#include "materialparts.h"
 #include "meshes.h"
 #include "recipe.h"
 #include "rig.h"
@@ -157,10 +158,12 @@ QString booleanName(BooleanKind kind);
 // it adding copies or levels; subdividedOut, whether a subdivision made at
 // least one level that no boolean has cut into since; troubles, one for each
 // modifier of the list, and said what is wrong with each recipe. pieces are
-// what the booleans and recipes name.
+// what the booleans and recipes name. parts are the object's own, for a recipe's
+// materials to be matched with by name, and get those it brings added.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
                         bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
-                        QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr);
+                        QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr,
+                        QVector<MaterialPart> *parts = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // modifiers applied. With none enabled it is the object's mesh itself,
@@ -197,6 +200,10 @@ struct EvaluatedMeshCache {
     bool subdivided = false;
     QVector<ModifierTrouble> troubles;
     QStringList said;
+    // The names of the parts the object had, which a recipe's are matched
+    // with, and the parts the recipes brought (see materialparts.h).
+    QStringList partNames;
+    QVector<MaterialPart> parts;
 
     qint64 took = 0; // Milliseconds it took to make.
     bool holdsFor(const SceneObject &object) const;

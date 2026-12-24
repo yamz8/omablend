@@ -81,7 +81,7 @@ namespace {
 // What objects that share a mesh, or a material, have the same.
 bool sameMesh(const SceneObject &a, const SceneObject &b) { return a.kind == b.kind && a.mesh == b.mesh; }
 
-bool sameMaterial(const SceneObject &a, const SceneObject &b) { return a.color == b.color && a.material == b.material; }
+bool sameMaterial(const SceneObject &a, const SceneObject &b) { return a.color == b.color && a.material == b.material && a.parts == b.parts; }
 
 void takeMesh(SceneObject *object, const SceneObject &from) {
     object->kind = from.kind;
@@ -96,6 +96,7 @@ namespace backendparts {
 void takeMaterial(SceneObject *object, const SceneObject &from) {
     object->color = from.color;
     object->material = from.material;
+    object->parts = from.parts;
     object->materialId = from.materialId;
 }
 

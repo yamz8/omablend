@@ -55,7 +55,7 @@ bool readScene(const QByteArray &data, const QString &path, ReadScene *scene, Sc
     const QString folder = QFileInfo(path).absolutePath();
     scene->render.environment.image = EnvironmentFile::resolve(scene->render.environment.image, folder);
     for (SceneObject &object : scene->objects)
-        object.material.texture = absoluteTexture(object.material.texture, folder);
+        forEachTexture(&object, [&](SceneTexture &texture) { texture = absoluteTexture(texture, folder); });
     return true;
 }
 
@@ -174,7 +174,7 @@ bool Backend::sendScene(const SceneSink &sink, const QString &folder, const QHas
     movePaths(&written, moved);
     if (!folder.isEmpty())
         for (SceneObject &object : written)
-            object.material.texture = relativeTexture(object.material.texture, folder);
+            forEachTexture(&object, [&](SceneTexture &texture) { texture = relativeTexture(texture, folder); });
     return sendSceneJson(sink, written, m_render, m_timing, folder, m_extra, m_collections, m_rules);
 }
 
@@ -274,8 +274,11 @@ void Backend::followImages(const QHash<QString, QString> &moved) {
         sceneimage::copied(it.key(), it.value());
     QVector<int> rows;
     for (int row = 0; row < m_objects.size(); ++row) {
-        const SceneTexture &texture = m_objects[row].material.texture;
-        if (moved.contains(texture.image) || moved.contains(texture.normal) || moved.contains(texture.roughness))
+        bool names = false;
+        forEachTexture(std::as_const(m_objects)[row], [&](const SceneTexture &texture) {
+            names = names || moved.contains(texture.image) || moved.contains(texture.normal) || moved.contains(texture.roughness);
+        });
+        if (names)
             rows << row;
     }
     movePaths(&m_objects, moved);

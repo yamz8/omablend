@@ -153,7 +153,7 @@ QVector<QVector3D> pointNormals(const PolyMesh &mesh) {
 
 class Maker {
 public:
-    Maker(const Recipe &recipe, const RecipeGiven &given) : m_recipe(recipe), m_given(given) {
+    Maker(const Recipe &recipe, const RecipeGiven &given) : m_recipe(recipe), m_given(given), m_parts(given.parts) {
         for (const RecipeInput &input : recipe.inputs)
             if (input.kind == RecipeInput::Number)
                 m_numbers.insert(input.name, input.fitted(given.numbers.value(input.name, input.value)));
@@ -181,6 +181,7 @@ public:
         }
         return m_made.emplace(name, made).first->second;
     }
+    const QVector<MaterialPart> &parts() const { return m_parts; }
 
 private:
     [[noreturn]] void fail(const QString &why) const { throw Trouble{m_node ? "node " + quoted(m_node->name) + ": " + why : why}; }
@@ -311,6 +312,8 @@ private:
                 made.places.list << Place{faceCenter(of, f), standing(faceNormal(of, f)), {1, 1, 1}};
         } else if (kind == "copy")
             made.mesh = copies();
+        else if (kind == "paint")
+            made.mesh = painted();
         else if (kind == "join") {
             Together all;
             qint64 vertices = 0, faces = 0;
@@ -763,6 +766,21 @@ private:
         return made;
     }
 
+    PolyMesh painted() {
+        PolyMesh after = mesh("of");
+        const QString name = linked("material");
+        int part = partNamed(m_parts, name);
+        if (part < 0) {
+            for (const MaterialPart &one : m_recipe.materials)
+                if (one.name == name)
+                    m_parts << one;
+            part = int(m_parts.size()) - 1;
+        }
+        const QSet<int> chosen = facesWhere(after);
+        setPartOfFaces(&after, QVector<int>(chosen.begin(), chosen.end()), part + 1);
+        return after;
+    }
+
     PolyMesh raised() {
         const PolyMesh before = mesh("of");
         const float inset = float(number("inset")), amount = float(number("amount"));
@@ -809,6 +827,7 @@ private:
 
     const Recipe &m_recipe;
     const RecipeGiven &m_given;
+    QVector<MaterialPart> m_parts;
     const RecipeNode *m_node = nullptr;
     QHash<QString, const RecipeNode *> m_nodes;
     QHash<QString, double> m_numbers;
@@ -826,7 +845,9 @@ RecipeMade makeRecipe(const Recipe &recipe, const RecipeGiven &given, const QStr
         return result;
     }
     try {
-        result.mesh = Maker(recipe, given).made(name).mesh;
+        Maker maker(recipe, given);
+        result.mesh = maker.made(name).mesh;
+        result.parts = maker.parts();
         result.mesh.makePlain();
         if (result.mesh.isEmpty())
             result.trouble = "it makes nothing at all";

@@ -237,6 +237,14 @@ private:
     QHash<QString, PolyMesh> m_read;
 };
 
+// All that objects share as their material.
+QJsonObject lookToJson(const SceneObject &object) {
+    QJsonObject look = materialToJson(object.color, object.hasMesh() ? object.material : SurfaceMaterial());
+    if (object.hasMesh() && !object.parts.isEmpty())
+        look.insert("parts", partsToJson(object.parts));
+    return look;
+}
+
 } // namespace
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
@@ -282,9 +290,9 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         if (object.hasMesh() && materialUsers.value(object.materialId) > 1) {
             entry.insert("material", object.materialId);
             if (!materials.contains(object.materialId))
-                materials.insert(object.materialId, materialToJson(object.color, object.material));
+                materials.insert(object.materialId, lookToJson(object));
         } else {
-            const QJsonObject look = materialToJson(object.color, object.hasMesh() ? object.material : SurfaceMaterial());
+            const QJsonObject look = lookToJson(object);
             for (auto it = look.begin(); it != look.end(); ++it)
                 entry.insert(it.key(), it.value());
         }
@@ -484,13 +492,15 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         }
         if (QString field; !materialFromJson(look, &object.color, &object.material, &field))
             return bad(entry.contains("material") ? "material: " + field : field);
+        if (QString field; look.contains("parts") && !partsFromJson(look.value("parts"), &object.parts, &field))
+            return bad(entry.contains("material") ? "material: " + field : field);
         if (staged) {
             // A light or a camera has no shape to carry, no scale, and no
             // surface for a material: a file that gives it one is refused,
             // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
                 return bad("mesh");
-            for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"})
+            for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "parts"})
                 if (entry.contains(field))
                     return bad(field);
             for (const QString &field : layerFields())
