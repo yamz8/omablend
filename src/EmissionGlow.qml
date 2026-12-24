@@ -43,7 +43,10 @@ Q3D.Node {
         commands: [
             Q3D.ColorAttachment { name: "EMISSION"; target: emissionTexture },
             Q3D.DepthStencilAttachment {},
-            Q3D.RenderablesFilter { renderableTypes: Q3D.RenderablesFilter.Opaque }
+            // The scene's own objects, which are on the layer everything is on
+            // unless it says otherwise. Quick 3D (6.12) takes the colour of an
+            // unlit custom material, as the grid's, for light it gives off.
+            Q3D.RenderablesFilter { renderableTypes: Q3D.RenderablesFilter.Opaque; layerMask: Q3D.ContentLayer.Layer0 }
         ]
     }
     // Half floats, so an emission past 1 stays as strong as it is.
