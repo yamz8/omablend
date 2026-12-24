@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <algorithm>
 #include <utility>
 
 #include "curve.h"
@@ -30,7 +31,7 @@ Field objectsField() { return {"objects", Type::Refs, 0, 0, "several objects, in
 
 // The fields of an object's look, shared by add and set.
 QVector<Field> lookFields() {
-    return {
+    QVector<Field> fields{
         {"color", Type::Color, 0, 0, "a mesh's or a light's colour"},
         {"metallic", Type::Number, 0, 1, "mesh; default 0"},
         {"roughness", Type::Number, 0, 1, "mesh; default 0.6"},
@@ -58,6 +59,13 @@ QVector<Field> lookFields() {
         {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom touches the top of this object"},
         {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom touches y = 0"},
     };
+    // The layers sit with the rest of the material, after what glass has.
+    qsizetype at = 1 + std::distance(fields.cbegin(), std::find_if(fields.cbegin(), fields.cend(), [](const Field &f) { return f.name == "ior"; }));
+    for (const LayerNumber &number : layerNumbers())
+        fields.insert(at++, {number.name, Type::Number, number.low, number.high, number.help});
+    for (const LayerColor &color : layerColors())
+        fields.insert(at++, {color.name, Type::Color, 0, 0, color.help});
+    return fields;
 }
 
 } // namespace

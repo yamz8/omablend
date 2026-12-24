@@ -470,6 +470,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"})
                 if (entry.contains(field))
                     return bad(field);
+            for (const QString &field : layerFields())
+                if (entry.contains(field))
+                    return bad(field);
             object.scale = {1, 1, 1};
             QString field;
             if (!readStaging(entry, &object, &field))

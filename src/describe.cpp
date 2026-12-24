@@ -396,15 +396,19 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (!stored[row].tracks.isEmpty())
             entry.insert("tracks", tracksJson(stored[row].tracks));
         if (shape.mesh) {
-            entry.insert("material",
-                         QJsonObject{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
-                                     {"metallic", typed(object.material.metallic)},
-                                     {"roughness", typed(object.material.roughness)},
-                                     {"emission", typed(object.material.emission)},
-                                     {"transmission", typed(object.material.transmission)},
-                                     {"ior", typed(object.material.ior)},
-                                     {"shading", shadingName(object.material.shading)},
-                                     {"texture", textureReport(object.material.texture, QFileInfo(file).absolutePath())}});
+            QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
+                                 {"metallic", typed(object.material.metallic)},
+                                 {"roughness", typed(object.material.roughness)},
+                                 {"emission", typed(object.material.emission)},
+                                 {"transmission", typed(object.material.transmission)},
+                                 {"ior", typed(object.material.ior)},
+                                 {"shading", shadingName(object.material.shading)},
+                                 {"texture", textureReport(object.material.texture, QFileInfo(file).absolutePath())}};
+            // The layers only where it has them, as most surfaces don't.
+            const QJsonObject layers = layersToJson(object.material.layers);
+            for (auto it = layers.begin(); it != layers.end(); ++it)
+                material.insert(it.key(), it.value());
+            entry.insert("material", material);
         } else {
             entry.insert("material", QJsonValue::Null);
         }

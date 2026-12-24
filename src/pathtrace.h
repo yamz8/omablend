@@ -69,4 +69,8 @@ bool canDenoise();
 Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
               const Settings &settings, const std::function<bool(int done, int total)> &progress = {});
 
+// A sentence naming the objects whose sheen or light under the skin only a
+// traced render shows, for one that isn't; empty when there are none.
+QString leftOutUntraced(const QVector<SceneObject> &shown);
+
 } // namespace PathTrace

@@ -20,6 +20,8 @@ Q3D.PrincipledMaterial {
     property real emission: 0
     property real transmission: 0
     property real ior: 1.5
+    property real clearcoat: 0
+    property real clearcoatRoughness: 0
     // The object's itemTexture: {"image", "normal", "roughness"} as paths
     // or builtins, "" for none, or empty for no texture. Its coordinates
     // are the geometry's (see MeshGeometry).
@@ -40,6 +42,18 @@ Q3D.PrincipledMaterial {
     // it in full.
     transmissionFactor: viewMode === "material" ? transmission : 0
     indexOfRefraction: ior
+    // The varnish on top, as the traced render has it. Quick 3D's material
+    // has no sheen and no light under the skin, so those show only there.
+    clearcoatAmount: viewMode === "material" ? clearcoat : 0
+    clearcoatRoughnessAmount: clearcoatRoughness
+    // What the varnish takes from the surface under it. Quick 3D (6.12) works
+    // that out as 1 - cos^power where it should be (1 - cos)^5, so its own 5
+    // blackens a surface that is hardly turned from the eye. These three bring
+    // its curve to within 0.04 of the right one.
+    clearcoatFresnelScaleBiasEnabled: true
+    clearcoatFresnelPower: 0.14
+    clearcoatFresnelScale: 2.3
+    clearcoatFresnelBias: -0.2
     opacity: viewMode === "wireframe" ? 0 : 1
     // A plane is seen from below as well.
     cullMode: Q3D.Material.NoCulling

@@ -1005,7 +1005,7 @@ private slots:
     void aCutFollowsWhatCutsIt() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1100);
+        w.window->resize(w.window->width(), 1220);
         const int hole = w.backend.add("cylinder", {0, 0, 0});
         w.backend.setTransform(hole, {}, {}, {0.5f, 2, 0.5f});
         const int block = w.backend.add("cube", {0, 0, 0});
@@ -2097,6 +2097,41 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // A layer's settings come out under it once the surface has any of it.
+    void theMaterialsLayers() {
+        Flow w;
+        QVERIFY(w.load());
+        const int id = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("clearcoatField"));
+        // By the keyboard, as the panel scrolls to what has it.
+        const auto edit = [&](const char *field, const char *text) {
+            w.item(field)->forceActiveFocus(Qt::TabFocusReason);
+            w.key(Qt::Key_A, Qt::ControlModifier);
+            w.type(text);
+            w.key(Qt::Key_Return);
+        };
+        QVERIFY(!w.item("clearcoatRoughnessField")->isVisible());
+        QVERIFY(!w.item("sheenColorField")->isVisible());
+        QVERIFY(!w.item("tracedOnly")->isVisible());
+        edit("clearcoatField", "0.5");
+        QCOMPARE(w.backend.get(id).value("clearcoat").toDouble(), 0.5);
+        QTRY_VERIFY(w.item("clearcoatRoughnessField")->isVisible());
+        QVERIFY(!w.item("tracedOnly")->isVisible());
+        edit("sheenField", "1");
+        QTRY_VERIFY(w.item("sheenColorField")->isVisible());
+        QVERIFY(w.item("tracedOnly")->isVisible());
+        edit("sheenColorField", "4080ff");
+        QCOMPARE(w.backend.get(id).value("sheenColor").value<QColor>(), QColor("#4080ff"));
+        QCOMPARE(w.text("sheenColorField"), QString("#4080ff"));
+        edit("sheenColorField", "mauve");
+        QCOMPARE(w.backend.get(id).value("sheenColor").value<QColor>(), QColor("#4080ff"));
+        edit("subsurfaceField", "1");
+        edit("subsurfaceRadiusField", "2.5");
+        QCOMPARE(w.backend.get(id).value("subsurfaceRadius").toDouble(), 2.5);
+        QCOMPARE(undoSteps(w.backend), 6);
+        QVERIFY(w.clean());
+    }
+
     void aSliderDragIsOneStepForEverySelectedObject() {
         Flow w;
         QVERIFY(w.load());
@@ -2182,7 +2217,7 @@ private slots:
         // Tab brings the keyboard to it, after the numbers; the window's
         // single keys wait while it has it.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 15; ++i)
+        for (int i = 0; i < 18; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("shadingChoice")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2209,7 +2244,7 @@ private slots:
         // A click picks one for every selected object, as one step. The
         // keyboard brings it into view first, as it is below the fold.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 15; ++i)
+        for (int i = 0; i < 18; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Escape);
         QTest::qWait(50);
@@ -2226,7 +2261,7 @@ private slots:
     void theModifiersSectionEditsTheStack() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1180);
+        w.window->resize(w.window->width(), 1300);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addArray"));
         QTest::qWait(50);
@@ -2236,7 +2271,7 @@ private slots:
         // The keyboard reaches the add buttons by Tab, after the shading.
         // While one holds it the window's single keys wait.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 17; ++i)
+        for (int i = 0; i < 20; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("addArray")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2271,7 +2306,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 25; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -2284,7 +2319,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 25; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -2297,7 +2332,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 24; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2307,7 +2342,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 24; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -2349,7 +2384,7 @@ private slots:
     void theModifiersSectionAddsASubdivision() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1000);
+        w.window->resize(w.window->width(), 1120);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addSubdivision"));
         QTest::qWait(50);
@@ -2370,7 +2405,7 @@ private slots:
         // Tab reaches the levels past the add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 25; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2384,7 +2419,7 @@ private slots:
         // While typing the window's single keys are dead; Up and Down nudge
         // within 1 to 4, and one Return is one step.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 25; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2407,7 +2442,7 @@ private slots:
         // Typed past the top, it is held there, and the same again is no
         // step; Escape puts back what was typed.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 25; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("9");
@@ -2415,7 +2450,7 @@ private slots:
         QCOMPARE(modifier(0).value("levels").toInt(), 4);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 22; ++i)
+        for (int i = 0; i < 25; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Down);
         w.key(Qt::Key_Escape);
