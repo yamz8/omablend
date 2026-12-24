@@ -10,7 +10,7 @@
 //
 //   {
 //     "format": "omablend",
-//     "version": 2,
+//     "version": 3,
 //     "objects": [
 //       {"name": "Cube", "kind": "cube", "position": [0, 0.5, 0],
 //        "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#b8bcc4",
@@ -146,8 +146,31 @@
 // writes tracks, so this needed no new version either; an older Omablend
 // opens such a file without its animation, every object at rest.
 //
-// Ids are the running app's, not the file's, so they aren't written.
-constexpr int sceneVersion = 2;
+// Version 3 added lasting ids and sharing. An object's "id" is its own for
+// good, whatever it is renamed to and wherever it moves in the list; one
+// without gets one when it is opened, and two with the same are refused. (The
+// running app's own numbers, SceneObject::id, aren't written.) A "parent" may
+// be such an id instead of a place.
+//
+// A mesh that isn't its kind's primitive is held once at the root, under an
+// id of its own, and an object names it. Objects that name the same one
+// share it: editing it on one edits it on all. One that says "copyOf" has
+// its own, which is only like that one until either is edited, so ten
+// thousand copies are written as one whether or not they are shared. A
+// shared primitive is there by name. A material is held at the root too when
+// objects share it; otherwise its fields are in the object, as always, and
+// an object that names one has none of those fields itself:
+//
+//   "objects": [
+//     {"id": "k7m2xq9d", "name": "Chair", "mesh": "c4hrtw8s", "material": "q2wk7bnd", ...},
+//     {"id": "r3vt8hje", "name": "Chair 2", "mesh": "c4hrtw8s", "material": "q2wk7bnd", ...},
+//     {"id": "w9ycb2fp", "name": "Chair 3", "mesh": {"copyOf": "c4hrtw8s"}, "color": "#aa3322", ...}],
+//   "meshes": {"c4hrtw8s": {"vertices": [...], "faces": [...]}, "tn5jy3ga": {"primitive": "cube"}},
+//   "materials": {"q2wk7bnd": {"color": "#b8bcc4", "roughness": 0.3}}
+//
+// A mesh written in the object itself is read as before, and is the
+// object's own. A mesh or a material no object names isn't kept.
+constexpr int sceneVersion = 3;
 
 // The scene's "environment" (see environment.h) sits at the root too,
 // written only when it isn't the studio as it always was.
@@ -161,9 +184,11 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
 // the caller to put first. The render settings go in render, and the frame
-// range and speed in timing, when given.
+// range and speed in timing, when given, and the version the file
+// is in fileVersion.
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error,
-                   RenderSettings *render = nullptr, Timing *timing = nullptr, QJsonObject *extra = nullptr);
+                   RenderSettings *render = nullptr, Timing *timing = nullptr, QJsonObject *extra = nullptr,
+                   int *fileVersion = nullptr);
 
 // A field Omablend doesn't know, on an object, in its light or camera, or at
 // the root or in its render or animation settings, never stops a scene

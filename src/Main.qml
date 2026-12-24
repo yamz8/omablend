@@ -60,6 +60,9 @@ ApplicationWindow {
         onActivated: backend.removeSelected()
     }
     Shortcut { sequence: "Shift+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicateSelected() }
+    // Copies that go on sharing the shape and material; Alt+U parts them.
+    Shortcut { sequence: "Alt+D"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.duplicateSelected(true) }
+    Shortcut { sequence: "Alt+U"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.unlinkSelected() }
     Shortcut { sequence: "H"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.hideSelected() }
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
     // The solids: the other selected objects cut out of the active one,

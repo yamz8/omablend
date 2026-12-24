@@ -574,6 +574,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     for (const SceneObject &object : shown)
         shapes << makeShape(object);
 
+    QHash<QString, int> meshUsers, materialUsers;
+    for (const SceneObject &object : stored)
+        if (object.hasMesh() && !object.meshId.isEmpty())
+            ++meshUsers[object.meshId], ++materialUsers[object.materialId];
+
     QVector<bool> listed(count, options.only.isEmpty());
     for (int row : options.only)
         if (row >= 0 && row < count)
@@ -677,7 +682,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             for (int f : std::as_const(frames))
                 keyFrames << f;
         }
-        QJsonObject entry{{"index", row},
+        QJsonObject entry{{"id", object.key},
+                          {"index", row},
                           {"name", object.name},
                           {"kind", object.kind},
                           {"parent", parents[row] >= 0 ? QJsonValue(ref(stored, parents[row])) : QJsonValue()},
@@ -694,6 +700,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                           {"animated", animated[row]},
                           {"keyFrames", keyFrames},
                           {"restsOn", rests}};
+        // How many others change with it when its mesh or its material does.
+        if (const int others = meshUsers.value(object.meshId) - 1; others > 0)
+            entry.insert("sharesMeshWith", others);
+        if (const int others = materialUsers.value(object.materialId) - 1; others > 0)
+            entry.insert("sharesMaterialWith", others);
         if (object.hasMesh() && !object.mesh.attributes.isEmpty())
             entry.insert("attributes", attributesReport(object.mesh));
         if (shape.parts.size() > describeMaxParts)
@@ -1224,6 +1235,15 @@ QString describeText(const QJsonObject &d) {
         const QJsonArray parts = o.value("parts").toArray();
         if (o.value("material").isObject())
             detail << QString("%1 vertices, %2 faces").arg(o.value("vertices").toInt()).arg(o.value("faces").toInt());
+        const int mesh = o.value("sharesMeshWith").toInt(), material = o.value("sharesMaterialWith").toInt();
+        if (mesh > 0 && mesh == material)
+            detail << QString("shares its mesh and material with %1 other%2").arg(mesh).arg(mesh == 1 ? "" : "s");
+        else {
+            if (mesh > 0)
+                detail << QString("shares its mesh with %1 other%2").arg(mesh).arg(mesh == 1 ? "" : "s");
+            if (material > 0)
+                detail << QString("shares its material with %1 other%2").arg(material).arg(material == 1 ? "" : "s");
+        }
         const QString texture = textureText(o.value("material").toObject().value("texture"));
         if (!texture.isEmpty())
             detail << texture;

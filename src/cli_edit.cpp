@@ -111,8 +111,12 @@ int editCommand(const QStringList &arguments) {
                     places << QString::number(index.toInt());
                 line += "  modifier " + places.join(", ");
             }
+            if (const int others = one.value("alsoChanged").toInt(); others > 0)
+                line += QString("  and %1 other%2 that share it").arg(others).arg(others == 1 ? "" : "s");
             print(stdout, line);
         }
+        if (result.contains("keptOld"))
+            print(stdout, "The scene as it was, for an older Omablend: " + result.value("keptOld").toString());
         for (const QJsonValue &warning : result.value("warnings").toArray())
             print(stdout, "warning: " + warning.toString());
         const int objects = result.value("objects").toInt();
@@ -230,11 +234,13 @@ int editCommand(const QStringList &arguments) {
     if (write && !backend.saveLocked(target))
         return failWith(backend.error(), {{"file", QFileInfo(target).absoluteFilePath()}});
 
-    return report({{"ok", true},
-                   {"applied", int(ops.size())},
-                   {"results", results},
-                   {"objects", backend.count()},
-                   {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
-                                                              + cutShort(backend.storedObjects()))}},
-                  target, write);
+    QJsonObject result{{"ok", true},
+                       {"applied", int(ops.size())},
+                       {"results", results},
+                       {"objects", backend.count()},
+                       {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
+                                                                  + cutShort(backend.storedObjects()))}};
+    if (!backend.keptOld().isEmpty())
+        result.insert("keptOld", backend.keptOld());
+    return report(result, target, write);
 }

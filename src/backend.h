@@ -21,6 +21,7 @@
 #include "meshedit.h"
 #include "meshes.h"
 #include "modifiers.h"
+#include "sceneindex.h"
 #include "shadowfit.h"
 #include "texture.h"
 
@@ -64,6 +65,9 @@ struct SurfaceMaterial {
 // lights.h) has no mesh; its kind says which it is for good.
 struct SceneObject {
     int id = 0;
+    // Its lasting id, kept in the file, where `id` is only the running app's
+    // number for it (see sceneindex.h).
+    QString key;
     QString name;
     QString kind; // One of meshKinds(), importedKind, lightKinds() or cameraKind.
     QVector3D position;
@@ -93,6 +97,11 @@ struct SceneObject {
     // start at 1). It is only a link: position, rotation and scale stay the
     // object's own place in the scene, and moving the parent carries it.
     int parent = 0;
+    // Which mesh and which material it uses, by lasting id. Objects with the
+    // same id share it: `mesh` and `kind`, or `color` and `material`, are the
+    // same in each, and the Backend keeps them so when one is changed. Empty
+    // for a light or a camera.
+    QString meshId, materialId;
     // The modifiers on its mesh, first to last (see modifiers.h); only an
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
@@ -115,7 +124,8 @@ struct SceneObject {
     bool isLight() const { return isLightKind(kind); }
     bool isCamera() const { return isCameraKind(kind); }
 
-    // Everything but the id, which belongs to the running app. The parent is
+    // Everything but the ids, its own and those of what it uses: which objects
+    // share is for sameScene() to compare, as only a whole list says. The parent is
     // an id too, so it compares equal only between objects of one scene.
     bool sameContent(const SceneObject &other) const {
         return parent == other.parent && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
@@ -125,7 +135,9 @@ struct SceneObject {
             && blur == other.blur && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && extra == other.extra;
     }
-    bool operator==(const SceneObject &other) const { return id == other.id && sameContent(other); }
+    bool operator==(const SceneObject &other) const {
+        return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);
+    }
 };
 
 // The elements picked in edit mode. Only the set for the element mode in use
@@ -336,6 +348,21 @@ public:
     // objects, so thousands of operations on thousands of objects would take
     // gigabytes for steps nobody can take back.
     void keepNoHistory() { m_keepsHistory = false; }
+    // Between these, what is worked out from the whole scene after a change
+    // (whether it differs from the file, the timeline's keys, the lights and
+    // cameras) waits for the end, so ten thousand changes to ten thousand
+    // objects don't each look at them all.
+    void beginBatch() { m_batch = true; }
+    void endBatch();
+
+    // Finding objects without walking the list: the row of one, or -1; the
+    // one with a lasting id, or -1; those with a name; and how many use the
+    // same mesh or material as this one, itself included (0 for none).
+    int rowOf(int id) const { return known().row(id); }
+    int withKey(const QString &key) const { return known().withKey(key); }
+    QList<int> named(const QString &name) const { return known().named(name); }
+    int meshUsers(int id) const;
+    int materialUsers(int id) const;
 
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
@@ -380,6 +407,9 @@ public:
     bool dirty() const { return m_dirty; }
     QString filePath() const { return m_filePath; }
     QString fileName() const;
+    // The file as it was in an older version of the format, kept by the save
+    // just made; empty when there was no need.
+    QString keptOld() const { return m_keptOld; }
     QString error() const;
     // The error as stored, for the command line and tests.
     SceneError errorKind() const { return m_error; }
@@ -423,6 +453,15 @@ public:
     // copy's id, selected and nudged aside so it is visible.
     Q_INVOKABLE int add(const QString &kind, const QVector3D &position = {});
     Q_INVOKABLE int duplicate(int id);
+    // A copy that goes on sharing its original's mesh and material: changing
+    // either on one changes it on all. Its modifiers are its own.
+    int duplicateLinked(int id);
+    // Has the objects use the mesh or the material (or both) of another, and
+    // gives them back one of their own, the same as it is now. Each is one
+    // step, and says whether it changed anything.
+    bool link(const QList<int> &ids, int to, bool mesh, bool material);
+    bool unlink(const QList<int> &ids, bool mesh, bool material);
+    Q_INVOKABLE bool unlinkSelected() { return unlink(selectedIds(), true, true); }
     Q_INVOKABLE void remove(int id);
     Q_INVOKABLE void rename(int id, const QString &name);
     Q_INVOKABLE void setColor(int id, const QColor &color);
@@ -430,7 +469,7 @@ public:
     // one undo step for all of them, and none when nothing changes.
     // duplicateSelected() selects the copies, the active object's copy
     // active, and returns their ids.
-    Q_INVOKABLE QList<int> duplicateSelected();
+    Q_INVOKABLE QList<int> duplicateSelected(bool linked = false);
     Q_INVOKABLE void removeSelected();
     Q_INVOKABLE void setColors(const QList<int> &ids, const QColor &color);
     // Hiding and showing, each an undo step. What is hidden leaves the
@@ -889,7 +928,13 @@ private:
         Timing timing;
     };
 
-    int rowOf(int id) const;
+    const SceneIndex &known() const;
+    void tell(int row);
+    // The objects put in their rows, each told of as changed.
+    void putRows(const QMap<int, SceneObject> &made);
+    bool changeLinks(const QMap<int, SceneObject> &made);
+    void followLinks(int row);
+    int copyOf(int id, bool linked);
     QVariantMap toMap(int row) const;
     const SceneObject *editedStored() const;
     void changed(int row);
@@ -912,12 +957,13 @@ private:
     enum class ParentNotice { None, Parented, Cleared, NeedsTwo, Loop };
     void setParentNotice(ParentNotice kind, int count = 0, const QString &name = {});
     // What another program did to the scene, for `notice`.
-    enum class FileNotice { None, Reloaded, EditedLive, LeftOut };
+    enum class FileNotice { None, Reloaded, EditedLive, LeftOut, KeptOld };
     void setFileNotice(FileNotice kind, int operations = 0);
     void startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
                     const QJsonObject &extra, const QString &path);
     void takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing);
     QVector<int> matchingIds(const QVector<SceneObject> &objects);
+    void keepIds(QVector<SceneObject> *objects) const;
     bool writeTo(const QString &path, bool overwrite);
     void markSaved();
     void watchFile();
@@ -969,6 +1015,11 @@ private:
     void startSaveRender(const QString &path);
 
     QVector<SceneObject> m_objects;
+    mutable SceneIndex m_index;
+    bool m_batch = false;
+    bool m_stageStale = false;
+    // How many shared the panel's object's mesh and material when it last heard.
+    QPair<int, int> m_sharedSeen;
     int m_selectedId = -1;
     QSet<int> m_selected;
     int m_nextId = 1;
@@ -996,6 +1047,10 @@ private:
     // The file's bytes as last read or written, by hash: anything else there
     // is another program's work.
     QByteArray m_diskHash;
+    // The version of the format the file is in, and where the last save kept
+    // the file from before it, if it did.
+    int m_diskVersion = 0;
+    QString m_keptOld;
     bool m_diskConflict = false;
     bool m_diskWaiting = false;
     bool m_watching = false;

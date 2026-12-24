@@ -22,12 +22,11 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | Bevelling every edge, 100k faces | 3.9 s with loading and saving | 1.1 s, the bevel alone |
 | Union of two 100k-face meshes | 6.0 s with loading and saving | 0.34 s with Manifold, the union alone |
 | Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
-| Moving 10,000 objects in one batch | 47 s | 1.9 s, the whole run |
+| Moving 10,000 objects in one batch | 0.9 s, the whole run (was 47 s) | 1.9 s, the whole run |
 | Faces a modifier may make | 250,000 | no such limit |
 
-The causes: an object owns its mesh and
-material, so nothing is shared; every operation walks the whole list of
-objects several times; and a scene is one text file written whole.
+The causes: some operations on a large mesh still build it anew, and a scene
+is one text file written whole.
 
 ## 1. Foundations
 
@@ -42,7 +41,10 @@ objects several times; and a scene is one text file written whole.
 2. **Things that are shared and have lasting names.** Meshes, materials and
    collections apart from the objects that use them, each with an id kept in
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks
-   instancing, asset libraries, comparing two versions of a scene.
+   instancing, asset libraries, comparing two versions of a scene. Here so
+   far: lasting ids, linked copies, and files, glTF exports and large traced renders
+   that hold a shared mesh once. The window still draws each copy on its own,
+   and there are no collections.
 3. **A graph that works out only what changed.** Modifiers, constraints,
    drivers, simulations and nodes as one kind of thing. A lathe or a boolean
    stays adjustable after it is made.

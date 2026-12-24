@@ -2,6 +2,8 @@
 
 #include "attributes.h"
 
+#include <QMultiHash>
+#include <QMutex>
 #include <algorithm>
 #include <cmath>
 
@@ -168,6 +170,42 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
     return mesh;
 }
 
+namespace {
+// What objects have worked out lately, found by the mesh it was made from, so
+// a thousand copies of one chair smooth it once. Only looked at while an
+// object still holds the result, so nothing is kept for its own sake.
+struct Lately {
+    QMutex mutex;
+    QMultiHash<const void *, std::weak_ptr<const EvaluatedMeshCache>> results;
+    qsizetype tidyAt = 256;
+};
+Lately &lately() {
+    static Lately all;
+    return all;
+}
+
+std::shared_ptr<const EvaluatedMeshCache> keptLike(const SceneObject &object) {
+    Lately &all = lately();
+    const QMutexLocker lock(&all.mutex);
+    const void *base = object.mesh.vertices.constData();
+    for (auto it = all.results.constFind(base); it != all.results.constEnd() && it.key() == base; ++it)
+        if (const auto kept = it.value().lock(); kept && kept->scale == object.scale && kept->modifiers == object.modifiers
+            && kept->base == object.mesh)
+            return kept;
+    return nullptr;
+}
+
+void keep(const std::shared_ptr<const EvaluatedMeshCache> &made) {
+    Lately &all = lately();
+    const QMutexLocker lock(&all.mutex);
+    if (all.results.size() >= all.tidyAt) {
+        all.results.removeIf([](const auto &entry) { return entry.value().expired(); });
+        all.tidyAt = std::max<qsizetype>(256, 2 * all.results.size());
+    }
+    all.results.insert(made->base.vertices.constData(), made);
+}
+} // namespace
+
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
     if (cut)
         *cut = false;
@@ -177,12 +215,19 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
     // Comparing with a mesh that shares its data is instant, so a cache
     // that still holds costs next to nothing to confirm.
     if (!kept || kept->scale != object.scale || kept->modifiers != object.modifiers || kept->base != object.mesh) {
+        if (auto like = keptLike(object)) {
+            object.evaluated = like;
+            if (cut)
+                *cut = like->cut;
+            return like->result;
+        }
         auto fresh = std::make_shared<EvaluatedMeshCache>();
         fresh->base = object.mesh;
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
         fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided);
         object.evaluated = fresh;
+        keep(fresh);
     }
     if (cut)
         *cut = object.evaluated->cut;

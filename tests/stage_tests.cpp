@@ -58,18 +58,6 @@ QByteArray read(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-// The scene's objects without their ids, which are the running app's. A
-// parent is an id too, so it becomes its row, counting from 1 (0 is none):
-// two scenes then compare equal however each numbered its objects.
-QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
-    const QVector<int> parents = parentRows(objects);
-    for (qsizetype row = 0; row < objects.size(); ++row) {
-        objects[row].id = 0;
-        objects[row].parent = parents[row] + 1;
-    }
-    return objects;
-}
-
 // A scene file of these objects, each given the fields every object has.
 QByteArray sceneOf(const QJsonArray &objects, const QJsonObject &render = {}, int version = 2) {
     QJsonArray full;
@@ -317,7 +305,7 @@ private slots:
         QVERIFY(!backend.dirty());
 
         const QJsonObject root = QJsonDocument::fromJson(read(path)).object();
-        QCOMPARE(root.value("version").toInt(), 2);
+        QCOMPARE(root.value("version").toInt(), 3);
         const QJsonArray objects = root.value("objects").toArray();
         // No mesh for what has none, and only what differs from the
         // defaults.
@@ -333,7 +321,7 @@ private slots:
 
         Backend other;
         QVERIFY(other.open(path));
-        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(sameScene(other.objects(), backend.objects()));
         QCOMPARE(other.renderSettings(), backend.renderSettings());
         QCOMPARE(other.activeCameraId(), other.objects()[5].id);
         QVERIFY(!other.dirty());

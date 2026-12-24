@@ -1,4 +1,5 @@
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -37,10 +38,11 @@ struct ReadScene {
     RenderSettings render;
     Timing timing;
     QJsonObject extra;
+    int version = 0;
 };
 
 bool readScene(const QByteArray &data, const QString &path, ReadScene *scene, SceneError *problem) {
-    if (!sceneFromJson(data, &scene->objects, problem, &scene->render, &scene->timing, &scene->extra))
+    if (!sceneFromJson(data, &scene->objects, problem, &scene->render, &scene->timing, &scene->extra, &scene->version))
         return false;
     // Image paths are held absolute while the scene is open (see
     // environment.h and sceneimage.h).
@@ -86,6 +88,7 @@ bool Backend::openData(const QByteArray &data, const QString &path) {
     renumber(&scene.objects, fresh);
     startScene(scene.objects, scene.render, scene.timing, scene.extra, path);
     m_diskHash = hashOf(data);
+    m_diskVersion = scene.version;
     return true;
 }
 
@@ -103,6 +106,8 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     const int frameBefore = m_frame;
     beginResetModel();
     m_objects = objects;
+    giveIds(&m_objects, NewIds::FromPlace);
+    m_index.forget();
     m_selectedId = -1;
     m_selected.clear();
     m_frame = timing.first;
@@ -127,6 +132,8 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     m_savedTiming = m_timing;
     updateDirty();
     m_diskHash.clear();
+    m_diskVersion = 0;
+    m_keptOld.clear();
     setDiskConflict(false);
     setFilePath(path);
     clearError();
@@ -179,6 +186,23 @@ bool Backend::writeTo(const QString &path, bool overwrite) {
 
 bool Backend::saveLocked(const QString &path) {
     const QString name = QFileInfo(path).fileName();
+    // An older Omablend can't open what is written now, so the first save over
+    // a file it could leaves that file beside the new one, and nothing is
+    // written if it can't. One kept before is never written over.
+    m_keptOld.clear();
+    const bool over = QFileInfo(path).absoluteFilePath() == m_filePath && m_diskVersion > 0 && m_diskVersion < sceneVersion;
+    if (over && QFileInfo::exists(path)) {
+        const QFileInfo info(path);
+        const QString old = info.dir().filePath(QString("%1.version-%2.omablend").arg(info.completeBaseName()).arg(m_diskVersion));
+        if (!QFileInfo::exists(old)) {
+            QFile file(path);
+            if (!file.copy(old)) {
+                setError(SceneError::SaveFailed, {name, file.errorString()});
+                return false;
+            }
+            m_keptOld = old;
+        }
+    }
     // Image paths are written relative to the folder the scene goes to.
     const QByteArray data = sceneData(QFileInfo(path).absolutePath());
     // Written beside the file and renamed over it, so a failure halfway
@@ -190,11 +214,16 @@ bool Backend::saveLocked(const QString &path) {
         return false;
     }
     m_diskHash = hashOf(data);
+    m_diskVersion = sceneVersion;
     markSaved();
     setFilePath(path);
     // The rename put another file in the watched one's place.
     watchFile();
     clearError();
+    if (!m_keptOld.isEmpty() && m_fileNotice == FileNotice::None) {
+        setNotice(0, QFileInfo(m_keptOld).fileName());
+        setFileNotice(FileNotice::KeptOld);
+    }
     return true;
 }
 
@@ -297,6 +326,7 @@ bool Backend::loadFromDisk() {
     m_extra = scene.extra;
     takeScene(scene.objects, scene.render, scene.timing);
     m_diskHash = hashOf(data);
+    m_diskVersion = scene.version;
     markSaved();
     clearError();
     setFileNotice(FileNotice::Reloaded);
@@ -311,16 +341,25 @@ void Backend::keepOverDisk() {
     clearError();
 }
 
-// A file has no ids, so each object it holds is taken for the one here with
-// the same place, name and kind; failing that, for the first left with its
-// name and kind. The selection, edit mode and the undo steps go by id, so
+// Each object the file holds is taken for the one here with its lasting id.
+// One without an id, or with one nobody here has (the file was from before
+// ids, and another program was the first to give it any), is taken for the
+// one with the same place, name and kind; failing that, for the first left
+// with its name and kind. The selection, edit mode and the undo steps go by id, so
 // they then stay on the same things. The rest are new.
 QVector<int> Backend::matchingIds(const QVector<SceneObject> &objects) {
     QVector<int> ids(objects.size(), 0);
     QSet<int> used;
     const auto alike = [](const SceneObject &a, const SceneObject &b) { return a.name == b.name && a.kind == b.kind; };
+    for (int row = 0; row < objects.size(); ++row) {
+        const int id = objects[row].key.isEmpty() ? -1 : withKey(objects[row].key);
+        if (id > 0 && !used.contains(id)) {
+            ids[row] = id;
+            used.insert(id);
+        }
+    }
     for (int row = 0; row < objects.size() && row < count(); ++row) {
-        if (alike(objects[row], m_objects[row])) {
+        if (!ids[row] && !used.contains(m_objects[row].id) && alike(objects[row], m_objects[row])) {
             ids[row] = m_objects[row].id;
             used.insert(ids[row]);
         }
@@ -338,6 +377,31 @@ QVector<int> Backend::matchingIds(const QVector<SceneObject> &objects) {
     return ids;
 }
 
+// What the file left without a lasting id keeps the one it has here: the
+// object's, and its mesh's and its material's, unless another object in the
+// file has taken that, as two that the file holds apart aren't linked.
+void Backend::keepIds(QVector<SceneObject> *objects) const {
+    QSet<QString> keys, meshes, materials;
+    for (const SceneObject &object : std::as_const(*objects))
+        keys << object.key, meshes << object.meshId, materials << object.materialId;
+    const auto keep = [](QString *id, const QString &own, QSet<QString> *taken) {
+        if (!id->isEmpty() || taken->contains(own))
+            return;
+        *id = own;
+        *taken << own;
+    };
+    for (SceneObject &object : *objects) {
+        const int row = rowOf(object.id);
+        if (row < 0)
+            continue;
+        keep(&object.key, m_objects[row].key, &keys);
+        if (!object.hasMesh())
+            continue;
+        keep(&object.meshId, m_objects[row].meshId, &meshes);
+        keep(&object.materialId, m_objects[row].materialId, &materials);
+    }
+}
+
 // The whole scene changed by something other than the person's own hand: one
 // step, with the selection left where they had it.
 void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing) {
@@ -347,6 +411,8 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
     const int active = m_selectedId;
     Snapshot target = before;
     target.objects = objects;
+    keepIds(&target.objects);
+    giveIds(&target.objects, NewIds::FromPlace);
     target.render = render;
     target.timing = timing;
     restore(target);

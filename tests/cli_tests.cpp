@@ -170,7 +170,7 @@ private slots:
         QCOMPARE(canonical(json.value("file").toString()), canonical(path("scene.omablend")));
         // The scene is version 1, with no meshes: each object gets its
         // primitive's.
-        QCOMPARE(json.value("version").toInt(), 2);
+        QCOMPARE(json.value("version").toInt(), 3);
         const QJsonArray objects = json.value("objects").toArray();
         QCOMPARE(objects.size(), 2);
         QCOMPARE(objects[1].toObject().value("kind").toString(), QString("sphere"));

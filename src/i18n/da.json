@@ -409,5 +409,21 @@
   "Focus distance": "Fokusafstand",
   "Focus on %1": "Fokusér på %1",
   "To focus on an object, select it, then Shift-click the camera.": "Vælg et objekt og Shift-klik derefter på kameraet for at fokusere på det.",
-  "Focus (automatic)": "Fokus (automatisk)"
+  "Focus (automatic)": "Fokus (automatisk)",
+  "Make linked copies, changed together": "Lav sammenkædede kopier, der ændres sammen",
+  "Make a linked copy its own": "Gør en sammenkædet kopi selvstændig",
+  "Make its own": "Gør selvstændig",
+  "Saved in the new format. The scene as it was is kept as %1.": "Gemt i det nye format. Scenen, som den var, er bevaret som %1.",
+  "Shares its shape and material with %n others.": {
+    "one": "Deler form og materiale med %n anden.",
+    "other": "Deler form og materiale med %n andre."
+  },
+  "Shares its shape with %n others.": {
+    "one": "Deler form med %n anden.",
+    "other": "Deler form med %n andre."
+  },
+  "Shares its material with %n others.": {
+    "one": "Deler materiale med %n anden.",
+    "other": "Deler materiale med %n andre."
+  }
 }

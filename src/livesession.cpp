@@ -199,8 +199,11 @@ QJsonObject LiveSession::edit(const QJsonObject &request) {
     m_backend->takeFrom(copy, int(ops.size()));
     // Saving says nothing in the window, so the notice of the edit stays.
     const bool saved = clean && m_backend->save();
-    return {{"ok", true}, {"applied", int(ops.size())}, {"results", results}, {"objects", m_backend->count()}, {"saved", saved},
-            {"warnings", QJsonArray::fromStringList(cutShort(m_backend->storedObjects()))}};
+    QJsonObject reply{{"ok", true}, {"applied", int(ops.size())}, {"results", results}, {"objects", m_backend->count()}, {"saved", saved},
+                      {"warnings", QJsonArray::fromStringList(cutShort(m_backend->storedObjects()))}};
+    if (saved && !m_backend->keptOld().isEmpty())
+        reply.insert("keptOld", m_backend->keptOld());
+    return reply;
 }
 
 QJsonObject LiveSession::select(const QJsonObject &request) {

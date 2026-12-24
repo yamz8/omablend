@@ -16,17 +16,19 @@ struct SceneObject;
 //
 // ## Naming an object
 //
-// A scene file has no ids: an object is its place in the "objects" list,
-// counted from 0, which is also how the file writes a parent. So everywhere
+// An object is its place in the "objects" list, counted from 0, which is
+// also how the file writes a parent. So everywhere
 // an object is named, in an operation, an option or a result, a reference is
 // either
 //   - a whole number: that place in the list as the scene stands at that
 //     moment (inside one edit batch, after the operations before it), or
 //   - a string: the name of exactly one object. A name no object has, or
 //     that several have, is refused, and the error lists the places of the
-//     objects that have it.
-// Every result that mentions an object gives both: {"index": 2, "name":
-// "Leg"}.
+//     objects that have it. A string that is no object's name and begins
+//     with # is a lasting id: "#k7m2xq9d". It goes on meaning the same
+//     object when others are removed or it is renamed.
+// Every result that mentions an object gives its place and name: {"index":
+// 2, "name": "Leg"}; an edit's results and describe's objects their "id".
 //
 // resolveObject() is that rule, shared by the three commands. It returns the
 // row, or -1 with *error set to a sentence that says what was wrong.
@@ -77,7 +79,7 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 //   "bounds": {"min": [x,y,z], "max": [x,y,z], "size": [x,y,z], "center": [x,y,z]},
 //   "objects": [
 //     {
-//       "index": 0, "name": "Leg", "kind": "cube",
+//       "id": "k7m2xq9d", "index": 0, "name": "Leg", "kind": "cube",
 //       "parent": null | {"index": 3, "name": "Top"},
 //       "children": [{"index": 1, "name": "Foot"}],
 //       "visible": true,
@@ -87,6 +89,7 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
 //       "parts": [ {"min": [..], "max": [..], "size": [..], "center": [..]} ],
 //       "material": {"color": "#b8bcc4", "metallic": 0, "roughness": 0.6, "emission": 0,
 //                    "transmission": 0, "ior": 1.5, "shading": "auto", "texture": null},
+//       "sharesMeshWith": 3, "sharesMaterialWith": 3, (how many others; only when some do)
 //       "modifiers": [...as check writes them...],
 //       "animated": false, "keyFrames": [],
 //       "onFloor": true, "restsOn": [{"index": 4, "name": "Floor"}],
