@@ -173,6 +173,7 @@ private slots:
         // A change told of before its row is, among others.
         QTest::failOnWarning();
         QRandomGenerator random(11);
+        MeshBoxes boxes;
         Backend backend;
         ObjectGroups groups;
         groups.setScene(&backend);
@@ -212,7 +213,7 @@ private slots:
             QVERIFY2(what.isEmpty(), qPrintable(QString("step %1: %2").arg(step).arg(what)));
             // What is kept for the shadows gives what is worked out afresh.
             MeshBoxes none;
-            QVERIFY(backend.shadowFit() == fitShadows(backend.objects(), &none));
+            QVERIFY(fitShadows(backend.objects(), &boxes) == fitShadows(backend.objects(), &none));
             if (backend.count() > 250) {
                 backend.selectAll();
                 backend.toggleSelected(any());
