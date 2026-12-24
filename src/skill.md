@@ -563,7 +563,8 @@ everything alike, so what happened together still does. A director's notes:
   at 24 a second: `{"op": "retime", "from": 88, "shift": 12}`. Keys from 88 on
   come 12 frames later and so does the scene's end. What has a key at 88
   waits there for the 12 frames. What is half way through a move at 88 takes
-  12 frames longer over it, unless `"hold": true` stops it on the spot.
+  12 frames longer over it, unless `"hold": true` stops it on the spot. A
+  thing keyed on every frame stops dead there and goes on after.
 - "The approach 20% slower, but the ending stays in sync": `{"op": "retime",
   "from": 40, "to": 88, "stretch": 1.2}`. Frames 40 to 88 take 1.2 times as
   long (`length` gives the number of frames instead) and everything after

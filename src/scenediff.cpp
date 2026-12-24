@@ -86,10 +86,12 @@ QVector<QPair<int, int>> sameKeys(const QVector<Key> &a, const QVector<Key> &b) 
     // More than this and it takes longer to work out than anyone waits: then a
     // key is only known where it was.
     if (wide * high <= 4'000'000) {
+        // As many as can be, and of those ways the one with most at their own
+        // frames: a run that stands still and moved is a run that moved.
         // The best that can be made of the ends of both lists from each place.
         QVector<int> best(wide * high, 0);
         const auto at = [&](int i, int j) -> int & { return best[(i - first) * wide + (j - first)]; };
-        const auto worth = [&](int i, int j) { return saysTheSame(a[i], b[j]) ? (a[i].frame == b[j].frame ? 3 : 2) : 0; };
+        const auto worth = [&](int i, int j) { return saysTheSame(a[i], b[j]) ? (a[i].frame == b[j].frame ? 1001 : 1000) : 0; };
         for (int i = endA - 1; i >= first; --i)
             for (int j = endB - 1; j >= first; --j) {
                 const int one = worth(i, j);

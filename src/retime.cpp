@@ -137,7 +137,10 @@ bool TrackRetimer::hold(QVector<Placed> *staying, QVector<Placed> *moving) {
         return false;
     if (next.was == from) {
         *staying << Placed{Key{from, next.key.value, Ease::Constant}, from};
-        m_report->held << RetimeHeld{m_object, m_track.channel, from, from + shift, false};
+        // With a key on every frame it was going on, not come to an end.
+        const bool under = before.frame == from - 1 && moving->size() > 1 && (*moving)[1].was == from + 1
+                        && (*moving)[1].key.value != next.key.value;
+        m_report->held << RetimeHeld{m_object, m_track.channel, from, from + shift, under};
         return true;
     }
     if (!m_how.hold)
