@@ -330,6 +330,7 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(int firstFrame READ firstFrame WRITE setFirstFrame NOTIFY timingChanged)
     Q_PROPERTY(int lastFrame READ lastFrame WRITE setLastFrame NOTIFY timingChanged)
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY timingChanged)
+    Q_PROPERTY(QVariantMap change READ change NOTIFY changeNoted)
     Q_PROPERTY(QVariantList rules READ ruleList NOTIFY rulesChecked)
     Q_PROPERTY(int brokenRules READ brokenRules NOTIFY rulesChecked)
     Q_PROPERTY(QVariantList collections READ collectionList NOTIFY collectionsChanged)
@@ -707,6 +708,20 @@ public:
     // back as one step, keeping the selection where it is.
     void startFrom(const Backend &other);
     void takeFrom(const Backend &other, int operations);
+    // What another program did to the scene since the person last worked on
+    // it, or empty: {"before": whether the scene shows as it was, "steps",
+    // "added", "removed", "changed": how many objects, "settings", "groups",
+    // "rules": whether those changed, "file": whether the file was changed
+    // rather than the open scene, "frame": the one the boxes are of,
+    // "items": the first objects, each {"name", "id", "how", "deeds",
+    // "old": {"center", "size"}, "now": {..}}}. Its edits add up until the
+    // person dismisses them or makes a change of their own.
+    const QVariantMap &change() const { return m_change; }
+    // Shows the scene as it was before the change, or after it again, through
+    // the same steps as undo and redo; so working on from there is working on
+    // from an undone scene.
+    Q_INVOKABLE void toggleChange();
+    Q_INVOKABLE void dismissChange();
     // Whether a transform or a slider is being dragged out.
     bool dragging() const { return !m_dragIds.isEmpty(); }
     // Has the exports hold only these. What moves them still does.
@@ -963,6 +978,7 @@ signals:
     void currentFrameChanged();
     void timingChanged();
     void collectionsChanged();
+    void changeNoted();
     void rulesChanged();
     void rulesChecked();
     void playingChanged();
@@ -1185,6 +1201,13 @@ private:
     Collections m_collections;
     Collections m_savedCollections;
     Rules m_rules, m_savedRules;
+    // The change's first and last places among the steps to undo, and how
+    // the window is told of it.
+    void noteChange(qsizetype from);
+    void followChange();
+    QVariantMap m_change;
+    qsizetype m_changeFrom = -1, m_changeTo = -1;
+    bool m_togglingChange = false;
     void checkRulesNow();
     void takeRuleStates(QVariantList list, const QVector<RuleState> &states);
     bool m_checkingRules = false;

@@ -122,6 +122,14 @@ With `--picture change.png` both draw it too: before and after side by side,
 framed on what changed, with what was added, removed and changed outlined.
 `omablend edit --dry-run --picture` shows a change without making it.
 
+When an agent changes the scene you have open, a card in the view lists what
+came, went or changed, and the same objects are outlined: added in green,
+removed in red, changed in amber, with a grey box where one was before. `B`
+shows the scene as it was, and `B` again the change; a click on a line selects
+the object. Edits in a row add up into one change, so it also says what was done
+while you were away. `Shift+B` dismisses it, and so does working on. From the
+scene as it was, working on leaves the change out, as after undo.
+
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array or a
@@ -197,6 +205,8 @@ edit mode, which holds the frame still.
 | `Alt+H` | Show every object |
 | `M` | Put the selection in a collection |
 | `K` | Have the scene keep something as it is |
+| `B` | See the scene as it was before an agent's change, or after |
+| `Shift+B` | Dismiss an agent's change |
 | `Ctrl+P` | Parent the selection to the active object |
 | `Alt+P` | Clear the selection's parents |
 | `Ctrl+-` / `Ctrl++` / `Ctrl+*` | Cut the others out of the active object / join them into it / keep what they have in common |

@@ -47,7 +47,10 @@ constexpr int maxNearObjects = 1000;
 //
 // Contacts are those of the first frame, between objects that are in both
 // scenes and visible in both.
-QJsonObject diffScenes(const SceneState &before, const SceneState &after);
+//
+// Not `measured`, it only compares what is stored: contacts are null and no
+// rule is checked, which is quick however many objects there are.
+QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool measured = true);
 
 // Of a diff, what an edit's result carries: its summary, contacts and rules.
 // The rest says again, object by object, what the operations asked for.

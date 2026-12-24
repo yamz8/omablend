@@ -199,7 +199,7 @@ QString fieldsText(const QJsonObject &fields) {
 }
 } // namespace
 
-QJsonObject diffScenes(const SceneState &before, const SceneState &after) {
+QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool measured) {
     const Names namesA(before), namesB(after);
     QHash<QString, int> rowsA, rowsB;
     for (int row = 0; row < before.objects.size(); ++row)
@@ -283,10 +283,10 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after) {
 
     QJsonValue contacts;
     Contacts a, b;
-    const bool any = !placedA.isEmpty() && placedA.size() <= maxContactObjects;
+    const bool any = measured && !placedA.isEmpty() && placedA.size() <= maxContactObjects;
     const QVector<SceneObject> shownA = any ? shownScene(before.objects, before.timing.first) : QVector<SceneObject>();
     const QVector<SceneObject> shownB = any ? shownScene(after.objects, after.timing.first) : QVector<SceneObject>();
-    if (placedA.isEmpty() || (any && contactsOf(before, shownA, placedA, &a) && contactsOf(after, shownB, placedB, &b))) {
+    if ((measured && placedA.isEmpty()) || (any && contactsOf(before, shownA, placedA, &a) && contactsOf(after, shownB, placedB, &b))) {
         QJsonArray broken, made, overlapsMade, overlapsGone;
         if (any) {
             // One that came, went or was hidden is told of as that.
@@ -341,7 +341,7 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after) {
         if (!overlapsGone.isEmpty())
             said << count(int(overlapsGone.size()), "overlap") + " gone";
     }
-    const QJsonArray rulesA = rulesReport(before), rulesB = rulesReport(after);
+    const QJsonArray rulesA = measured ? rulesReport(before) : QJsonArray(), rulesB = measured ? rulesReport(after) : QJsonArray();
     const auto without = [](const QJsonArray &list, const QJsonArray &other) {
         QSet<QString> ids;
         for (const QJsonValue &one : other)

@@ -9,6 +9,7 @@
 #include "look.h"
 
 class Backend;
+struct SceneObject;
 
 // A change as a picture: the scene before on the left and after on the
 // right, a row for each view, the same view on both sides and framed on what
@@ -24,7 +25,7 @@ struct ChangeMark {
     LookBox before, after;
 };
 // What diffScenes() says changed between the two, as they show now.
-QVector<ChangeMark> changeMarks(const QJsonObject &diff, const Backend &before, const Backend &after);
+QVector<ChangeMark> changeMarks(const QJsonObject &diff, const QVector<SceneObject> &before, const QVector<SceneObject> &after);
 
 // What the views are framed on: the marks with some of what is around them,
 // or without any, both scenes whole.
