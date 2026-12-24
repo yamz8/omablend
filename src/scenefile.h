@@ -218,6 +218,12 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
                        const Timing &timing = {}, const QString &folder = {}, const QJsonObject &extra = {},
                        const Collections &collections = {}, const Rules &rules = {});
 
+// The same bytes handed to sink a piece at a time, as a large scene's are too
+// many to hold for no need. False as soon as sink is.
+bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, const RenderSettings &render = {},
+                   const Timing &timing = {}, const QString &folder = {}, const QJsonObject &extra = {},
+                   const Collections &collections = {}, const Rules &rules = {});
+
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
 // the caller to put first. The render settings go in render, and the frame

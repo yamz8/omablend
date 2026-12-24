@@ -84,6 +84,7 @@ struct LiveAnswer {
     };
     Status status = NoWindow;
     QJsonObject reply;
+    QByteArray scene; // What "scene" answers with, which the reply has only as "".
 };
 // slow, if given, is called once when no answer has come in slowMilliseconds.
 LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds = 10000,

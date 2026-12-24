@@ -10,16 +10,29 @@
 #include <QUuid>
 
 #include "backend.h"
+#include "jsontext.h"
 #include "scenefile.h"
 
 namespace {
 QString lockOf(const QString &copy) { return copy + ".lock"; }
 
-QJsonObject readCopy(const QString &path) {
+// A copy's fields, "scene" empty, and the scene it holds.
+struct Copy {
+    QJsonObject fields;
+    QByteArray scene;
+};
+
+Copy readCopy(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
-    return QJsonDocument::fromJson(file.readAll()).object();
+    QByteArray json = file.readAll();
+    Copy copy;
+    const bool taken = takeText(&json, "scene", &copy.scene);
+    copy.fields = QJsonDocument::fromJson(json).object();
+    if (!taken)
+        copy.scene = copy.fields.value("scene").toString().toUtf8();
+    return copy;
 }
 
 // Whether the window that wrote the copy is gone.
@@ -93,12 +106,15 @@ void Recovery::write() {
                                  timing = m_backend->timing(), extra = m_backend->extraFields(), collections = m_backend->collections(),
                                  rules = m_backend->rules()]() mutable {
         // Image paths stay absolute, as this isn't the scene's folder.
-        copy.insert("scene", QString::fromUtf8(sceneToJson(objects, render, timing, {}, extra, collections, rules)));
+        copy.insert("scene", "");
+        const AroundText around(copy, "scene");
         QSaveFile file(path);
         file.setDirectWriteFallback(false);
         if (file.open(QIODevice::WriteOnly)) {
-            file.write(QJsonDocument(copy).toJson(QJsonDocument::Compact));
-            file.commit();
+            const auto write = [&](QByteArrayView piece) { return file.write(piece.data(), piece.size()) == piece.size(); };
+            const auto quote = [&](QByteArrayView piece) { return write(quotedText(piece)); };
+            if (write(around.before) && sendSceneJson(quote, objects, render, timing, {}, extra, collections, rules) && write(around.after))
+                file.commit();
         }
     });
     connect(m_writing, &QThread::finished, this, &Recovery::written);
@@ -128,7 +144,7 @@ Recovery::Found Recovery::find(const QString &scenePath) const {
         const QString path = info.absoluteFilePath();
         if (path == m_copy || !leftBehind(path))
             continue;
-        const QJsonObject copy = readCopy(path);
+        const QJsonObject copy = readCopy(path).fields;
         const QDateTime when = QDateTime::fromString(copy.value("when").toString(), Qt::ISODateWithMs);
         const QString file = copy.value("file").toString();
         if (!copy.value("scene").isString() || !when.isValid() || (!wanted.isEmpty() && file != wanted))
@@ -140,9 +156,8 @@ Recovery::Found Recovery::find(const QString &scenePath) const {
 }
 
 bool Recovery::restore(const Found &found) {
-    const QJsonObject copy = readCopy(found.copy);
-    if (!m_backend->recover(copy.value("scene").toString().toUtf8(), found.file,
-                            QByteArray::fromHex(copy.value("disk").toString().toLatin1())))
+    const Copy copy = readCopy(found.copy);
+    if (!m_backend->recover(copy.scene, found.file, QByteArray::fromHex(copy.fields.value("disk").toString().toLatin1())))
         return false;
     // The old copy stays until this window has one of its own.
     m_timer.stop();

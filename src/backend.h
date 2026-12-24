@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QByteArrayView>
 #include <QColor>
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
@@ -29,6 +30,10 @@
 #include "sceneindex.h"
 #include "shadowfit.h"
 #include "texture.h"
+
+// Takes a scene's bytes as they are written, a piece at a time, or is false to
+// stop, as when a disk is full.
+using SceneSink = std::function<bool(QByteArrayView)>;
 
 // How an object's surface looks beyond its colour: how metallic it is and
 // how rough, from 0 to 1, how strongly it glows in its own colour, from 0
@@ -735,6 +740,8 @@ public:
     // path, somewhere else than here (see HeldImages::settle()).
     bool openData(const QByteArray &data, const QString &path);
     QByteArray sceneData(const QString &folder, const QHash<QString, QString> &moved = {}) const;
+    // The same bytes a piece at a time. False as soon as sink is.
+    bool sendScene(const SceneSink &sink, const QString &folder, const QHash<QString, QString> &moved = {}) const;
     // Work brought back after a crash (see recovery.h): opens path, if it is
     // still there, and takes the scene in data over it as one step, not
     // saved. disk is the hash of the file the work was based on, so a save

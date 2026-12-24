@@ -30,9 +30,10 @@ QByteArray hashOf(const QByteArray &data) { return QCryptographicHash::hash(data
 // The bytes' hash, or empty for a file that isn't there or can't be read.
 QByteArray hashOnDisk(const QString &path) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
         return {};
-    return hashOf(file.readAll());
+    return hash.result();
 }
 
 struct ReadScene {
@@ -159,12 +160,22 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
 void Backend::newScene() { startScene({}, {}, {}, {}, {}, {}, {}); }
 
 QByteArray Backend::sceneData(const QString &folder, const QHash<QString, QString> &moved) const {
+    QByteArray data;
+    const SceneSink sink = [&](QByteArrayView piece) {
+        data += piece;
+        return true;
+    };
+    sendScene(sink, folder, moved);
+    return data;
+}
+
+bool Backend::sendScene(const SceneSink &sink, const QString &folder, const QHash<QString, QString> &moved) const {
     QVector<SceneObject> written = m_objects;
     movePaths(&written, moved);
     if (!folder.isEmpty())
         for (SceneObject &object : written)
             object.material.texture = relativeTexture(object.material.texture, folder);
-    return sceneToJson(written, m_render, m_timing, folder, m_extra, m_collections, m_rules);
+    return sendSceneJson(sink, written, m_render, m_timing, folder, m_extra, m_collections, m_rules);
 }
 
 bool Backend::changedOnDisk() const {
@@ -226,17 +237,21 @@ bool Backend::saveLocked(const QString &path) {
         setError(SceneError::SaveFailed, {name, why});
         return false;
     }
-    // Image paths are written relative to the folder the scene goes to.
-    const QByteArray data = sceneData(QFileInfo(path).absolutePath(), moved);
     // Written beside the file and renamed over it, so a failure halfway
     // leaves the last good save; never rewritten in place.
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    const auto write = [&](QByteArrayView piece) {
+        hash.addData(piece);
+        return file.write(piece.data(), piece.size()) == piece.size();
+    };
+    // Image paths are written relative to the folder the scene goes to.
+    if (!file.open(QIODevice::WriteOnly) || !sendScene(write, QFileInfo(path).absolutePath(), moved) || !file.commit()) {
         setError(SceneError::SaveFailed, {name.isEmpty() ? path : name, file.errorString()});
         return false;
     }
-    m_diskHash = hashOf(data);
+    m_diskHash = hash.result();
     m_diskVersion = sceneVersion;
     if (!moved.isEmpty())
         followImages(moved);
