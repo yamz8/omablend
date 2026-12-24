@@ -92,6 +92,14 @@ collection at most.
 `omablend export scene.omablend chairs.glb --collection Chairs` exports one
 collection, and `describe` and `look` take `--collection` too.
 
+## Changes you can read
+
+`omablend diff before.omablend after.omablend` says what is different between
+two versions of a scene: what was added, removed, moved or recoloured, with the
+values before and after, and which contacts were broken. Named alone, a scene
+open in the window is compared with its saved file. `omablend edit` says the
+same in short after every edit: "Moved 1, 1 contact broken".
+
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array or a

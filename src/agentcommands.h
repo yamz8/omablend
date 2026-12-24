@@ -144,6 +144,8 @@ QString resolveCollection(const Collections &collections, const QString &referen
 int sessionCommand(const QStringList &arguments);
 int editCommand(const QStringList &arguments);
 int describeCommand(const QStringList &arguments);
+// omablend diff <before> [<after>] [--json]: see scenediff.h for the shape.
+int diffCommand(const QStringList &arguments);
 
 // ## omablend look <scene> <out.png> [--frame n] [--views ...] [--object <ref>]... [--size WxH] [--json]
 //

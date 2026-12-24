@@ -727,6 +727,11 @@ keys. `"frame"` on a channel without keys is refused: start keys with `key`.
 The result lists each operation's objects as {"index", "name", "id"},
 numbered as the scene stands after the batch.
 
+It also says what became of the scene, as `changes`: a `summary` ("moved 1,
+1 contact broken") and the `contacts` that were `broken` or `made`, and
+`overlapsMade`. In the text these are the lines with `!`. Read them: a cup
+that no longer touches the tray, or a chair now in the wall, is there at once.
+
 Edits made at the same moment by several agents wait for one another, and
 none is lost; but indexes may have moved in between, so name objects by `#id`
 or name when you don't work alone.
@@ -763,6 +768,17 @@ Run it after every change and read it before rendering:
 narrows it to what is in one. An object "hidden by its collection" shows
 again when the collection does. `--json` gives the same
 data with stable keys; it is long, so prefer the text, or `--json --object`.
+
+### omablend diff
+
+`omablend diff before.omablend after.omablend` says what is different between
+two versions: added (`+`), removed (`-`) and changed (`~`) objects with each
+value before and after, and first the contacts broken and overlaps made (`!`).
+Objects are matched by their ids, so a renamed one is the same. Copy the scene
+before a large change to compare with after it. `omablend diff
+scene.omablend` alone compares a scene open in the window, the person's
+unsaved work included, with its saved file. `--json` gives the same with every
+value.
 
 ### omablend look
 

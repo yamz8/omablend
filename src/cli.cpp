@@ -37,7 +37,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "edit", "export", "import", "look", "render", "session", "skill", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "render", "session", "skill", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -54,6 +54,7 @@ QString usage() {
            "Commands that need no display (omablend help <command> for options):\n"
            "  check <scene>                Check a scene and list its objects\n"
            "  describe <scene>             Say what is in a scene in numbers: sizes, bounds, what touches what\n"
+           "  diff <before> [<after>]      Say what is different between two versions of a scene\n"
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
@@ -988,6 +989,8 @@ int runCli(const QStringList &arguments) {
         return check(arguments);
     if (command == "describe")
         return describeCommand(arguments);
+    if (command == "diff")
+        return diffCommand(arguments);
     if (command == "edit")
         return editCommand(arguments);
     if (command == "look")
