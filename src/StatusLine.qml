@@ -20,8 +20,10 @@ Rectangle {
     // How wide an inset or a bevel is, and a bevel's segments or a cut's loops.
     property real shapeAmount: 0
     property int shapePieces: 1
-    // The viewport's view mode: "solid", "wireframe" or "material".
+    // The viewport's view mode: "solid", "wireframe", "material" or
+    // "traced", and how far the last has come (a TracedView).
     property string viewMode: "solid"
+    property var traced: null
     // What a key action just did ("Key set at frame 12"), for a moment;
     // the window clears it.
     property string message: ""
@@ -83,12 +85,17 @@ Rectangle {
     }
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     readonly property string viewText: viewMode === "wireframe" ? qsTr("Wireframe")
-                                     : viewMode === "material" ? qsTr("Material preview") : qsTr("Solid")
+                                     : viewMode === "material" ? qsTr("Material preview")
+                                     : viewMode === "traced" ? tracedText : qsTr("Solid")
+    readonly property string tracedText: !traced || (!traced.shown && !traced.failed) ? qsTr("Traced: starting")
+                                       : traced.failed ? qsTr("Traced: this scene can't be traced")
+                                       : traced.samples < traced.wanted ? qsTr("Traced: %1 of %2").arg(traced.samples).arg(traced.wanted)
+                                       : qsTr("Traced")
     // What is still worth saying when nothing has gone wrong: an import
     // under way, which holds the keys, or what the last one left out.
     // A light shines only in the material preview, so one selected in
     // another view says where to look, or it seems to do nothing.
-    readonly property bool lightUnseen: viewMode !== "material"
+    readonly property bool lightUnseen: (viewMode === "solid" || viewMode === "wireframe")
                                         && ["sun", "point", "spot"].includes(backend.selected.kind)
     // A key action's message is the newest thing to say, so it comes first.
     readonly property string noticeText: backend.importing ? qsTr("Reading the file…")

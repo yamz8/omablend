@@ -10,6 +10,7 @@
 #include "orbitcamera.h"
 #include "sceneimagetexture.h"
 #include "studioprobe.h"
+#include "tracedview.h"
 #include "meshgeometry.h"
 #include "transformtool.h"
 #include "variantboard.h"
@@ -33,6 +34,7 @@ void registerQmlTypes() {
     qmlRegisterAnonymousType<InstanceTable>("Omablend", 1);
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
+    qmlRegisterType<TracedView>("Omablend", 1, 0, "TracedView");
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
     qmlRegisterType<VariantBoard>("Omablend", 1, 0, "VariantBoard");
     qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");

@@ -9,6 +9,7 @@
 
 #include "backend.h"
 #include "environment.h"
+#include "pathscene.h"
 #include "renderpasses.h"
 
 // The traced render: the scene drawn by following light rather than by
@@ -46,6 +47,10 @@ struct Settings {
     bool transparent = false;
     // Whether to say what each pixel shows too (see renderpasses.h).
     bool passes = false;
+    // How many threads trace, 0 for one a processor.
+    int threads = 0;
+    // Asked by those threads, often: true ends it with a null image.
+    std::function<bool()> stopped;
 };
 
 constexpr int maxSamples = 65536;
@@ -76,6 +81,9 @@ bool canDenoise();
 // done and wanted; returning false stops and gives a null image.
 Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
               const Settings &settings, const std::function<bool(int done, int total)> &progress = {});
+
+// The same of a copy, on any thread.
+Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, const std::function<bool(int done, int total)> &progress = {});
 
 // A sentence naming the objects whose sheen or light under the skin only a
 // traced render shows, for one that isn't; empty when there are none.

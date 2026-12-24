@@ -18,15 +18,19 @@ public:
     // The number of this one, which is count() - 1 when it is new.
     int numberOf(const PolyMesh &mesh, Shading shading, const std::optional<TextureMapping> &mapping) {
         QVector<int> &near = m_byData[mesh.vertices.constData()];
-        for (int number : std::as_const(near)) {
-            const Kind &kind = m_kinds[number];
-            if (kind.shading == shading && sameMapping(kind.mapping, mapping) && kind.mesh.vertices.constData() == mesh.vertices.constData()
-                && kind.mesh.faces == mesh.faces && kind.mesh.attributes == mesh.attributes)
+        for (int number : std::as_const(near))
+            if (same(m_kinds[number], mesh, shading, mapping))
                 return number;
-        }
         near << int(m_kinds.size());
         m_kinds << Kind{mesh, shading, mapping};
         return int(m_kinds.size()) - 1;
+    }
+    // Its number when it has one, or -1.
+    int find(const PolyMesh &mesh, Shading shading, const std::optional<TextureMapping> &mapping) const {
+        for (int number : m_byData.value(mesh.vertices.constData()))
+            if (same(m_kinds[number], mesh, shading, mapping))
+                return number;
+        return -1;
     }
     int count() const { return int(m_kinds.size()); }
 
@@ -37,6 +41,10 @@ private:
         Shading shading;
         std::optional<TextureMapping> mapping;
     };
+    static bool same(const Kind &kind, const PolyMesh &mesh, Shading shading, const std::optional<TextureMapping> &mapping) {
+        return kind.shading == shading && sameMapping(kind.mapping, mapping) && kind.mesh.vertices.constData() == mesh.vertices.constData()
+            && kind.mesh.faces == mesh.faces && kind.mesh.attributes == mesh.attributes;
+    }
     static bool sameMapping(const std::optional<TextureMapping> &a, const std::optional<TextureMapping> &b) {
         if (!a || !b)
             return !a && !b;
