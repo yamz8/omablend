@@ -165,3 +165,18 @@ int variantCommand(const QStringList &arguments);
 // for a tile with too many objects to label them all ("marking"), which were
 // labelled, grouped, given only their index, left out, hidden or out of view.
 int lookCommand(const QStringList &arguments);
+
+// ## omablend pixel <shot.exr> <X,Y>... [--json]
+//
+// What is at a pixel of a traced render, read from the passes that
+// render --traced --passes wrote beside it (see renderpasses.h). With --json:
+//
+// {"ok": true, "file": "/abs/shot.exr", "width": 640, "height": 360,
+//  "pixels": [{"pixel": [320,180], "light": [r,g,b],
+//              "object": null | {"index": 2, "name": "Leg", "id": "k7m2xq9d"},
+//              (and only where there is an object:)
+//              "material": {"number": 1, "id": "q2wk7bnd", "color": "#b8bcc4"},
+//              "position": [x,y,z], "normal": [x,y,z], "depth": 4.2, "albedo": [r,g,b]}]}
+//
+// The colours are linear light, not the picture's own numbers.
+int pixelCommand(const QStringList &arguments);

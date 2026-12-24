@@ -57,10 +57,10 @@ is one text file written whole.
 
 ## 2. What people do in Blender
 
-- **Looks:** traced renders, glass, clear coat, sheen and skin are here; next,
+- **Looks:** traced renders and their passes, glass, clear coat, sheen and skin are here; next,
   tracing in the viewport, shared and several materials per object, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
-  passes, a GPU tracer.
+  id mattes with soft edges (Cryptomatte), a GPU tracer.
 - **Shape:** UV unwrapping, live booleans, curves and text (here), bevel, solidify,
   knife, bridge, geometry nodes, sculpting, remeshing.
 - **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,

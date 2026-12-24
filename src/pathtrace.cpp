@@ -92,6 +92,8 @@ struct Form {
     std::vector<QVector2D> texcoords;
     std::vector<quint32> indices;
     RTCScene tree = nullptr;
+    // The points again, three numbers each, as Embree holds them.
+    const float *held = nullptr;
     // Whether it is open, so has no inside: -1 until it is asked.
     int open = -1;
     Form() = default;
@@ -116,6 +118,9 @@ struct Body {
     bool thin = false;
     Layers layers;
     Map image, normal, rough;
+    // Its place in the list of what is shown, and its material's number,
+    // from 1, for the passes.
+    int row = -1, material = 0;
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
@@ -225,6 +230,15 @@ struct Hit {
     V3 color, glow;
     float metallic = 0, roughness = 0, transmission = 0, ior = 1.5f;
     bool inside = false; // The ray met it from within.
+    float u = 0, v = 0;  // Where in the triangle.
+    // Where light leaves from: the point itself, or, over a triangle that
+    // stands in for something round, a little above it (Tracer::raise).
+    V3 start;
+    bool round = false;
+    // Whether light going this way leaves the surface or goes into it. A
+    // round one is asked as it looks, not by the flat triangle, whose edges
+    // would show where light ends and shade begins.
+    bool opensTo(V3 way) const { return dot(way, round ? smooth : flat) > 0; }
 };
 
 // How a surface sends light on: a matte layer under a clear or metal coat.
@@ -447,6 +461,7 @@ struct Pixel {
     V3 light;            // With alpha multiplied in.
     float alpha = 0;
     V3 albedo, normal;   // Of the first surface, for the denoiser.
+    V3 own;              // Its own colour as it is, for the passes.
     float glow = 0;      // The share of paths that met a glow or the backdrop first.
     double squares = 0;
 };
@@ -462,14 +477,15 @@ public:
         }
         countCopies(shown);
         bool sceneLit = false;
-        for (const SceneObject &object : shown) {
+        for (qsizetype row = 0; row < shown.size(); ++row) {
+            const SceneObject &object = shown[row];
             if (!object.visible)
                 continue;
             if (object.isLight()) {
                 addLamp(object);
                 sceneLit = true;
             } else if (object.hasMesh()) {
-                addBody(object);
+                addBody(object, int(row));
             }
         }
         rtcSetSceneFlags(m_embree.scene, RTC_SCENE_FLAG_ROBUST);
@@ -504,6 +520,38 @@ public:
             origin = m_eye + shift, way = straight * m_focus - shift;
         }
         follow(origin, unit(way), sampler, pixel);
+    }
+
+    // What the middle of a pixel shows, with no lens blur: the parts of the
+    // passes that can't be blended.
+    void name(int x, int y, RenderPasses *passes) const {
+        const V3 way = unit(m_right * ((2 * (x + 0.5f) / m_settings.size.width() - 1) * m_halfWidth)
+                            + m_up * ((1 - 2 * (y + 0.5f) / m_settings.size.height()) * m_halfHeight) + m_ahead);
+        const Hit hit = meet(m_eye, way);
+        if (hit.body < 0)
+            return;
+        const Body &body = m_bodies[size_t(hit.body)];
+        const qsizetype at = qsizetype(y) * m_settings.size.width() + x;
+        passes->object[at] = body.row + 1;
+        passes->material[at] = body.material;
+        passes->depth[at] = hit.distance * dot(way, m_ahead);
+        passes->position[3 * at] = hit.point.x, passes->position[3 * at + 1] = hit.point.y, passes->position[3 * at + 2] = hit.point.z;
+    }
+
+    // Who the numbers are. Materials are numbered as the list first has them.
+    void nameAll(const QVector<SceneObject> &shown, RenderPasses *passes) {
+        QHash<QString, int> materials;
+        for (Body &body : m_bodies) {
+            const SceneObject &object = shown[body.row];
+            // One that says nothing of sharing has its own.
+            const QString key = object.materialId.isEmpty() ? QString("row %1").arg(body.row) : object.materialId;
+            if (!materials.contains(key)) {
+                materials.insert(key, int(materials.size()) + 1);
+                passes->materials << RenderPasses::SeenMaterial{int(materials.size()), object.materialId, object.color, {}};
+            }
+            body.material = materials.value(key);
+            passes->objects << RenderPasses::SeenObject{body.row + 1, body.material, object.name, object.key, 0, {}};
+        }
     }
 
 private:
@@ -578,7 +626,7 @@ private:
     }
 
     // The form's triangles for Embree, or null without the memory for them.
-    RTCGeometry trianglesOf(const Form &form) {
+    RTCGeometry trianglesOf(Form &form) {
         RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_TRIANGLE);
         auto *vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
                                                                       3 * sizeof(float), form.points.size()));
@@ -592,11 +640,12 @@ private:
         for (size_t i = 0; i < form.points.size(); ++i)
             vertices[3 * i] = form.points[i].x, vertices[3 * i + 1] = form.points[i].y, vertices[3 * i + 2] = form.points[i].z;
         std::copy(form.indices.cbegin(), form.indices.cend(), indices);
+        form.held = vertices;
         rtcCommitGeometry(geometry);
         return geometry;
     }
 
-    void addBody(const SceneObject &object) {
+    void addBody(const SceneObject &object, int row) {
         const PolyMesh mesh = evaluatedMesh(object);
         if (mesh.isEmpty())
             return;
@@ -643,6 +692,7 @@ private:
             return;
         }
         body.copy = once;
+        body.row = row;
         body.color = linear(object.color);
         body.glow = body.color * object.material.emission;
         body.metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
@@ -763,6 +813,50 @@ private:
         return point + flat * (dot(flat, way) >= 0 ? step : -step);
     }
 
+    // Where a ray that leaves the surface this way starts.
+    static V3 leaving(const Hit &hit, V3 way) { return lifted(hit.start, hit.flat, hit.round ? hit.flat : way); }
+
+    // Moves where light leaves from off the flat triangle and onto the round
+    // surface its corners' normals describe (Hanika, "Hacking the Shadow
+    // Terminator", Ray Tracing Gems II, 2021). Without it a coarse ball
+    // shades itself triangle by triangle, in steps along the edge of its
+    // shade. A flat face, or one that is hollow from this side, stays as it is.
+    void raise(Hit *hit) const {
+        const Body &body = m_bodies[size_t(hit->body)];
+        const Form &form = *body.form;
+        const quint32 *corner = &form.indices[3 * size_t(hit->triangle)];
+        const float share[3] = {1 - hit->u - hit->v, hit->u, hit->v};
+        V3 place[3], normal[3];
+        for (int i = 0; i < 3; ++i) {
+            const float *held = form.held + 3 * size_t(corner[i]), *first = form.held + 3 * size_t(corner[0]);
+            place[i] = body.directed({held[0] - first[0], held[1] - first[1], held[2] - first[2]});
+            normal[i] = unit(body.turned(form.normals[corner[i]])) * (hit->inside ? -1.0f : 1.0f);
+        }
+        // Round where another corner lies under the surface as one has it.
+        // It is asked of the whole triangle, so all of it is lit by one rule.
+        bool round = false;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                const V3 edge = place[j] - place[i];
+                round = round || dot(edge, normal[i]) < -1e-3f * length(edge);
+            }
+        if (!round)
+            return;
+        const V3 at = place[1] * share[1] + place[2] * share[2];
+        V3 shift;
+        for (int i = 0; i < 3; ++i)
+            shift += normal[i] * (share[i] * std::max(0.0f, -dot(at - place[i], normal[i])));
+        hit->round = true;
+        const float far = length(shift);
+        if (far <= 0 || dot(shift, hit->flat) <= 0)
+            return;
+        // Not through whatever touches the surface or lies close over it,
+        // or light would come in from its far side.
+        const V3 way = shift * (1 / far);
+        const Hit over = meet(lifted(hit->point, hit->flat, way), way, nullptr, -1, far);
+        hit->start = hit->point + way * (over.body < 0 ? far : 0.5f * over.distance);
+    }
+
     // What the ray meets first, but for the triangle of past it went through,
     // or, within a body, where it comes to its surface, no farther than reach.
     Hit meet(V3 origin, V3 way, const Hit *past = nullptr, int within = -1, float reach = infinite) const {
@@ -795,9 +889,10 @@ private:
         hit.body = int(number);
         hit.triangle = ray.hit.primID;
         hit.distance = ray.ray.tfar;
-        hit.point = origin + way * ray.ray.tfar;
+        hit.point = hit.start = origin + way * ray.ray.tfar;
         const quint32 *corner = &form.indices[3 * size_t(ray.hit.primID)];
         const float u = ray.hit.u, v = ray.hit.v, w = 1 - u - v;
+        hit.u = u, hit.v = v;
         // A copy's is in its object's space.
         hit.flat = unit(body.turned({ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z}));
         if (dot(hit.flat, way) > 0)
@@ -890,20 +985,20 @@ private:
             const float cosine = 1 - u.x * (1 - sunCos), sine = std::sqrt(std::max(0.0f, 1 - cosine * cosine));
             way = Frame(lamp.toward).out({sine * std::cos(2 * pi * u.y), sine * std::sin(2 * pi * u.y), cosine});
         } else {
-            const V3 middle = lamp.place - hit.point;
+            const V3 middle = lamp.place - hit.start;
             const float d2 = dot(middle, middle);
             if (d2 <= 0)
                 return {};
             const V3 straight = middle * (1 / std::sqrt(d2));
             const float r = m_lampRadius * std::sqrt(u.x), a = 2 * pi * u.y;
-            const V3 target = lamp.place + Frame(straight).out({r * std::cos(a), r * std::sin(a), 0}) - hit.point;
+            const V3 target = lamp.place + Frame(straight).out({r * std::cos(a), r * std::sin(a), 0}) - hit.start;
             distance = length(target);
             way = target * (1 / distance);
             light = light * (1 / (1 + d2 / 10));
             if (lamp.spot)
                 light = light * smooth(lamp.cosOuter, lamp.cosInner, -dot(straight, lamp.toward));
         }
-        if (largest(light) <= 0 || dot(way, hit.flat) <= 0)
+        if (largest(light) <= 0 || !hit.opensTo(way))
             return {};
         float density = 0;
         const V3 sent = surface.value(v, frame.in(way), &density);
@@ -913,7 +1008,7 @@ private:
         const V3 result = sent * light * (pi * weight);
         if (largest(result) <= 0 || !lamp.shadow)
             return result;
-        return result * clear(lifted(hit.point, hit.flat, way), way, distance * 0.9999f, throughGlass);
+        return result * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
     }
 
     template <typename Kind>
@@ -934,12 +1029,12 @@ private:
             const V3 way = m_around.pick(cell, inside);
             const float chance = m_around.density(way);
             float density = 0;
-            if (chance > 0 && dot(way, hit.flat) > 0) {
+            if (chance > 0 && hit.opensTo(way)) {
                 // Its own statement: the density must be known before it is weighed.
                 const V3 sent = surface.value(v, frame.in(way), &density);
                 const V3 light = sent * m_around.at(way) * (trust(chance, density) / chance);
                 if (largest(light) > 0)
-                    sum += light * clear(lifted(hit.point, hit.flat, way), way, infinite, throughGlass);
+                    sum += light * clear(leaving(hit, way), way, infinite, throughGlass);
             }
         }
         if (!m_glows.empty()) {
@@ -947,18 +1042,18 @@ private:
             const GlowTriangle &triangle = m_glows[size_t(m_glowPicker.pick(which.x))];
             const Body &body = m_bodies[size_t(triangle.body)];
             const float s = std::sqrt(at.x);
-            const V3 target = triangle.a + triangle.ab * (s * (1 - at.y)) + triangle.ac * (s * at.y) - hit.point;
+            const V3 target = triangle.a + triangle.ab * (s * (1 - at.y)) + triangle.ac * (s * at.y) - hit.start;
             const float d2 = dot(target, target), distance = std::sqrt(d2);
             if (distance > 0) {
                 const V3 way = target * (1 / distance);
                 const float leaning = std::abs(dot(way, triangle.normal));
                 float density = 0;
-                if (leaning > 1e-4f && dot(way, hit.flat) > 0) {
+                if (leaning > 1e-4f && hit.opensTo(way)) {
                     const float chance = body.glowDensity * d2 / leaning;
                     const V3 sent = surface.value(v, frame.in(way), &density);
                     const V3 light = sent * body.glow * (trust(chance, density) / chance);
                     if (largest(light) > 0)
-                        sum += light * clear(lifted(hit.point, hit.flat, way), way, distance * 0.9999f, throughGlass);
+                        sum += light * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
                 }
             }
         }
@@ -993,7 +1088,9 @@ private:
         V3 origin = lifted(in.point, in.flat, way);
         V3 weight{1, 1, 1};
         const auto out = [&](Hit hit) {
-            hit.flat = -hit.flat, hit.normal = -hit.normal;
+            hit.flat = -hit.flat, hit.normal = -hit.normal, hit.smooth = -hit.smooth;
+            hit.inside = !hit.inside;
+            raise(&hit);
             *carried *= weight;
             return hit;
         };
@@ -1083,6 +1180,7 @@ private:
             if (step == 0) {
                 pixel->alpha += 1;
                 pixel->normal += hit.normal;
+                pixel->own += hit.color;
                 pixel->glow += glows ? 1 : 0;
                 const V3 seen = hit.transmission > 0.5f ? V3{1, 1, 1} : hit.color + hit.glow;
                 pixel->albedo += {std::min(seen.x, 1.0f), std::min(seen.y, 1.0f), std::min(seen.z, 1.0f)};
@@ -1143,6 +1241,7 @@ private:
             } else {
                 if (scattered >= m_settings.bounces)
                     break;
+                raise(&hit);
                 // A mirror shows glass as it is; anything duller sees
                 // straight through it.
                 throughGlass = !(hit.metallic > 0.5f && hit.roughness < 0.25f);
@@ -1151,7 +1250,7 @@ private:
                     const V3 l = surface.sample(v, choice, sampler.next());
                     const V3 sent = surface.value(v, l, &density);
                     next = frame.out(l);
-                    if (density <= 0 || largest(sent) <= 0 || dot(next, hit.flat) <= 0)
+                    if (density <= 0 || largest(sent) <= 0 || !hit.opensTo(next))
                         return false;
                     carried *= sent * (1 / density);
                     return true;
@@ -1177,7 +1276,7 @@ private:
                         const V3 l = onHemisphere(sampler.next());
                         next = outward.out(l);
                         density = l.z / pi;
-                        if (density <= 0 || dot(next, hit.flat) <= 0)
+                        if (density <= 0 || !hit.opensTo(next))
                             break;
                     } else if (!sentOn(surface, choice)) {
                         break;
@@ -1186,7 +1285,7 @@ private:
                 ++scattered;
                 seeing = false;
                 travelled = 0;
-                origin = lifted(hit.point, hit.flat, next);
+                origin = leaving(hit, next);
                 way = unit(next);
             }
             // A path that carries little is ended by chance, the ones that go
@@ -1296,7 +1395,7 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         result.problem = "A traced render needs a size and at least one sample.";
         return result;
     }
-    const Tracer tracer(shownObjects, camera, environment, settings);
+    Tracer tracer(shownObjects, camera, environment, settings);
     if (!tracer.problem.isEmpty()) {
         result.problem = tracer.problem;
         return result;
@@ -1349,6 +1448,39 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
     }
     result.noise = counted ? noise / counted : 0;
     result.denoised = settings.denoise && denoise(light, albedo, normal, settings.size);
+
+    if (settings.passes) {
+        RenderPasses &passes = result.passes;
+        passes.size = settings.size;
+        tracer.nameAll(shownObjects, &passes);
+        const qsizetype all = qsizetype(count);
+        passes.light.resize(all * 4), passes.albedo.resize(all * 3), passes.normal.resize(all * 3), passes.position.resize(all * 3);
+        passes.depth.fill(RenderPasses::nothing, all);
+        passes.object.resize(all), passes.material.resize(all);
+        const auto set = [](QVector<float> &values, qsizetype at, V3 value) {
+            values[at] = value.x, values[at + 1] = value.y, values[at + 2] = value.z;
+        };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const qsizetype i = qsizetype(y) * w + x;
+                const Pixel &pixel = pixels[size_t(i)];
+                set(passes.light, i * 4, light[size_t(i)]);
+                passes.light[i * 4 + 3] = std::min(1.0f, pixel.alpha * share);
+                set(passes.albedo, i * 3, pixel.own * share);
+                set(passes.normal, i * 3, pixel.normal * share);
+            }
+        std::atomic<int> row{0};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < threads; ++t)
+            workers.emplace_back([&] {
+                for (int y; (y = row++) < h;)
+                    for (int x = 0; x < w; ++x)
+                        tracer.name(x, y, &passes);
+            });
+        for (std::thread &worker : workers)
+            worker.join();
+        passes.count();
+    }
 
     result.image = QImage(w, h, QImage::Format_RGBA8888);
     const QColor back = settings.background;
