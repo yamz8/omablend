@@ -5,11 +5,14 @@
 namespace PathTrace {
 bool available() { return false; }
 bool canDenoise() { return false; }
-Result render(const QVector<SceneObject> &, const SceneObject &, const Environment &, const Settings &,
-              const std::function<bool(int, int)> &) {
+Result render(const SceneCopy &, const Eye &, const Settings &, const std::function<bool(int, int)> &) {
     Result result;
     result.problem = "This Omablend was built without Embree, which traced renders need.";
     return result;
+}
+Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
+              const Settings &settings, const std::function<bool(int, int)> &progress) {
+    return render(SceneCopy::of(shown, environment), Eye::of(camera, shown), settings, progress);
 }
 } // namespace PathTrace
 
@@ -121,6 +124,7 @@ struct Body {
     // Its place in the list of what is shown, and its material's number,
     // from 1, for the passes.
     int row = -1, material = 0;
+    qsizetype from = 0; // Its place in the copy of the scene.
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
@@ -468,26 +472,16 @@ struct Pixel {
 
 class Tracer {
 public:
-    Tracer(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
-           const Settings &settings)
-        : m_settings(settings) {
+    Tracer(const SceneCopy &scene, const Eye &eye, const Settings &settings) : m_settings(settings) {
         if (!m_embree.device || !m_embree.scene) {
             problem = "Embree could not start.";
             return;
         }
-        countCopies(shown);
-        bool sceneLit = false;
-        for (qsizetype row = 0; row < shown.size(); ++row) {
-            const SceneObject &object = shown[row];
-            if (!object.visible)
-                continue;
-            if (object.isLight()) {
-                addLamp(object);
-                sceneLit = true;
-            } else if (object.hasMesh()) {
-                addBody(object, int(row));
-            }
-        }
+        countCopies(scene);
+        for (const SceneCopy::Lamp &lamp : scene.lamps)
+            addLamp(lamp);
+        for (qsizetype i = 0; i < scene.bodies.size(); ++i)
+            addBody(scene.bodies[i], i);
         rtcSetSceneFlags(m_embree.scene, RTC_SCENE_FLAG_ROBUST);
         rtcCommitScene(m_embree.scene);
         RTCBounds bounds;
@@ -498,8 +492,8 @@ public:
         const float total = m_glowPicker.total;
         for (Body &body : m_bodies)
             body.glowDensity = total > 0 ? luminance(body.glow) / total : 0;
-        surround(environment, sceneLit);
-        aim(shown, camera);
+        surround(scene.environment, !scene.lamps.isEmpty());
+        aim(eye);
     }
 
     QString problem;
@@ -539,10 +533,10 @@ public:
     }
 
     // Who the numbers are. Materials are numbered as the list first has them.
-    void nameAll(const QVector<SceneObject> &shown, RenderPasses *passes) {
+    void nameAll(const SceneCopy &scene, RenderPasses *passes) {
         QHash<QString, int> materials;
         for (Body &body : m_bodies) {
-            const SceneObject &object = shown[body.row];
+            const SceneCopy::Body &object = scene.bodies[body.from];
             // One that says nothing of sharing has its own.
             const QString key = object.materialId.isEmpty() ? QString("row %1").arg(body.row) : object.materialId;
             if (!materials.contains(key)) {
@@ -555,7 +549,7 @@ public:
     }
 
 private:
-    void addLamp(const SceneObject &object) {
+    void addLamp(const SceneCopy::Lamp &object) {
         Lamp lamp;
         const QQuaternion turn = QQuaternion::fromEulerAngles(object.rotation);
         lamp.sun = object.kind == "sun";
@@ -572,27 +566,12 @@ private:
             m_lamps.push_back(lamp);
     }
 
-    static TextureMapping mappingOf(const SceneObject &object) {
-        const SceneTexture &texture = object.material.texture;
-        TextureMapping mapping;
-        mapping.kind = object.kind;
-        mapping.scale = object.scale;
-        mapping.size = texture.tileSize();
-        mapping.rotation = texture.rotation;
-        mapping.upright = texture.upright();
-        return mapping;
-    }
-    int likeOf(const SceneObject &object, const PolyMesh &mesh) {
-        return m_like.numberOf(mesh, drawnShading(object),
-                               object.material.texture.isSet() ? std::optional(mappingOf(object)) : std::nullopt);
-    }
+    int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object.mesh, object.shading, object.mapping); }
 
     // How many objects have each mesh, to know which is worth holding once.
-    void countCopies(const QVector<SceneObject> &shown) {
-        for (const SceneObject &object : shown) {
-            if (!object.visible || !object.hasMesh())
-                continue;
-            const size_t like = size_t(likeOf(object, evaluatedMesh(object)));
+    void countCopies(const SceneCopy &scene) {
+        for (const SceneCopy::Body &object : scene.bodies) {
+            const size_t like = size_t(likeOf(object));
             m_users.resize(std::max(m_users.size(), like + 1));
             ++m_users[like];
         }
@@ -601,9 +580,9 @@ private:
 
     // The mesh's triangles, moved to where place puts them, or where they
     // are in the object with none; null when it has none.
-    std::shared_ptr<Form> formOf(const SceneObject &object, const PolyMesh &mesh, const QMatrix4x4 *place, const Body &body) {
-        const Mesh triangles = object.material.texture.isSet() ? triangulateTextured(mesh, drawnShading(object), mappingOf(object))
-                                                               : triangulate(mesh, drawnShading(object));
+    std::shared_ptr<Form> formOf(const SceneCopy::Body &object, const QMatrix4x4 *place, const Body &body) {
+        const Mesh triangles = object.mapping ? triangulateTextured(object.mesh, object.shading, *object.mapping)
+                                              : triangulate(object.mesh, object.shading);
         if (triangles.indices.isEmpty())
             return nullptr;
         auto form = std::make_shared<Form>();
@@ -645,12 +624,10 @@ private:
         return geometry;
     }
 
-    void addBody(const SceneObject &object, int row) {
-        const PolyMesh mesh = evaluatedMesh(object);
-        if (mesh.isEmpty())
-            return;
+    void addBody(const SceneCopy::Body &object, qsizetype at) {
+        const PolyMesh &mesh = object.mesh;
         const SceneTexture &texture = object.material.texture;
-        const QMatrix4x4 place = objectTransform(object);
+        const QMatrix4x4 &place = object.place;
         const QMatrix3x3 upright = place.normalMatrix();
         Body body;
         body.copy = true;
@@ -663,11 +640,11 @@ private:
         // copies past the first adding a hundred thousand corners. One that
         // is flattened to nothing can't be turned back, and is held whole.
         constexpr qsizetype manyCorners = 100000;
-        const size_t like = size_t(likeOf(object, mesh));
+        const size_t like = size_t(likeOf(object));
         const float size = std::abs(dot(cross(body.way[0], body.way[1]), body.way[2]));
         const float full = length(body.way[0]) * length(body.way[1]) * length(body.way[2]);
         const bool once = (m_users[like] - 1) * mesh.vertices.size() >= manyCorners && full > 0 && size > 1e-6f * full;
-        std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, mesh, once ? nullptr : &place, body);
+        std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, once ? nullptr : &place, body);
         if (!form)
             return;
         RTCGeometry geometry = nullptr;
@@ -692,7 +669,8 @@ private:
             return;
         }
         body.copy = once;
-        body.row = row;
+        body.row = object.row;
+        body.from = at;
         body.color = linear(object.color);
         body.glow = body.color * object.material.emission;
         body.metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
@@ -794,8 +772,8 @@ private:
             addSun(SkyModel::sunDirection(studioKeyHeight), V3{1, 1, 1} * (studioKeyStrength * strength));
     }
 
-    void aim(const QVector<SceneObject> &shown, const SceneObject &camera) {
-        const QQuaternion turn = QQuaternion::fromEulerAngles(camera.rotation);
+    void aim(const Eye &camera) {
+        const QQuaternion turn = camera.rotation;
         m_eye = from(camera.position);
         m_right = from(turn.rotatedVector({1, 0, 0}));
         m_up = from(turn.rotatedVector({0, 1, 0}));
@@ -803,7 +781,11 @@ private:
         m_halfHeight = std::tan(camera.fieldOfView * pi / 360);
         m_halfWidth = m_halfHeight * m_settings.size.width() / m_settings.size.height();
         m_lensRadius = camera.blur / 2;
-        m_focus = m_lensRadius > 0 ? float(focusOf(shown, camera)) : 1;
+        m_focus = camera.focus;
+        if (m_lensRadius > 0 && m_focus <= 0) {
+            const Hit middle = meet(m_eye, m_ahead);
+            m_focus = middle.body >= 0 ? std::max(float(minFocus), middle.distance) : 5;
+        }
     }
 
     // Far enough off a surface not to meet it again, and no farther than the
@@ -1385,8 +1367,12 @@ bool canDenoise() {
 #endif
 }
 
-Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camera, const Environment &environment,
+Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
               const Settings &settings, const std::function<bool(int, int)> &progress) {
+    return render(SceneCopy::of(shown, environment), Eye::of(camera, shown), settings, progress);
+}
+
+Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, const std::function<bool(int, int)> &progress) {
     Result result;
     QElapsedTimer timer;
     timer.start();
@@ -1395,7 +1381,7 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         result.problem = "A traced render needs a size and at least one sample.";
         return result;
     }
-    Tracer tracer(shownObjects, camera, environment, settings);
+    Tracer tracer(scene, eye, settings);
     if (!tracer.problem.isEmpty()) {
         result.problem = tracer.problem;
         return result;
@@ -1405,7 +1391,8 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         sheenTable();
     const size_t count = size_t(w) * size_t(h);
     std::vector<Pixel> pixels(count);
-    const int threads = std::max(1u, std::thread::hardware_concurrency());
+    const int threads = settings.threads > 0 ? settings.threads : int(std::max(1u, std::thread::hardware_concurrency()));
+    const auto stopped = [&] { return settings.stopped && settings.stopped(); };
     int done = 0;
     while (done < settings.samples) {
         if (progress && !progress(done, settings.samples))
@@ -1423,13 +1410,15 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         std::vector<std::thread> workers;
         for (int t = 0; t < threads; ++t)
             workers.emplace_back([&] {
-                for (int y; (y = row++) < h;)
+                for (int y; (y = row++) < h && !stopped();)
                     for (int x = 0; x < w; ++x)
                         for (int s = done; s < done + pass; ++s)
                             tracer.trace(x, y, s, &pixels[size_t(y) * size_t(w) + size_t(x)]);
             });
         for (std::thread &worker : workers)
             worker.join();
+        if (stopped())
+            return result;
         done += pass;
     }
 
@@ -1452,7 +1441,7 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
     if (settings.passes) {
         RenderPasses &passes = result.passes;
         passes.size = settings.size;
-        tracer.nameAll(shownObjects, &passes);
+        tracer.nameAll(scene, &passes);
         const qsizetype all = qsizetype(count);
         passes.light.resize(all * 4), passes.albedo.resize(all * 3), passes.normal.resize(all * 3), passes.position.resize(all * 3);
         passes.depth.fill(RenderPasses::nothing, all);

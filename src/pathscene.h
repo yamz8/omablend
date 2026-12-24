@@ -1,0 +1,61 @@
+#pragma once
+
+#include <QMatrix4x4>
+#include <QQuaternion>
+#include <QVector>
+#include <optional>
+
+#include "backend.h"
+#include "environment.h"
+#include "texcoords.h"
+
+// A scene as the traced render takes it: finished shapes with where they are
+// and what they are made of, and nothing that goes on changing. A
+// SceneObject keeps the mesh its modifiers make and works it out again when
+// asked, with no lock, so it mustn't be read by two threads at once; this can
+// be. The shapes share their data with the scene's own until one is edited,
+// so making it copies no points.
+namespace PathTrace {
+
+struct SceneCopy {
+    struct Body {
+        PolyMesh mesh; // With its modifiers done.
+        Shading shading = Shading::Auto;
+        std::optional<TextureMapping> mapping; // Only for a textured one.
+        QMatrix4x4 place;
+        QColor color;
+        SurfaceMaterial material;
+        // Its place in the list it came from, and who it is.
+        int row = -1;
+        QString name, key, materialId;
+    };
+    struct Lamp {
+        QString kind;
+        QColor color;
+        QVector3D position, rotation;
+        float strength = 1, spotAngle = 45;
+        bool castsShadow = true;
+    };
+    QVector<Body> bodies;
+    QVector<Lamp> lamps;
+    Environment environment;
+
+    // What can be seen of the objects as shown (see shownscene.h). A curve, a
+    // text and an object with booleans are meshes here like any other. On
+    // the thread that owns the objects.
+    static SceneCopy of(const QVector<SceneObject> &shown, const Environment &environment);
+};
+
+// Where the picture is taken from.
+struct Eye {
+    QVector3D position;
+    QQuaternion rotation;
+    float fieldOfView = 50; // Vertical, in degrees.
+    // The lens's width, 0 for none, and the distance that is sharp, 0 for
+    // that of what is in the middle of the picture.
+    float blur = 0, focus = 0;
+
+    static Eye of(const SceneObject &camera, const QVector<SceneObject> &shown);
+};
+
+} // namespace PathTrace
