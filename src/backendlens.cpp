@@ -11,13 +11,8 @@
 
 namespace {
 bool keyOrRest(SceneObject *object, Channel channel, int frame, float value, const std::function<void()> &rest) {
-    if (const Track *track = trackFor(object->tracks, channel)) {
-        Ease ease = Ease::Smooth;
-        for (const Key &key : track->keys)
-            if (key.frame == frame)
-                ease = key.ease;
-        return setKey(&object->tracks, channel, frame, {value, 0, 0}, ease);
-    }
+    if (trackFor(object->tracks, channel))
+        return setKey(&object->tracks, channel, frame, {value, 0, 0}, easeFor(object->tracks, channel, frame));
     rest();
     return true;
 }

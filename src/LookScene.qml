@@ -7,7 +7,8 @@ import Omablend
 // from the sides, from above and the three-quarter view show the objects
 // as the viewport's solid view does: their colours under the studio key
 // light and a soft light from the eye, whatever the scene's own lights, so
-// every shape reads even in a scene with no light at all. Their background
+// every shape reads even in a scene with no light at all, but glass is drawn
+// see-through, so what is behind it shows. Their background
 // is clear: the grid, the labels and the captions are drawn behind and over
 // the picture afterwards, flat, so they line up with the numbers look
 // prints. The camera's view is the render's own, RenderScene, as `render`
@@ -32,6 +33,8 @@ Item {
     // shadows and glow cost the start their time, so they are only made
     // for a sheet that shows the camera.
     property bool withCamera: false
+    // The part of the camera's view that is shown.
+    property rect region: Qt.rect(0, 0, 1, 1)
     // Each object's colour by its row, as look shades it (lookShade() in
     // look.h); an object past the list's end keeps its own.
     property var colors: []
@@ -126,6 +129,7 @@ Item {
                     roughness: itemRoughness
                     emission: itemEmission
                     transmission: itemTransmission
+                    glassClear: true
                     ior: itemIor
                 }
             }
@@ -137,7 +141,10 @@ Item {
         active: look.withCamera
         visible: look.view === "camera"
         sourceComponent: Component {
-            RenderScene { objects: look.objects }
+            RenderScene {
+                objects: look.objects
+                region: look.region
+            }
         }
     }
 }

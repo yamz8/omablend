@@ -193,7 +193,7 @@ Item {
     function makeSelectedCameraActive() {
         if (backend.selected.kind !== "camera")
             return
-        backend.setActiveCamera(backend.selectedId)
+        backend.useCamera(backend.selectedId)
         followCamera(true)
     }
     Connections {

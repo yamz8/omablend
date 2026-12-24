@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include <algorithm>
+#include <numeric>
 
 #include "backend.h"
 #include "filepicker.h"
@@ -43,7 +44,7 @@ AnimationRender::~AnimationRender() {
 }
 
 double AnimationRender::progress() const {
-    const int total = m_last - m_first + 1;
+    const int total = frameTotal();
     if (total <= 0)
         return 0;
     const double frames = double(m_writer.written()) / total;
@@ -178,6 +179,22 @@ bool AnimationRender::startVideo(const QString &path) {
 }
 
 bool AnimationRender::start(Mode mode, const QString &path, int first, int last) {
+    // Whatever stands in the way is said first by startRun(), a range that is
+    // none after it.
+    QList<int> frames;
+    if (first >= Timing::minFrame && last <= Timing::maxFrame && last >= first) {
+        frames.resize(last - first + 1);
+        std::iota(frames.begin(), frames.end(), first);
+    } else {
+        frames = {first, last};
+    }
+    return startRun(mode, path, frames);
+}
+
+bool AnimationRender::startFrames(const QString &path, const QList<int> &frames) { return startRun(Sequence, path, frames); }
+
+bool AnimationRender::startRun(Mode mode, const QString &path, const QList<int> &frames) {
+    const int first = frames.value(0), last = frames.isEmpty() ? -1 : frames.last();
     if (!m_scene || m_running || m_blocked || m_scene->savingRender())
         return refuse(Busy);
     if (m_scene->activeCameraId() < 0)
@@ -221,12 +238,12 @@ bool AnimationRender::start(Mode mode, const QString &path, int first, int last)
                 && QFileInfo(candidate).canonicalFilePath() == scene;
         };
         bool over = mode == Video && isScene(output);
-        for (int frame = first; !over && frame <= last; ++frame)
-            over = isScene(framePath(pattern, frame));
+        for (int frame : frames)
+            over = over || isScene(framePath(pattern, frame));
         if (over)
             return refuse(OverScene, {sceneFile.fileName()});
     }
-    if (!m_writer.begin(pattern, first, last))
+    if (!m_writer.begin(pattern, frames))
         return refuse(SaveFailed, {m_writer.errorString()});
 
     // The run is on. Playback stops first, so the frame stays where the
@@ -238,9 +255,10 @@ bool AnimationRender::start(Mode mode, const QString &path, int first, int last)
     m_pattern = pattern;
     m_first = first;
     m_last = last;
+    m_frames = frames;
     m_waiting = -1;
     m_encodeProgress = 0;
-    m_size = QSize(m_scene->renderWidth(), m_scene->renderHeight());
+    m_size = m_wantedSize.isEmpty() ? QSize(m_scene->renderWidth(), m_scene->renderHeight()) : m_wantedSize;
     m_background = m_scene->renderBackground();
     m_fps = m_scene->timing().fps;
     m_temporary = std::move(temporary);
@@ -267,8 +285,8 @@ void AnimationRender::setFrame(int frame) {
 void AnimationRender::step() {
     if (!m_running || m_waiting >= 0 || m_encoder)
         return;
-    const int next = m_first + m_writer.written();
-    if (next > m_last) {
+    const int next = m_frames.value(m_writer.written(), -1);
+    if (next < 0) {
         if (!m_writer.finish()) {
             setProblem(SaveFailed, {m_writer.errorString()});
             return end(false);

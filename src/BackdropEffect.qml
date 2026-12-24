@@ -22,6 +22,9 @@ Q3D.Effect {
     property real fieldOfView: 50
     property real aspect: 1
     property vector2d shift: Qt.vector2d(0, 0)
+    // The part of the picture that is drawn, as RenderScene.qml has it; the
+    // shape above is the whole picture's.
+    property rect region: Qt.rect(0, 0, 1, 1)
 
     readonly property matrix4x4 turned: {
         const m = Qt.matrix4x4()
@@ -32,9 +35,12 @@ Q3D.Effect {
         return m
     }
     readonly property real tangent: Math.tan(fieldOfView * Math.PI / 360)
-    property vector3d across: turned.times(Qt.vector4d(tangent * aspect, 0, 0, 0)).toVector3d()
-    property vector3d upward: turned.times(Qt.vector4d(0, tangent, 0, 0)).toVector3d()
-    property vector3d ahead: turned.times(Qt.vector4d(-shift.x, -shift.y, -1, 0)).toVector3d()
+    // From the picture's middle to its edges, and to the middle of the part.
+    readonly property vector2d reach: Qt.vector2d(tangent * aspect, tangent)
+    readonly property vector2d middle: Qt.vector2d((2 * region.x + region.width - 1) * reach.x, (1 - 2 * region.y - region.height) * reach.y)
+    property vector3d across: turned.times(Qt.vector4d(reach.x * region.width, 0, 0, 0)).toVector3d()
+    property vector3d upward: turned.times(Qt.vector4d(0, reach.y * region.height, 0, 0)).toVector3d()
+    property vector3d ahead: turned.times(Qt.vector4d(middle.x - shift.x, middle.y - shift.y, -1, 0)).toVector3d()
     property Q3D.TextureInput panorama: Q3D.TextureInput {
         texture: Q3D.Texture {
             textureData: PanoramaTexture { source: backdrop.source }

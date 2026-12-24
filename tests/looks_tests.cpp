@@ -54,10 +54,21 @@ QJsonObject glbJson(const QByteArray &glb) {
 const QString eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
 } // namespace
 
+// GitHub's machines have no graphics card: what the program says of that, and
+// nothing else, lets a test off.
+#define NEEDS_A_PICTURE(image) \
+    if (m_blind) \
+        QSKIP("No graphics card here, so the plain render isn't checked."); \
+    QVERIFY2(!image.isNull(), m_said.constData())
+
 class LooksTests : public QObject {
     Q_OBJECT
 
     QTemporaryDir m_folder;
+    // The last picture couldn't be drawn for want of a graphics card, and what
+    // the program said.
+    bool m_blind = false;
+    QByteArray m_said;
 
     // The light at a place in a traced picture 64 by 48, in linear light and
     // with nothing around but what the scene has.
@@ -118,7 +129,8 @@ class LooksTests : public QObject {
         if (!backend.saveAs(scene))
             return {};
         QFile::remove(png);
-        const QJsonObject json = run(QStringList{"render", scene, png, "--size", "160x120", "--json"} + more);
+        const QJsonObject json = run(QStringList{"render", scene, png, "--size", "160x120", "--json"} + more, &m_said);
+        m_blind = m_said.contains("needs a GPU");
         if (result)
             *result = json;
         return QImage(png);
@@ -149,8 +161,7 @@ private slots:
         QVERIFY2(onRight.z() > 2 * onRight.x() && onRight.z() > 0.03f, qPrintable(QString("%1 %2").arg(onRight.x()).arg(onRight.z())));
 
         const QImage drawn = plain(backend);
-        if (drawn.isNull())
-            QSKIP("No graphics card here, so the plain render isn't checked.");
+        NEEDS_A_PICTURE(drawn);
         QVERIFY2(drawn.pixelColor(56, 60).red() > 240 && drawn.pixelColor(56, 60).blue() < 90, qPrintable(drawn.pixelColor(56, 60).name()));
         QVERIFY2(drawn.pixelColor(104, 60).blue() > 240 && drawn.pixelColor(104, 60).red() < 90, qPrintable(drawn.pixelColor(104, 60).name()));
     }
@@ -254,7 +265,8 @@ private slots:
             QVERIFY(picture.at(0.35, 0.5).x() > 0.9f && picture.at(0.35, 0.5).z() < 0.1f);
             QVERIFY(picture.at(0.65, 0.5).z() > 0.9f && picture.at(0.65, 0.5).x() < 0.1f);
             const QImage drawn = plain(backend);
-            if (!drawn.isNull()) {
+            if (!m_blind) {
+                QVERIFY2(!drawn.isNull(), m_said.constData());
                 QVERIFY2(drawn.pixelColor(56, 60).red() > 200 && drawn.pixelColor(56, 60).blue() < 90, qPrintable(drawn.pixelColor(56, 60).name()));
                 QVERIFY(drawn.pixelColor(104, 60).blue() > 200 && drawn.pixelColor(104, 60).red() < 90);
             }
@@ -365,8 +377,7 @@ private slots:
         };
         // The trace eases a little above 0.6 in the standard view.
         QVERIFY2(near(traced.pixelColor(80, 60), filmic ? 0.02f : 0.2f), qPrintable(traced.pixelColor(80, 60).name()));
-        if (drawn.isNull())
-            QSKIP("No graphics card here, so the plain render isn't checked.");
+        NEEDS_A_PICTURE(drawn);
         QCOMPARE(drawn.pixelColor(3, 3).name(), QString("#c03050"));
         // Its glow lies over the card too there, so what it should be is found
         // from the same picture left as it is.
@@ -402,8 +413,7 @@ private slots:
         QVERIFY(apply(backend, QString("[{'op': 'scene', 'view': 'standard', 'environment': {'kind': 'image', 'image': '%1', 'visible': true}},"
                                        " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 0], 'rotation': [0, -90, 0], 'fov': 50}]").arg(image)));
         const QImage drawn = shot(backend, {"--size", "640x480"});
-        if (drawn.isNull())
-            QSKIP("No graphics card here.");
+        NEEDS_A_PICTURE(drawn);
         QCOMPARE(drawn.size(), QSize(640, 480));
         int between = 0;
         for (int x = 0; x < drawn.width(); ++x) {
@@ -422,8 +432,7 @@ private slots:
                                " {'op': 'add', 'kind': 'point', 'name': 'Bulb', 'position': [0, 1.5, 0], 'strength': 1},"
                                " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 7, 0], 'rotation': [-90, 0, 0], 'fov': 45}]"));
         const QImage drawn = shot(backend, {"--size", "320x240"});
-        if (drawn.isNull())
-            QSKIP("No graphics card here.");
+        NEEDS_A_PICTURE(drawn);
         int rise = 0, step = 0;
         for (int x = 170; x < 270; ++x) {
             const int here = drawn.pixelColor(x, 120).green(), next = drawn.pixelColor(x + 1, 120).green();
@@ -471,8 +480,8 @@ private slots:
         // Far too bright, the plain render has to look again to say so.
         QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Sun', 'strength': 12}]"));
         QJsonObject bright;
-        if (shot(backend, {}, &bright).isNull())
-            QSKIP("No graphics card here, so the plain render isn't checked.");
+        const QImage burnt = shot(backend, {}, &bright);
+        NEEDS_A_PICTURE(burnt);
         QCOMPARE(bright.value("exposure").toObject().value("verdict").toString(), QString("too bright"));
         const double down = bright.value("exposure").toObject().value("recommendedStops").toDouble();
         QVERIFY2(down < -3 && down > -6, qPrintable(QString::number(down)));
@@ -507,8 +516,7 @@ private slots:
         const float traced = linearOf(shot(backend, {"--traced", "--samples", "64"}).pixelColor(80, 60).redF());
         QVERIFY2(std::abs(traced - 0.4f) < 0.03f, qPrintable(QString::number(traced)));
         const QImage plain = shot(backend);
-        if (plain.isNull())
-            QSKIP("No graphics card here, so the plain render isn't checked.");
+        NEEDS_A_PICTURE(plain);
         const float drawn = linearOf(plain.pixelColor(80, 60).redF());
         QVERIFY2(std::abs(drawn - 0.4f) < 0.08f, qPrintable(QString::number(drawn)));
     }
@@ -579,8 +587,7 @@ private slots:
         QCOMPARE(open.roomLight().value("share").toDouble(), 1.0);
         QJsonObject told;
         const QImage dark = shot(sealed, {}, &told);
-        if (dark.isNull())
-            QSKIP("No graphics card here, so the plain render isn't checked.");
+        NEEDS_A_PICTURE(dark);
         QVERIFY2(brightnessOf(dark) < 0.06, qPrintable(QString::number(brightnessOf(dark))));
         QVERIFY(told.contains("indoors"));
         // A lamp's light goes from wall to wall.
@@ -593,6 +600,111 @@ private slots:
         QVERIFY(apply(sealed, QString("[{'op': 'scene', 'environment': {'kind': 'image', 'image': '%1'}}]").arg(dusk)));
         const double dim = brightnessOf(shot(sealed));
         QVERIFY2(std::abs(dim - traced) < 0.12, qPrintable(QString("%1 %2").arg(dim).arg(traced)));
+    }
+
+    // A part of the picture is cut out of the whole one: what is behind it, the
+    // light a room lets in, the exposure that is found and the camera that is
+    // asked for are all the whole picture's.
+    void aPartIsAsInTheWhole_data() {
+        QTest::addColumn<bool>("room");
+        QTest::addColumn<bool>("traced");
+        QTest::newRow("a backdrop") << false << false;
+        QTest::newRow("a room") << true << false;
+        QTest::newRow("a room, traced") << true << true;
+    }
+    void aPartIsAsInTheWhole() {
+        QFETCH(bool, room);
+        QFETCH(bool, traced);
+        const QString image = halves("behind.png", QColor(120, 40, 30), QColor(30, 40, 120), QSize(1024, 512));
+        Backend backend;
+        QVERIFY(apply(backend, QString("[{'op': 'scene', 'view': 'filmic', 'environment': {'kind': 'image', 'image': '%1', 'visible': true}},"
+                                       " {'op': 'add', 'kind': 'cube', 'name': 'Card', 'position': [2, 0, 0], 'scale': [0.1, 0.6, 0.6], 'color': '#808080', 'roughness': 1},"
+                                       " {'op': 'add', 'kind': 'camera', 'name': 'Other', 'position': [0, 5, 0], 'rotation': [-90, 0, 0]},"
+                                       " {'op': 'add', 'kind': 'camera', 'name': 'Eye', 'position': [0, 0, 0], 'rotation': [0, -90, 0], 'fov': 50}]").arg(image)));
+        if (room)
+            for (const char *wall : {"'position': [0, -1.5, 0], 'scale': [6, 0.1, 6]", "'position': [0, 1.5, 0], 'scale': [6, 0.1, 6]",
+                                     "'position': [0, 0, -3], 'scale': [6, 3, 0.1]", "'position': [0, 0, 3], 'scale': [6, 3, 0.1]",
+                                     "'position': [-3, 0, 0], 'scale': [0.1, 3, 6]"})
+                QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'color': '#c0c0c0', %1}]").arg(wall)));
+        QVERIFY(apply(backend, "[{'op': 'scene', 'camera': 'Other'}]"));
+        QStringList how{"--size", "320x240", "--camera", "Eye", "--exposure", "auto"};
+        if (traced)
+            how << "--traced" << "--samples" << "64";
+        QJsonObject wholeSays, partSays;
+        const QImage whole = shot(backend, how, &wholeSays);
+        NEEDS_A_PICTURE(whole);
+        const QImage part = shot(backend, how + QStringList{"--region", "0.25,0.25,0.5,0.5"}, &partSays);
+        QVERIFY2(!part.isNull(), m_said.constData());
+        const auto stops = [](const QJsonObject &says) { return says.value("exposure").toObject().value("stops").toDouble(); };
+        // The trace measures the whole picture by a small one of it.
+        QVERIFY2(std::abs(stops(wholeSays) - stops(partSays)) <= (traced ? 0.15 : 0), qPrintable(QString("%1 %2").arg(stops(wholeSays)).arg(stops(partSays))));
+        QCOMPARE(wholeSays.contains("indoors"), room && !traced);
+        QCOMPARE(partSays.value("indoors"), wholeSays.value("indoors"));
+        const QImage cut = whole.copy(80, 60, 160, 120), small = part.scaled(160, 120, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        for (const QPoint &at : {QPoint(10, 10), QPoint(150, 10), QPoint(80, 60), QPoint(10, 110), QPoint(150, 110), QPoint(60, 45)}) {
+            const QColor a = cut.pixelColor(at), b = small.pixelColor(at);
+            const int apart = std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())});
+            QVERIFY2(apart <= (traced ? 30 : 6), qPrintable(QString("%1,%2: %3 %4").arg(at.x()).arg(at.y()).arg(a.name(), b.name())));
+        }
+    }
+
+    // glTF has no area light: it is left out and said to be, and the others go
+    // out as ever.
+    void anAreaLightIsLeftOutOfGltf() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'add', 'kind': 'area', 'name': 'Softbox'}, {'op': 'add', 'kind': 'point', 'name': 'Bulb'},"
+                               " {'op': 'add', 'kind': 'spot', 'name': 'Spot'}, {'op': 'add', 'kind': 'sun', 'name': 'Sun'},"
+                               " {'op': 'add', 'kind': 'cube', 'name': 'Clip', 'position': [3, 0, 0]}, {'op': 'parent', 'object': 'Clip', 'parent': 'Softbox'}]"));
+        GltfCounts counts;
+        QStringList leftOut;
+        const QJsonObject json = glbJson(sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts, 1, &leftOut));
+        QCOMPARE(counts.lights, 3);
+        QStringList kinds, nodes;
+        for (const QJsonValue &light : json.value("extensions").toObject().value("KHR_lights_punctual").toObject().value("lights").toArray())
+            kinds << light.toObject().value("type").toString();
+        for (const QJsonValue &node : json.value("nodes").toArray())
+            nodes << node.toObject().value("name").toString();
+        QCOMPARE(kinds, QStringList({"point", "spot", "directional"}));
+        QVERIFY(nodes.contains("Clip") && !nodes.contains("Softbox"));
+        QVERIFY2(leftOut.join(' ').contains("no area lights, so these are left out: \"Softbox\""), qPrintable(leftOut.join('\n')));
+        const QString scene = m_folder.filePath("lights.omablend");
+        QVERIFY(backend.saveAs(scene));
+        QCOMPARE(run({"export", scene, m_folder.filePath("lights.glb"), "--json"}).value("lights").toInt(), 3);
+        QCOMPARE(run({"export", scene, m_folder.filePath("lights.usda"), "--json"}).value("lights").toInt(), 4);
+    }
+
+    // What holds for every frame says so when a key is asked of it.
+    void theExposureCantBeKeyed() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'area', 'name': 'Panel'}]"));
+        for (const char *channel : {"exposure", "whiteBalance", "view", "width", "height", "shape"}) {
+            QString why;
+            QVERIFY(!apply(backend, QString("[{'op': 'key', 'object': 'Panel', 'channel': '%1', 'frame': 1, 'value': 1}]").arg(channel), &why));
+            QVERIFY2(why.contains("can't be keyed: it is the same in every frame"), qPrintable(why));
+        }
+        QString why;
+        QVERIFY(!apply(backend, "[{'op': 'scene', 'exposure': 1, 'frame': 12}]", &why));
+        QVERIFY2(why.contains("can't be keyed"), qPrintable(why));
+        QVERIFY(!apply(backend, "[{'op': 'set', 'object': 'Panel', 'width': 2, 'frame': 12}]", &why));
+        QVERIFY2(why.contains("the other fields have no keys"), qPrintable(why));
+    }
+
+    // The short description tells what of a scene's look is likely a mistake,
+    // and how its light becomes a picture.
+    void theShortTextTellsOfTheLook() {
+        const QString image = halves("wide.png", Qt::red, Qt::blue, QSize(96, 32));
+        Backend backend;
+        QVERIFY(apply(backend, QString("[{'op': 'scene', 'exposure': 1.5}, {'op': 'add', 'kind': 'cube', 'name': 'Screen', 'scale': [3, 1, 0.1], 'color': '#ffffff', 'emission': 5,"
+                                       "  'texture': {'image': '%1', 'fit': 'stretch'}}, %2]").arg(image, eye)));
+        const QString scene = m_folder.filePath("short.omablend");
+        QVERIFY(backend.saveAs(scene));
+        QProcess process;
+        process.start(qEnvironmentVariable("OMABLEND"), {"describe", scene, "--brief"});
+        QVERIFY(process.waitForFinished(60000));
+        const QString text = process.readAllStandardOutput();
+        QVERIFY2(text.contains("Look at these first"), qPrintable(text));
+        QVERIFY2(text.contains("drawn in square tiles") && text.contains("built-in studio light"), qPrintable(text));
+        QVERIFY2(text.contains("exposure 1.5 stops"), qPrintable(text));
     }
 
     // What glows brightly puts the studio's light out in a new scene, a spark

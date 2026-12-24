@@ -84,15 +84,19 @@ Q3D.Node {
             Component {
                 id: sun
                 Q3D.DirectionalLight {
+                    readonly property real margin: lights.fit.sunMargin ?? 1
                     color: light.itemColor
                     brightness: light.itemStrength
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
                     shadowFactor: 75 + 25 * lights.shutIn
-                    shadowBias: light.edge
+                    shadowBias: light.edge * (lights.fine ? margin : 2 * margin - 1)
                     shadowMapFar: light.reach
                     pcfFactor: light.edge
                     softShadowQuality: Q3D.Light.PCF16
+                    // What is near the camera has pictures of its own, finer
+                    // than the one for all there is.
+                    csmNumSplits: lights.fine ? 2 : 0
                 }
             }
             Component {

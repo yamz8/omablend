@@ -1,0 +1,170 @@
+#include "gltfstage.h"
+
+#include <QJsonArray>
+#include <QtMath>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+
+#include "attributes.h"
+#include "depthoffield.h"
+#include "leftout.h"
+#include "lightlevel.h"
+#include "shownscene.h"
+
+namespace {
+double linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+
+// A float as the shortest decimal that reads back as it.
+double shortest(float value) {
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    return QByteArray(buffer, result.ptr - buffer).toDouble();
+}
+
+QJsonObject own(const QJsonObject &entry) { return entry.value("extras").toObject().value("omablend").toObject(); }
+
+// A number of ours in its range, or false for anything else.
+bool take(const QJsonObject &from, const char *name, double low, double high, float *value) {
+    const QJsonValue found = from.value(name);
+    if (!found.isDouble() || !(found.toDouble() >= low && found.toDouble() <= high))
+        return false;
+    *value = float(found.toDouble());
+    return true;
+}
+
+bool isHiddenForGood(const SceneObject &object) { return !object.inWindow() && !trackFor(object.tracks, Channel::Visible); }
+} // namespace
+
+QJsonObject gltfLight(const SceneObject &light) {
+    const QColor color = light.color.toRgb();
+    const bool sun = light.kind == u"sun";
+    const double lit = isHiddenForGood(light) ? 0 : light.strength;
+    QJsonObject kept{{"strength", shortest(light.strength)}, {"shadows", light.castsShadow}};
+    if (isHiddenForGood(light))
+        kept.insert("hidden", true);
+    const double intensity = sun ? M_PI * lit : M_PI * lit * LightLevel::fadeDistance2 / 2;
+    QJsonObject entry{{"name", light.name},
+                      {"type", sun ? QStringLiteral("directional") : light.kind},
+                      {"color", QJsonArray{linear(color.redF()), linear(color.greenF()), linear(color.blueF())}},
+                      {"intensity", intensity},
+                      {"extras", QJsonObject{{"omablend", kept}}}};
+    if (light.kind == u"spot") {
+        const double outer = std::min(qDegreesToRadians(double(light.spotAngle)) / 2, M_PI / 2);
+        entry.insert("spot", QJsonObject{{"innerConeAngle", outer * 0.75}, {"outerConeAngle", outer}});
+    }
+    return entry;
+}
+
+QJsonObject gltfCamera(const SceneObject &camera, float aspect) {
+    QJsonObject kept{{"active", camera.activeCamera}};
+    if (camera.focus > 0)
+        kept.insert("focus", shortest(camera.focus));
+    if (camera.blur > 0)
+        kept.insert("blur", shortest(camera.blur));
+    return {{"name", camera.name},
+            {"type", "perspective"},
+            {"perspective", QJsonObject{{"yfov", qDegreesToRadians(double(camera.fieldOfView))},
+                                        {"aspectRatio", shortest(aspect)},
+                                        {"znear", 0.05},
+                                        {"zfar", 10000}}},
+            {"extras", QJsonObject{{"omablend", kept}}}};
+}
+
+bool takeOwnLight(const QJsonObject &entry, SceneObject *light) {
+    const QJsonObject kept = own(entry);
+    if (!take(kept, "strength", 0, maxStrength, &light->strength))
+        return false;
+    light->castsShadow = kept.value("shadows").toBool(true);
+    light->visible = !kept.value("hidden").toBool(false);
+    return true;
+}
+
+bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
+    const QJsonObject kept = own(entry);
+    if (kept.isEmpty())
+        return false;
+    take(kept, "focus", minFocus, maxFocus, &camera->focus);
+    take(kept, "blur", 0, maxBlur, &camera->blur);
+    camera->activeCamera = kept.value("active").toBool(false);
+    return true;
+}
+
+QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
+    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched;
+    for (const SceneObject &object : objects) {
+        if (!object.wanted || object.tool)
+            continue;
+        if (object.kind == u"area") {
+            panels << object.name;
+            continue;
+        }
+        if (object.isLight()) {
+            if (object.kind != u"sun")
+                lamps << object.name;
+            if (isHiddenForGood(object))
+                dark << object.name;
+            if (!object.castsShadow)
+                unshadowed << object.name;
+        } else if (object.isCamera()) {
+            if (object.blur > 0 || trackFor(object.tracks, Channel::Blur))
+                blurred << object.name;
+        } else {
+            if (isHiddenForGood(object))
+                hidden << object.name;
+            if (object.material.layers.subsurface > 0)
+                inner << object.name;
+            for (const Attribute &attribute : object.mesh.attributes)
+                if (attribute.name != u"uv" && !attributes.contains(attribute.name))
+                    attributes << attribute.name;
+        }
+        QStringList keyed;
+        for (const Track &track : object.tracks) {
+            const Channel channel = track.channel;
+            const bool placed = channel == Channel::Position || channel == Channel::Rotation || channel == Channel::Scale;
+            if (channel == Channel::Visible && object.isLight())
+                switched << object.name;
+            else if (!placed && channel != Channel::Visible && channel != Channel::Active)
+                keyed << channelName(channel);
+        }
+        if (!keyed.isEmpty())
+            still << QStringLiteral("%1 (%2)").arg(object.name, keyed.join(", "));
+    }
+    QStringList said;
+    const auto say = [&](const QStringList &names, const QString &sentence) {
+        if (!names.isEmpty())
+            said << sentence.arg(namedShort(names));
+    };
+    say(panels, QStringLiteral("glTF has no area lights, so these are left out: %1. USD has them."));
+    say(still, QStringLiteral("glTF animates only place, turn and size; other keys are left out, and these stay as they are at rest: %1."));
+    say(switched, QStringLiteral("glTF can't switch a light on and off; keys on visible are left out, and these are always on: %1."));
+    if (const qsizetype cuts = cameraCuts(objects).size(); cuts > 0)
+        said << QStringLiteral("glTF has no cuts between cameras: %1 left out. The cameras are all there.")
+                    .arg(cuts == 1 ? QStringLiteral("1 cut is") : QStringLiteral("%1 cuts are").arg(cuts));
+    say(cutWhileMoving(objects), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
+    say(lamps, QStringLiteral("Lamps fade faster in glTF than here, by the square of the distance; they are as bright as here 3.2 units away, "
+                              "brighter nearer and down to half as bright farther off: %1."));
+    say(dark, QStringLiteral("Hidden lights are in the file with no light: %1."));
+    say(unshadowed, QStringLiteral("glTF can't say that a light casts no shadow: %1."));
+    say(blurred, QStringLiteral("glTF's cameras have no depth of field; focus and blur are kept for Omablend alone: %1."));
+    say(hidden, QStringLiteral("Hidden objects are in the file, where nothing hides them: %1."));
+    say(inner, QStringLiteral("glTF has no subsurface yet; it is kept for Omablend alone: %1."));
+    say(attributes, QStringLiteral("Attributes other than uv are left out: %1."));
+    return said;
+}
+
+QStringList gltfRehung(const QVector<SceneObject> &objects, const QVector<int> &rows, const QVector<int> &nodeIndex) {
+    const QVector<int> parents = parentRows(objects);
+    QStringList resized, missing;
+    for (int row : rows)
+        (nodeIndex[parents[row]] < 0 ? missing : resized) << objects[row].name;
+    QStringList said;
+    if (!resized.isEmpty())
+        said << QStringLiteral("glTF gives a parent's size to its children, so what has a parent whose size is animated, or that is hidden for a "
+                               "while, hangs from the next one above, or from nothing; it moves as it does here all the same: %1.")
+                    .arg(namedShort(resized));
+    if (!missing.isEmpty())
+        said << QStringLiteral("These have a parent that isn't in the file, and hang from the next one above, or from nothing: %1.")
+                    .arg(namedShort(missing));
+    return said;
+}

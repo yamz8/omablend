@@ -105,6 +105,9 @@ public:
     void setGpu(bool gpu);
     bool keepFrames() const { return m_keepFrames; }
     void setKeepFrames(bool keep);
+    // The size of the pictures that will be submitted, when it isn't the
+    // scene's: a part of its picture has another shape.
+    void setPictureSize(const QSize &size) { m_wantedSize = size; }
     // ffmpeg by default, found on PATH; a path is taken as it is.
     QString encoderProgram() const { return m_program; }
     void setEncoderProgram(const QString &program) { m_program = program; }
@@ -115,6 +118,7 @@ public:
     Mode mode() const { return m_mode; }
     int first() const { return m_first; }
     int last() const { return m_last; }
+    int frameTotal() const { return int(m_frames.size()); }
     // Every file the last finished run left: a sequence's frames, or a
     // video and, with keepFrames, its frames.
     QStringList writtenFiles() const { return m_written; }
@@ -132,6 +136,9 @@ public:
     Q_INVOKABLE bool startVideo(const QString &path);
     // The same for any range within Timing::minFrame..maxFrame.
     bool start(Mode mode, const QString &path, int first, int last);
+    // The same for some of its frames, in order and each once: a sequence only,
+    // as a video of frames far apart would run too fast to be the animation.
+    bool startFrames(const QString &path, const QList<int> &frames);
     // Stops at once, removes what the run wrote, and finishes as not ok.
     // A video's encode stops once ffmpeg has (finished() follows then).
     Q_INVOKABLE void cancel();
@@ -158,6 +165,7 @@ signals:
     void finished(bool ok);
 
 private:
+    bool startRun(Mode mode, const QString &path, const QList<int> &frames);
     void choose(Mode mode);
     void chosen(const QUrl &url);
     bool refuse(Problem problem, const QStringList &args = {});
@@ -182,11 +190,13 @@ private:
     QString m_pattern;
     int m_first = 0;
     int m_last = -1;
+    QList<int> m_frames;
     int m_frame = -1;
     // The frame asked for and not yet answered, or -1.
     int m_waiting = -1;
     int m_restoreFrame = 0;
     QSize m_size;
+    QSize m_wantedSize; // See setPictureSize().
     QColor m_background;
     int m_fps = 24;
     double m_encodeProgress = 0;

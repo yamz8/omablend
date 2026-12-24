@@ -1,0 +1,77 @@
+{
+  "name": "Dial marks",
+  "about": "Marks round a circle facing +Y, every so many of them longer: a clock, a gauge, a knob.",
+  "inputs": {
+    "count": {
+      "value": 60,
+      "least": 1,
+      "most": 2000,
+      "about": "how many marks",
+      "whole": true
+    },
+    "long": {
+      "value": 5,
+      "least": 1,
+      "most": 1000,
+      "about": "every so many is a long one",
+      "whole": true
+    },
+    "radius": {
+      "value": 1,
+      "least": 0.001,
+      "most": 1000,
+      "about": "to the outer end of the marks"
+    },
+    "length": {
+      "value": 0.06,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "of a short mark"
+    },
+    "width": {
+      "value": 0.012,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "of a short mark"
+    },
+    "height": {
+      "value": 0.01,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "how far they stand up"
+    },
+    "degrees": {
+      "value": 360,
+      "least": 1,
+      "most": 360,
+      "about": "how far round they go"
+    }
+  },
+  "nodes": {
+    "mark": {
+      "node": "cube",
+      "at": [
+        0,
+        0.5,
+        -0.5
+      ]
+    },
+    "ring": {
+      "node": "circle",
+      "count": "count",
+      "radius": "radius",
+      "degrees": "degrees"
+    },
+    "marks": {
+      "node": "copy",
+      "of": "mark",
+      "on": "ring",
+      "size": [
+        "width * if(index % long, 1, 2)",
+        "height",
+        "length * if(index % long, 1, 2)"
+      ]
+    }
+  },
+  "result": "marks"
+}

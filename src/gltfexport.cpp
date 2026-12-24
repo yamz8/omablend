@@ -13,6 +13,8 @@
 
 #include "gltfanim.h"
 #include "gltflayers.h"
+#include "gltfnest.h"
+#include "gltfstage.h"
 #include "likemeshes.h"
 #include "sceneimage.h"
 #include "textureexport.h"
@@ -76,10 +78,10 @@ QJsonArray samplers(bool clamps) {
     return both;
 }
 
-Gltf gltfOf(const QVector<SceneObject> &objects) {
+Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     GltfCounts counted;
     QByteArray bin;
-    QJsonArray nodes, meshes, accessors, views, materials, roots, images, textures;
+    QJsonArray nodes, meshes, accessors, views, materials, roots, images, textures, lights, cameras;
     // One material for each distinct colour and material together.
     QHash<QString, int> materialOf;
     bool emissiveStrength = false;
@@ -152,6 +154,19 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                          {"rotation", QJsonArray{double(rotation.x()), double(rotation.y()), double(rotation.z()),
                                                  double(rotation.scalar())}},
                          {"scale", toArray(object.scale)}};
+        // Neither has a shape: the node says where it is, and which it is.
+        if (object.isLight() || object.isCamera()) {
+            if (object.isLight()) {
+                node.insert("extensions", QJsonObject{{"KHR_lights_punctual", QJsonObject{{"light", int(lights.size())}}}});
+                lights << gltfLight(object);
+            } else {
+                node.insert("camera", int(cameras.size()));
+                cameras << gltfCamera(object, aspect);
+            }
+            roots << int(nodes.size());
+            nodes << node;
+            continue;
+        }
         ++counted.objects;
 
         // A mirroring scale needs nothing here: glTF has the viewer wind a
@@ -312,6 +327,8 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
         nodes << node;
     }
     counted.materials = int(materials.size());
+    counted.lights = int(lights.size());
+    counted.cameras = int(cameras.size());
 
     // glTF forbids empty lists, so what the scene doesn't have is left out.
     QJsonObject scene;
@@ -325,6 +342,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
             root.insert(key, list);
     };
     put("nodes", nodes);
+    put("cameras", cameras);
     put("meshes", meshes);
     put("materials", materials);
     put("textures", textures);
@@ -334,6 +352,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
     put("accessors", accessors);
     put("bufferViews", views);
     QJsonArray extensions;
+    if (!lights.isEmpty()) {
+        extensions << "KHR_lights_punctual";
+        root.insert("extensions", QJsonObject{{"KHR_lights_punctual", QJsonObject{{"lights", lights}}}});
+    }
     if (emissiveStrength)
         extensions << "KHR_materials_emissive_strength";
     if (glass)
@@ -345,6 +367,12 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
     if (!bin.isEmpty())
         root.insert("buffers", QJsonArray{QJsonObject{{"byteLength", int(bin.size())}}});
     return {root, bin, counted};
+}
+
+// glTF has no light that shines from a surface, so an area light has no node:
+// a point light in its place would light the scene otherwise than here.
+bool hasNode(const SceneObject &object) {
+    return object.isExported() || (object.wanted && ((object.isLight() && object.kind != u"area") || object.isCamera()));
 }
 
 QByteArray packGlb(const QJsonObject &root, QByteArray bin) {
@@ -370,27 +398,43 @@ QByteArray packGlb(const QJsonObject &root, QByteArray bin) {
 }
 } // namespace
 
-QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
-    const Gltf gltf = gltfOf(objects);
+QVector<SceneObject> gltfObjects(const QVector<SceneObject> &objects) {
+    QVector<SceneObject> written;
+    for (const SceneObject &object : objects)
+        if (hasNode(object))
+            written << object;
+    return written;
+}
+
+QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts, float aspect) {
+    Gltf gltf = gltfOf(objects, aspect);
     if (counts)
         *counts = gltf.counts;
+    nameMaterials(&gltf.json);
+    nestNodes(&gltf.json, &gltf.bin, objects);
     return packGlb(gltf.json, gltf.bin);
 }
 
-QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timing, GltfCounts *counts) {
-    Gltf gltf = gltfOf(meshObjects(objects));
-    // The motion is worked out over every object, so a mesh carried by a
-    // keyed light, camera or empty parent moves; only the objects written
-    // as nodes, the meshes in list order, get channels.
+QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timing, GltfCounts *counts, float aspect, QStringList *leftOut) {
+    Gltf gltf = gltfOf(gltfObjects(objects), aspect);
+    if (leftOut)
+        *leftOut = gltfLeftOut(objects);
+    QVector<int> nodeIndex;
+    int next = 0;
+    for (const SceneObject &object : objects)
+        nodeIndex << (hasNode(object) ? next++ : -1);
+    // The motion is worked out over every object, so one carried by a parent
+    // that isn't in the file moves; only those that are, in list order, get
+    // channels.
     if (isAnimated(objects)) {
-        QVector<int> nodeIndex;
-        int next = 0;
-        for (const SceneObject &object : objects)
-            nodeIndex << (object.isExported() ? next++ : -1);
         gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing);
         if (gltf.counts.animated > 0)
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
     }
+    nameMaterials(&gltf.json);
+    const QVector<int> rehung = nestNodes(&gltf.json, &gltf.bin, objects, nodeIndex);
+    if (leftOut)
+        *leftOut += gltfRehung(objects, rehung, nodeIndex);
     if (counts)
         *counts = gltf.counts;
     return packGlb(gltf.json, gltf.bin);

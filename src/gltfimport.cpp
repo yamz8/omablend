@@ -2,6 +2,7 @@
 
 #include "attributes.h"
 #include "gltflayers.h"
+#include "gltfstage.h"
 #include "importimages.h"
 #include "importparts.h"
 #include "texcoords.h"
@@ -14,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QUrl>
 #include <QtEndian>
 #include <QtMath>
@@ -330,7 +332,15 @@ bool Reader::read(const QString &path) {
     if (!placeNodes(&order))
         return false;
 
+    QHash<int, int> firstOf; // The first object each node with any became.
+    QVector<int> nodeOf;     // And each object's node.
     for (int index : std::as_const(order)) {
+        const qsizetype had = objects.size();
+        const auto told = qScopeGuard([&] {
+            if (objects.size() > had)
+                firstOf.insert(index, int(had));
+            nodeOf.resize(objects.size(), index);
+        });
         const QJsonObject node = m_nodes[index].toObject();
         const QString where = QString("its node %1").arg(index);
         const QString name = node.value("name").toString().trimmed();
@@ -356,6 +366,19 @@ bool Reader::read(const QString &path) {
         return false;
     }
     balanceLights(&objects, m_intensities);
+    // Each hangs from the nearest above it in the file that became an object,
+    // by its row counted from 1.
+    QHash<int, int> above;
+    for (int index : std::as_const(order))
+        for (const QJsonValue &child : m_nodes[index].toObject().value("children").toArray())
+            above.insert(child.toInt(-1), index);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        int up = above.value(nodeOf[row], -1);
+        for (qsizetype steps = 0; up >= 0 && !firstOf.contains(up) && steps <= order.size(); ++steps)
+            up = above.value(up, -1);
+        if (up >= 0 && firstOf.contains(up))
+            objects[row].parent = firstOf.value(up) + 1;
+    }
     return true;
 }
 
@@ -1257,6 +1280,10 @@ bool Reader::addCamera(const QJsonObject &camera, const QString &name, const Pla
     const double fov = camera.value("perspective").toObject().value("yfov").toDouble(NAN);
     if (std::isfinite(fov))
         object.fieldOfView = std::clamp(float(std::round(qRadiansToDegrees(fov) * 1e4) / 1e4), minFieldOfView, maxFieldOfView);
+    // What our own export kept of it. A scene has one active camera at most.
+    takeOwnCamera(camera, &object);
+    object.activeCamera = object.activeCamera
+        && std::none_of(objects.cbegin(), objects.cend(), [](const SceneObject &other) { return other.activeCamera; });
     objects << object;
     return true;
 }
@@ -1281,6 +1308,12 @@ void Reader::addLight(const QJsonObject &light, const QString &name, const Place
         // glTF's is from the middle to the edge, the scene's edge to edge.
         const double half = light.value("spot").toObject().value("outerConeAngle").toDouble(M_PI / 4);
         object.spotAngle = std::clamp(float(std::round(qRadiansToDegrees(half) * 2e4) / 1e4), minSpotAngle, maxSpotAngle);
+    }
+    // One of our own says how strong it was; the others only mean something
+    // beside each other.
+    if (takeOwnLight(light, &object)) {
+        objects << object;
+        return;
     }
     const double intensity = light.value("intensity").toDouble(1);
     m_intensities << QPair<int, double>{int(objects.size()), std::clamp(intensity, 0.0, farthest)};

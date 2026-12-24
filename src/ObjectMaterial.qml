@@ -20,6 +20,9 @@ Q3D.PrincipledMaterial {
     property real emission: 0
     property real transmission: 0
     property real ior: 1.5
+    // Whether glass is seen through in the solid view as well, as a pane
+    // that is mostly not there: look draws it so, to show what is behind it.
+    property bool glassClear: false
     property real clearcoat: 0
     property real clearcoatRoughness: 0
     // The object's itemTexture: {"image", "normal", "roughness"} as paths
@@ -56,7 +59,7 @@ Q3D.PrincipledMaterial {
     clearcoatFresnelPower: 0.14
     clearcoatFresnelScale: 2.3
     clearcoatFresnelBias: -0.2
-    opacity: viewMode === "wireframe" ? 0 : 1
+    opacity: viewMode === "wireframe" ? 0 : viewMode === "solid" && glassClear ? 1 - 0.75 * transmission : 1
     // A plane is seen from below as well.
     cullMode: Q3D.Material.NoCulling
 

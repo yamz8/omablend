@@ -2,6 +2,7 @@
 
 #include <QMatrix4x4>
 #include <QQuaternion>
+#include <QRectF>
 #include <QVector>
 #include <optional>
 
@@ -60,6 +61,9 @@ struct Eye {
     // The lens's width, 0 for none, and the distance that is sharp, 0 for
     // that of what is in the middle of the picture.
     float blur = 0, focus = 0;
+    // The part of the picture that is drawn, as shares of it (see
+    // pictureregion.h).
+    QRectF region{0, 0, 1, 1};
 
     static Eye of(const SceneObject &camera, const QVector<SceneObject> &shown);
 };

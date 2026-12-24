@@ -4,6 +4,7 @@
 #include <QQuaternion>
 #include <QSaveFile>
 #include <QtEndian>
+#include <algorithm>
 #include <cstring>
 
 #include "meshes.h"
@@ -26,8 +27,9 @@ void append(QByteArray *bytes, const QVector3D &v) {
 QVector3D zUp(const QVector3D &v) { return {v.x(), -v.z(), v.y()}; }
 } // namespace
 
-QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles) {
+QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles, float scale, QVector3D *size) {
     QByteArray facets;
+    QVector3D low, high;
     quint32 count = 0;
     for (const SceneObject &object : objects) {
         // Scale, then rotate, then translate, as Qt Quick 3D's Node does.
@@ -42,15 +44,20 @@ QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles) {
         for (qsizetype t = 0; t + 2 < mesh.indices.size(); t += 3) {
             QVector3D corners[3];
             for (int c = 0; c < 3; ++c)
-                corners[c] = zUp(model.map(mesh.positions[mesh.indices[t + c]]));
+                corners[c] = zUp(model.map(mesh.positions[mesh.indices[t + c]])) * scale;
             if (mirrored)
                 std::swap(corners[1], corners[2]);
             // The facet's own normal, from where its corners ended up; zero
             // for one squashed flat, which readers take as "work it out".
             const QVector3D cross = QVector3D::crossProduct(corners[1] - corners[0], corners[2] - corners[0]);
             append(&facets, unitVector(cross));
-            for (const QVector3D &corner : corners)
+            for (const QVector3D &corner : corners) {
                 append(&facets, corner);
+                for (int i = 0; i < 3; ++i) {
+                    low[i] = count == 0 && &corner == corners ? corner[i] : std::min(low[i], corner[i]);
+                    high[i] = count == 0 && &corner == corners ? corner[i] : std::max(high[i], corner[i]);
+                }
+            }
             facets.append(2, '\0'); // No attributes.
             ++count;
         }
@@ -61,11 +68,15 @@ QByteArray stlBytes(const QVector<SceneObject> &objects, int *triangles) {
     stl += facets;
     if (triangles)
         *triangles = int(count);
+    if (size)
+        *size = high - low;
     return stl;
 }
 
-bool writeStl(const QVector<SceneObject> &objects, const QString &path, QString *detail) {
-    const QByteArray data = stlBytes(objects);
+bool writeStl(const QVector<SceneObject> &objects, const QString &path, QString *detail) { return writeStl(objects, path, 1, detail); }
+
+bool writeStl(const QVector<SceneObject> &objects, const QString &path, float scale, QString *detail) {
+    const QByteArray data = stlBytes(objects, nullptr, scale);
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {

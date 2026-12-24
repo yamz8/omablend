@@ -4,6 +4,8 @@
 #include <QJsonObject>
 
 #include "agentcommands.h"
+#include "builtinrecipes.h"
+#include "recipe.h"
 #include "backend.h"
 #include "cuts.h"
 #include "environment.h"
@@ -40,6 +42,11 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
         if (object.mesh.text)
             if (const QString wrong = textWarning(*object.mesh.text); !wrong.isEmpty())
                 list << nameOf(object) + "'s text: " + wrong;
+        const QStringList said = recipeTroubles(object);
+        for (qsizetype i = 0; i < said.size(); ++i)
+            if (!said[i].isEmpty())
+                list << QString("%1's modifier %2 does nothing: the recipe \"%3\" can't be made: %4")
+                            .arg(nameOf(object)).arg(i).arg(object.modifiers[i].recipe->name, said[i]);
         if (cutBy(object).isEmpty())
             continue;
         const QVector<ModifierTrouble> troubles = modifierTroubles(object);
@@ -59,6 +66,66 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
 } // namespace sceneops
 
 namespace {
+
+// The recipe a field names or holds.
+std::shared_ptr<const Recipe> recipeFrom(const Run &run, const QJsonValue &value, QString *error) {
+    if (value.isObject()) {
+        const auto recipe = Recipe::read(value, error);
+        // Two that differ can't have one name in a scene: changing "the
+        // stairs" would mean either.
+        if (const auto known = recipe ? run.backend.recipeNamed(recipe->name) : nullptr; known && *known != *recipe) {
+            *error = QString("recipe: the scene has another called \"%1\": give this one another name, or change that one with the recipe operation")
+                         .arg(recipe->name);
+            return nullptr;
+        }
+        return recipe;
+    }
+    const QString name = value.toString();
+    if (const auto recipe = name.startsWith("builtin:") ? builtinrecipes::named(name) : run.backend.recipeNamed(name))
+        return recipe;
+    *error = QString("recipe: there is no recipe \"%1\"; there are builtin:%2, and those the scene's objects wear, by name")
+                 .arg(name, builtinrecipes::names().join(", builtin:"));
+    return nullptr;
+}
+
+// A recipe's own numbers and objects, those named; null puts one back.
+bool setInputs(Run &run, int id, int index, const QJsonObject &inputs, QString *error) {
+    const std::shared_ptr<const Recipe> recipe = run.object(id).modifiers[index].recipe;
+    for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+        const RecipeInput *input = recipe->input(it.key());
+        if (!input) {
+            QStringList names;
+            for (const RecipeInput &one : recipe->inputs)
+                names << one.name;
+            *error = QString("inputs: the recipe \"%1\" has no input \"%2\"; it has %3")
+                         .arg(recipe->name, it.key(), names.isEmpty() ? QString("none") : names.join(", "));
+            return false;
+        }
+        if (input->kind == RecipeInput::Object) {
+            int with = -1;
+            if (!it.value().isNull()) {
+                with = run.resolve(it.value(), "inputs." + it.key(), error);
+                if (with < 0 || !canCutBy(run, id, with, error))
+                    return false;
+            }
+            run.backend.setRecipeObject(id, index, it.key(), with);
+            continue;
+        }
+        if (it.value().isString()) {
+            *error = QString("inputs: %1 is a number, not \"%2\"").arg(it.key(), it.value().toString());
+            return false;
+        }
+        const double number = it.value().toDouble(input->value);
+        if (input->fitted(number) != number) {
+            *error = QString("inputs: %1 is %2 from %3 to %4, not %5")
+                         .arg(it.key(), input->whole ? QString("a whole number") : QString("a number"))
+                         .arg(input->least).arg(input->most).arg(number);
+            return false;
+        }
+        run.backend.setRecipeNumber(id, index, it.key(), number);
+    }
+    return true;
+}
 
 // A modifier's fields set on the one at index, which is of type.
 bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, QString *error) {
@@ -94,6 +161,26 @@ bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, Q
         backend.setBooleanHow(id, index, fields.value("how").toString());
     if (fields.contains("keep"))
         backend.setBooleanKeep(id, index, fields.value("keep").toBool());
+    if (fields.contains("recipe") && !run.object(id).modifiers[index].recipe)
+        return false;
+    if (fields.contains("recipe")) {
+        const auto recipe = recipeFrom(run, fields.value("recipe"), error);
+        if (!recipe)
+            return false;
+        backend.setRecipe(id, index, recipe);
+    }
+    if (fields.contains("inputs") && !setInputs(run, id, index, fields.value("inputs").toObject(), error))
+        return false;
+    if (fields.contains("shows")) {
+        const std::shared_ptr<const Recipe> recipe = run.object(id).modifiers[index].recipe;
+        const QString node = fields.value("shows").toString();
+        if (!recipe->shapes().contains(node)) {
+            *error = QString("shows: the recipe \"%1\" has no node \"%2\" that makes a mesh; it has %3")
+                         .arg(recipe->name, node, recipe->shapes().join(", "));
+            return false;
+        }
+        backend.setRecipeShows(id, index, node);
+    }
     if (fields.contains("enabled"))
         backend.setModifierEnabled(id, index, fields.value("enabled").toBool());
     return true;
@@ -123,12 +210,41 @@ int addModifier(Run &run, int id, const QJsonObject &fields, QString *error) {
         rest.remove("with");
         return configureModifier(run, id, index, rest, error) ? index : -1;
     }
+    if (fields.value("type").toString() == "recipe") {
+        const auto recipe = recipeFrom(run, fields.value("recipe"), error);
+        const int index = recipe ? run.backend.addRecipe(id, recipe) : -1;
+        QJsonObject rest = fields;
+        rest.remove("recipe");
+        return index >= 0 && configureModifier(run, id, index, rest, error) ? index : -1;
+    }
     const int index = run.backend.addModifier(id, fields.value("type").toString());
     if (index < 0) {
         *error = QString("%1 can't take %2 modifier").arg(nameOf(object), withArticle(fields.value("type").toString()));
         return -1;
     }
     return configureModifier(run, id, index, fields, error) ? index : -1;
+}
+
+bool applyRecipeOp(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
+    const auto recipe = Recipe::read(op.value("recipe"), error);
+    if (!recipe)
+        return false;
+    for (const SceneObject &object : QVector<SceneObject>(run.stored())) {
+        bool wears = false;
+        for (int i = 0; i < object.modifiers.size(); ++i)
+            if (object.modifiers[i].recipe && object.modifiers[i].recipe->name == recipe->name) {
+                run.backend.setRecipe(object.id, i, recipe);
+                wears = true;
+            }
+        if (wears)
+            outcome->ids << object.id;
+    }
+    if (outcome->ids.isEmpty()) {
+        *error = QString("no object wears a recipe called \"%1\"; put it on one with a modifier of type recipe").arg(recipe->name);
+        return false;
+    }
+    reportTroubles(run, outcome->ids, outcome);
+    return true;
 }
 
 bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
@@ -195,6 +311,12 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                         *error += QString(": %1 does nothing, as %2")
                                       .arg(i == index ? QString("it") : QString("modifier %1").arg(i),
                                            troubleText(troubles[i], with < 0 ? QString() : run.object(with).name));
+                        break;
+                    }
+                const QStringList said = recipeTroubles(before);
+                for (int i = 0; i <= index && i < said.size(); ++i)
+                    if (!said[i].isEmpty()) {
+                        *error += QString(": the recipe \"%1\" can't be made: %2").arg(before.modifiers[i].recipe->name, said[i]);
                         break;
                     }
                 return false;

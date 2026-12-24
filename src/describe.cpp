@@ -17,6 +17,7 @@
 #include "depthoffield.h"
 #include "describeparts.h"
 #include "modifiers.h"
+#include "scenefile.h"
 #include "shownscene.h"
 #include "studiokey.h"
 
@@ -196,27 +197,25 @@ namespace {
 QString refPlain(const QVector<SceneObject> &objects, int row) { return QString("%1 [%2]").arg(objects[row].name).arg(row); }
 
 const QString relationsMethod =
-    "A separating-axis test, part by part (each connected piece of an object's evaluated mesh), on the convex hulls "
-    "of the parts of each pair of visible objects with a mesh, along the scene's axes and diagonals, the parts' face "
-    "normals (an even sample of them for parts with many faces, more so in scenes with many close pairs; such a "
-    "pair says sampled) and the cross products of their edge directions when they have few, which is exact for "
-    "convex flat-faced parts such as boxes and array-built pieces, while a part that is not convex (a torus, an "
-    "L-shaped mesh) counts as its hull and a round one as its faces, so things can read as touching or overlapping "
-    "when they only come close, never the other way round. Two objects touch when they are within the smaller of "
-    "their two tolerances: each object's is a fiftieth of its longest side, and at most the one given here.";
+    "Part by part (each connected piece of an object's evaluated mesh), for each pair of visible objects with a "
+    "mesh. Two parts that are their own convex hulls (boxes, balls, cylinders, array-built pieces) are parted by a "
+    "separating-axis test, which is exact for flat-sided ones; every other pair, hollow, bent or round, by the parts' "
+    "own triangles: they touch where those come within the tolerance, and overlap where one is deeper than that "
+    "inside the other. A pair that says byHull has a part of too many triangles to go through, and counts it as its "
+    "hull, full where it is hollow. Two objects touch when they are within the smaller of their two tolerances: "
+    "each object's is a fiftieth of its longest side, and at most the one given here.";
 
 const QString depthMeans =
     "How far one of the two would have to move to come clear, along the axis where they overlap least: for boxes "
-    "the smallest side of their overlap, for something sunk through a plane how deep it is sunk; where is the "
-    "overlap of the two parts' boxes.";
+    "the smallest side of their overlap, for something sunk through a plane how deep it is sunk; for hollow and "
+    "bent shapes the least of the straight, slanting and square ways out. where is the box round where they meet.";
 
 const QString supportMethod =
-    "onFloor: the object's lowest point is within its tolerance of y = 0. restsOn: a part of it has its lowest "
-    "point within the tolerance (the smaller of the two objects') of the highest point of a part of another visible object, where the two meet seen "
-    "from above. below and above: the nearest part of another visible object (or the floor) under its lowest "
-    "point and over its highest, where they meet seen from above, with the gap between (negative when sunk into "
-    "it by less than half its height). Each part is judged by its highest and lowest level only, so something on "
-    "a lower level of a one-piece mesh (the seat of a chair made as one piece) reads as floating over it.";
+    "onFloor: the object's lowest point is within its tolerance of y = 0. restsOn: a part of it stands within the "
+    "tolerance (the smaller of the two objects') on another visible object, at the other's highest level or, where "
+    "either is hollow or bent, anywhere on its surface: a vase in a tray, a cushion on a chair's seat. below and "
+    "above: the nearest part of another visible object (or the floor) straight under its lowest points and over its "
+    "highest, with the gap between (negative when sunk into it by less than half its height).";
 
 } // namespace
 
@@ -234,6 +233,17 @@ QJsonArray collectionsReport(const QVector<SceneObject> &stored, const Collectio
                             {"visible", !hidden.contains(collection.key)},
                             {"objects", inside.value(collection.key)}};
     return list;
+}
+
+DescribeOptions describeOptions(const Backend &backend) {
+    DescribeOptions options;
+    options.renderWidth = backend.renderWidth();
+    options.renderHeight = backend.renderHeight();
+    options.environment = backend.environment();
+    options.view = backend.renderSettings().view;
+    options.collections = backend.collections();
+    options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
+    return options;
 }
 
 QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timing, int frame, const QString &file,
@@ -269,30 +279,17 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
 
     // What touches what, among the visible meshes, the pairs near enough
     // by their boxes found first to share the time out between them.
-    QVector<QPair<int, int>> near;
-    double candidates = 0;
-    for (int i = 0; i < meshRows.size(); ++i) {
-        for (int j = i + 1; j < meshRows.size(); ++j) {
-            const int a = meshRows[i], b = meshRows[j];
-            if (boxGap(shapes[a].box, shapes[b].box) > toleranceOf(shapes[a], shapes[b]))
-                continue;
-            near << qMakePair(a, b);
-            // Counted whether listed or not, so a pair gets the same
-            // answer with --object as without.
-            candidates += candidatePairs(shapes[a], shapes[b]);
-        }
-    }
-    const double pairBudget = std::clamp(sceneBudget / std::max(1.0, candidates), minPairBudget, maxPairBudget);
+    const QVector<QPair<int, int>> near = nearPairs(shapes, meshRows);
+    const QVector<PairContact> contacts = contactsAmong(shapes, near, listed);
     QJsonArray overlaps, touching;
     QVector<QVector<int>> resting(count);
-    for (const auto &[a, b] : std::as_const(near)) {
-        if (restsOn(shapes[a], shapes[b]))
+    for (int i = 0; i < near.size(); ++i) {
+        const auto [a, b] = near[i];
+        if (contacts[i].aOnB)
             resting[a] << b;
-        if (restsOn(shapes[b], shapes[a]))
+        if (contacts[i].bOnA)
             resting[b] << a;
-        if (!listed[a] && !listed[b])
-            continue;
-        PairResult pair = compare(shapes[a], shapes[b], pairBudget);
+        PairResult pair = contacts[i].result;
         // One that has cut its own place in the other fills it, whatever
         // their hulls say.
         if (pair.contact == Contact::Overlapping && (hasCutOut(stored, shown[a], b) || hasCutOut(stored, shown[b], a)))
@@ -300,6 +297,10 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         QJsonObject entry{{"a", ref(stored, a)}, {"b", ref(stored, b)}, {"where", boxJson(pair.where)}};
         if (pair.sampled)
             entry.insert("sampled", true);
+        if (pair.byHull)
+            entry.insert("byHull", true);
+        if (madeWith(stored[a], stored[b]))
+            entry.insert("madeWith", true);
         if (pair.contact == Contact::Overlapping) {
             entry.insert("depth", clean(pair.depth));
             overlaps << entry;
@@ -309,6 +310,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     }
     for (QVector<int> &rows : resting)
         std::sort(rows.begin(), rows.end());
+    const QVector<Support> supports = supportsOf(shapes, meshRows, listed);
 
     // The camera renders are made from: the one marked, or else the first.
     int cameraRow = -1;
@@ -428,40 +430,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             const float bottom = shape.box.min.y();
             entry.insert("onFloor", std::abs(bottom) <= shape.tolerance);
             entry.insert("tolerance", clean(shape.tolerance));
-            const float top = shape.box.max.y();
-            // What is nearest under its lowest point, where the two meet
-            // seen from above: the floor, or a part of another visible
-            // object whose top is at or under it, or that it is sunk into.
-            // An object level with the floor (a floor plane) is named
-            // rather than the floor itself.
-            float belowGap = bottom;
-            int belowRow = -1;
-            float aboveGap = inf;
-            int aboveRow = -1;
-            for (int other : std::as_const(meshRows)) {
-                if (other == row)
-                    continue;
-                const float tol = toleranceOf(shape, shapes[other]);
-                for (const Part &part : shapes[other].parts) {
-                    const float under = bottom - part.box.max.y();
-                    // Sunk counts while most of it stands out above: a shelf
-                    // run through the legs isn't sunk into them.
-                    const float half = (top - bottom) / 2;
-                    const bool sunk = under < -tol && -under < half && part.box.min.y() < top;
-                    if ((under >= -tol || sunk) && patchesMeet(shape.bottom, part.top, tol)
-                        && (std::abs(under) < std::abs(belowGap) - 1e-5f
-                            || (belowRow < 0 && std::abs(under) <= std::abs(belowGap) + 1e-5f))) {
-                        belowGap = under;
-                        belowRow = other;
-                    }
-                    const float over = part.box.min.y() - top;
-                    const bool poked = over < -tol && -over < half && part.box.max.y() > bottom;
-                    if ((over >= -tol || poked) && std::abs(over) < std::abs(aboveGap) && patchesMeet(shape.top, part.bottom, tol)) {
-                        aboveGap = over;
-                        aboveRow = other;
-                    }
-                }
-            }
+            // What is nearest under its lowest points: the floor, or a part
+            // of another visible object, or one that it is sunk into.
+            const Support &support = supports[row];
+            const float belowGap = support.belowGap, aboveGap = support.aboveGap;
+            const int belowRow = support.below, aboveRow = support.above;
             entry.insert("below", QJsonObject{{"gap", clean(belowGap)},
                                               {"object", belowRow >= 0 ? QJsonValue(ref(stored, belowRow)) : QJsonValue()},
                                               {"floor", belowRow < 0}});
@@ -630,6 +603,10 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             keys += int(track.keys.size());
     }
 
+    QJsonArray cuts;
+    for (const auto &[frame, row] : cameraCuts(stored))
+        cuts << QJsonObject{{"frame", frame}, {"camera", QJsonObject{{"index", row}, {"name", stored[row].name}}}};
+
     // What an agent would want pointed out.
     QJsonArray warnings;
     for (const QString &unknown : options.unknownFields)
@@ -682,9 +659,14 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                 bool in = true;
                 for (int i = 0; i < 3; ++i)
                     in = in && frustum.position[i] > part.box.min[i] + tol && frustum.position[i] < part.box.max[i] - tol;
+                // In its box is not yet in it: in a hollow one, or beside a
+                // backdrop, the camera sees all there is.
+                const TriangleTree *surface = in ? surfaceOf(shapes[row], part) : nullptr;
+                if (surface && !surface->holds(frustum.position))
+                    continue;
                 if (in) {
                     warnings << warning("camera-inside",
-                                        QString("The camera %1 is inside the box of %2.").arg(refPlain(stored, cameraRow), refPlain(stored, row)),
+                                        QString("The camera %1 is inside %2.").arg(refPlain(stored, cameraRow), refPlain(stored, row)),
                                         QJsonArray{ref(stored, cameraRow), ref(stored, row)});
                     break;
                 }
@@ -703,6 +685,14 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                          missing.value("path").toString(), missing.value("status").toString()),
                                 QJsonArray{ref(stored, row)});
         }
+        const QJsonArray pixels = report.toObject().value("pixels").toArray();
+        const double shape = pixels.size() == 2 ? pixels[0].toDouble() / pixels[1].toDouble() : 1;
+        if (stored[row].material.texture.fit == TextureFit::Stretch && std::max(shape, 1 / shape) > 1.05)
+            warnings << warning("image-squeezed",
+                                QString("%1's image is %2 x %3 pixels and is drawn in square tiles. \"fit\" in its texture: \"face\" lays it "
+                                        "once over its broadest side, \"keep\" repeats it in its own proportions.")
+                                    .arg(refPlain(stored, row)).arg(pixels[0].toInt()).arg(pixels[1].toInt()),
+                                QJsonArray{ref(stored, row)});
     }
     QVector<float> largest;
     for (int row : std::as_const(meshRows)) {
@@ -753,6 +743,13 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (stored[row].mesh.text)
             if (const QString wrong = textWarning(*stored[row].mesh.text); !wrong.isEmpty())
                 warnings << warning("text", QString("%1's text: %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
+        const QStringList said = recipeTroubles(shown[row]);
+        for (qsizetype i = 0; i < said.size(); ++i)
+            if (!said[i].isEmpty())
+                warnings << warning("recipe",
+                                    QString("%1's modifier %2, the recipe \"%3\", can't be made: %4.")
+                                        .arg(refPlain(stored, row)).arg(i).arg(stored[row].modifiers[i].recipe->name, said[i]),
+                                    QJsonArray{ref(stored, row)});
         if (!cutBy(stored[row]).isEmpty()) {
             const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
             for (qsizetype i = 0; i < troubles.size(); ++i) {
@@ -835,6 +832,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                   {"last", timing.last},
                                   {"fps", timing.fps},
                                   {"animatedObjects", animatedObjects},
-                                  {"keys", keys}}},
+                                  {"keys", keys},
+                                  {"cuts", cuts}}},
         {"warnings", warnings}};
 }

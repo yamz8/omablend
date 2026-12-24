@@ -1505,9 +1505,10 @@ private slots:
 
     void glbCarriesTheAnimation() {
         // A cube keyed along X, a sphere at rest, and a cone parented to a
-        // sun keyed upwards: the cube and the carried cone move, so each has
-        // its translation, rotation and scale baked a key per frame; the
-        // sphere and the sun (no node in the file) have none.
+        // sun keyed upwards: the cube and the sun move, so each has its
+        // translation, rotation and scale baked a key per frame. The cone hangs
+        // from the sun's node, which carries it, so it needs no keys, and the
+        // sphere and the camera have none.
         QTemporaryDir dir;
         const QString scene = dir.filePath("moving.omablend");
         // The fields every object must have, around those given.
@@ -1539,18 +1540,20 @@ private slots:
         QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
         QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
 
-        // The nodes are the meshes at rest, as an unanimated export has them.
+        // The nodes are the objects at rest, as an unanimated export has them,
+        // the cone's place told from the sun's.
         const QJsonArray nodes = glb.json.value("nodes").toArray();
-        QCOMPARE(nodes.size(), 3);
-        QCOMPARE(nodes[2].toObject().value("name").toString(), QString("Cone"));
-        const QJsonArray coneRest = nodes[2].toObject().value("translation").toArray();
-        QCOMPARE(coneRest, (QJsonArray{1, 0, 0}));
+        QCOMPARE(nodes.size(), 5);
+        QCOMPARE(nodes[3].toObject().value("name").toString(), QString("Cone"));
+        const QJsonArray coneRest = nodes[3].toObject().value("translation").toArray();
+        QCOMPARE(coneRest, (QJsonArray{1, -2, 0}));
+        QCOMPARE(nodes[2].toObject().value("children").toArray(), QJsonArray{3});
 
         const QJsonArray animations = glb.json.value("animations").toArray();
         QCOMPARE(animations.size(), 1);
         const QJsonObject animation = animations[0].toObject();
         const QJsonArray channels = animation.value("channels").toArray();
-        QCOMPARE(channels.size(), 6);
+        QCOMPARE(channels.size(), 3 + 2);
         QSet<int> targets;
         for (const QJsonValue &c : channels)
             targets << c.toObject().value("target").toObject().value("node").toInt();
@@ -1568,20 +1571,20 @@ private slots:
             }
             return QJsonObject();
         };
-        const QJsonObject coneMove = outputOf(2, "translation");
-        const QJsonObject input = accessors[coneMove.value("input").toInt()].toObject();
+        const QJsonObject sunMove = outputOf(2, "translation");
+        const QJsonObject input = accessors[sunMove.value("input").toInt()].toObject();
         QCOMPARE(input.value("count").toInt(), 24);
         QCOMPARE(float(input.value("max").toArray()[0].toDouble()), float(23 / 12.0));
-        // The cone's last key is where the sun carried it: up by 3.
-        const QJsonObject output = accessors[coneMove.value("output").toInt()].toObject();
+        // The sun's last key is up by 3, and the cone with it.
+        const QJsonObject output = accessors[sunMove.value("output").toInt()].toObject();
         const qint64 at = views[output.value("bufferView").toInt()].toObject().value("byteOffset").toInteger();
         const QVector3D last(floatAt(glb.bin, at + 23 * 12), floatAt(glb.bin, at + 23 * 12 + 4),
                              floatAt(glb.bin, at + 23 * 12 + 8));
-        QVERIFY2((last - QVector3D(1, 3, 0)).length() < 1e-5f, qPrintable(QString("%1 %2 %3").arg(last.x()).arg(last.y()).arg(last.z())));
+        QVERIFY2((last + QVector3D(1, -2, 0) - QVector3D(1, 3, 0)).length() < 1e-5f, qPrintable(QString("%1 %2 %3").arg(last.x()).arg(last.y()).arg(last.z())));
 
         GltfCounts counts;
         sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
-        QCOMPARE(counts.animated, 2);
+        QCOMPARE(counts.animated, 3);
         QCOMPARE(counts.frames, 24);
         // Showing another frame changes nothing about the file.
         backend.setCurrentFrame(12);
@@ -1590,9 +1593,8 @@ private slots:
     }
 
     void glbOfAStillSceneIsAsBefore() {
-        // With no track, or tracks that move no mesh (a camera flying on its
-        // own), the file is the one the exporter wrote before animation, byte
-        // for byte: the meshes at rest and nothing more.
+        // With no track the file is the scene at rest and nothing more. A
+        // camera flying on its own is in the file too, and flies.
         QTemporaryDir dir;
         Backend backend;
         const int cube = backend.add("cube");
@@ -1601,7 +1603,7 @@ private slots:
         const int camera = backend.add("camera");
         backend.add("torus");
         QVERIFY(backend.exportGltf(dir.filePath("still.glb")));
-        QCOMPARE(read(dir.filePath("still.glb")), glbBytes(meshObjects(backend.storedObjects())));
+        QCOMPARE(read(dir.filePath("still.glb")), glbBytes(gltfObjects(backend.storedObjects())));
         QVERIFY(!parseGlb(read(dir.filePath("still.glb"))).json.contains("animations"));
 
         backend.select(camera);
@@ -1611,12 +1613,17 @@ private slots:
         backend.setTransform(camera, {0, 5, 9}, {0, 0, 0}, {1, 1, 1});
         QVERIFY(backend.animated());
         QVERIFY(backend.exportGltf(dir.filePath("camera.glb")));
-        QCOMPARE(read(dir.filePath("camera.glb")), glbBytes(meshObjects(backend.storedObjects())));
+        const Glb flying = parseGlb(read(dir.filePath("camera.glb")));
+        QVERIFY2(checkGltf(flying).isEmpty(), qPrintable(checkGltf(flying)));
+        const QJsonArray channels = flying.json.value("animations").toArray()[0].toObject().value("channels").toArray();
+        QVERIFY(!channels.isEmpty());
+        for (const QJsonValue &channel : channels)
+            QCOMPARE(channel.toObject().value("target").toObject().value("node").toInt(), 2);
     }
 
-    void exportsLeaveOutLightsAndCameras() {
-        // Each format gets the meshes only, as if the lights and cameras
-        // weren't there; a scene of nothing else exports as an empty one.
+    void whatHoldsLightsAndCameras() {
+        // OBJ and STL get the meshes only, as if the lights and cameras weren't
+        // there; a glTF has a node for each, in the scene's order.
         QTemporaryDir dir;
         Backend backend;
         backend.add("cube");
@@ -1634,10 +1641,12 @@ private slots:
         QVERIFY2(glb.problem.isEmpty(), qPrintable(glb.problem));
         QVERIFY2(checkGltf(glb).isEmpty(), qPrintable(checkGltf(glb)));
         const QJsonArray nodes = glb.json.value("nodes").toArray();
-        QCOMPARE(nodes.size(), 2);
+        QCOMPARE(nodes.size(), 5);
         QCOMPARE(nodes[0].toObject().value("name").toString(), QString("Cube"));
-        QCOMPARE(nodes[1].toObject().value("name").toString(), QString("Sphere"));
-        QVERIFY(!glb.json.contains("extensionsUsed"));
+        QCOMPARE(nodes[4].toObject().value("name").toString(), QString("Sphere"));
+        QCOMPARE(nodes[2].toObject().value("extensions").toObject().value("KHR_lights_punctual").toObject().value("light").toInt(-1), 1);
+        QCOMPARE(nodes[3].toObject().value("camera").toInt(-1), 0);
+        QCOMPARE(glb.json.value("extensionsUsed").toArray(), (QJsonArray{"KHR_lights_punctual"}));
 
         QVERIFY(backend.exportStl(dir.filePath("lit.stl")));
         int triangles = 0;
@@ -1650,7 +1659,7 @@ private slots:
         QVERIFY(lightsOnly.exportStl(dir.filePath("none.stl")));
         QCOMPARE(parseStl(read(dir.filePath("none.stl"))).count, quint32(0));
         QVERIFY(lightsOnly.exportGltf(dir.filePath("none.glb")));
-        QVERIFY(parseGlb(read(dir.filePath("none.glb"))).json.value("nodes").toArray().isEmpty());
+        QCOMPARE(parseGlb(read(dir.filePath("none.glb"))).json.value("nodes").toArray().size(), 2);
     }
 };
 

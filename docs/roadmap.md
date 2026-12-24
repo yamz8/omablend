@@ -51,7 +51,10 @@ is one text file written whole.
    collections. There are no asset libraries.
 3. **A graph that works out only what changed.** Modifiers, constraints,
    drivers, simulations and nodes as one kind of thing. A lathe or a boolean
-   stays adjustable after it is made.
+   stays adjustable after it is made. Here so far: booleans that follow what
+   cuts, and recipes, shapes made by a graph of nodes and formulas whose
+   inputs are numbers and other objects. A recipe is worked out whole when
+   one input changes, and there is no editor for its nodes in the window.
 4. **One list of operations.** The command line, the window, the help and undo
    made from it, each change recorded with who made it. Plugins add to it.
 
@@ -61,8 +64,8 @@ is one text file written whole.
   tracing in the viewport are here; next, shared and several materials per object, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
-- **Shape:** UV unwrapping, live booleans, curves and text (here), bevel, solidify,
-  knife, bridge, geometry nodes, sculpting, remeshing.
+- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes (here), bevel, solidify,
+  knife, bridge, sculpting, remeshing.
 - **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.
 - **Exchange:** textures from and to glTF, FBX import, and USD export with lights,

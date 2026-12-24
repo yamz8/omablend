@@ -1,0 +1,126 @@
+{
+  "name": "Gear",
+  "about": "A toothed wheel lying flat round Y, its middle at the origin. Many shallow teeth make the grip of a knob or a bezel.",
+  "inputs": {
+    "teeth": {
+      "value": 24,
+      "least": 3,
+      "most": 128,
+      "whole": true,
+      "about": "how many"
+    },
+    "radius": {
+      "value": 0.5,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "out to the tips"
+    },
+    "depth": {
+      "value": 0.08,
+      "least": 0,
+      "most": 1000,
+      "about": "of the teeth"
+    },
+    "thick": {
+      "value": 0.15,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "how thick it is"
+    },
+    "hole": {
+      "value": 0.12,
+      "least": 0,
+      "most": 1000,
+      "about": "the radius of the hole in the middle; 0 for none"
+    },
+    "slant": {
+      "value": 0,
+      "least": -360,
+      "most": 360,
+      "about": "degrees the teeth turn from bottom to top"
+    }
+  },
+  "nodes": {
+    "deep": {
+      "node": "number",
+      "value": "min(depth, radius * 0.9)"
+    },
+    "inner": {
+      "node": "number",
+      "value": "min(hole, (radius - deep) * 0.95)"
+    },
+    "ring": {
+      "node": "lathe",
+      "profile": [
+        [
+          "inner",
+          "-thick / 2"
+        ],
+        [
+          "radius",
+          "-thick / 2"
+        ],
+        [
+          "radius",
+          "thick / 2"
+        ],
+        [
+          "inner",
+          "thick / 2"
+        ],
+        [
+          "inner",
+          "-thick / 2"
+        ]
+      ],
+      "segments": "teeth * 4"
+    },
+    "disc": {
+      "node": "lathe",
+      "profile": [
+        [
+          0,
+          "-thick / 2"
+        ],
+        [
+          "radius",
+          "-thick / 2"
+        ],
+        [
+          "radius",
+          "thick / 2"
+        ],
+        [
+          0,
+          "thick / 2"
+        ]
+      ],
+      "segments": "teeth * 4"
+    },
+    "blank": {
+      "node": "choose",
+      "when": "inner > radius / 1000",
+      "of": "ring",
+      "else": "disc"
+    },
+    "cut": {
+      "node": "shift",
+      "of": "blank",
+      "by": [
+        "if(sqrt(x*x + z*z) > radius * 0.99 and floor((atan(x, z) + 720) / 360 * teeth * 4 + 0.5) % 4 >= 2, -x / radius * deep, 0)",
+        0,
+        "if(sqrt(x*x + z*z) > radius * 0.99 and floor((atan(x, z) + 720) / 360 * teeth * 4 + 0.5) % 4 >= 2, -z / radius * deep, 0)"
+      ]
+    },
+    "gear": {
+      "node": "shift",
+      "of": "cut",
+      "by": [
+        "x * cos(slant * (y / thick + 0.5)) + z * sin(slant * (y / thick + 0.5)) - x",
+        0,
+        "z * cos(slant * (y / thick + 0.5)) - x * sin(slant * (y / thick + 0.5)) - z"
+      ]
+    }
+  },
+  "result": "gear"
+}

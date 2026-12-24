@@ -78,7 +78,8 @@ QString resolveCollection(const Collections &collections, const QString &referen
 // "warnings" are sentences about fields of the file that do nothing, there
 // only when it has any.
 //
-// ## omablend describe <scene> [--frame n] [--object <ref>]... [--json]
+// ## omablend describe <scene> [--frame n] [--object <ref>]... [--tree <ref>]...
+//    [--collection <name>]... [--list <kind>]... [--brief | --all] [--json]
 //
 // What is in the scene, in numbers, at a frame (the first by default). No
 // GPU and no window. With --json it prints one object of this shape, which
@@ -118,8 +119,13 @@ QString resolveCollection(const Collections &collections, const QString &referen
 //   "camera": null | {"index": 5, "name": "Camera", "position": [..], "rotation": [..], "fieldOfView": 50,
 //                     "sees": [{"index":..,"name":..}], "misses": [{..}]},
 //   "lights": [{"index": 6, "name": "Key", "kind": "sun", "strength": 1}],
-//   "animation": {"first": 1, "last": 120, "fps": 24, "animatedObjects": 0}
+//   "animation": {"first": 1, "last": 120, "fps": 24, "animatedObjects": 0},
+//   "reading": the short reading below, as readingJson() has it
 // }
+//
+// As text, a scene that would fill more than 80 lines is told in short (see
+// describeremarks.h): what is likeliest a mistake, ranked, and what each thing
+// left out is asked for by. The JSON is always whole.
 //
 // "bounds" are world-space, axis-aligned, of the evaluated mesh (modifiers
 // applied) as shown at the frame. "parts" are the bounds of each separate
@@ -145,6 +151,8 @@ QString resolveCollection(const Collections &collections, const QString &referen
 int sessionCommand(const QStringList &arguments);
 int editCommand(const QStringList &arguments);
 int describeCommand(const QStringList &arguments);
+// The recipes there are, their nodes, and a check of one (see recipe.h).
+int recipeCommand(const QStringList &arguments);
 // omablend diff <before> [<after>] [--json]: see scenediff.h for the shape.
 int diffCommand(const QStringList &arguments);
 

@@ -13,16 +13,13 @@
 
 using namespace describing;
 
-namespace {
+namespace describing {
 
-// A number for the text: three decimals at most, no trailing zeros.
 QString num(double value) {
     const double rounded = std::round(value * 1000) / 1000;
     return QString::number(rounded == 0 ? 0.0 : rounded);
 }
 
-// A gap: to the hundred-thousandth when it is small, as a hair's breadth is
-// what matters on something modelled in metres.
 QString gapText(double value) {
     return std::abs(value) < 0.01 ? QString::number(std::round(value * 1e5) / 1e5, 'g', 4) : num(value);
 }
@@ -40,6 +37,10 @@ QString sizeText(const QJsonValue &value) {
     return QString("%1 × %2 × %3").arg(num(a[0].toDouble()), num(a[1].toDouble()), num(a[2].toDouble()));
 }
 
+} // namespace describing
+
+namespace {
+
 QVector3D toVector(const QJsonValue &value) {
     const QJsonArray a = value.toArray();
     return QVector3D(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
@@ -54,9 +55,9 @@ QString refsText(const QJsonArray &refs) {
 
 } // namespace
 
-QString describeText(const QJsonObject &d) {
-    QStringList lines;
-    const QJsonArray objects = d.value("objects").toArray();
+namespace describing {
+
+QString headText(const QJsonObject &d) {
     QString head = QString("%1 at frame %2").arg(d.value("file").toString()).arg(d.value("frame").toInt());
     if (d.value("bounds").isObject()) {
         const QJsonObject b = d.value("bounds").toObject();
@@ -68,7 +69,70 @@ QString describeText(const QJsonObject &d) {
     } else {
         head += ": no visible mesh";
     }
-    lines << head;
+    return head;
+}
+
+QStringList stageText(const QJsonObject &d) {
+    QStringList lines;
+    const QJsonArray lights = d.value("lights").toArray();
+    if (!lights.isEmpty()) {
+        QStringList names;
+        for (const QJsonValue &value : lights) {
+            const QJsonObject l = value.toObject();
+            names << QString("%1 %2 %3%4").arg(refText(l), l.value("kind").toString(), num(l.value("strength").toDouble()),
+                                               l.value("visible").toBool() ? "" : " hidden");
+        }
+        lines << "lights " + names.join(", ");
+    }
+    if (const QJsonObject picture = d.value("picture").toObject(); picture.value("exposure").toDouble() != 0
+        || picture.value("view").toString() != "standard" || picture.value("whiteBalance").toDouble() != PictureView::neutral)
+        lines << QString("picture %1, exposure %2 stops, white balance %3 K")
+                     .arg(picture.value("view").toString(), num(picture.value("exposure").toDouble()),
+                          num(picture.value("whiteBalance").toDouble()));
+    const QJsonObject environment = d.value("environment").toObject();
+    if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
+        || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
+        QString line = "environment " + environment.value("kind").toString();
+        if (environment.contains("image"))
+            line += " " + environment.value("image").toString();
+        if (environment.contains("sunHeight"))
+            line += " sun " + num(environment.value("sunHeight").toDouble()) + " degrees up";
+        line += QString(", strength %1, rotation %2").arg(num(environment.value("strength").toDouble()),
+                                                           num(environment.value("rotation").toDouble()));
+        if (environment.value("visible").toBool())
+            line += ", visible";
+        lines << line;
+        const QJsonObject sun = environment.value("sun").toObject();
+        if (!sun.isEmpty())
+            lines << QString("  its sun shines %1, %2, brightness %3")
+                         .arg(vecText(sun.value("direction")), sun.value("color").toString(),
+                              num(sun.value("brightness").toDouble()));
+    }
+    const QJsonObject animation = d.value("animation").toObject();
+    if (animation.value("animatedObjects").toInt() > 0)
+        lines << QString("animation frames %1-%2 at %3 fps, %4 animated")
+                     .arg(animation.value("first").toInt())
+                     .arg(animation.value("last").toInt())
+                     .arg(animation.value("fps").toInt())
+                     .arg(animation.value("animatedObjects").toInt());
+    QStringList cuts;
+    for (const QJsonValue &value : animation.value("cuts").toArray())
+        cuts << QString("to %1 at %2").arg(value.toObject().value("camera").toObject().value("name").toString())
+                    .arg(value.toObject().value("frame").toInt());
+    if (!cuts.isEmpty())
+        lines << "cuts " + cuts.join(", ");
+    return lines;
+}
+
+} // namespace describing
+
+QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accepted) {
+    const auto isQuiet = [&](const QString &kind, int a, const QJsonValue &b) {
+        const int other = b.isObject() ? b.toObject().value("index").toInt() : -1;
+        return quiet.contains(QString("%1 %2 %3").arg(kind).arg(std::min(a, other)).arg(std::max(a, other)));
+    };
+    QStringList lines{headText(d)};
+    const QJsonArray objects = d.value("objects").toArray();
     for (const QJsonValue &value : objects) {
         const QJsonObject o = value.toObject();
         QString line = QString("%1  %2  %3").arg(o.value("index").toInt()).arg(o.value("name").toString(), o.value("kind").toString());
@@ -92,7 +156,9 @@ QString describeText(const QJsonObject &d) {
                 const QJsonObject below = o.value("below").toObject();
                 const double gap = below.value("gap").toDouble();
                 const QString what = below.value("object").isObject() ? refText(below.value("object")) : QString("the floor");
-                if (gap > 0)
+                if (isQuiet(gap > 0 ? "floats" : "sunk", o.value("index").toInt(), below.value("object")))
+                    line += "  accepted as it is";
+                else if (gap > 0)
                     line += QString("  floats %1 above %2").arg(gapText(gap), what);
                 else
                     line += QString("  sunk %1 into %2").arg(gapText(-gap), what);
@@ -105,7 +171,8 @@ QString describeText(const QJsonObject &d) {
                 const QJsonObject above = o.value("above").toObject();
                 const double gap = above.value("gap").toDouble();
                 const double height = b.value("size").toArray()[1].toDouble();
-                if (std::abs(gap) > o.value("tolerance").toDouble(describeTolerance) && std::abs(gap) <= std::max(0.05, 0.1 * height))
+                if (std::abs(gap) > o.value("tolerance").toDouble(describeTolerance) && std::abs(gap) <= std::max(0.05, 0.1 * height)
+                    && !isQuiet(gap > 0 ? "short" : "pokes", o.value("index").toInt(), above.value("object")))
                     line += gap > 0 ? QString("  %1 short of %2 above").arg(gapText(gap), refText(above.value("object")))
                                     : QString("  pokes %1 into %2 above").arg(gapText(-gap), refText(above.value("object")));
             }
@@ -144,6 +211,13 @@ QString describeText(const QJsonObject &d) {
             for (const QJsonValue &f : o.value("keyFrames").toArray())
                 frames << QString::number(f.toInt());
             line += frames.isEmpty() ? QString("  moves with its parent") : "  keys at " + frames.join(", ");
+            QStringList eases;
+            for (const QJsonValue &track : o.value("tracks").toArray())
+                for (const QJsonValue &ease : track.toObject().value("eases").toArray())
+                    if (!eases.contains(ease.toString()))
+                        eases << ease.toString();
+            if (!eases.isEmpty())
+                line += " (" + eases.join(", ") + ")";
         }
         lines << line;
         // The second line: what it is made of, when it isn't one piece.
@@ -206,6 +280,15 @@ QString describeText(const QJsonObject &d) {
                     if (mod.contains("trouble"))
                         text += " (does nothing: " + mod.value("trouble").toString() + ")";
                 }
+                else if (text == "recipe") {
+                    QStringList given;
+                    const QJsonObject inputs = mod.value("inputs").toObject();
+                    for (auto it = inputs.begin(); it != inputs.end(); ++it)
+                        given << it.key() + ' ' + (it.value().isDouble() ? QString::number(it.value().toDouble()) : it.value().isNull() ? QString("none") : refText(it.value()));
+                    text += QString(" \"%1\" (%2)").arg(mod.value("recipe").toString(), given.join(", "));
+                    if (mod.contains("trouble"))
+                        text += " (does nothing: " + mod.value("trouble").toString() + ")";
+                }
                 else if (text == "mirror") {
                     const QJsonArray axes = mod.value("axes").toArray();
                     for (int a = 0; a < 3; ++a)
@@ -240,16 +323,23 @@ QString describeText(const QJsonObject &d) {
     } else {
         for (const QJsonValue &value : overlaps) {
             const QJsonObject o = value.toObject();
-            lines << QString("overlap  %1 and %2, %3 deep").arg(refText(o.value("a")), refText(o.value("b")), num(o.value("depth").toDouble()));
+            if (isQuiet("overlaps", o.value("a").toObject().value("index").toInt(), o.value("b")))
+                continue;
+            lines << QString("overlap  %1 and %2, %3 deep%4").arg(refText(o.value("a")), refText(o.value("b")), num(o.value("depth").toDouble()),
+                                                                  o.contains("madeWith") ? ", one made with the other" : "");
         }
         for (const QJsonValue &value : touching) {
             const QJsonObject o = value.toObject();
             lines << QString("touch    %1 and %2").arg(refText(o.value("a")), refText(o.value("b")));
         }
     }
-    lines << QString("(contact within %1 units, tested part by part on convex hulls: close round or hollow shapes can "
-                     "read as touching or overlapping)")
-                 .arg(num(relations.value("tolerance").toDouble()));
+    const auto byHull = [](const QJsonArray &pairs) {
+        return std::count_if(pairs.begin(), pairs.end(), [](const QJsonValue &pair) { return pair.toObject().contains("byHull"); });
+    };
+    QString how = QString("(contact within %1 units, tested part by part on the meshes themselves").arg(num(relations.value("tolerance").toDouble()));
+    if (const auto hulls = byHull(overlaps) + byHull(touching); hulls > 0)
+        how += QString("; %1 of these by the hull of a mesh too large for that, full where it is hollow").arg(hulls);
+    lines << how + ")";
 
     if (d.value("camera").isObject()) {
         const QJsonObject c = d.value("camera").toObject();
@@ -285,48 +375,11 @@ QString describeText(const QJsonObject &d) {
     } else {
         lines << "no camera";
     }
-    const QJsonArray lights = d.value("lights").toArray();
-    if (!lights.isEmpty()) {
-        QStringList names;
-        for (const QJsonValue &value : lights) {
-            const QJsonObject l = value.toObject();
-            names << QString("%1 %2 %3%4").arg(refText(l), l.value("kind").toString(), num(l.value("strength").toDouble()),
-                                               l.value("visible").toBool() ? "" : " hidden");
-        }
-        lines << "lights " + names.join(", ");
-    }
-    if (const QJsonObject picture = d.value("picture").toObject(); picture.value("exposure").toDouble() != 0
-        || picture.value("view").toString() != "standard" || picture.value("whiteBalance").toDouble() != PictureView::neutral)
-        lines << QString("picture %1, exposure %2 stops, white balance %3 K")
-                     .arg(picture.value("view").toString(), num(picture.value("exposure").toDouble()),
-                          num(picture.value("whiteBalance").toDouble()));
-    const QJsonObject environment = d.value("environment").toObject();
-    if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
-        || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
-        QString line = "environment " + environment.value("kind").toString();
-        if (environment.contains("image"))
-            line += " " + environment.value("image").toString();
-        if (environment.contains("sunHeight"))
-            line += " sun " + num(environment.value("sunHeight").toDouble()) + " degrees up";
-        line += QString(", strength %1, rotation %2").arg(num(environment.value("strength").toDouble()),
-                                                           num(environment.value("rotation").toDouble()));
-        if (environment.value("visible").toBool())
-            line += ", visible";
-        lines << line;
-        const QJsonObject sun = environment.value("sun").toObject();
-        if (!sun.isEmpty())
-            lines << QString("  its sun shines %1, %2, brightness %3")
-                         .arg(vecText(sun.value("direction")), sun.value("color").toString(),
-                              num(sun.value("brightness").toDouble()));
-    }
-    const QJsonObject animation = d.value("animation").toObject();
-    if (animation.value("animatedObjects").toInt() > 0)
-        lines << QString("animation frames %1-%2 at %3 fps, %4 animated")
-                     .arg(animation.value("first").toInt())
-                     .arg(animation.value("last").toInt())
-                     .arg(animation.value("fps").toInt())
-                     .arg(animation.value("animatedObjects").toInt());
+    lines << stageText(d);
     for (const QJsonValue &value : d.value("warnings").toArray())
-        lines << "warning: " + value.toObject().value("message").toString();
+        if (const QString message = value.toObject().value("message").toString(); !quiet.contains(message))
+            lines << "warning: " + message;
+    if (accepted)
+        lines << QString("%1 accepted by the scene's rules  (--list accepted)").arg(accepted);
     return lines.join('\n');
 }

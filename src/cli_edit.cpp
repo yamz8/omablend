@@ -10,6 +10,7 @@
 
 #include "backend.h"
 #include "changepicture.h"
+#include "pictureregion.h"
 #include "livesession.h"
 #include "scenefile.h"
 #include "scenelock.h"
@@ -21,6 +22,43 @@
 
 namespace {
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
+
+// What a retiming did, a line for each kind of thing.
+QStringList retimeText(const QJsonObject &retimed) {
+    if (retimed.isEmpty())
+        return {};
+    const QJsonObject last = retimed.value("last").toObject();
+    const int keys = retimed.value("keys").toInt(), from = last.value("from").toInt(), to = last.value("to").toInt();
+    QStringList lines{QString("%1 key%2 moved; the scene's last frame %3")
+                          .arg(keys)
+                          .arg(keys == 1 ? "" : "s", from == to ? QString("stays %1").arg(to) : QString("goes %1 → %2").arg(from).arg(to))};
+    const auto say = [&](const char *name, const auto &text) {
+        for (const QJsonValue &value : retimed.value(name).toArray()) {
+            const QJsonObject note = value.toObject();
+            lines << QString("%1 %2 ").arg(note.value("object").toString(), note.value("channel").toString()) + text(note);
+        }
+        if (const int more = retimed.value(QString("%1More").arg(name)).toInt(); more > 0)
+            lines << QString("and %1 more like that").arg(more);
+    };
+    say("longer", [](const QJsonObject &note) {
+        const QJsonArray was = note.value("from").toArray(), now = note.value("to").toArray();
+        return QString("was under way: its move over frames %1-%2 is now over %3-%4")
+            .arg(was[0].toInt()).arg(was[1].toInt()).arg(now[0].toInt()).arg(now[1].toInt());
+    });
+    say("held", [](const QJsonObject &note) {
+        return QString(note.value("midMove").toBool() ? "stops half way from frame %1 to %2" : "stands still from frame %1 to %2")
+            .arg(note.value("from").toInt()).arg(note.value("to").toInt());
+    });
+    say("recorded", [](const QJsonObject &note) {
+        return QString("has a key on every frame, worked out anew: %1 keys became %2")
+            .arg(note.value("keysBefore").toInt()).arg(note.value("keysAfter").toInt());
+    });
+    say("replaced", [](const QJsonObject &note) {
+        return "lost its keys at " + QVariant(note.value("frames").toArray().toVariantList()).toStringList().join(", ") + ", which were in the way";
+    });
+    return lines;
+}
+
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
 QString help() {
@@ -29,9 +67,10 @@ QString help() {
            "all or none: the first that can't be done stops the batch and nothing is written. The scene is\n"
            "saved over itself, or to --out. --new starts an empty scene, for a file that doesn't exist yet;\n"
            "--dry-run applies the batch and reports it but writes nothing. --picture draws the scene before and\n"
-           "after side by side, framed on what changed, with --dry-run too; it needs a GPU. Exits 0, or 1 with the reason on\n"
+           "after side by side, framed on what changed, with --dry-run too; it needs a GPU. --camera NAME has it show what that\n"
+           "camera sees instead, and --region x,y,w,h that part of it (shares of the picture, 0 to 1). Exits 0, or 1 with the reason on\n"
            "stderr (and as JSON with --json).\n\n"
-           "Operations and their fields (omablend edit --ops-help for types, ranges and examples):\n"
+           "Operations and their fields (omablend edit --ops-help lathe for one's types, ranges and example, --ops-help for all):\n"
          + opsSummary()
          + "\n\nAn object is its index (a whole number, as the list stands at that point in the batch) or its name.\n"
            "A channel with keys needs \"frame\": n (sets a key there) or \"rest\": true (the value under the keys).\n\n"
@@ -63,8 +102,15 @@ int editCommand(const QStringList &arguments) {
         return 0;
     }
     if (rest.contains("--ops-help")) {
-        print(stdout, opsReference());
-        return 0;
+        // What follows it names the parts wanted, all of them without.
+        QStringList parts;
+        for (const QString &part : arguments.mid(arguments.indexOf("--ops-help") + 1))
+            if (!part.startsWith('-'))
+                parts << part;
+        QString error;
+        const QString text = parts.isEmpty() ? opsReference() : opsReference(parts, &error);
+        print(text.isEmpty() ? stderr : stdout, text.isEmpty() ? error : text);
+        return text.isEmpty() ? 1 : 0;
     }
     QCommandLineParser parser;
     parser.addOption({"ops", "The operations, a JSON array: a file, or - for stdin (the default)", "file"});
@@ -72,8 +118,10 @@ int editCommand(const QStringList &arguments) {
     parser.addOption({"new", "Start from an empty scene; the file must not exist yet"});
     parser.addOption({"dry-run", "Apply and report, but write nothing"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.addOption({"ops-help", "Print every operation's fields, types and ranges"});
+    parser.addOption({"ops-help", "Print the operations' fields, types and ranges, or only those named after it"});
     parser.addOption({"picture", "Draw the scene before and after, side by side", "out.png"});
+    parser.addOption({"camera", "Have the picture show what this camera sees, by its index or name after the edit", "ref"});
+    parser.addOption({"region", "Have the picture show this part of what the camera sees", "x,y,w,h"});
     const bool json = rest.contains("--json");
     auto failWith = [&](const QString &message, const QJsonObject &extra = {}) {
         if (json) {
@@ -92,7 +140,17 @@ int editCommand(const QStringList &arguments) {
             return;
         const QString path = parser.value("picture");
         QString error;
-        if (drawChange(before, after, diffScenes(SceneState::of(*before), SceneState::of(*after)), path, &error))
+        ChangeLook look;
+        parseRegion(parser.value("region"), &look.region);
+        if (parser.isSet("camera")) {
+            const int row = resolveObject(after->storedObjects(), parser.value("camera"), &error);
+            if (row < 0 || !after->storedObjects()[row].isCamera()) {
+                result->insert("pictureError", row < 0 ? "--camera: " + error : QString("--camera: that is no camera."));
+                return;
+            }
+            look.camera = after->storedObjects()[row].key;
+        }
+        if (drawChange(before, after, diffScenes(SceneState::of(*before), SceneState::of(*after)), path, &error, look))
             result->insert("picture", QFileInfo(path).absoluteFilePath());
         else
             result->insert("pictureError", error);
@@ -138,10 +196,14 @@ int editCommand(const QStringList &arguments) {
             if (const QJsonArray gone = one.value("removedWithIt").toArray(); !gone.isEmpty())
                 line += "  and removed " + QVariant(gone.toVariantList()).toStringList().join(", ") + ", which only made it";
             print(stdout, line);
+            if (one.contains("closed"))
+                print(stdout, "  " + one.value("closed").toString());
             for (const QJsonValue &name : one.value("noLongerCurve").toArray())
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer a curve");
             for (const QJsonValue &name : one.value("noLongerText").toArray())
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer text");
+            for (const QString &said : retimeText(one.value("retimed").toObject()))
+                print(stdout, "  " + said);
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }
@@ -169,6 +231,11 @@ int editCommand(const QStringList &arguments) {
         return failWith(parser.errorText() + ". See omablend edit --help.");
     if (parser.isSet("picture") && QFileInfo(parser.value("picture")).suffix().toLower() != "png")
         return failWith("--picture takes a file ending in .png.");
+    for (const char *option : {"camera", "region"})
+        if (parser.isSet(option) && !parser.isSet("picture"))
+            return failWith(QString("--%1 is for the picture; name one with --picture out.png.").arg(option));
+    if (QRectF region; parser.isSet("region") && !parseRegion(parser.value("region"), &region))
+        return failWith(regionAdvice());
     const QStringList positional = parser.positionalArguments();
     if (positional.isEmpty())
         return failWith("Name the .omablend scene to edit. See omablend edit --help.");

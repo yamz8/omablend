@@ -1,3 +1,5 @@
+#include "builtinrecipes.h"
+#include "recipe.h"
 #include "sceneopsparts.h"
 
 #include <QColor>
@@ -182,6 +184,15 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
         }
         *why = QString("a visible key's value must be true or false, not %1").arg(shown(value));
         return false;
+    case Channel::Active:
+        if ((value.isBool() && value.toBool()) || (value.isDouble() && value.toDouble() == 1)) {
+            if (out)
+                *out = {1, 0, 0};
+            return true;
+        }
+        *why = QString("an active key is a cut to the camera, so its value is true, not %1: to cut away, key active on "
+                       "the camera to cut to").arg(shown(value));
+        return false;
     default: {
         double low = 0, high = 1;
         if (channel == Channel::Emission)
@@ -223,8 +234,18 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     };
     switch (field.type) {
     case Type::Ref:
+        if (isCollectionRef(value)) {
+            if (takesCollection(name))
+                return true;
+            *why = QString("%1 is one object, and a collection is many: name the one").arg(name);
+            return false;
+        }
         return isRef(value) || fail("an object's index (a whole number from 0) or its name (a string)");
     case Type::RefOrNull:
+        if (isCollectionRef(value)) {
+            *why = QString("%1 is one object, and a collection is many: name the one").arg(name);
+            return false;
+        }
         return value.isNull() || isRef(value) || fail("an object's index or name, or null for none");
     case Type::Group:
         return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name");
@@ -339,25 +360,40 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         Channel channel;
         if (value.isString() && channelFromName(value.toString(), &channel))
             return true;
+        // What an operation sets but no key holds: a guess at a channel's name
+        // would only mislead.
+        static const QHash<QString, QString> still{
+            {"exposure", "the scene's exposure"}, {"whiteBalance", "the scene's white balance"}, {"view", "the scene's view"},
+            {"width", "an area light's width"}, {"height", "an area light's height"}, {"shape", "an area light's shape"}};
+        if (const QString what = still.value(value.toString()); !what.isEmpty()) {
+            *why = QString("%1 can't be keyed: it is the same in every frame. A channel is one of %2.")
+                       .arg(what, channelNames().join(", "));
+            (*why)[0] = why->at(0).toUpper();
+            return false;
+        }
         *why = QString("channel must be one of %1, not %2.%3")
                    .arg(channelNames().join(", "), shown(value), didYouMean(value.toString(), channelNames()));
         return false;
     }
     case Type::Ease: {
         Ease ease;
-        return (value.isString() && easeFromName(value.toString(), &ease)) || fail("constant, linear or smooth");
+        if (value.isString() && easeFromName(value.toString(), &ease))
+            return true;
+        *why = QString("ease must be one of %1, not %2.%3")
+                   .arg(easeNames().join(", "), shown(value), didYouMean(value.toString(), easeNames()));
+        return false;
     }
     case Type::Mesh:
         return parseMesh(value, nullptr, why);
     case Type::Target:
-        return vec3(value) || isRef(value) || fail("a point [x, y, z], or an object's index or name");
+        return vec3(value) || isRef(value) || isCollectionRef(value) || fail("a point [x, y, z], an object's index or name, or {\"collection\": name}");
     case Type::Focus:
         // A number is a distance here, never an index: an object by its
         // index is given as {"object": 3}.
         if (value.isDouble())
             return (isFinite(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
                 || fail("a distance " + rangeText(field));
-        return vec3(value) || value.isString()
+        return vec3(value) || value.isString() || isCollectionRef(value)
             || (value.isObject() && value.toObject().size() == 1 && isRef(value.toObject().value("object")))
             || fail("a distance, a point [x, y, z], an object's name, or {\"object\": index or name}");
     case Type::Modifiers: {
@@ -395,9 +431,22 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::ModifierType:
         if (value.isString() && modifierNames().contains(value.toString()))
             return true;
-        *why = QString("type must be mirror, array or subdivision, not %1.%2")
+        *why = QString("type must be mirror, array, subdivision, boolean or recipe, not %1.%2")
                    .arg(shown(value), didYouMean(value.toString(), modifierNames()));
         return false;
+    case Type::Recipe: {
+        QString wrong;
+        if (value.isObject() ? ::Recipe::read(value, &wrong) != nullptr : value.isString() && !value.toString().trimmed().isEmpty())
+            return true;
+        *why = wrong.isEmpty() ? QString("recipe must be the name of one, or a whole one, not " + shown(value)) : "recipe: " + wrong;
+        return false;
+    }
+    case Type::Inputs: {
+        const QJsonObject inputs = value.toObject();
+        if (!value.isObject() || std::any_of(inputs.begin(), inputs.end(), [](const QJsonValue &one) { return !one.isDouble() && !one.isString() && !one.isNull(); }))
+            return fail("{\"name\": value, ...}, each a number, an object's name or null");
+        return true;
+    }
     case Type::Axes: {
         const QJsonArray list = value.toArray();
         if (!value.isArray() || list.size() != 3 || !list[0].isBool() || !list[1].isBool() || !list[2].isBool())
@@ -484,6 +533,8 @@ int modifierFieldType(const QString &field) {
         return Modifier::Subdivision;
     if (field == "with" || field == "how" || field == "keep")
         return Modifier::Boolean;
+    if (field == "recipe" || field == "inputs" || field == "shows")
+        return Modifier::Recipe;
     return -1;
 }
 
@@ -493,6 +544,7 @@ QString modifierFieldOwner(const QString &field) {
     case Modifier::Array: return "an array's";
     case Modifier::Subdivision: return "a subdivision's";
     case Modifier::Boolean: return "a boolean's";
+    case Modifier::Recipe: return "a recipe's";
     }
     return {};
 }
@@ -500,6 +552,10 @@ QString modifierFieldOwner(const QString &field) {
 } // namespace sceneops
 
 namespace {
+
+QString builtinList() {
+    return "\"builtin:" + builtinrecipes::names().join("\", \"builtin:") + "\", the name of one the scene has, or a whole one";
+}
 
 // A modifier as add's "modifiers" lists it, or the fields of a modifier
 // operation: each field known, of its type, and belonging to the type.
@@ -526,7 +582,7 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
     }
     if (adding && !fields.contains("type")) {
-        *why = where + " needs a type: mirror, array, subdivision or boolean";
+        *why = where + " needs a type: mirror, array, subdivision, boolean or recipe";
         return false;
     }
     if (fields.contains("type")) {
@@ -534,6 +590,10 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         modifierTypeFromName(fields.value("type").toString(), &type);
         if (type == Modifier::Boolean && !fields.contains("with") && !fields.contains("index")) {
             *why = where + " needs \"with\": the object to cut by, or to join";
+            return false;
+        }
+        if (type == Modifier::Recipe && !fields.contains("recipe") && !fields.contains("index")) {
+            *why = where + " needs \"recipe\": " + builtinList();
             return false;
         }
         for (auto it = fields.begin(); it != fields.end(); ++it) {
@@ -544,6 +604,42 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
                 return false;
             }
         }
+    }
+    return true;
+}
+
+} // namespace
+
+namespace {
+
+// What a retime is asked to do must be one thing, and a change.
+bool checkRetime(const QJsonObject &op, QString *why) {
+    const int ways = op.contains("shift") + op.contains("stretch") + op.contains("length");
+    if (ways != 1) {
+        *why = ways == 0 ? "retime needs one of shift (frames later, or earlier when negative), stretch (1.2 is 20% slower) or "
+                           "length (how many frames from to to take)"
+                         : "give one of shift, stretch or length";
+        return false;
+    }
+    if (op.contains("shift") && op.value("shift").toInt() == 0) {
+        *why = "a shift of 0 changes nothing";
+        return false;
+    }
+    if (op.contains("stretch") && op.value("stretch").toDouble() == 1) {
+        *why = "a stretch of 1 changes nothing: 1.2 is 20% slower, 0.5 twice as fast";
+        return false;
+    }
+    if (op.contains("shift") && op.contains("ripple")) {
+        *why = "ripple goes with stretch and length; a shift with no to moves everything from from on, and with one only what is between";
+        return false;
+    }
+    if (op.contains("hold") && (!op.contains("shift") || op.value("shift").toInt() < 0 || op.contains("to"))) {
+        *why = "hold is for time put in: a shift above 0 with no to";
+        return false;
+    }
+    if (op.contains("from") && op.contains("to") && op.value("to").toInt() < op.value("from").toInt()) {
+        *why = QString("to (%1) is before from (%2)").arg(op.value("to").toInt()).arg(op.value("from").toInt());
+        return false;
     }
     return true;
 }
@@ -583,6 +679,11 @@ bool checkShape(QJsonObject *op, QString *why) {
         if (it.key() == "op")
             continue;
         const Field *field = fieldOf(*spec, it.key());
+        if (!field && name == "scene" && QStringList{"frame", "keys", "ease"}.contains(it.key())) {
+            *why = "scene has no " + quoted(it.key()) + ": exposure, whiteBalance and the scene's other settings can't be keyed, "
+                   "each holds for every frame. Key a light's strength or color, or cut to another camera, instead.";
+            return false;
+        }
         if (!field) {
             *why = QString("%1 has no field %2.%3 It takes %4.")
                        .arg(name, quoted(it.key()), didYouMean(it.key(), names), names.join(", "));
@@ -615,7 +716,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"text", "string"}, {"import", "file"},
              {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
-             {"link", "to"}, {"collection", "name"}})
+             {"recipe", "recipe"}, {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
             return false;
@@ -661,7 +762,7 @@ bool checkShape(QJsonObject *op, QString *why) {
         if ((op->contains("frame") || op->contains("rest")) && !channels) {
             *why = QString("%1 is for values keys can hold (%2); the other fields have no keys")
                        .arg(op->contains("frame") ? "frame" : "rest")
-                       .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, visible");
+                       .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, focus, blur, visible, active");
             return false;
         }
     }
@@ -685,9 +786,13 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
     }
+    if (name == "recipe" && !op->value("recipe").isObject()) {
+        *why = "recipe needs the whole of it: {\"name\", \"inputs\", \"nodes\", \"result\"}; to wear one by name, use a modifier of type recipe";
+        return false;
+    }
     if (name == "modifier") {
         if (!op->contains("type") && !op->contains("index")) {
-            *why = "modifier needs \"type\" (mirror, array, subdivision or boolean) to add one, or \"index\" to change one";
+            *why = "modifier needs \"type\" (mirror, array, subdivision, boolean or recipe) to add one, or \"index\" to change one";
             return false;
         }
         if (!op->contains("index") && (op->contains("remove") || op->contains("apply"))) {
@@ -695,7 +800,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
         if (op->contains("remove") || op->contains("apply")) {
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "recipe", "inputs", "shows"})
                 if (op->contains(field)) {
                     *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
                                .arg(op->contains("remove") ? "remove" : "apply", field);
@@ -708,10 +813,10 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
             bool any = false;
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "recipe", "inputs", "shows"})
                 any |= op->contains(field);
             if (!any) {
-                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, remove or apply";
+                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, recipe, inputs, shows, remove or apply";
                 return false;
             }
         }
@@ -732,6 +837,8 @@ bool checkShape(QJsonObject *op, QString *why) {
         if (op->contains("keys") && !checkKeys(channel, true, op->value("keys"), why))
             return false;
     }
+    if (name == "retime" && !checkRetime(*op, why))
+        return false;
     if (name == "scene") {
         if (op->size() == 1) {
             *why = "scene changes nothing: give width, height, background, transparent, exposure, view, whiteBalance, "

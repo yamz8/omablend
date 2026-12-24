@@ -854,6 +854,10 @@ private slots:
         QCOMPARE(shadowShare(0), 1.0);
         QCOMPARE(shadowShare(4), 1.0);
         QCOMPARE(shadowShare(200), 1.0);
+        QCOMPARE(shadowMargin(5), 1.0);
+        QCOMPARE(shadowMargin(30), 1.0);
+        QCOMPARE(shadowMargin(60), 2.0);
+        QCOMPARE(shadowMargin(1e9), 8.0);
         QCOMPARE(shadowShare(0.1), 0.1 / 16);
         for (double reach = 0.01; reach < 5; reach *= 1.1) // Never a jump, never less for more.
             QVERIFY(shadowShare(reach * 1.1) >= shadowShare(reach) && shadowShare(reach * 1.1) < shadowShare(reach) * 1.25);

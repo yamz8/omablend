@@ -15,6 +15,7 @@ QString modifierTypeName(Modifier::Type type) {
     case Modifier::Array: return QStringLiteral("array");
     case Modifier::Subdivision: return QStringLiteral("subdivision");
     case Modifier::Boolean: return QStringLiteral("boolean");
+    case Modifier::Recipe: return QStringLiteral("recipe");
     case Modifier::Mirror: break;
     }
     return QStringLiteral("mirror");
@@ -29,9 +30,29 @@ bool modifierTypeFromName(const QString &name, Modifier::Type *type) {
         *type = Modifier::Subdivision;
     else if (name == "boolean")
         *type = Modifier::Boolean;
+    else if (name == "recipe")
+        *type = Modifier::Recipe;
     else
         return false;
     return true;
+}
+
+QVector<QString> Modifier::uses() const {
+    QVector<QString> keys;
+    if (type == Boolean)
+        keys << with;
+    else if (type == Recipe)
+        for (const QString &key : objects)
+            if (!keys.contains(key))
+                keys << key;
+    return keys;
+}
+
+void Modifier::exchange(const QHash<QString, QString> &keys) {
+    if (type == Boolean)
+        with = keys.value(with, with);
+    for (QString &key : objects)
+        key = keys.value(key, key);
 }
 
 QString booleanName(BooleanKind kind) {
@@ -54,6 +75,7 @@ QString troubleText(ModifierTrouble trouble, const QString &with) {
     case ModifierTrouble::Missed: return other + QStringLiteral(" doesn't reach into it");
     case ModifierTrouble::NothingLeft: return QStringLiteral("nothing would be left of it");
     case ModifierTrouble::Failed: return QStringLiteral("it meets %1 in a way that couldn't be worked out; move one a little").arg(other);
+    case ModifierTrouble::Unmade: return QStringLiteral("it can't be made");
     }
     return {};
 }
@@ -206,6 +228,27 @@ ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<
     return ModifierTrouble::None;
 }
 
+// The recipe's shape, made with its own numbers and the pieces it names.
+ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said) {
+    if (!modifier.recipe) {
+        *said = QStringLiteral("it has no recipe");
+        return ModifierTrouble::Unmade;
+    }
+    RecipeGiven given;
+    given.numbers = modifier.numbers;
+    given.base = *mesh;
+    for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
+        for (const ModifierPiece &piece : pieces)
+            if (piece.key == it.value())
+                given.objects.insert(it.key(), RecipeObject{piece.mesh, piece.into});
+    const RecipeMade made = makeRecipe(*modifier.recipe, given, modifier.shows);
+    *said = made.trouble;
+    if (!made.ok())
+        return ModifierTrouble::Unmade;
+    *mesh = made.mesh;
+    return ModifierTrouble::None;
+}
+
 bool anyEnabled(const QVector<Modifier> &modifiers) {
     return std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled; });
 }
@@ -213,10 +256,11 @@ bool anyEnabled(const QVector<Modifier> &modifiers) {
 } // namespace
 
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
-                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles) {
+                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said) {
     bool stopped = false, smoothed = false;
     PolyMesh mesh = base;
     QVector<ModifierTrouble> came(modifiers.size(), ModifierTrouble::None);
+    QStringList why(modifiers.size());
     for (qsizetype i = 0; i < modifiers.size(); ++i) {
         const Modifier &modifier = modifiers[i];
         if (!modifier.enabled)
@@ -240,6 +284,10 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
             // Drawn smooth throughout, the edge of a cut would be too.
             smoothed = smoothed && came[i] != ModifierTrouble::None;
             break;
+        case Modifier::Recipe:
+            came[i] = cook(&mesh, modifier, pieces, &why[i]);
+            smoothed = smoothed && came[i] != ModifierTrouble::None;
+            break;
         }
         if (stopped)
             came[i] = ModifierTrouble::Short;
@@ -247,6 +295,8 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
     }
     if (troubles)
         *troubles = came;
+    if (said)
+        *said = why;
     if (cut)
         *cut = stopped;
     if (subdividedOut)
@@ -322,7 +372,7 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         fresh->scale = object.scale;
         fresh->pieces = object.pieces;
         fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
-                                       &fresh->troubles);
+                                       &fresh->troubles, &fresh->said);
         fresh->took = timer.elapsed();
         object.evaluated = fresh;
         keep(fresh);
@@ -338,6 +388,14 @@ QVector<ModifierTrouble> modifierTroubles(const SceneObject &object) {
         return object.evaluated->troubles;
     }
     return QVector<ModifierTrouble>(object.modifiers.size(), ModifierTrouble::None);
+}
+
+QStringList recipeTroubles(const SceneObject &object) {
+    if (object.hasMesh() && anyEnabled(object.modifiers)) {
+        evaluatedMesh(object);
+        return object.evaluated->said;
+    }
+    return QStringList(object.modifiers.size());
 }
 
 Shading drawnShading(const SceneObject &object) {

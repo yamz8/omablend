@@ -24,7 +24,7 @@ bool fromArray(const QJsonValue &value, QVector3D *vector);
 QString colorName(const QColor &color);
 
 // The fields each part of the file has. Anything else in it is kept aside.
-inline const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections", "rules"};
+inline const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections", "rules", "recipes"};
 
 inline const QStringList objectFields = QStringList{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
@@ -62,10 +62,25 @@ void writeStaging(const SceneObject &object, QJsonObject *entry);
 // field that is wrong.
 bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field);
 
-QJsonArray modifiersToJson(const QVector<Modifier> &modifiers);
+// The recipes a file's modifiers wear, each written once, in "recipes", by its
+// name. Two that differ under one name, as two merged scenes can have, get
+// names that differ too.
+class RecipeTable {
+public:
+    QString nameOf(const std::shared_ptr<const Recipe> &recipe);
+    QJsonObject json;
+
+private:
+    QVector<QPair<std::shared_ptr<const Recipe>, QString>> m_named;
+};
+using ReadRecipes = QHash<QString, std::shared_ptr<const Recipe>>;
+bool recipesFromJson(const QJsonValue &value, ReadRecipes *recipes, QString *why);
+
+QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *recipes);
 
 // The object's "modifiers", each checked, or false with what was wrong.
-bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<Modifier> *modifiers, SceneError *error);
+bool modifiersFromJson(const QJsonValue &value, const QString &number, const ReadRecipes &recipes, QVector<Modifier> *modifiers,
+                       SceneError *error);
 
 QJsonArray tracksToJson(const QVector<Track> &tracks);
 

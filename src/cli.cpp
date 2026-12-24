@@ -13,7 +13,9 @@
 #include <QEventLoop>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cstdio>
 
 #include "animationrender.h"
@@ -27,10 +29,12 @@
 #include "livesession.h"
 #include "scenediff.h"
 #include "scenefile.h"
+#include "shownscene.h"
 #include "stlexport.h"
 #include "exposure.h"
 #include "offscreenrender.h"
 #include "pathtrace.h"
+#include "pictureregion.h"
 
 // The command line speaks English, as the tools agents drive do: what it
 // prints is read by scripts, not shown in the window.
@@ -38,7 +42,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "render", "session", "skill", "variant", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -61,6 +65,7 @@ QString usage() {
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
+           "  recipe [<name>|<file>]       Shapes made from numbers: the ones there are, the nodes, or one of them whole\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
@@ -98,6 +103,17 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("with", modifier.with);
             entry.insert("keep", modifier.keep);
             break;
+        case Modifier::Recipe: {
+            entry.insert("recipe", modifier.recipe->name);
+            QJsonObject inputs;
+            for (auto it = modifier.numbers.cbegin(); it != modifier.numbers.cend(); ++it)
+                inputs.insert(it.key(), it.value());
+            for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
+                inputs.insert(it.key(), it.value());
+            entry.insert("inputs", inputs);
+            entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
+            break;
+        }
         }
         list << entry;
     }
@@ -129,6 +145,9 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Boolean:
             part = QString("%1 with #%2").arg(booleanName(modifier.how), modifier.with);
+            break;
+        case Modifier::Recipe:
+            part = QString("recipe \"%1\"").arg(modifier.recipe->name);
             break;
         }
         if (!modifier.enabled)
@@ -395,19 +414,29 @@ int check(const QStringList &arguments) {
 int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
-                    "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
+                    "materials in an .mtl file beside it; binary glTF (.glb), each object a node under its parent's; "
                     "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
                     "its images in a textures folder beside it or, as .usdz, all in one file; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Only USD has the lights and "
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. Only USD has the lights and "
                     "cameras, and none the environment. A .glb of an animated scene carries what moves, baked a key per frame over "
                     "the scene's range, and USD all its animation; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
+    command.parser.addOption({"scale", "Make an .stl this many times as large: 1000 for millimetres from a scene in metres (slicers read one unit as a millimetre)", "N"});
     command.json();
     command.parser.process(arguments);
     const QString output = command.argument(2);
     const QString format = QFileInfo(output).suffix().toLower();
+    float scale = 1;
+    if (command.parser.isSet("scale")) {
+        bool number = false;
+        scale = command.parser.value("scale").toFloat(&number);
+        if (!number || !(scale >= 1e-6f && scale <= 1e6f))
+            return fail("--scale takes a number from 0.000001 to 1000000, like 1000.");
+        if (format != "stl")
+            return fail("--scale is for .stl, which has no units; the other formats say theirs.");
+    }
     if (format != "obj" && format != "glb" && format != "usda" && format != "usdz" && format != "stl")
         return fail("Name an output file ending in .obj, .glb, .usda, .usdz or .stl.");
     Backend backend;
@@ -430,7 +459,7 @@ int exportScene(const QStringList &arguments) {
         }
         backend.exportOnly(ids);
     }
-    // Lights and cameras are only in USD, which counts them for itself.
+    // Lights and cameras are in USD and glTF, and counted apart.
     const QVector<SceneObject> exported = meshObjects(backend.objects());
     // The environment has no place in these formats; one that isn't the
     // default studio is named, so nobody expects it in the file.
@@ -453,6 +482,19 @@ int exportScene(const QStringList &arguments) {
             print(stdout, QString("The scene's %1 environment is left out: the file carries none.")
                               .arg(environment));
     };
+    int lights = 0, cameras = 0;
+    for (const SceneObject &object : backend.storedObjects()) {
+        // glTF has no area lights (see gltfexport.cpp).
+        lights += object.wanted && object.isLight() && !(format == "glb" && object.kind == "area");
+        cameras += object.wanted && object.isCamera();
+    }
+    const auto counted = [&] {
+        QStringList what{objectCount(int(exported.size()))};
+        for (const auto &[count, one] : {qMakePair(lights, QString("light")), qMakePair(cameras, QString("camera"))})
+            if (count > 0)
+                what << QString("%1 %2%3").arg(count).arg(one, count == 1 ? "" : "s");
+        return what.join(", ");
+    };
     if (usd) {
         if (!backend.exportUsd(output)) {
             if (command.parser.isSet("json"))
@@ -461,11 +503,6 @@ int exportScene(const QStringList &arguments) {
         }
         for (const QString &leftOut : backend.leftOut())
             print(stderr, leftOut);
-        int lights = 0, cameras = 0;
-        for (const SceneObject &object : backend.storedObjects()) {
-            lights += object.wanted && object.isLight();
-            cameras += object.wanted && object.isCamera();
-        }
         if (command.parser.isSet("json")) {
             const ObjCounts counts = countObj(exported);
             print(noteEnvironment({{"ok", true},
@@ -479,29 +516,36 @@ int exportScene(const QStringList &arguments) {
                                    {"cameras", cameras},
                                    {"leftOut", QJsonArray::fromStringList(backend.leftOut())}}));
         } else {
-            QStringList what{objectCount(int(exported.size()))};
-            for (const auto &[count, one] : {qMakePair(lights, QString("light")), qMakePair(cameras, QString("camera"))})
-                if (count > 0)
-                    what << QString("%1 %2%3").arg(count).arg(one, count == 1 ? "" : "s");
-            print(stdout, QString("Exported %1 to %2").arg(what.join(", "), output));
+            print(stdout, QString("Exported %1 to %2").arg(counted(), output));
             sayEnvironment();
         }
         return 0;
     }
     if (format != "obj") {
         const bool glb = format == "glb";
-        if (!(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
+        const QVector<SceneObject> printed = meshObjects(backend.storedObjects());
+        QString detail;
+        if (scale != 1 && !writeStl(printed, output, scale, &detail)) {
+            const QString why = "Could not export to " + output + ": " + detail;
+            if (command.parser.isSet("json"))
+                print({{"ok", false}, {"file", backend.filePath()}, {"error", why}});
+            return fail(why);
+        }
+        if (scale == 1 && !(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
             if (command.parser.isSet("json"))
                 print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
             return fail(backend.error());
         }
         GltfCounts counts;
         int triangles = 0;
+        QVector3D size;
         if (glb) {
             sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
             triangles = counts.triangles;
+            for (const QString &leftOut : backend.leftOut())
+                print(stderr, leftOut);
         } else {
-            stlBytes(exported, &triangles);
+            stlBytes(printed, &triangles, scale, &size);
         }
         if (command.parser.isSet("json")) {
             QJsonObject result{{"ok", true},
@@ -512,20 +556,32 @@ int exportScene(const QStringList &arguments) {
             if (glb) {
                 result.insert("vertices", counts.vertices);
                 result.insert("materials", counts.materials);
+                result.insert("lights", counts.lights);
+                result.insert("cameras", counts.cameras);
+                result.insert("leftOut", QJsonArray::fromStringList(backend.leftOut()));
                 // What moves, baked a key per frame; absent when nothing does.
                 if (counts.animated > 0)
                     result.insert("animation", QJsonObject{{"animatedObjects", counts.animated},
                                                            {"frames", counts.frames},
                                                            {"fps", backend.timing().fps}});
             }
+            if (!glb) {
+                result.insert("scale", double(scale));
+                result.insert("size", QJsonArray{size.x(), size.y(), size.z()});
+            }
             print(noteEnvironment(result));
+        } else if (!glb) {
+            print(stdout, QString("Exported %1 to %2, %3 x %4 x %5 as slicers read it, in millimetres%6")
+                              .arg(objectCount(int(exported.size())), output)
+                              .arg(size.x(), 0, 'g', 4).arg(size.y(), 0, 'g', 4).arg(size.z(), 0, 'g', 4)
+                              .arg(scale == 1 ? " (--scale 1000 for a scene in metres)" : ""));
         } else if (glb && counts.animated > 0) {
             print(stdout, QString("Exported %1 to %2, %3 animated over %4 frames")
-                              .arg(objectCount(int(exported.size())), output)
+                              .arg(counted(), output)
                               .arg(counts.animated)
                               .arg(counts.frames));
         } else {
-            print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
+            print(stdout, QString("Exported %1 to %2").arg(glb ? counted() : objectCount(int(exported.size())), output));
         }
         if (!command.parser.isSet("json"))
             sayEnvironment();
@@ -638,10 +694,10 @@ QString objectName(const Backend &backend, int id) {
 }
 
 // QCommandLineParser has no option whose value may be left out, so
-// "--frames" alone, or followed by something that isn't a range, is
+// "--frames" alone, or followed by something that names no frames, is
 // spelled "--frames=" (the scene's own range) before it parses.
 QStringList withFramesValue(const QStringList &arguments) {
-    static const QRegularExpression range("^\\d+-\\d+$");
+    static const QRegularExpression range("^\\d[\\d,/-]*$");
     QStringList result;
     for (qsizetype i = 0; i < arguments.size(); ++i) {
         if (arguments[i] != "--frames") {
@@ -655,16 +711,39 @@ QStringList withFramesValue(const QStringList &arguments) {
     return result;
 }
 
-// "A-B" as two frames within what a scene can have, the first not after
-// the last; false otherwise.
-bool parseRange(const QString &text, int *first, int *last) {
-    static const QRegularExpression range("^(\\d{1,9})-(\\d{1,9})$");
-    const QRegularExpressionMatch match = range.match(text);
-    if (!match.hasMatch())
-        return false;
-    *first = match.captured(1).toInt();
-    *last = match.captured(2).toInt();
-    return *first >= Timing::minFrame && *last <= Timing::maxFrame && *first <= *last;
+// Frames as they are asked for, "12", "10-20", "1-216/24" (every 24th of them,
+// from the first) or several of those with commas between, in order and each
+// once. Empty when it is none of these, a range runs backwards or a frame is
+// more than a scene can have.
+QList<int> parseFrames(const QString &text) {
+    static const QRegularExpression part("^(\\d{1,9})(?:-(\\d{1,9})(?:/(\\d{1,9}))?)?$");
+    QSet<int> frames;
+    for (const QString &each : text.split(',')) {
+        const QRegularExpressionMatch match = part.match(each);
+        if (!match.hasMatch())
+            return {};
+        const int first = match.captured(1).toInt();
+        const int last = match.hasCaptured(2) ? match.captured(2).toInt() : first;
+        const int step = match.hasCaptured(3) ? match.captured(3).toInt() : 1;
+        if (first < Timing::minFrame || last > Timing::maxFrame || first > last || step < 1)
+            return {};
+        for (qint64 frame = first; frame <= last; frame += step)
+            frames << int(frame);
+    }
+    QList<int> list(frames.cbegin(), frames.cend());
+    std::sort(list.begin(), list.end());
+    return list;
+}
+
+// The same said short: "1-48", or "1, 40, 90" with what is left counted.
+QString framesText(const QList<int> &frames) {
+    if (frames.size() > 1 && frames.last() - frames.first() + 1 == frames.size())
+        return QString("%1-%2").arg(frames.first()).arg(frames.last());
+    constexpr int most = 8;
+    QStringList said;
+    for (int frame : frames.mid(0, most))
+        said << QString::number(frame);
+    return said.join(", ") + (frames.size() > most ? QString(" and %1 more").arg(frames.size() - most) : QString());
 }
 
 int render(const QStringList &arguments) {
@@ -681,7 +760,8 @@ int render(const QStringList &arguments) {
                     "--exposure 1.5 draws it so. Neither changes the scene: keep one with "
                     "{\"op\": \"scene\", \"exposure\": 1.5}.\n\n"
                     "An animated scene renders the frame it opens on, or another with --frame N. --frames renders "
-                    "the scene's whole frame range, or the range given (--frames 1-48), a PNG per frame named after "
+                    "the scene's whole frame range, or the frames given (--frames 1-48, --frames 1,40,90, or every "
+                    "24th with --frames 1-216/24), a PNG per frame named after "
                     "the output: shot.png writes shot-0001.png, shot-0002.png and on. An output ending in .mp4, or "
                     "--video, renders the range to an H.264 MP4 at the scene's frame rate through ffmpeg, a "
                     "transparent background laid over the render's colour; its frames are removed after, or kept "
@@ -694,14 +774,20 @@ int render(const QStringList &arguments) {
                     "an OpenEXR file beside the picture (shot.exr for shot.png, shot-0001.exr for each frame): the light "
                     "before it is fitted to a picture (R G B A), albedo, normal, position, depth, and the objectId "
                     "and materialId, which --json lists by name with where each is in the picture. "
-                    "omablend pixel shot.exr 320,180 says what is at a pixel.");
+                    "omablend pixel shot.exr 320,180 says what is at a pixel.\n\n"
+                    "--camera NAME renders from that camera, whichever the scene renders from or cuts to, and leaves "
+                    "the scene as it was. --region 0.5,0.25,0.2,0.2 renders that part of the picture alone (its left, top, width and "
+                    "height as shares of the picture), as large as --size or the scene's size has room for: a fifth of "
+                    "the width and height is drawn five times as finely, not enlarged. Both go with everything else here.");
     command.scene();
     command.parser.addPositionalArgument("output", "The image to write, ending in .png, or the video, ending in .mp4",
                                          "<out.png|out.mp4>");
     command.json();
     command.parser.addOption({"size", "Render at this size rather than the scene's, like 640x360", "WxH"});
+    command.parser.addOption({"camera", "Render from this camera (its index or name) rather than the scene's", "ref"});
+    command.parser.addOption({"region", "Render this part of the picture alone, from 0 to 1, closely", "x,y,w,h"});
     command.parser.addOption({"frame", "Render this frame of the animation to the one PNG", "N"});
-    command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of A-B", "A-B"});
+    command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of these: 1-48, 1,40,90 or 1-216/24", "FRAMES"});
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
     command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
     command.parser.addOption({"exposure", "Expose by N stops rather than the scene's own, or find what suits it: auto", "N|auto"});
@@ -741,6 +827,9 @@ int render(const QStringList &arguments) {
         if (!number || !(std::abs(stops) <= PictureView::maxExposure))
             return fail(QString("--exposure takes stops from -%1 to %1, or auto.").arg(PictureView::maxExposure));
     }
+    QRectF region = wholePicture;
+    if (command.parser.isSet("region") && !parseRegion(command.parser.value("region"), &region))
+        return fail(regionAdvice());
     const bool traced = command.parser.isSet("traced");
     PathTrace::Settings trace;
     for (const char *option : {"samples", "seconds", "no-denoise", "passes"})
@@ -765,12 +854,15 @@ int render(const QStringList &arguments) {
     trace.passes = command.parser.isSet("passes");
     const QString passesPath = RenderPasses::pathBeside(output);
     const QString rangeText = command.parser.value("frames");
-    int first = 0, last = 0;
-    const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
+    const QString rangeAdvice = QString("--frames takes a range like 1-48, frames like 1,40,90, or every 24th as 1-216/24: frames %1 to %2, "
+                                        "the first of a range not after its last.")
                                     .arg(Timing::minFrame)
                                     .arg(Timing::maxFrame);
-    if (!rangeText.isEmpty() && !parseRange(rangeText, &first, &last))
+    QList<int> wanted = rangeText.isEmpty() ? QList<int>() : parseFrames(rangeText);
+    if (!rangeText.isEmpty() && wanted.isEmpty())
         return fail(rangeAdvice);
+    if (video && !wanted.isEmpty() && wanted.last() - wanted.first() + 1 != wanted.size())
+        return fail("A video needs every frame of a range, like --frames 1-48; name a .png to have the frames given, one each.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -782,10 +874,10 @@ int render(const QStringList &arguments) {
             print({{"ok", false}, {"file", backend.filePath()}, {"error", message}});
         return fail(message);
     };
-    if (rangeText.isEmpty()) {
-        first = backend.timing().first;
-        last = backend.timing().last;
-    }
+    if (wanted.isEmpty())
+        for (int at = backend.timing().first; at <= backend.timing().last; ++at)
+            wanted << at;
+    const int first = wanted.first(), last = wanted.last();
     if (command.parser.isSet("size")) {
         const QStringList parts = command.parser.value("size").split('x');
         bool w = false, h = false;
@@ -800,6 +892,16 @@ int render(const QStringList &arguments) {
     // For this run: the file keeps its own.
     if (command.parser.isSet("exposure") && !autoExposure)
         backend.setPictureView({{"exposure", stops}});
+    if (command.parser.isSet("camera")) {
+        QString error;
+        const int row = resolveObject(backend.storedObjects(), command.parser.value("camera"), &error);
+        if (row < 0)
+            return refuse("--camera: " + error);
+        const SceneObject &object = backend.storedObjects()[row];
+        if (!object.isCamera())
+            return refuse(QString("--camera: \"%1\" is a %2, not a camera.").arg(object.name, object.kind));
+        backend.lookFrom(object.id);
+    }
     // Everything that can be known without drawing is said before the
     // first frame is drawn, the GPU last: it is the one only drawing tells.
     // The window's own advice is about keys; here it is about the file.
@@ -818,9 +920,33 @@ int render(const QStringList &arguments) {
                  "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.";
     };
     const QString camera = objectName(backend, backend.activeCameraId());
+    // Those the frames are seen through, in turn, when it cuts between them.
+    const QVector<SceneObject> &stored = backend.storedObjects();
+    // A camera asked for by name is the one, whatever the scene cuts to.
+    const qsizetype cuts = cameraCuts(stored).size();
+    const bool named = command.parser.isSet("camera"), cutting = cuts > 0 && !named;
+    const QString cutsNote = !named || !cuts ? QString()
+                                             : QString("Every frame is seen from %1, as --camera says; the scene's %2 between cameras %3 passed over.")
+                                                   .arg(camera, cuts == 1 ? QString("cut") : QString("%1 cuts").arg(cuts), cuts == 1 ? "is" : "are");
+    QStringList cameras = cutting ? QStringList() : QStringList{camera};
+    for (int at : cutting ? wanted : QList<int>()) {
+        const int row = cameraAt(stored, at);
+        const QString name = row >= 0 ? objectName(backend, stored[row].id) : camera;
+        if (!cameras.contains(name))
+            cameras << name;
+    }
     if (traced && !PathTrace::available())
         return refuse("This Omablend was built without Embree, which traced renders need; leave out --traced.");
-    trace.size = QSize(backend.renderWidth(), backend.renderHeight());
+    const bool inPart = region != wholePicture;
+    const QSize pictureSize = regionSize(region, QSize(backend.renderWidth(), backend.renderHeight()));
+    const double times = std::round(regionDetail(region) * 100) / 100;
+    const QString partNote = !inPart ? QString() : QString(", the part %1 of the picture, %2 times as finely").arg(command.parser.value("region")).arg(times);
+    // What the raster render's view is given (see RenderScene.qml). It keeps
+    // what it was given last, so all of it is said each time.
+    const auto drawRaster = [&](OffscreenRenderer &renderer, SceneError::Kind *problem, QString *detail) {
+        return renderer.render(pictureSize, {{"region", region}, {"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}}, problem, detail);
+    };
+    trace.size = pictureSize;
     trace.background = backend.renderBackground();
     trace.transparent = backend.renderTransparent();
     trace.view = backend.renderSettings().view;
@@ -836,7 +962,19 @@ int render(const QStringList &arguments) {
         QElapsedTimer sinceTold, all;
         sinceTold.start();
         all.start();
-        return PathTrace::render(objects, eye, backend.environment(), trace, [&](int done, int total) {
+        PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
+        const PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
+        if (trace.autoExposure && inPart) {
+            // What suits the whole picture, or its parts would not go
+            // together: a small one of it, quickly made, tells.
+            PathTrace::Settings small = trace;
+            small.size = QSize(backend.renderWidth(), backend.renderHeight()).scaled(320, 320, Qt::KeepAspectRatio).expandedTo({1, 1});
+            small.samples = 16, small.seconds = 0, small.passes = false;
+            trace.view.exposure = PathTrace::render(copy, from, small, {}).exposure;
+            trace.autoExposure = false;
+        }
+        from.region = region;
+        return PathTrace::render(copy, from, trace, [&](int done, int total) {
             if (tell && sinceTold.elapsed() > 5000) {
                 sinceTold.restart();
                 // Every sample takes about as long, so what is left is known.
@@ -852,14 +990,16 @@ int render(const QStringList &arguments) {
 
     // The exposure that suits the scene as it shows now, by the plain render:
     // a frame of drawing, several stops darker so that what is too bright in
-    // the picture is still told apart, and with nothing that glows in it.
-    const auto exposureThatSuits = [&](OffscreenRenderer &renderer) {
+    // the picture is still told apart, and with nothing that glows in it. The
+    // number an option asks for is the whole picture's, so that its parts go
+    // together; the one that is advised is for what was drawn.
+    const auto exposureThatSuits = [&](OffscreenRenderer &renderer, const QRectF &part) {
         PictureView darker = backend.renderSettings().view;
         const double measured = -4;
         SceneError::Kind problem = SceneError::None;
         QString detail;
-        const QImage image = renderer.render(QSize(backend.renderWidth(), backend.renderHeight()),
-                                             {{"glowOff", true}, {"backdropOff", true}, {"exposureOffset", measured - darker.exposure}},
+        const QImage image = renderer.render(regionSize(part, QSize(backend.renderWidth(), backend.renderHeight())),
+                                             {{"region", part}, {"glowOff", true}, {"backdropOff", true}, {"exposureOffset", measured - darker.exposure}},
                                              &problem, &detail);
         darker.exposure = measured;
         return bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), darker), darker);
@@ -877,7 +1017,6 @@ int render(const QStringList &arguments) {
             lights << "studio";
         return lights;
     };
-    const QVariantMap asItIs{{"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}};
 
     if (frames || video) {
         // The frames one by one through one offscreen window, written as
@@ -885,7 +1024,8 @@ int render(const QStringList &arguments) {
         OffscreenRenderer renderer(&backend);
         AnimationRender animation(&backend);
         animation.setKeepFrames(command.parser.isSet("keep-frames"));
-        const int total = last - first + 1;
+        animation.setPictureSize(pictureSize);
+        const int total = int(wanted.size());
         QStringList passesWritten;
         QObject::connect(&animation, &AnimationRender::frameRequested, &animation, [&](int at) {
             SceneError::Kind problem = SceneError::None;
@@ -910,8 +1050,8 @@ int render(const QStringList &arguments) {
                 }
             } else {
                 if (autoExposure && at == first)
-                    backend.setPictureView({{"exposure", exposureThatSuits(renderer)}});
-                image = renderer.render(QSize(backend.renderWidth(), backend.renderHeight()), asItIs, &problem, &detail);
+                    backend.setPictureView({{"exposure", exposureThatSuits(renderer, wholePicture)}});
+                image = drawRaster(renderer, &problem, &detail);
             }
             if (image.isNull()) {
                 animation.failFrame(at, problem == SceneError::RenderNeedsGpu ? AnimationRender::NeedsGpu
@@ -920,7 +1060,7 @@ int render(const QStringList &arguments) {
                 return;
             }
             animation.submitFrame(at, QVariant::fromValue(image));
-            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(at - first + 1).arg(total));
+            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(wanted.indexOf(at) + 1).arg(total));
         });
         QObject::connect(&animation, &AnimationRender::encodingChanged, &animation, [&] {
             if (animation.encoding())
@@ -932,7 +1072,7 @@ int render(const QStringList &arguments) {
             ok = done;
             loop.quit();
         });
-        if (!animation.start(video ? AnimationRender::Video : AnimationRender::Sequence, output, first, last)) {
+        if (!(video ? animation.start(AnimationRender::Video, output, first, last) : animation.startFrames(output, wanted))) {
             if (animation.problem() == AnimationRender::SaveFailed)
                 return refuse("Could not save the frames: " + animation.problemDetail());
             return refuse(animation.error());
@@ -950,7 +1090,7 @@ int render(const QStringList &arguments) {
             }
         }
         const QStringList written = animation.writtenFiles() + passesWritten;
-        const QSize size(backend.renderWidth(), backend.renderHeight());
+        const QSize size = pictureSize;
         if (json) {
             QJsonObject result{{"ok", true},
                                {"file", backend.filePath()},
@@ -964,6 +1104,17 @@ int render(const QStringList &arguments) {
                                {"lights", lightsNow().join(" and ")},
                                {"exposure", QJsonObject{{"stops", traced ? trace.view.exposure : backend.renderSettings().view.exposure}}},
                                {"written", QJsonArray::fromStringList(written)}};
+            // Those of a list or a step, which the ends don't tell.
+            if (last - first + 1 != total) {
+                QJsonArray list;
+                for (int at : std::as_const(wanted))
+                    list << at;
+                result.insert("rendered", list);
+            }
+            if (!cutsNote.isEmpty())
+                result.insert("cutsPassedOver", int(cuts));
+            if (cameras.size() > 1)
+                result.insert("cameras", QJsonArray::fromStringList(cameras));
             if (video)
                 result.insert("mp4", QFileInfo(output).absoluteFilePath());
             else
@@ -972,12 +1123,16 @@ int render(const QStringList &arguments) {
                 result.insert("passes", QJsonArray::fromStringList(passesWritten));
             if (!layersNote.isEmpty())
                 result.insert("warnings", QJsonArray{layersNote});
+            if (inPart) {
+                result.insert("region", regionJson(region));
+                result.insert("detail", times);
+            }
             print(result);
         } else if (video) {
             print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 at %7 fps%8")
                               .arg(first)
                               .arg(last)
-                              .arg(camera)
+                              .arg(cameras.join(", then "))
                               .arg(size.width())
                               .arg(size.height())
                               .arg(output)
@@ -987,23 +1142,24 @@ int render(const QStringList &arguments) {
                                                                      framePath(QFileInfo(output).dir().filePath(QFileInfo(output).completeBaseName() + ".png"), last))
                                                           : QString()));
         } else {
-            print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 to %7")
-                              .arg(first)
-                              .arg(last)
-                              .arg(camera)
+            print(stdout, QString("Rendered frame%1 %2 from %3 at %4x%5 to %6%7")
+                              .arg(total == 1 ? "" : "s", framesText(wanted), cameras.join(", then "))
                               .arg(size.width())
                               .arg(size.height())
-                              .arg(framePath(output, first), framePath(output, last)));
+                              .arg(framePath(output, first), total == 1 ? QString() : " to " + framePath(output, last)));
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        if (!json && !layersNote.isEmpty())
-            print(stdout, layersNote);
+        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote})
+            if (!json && !note.isEmpty())
+                print(stdout, note);
         return 0;
     }
 
     if (one)
         backend.setCurrentFrame(frame);
+    // Which may lie past a cut.
+    const QString seenFrom = objectName(backend, backend.activeCameraId());
     SceneError::Kind problem = SceneError::None;
     QString detail;
     // The environment's light is baked first (or found in the cache), so a
@@ -1023,8 +1179,8 @@ int render(const QStringList &arguments) {
         trace.view.exposure = tracedResult.exposure;
     } else {
         if (autoExposure)
-            backend.setPictureView({{"exposure", exposureThatSuits(renderer)}});
-        image = renderer.render(QSize(backend.renderWidth(), backend.renderHeight()), asItIs, &problem, &detail);
+            backend.setPictureView({{"exposure", exposureThatSuits(renderer, wholePicture)}});
+        image = drawRaster(renderer, &problem, &detail);
         trace.view = backend.renderSettings().view;
     }
     if (problem == SceneError::RenderNeedsGpu)
@@ -1059,7 +1215,7 @@ int render(const QStringList &arguments) {
     // doesn't say by how much, so it is measured once more.
     if (exposure.verdict() != "ok" && exposure.counted > 0)
         exposure.better = traced                                  ? tracedResult.bestExposure
-                          : exposure.verdict() == "too bright"    ? exposureThatSuits(renderer)
+                          : exposure.verdict() == "too bright"    ? exposureThatSuits(renderer, region)
                                                                   : bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), trace.view, withoutGlow), trace.view);
     const QString environmentNote = imageProblem.isEmpty()
                                       ? QString()
@@ -1078,7 +1234,7 @@ int render(const QStringList &arguments) {
                            {"png", QFileInfo(output).absoluteFilePath()},
                            {"width", image.width()},
                            {"height", image.height()},
-                           {"camera", camera},
+                           {"camera", seenFrom},
                            {"lights", lightsNow().join(" and ")},
                            {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
                            {"exposure", exposure.toJson()}};
@@ -1098,6 +1254,12 @@ int render(const QStringList &arguments) {
             result.insert("indoors", QJsonObject{{"reaches", std::round(reaches * 1000) / 1000}});
         if (one)
             result.insert("frame", frame);
+        if (!cutsNote.isEmpty())
+            result.insert("cutsPassedOver", int(cuts));
+        if (inPart) {
+            result.insert("region", regionJson(region));
+            result.insert("detail", times);
+        }
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
@@ -1109,10 +1271,10 @@ int render(const QStringList &arguments) {
         print(result);
     } else {
         print(stdout, QString("Rendered %1 from %2 at %3x%4%5")
-                          .arg(output, camera)
+                          .arg(output, seenFrom)
                           .arg(image.width())
                           .arg(image.height())
-                          .arg(one ? QString(", frame %1").arg(frame) : QString()));
+                          .arg((one ? QString(", frame %1").arg(frame) : QString()) + partNote));
         if (traced)
             print(stdout, QString("Traced: %1 samples in %2 s, grain %3%%4")
                               .arg(tracedResult.samples)
@@ -1129,6 +1291,8 @@ int render(const QStringList &arguments) {
             print(stdout, environmentNote);
         if (!roomNote.isEmpty())
             print(stdout, roomNote);
+        if (!cutsNote.isEmpty())
+            print(stdout, cutsNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);
     }
@@ -1221,6 +1385,8 @@ int runCli(const QStringList &arguments) {
         return sessionCommand(arguments);
     if (command == "skill")
         return skill(arguments);
+    if (command == "recipe")
+        return recipeCommand(arguments);
     if (command == "variant")
         return variantCommand(arguments);
     if (command == "help")

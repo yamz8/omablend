@@ -19,6 +19,7 @@
 #include "cuts.h"
 #include "depthoffield.h"
 #include "importparts.h"
+#include "leftout.h"
 #include "lightlevel.h"
 #include "likemeshes.h"
 #include "meshedit.h"
@@ -113,17 +114,7 @@ Place back(const Place &place) {
 // 3.2 units.
 constexpr double lampReach2 = LightLevel::fadeDistance2;
 
-// '"Cup", "Plate" and 3 more'
-QString listed(const QStringList &names) {
-    constexpr int most = 3;
-    QStringList said;
-    for (const QString &name : names.mid(0, names.size() > most + 1 ? most : most + 1))
-        said << u'"' + name + u'"';
-    const QString last = names.size() > said.size() ? QStringLiteral("%1 more").arg(names.size() - said.size()) : said.takeLast();
-    return said.isEmpty() ? last : said.join(", ") + " and " + last;
-}
-
-// Lights and cameras too, unlike in the other exports.
+// Lights and cameras too.
 bool isWritten(const SceneObject &object) { return object.isExported() || (object.wanted && (object.isLight() || object.isCamera())); }
 
 bool changesMaterial(const SceneObject &object) {
@@ -981,13 +972,8 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, cut, lamps;
-    const QVector<bool> animated = animatedRows(m_objects);
-    QHash<QString, int> rows;
-    for (int row = 0; row < m_objects.size(); ++row)
-        rows.insert(m_objects[row].key, row);
-    for (int row = 0; row < m_objects.size(); ++row) {
-        const SceneObject &object = m_objects[row];
+    QStringList sheens, subsurfaces, lamps;
+    for (const SceneObject &object : m_objects) {
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
         if (!object.isExported())
@@ -996,20 +982,18 @@ QStringList Writer::leftOut() const {
             sheens << object.name;
         if (object.material.layers.subsurface > 0)
             subsurfaces << object.name;
-        for (const QString &tool : cutBy(object))
-            if (animated[row] || animated[rows.value(tool, row)]) {
-                cut << object.name;
-                break;
-            }
     }
     QStringList said;
     const auto say = [&](const QStringList &names, const QString &sentence) {
         if (!names.isEmpty())
-            said << sentence.arg(listed(names));
+            said << sentence.arg(namedShort(names));
     };
     say(lamps, QStringLiteral("Lamps fade faster in USD than here, by the square of the distance; they are as bright as here 3.2 units away, "
                               "brighter nearer and down to half as bright farther off: %1."));
-    say(cut, QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
+    if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)
+        said << QStringLiteral("USD has no cuts between cameras: %1 left out. The cameras are all there.")
+                    .arg(cuts == 1 ? QStringLiteral("1 cut is") : QStringLiteral("%1 cuts are").arg(cuts));
+    say(cutWhileMoving(m_objects), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
     QStringList unread;
     for (auto image = m_images.cbegin(); image != m_images.cend(); ++image)
         if (image->isEmpty())

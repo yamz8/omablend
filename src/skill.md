@@ -16,8 +16,11 @@ description: |
 Omablend is a small keyboard-driven 3D modeler. A scene is one `.omablend`
 file: JSON listing objects, each with a name, the primitive it started as
 (`kind`: cube, sphere, cylinder, cone, torus, plane, or `mesh` for one imported
-from another tool), a position, a rotation in
-degrees (Euler X, Y, Z), a scale, a colour, and its own polygon mesh. The scene
+from another tool), a position, a rotation (`[x, y, z]`, in
+degrees), a scale, a colour, and its own polygon mesh. The three turns of a
+rotation are made about the scene's own axes, which don't turn along: first
+about Z (its roll), then about X (its tilt), then about Y (its heading). So a
+tilted camera swings round with Y alone and its horizon stays level. The scene
 is Y up, and a primitive at scale 1 is one unit across. To build or change a
 scene, use `omablend edit` (see "Building and changing a scene" below) rather
 than writing this JSON by hand.
@@ -62,6 +65,9 @@ changed; a `mesh` object has no primitive and must carry its
 mesh. A face that names a vertex that doesn't exist, or one vertex twice,
 makes the file fail to open.
 
+So does any value of the wrong type or out of the range given below: `check`
+names the object, counted from 1, and the field.
+
 A field Omablend doesn't know (`"metalic"`) doesn't stop a scene opening and
 is kept in the file, but does nothing: `check`, `describe` and `edit` warn
 about it and name the field it was probably meant to be.
@@ -73,9 +79,11 @@ for a visible object.
 An object may be parented to another with `"parent": 0`, the parent's place
 in `objects` counting from 0 (names needn't be unique); it may come before
 its parent in the list. Its `position`, `rotation` and `scale` are still its
-own place in the scene, not relative to the parent: the link only makes
-moving the parent in the window carry its children. Exports ignore links, as
-every object is already where it is. A parent that isn't in the list, an
+own place in the scene, not relative to the parent. Moving, turning or scaling
+the parent, in the window or with `set`, writes its children's new places too:
+scaling it makes them as much larger and spreads them about its position. To
+change a parent and leave them as they are, give `set` `"alone": true`. Written
+straight into the file a parent's new place carries nothing. A parent that isn't in the list, an
 object its own parent, or parents that loop back make the file fail to
 check. Leave it out for an object with no parent.
 
@@ -125,9 +133,8 @@ traced view: its material preview, `look` and the plain render draw the surface 
 in `warnings`). The clear coat shows in all but `look`'s plain views. Clear
 glass (`transmission` 1) shows none of the three. None can be keyed.
 
-A value of the wrong type or out of range makes the file fail to check,
-naming the field. Only objects with a mesh have a material: on a light or a
-camera these fields make the file fail to check too.
+Only objects with a mesh have a material: on a light or a camera these fields
+make the file fail to check.
 
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
@@ -269,24 +276,71 @@ the `mesh` the file holds:
 Arrays stacked on arrays multiply, and each subdivision level has four
 times the faces; past 250,000 faces (or 1,000,000 vertices) an object's
 copies stop there, and a subdivision stops at the highest level that fits
-(none, if even one wouldn't). An unknown `type`, a missing field or another
-type's, a count outside 1 to 100, an offset beyond 10,000, levels outside 1
-to 4, more than 16 modifiers, or modifiers on a light or a camera make
-the file fail to check, naming the object and the modifier (both counted
-from 1).
+(none, if even one wouldn't). An offset reaches 10,000 at most, and an object
+has at most 16 modifiers; a missing field, or another type's, and modifiers on
+a light or a camera make the file fail to check.
 
 Four legs of a table from one: a leg at `[1.1, 0.48, 0.6]` scaled
 `[0.1, 0.96, 0.1]` with `{"type": "array", "count": 2, "offset": [-2.2, 0, 0]}`
 then `{"type": "array", "count": 2, "offset": [0, 0, -1.2]}` stands at
 x = ±1.1, z = ±0.6.
 
+### Recipes: shapes made from numbers
+
+A `recipe` modifier makes the object's shape from a few numbers, and can be
+changed at any time: 14 steps instead of 12, a longer fence, other books.
+Reach for one whenever a thing repeats, follows a path, is strewn about, or
+the person may want to change its measures later. Prefer it to many objects or
+to a mesh worked out in a script.
+
+```json
+[{"op": "add", "kind": "cube", "name": "Stairs", "modifiers": [
+   {"type": "recipe", "recipe": "builtin:stairs", "inputs": {"steps": 14, "width": 1.2}}]},
+ {"op": "modifier", "object": "Stairs", "index": 0, "inputs": {"rail": 0}}]
+```
+
+- `omablend recipe` lists those Omablend comes with and their inputs: stairs,
+  spiral stairs, fences, a bookcase, books, bricks, a curtain, cushions, a
+  window, gears and knurls, copies in a circle, marks round a
+  dial, things scattered over a surface or set along a curve.
+  `omablend recipe stairs` prints one whole, to start your own from.
+- `omablend recipe --nodes` lists every node, field and function. Read it
+  before writing a recipe. `omablend recipe mine.json` checks yours.
+- Every number can be a formula: `"index * run"`,
+  `"if(index % 5, 0.01, 0.02)"`, `"0.8 + 0.2 * random(index)"`.
+- The object's own mesh is `base` in the recipe; one that doesn't use it makes
+  its shape from nothing, so any kind will do. Leave the object's scale at 1,
+  or everything the recipe makes is scaled by it.
+- An input can be another object, given by name or index: the ground stones
+  lie on, the curve a fence follows. Move or reshape that one, and the shape
+  follows. It stays visible; hide it with `"visible": false` if it is only a
+  guide.
+- One object has one material. To give parts of a recipe their own, have two
+  objects wear it with the same inputs and set `shows` to another node on
+  each: `"shows": "case"` and `"shows": "books"`.
+- A recipe written whole in an operation belongs to the scene by its name.
+  Another object wears it by that name, and the `recipe` operation changes it
+  for all of them at once.
+- One that can't be made leaves the object's mesh as it was, and says why in
+  the result's `trouble` and in `describe`.
+
+In the file each recipe is written once, in `"recipes"`, by name:
+
+```json
+"recipes": {"Posts": {"inputs": {"count": 5}, "nodes": {...}, "result": "posts"}},
+"objects": [{..., "modifiers": [{"type": "recipe", "recipe": "Posts", "inputs": {"count": 9}}]}]
+```
+
 ### Lights, cameras and the render
 
 Objects of kind `sun`, `point`, `spot` and `area` are lights and `camera` is a
 camera. They have a position and rotation but no mesh (don't give them one)
 and no scale (it is read as 1). A light's `color` is the colour it shines; a
-sun shines along its local -Z, as do a spot and an area light, so a spot pointing straight
-down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too.
+sun shines along its local -Z, as do a spot and an area light, so a spot
+pointing straight down has rotation `[-90, 0, 0]`. A camera looks along its
+local -Z too. X tilts it (below 0 is down), Y is its heading (0 looks along
+-Z, 90 along -X, -90 along +X, 180 along +Z) and Z rolls it; `edit` works them
+out from `lookAt`.
 
 ```json
 {"name": "Key", "kind": "sun", "position": [0, 4, 0], "rotation": [-50, 20, 0],
@@ -323,7 +377,10 @@ shade) counts as a light too and puts that key light out; see `key` under
 "The environment". (The window's material preview is lit the same way; its
 solid and wireframe views always use the studio lighting.) A sky or an image
 can light the scene instead of the studio: see "The environment" below.
-Lights, cameras and the environment are left out of every export.
+Suns, points, spots and cameras go along in `.glb`, `.usda` and `.usdz`, and
+area lights in USD alone: glTF has none, so they are left out of a `.glb` and
+named in `leftOut`. `.obj` and `.stl` hold shapes alone. No export holds the
+environment.
 
 #### Lighting that works the first time
 
@@ -366,16 +423,10 @@ included; if anything lighter is in view, use the first column. A spot makes
 a good key and rim, a point light a good fill; in a room, a sun through the
 window can be the key and a lamp the third light. A light near a wall or
 floor lights that surface most: give it a brightness for the nearest
-surface, not for what it is aimed at beyond. `brightness` works for an area light too, whatever its size. As strengths, for a point or spot light at d units from what it
-lights (a sun's strength is the brightness: 0.5, 0.15, 0.3):
-
-| d    | 2    | 3    | 4    | 5    | 6    | 8    | 10   |
-|------|------|------|------|------|------|------|------|
-| key  | 0.74 | 1.0  | 1.37 | 1.84 | 2.42 | 3.9  | 5.8  |
-| fill | 0.22 | 0.3  | 0.41 | 0.55 | 0.73 | 1.17 | 1.74 |
-| rim  | 0.44 | 0.6  | 0.82 | 1.1  | 1.45 | 2.3  | 3.5  |
-
-(The dark column is these doubled.) One light alone (a single sun or
+surface, not for what it is aimed at beyond. It works for an area light too,
+whatever its size. Written by hand as a strength, a
+sun's is the brightness, and a point or spot light's at d units is brightness ×
+(1 + d² / 10) / 0.95: a key at 4 units 1.37. One light alone (a single sun or
 spot) can be the key with no fill or rim. A light behind the subject also
 lands on the floor the camera sees, so aim it at the subject. Don't fix a
 white floor by darkening it: lower the light.
@@ -502,8 +553,7 @@ preview (Z) shows the same light as the render.
 The first render with a new sky height or image prepares its light, about
 0.1 seconds more (0.15 for a large panorama); it is kept in the user's cache folder
 (`~/.cache/omablend/environment`, at most 64 MB), so later renders take no
-longer than with the studio. Exports (.glb, .obj, .usda, .usdz, .stl) leave the
-environment out and say so.
+longer than with the studio. Exports leave the environment out and say so.
 
 #### Depth of field
 
@@ -568,16 +618,39 @@ key per frame:
 
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
-  mesh; `strength` on a light; `fov`, `focus` and `blur` on a camera.
+  mesh; `strength` on a light; `fov`, `focus`, `blur` and `active` on a
+  camera.
+- `active` cuts between cameras: a key on it (its value is always `true`)
+  has the scene looked through that camera from its frame until another
+  camera has one. Before the first cut it is the scene's own active camera.
+  Give each shot a camera of its own and cut to it, rather than jump one
+  about: `{"op": "key", "object": "Close-up", "channel": "active", "frame":
+  88}`. Renders, videos, `describe` and `look` follow the cuts.
 - `value` is three numbers for position, rotation, scale and color (each
   colour part 0 to 1), one number for the rest, in the same ranges as the
   object's own fields; `visible` is 0 or 1.
 - Rotation keys are degrees exactly as keyed, never wrapped: 0 to 720 turns
-  twice.
-- `ease` says how the value goes on to the next key: `constant` holds it,
-  `linear` goes straight, `smooth` (the default) eases out and in, never
-  overshooting. Before the first key a channel holds the first key's value,
-  after the last the last's. Visibility always steps.
+  twice, and 170 to -170 goes the long way, by 0. What `edit` works out for
+  itself (`lookAt` at a `frame`) is keyed with the angles nearest the keys
+  beside it, so it goes the short way.
+- `ease` is a key's own, and says how the value goes on from it to the next
+  key; the last key's says nothing. Before the first key a channel holds the
+  first key's value, after the last the last's. Visibility always steps.
+  - `smooth` (the default): starts and stops at rest. A row of these stops at
+    every key.
+  - `through`: goes past keys without stopping at them and without passing a
+    value and coming back. For anything that goes on: a camera's path, a thing
+    along a road. Give it to every key of the move, the first included; it is
+    at rest at the first and last key and wherever the value turns round.
+  - `easeIn`: starts slowly and arrives at speed, as a thing falls. `easeOut`:
+    leaves at speed and comes to rest. Next to a `through` they join it at its
+    speed: `easeIn`, `through`, ..., `easeOut` is one move.
+  - `overshoot`: a tenth too far, and back. `bounce`: lands, and bounces lower
+    and lower. Both are for the move that ends at the next key.
+  - `linear`: evenly, for what never starts or stops, such as a wheel.
+    `constant`: stands still, then jumps.
+- A key added with no `ease` keeps the one it replaces, or is `through` among
+  `through` keys, else `smooth`.
 - A channel with no track shows the object's own field at every frame: the
   object's `position`, `rotation`, `scale`, colour and the rest are its rest
   pose.
@@ -590,12 +663,34 @@ key per frame:
   as before but leaves their keys alone, and a parent's key carries nothing
   until a frame is shown, so nothing is ever carried twice.
 
-An unknown channel or ease, a channel the object can't have, two tracks of
-one channel, a track with no keys, keys out of order or two on one frame, a
-frame outside 0 to 100000, a value of the wrong shape or out of range, more
-than 10000 keys in a track, or `animation` settings out of range make the
-file fail to check, naming the object, the track and the key (each counted
-from 1).
+A channel the object can't have, a track with no keys, and more than 10000
+keys in a track make the file fail to check.
+
+**Changing the timing.** Never work new frames out key by key: `retime` moves
+everything alike, so what happened together still does. A director's notes:
+
+- "Everything after the turn half a second later", the turn being at frame 88,
+  at 24 a second: `{"op": "retime", "from": 88, "shift": 12}`. Keys from 88 on
+  come 12 frames later and so does the scene's end. What has a key at 88
+  waits there for the 12 frames. What is half way through a move at 88 takes
+  12 frames longer over it, unless `"hold": true` stops it on the spot. A
+  thing keyed on every frame stops dead there and goes on after.
+- "The approach 20% slower, but the ending stays in sync": `{"op": "retime",
+  "from": 40, "to": 88, "stretch": 1.2}`. Frames 40 to 88 take 1.2 times as
+  long (`length` gives the number of frames instead) and everything after
+  follows, together. `"ripple": false` leaves what follows at its frames.
+- To make time without anything standing still, stretch the frames around the
+  place rather than shift from it.
+- For some things only, give `object` or `objects` (a collection too:
+  `[{"collection": "Birds"}]`); the scene is then only made longer if their
+  keys need it. `"keepLast": true` never touches the last frame.
+- Keys that would land on others, or pass them, refuse it, named with their
+  frames; `"replace": true` lets them go and the result names them.
+- The result's `retimed` says what it did: `keys` moved, `last` (the last
+  frame before and after), `longer` (moves that were under way at an edge and
+  take another time now), `held` (what stands still), `recorded` (tracks with
+  a key on every frame, worked out anew rather than spread) and `replaced`.
+  Read `longer`: it is where a cut or a hit may have come apart.
 
 You may write or edit the file directly. Then:
 
@@ -623,22 +718,35 @@ You may write or edit the file directly. Then:
      colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
      `Ke`. Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
-   - `.glb` writes binary glTF 2.0 in one file: a node per object keeping its
-     position, rotation and scale (not baked), triangles with normals as
+   - `.glb` writes binary glTF 2.0 in one file: a node per object under its
+     parent's, with its position, rotation and scale (one with children has its
+     scale in its mesh, as a parent's scale doesn't stretch its children here,
+     and one whose size is animated or that is hidden for a while passes its
+     children on to the parent above, told in `leftOut`), triangles with normals as
      each object's shading has them, and a material per distinct colour and
-     material, with its metallic, roughness and emissive factors (a glow over
+     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2), with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
      use their glTF extensions; glTF has none for subsurface yet, so it is
      kept in the material's `extras`, which only Omablend reads. A texture's
      images are embedded, with the coordinates they are drawn by. Y up, metres,
      as the scene is.
+     Cameras go along, and lights but area lights as `KHR_lights_punctual`
+     (`lights` and `cameras` in `--json` count them). Their strength suits viewers where a
+     brightness of 1 is white, as three.js; lamps fade by the square of the
+     distance there, so they are as bright as here some 3.2 units away.
+     Blender's import shows them dark unless its Lighting Mode is `Unitless`.
      An animated scene's file also carries one animation, "Animation": each
      object that moves over the scene's range (by its own tracks or carried
      by a moving parent, a light or camera parent included) gets a
      translation, rotation and scale key per frame, in seconds from 0 at the
-     scene's fps; the nodes themselves hold the rest pose. Visibility,
-     colour, material, light and camera settings aren't animated in glTF.
-     `--json` then reports `animation` (`animatedObjects`, `frames`, `fps`).
+     scene's fps, measured from its parent, and none if it is only carried;
+     the nodes themselves hold the rest pose. glTF can't animate
+     visibility, so an object with keys on `visible` has a scale of 0 while it
+     is hidden, in steps. Colour, material, light and camera settings and cuts
+     between cameras can't be animated in it.
+     `leftOut` (and stderr) has a sentence for each kind of thing left out or
+     changed, as for USD below: read it. `--json` reports `animation`
+     (`animatedObjects`, `frames`, `fps`).
      `.obj` and `.stl` hold the scene at rest.
    - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
      parent's, with its mesh (modifiers applied, polygons kept, normals as
@@ -677,7 +785,8 @@ You may write or edit the file directly. Then:
      the scene is all there.
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
-     slicers read as a millimetre, so scale the scene first if that matters.
+     slicers read as a millimetre: give `--scale 1000` for a scene in metres.
+     The result's `size` is how large it comes out.
 
 For a final picture, add `--traced`: light bounces between surfaces, glowing
 objects light what is near them, shadows soften with distance, metal reflects
@@ -715,6 +824,14 @@ can only draw in software (no GPU or display, or `QT_QUICK_BACKEND=software`)
 it fails saying so, and a scene with no camera fails too. Look at the PNG to
 check the framing.
 
+`--camera Name` renders from another camera than the active one, in every
+frame, also where the scene cuts to others (`cutsPassedOver` counts them). `--region
+0.5,0.25,0.2,0.2` renders that part of the picture alone (left, top, width and
+height, from 0 to 1 from the top left) as large as the size allows, so a fifth
+of it comes out five times as fine: use it to look closely at one thing without
+moving the camera. The JSON's `detail` is how many times as fine. Both work with
+`--traced`, for frames and video, and for `edit --picture`.
+
 An animated scene renders the frame it opens on (its first). To render
 another, or the animation:
 
@@ -723,7 +840,9 @@ another, or the animation:
 - `omablend render scene.omablend shot.png --frames` renders every frame of
   the scene's range, a PNG each, named after the output with the frame
   number padded to four digits: `shot-0001.png`, `shot-0002.png`, and on
-  (frame 0 is `shot-0000.png`). `--frames 10-20` renders that range instead.
+  (frame 0 is `shot-0000.png`). `--frames 10-20` renders that range instead,
+  `--frames 1,40,90` those frames, and `--frames 1-216/24` every 24th from 1:
+  check the timing of a film on a few frames before rendering all of it.
 - `omablend render scene.omablend shot.mp4` (or any output with `--video`)
   renders the range (all of it, or `--frames A-B`) and encodes it with
   `ffmpeg` to an H.264 MP4 in yuv420p at the scene's fps, an odd size padded
@@ -733,7 +852,7 @@ another, or the animation:
   `shot-0001.png` and on.
 
 These print progress on stderr, a line per frame. `--json` gives `first`,
-`last`, `frames` (how many), `fps`, `width`, `height`, `camera`, `pattern`
+`last`, `frames` (how many), `rendered` (which, for a list or a step), `fps`, `width`, `height`, `camera`, `cameras` (in turn, when it cuts between them), `pattern`
 (a sequence) or `mp4` (a video), and `written`, every file written. Before
 drawing anything they refuse a range that is backwards or outside 0 to
 100000, a scene with no camera, a video with no `ffmpeg` on `PATH`, and an
@@ -746,7 +865,9 @@ An image that can't be read is left out of an export: stderr says which, and
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
 glTF into a new scene: an object for each mesh (one for each material, where a
-mesh has several), its perspective cameras and its lights. Its materials bring
+mesh has several), its perspective cameras and its lights (those of a `.glb`
+of Omablend's own with their strength, shadows, focus and blur as they were).
+Its materials bring
 their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
@@ -797,12 +918,15 @@ accepted.
 - `--out other.omablend` writes elsewhere.
 - `--ops file.json` reads from a file.
 - `--dry-run` checks and reports without writing.
-- `omablend edit --ops-help` prints every field with its type and range.
+- `omablend edit --ops-help lathe` (or several names) prints an operation's
+  every field with its type, range and an example; without a name it prints them
+  all, some 6,000 tokens, so ask for the ones you need.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
-`"objects": [...]` takes several, and `{"collection": "Kitchen"}` in that
-list is every object in a collection and in those in it. Later operations can name what earlier
+`"objects": [...]` takes several, and `{"collection": "Kitchen"}`, in that list
+or in place of an object, is every object in a collection and in those in it;
+`restOn`, `lookAt` and `focus` take one as well, and use the box round it all. Later operations can name what earlier
 ones added.
 
 Build a table from nothing:
@@ -820,18 +944,16 @@ Build a table from nothing:
 ]
 ```
 
-Operations (fields as in the file; positions in scene units, Y up; angles in
-degrees):
+Operations, and what their `--ops-help` doesn't say (fields as in the file;
+positions in scene units, Y up; angles in degrees):
 
 - `add`: `kind` (cube, sphere, cylinder, cone, torus, plane, mesh, sun,
-  point, spot, camera), `name`, `position`, `rotation`, `scale` (a number or
-  [x, y, z]), `color`, `metallic`, `roughness`, `emission`, `shading`,
-  the other material fields (`transmission`, `clearcoat`, `sheen`, ...),
-  `visible`, `strength` (or `brightness`: see "Lighting that works the first
-  time"), `angle`, `shadows`, `fov`, `active`, `focus` and `blur` (see
-  "Depth of field"), `parent`, `collection`,
-  `modifiers` (a list, as in the file), and `mesh` ({"vertices", "faces"})
-  for kind mesh. Meshes start at [0, 0, 0], centred; lights and cameras start
+  point, spot, area, camera) and any of the object's fields in the file, those of
+  `light` and `camera` written straight in the operation (`strength` or
+  `brightness`, `angle`, `shadows`, `width`, `height`, `shape`, `fov`,
+  `active`, `focus`, `blur`). `scale`
+  is a number or [x, y, z]; `parent` and `collection` go by name; kind mesh
+  takes `mesh`. Meshes start at [0, 0, 0], centred; lights and cameras start
   where the window puts them.
 - `set`: the same fields on `object` or `objects`, plus `name`, `parent`
   (null to unlink), `collection` (null to take out), and the relative `move` [dx, dy, dz], `rotate`
@@ -839,43 +961,35 @@ degrees):
 - Placing, on `add` or `set`: `lookAt` (a point or an object; turns it so -Z
   faces there, to aim cameras and lights), `restOn` (an object; moves it
   along Y so its bottom touches that object's top), `onFloor: true` (its
-  bottom touches y = 0). Bounds include modifiers.
+  bottom touches y = 0). Bounds include modifiers, and the bottom is that of
+  the object and its visible children together.
 - Shapes no primitive has, each a new object that takes `add`'s fields too
   (name, position, color, modifiers, onFloor, ...):
   - `lathe`: `profile` [[radius, height], ...] turned about Y; `segments`,
-    `degrees`. Vases, bowls, mugs (draw the inside of the wall too), wheels.
-  - `extrude`: `outline` [[x, y], ...] made `depth` thick along Z, with
-    `holes` [[[x, y], ...], ...]. Walls with windows, brackets, gears.
-  - `sweep`: `path` [[x, y, z], ...] with a `radius`, or a `profile`
-    [[x, y], ...] across it; `closed`, `twist`, `scales`. Pipes, handles,
-    cables, frames.
+    `degrees`. Vases, wheels, knobs. An end of the profile off the axis is
+    closed with a flat disc, which the result's `closed` tells of. For an open
+    shell (a lampshade, a tube, a bowl) give `thickness`: the ends stay open and
+    the wall is that thick, inward from the profile.
+  - `extrude`: a flat `outline` with `holes`, made `depth` thick. Walls with
+    windows, brackets, gears.
+  - `sweep`: a `radius` or a `profile` along a `path`; it can taper (`scales`)
+    and `twist`.
 - `curve`: like `sweep`, but it stays a curve that can be bent again: prefer it
-  for pipes, cables, rails, hoses, handles and stems. `points` are gone
-  through smoothly; `{"at": [x, y, z], "corner": true}` bends sharply, `"in"`
-  and `"out"` are handles measured from the point, `"size"` and `"tilt"`
-  change the section there. `radius` (0.1) or `profile`, `closed`, `sides`,
-  `steps`.
-- `editCurve`: `object(s)` and what to change: the section (`radius`,
-  `profile`, `closed`, ...), all the `points`, or one: `point` (0 is the
-  first, -1 the last) with `at`, `corner`, `smooth`, `in`, `out`, `size`,
-  `tilt` or `"remove": true`; `insertAfter` adds one halfway to the next
-  without changing the path. Points are in the object's own space. What
-  changes its faces or corners (bevel, inset, unwrap, attribute, applying a
+  for pipes, cables, rails, hoses, handles and stems. It goes through its
+  `points` smoothly, or sharply at a corner.
+- `editCurve`: change its section, all its points, or one of them; add one with
+  `insertAfter`. What changes its faces or corners (bevel, inset, unwrap, attribute, applying a
   modifier) makes it a plain mesh, told in `noLongerCurve`; use modifiers to
   keep it a curve. `describe` gives its points and length, and warns when it
   bends too tightly for its thickness.
 - `text`: words made solid that stay text, for signs, titles, labels and
-  numbers: never build letters by hand. `string` (`\n` starts a line), `size`
-  (1; a capital is about 0.7 of it), `depth` (0.2), `bold`, `italic`, `align`
-  (center, left or right: which side is at x = 0), `width` to break long
-  lines, `lineSpacing`, `letterSpacing`, `steps`. It faces +Z, its first line
-  standing on y = 0. Without `font` it is in Omablend's own, the same on every
-  computer; another is a family `fc-list : family` lists, and where it isn't
-  installed the text is drawn in Omablend's own, with a warning.
-- `editText`: `object(s)` and the fields of `text` to change. What changes its
+  numbers: never build letters by hand. It faces +Z, its first line standing on
+  y = 0. A `font` that isn't installed where the scene is opened is drawn as
+  Omablend's own, with a warning; that is the default, the same everywhere.
+- `editText`: change any of `text`'s fields. What changes its
   faces or corners makes it a plain mesh, told in `noLongerText`.
-- `boolean`: `object`, `with` [objects], `how` (difference, the default;
-  union; intersection). The others are removed unless `keep` is true. Every
+- `boolean`: cuts `with` [objects] out of `object`, or joins or intersects them
+  (`how`). They are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the
   surface it cuts through. One that doesn't reach into the object is an
   error, so nothing is lost when it is in the wrong place. With `"live":
@@ -883,48 +997,41 @@ degrees):
   object, so a window can be moved along its wall later. Prefer that for
   anything that may change; bake (`modifier` with `"apply": true`) before
   editing the cut faces themselves.
-- `bevel`: `object(s)`, `width`, `segments` (3 or more is round), `edges`
-  (sharp, the default; all; a side; or [[a, b], ...]). Hard edges with a
+- `bevel`: `width`, `segments` (3 or more is round), `edges`. Hard edges with a
   small bevel (0.01 to 0.03 on furniture) catch the light and look real.
-- `inset` and `extrudeFaces`: `object(s)`, `faces` (top, the default, bottom,
-  left, right, front, back, all, or face numbers) and `amount`. Widths and
+- `inset` and `extrudeFaces`: `faces` (a side of the scene's, or numbers) and
+  `amount`. Widths and
   amounts are in scene units whatever the object's scale. After an inset the
   middle face keeps its number and the border faces the same way, so name the
   middle by number for a recess (a cube's faces are 0 front, 1 back, 2 right,
   3 left, 4 top, 5 bottom).
 - `attribute`: a named value on a mesh's points, edges, faces or corners
-  (see "Attributes" below): `object(s)`, `name`, and to make one, `on` and
-  `type`; then `value` (one for all of `faces`, `edges` or `points`, or for
-  the whole mesh), `values` (one for each), or `"remove": true`.
-- `unwrap`: `object(s)`, `angle`, `margin`. Lays the mesh out flat as its
+  (see "Attributes" above).
+- `unwrap`: lays the mesh out flat as its
   `uv` (see "Attributes"), so any shape takes a texture without stretching.
   The result's `unwrapped` gives `islands`, `coverage` (how much of the image
   is used, 0 to 1) and `stretch` (1 is none; over about 1.2 shows). To choose
   where it parts, mark edges first with an `attribute` named `seam`, a `flag`
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
-- `import`: `file` (.glb, .gltf, .fbx or .obj, relative to the scene's folder),
-  `position`, `rotation`, `scale` (one number), `name`, `parent`, `collection`. The result's
+- `import`: adds what a .glb, .gltf, .fbx or .obj `file` holds. The result's
   `leftOut` says what didn't come in (skins, animation). A glTF's or FBX's images go
   to `textures/` beside the scene when the edit is saved.
-- `remove`: `object(s)`. Children go to their parent.
-- `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count` (to
-  10,000), `name`. Keys and modifiers are copied; children are not. With
+- `remove`: the children go to its parent.
+- `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),
+  `name` (more copies are numbered on from it: `Leaf 2` goes on with
+  `Leaf 3`). Keys and modifiers are copied; children are not. With
   `"linked": true` the copies share the object's mesh and material: use it for
   many of one thing (chairs, bolts, trees), so one operation changes them all.
-- `link`: `object(s)`, `to` and `share` (`both`, `mesh` or `material`) has
-  objects use another's. `unlink`: `object(s)` and `share` gives them their
-  own again. Position, modifiers and keys are never shared. An operation that
+- `link`: has objects use the mesh, the material or both of `to`; `unlink` gives
+  them their own again. Position, modifiers and keys are never shared. An operation that
   changed others through what they share says how many in `alsoChanged`, so
   `unlink` first to change only one. Applying a modifier gives the object a
   mesh of its own.
-- `parent`: `object(s)` and `parent`. `unparent`: `object(s)`. Nothing
-  moves; moving the parent then carries its children.
-- `collection`: `name` makes a collection, or takes the one there is; `in`
-  puts it in another (`null` for none), `objects` puts objects in it,
-  `visible` hides or shows all in it, `rename` renames it. `"remove": true`
-  removes it and leaves what is in it to the one it was in;
-  `"removeObjects": true` takes that away too. Where two have one name, say
+- `parent` and `unparent`: nothing moves; moving the parent then carries its
+  children.
+- `collection`: makes a collection, or changes the one of that `name`: what is
+  in it, whether it shows, where it is. Where two have one name, say
   which by its path: `"House / Kitchen"`. Group anything over a dozen
   objects: the person finds their way in the list, and you can then change,
   hide, look at and export a part of the scene by its name.
@@ -932,7 +1039,8 @@ degrees):
   change, yours or the person's. `rule` is `restsOn`, `touches` or `gap` (with
   `with`, the other object), `apart` (overlaps nothing, or not `with`),
   `onFloor`, `size` (with `axis`), `top` (the height of its highest point),
-  `place` (at `at`, or where it is) or `inView`. `size`, `top` and `gap` take
+  `place` (at `at`, or where it is), `inView`, or `accept`, which promises
+  nothing but quietens `describe` (see there). `size`, `top` and `gap` take
   `is`, or `min`, `max` or both; `within` is how far off still counts. It is
   about an `object`, or every object in a `collection`. `"must": true` has an
   edit that breaks it refused; `note` says why it is there. `"remove": "#id"`
@@ -941,21 +1049,21 @@ degrees):
   another agent's too, can't undo it unseen. When an edit breaks a rule, mend
   the scene; when it is refused, change the edit. Remove a rule, or take one
   that must hold away, only when the person wants it gone.
-- `modifier`: add one with `type` and its fields (mirror `axes`; array
-  `count`, `offset`; subdivision `levels`; boolean `with`, `how`, `keep`);
-  change one with `index` (-1 is the last) and any of those or `enabled`; or
-  `index` with `"remove": true` or `"apply": true`. A boolean that does
+- `modifier`: adds one with `type` and its fields as in the file, or changes,
+  removes or applies the one at `index` (-1 is the last). A boolean that does
   nothing is told in the result's `trouble`. Applying one removes the object
   it cut by, told in `removedWithIt`, unless that is kept or used elsewhere.
-- `key`: `object(s)`, `channel`, then `frame` (plus `value` and `ease`) or
-  `keys`: [{"frame", "value", "ease"}, ...]. A key without a value keeps what
+- `recipe`: `recipe`, the whole of one, takes the place of the recipe of that
+  name on every object that wears it, each keeping its own inputs.
+- `key`: a `channel`, then one `frame` or a list of `keys`. A key without a value keeps what
   the object shows there. This is the only operation that starts animation.
-- `unkey`: `object(s)`, optional `channel` and `frame`/`frames`.
-- `clearAnimation`: `object(s)` and `frame`. Removes every key and keeps
-  that frame's pose.
-- `scene`: `width`, `height`, `background`, `transparent`, `camera` (the one
-  renders come from), `first`, `last`, `fps`, and `environment` (the whole
-  of it, or `null` for the studio).
+- `retime`: moves keys in time, all channels alike: see "Changing the timing"
+  above.
+- `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:
+  all of them, keeping one frame's pose.
+- `scene`: the render's size and background, `exposure`, `view` and
+  `whiteBalance` (see "The picture"; none can be keyed), the `camera` renders come from, the
+  frame range, and the whole `environment`.
 
 Values go in exactly as given. A channel that has keys needs `"frame": n`,
 which sets a key there, or `"rest": true`, which changes the value under the
@@ -1000,29 +1108,62 @@ Run it after every change and read it before rendering:
   counts as touching, or within a fiftieth of an object's longest side when
   that is less, so a scene built in metres is judged as closely.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
-  (touching is fine). Overlaps are tested on each connected piece's convex
-  hull, so a ring or a bowl can read as overlapping what sits in its hollow.
+  (touching is fine). They are measured on the meshes' own triangles, so a vase
+  in a bowl rests on the bowl's inside and a post through a ring touches
+  nothing. Two pieces of over 1.5 million triangles together are measured by
+  their convex hulls instead, which fill a hollow; that is said where it
+  happens (`byHull`).
 - "not drawn: only shapes Wall" marks an object that a boolean modifier cuts
   or joins with (`onlyShapes` in the JSON). It still has a place and can be
-  moved. A boolean that does nothing is a warning, with why.
+  moved. A boolean that does nothing is a warning, with why, and so is a recipe
+  that can't be made, which the short reading puts first.
+- "one made with the other" (`madeWith`) after an overlap: a recipe's or a
+  boolean's own input, as the ground stones lie on. That is meant.
 - Arrays and mirrors show as parts, with each part's size and centre: four
   legs from one object read as `4 parts`.
 - To frame a shot, read `sees` (full or partial, with the screen box) and
   `misses`. This is the camera's frustum only, not what hides what.
 
-`--frame N` describes an animated scene at that frame. `--object Name`
-(repeatable; an index or a name) narrows the list, and `--collection Name`
-narrows it to what is in one. An object "hidden by its collection" shows
-again when the collection does. `--json` gives the same
-data with stable keys; it is long, so prefer the text, or `--json --object`.
+A scene that would take over 80 lines is told in short: how large it is, what
+stands in one piece, and what is worth a look, likeliest mistake first, with a
+count of the rest. The short reading names the command for each thing it leaves
+out; read those before the whole:
+
+- `--tree Name` tells of an object and its children, `--collection Name` of
+  what is in one, `--object Name` of that alone and in full (each repeatable).
+- `--list floats` prints every line of one kind: `floats`, `sunk`, `short`,
+  `pokes`, `overlaps`, `warnings`, `touches`, `objects`, `view` or
+  `accepted`.
+- `--all` tells everything, and `--brief` tells even a small scene in short.
+
+What is meant to float or overlap (a picture on a wall, a cushion pressed into
+a seat) can be accepted, so what is left is worth reading. It is kept with the
+scene and is quiet until it changes, and then told with what it was:
+
+    {"op": "rule", "rule": "accept", "object": "Sofa", "what": "overlaps", "note": "Cushions sink in"}
+
+`what` is one of the first six kinds or `all`; `with` accepts it for two objects
+alone; `collection` in place of `object`, or neither for the whole scene. Look
+first, and accept only what you know is meant.
+
+`--frame N` describes an animated scene at that frame. An object "hidden by its collection" shows
+again when the collection does. `--json` gives the
+whole of it with stable keys, however large the scene, and the short reading as
+`reading`; it is long, so prefer the text, or `--json --object`.
 
 ### omablend diff
 
 `omablend diff before.omablend after.omablend` says what is different between
 two versions: added (`+`), removed (`-`) and changed (`~`) objects with each
 value before and after, and first the contacts broken and overlaps made (`!`).
+Of an animation it says, channel by channel, which keys moved and how far, and
+the frames of those added, removed or changed: "position: 88-200 12 later (5
+keys); changed 40".
 Objects are matched by their ids, so a renamed one is the same. Copy the scene
-before a large change to compare with after it. `omablend diff
+before a large change to compare with after it. What moved the same way is
+compared as one piece, so moving a large assembly costs little; when more
+things still lie near each other than it measures (6,000 pairs), those that
+matter most are compared and `notCompared` counts the rest. `omablend diff
 scene.omablend` alone compares a scene open in the window, the person's
 unsaved work included, with its saved file. `--json` gives the same with every
 value. `--picture change.png` draws both side by side, as for `edit`, from the
@@ -1044,7 +1185,8 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
 - Colours in the tiles other than the camera's are shaded per object so
   neighbours separate; only the camera tile shows true colours.
 - An object hidden behind an identical one (a leg behind a leg) shows only
-  from the other side or in a close-up: `--object <ref>` (repeatable) frames
+  from the other side or in a close-up; glass (`transmission` from 0.5) is
+see-through and hides nothing: `--object <ref>` (repeatable) frames
   the views on those objects, `--collection <name>` on what is in one, and
   `--views front,right,back,left,persp`
   chooses the sides.
@@ -1071,6 +1213,9 @@ omablend variant take room.omablend cosy --only Lamp --only Sofa
 omablend variant drop room.omablend cosy                   # to the trash
 ```
 
+- `look` takes `--size 512x512` and `--no-labels`, which leaves the outlines
+  out too. What was added, moved or reshaped is outlined, things that belong
+  together by one box; what only looks different is left for the picture to show.
 - The scene may be worked on meanwhile. Taking keeps what each side alone
   changed since the variant was made, field by field: a chair the person moved
   and the variant coloured is both. New objects keep their ids.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -10,6 +11,7 @@
 #include "environment.h"
 #include "pictureview.h"
 
+class Backend;
 struct SceneObject;
 
 // What `omablend describe` says about a scene, worked out from the objects
@@ -62,7 +64,12 @@ struct DescribeOptions {
 QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timing, int frame, const QString &file,
                           const DescribeOptions &options = {});
 
+// The options that have a scene described as it is rendered.
+DescribeOptions describeOptions(const Backend &backend);
+
 // The same description as a short text for a person or an agent to read:
 // one or two lines per object, then the relations, the camera, the lights
-// and the warnings. Made from the JSON, so the two never disagree.
-QString describeText(const QJsonObject &description);
+// and the warnings. Made from the JSON, so the two never disagree. quiet are
+// the remarks left out, as quietOf() in describeremarks.h gives them,
+// and accepted how many cases that is.
+QString describeText(const QJsonObject &description, const QSet<QString> &quiet = {}, int accepted = 0);

@@ -57,6 +57,11 @@ Q3D.View3D {
     property bool lensOn: false
     property real lensFocus: 5
     property vector2d lensShift: Qt.vector2d(0, 0)
+    // The part of the picture drawn, all of it by default, as shares of it from
+    // its top left corner (see pictureregion.h): the view is then that part's
+    // own picture.
+    property rect region: Qt.rect(0, 0, 1, 1)
+    readonly property bool inPart: region.width < 1 || region.height < 1
 
     // A small scene is drawn larger, so its shadows are as fine as it is (see
     // shadowfit.h). The camera is scaled with it, so the picture is the same.
@@ -64,7 +69,7 @@ Q3D.View3D {
     readonly property real unit: fit.scale
     Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
 
-    camera: lensOn ? lensCamera : renderCamera
+    camera: lensOn || inPart ? lensCamera : renderCamera
     environment: StudioEnvironment {
         id: sceneEnvironment
         background: view.objects ? view.objects.renderBackground : "#404040"
@@ -99,7 +104,8 @@ Q3D.View3D {
             covered: sceneEnvironment.glass ? 1 : 0
             rotation: renderCamera.eulerRotation
             fieldOfView: renderCamera.fieldOfView
-            aspect: view.width / Math.max(1, view.height)
+            aspect: view.width / Math.max(1, view.height) * view.region.height / view.region.width
+            region: view.region
             shift: view.lensOn ? Qt.vector2d(view.lensShift.x / view.lensFocus, view.lensShift.y / view.lensFocus) : Qt.vector2d(0, 0)
         }
     }
@@ -125,13 +131,13 @@ Q3D.View3D {
         Q3D.FrustumCamera {
             id: lensCamera
             readonly property real halfHeight: clipNear * Math.tan(renderCamera.fieldOfView * Math.PI / 360)
-            readonly property real halfWidth: halfHeight * view.width / Math.max(1, view.height)
+            readonly property real halfWidth: halfHeight * view.width / Math.max(1, view.height) * view.region.height / view.region.width
             readonly property real slide: clipNear / Math.max(0.001, view.lensFocus)
             position: Qt.vector3d(view.lensShift.x, view.lensShift.y, 0)
-            left: -halfWidth - view.lensShift.x * slide
-            right: halfWidth - view.lensShift.x * slide
-            bottom: -halfHeight - view.lensShift.y * slide
-            top: halfHeight - view.lensShift.y * slide
+            left: halfWidth * (2 * view.region.x - 1) - view.lensShift.x * slide
+            right: halfWidth * (2 * (view.region.x + view.region.width) - 1) - view.lensShift.x * slide
+            bottom: halfHeight * (1 - 2 * (view.region.y + view.region.height)) - view.lensShift.y * slide
+            top: halfHeight * (1 - 2 * view.region.y) - view.lensShift.y * slide
             clipNear: renderCamera.clipNear
             clipFar: renderCamera.clipFar
         }

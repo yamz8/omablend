@@ -20,11 +20,12 @@ struct SceneState {
     }
 };
 
-// With more objects moved or reshaped than the first, or more near them than
-// the second, what touches what isn't compared, as it is worked out pair by
-// pair; `contacts` is then null.
-constexpr int maxContactObjects = 200;
-constexpr int maxNearObjects = 1000;
+// What touches what is worked out pair by pair, for the objects moved or
+// reshaped and what is near them. What moved as one keeps what it touches in
+// itself and isn't looked at again, so moving a house costs what moving its
+// walls would. With more pairs than this near each other the ones that matter
+// most are compared, and `contacts` says how many weren't.
+constexpr qsizetype maxComparedPairs = 6000;
 
 // Objects are matched by their lasting ids, so a renamed one is the same.
 //
@@ -34,16 +35,22 @@ constexpr int maxNearObjects = 1000;
 //   "added": [{"index", "name", "id"}],      (index: in the second scene)
 //   "removed": [{"index", "name", "id"}],    (index: in the first)
 //   "changed": [{"index", "name", "id", "how": ["moved"],
-//                "fields": {"position": {"from": [..], "to": [..]}}}],
+//                "fields": {"position": {"from": [..], "to": [..]},
+//                           "keys": {"from": 5, "to": 6, "channels": [{"channel": "position",
+//                               "moved": [{"first": 88, "last": 144, "by": 12, "keys": 5}],
+//                               "added": [60], "removed": [..], "changed": [..]}]}}}],
 //   "scene": {"width": {"from": 1920, "to": 1280}},
 //   "collections": {"added": ["House"], "removed": [], "changed": []},
 //   "contacts": {"broken": [{"a": {..}, "b": {..}}], "made": [..],
-//                "overlapsMade": [{"a", "b", "depth"}], "overlapsGone": [..]},
+//                "overlapsMade": [{"a", "b", "depth"}], "overlapsGone": [..], "notCompared": 0},
 //   "rules": {"broken": [..], "stillBroken": 0, "keptAgain": [..], "added": [..], "removed": [..]}
 // }
 //
 // Rules are as rulesReport() lists them; broken ones are those the change
 // broke, or that came with it and don't hold.
+//
+// Of an animation, moved is each run of keys that went as far, by the frames
+// they were at; added, removed and changed (another value or ease) are frames.
 //
 // Contacts are those of the first frame, between objects that are in both
 // scenes and visible in both.

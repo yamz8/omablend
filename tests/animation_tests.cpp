@@ -24,7 +24,8 @@ QString str(const QVector3D &v) { return QString("(%1, %2, %3)").arg(v.x()).arg(
 const Channel allChannels[] = {Channel::Position, Channel::Rotation,  Channel::Scale,       Channel::Color,
                                Channel::Metallic, Channel::Roughness, Channel::Emission,    Channel::Strength,
                                Channel::FieldOfView, Channel::Visible};
-const Ease allEases[] = {Ease::Constant, Ease::Linear, Ease::Smooth};
+const Ease allEases[] = {Ease::Constant, Ease::Linear, Ease::Smooth, Ease::Through, Ease::EaseIn, Ease::EaseOut,
+                         Ease::Overshoot, Ease::Bounce};
 
 Track track(Channel channel, std::initializer_list<Key> keys) { return Track{channel, QVector<Key>(keys)}; }
 
@@ -85,7 +86,7 @@ private slots:
             QCOMPARE(back, e);
             seen << easeName(e);
         }
-        QCOMPARE(seen, QStringList({"constant", "linear", "smooth"}));
+        QCOMPARE(seen, QStringList({"constant", "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce"}));
     }
 
     void unknownNamesAreRefused() {
@@ -581,7 +582,7 @@ private slots:
             const Channel channel = allChannels[random.bounded(10)];
             const int frame = random.bounded(-2, 40);
             const int other = random.bounded(-2, 40);
-            const Ease ease = allEases[random.bounded(3)];
+            const Ease ease = allEases[random.bounded(8)];
             const QVector3D value(random.bounded(10), random.bounded(10), random.bounded(10));
             const QVector<Track> before = tracks;
             bool changed = false;
