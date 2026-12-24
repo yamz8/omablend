@@ -70,6 +70,106 @@ int keyCount(const SceneObject &object) {
     return count;
 }
 
+bool saysTheSame(const Key &a, const Key &b) { return a.value == b.value && a.ease == b.ease; }
+
+// Which key of the one list is which of the other, in order, as places in
+// both. A key is known by its value and ease, wherever it went, and rather by
+// one at its own frame than another of the same value.
+QVector<QPair<int, int>> sameKeys(const QVector<Key> &a, const QVector<Key> &b) {
+    QVector<QPair<int, int>> pairs, ending;
+    int first = 0, endA = int(a.size()), endB = int(b.size());
+    for (; first < endA && first < endB && a[first] == b[first]; ++first)
+        pairs << QPair<int, int>(first, first);
+    for (; endA > first && endB > first && a[endA - 1] == b[endB - 1]; --endA, --endB)
+        ending << QPair<int, int>(endA - 1, endB - 1);
+    const qsizetype wide = endB - first + 1, high = endA - first + 1;
+    // More than this and it takes longer to work out than anyone waits: then a
+    // key is only known where it was.
+    if (wide * high <= 4'000'000) {
+        // The best that can be made of the ends of both lists from each place.
+        QVector<int> best(wide * high, 0);
+        const auto at = [&](int i, int j) -> int & { return best[(i - first) * wide + (j - first)]; };
+        const auto worth = [&](int i, int j) { return saysTheSame(a[i], b[j]) ? (a[i].frame == b[j].frame ? 3 : 2) : 0; };
+        for (int i = endA - 1; i >= first; --i)
+            for (int j = endB - 1; j >= first; --j) {
+                const int one = worth(i, j);
+                at(i, j) = std::max({at(i + 1, j), at(i, j + 1), one ? one + at(i + 1, j + 1) : 0});
+            }
+        for (int i = first, j = first; i < endA && j < endB;) {
+            if (const int one = worth(i, j); one && at(i, j) == one + at(i + 1, j + 1))
+                pairs << QPair<int, int>(i++, j++);
+            else
+                (at(i, j) == at(i + 1, j) ? i : j)++;
+        }
+    } else {
+        for (int i = first, j = first; i < endA && j < endB;) {
+            if (a[i] == b[j])
+                pairs << QPair<int, int>(i++, j++);
+            else
+                (a[i].frame <= b[j].frame ? i : j)++;
+        }
+    }
+    std::reverse(ending.begin(), ending.end());
+    return pairs + ending;
+}
+
+// What became of one channel's keys: runs that moved alike as {"first",
+// "last", "by", "keys"}, first and last being where they were, and the frames
+// of those that came, went, or have another value or ease.
+QJsonObject trackChanges(const Track &before, const Track &after) {
+    const QVector<QPair<int, int>> pairs = sameKeys(before.keys, after.keys);
+    QSet<int> knownA, knownB;
+    QJsonArray moved, added, removed, changed;
+    QJsonObject run;
+    int lastPlace = -2;
+    for (const auto &[i, j] : pairs) {
+        knownA.insert(i);
+        knownB.insert(j);
+        const int by = after.keys[j].frame - before.keys[i].frame;
+        if (by == 0)
+            continue;
+        if (!run.isEmpty() && (run.value("by").toInt() != by || i != lastPlace + 1)) {
+            moved << run;
+            run = {};
+        }
+        if (run.isEmpty())
+            run = {{"first", before.keys[i].frame}, {"by", by}};
+        run.insert("last", before.keys[i].frame);
+        run.insert("keys", run.value("keys").toInt() + 1);
+        lastPlace = i;
+    }
+    if (!run.isEmpty())
+        moved << run;
+    QSet<int> came;
+    for (int j = 0; j < after.keys.size(); ++j)
+        if (!knownB.contains(j))
+            came.insert(after.keys[j].frame);
+    for (int i = 0; i < before.keys.size(); ++i)
+        if (!knownA.contains(i))
+            (came.remove(before.keys[i].frame) ? changed : removed) << before.keys[i].frame;
+    QList<int> rest(came.cbegin(), came.cend());
+    std::sort(rest.begin(), rest.end());
+    for (int frame : std::as_const(rest))
+        added << frame;
+    QJsonObject json{{"channel", channelName(after.keys.isEmpty() ? before.channel : after.channel)}};
+    for (const auto &[name, list] : {qMakePair(QString("moved"), moved), qMakePair(QString("added"), added), qMakePair(QString("removed"), removed),
+                                     qMakePair(QString("changed"), changed)})
+        if (!list.isEmpty())
+            json.insert(name, list);
+    return json;
+}
+
+QJsonArray animationChanges(const QVector<Track> &before, const QVector<Track> &after) {
+    QJsonArray channels;
+    for (int c = int(Channel::Position); c <= int(Channel::Active); ++c) {
+        const Track none{Channel(c), {}};
+        const Track *a = trackFor(before, Channel(c)), *b = trackFor(after, Channel(c));
+        if ((a || b) && !(a && b && *a == *b))
+            channels << trackChanges(a ? *a : none, b ? *b : none);
+    }
+    return channels;
+}
+
 Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA, const Names &namesB) {
     Changes c;
     if (a.name != b.name)
@@ -119,8 +219,10 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
                 orNull(collectionPath(namesB.collections, b.collection)));
     if (!(a.modifiers == b.modifiers))
         c.field("changed the modifiers of", "modifiers", int(a.modifiers.size()), int(b.modifiers.size()));
-    if (!(a.tracks == b.tracks))
-        c.field("changed the animation of", "keys", keyCount(a), keyCount(b));
+    if (!(a.tracks == b.tracks)) {
+        c.note("changed the animation of");
+        c.fields.insert("keys", QJsonObject{{"from", keyCount(a)}, {"to", keyCount(b)}, {"channels", animationChanges(a.tracks, b.tracks)}});
+    }
     if (a.extra != b.extra)
         c.note("changed the notes of");
     return c;
@@ -202,10 +304,41 @@ QString valueText(const QJsonValue &value) {
     return value.toString();
 }
 
+// "1, 24, 48 and 9 more"
+QString listed(const QStringList &parts) {
+    constexpr int most = 6;
+    return parts.mid(0, most).join(", ") + (parts.size() > most ? QString(" and %1 more").arg(parts.size() - most) : QString());
+}
+
+// "5 → 5 (position: 88 → 100, 120-144 12 later (3 keys); added 60)"
+QString keysText(const QJsonObject &keys) {
+    QStringList channels;
+    for (const QJsonValue &value : keys.value("channels").toArray()) {
+        const QJsonObject channel = value.toObject();
+        QStringList parts, moves;
+        for (const QJsonValue &entry : channel.value("moved").toArray()) {
+            const QJsonObject run = entry.toObject();
+            const int first = run.value("first").toInt(), by = run.value("by").toInt(), count = run.value("keys").toInt();
+            moves << (count == 1 ? QString("%1 → %2").arg(first).arg(first + by)
+                                 : QString("%1-%2 %3 %4 (%5 keys)").arg(first).arg(run.value("last").toInt()).arg(std::abs(by)).arg(by > 0 ? "later" : "earlier").arg(count));
+        }
+        if (!moves.isEmpty())
+            parts << listed(moves);
+        for (const char *what : {"added", "removed", "changed"})
+            if (const QStringList frames = QVariant(channel.value(what).toArray().toVariantList()).toStringList(); !frames.isEmpty())
+                parts << QString("%1 %2").arg(what, listed(frames));
+        channels << channel.value("channel").toString() + ": " + parts.join("; ");
+    }
+    return QString("%1 → %2 (%3)").arg(keys.value("from").toInt()).arg(keys.value("to").toInt()).arg(channels.join(" | "));
+}
+
 QString fieldsText(const QJsonObject &fields) {
     QStringList parts;
     for (auto it = fields.begin(); it != fields.end(); ++it)
-        parts << QString("%1 %2 → %3").arg(it.key(), valueText(it.value().toObject().value("from")), valueText(it.value().toObject().value("to")));
+        if (it.value().toObject().contains("channels"))
+            parts << it.key() + " " + keysText(it.value().toObject());
+        else
+            parts << QString("%1 %2 → %3").arg(it.key(), valueText(it.value().toObject().value("from")), valueText(it.value().toObject().value("to")));
     return parts.join("; ");
 }
 } // namespace
