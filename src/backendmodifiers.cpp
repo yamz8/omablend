@@ -1,0 +1,447 @@
+#include "backendparts.h"
+
+#include <QSet>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <utility>
+
+#include "backend.h"
+#include "cuts.h"
+#include "meshes.h"
+#include "modelling.h"
+
+// Backend's modifiers: adding and changing them, live cuts and joins, and
+// baking either into the mesh.
+
+using namespace backendparts;
+
+// Without the modifiers that name an object that is gone.
+void Backend::forgetLostCuts() {
+    if (known().cuts())
+        for (int row : dropLostCuts(&m_objects))
+            changed(row);
+}
+
+// Every change ends here (see updateDirty()): the objects that are cut follow
+// what cuts them. While something is dragged, a cut that takes long to work
+// out is made aside, and shown when it is ready, so the drag stays smooth;
+// when it ends the cut is made to where it ended.
+void Backend::settleCuts() {
+    if (!known().cuts() && !m_anyCuts)
+        return;
+    if (!m_dragIds.isEmpty() && !m_pendingDrag && m_cutTook > slowCut) {
+        m_cutAgain = m_cutting;
+        if (!m_cutting)
+            cutAside();
+        return;
+    }
+    m_cutAgain = false;
+    ++m_cutRound; // One still being made is of no more use.
+    m_anyCuts = known().cuts();
+    const QVector<int> rows = ::settleCuts(&m_objects, [this](const QString &key) { return rowOf(withKey(key)); });
+    if (rows.isEmpty())
+        return;
+    // What each took is kept with it, as one made before is only looked up.
+    m_cutTook = 0;
+    for (int row : rows) {
+        const SceneObject &object = std::as_const(m_objects)[row];
+        evaluatedMesh(object);
+        if (object.evaluated)
+            m_cutTook += object.evaluated->took;
+    }
+    tellCut(rows);
+}
+
+void Backend::tellCut(const QVector<int> &rows) {
+    // As for what is dragged (see tellPlaced()), only these rows of the shown
+    // list are made again where nothing else of it can have changed.
+    const bool patched = m_shownValid && !m_shownIsStored && m_announcedValid && !m_pendingDrag && !known().animated()
+        && m_shown.size() == m_objects.size() && m_announced.size() == m_objects.size();
+    if (patched) {
+        for (int row : rows)
+            for (QVector<SceneObject> *list : {&m_shown, &m_announced}) {
+                const SceneObject &stored = std::as_const(m_objects)[row];
+                SceneObject &object = (*list)[row];
+                object.pieces = stored.pieces;
+                object.evaluated = stored.evaluated;
+                object.tool = stored.tool;
+                object.outlined = stored.tool && stored.visible && !stored.withheld;
+                object.visible = stored.visible && !stored.tool && !stored.withheld;
+            }
+    } else {
+        m_shownValid = false;
+    }
+    const bool announcing = std::exchange(m_announcing, m_announcing || patched);
+    tellMany([&] {
+        for (int row : rows)
+            tell(row);
+    });
+    m_announcing = announcing;
+}
+
+void Backend::cutAside() {
+    // Copies of the cut and what cuts them, each an object of the thread's
+    // own: an object isn't to be read by two at once.
+    QSet<int> ids = known().cut();
+    for (int id : known().cut())
+        for (const QString &key : cutBy(std::as_const(m_objects)[rowOf(id)]))
+            if (const int with = withKey(key); with >= 0)
+                ids.insert(with);
+    auto work = std::make_shared<QVector<SceneObject>>();
+    for (int id : std::as_const(ids))
+        work->append(SceneObject(std::as_const(m_objects)[rowOf(id)]));
+    m_cutting = true;
+    m_cutPool.start([this, work, round = m_cutRound] {
+        QElapsedTimer took;
+        took.start();
+        const QVector<int> rows = ::settleCuts(work.get());
+        for (int row : rows)
+            evaluatedMesh(work->at(row));
+        const qint64 time = took.elapsed();
+        QMetaObject::invokeMethod(this, [this, work, rows, round, time] {
+            m_cutting = false;
+            if (round == m_cutRound && !m_dragIds.isEmpty()) {
+                m_cutTook = std::max(time, slowCut + 1);
+                QVector<int> changed;
+                for (int row : rows) {
+                    const SceneObject &made = std::as_const(*work)[row];
+                    const int at = rowOf(made.id);
+                    if (at < 0)
+                        continue;
+                    m_objects[at].pieces = made.pieces;
+                    m_objects[at].evaluated = made.evaluated;
+                    changed << at;
+                }
+                if (!changed.isEmpty()) {
+                    tellCut(changed);
+                    syncShown();
+                }
+            }
+            if (std::exchange(m_cutAgain, false))
+                settleCuts();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// Modifiers.
+
+bool Backend::editModifiers(int id, const std::function<bool(SceneObject &)> &edit) {
+    // A drag held apart is stored first, so the object edited is the one shown.
+    if (m_pendingDrag)
+        finishDrag();
+    const int row = rowOf(id);
+    if (row < 0 || !m_objects[row].hasMesh())
+        return false;
+    SceneObject changed = m_objects[row];
+    if (!edit(changed) || changed.sameContent(m_objects[row]))
+        return false;
+    finishDrag();
+    const Snapshot before = snapshot();
+    m_objects[row] = changed;
+    this->changed(row);
+    record(before);
+    return true;
+}
+
+int Backend::addModifier(int id, const QString &type) {
+    Modifier modifier;
+    // A boolean is with another object: addBoolean().
+    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean)
+        return -1;
+    int index = -1;
+    editModifiers(id, [&](SceneObject &object) {
+        if (object.modifiers.size() >= maxModifiers)
+            return false;
+        if (modifier.type == Modifier::Array) {
+            // One object-width along its own X, as drawn so far, so the
+            // copy shows at once, just touching the original.
+            const PolyMesh mesh = evaluatedMesh(object);
+            float low = 0, high = 0;
+            for (qsizetype v = 0; v < mesh.vertices.size(); ++v) {
+                const float x = mesh.vertices[v].x();
+                low = v ? qMin(low, x) : x;
+                high = v ? qMax(high, x) : x;
+            }
+            const float width = (high - low) * std::abs(object.scale.x());
+            modifier.offset = {width > 0 ? float(std::round(double(width) * 1e4) / 1e4) : 1.0f, 0, 0};
+        }
+        object.modifiers << modifier;
+        index = int(object.modifiers.size()) - 1;
+        return true;
+    });
+    return index;
+}
+
+void Backend::removeModifier(int id, int index) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size())
+            return false;
+        object.modifiers.remove(index);
+        return true;
+    });
+}
+
+void Backend::setModifierEnabled(int id, int index, bool enabled) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size())
+            return false;
+        object.modifiers[index].enabled = enabled;
+        return true;
+    });
+}
+
+void Backend::setMirrorAxes(int id, int index, bool x, bool y, bool z) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Mirror)
+            return false;
+        Modifier &modifier = object.modifiers[index];
+        modifier.axes[0] = x, modifier.axes[1] = y, modifier.axes[2] = z;
+        return true;
+    });
+}
+
+void Backend::setMirrorAxis(int id, int index, int axis, bool on) {
+    const int row = rowOf(id);
+    if (row < 0 || axis < 0 || axis > 2 || index < 0 || index >= m_objects[row].modifiers.size())
+        return;
+    const Modifier &modifier = m_objects[row].modifiers[index];
+    bool axes[3] = {modifier.axes[0], modifier.axes[1], modifier.axes[2]};
+    axes[axis] = on;
+    setMirrorAxes(id, index, axes[0], axes[1], axes[2]);
+}
+
+void Backend::setArrayCount(int id, int index, int count) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Array)
+            return false;
+        object.modifiers[index].count = qBound(1, count, maxArrayCount);
+        return true;
+    });
+}
+
+void Backend::setArrayOffset(int id, int index, const QVector3D &offset) {
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(offset[i]))
+            return;
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Array)
+            return false;
+        QVector3D clamped;
+        for (int i = 0; i < 3; ++i)
+            clamped[i] = qBound(-maxArrayOffset, offset[i], maxArrayOffset);
+        object.modifiers[index].offset = clamped;
+        return true;
+    });
+}
+
+void Backend::setSubdivisionLevels(int id, int index, int levels) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Subdivision)
+            return false;
+        object.modifiers[index].levels = qBound(1, levels, maxSubdivisionLevel);
+        return true;
+    });
+}
+
+bool Backend::canCut(int id, int other) const {
+    const int row = rowOf(id), with = rowOf(other);
+    return row >= 0 && with >= 0 && m_objects[row].hasMesh() && m_objects[with].hasMesh()
+        && !cutsLeadBack(m_objects, m_objects[row].key, m_objects[with].key);
+}
+
+int Backend::addBoolean(int id, int other, const QString &how) {
+    Modifier modifier;
+    modifier.type = Modifier::Boolean;
+    if (!booleanFromName(how, &modifier.how) || !canCut(id, other))
+        return -1;
+    modifier.with = m_objects[rowOf(other)].key;
+    int index = -1;
+    editModifiers(id, [&](SceneObject &object) {
+        if (object.modifiers.size() >= maxModifiers)
+            return false;
+        object.modifiers << modifier;
+        index = int(object.modifiers.size()) - 1;
+        return true;
+    });
+    return index;
+}
+
+void Backend::setBooleanHow(int id, int index, const QString &how) {
+    editModifiers(id, [&](SceneObject &object) {
+        return index >= 0 && index < object.modifiers.size() && object.modifiers[index].type == Modifier::Boolean
+            && booleanFromName(how, &object.modifiers[index].how);
+    });
+}
+
+void Backend::setBooleanWith(int id, int index, int other) {
+    if (!canCut(id, other))
+        return;
+    const QString key = m_objects[rowOf(other)].key;
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Boolean)
+            return false;
+        object.modifiers[index].with = key;
+        return true;
+    });
+}
+
+void Backend::setBooleanKeep(int id, int index, bool keep) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Boolean)
+            return false;
+        object.modifiers[index].keep = keep;
+        return true;
+    });
+}
+
+bool Backend::applyModifier(int id, int index) {
+    if (m_pendingDrag)
+        finishDrag();
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size())
+        return false;
+    // A boolean that came to nothing has nothing to bake, and would be lost.
+    const QVector<ModifierTrouble> troubles = modifierTroubles(m_objects[row]);
+    QSet<QString> used;
+    for (int i = 0; i <= index; ++i) {
+        const Modifier &modifier = std::as_const(m_objects)[row].modifiers[i];
+        if (modifier.type != Modifier::Boolean || !modifier.enabled)
+            continue;
+        if (troubles.value(i) != ModifierTrouble::None)
+            return false;
+        if (!modifier.keep)
+            used.insert(modifier.with);
+    }
+    const Snapshot before = snapshot();
+    const QVector<Snapshot> undone = m_undo;
+    if (!bakeModifier(id, index))
+        return false;
+    // What was there only to make the cuts that are now baked goes with them.
+    for (const SceneObject &object : std::as_const(m_objects))
+        for (const QString &key : cutBy(object))
+            used.remove(key);
+    if (used.isEmpty())
+        return true;
+    for (const QString &key : std::as_const(used))
+        remove(withKey(key));
+    m_undo = undone;
+    record(before);
+    return true;
+}
+
+bool Backend::bakeModifier(int id, int index) {
+    return editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || !object.modifiers[index].enabled)
+            return false;
+        // The others that share the mesh have these modifiers themselves, and
+        // would show them twice over, so the baked mesh is this object's own.
+        if (meshUsers(id) > 1)
+            object.meshId = freshId();
+        bool smoothed = false;
+        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces);
+        object.modifiers.remove(0, index + 1);
+        // Auto draws a subdivided mesh smooth (drawnShading()); once baked
+        // it is a plain mesh, so it is set smooth to go on looking the same.
+        if (smoothed && object.material.shading == Shading::Auto) {
+            object.material.shading = Shading::Smooth;
+            if (materialUsers(id) > 1)
+                object.materialId = freshId();
+        }
+        return true;
+    });
+}
+
+bool Backend::cutSelected(const QString &how) {
+    BooleanKind kind;
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || m_editing || m_selected.size() < 2 || !booleanFromName(how, &kind) || !m_objects[row].hasMesh())
+        return false;
+    finishDrag();
+    const int id = m_selectedId;
+    QVector<int> others;
+    for (const SceneObject &other : std::as_const(m_objects))
+        if (other.id != id && m_selected.contains(other.id) && other.hasMesh())
+            others << other.id;
+    if (others.isEmpty())
+        return false;
+    if (m_objects[row].modifiers.size() + others.size() > maxModifiers) {
+        setError(SceneError::ManyCuts, {m_objects[row].name, QString::number(maxModifiers)});
+        return false;
+    }
+    for (int other : std::as_const(others)) {
+        const SceneObject &solid = std::as_const(m_objects)[rowOf(other)];
+        if (!canCut(id, other)) {
+            setError(SceneError::CutLoop, {solid.name, m_objects[row].name});
+            return false;
+        }
+        if (!isClosedMesh(evaluatedMesh(solid))) {
+            setError(SceneError::NotSolid, {solid.name});
+            return false;
+        }
+    }
+    if (!isClosedMesh(evaluatedMesh(m_objects[row]))) {
+        setError(SceneError::NotSolid, {m_objects[row].name});
+        return false;
+    }
+    clearError();
+    const Snapshot before = snapshot();
+    const QVector<Snapshot> undone = m_undo;
+    for (int other : std::as_const(others)) {
+        addBoolean(id, other, how);
+        hangOn(other, id);
+    }
+    m_undo = undone;
+    record(before);
+    select(id);
+    return true;
+}
+
+// A hole goes with the wall it is in: what cuts an object is made its child,
+// unless it is something's child already, or something of its.
+void Backend::hangOn(int id, int parent) {
+    if (parentOf(id) < 0 && !descendantsOf({id}).contains(parent))
+        setParent({id}, parent);
+}
+
+bool Backend::combineSelected(const QString &how) {
+    BooleanKind kind;
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || m_editing || m_selected.size() < 2 || !booleanFromName(how, &kind))
+        return false;
+    finishDrag();
+    const SceneObject object = m_objects[row];
+    QVector<SceneObject> others;
+    for (const SceneObject &other : std::as_const(m_objects))
+        if (other.id != object.id && m_selected.contains(other.id) && other.hasMesh())
+            others << other;
+    if (!object.hasMesh() || others.isEmpty())
+        return false;
+    for (const SceneObject &solid : QVector<SceneObject>{object} + others) {
+        if (!isClosedMesh(solid.id == object.id ? solid.mesh : evaluatedMesh(solid))) {
+            setError(SceneError::NotSolid, {solid.name});
+            return false;
+        }
+    }
+    const ShapeResult result = combined(object, others, kind);
+    if (!result.ok()) {
+        if (result.missed.isEmpty())
+            setError(SceneError::NothingLeft, {object.name});
+        else
+            setError(SceneError::CutMissed, {result.missed, object.name});
+        return false;
+    }
+    clearError();
+    // Removing them, and the children they leave to their parents, is part
+    // of the one step, so it is made by hand from before both.
+    const Snapshot before = snapshot();
+    const QVector<Snapshot> undone = m_undo;
+    m_objects[row].mesh = withoutUnusedVertices(result.mesh);
+    changed(row);
+    for (const SceneObject &other : std::as_const(others))
+        remove(other.id);
+    m_undo = undone;
+    record(before);
+    select(object.id);
+    return true;
+}

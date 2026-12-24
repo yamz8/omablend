@@ -1,0 +1,484 @@
+#include "sceneopsparts.h"
+
+#include <QHash>
+#include <QJsonObject>
+#include <utility>
+
+#include "attributes.h"
+#include "backend.h"
+#include "builtinimages.h"
+#include "depthoffield.h"
+#include "environment.h"
+#include "lightlevel.h"
+#include "modelling.h"
+#include "sceneops.h"
+
+using namespace sceneops;
+
+// The operations are described once, in a table of each one's fields with
+// their types and ranges: the shape check reads it, and so do the help and
+// the reference, so what is accepted and what is said to be never drift
+// apart. What depends on the scene (references, which kind of object a
+// field fits, keys) is checked as each operation is applied.
+
+namespace {
+
+Field objectField() { return {"object", Type::Ref, 0, 0, "the object, by index or name"}; }
+
+Field objectsField() { return {"objects", Type::Refs, 0, 0, "several objects, instead of object; {\"collection\": name} in the list is all in a collection"}; }
+
+// The fields of an object's look, shared by add and set.
+QVector<Field> lookFields() {
+    return {
+        {"color", Type::Color, 0, 0, "a mesh's or a light's colour"},
+        {"metallic", Type::Number, 0, 1, "mesh; default 0"},
+        {"roughness", Type::Number, 0, 1, "mesh; default 0.6"},
+        {"emission", Type::Number, 0, SurfaceMaterial::maxEmission, "mesh; glow in its own colour, default 0"},
+        {"transmission", Type::Number, 0, 1, "mesh; 1 is clear glass tinted by its colour, default 0; use a low roughness"},
+        {"ior", Type::Number, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, "mesh; how strongly glass bends light: water 1.33, glass 1.5 (default), diamond 2.4"},
+        {"shading", Type::Shading, 0, 0, "mesh; default auto"},
+        {"texture", Type::Texture, 0, 0,
+         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\"}; "
+         "null removes it"},
+        {"visible", Type::Bool, 0, 0, "default true"},
+        {"strength", Type::Number, 0, maxStrength, "light; sun default 1, point and spot 4"},
+        {"brightness", Type::Number, 0, 20,
+         "light, instead of strength: the light it gives where it looks (1 turns a white surface facing it white); "
+         "a point or spot needs lookAt in the same operation"},
+        {"angle", Type::Number, minSpotAngle, maxSpotAngle, "spot light's cone in degrees, default 45"},
+        {"shadows", Type::Bool, 0, 0, "light; default true"},
+        {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
+        {"active", Type::True, 0, 0, "camera: the one renders come from"},
+        {"focus", Type::Focus, minFocus, maxFocus,
+         "camera: the distance along its view that is sharp; a point or an object is turned into its distance"},
+        {"blur", Type::Number, 0, maxBlur,
+         "camera: the lens's width in scene units, 0 off (default); 0.5 blurs a product shot's background at 5 units, 1 strongly"},
+        {"lookAt", Type::Target, 0, 0, "turn to face a point or an object's centre (-Z forward, no roll)"},
+        {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom touches the top of this object"},
+        {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom touches y = 0"},
+    };
+}
+
+} // namespace
+
+namespace sceneops {
+
+const QVector<OpSpec> &specs() {
+    static const QVector<OpSpec> list = [] {
+        QVector<OpSpec> ops;
+        QVector<Field> add{
+            {"kind", Type::Kind, 0, 0, "required"},
+            {"name", Type::Text, 0, 0, "default: the kind's name, numbered"},
+            {"position", Type::Vec3, 0, 0, "default [0, 0, 0]; lights and cameras as the window places them"},
+            {"rotation", Type::Vec3, 0, 0, "degrees, Euler X Y Z"},
+            {"scale", Type::Scale, 0, 0, "mesh; one number or [x, y, z]"},
+        };
+        add += lookFields();
+        add += {
+            {"parent", Type::Ref, 0, 0, "link it to a parent"},
+            {"collection", Type::Group, 0, 0, "the collection it goes in"},
+            {"mesh", Type::Mesh, 0, 0, "kind mesh: {\"vertices\": [[x,y,z], ...], \"faces\": [[0,1,2,3], ...]}"},
+            {"modifiers", Type::Modifiers, 0, 0, "[{\"type\": \"array\", \"count\": 2, \"offset\": [x,y,z]}, ...] as modifier takes them"},
+        };
+        ops << OpSpec{"add", "Add an object; later operations can name it.", add,
+                      "{\"op\": \"add\", \"kind\": \"cube\", \"name\": \"Top\", \"position\": [0, 1, 0], "
+                      "\"scale\": [2.4, 0.08, 1.4], \"color\": \"#8b5a2b\"}"};
+
+        // The operations that make a shape take what add does as well.
+        const auto making = [&add](QVector<Field> own) {
+            for (const Field &field : std::as_const(add))
+                if (field.name != "kind" && field.name != "mesh")
+                    own << field;
+            return own;
+        };
+        ops << OpSpec{"lathe", "Add a solid made by turning a profile about the Y axis: vases, bottles, bowls, knobs, wheels.",
+                      making({{"profile", Type::Points2, 2, 0, "required: [radius, height] from one end to the other; radius 0 is on the axis"},
+                              {"segments", Type::Whole, 3, maxLatheSegments, "around; default 32"},
+                              {"degrees", Type::Number, 1, 360, "default 360, all the way round"}}),
+                      "{\"op\": \"lathe\", \"name\": \"Vase\", \"profile\": [[0, 0], [0.3, 0], [0.45, 0.4], [0.2, 0.9], [0.26, 1]], \"color\": \"#3a6ea5\"}"};
+        ops << OpSpec{"extrude", "Add a solid made by giving a flat outline depth: letters, brackets, gears, walls with windows.",
+                      making({{"outline", Type::Points2, 3, 0, "required: [x, y] round the shape, seen from the front"},
+                              {"holes", Type::Outlines, 0, 0, "outlines cut through it"},
+                              {"depth", Type::Number, 0.0001, 10000, "along Z, half to each side; default 1"}}),
+                      "{\"op\": \"extrude\", \"name\": \"Wall\", \"outline\": [[-2, 0], [2, 0], [2, 2.5], [-2, 2.5]], "
+                      "\"holes\": [[[-0.5, 1], [0.5, 1], [0.5, 2], [-0.5, 2]]], \"depth\": 0.2}"};
+        ops << OpSpec{"sweep", "Add a solid made by drawing a section along a path: pipes, cables, rails, frames, handles.",
+                      making({{"path", Type::Points3, 2, 0, "required: the points it goes through"},
+                              {"radius", Type::Number, 0.0001, 10000, "a round section; or give profile"},
+                              {"profile", Type::Points2, 3, 0, "the section's outline, [x, y] across the path"},
+                              {"segments", Type::Whole, 3, 128, "round a radius; default 16"},
+                              {"closed", Type::Bool, 0, 0, "join the end to the start; default false"},
+                              {"twist", Type::Number, -36000, 36000, "degrees over the whole path"},
+                              {"scales", Type::Sizes, 0, 0, "the section's size: [throughout], [start, end], or one a point"}}),
+                      "{\"op\": \"sweep\", \"name\": \"Pipe\", \"radius\": 0.05, \"path\": [[0, 0, 0], [0, 1, 0], [1, 1, 0]]}"};
+        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf) or OBJ file holds.",
+                      {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
+                       {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
+                       {"position", Type::Vec3, 0, 0, "where the file's origin goes, default [0, 0, 0]"},
+                       {"rotation", Type::Vec3, 0, 0, "degrees, about the file's origin"},
+                       {"scale", Type::Number, 0.000001, 1000000, "default 1; a file in millimetres is 0.001"},
+                       {"parent", Type::Ref, 0, 0, "link all of them to a parent"},
+                       {"collection", Type::Group, 0, 0, "the collection they go in"}},
+                      "{\"op\": \"import\", \"file\": \"chair.glb\", \"position\": [1, 0, 0]}"};
+        ops << OpSpec{"bevel", "Cut edges back, flat or rounded; a little of it makes hard shapes look real.",
+                      {objectField(), objectsField(),
+                       {"width", Type::Number, 0.00001, 10000, "in scene units, whatever the object's scale; default 0.05"},
+                       {"segments", Type::Whole, 1, maxBevelSegments, "1 is flat (default), 3 or more rounds"},
+                       {"edges", Type::Edges, 0, 0, "default sharp: where faces meet at over 30 degrees; a side takes the sharp edges round it"}},
+                      "{\"op\": \"bevel\", \"object\": \"Top\", \"width\": 0.02, \"segments\": 3}"};
+        ops << OpSpec{"inset", "Draw a border inside faces, to extrude or to frame.",
+                      {objectField(), objectsField(),
+                       {"faces", Type::Faces, 0, 0, "default top; a side is the scene's, +Z the front"},
+                       {"amount", Type::Number, 0.00001, 10000, "required: how far in, in scene units"}},
+                      "{\"op\": \"inset\", \"object\": \"Box\", \"faces\": \"top\", \"amount\": 0.1}"};
+        ops << OpSpec{"extrudeFaces", "Push faces out along the way they face, or in: after inset, a recess or a raised panel.",
+                      {objectField(), objectsField(),
+                       {"faces", Type::Faces, 0, 0, "default top; inset and extrudeFaces leave the faces' numbers as they were"},
+                       {"amount", Type::Number, -10000, 10000, "required: out, or in when below 0, in scene units"}},
+                      "{\"op\": \"extrudeFaces\", \"object\": \"Box\", \"faces\": \"top\", \"amount\": -0.3}"};
+        ops << OpSpec{"boolean", "Cut a solid by others, join them into it, or keep what they share.",
+                      {objectField(),
+                       {"with", Type::Refs, 0, 0, "required: the other objects, as a list; they are removed unless keep is given"},
+                       {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
+                       {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"},
+                       {"live", Type::Bool, 0, 0,
+                        "stay editable: a boolean modifier for each of the others, which stay in the scene undrawn (drawn with keep) and "
+                        "linked to object; move or change one and the cut follows; default false"}},
+                      "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"], \"live\": true}"};
+
+        ops << OpSpec{"attribute",
+                      "Keep a named value on a mesh's points, edges, faces or corners; edits and modifiers carry it along. "
+                      "\"uv\", a vector2 on corners, is where a texture lies.",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "required"},
+                       {"on", Type::AttributeOn, 0, 0, "needed to make one; a corner is one face's hold on a point"},
+                       {"type", Type::AttributeType, 0, 0, "needed to make one; a color is [r, g, b, a]"},
+                       {"value", Type::Value, 0, 0, "one value for all of faces, edges or points, or for the whole mesh when none is given"},
+                       {"values", Type::Values, 0, 0, "instead of value: one for each point or face, or each face's corners in turn; on edges, one for each of edges"},
+                       {"faces", Type::Faces, 0, 0, "with value: only these, or their corners, points or edges"},
+                       {"edges", Type::Edges, 0, 0, "on edges: which"},
+                       {"points", Type::Points, 0, 0, "on points, with value: which"},
+                       {"remove", Type::True, 0, 0, "remove it"}},
+                      "{\"op\": \"attribute\", \"object\": \"Box\", \"name\": \"paint\", \"on\": \"face\", \"type\": \"color\", "
+                      "\"faces\": \"top\", \"value\": [1, 0, 0, 1]}"};
+
+        ops << OpSpec{"unwrap",
+                      "Lay a mesh out flat for a texture, as its \"uv\": parted along edges marked in the flag attribute \"seam\", "
+                      "and where its faces turn away from one another.",
+                      {objectField(), objectsField(),
+                       {"angle", Type::Number, 1, 80, "how far faces may lean from their island's direction, default 66; more makes fewer islands, stretched more"},
+                       {"margin", Type::Number, 0, 0.2, "the space between islands as a part of the image's side, default 0.01"}},
+                      "{\"op\": \"unwrap\", \"object\": \"Vase\"}"};
+
+        QVector<Field> set{
+            objectField(), objectsField(),
+            {"frame", Type::Whole, Timing::minFrame, lastFrame, "set keys at this frame (only on channels with keys)"},
+            {"rest", Type::True, 0, 0, "set the value under the keys instead"},
+            {"position", Type::Vec3, 0, 0, ""},
+            {"rotation", Type::Vec3, 0, 0, "degrees"},
+            {"scale", Type::Scale, 0, 0, "mesh"},
+            {"move", Type::Vec3, 0, 0, "add to position"},
+            {"rotate", Type::Vec3, 0, 0, "add to rotation, degrees"},
+            {"scaleBy", Type::Scale, 0, 0, "multiply scale"},
+        };
+        set += lookFields();
+        set += {
+            {"name", Type::Text, 0, 0, "one object only"},
+            {"parent", Type::RefOrNull, 0, 0, "link to a parent, or null to unlink"},
+            {"collection", Type::GroupOrNull, 0, 0, "put in a collection, or null to take out"},
+        };
+        ops << OpSpec{"set", "Change objects; move, rotate and scaleBy are relative.", set,
+                      "{\"op\": \"set\", \"objects\": [\"Leg\", 3], \"move\": [0, 0.5, 0], \"color\": \"#333333\"}"};
+
+        ops << OpSpec{"remove", "Remove objects; their children go to their parent.", {objectField(), objectsField()},
+                      "{\"op\": \"remove\", \"object\": \"Cube\"}"};
+        ops << OpSpec{"duplicate", "Copy objects (not their children), keys and modifiers included.",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "the copy's; more copies are numbered after it"},
+                       {"offset", Type::Vec3, 0, 0, "copy i is moved i × offset, keys too; default [0, 0, 0]"},
+                       {"count", Type::Whole, 1, maxCopies, "how many copies, default 1"},
+                       {"linked", Type::Bool, 0, 0, "true: the copies share the object's mesh and material, so changing either on one changes it on all; default false"}},
+                      "{\"op\": \"duplicate\", \"object\": \"Chair\", \"offset\": [1.5, 0, 0], \"count\": 3}"};
+        ops << OpSpec{"link", "Have objects use another's mesh and material, which they then share: a change to one changes all.",
+                      {objectField(), objectsField(), {"to", Type::Ref, 0, 0, "required: the object whose they take"},
+                       {"share", Type::Share, 0, 0, "default both"}},
+                      "{\"op\": \"link\", \"objects\": [\"Chair 2\", \"Chair 3\"], \"to\": \"Chair\"}"};
+        ops << OpSpec{"unlink", "Give objects a mesh and material of their own again, as they are now.",
+                      {objectField(), objectsField(), {"share", Type::Share, 0, 0, "which, default both"}},
+                      "{\"op\": \"unlink\", \"object\": \"Chair 3\", \"share\": \"material\"}"};
+        ops << OpSpec{"parent", "Link objects to a parent; nothing moves, moving the parent carries them.",
+                      {objectField(), objectsField(), {"parent", Type::Ref, 0, 0, "required"}},
+                      "{\"op\": \"parent\", \"objects\": [\"Leg\", \"Lamp\"], \"parent\": \"Top\"}"};
+        ops << OpSpec{"unparent", "Unlink objects from their parents; nothing moves.", {objectField(), objectsField()},
+                      "{\"op\": \"unparent\", \"object\": \"Lamp\"}"};
+        ops << OpSpec{"collection",
+                      "Make a collection, a named group of objects that can hold others, or change the one that has the name.",
+                      {{"name", Type::Text, 0, 0, "required: its name, its path as \"House / Kitchen\", or \"#id\"; made if there is none"},
+                       {"in", Type::GroupOrNull, 0, 0, "the collection it goes in, or null for none"},
+                       {"objects", Type::Refs, 0, 0, "objects to put in it; each is in one collection at most"},
+                       {"visible", Type::Bool, 0, 0, "false hides all in it, whatever each object says of itself"},
+                       {"rename", Type::Text, 0, 0, "its new name"},
+                       {"remove", Type::True, 0, 0, "remove it; what is in it goes to the one it was in"},
+                       {"removeObjects", Type::True, 0, 0, "remove it with everything in it"}},
+                      "{\"op\": \"collection\", \"name\": \"Kitchen\", \"in\": \"House\", \"objects\": [\"Table\", \"Lamp\"]}"};
+        ops << OpSpec{"rule",
+                      "Have the scene keep a promise, checked after every change; or remove one.",
+                      {{"rule", Type::Text, 0, 0, "restsOn, onFloor, touches, apart, size, top (the height of its highest point), gap, place or inView"},
+                       {"object", Type::Ref, 0, 0, "the object it is about"},
+                       {"collection", Type::Group, 0, 0, "or a collection: every object in it"},
+                       {"with", Type::Ref, 0, 0, "the other object: for restsOn, touches and gap; for apart when it isn't all of them"},
+                       {"axis", Type::Text, 0, 0, "x, y or z: for size, and for gap where it matters"},
+                       {"is", Type::Number, -1e6, 1e6, "the amount, for size, top and gap"},
+                       {"min", Type::Number, -1e6, 1e6, "or the least"},
+                       {"max", Type::Number, -1e6, 1e6, "and the most"},
+                       {"within", Type::Number, 0, 1e6, "how far off still counts, default 0.005"},
+                       {"at", Type::Vec3, 0, 0, "for place: where; default where it is"},
+                       {"must", Type::Bool, 0, 0, "true has an edit that breaks it refused"},
+                       {"note", Type::Text, 0, 0, "why it is there"},
+                       {"remove", Type::Text, 0, 0, "the \"#id\" of the rule to remove, alone"}},
+                      "{\"op\": \"rule\", \"rule\": \"restsOn\", \"object\": \"Cup\", \"with\": \"Tray\", \"must\": true}"};
+        ops << OpSpec{"modifier",
+                      "Add a modifier (give type), or change, remove or apply one (give index).",
+                      {objectField(), objectsField(),
+                       {"type", Type::ModifierType, 0, 0, "adds one at the end, or checks the one at index"},
+                       {"index", Type::Index, 0, 0, "the modifier to change, from 0; -1 is the last"},
+                       {"enabled", Type::Bool, 0, 0, "default true"},
+                       {"axes", Type::Axes, 0, 0, "mirror: [x, y, z], default [true, false, false]"},
+                       {"count", Type::Whole, 1, maxArrayCount, "array: copies, the original included; default 2"},
+                       {"offset", Type::Vec3, -maxArrayOffset, maxArrayOffset,
+                        "array: step between copies along the object's own axes in scene units; default one object-width along X"},
+                       {"levels", Type::Whole, 1, maxSubdivisionLevel, "subdivision: default 1"},
+                       {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
+                       {"how", Type::Combine, 0, 0, "boolean: default difference"},
+                       {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
+                       {"remove", Type::True, 0, 0, "remove the modifier at index"},
+                       {"apply", Type::True, 0, 0, "bake the modifiers up to index into the mesh"}},
+                      "{\"op\": \"modifier\", \"object\": \"Leg\", \"type\": \"array\", \"count\": 2, \"offset\": [-2.2, 0, 0]}"};
+        ops << OpSpec{"key", "Set keys on one channel; this is what starts a channel's animation.",
+                      {objectField(), objectsField(),
+                       {"channel", Type::Channel, 0, 0, "required"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "one key, or give keys"},
+                       {"value", Type::Value, 0, 0, "default: what the object shows there; [x,y,z], a colour, a number or a bool"},
+                       {"ease", Type::Ease, 0, 0, "how it goes on to the next key (for every key in keys that gives none); default the key's own or smooth"},
+                       {"keys", Type::Keys, 0, 0, "[{\"frame\": 1, \"value\": ..., \"ease\": ...}, ...]"}},
+                      "{\"op\": \"key\", \"object\": \"Ball\", \"channel\": \"position\", "
+                      "\"keys\": [{\"frame\": 1, \"value\": [0, 0.5, 0]}, {\"frame\": 24, \"value\": [3, 0.5, 0]}]}"};
+        ops << OpSpec{"unkey", "Remove keys: at frames, of a channel, or all of them.",
+                      {objectField(), objectsField(),
+                       {"channel", Type::Channel, 0, 0, "default every channel"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, ""},
+                       {"frames", Type::Frames, 0, 0, "default every key"}},
+                      "{\"op\": \"unkey\", \"object\": \"Ball\", \"channel\": \"position\", \"frame\": 24}"};
+        ops << OpSpec{"clearAnimation", "Remove every key, keeping the pose shown at a frame as the rest pose.",
+                      {objectField(), objectsField(),
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the first frame"}},
+                      "{\"op\": \"clearAnimation\", \"object\": \"Ball\", \"frame\": 24}"};
+        ops << OpSpec{"scene", "The render settings, the camera renders come from, and the frame range.",
+                      {{"width", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "render width, default 1920"},
+                       {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
+                       {"background", Type::Color, 0, 0, "default #404040"},
+                       {"transparent", Type::Bool, 0, 0, "default false"},
+                       {"camera", Type::Ref, 0, 0, "the camera renders come from"},
+                       {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
+                       {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
+                       {"fps", Type::Whole, Timing::minFps, Timing::maxFps, "default 24"},
+                       {"environment", Type::Environment, 0, 0,
+                        "what lights the scene all round, replacing what it had: kind studio (the default), sky "
+                        "(sunHeight 0 to 90, default 35) or image (image: an .hdr, .png or .jpg, relative to the "
+                        "scene's folder); each with strength 0 to 100 (default 1), rotation -360 to 360 degrees "
+                        "about Y and visible (shown behind the scene, default false); null for the studio"}},
+                      "{\"op\": \"scene\", \"width\": 1280, \"height\": 720, \"camera\": \"Camera\"}"};
+        return ops;
+    }();
+    return list;
+}
+
+const OpSpec *specFor(const QString &name) {
+    for (const OpSpec &spec : specs())
+        if (spec.name == name)
+            return &spec;
+    return nullptr;
+}
+
+const Field *fieldOf(const OpSpec &spec, const QString &name) {
+    for (const Field &field : spec.fields)
+        if (field.name == name)
+            return &field;
+    return nullptr;
+}
+
+} // namespace sceneops
+
+namespace {
+
+// The brief's and the window's longer names for three fields the file
+// spells short.
+const QHash<QString, QString> &aliases() {
+    static const QHash<QString, QString> map{{"fieldOfView", "fov"}, {"spotAngle", "angle"}, {"castsShadow", "shadows"}};
+    return map;
+}
+
+} // namespace
+
+namespace sceneops {
+
+QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
+
+QStringList channelNames() {
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible"};
+}
+
+QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean"}; }
+
+QString number(double value) { return QString::number(value, 'g', 10); }
+
+QString rangeText(const Field &field) { return QString("%1 to %2").arg(number(field.min), number(field.max)); }
+
+// What a type accepts, as the reference and the errors say it.
+QString typeText(const Field &field) {
+    switch (field.type) {
+    case Type::Ref: return "index or name";
+    case Type::Refs: return "[index or name or {\"collection\": name}, ...]";
+    case Type::RefOrNull: return "index or name, or null";
+    case Type::Group: return "a collection's name";
+    case Type::GroupOrNull: return "a collection's name, or null";
+    case Type::Vec3: return field.max > field.min ? "[x, y, z], each " + rangeText(field) : "[x, y, z]";
+    case Type::Scale: return "number or [x, y, z]";
+    case Type::Number: return rangeText(field);
+    case Type::Whole: return "whole number " + rangeText(field);
+    case Type::Bool: return "true or false";
+    case Type::True: return "true";
+    case Type::Text: return "text";
+    case Type::Color: return "\"#rrggbb\" or [r, g, b] 0 to 1";
+    case Type::Kind: return kindNames().join("|");
+    case Type::Shading: return "auto|flat|smooth";
+    case Type::Channel: return channelNames().join("|");
+    case Type::Ease: return "constant|linear|smooth";
+    case Type::Mesh: return "{\"vertices\", \"faces\"}";
+    case Type::Target: return "[x, y, z] or index or name";
+    case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, or {\"object\": index or name}";
+    case Type::Modifiers: return "[modifier, ...]";
+    case Type::Keys: return "[{\"frame\", \"value\", \"ease\"}, ...]";
+    case Type::Value: return "the channel's value";
+    case Type::Frames: return "[frame, ...]";
+    case Type::ModifierType: return modifierNames().join("|");
+    case Type::Axes: return "[x, y, z] of true or false";
+    case Type::Index: return "whole number";
+    case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
+    case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
+    case Type::Points2: return "[[x, y], ...]";
+    case Type::Points3: return "[[x, y, z], ...]";
+    case Type::Outlines: return "[[[x, y], ...], ...]";
+    case Type::Sizes: return "[number, ...]";
+    case Type::Faces: return sideNames().join("|") + " or [face, ...]";
+    case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
+    case Type::Share: return "both|mesh|material";
+    case Type::Combine: return "difference|union|intersection";
+    case Type::AttributeOn: return "point|edge|face|corner";
+    case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
+    case Type::Values: return "[value, ...]";
+    case Type::Points: return "[point, ...]";
+    }
+    return {};
+}
+
+// What a texture takes, after why one was refused.
+QString textureHelp() {
+    return QString(". A texture is {\"image\": \"builtin:wood\"} or {\"image\": \"photos/oak.png\"} (relative to the scene's "
+                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile) and \"rotation\" "
+                   "(degrees) optional; the builtins are %1")
+        .arg(builtinimages::names().join(", "));
+}
+
+// The fields of set (and add) that change a channel a key can drive, and
+// the channel each one drives.
+const QHash<QString, Channel> &channelFields() {
+    static const QHash<QString, Channel> map{
+        {"position", Channel::Position}, {"move", Channel::Position},       {"restOn", Channel::Position},
+        {"onFloor", Channel::Position},  {"rotation", Channel::Rotation},   {"rotate", Channel::Rotation},
+        {"lookAt", Channel::Rotation},   {"scale", Channel::Scale},         {"scaleBy", Channel::Scale},
+        {"color", Channel::Color},       {"metallic", Channel::Metallic},   {"roughness", Channel::Roughness},
+        {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView},
+        {"visible", Channel::Visible},   {"brightness", Channel::Strength},
+        {"focus", Channel::Focus},       {"blur", Channel::Blur},
+    };
+    return map;
+}
+
+// Pairs of fields that say the same thing two ways.
+const QVector<QPair<QString, QString>> &clashes() {
+    static const QVector<QPair<QString, QString>> pairs{
+        {"object", "objects"}, {"position", "move"}, {"rotation", "rotate"}, {"rotation", "lookAt"},
+        {"rotate", "lookAt"},  {"scale", "scaleBy"}, {"restOn", "onFloor"},  {"frame", "rest"},
+        {"frame", "keys"},     {"value", "keys"},    {"frame", "frames"},    {"remove", "apply"},
+        {"strength", "brightness"}, {"radius", "profile"},
+    };
+    return pairs;
+}
+
+// The op with the long names of fields put as the file spells them.
+bool normalise(QJsonObject *op, QString *why) {
+    for (auto it = aliases().cbegin(); it != aliases().cend(); ++it) {
+        if (!op->contains(it.key()))
+            continue;
+        if (op->contains(it.value())) {
+            *why = QString("give %1 or %2, not both").arg(it.value(), it.key());
+            return false;
+        }
+        op->insert(it.value(), op->value(it.key()));
+        op->remove(it.key());
+    }
+    return true;
+}
+
+bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep"; }
+
+bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && !makesShape(op); }
+
+} // namespace sceneops
+
+QString opsSummary() {
+    QStringList lines;
+    for (const OpSpec &spec : specs()) {
+        QStringList names;
+        for (const Field &field : spec.fields)
+            names << field.name;
+        lines << QString("  %1  %2").arg(spec.name, -14).arg(names.join(" "));
+    }
+    return lines.join("\n");
+}
+
+QString opsReference() {
+    QStringList lines{
+        "omablend edit: operations, a JSON array applied in order, all or none.",
+        "An object is named by its index in the list (as it stands at that point in the batch) or by its",
+        "name; \"objects\" takes a list of them. Numbers are scene units (Y up), angles degrees.",
+        "Values go in as given (the rest pose the file stores); with \"frame\" they are keys, as shown there.",
+        "A channel with keys needs \"frame\" (sets a key there) or \"rest\": true (the value under the keys);",
+        "only \"key\" starts keys.",
+        "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
+        ""};
+    for (const OpSpec &spec : specs()) {
+        lines << QString("%1: %2").arg(spec.name, spec.summary);
+        for (const Field &field : spec.fields) {
+            QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
+            if (!field.help.isEmpty())
+                line += "; " + field.help;
+            lines << line;
+        }
+        lines << "  e.g. " + spec.example << "";
+    }
+    lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
+          << "emission, strength 0 to 1000; fov 5 to 150; visible true or false. Channels by kind: position, rotation,"
+          << "visible on all; scale, color, metallic, roughness, emission on meshes; color, strength on lights; fov on cameras."
+          << "Results name every object made or changed as {\"index\", \"name\"}, by its place after the whole batch."
+          << ""
+          << "Textures: \"texture\": {\"image\": ..., \"normal\": ..., \"roughness\": ..., \"size\": 1, \"rotation\": 0} on add or set,"
+          << "null removes it. The image multiplies the colour (set the colour \"#ffffff\" to see it as it is); size is the"
+          << "scene units one tile covers, whatever the object's scale. A path is a local file, relative to the scene's"
+          << "folder; or a builtin pattern, which needs no file and brings its own normal and roughness maps:";
+    for (const QString &name : builtinimages::names())
+        lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
+    lines << "  e.g. {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";
+    return lines.join("\n");
+}

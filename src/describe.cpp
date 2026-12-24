@@ -1,10 +1,8 @@
 #include "describe.h"
 
 #include <QFileInfo>
-
 #include <QHash>
 #include <QJsonArray>
-#include <QMatrix4x4>
 #include <QPointF>
 #include <QQuaternion>
 #include <QSet>
@@ -15,16 +13,15 @@
 #include <unordered_set>
 
 #include "backend.h"
-#include "depthoffield.h"
-#include "lights.h"
-#include "attributes.h"
 #include "cuts.h"
+#include "depthoffield.h"
+#include "describeparts.h"
 #include "modifiers.h"
-#include "picking.h"
 #include "shownscene.h"
 
-namespace {
-constexpr float inf = std::numeric_limits<float>::infinity();
+using namespace describing;
+
+namespace describing {
 
 // A number as an agent wants to read it: worked-out values (a turned
 // corner, a sum of offsets) carry float noise in their last digits, so
@@ -35,36 +32,36 @@ double clean(double value) {
     const double rounded = std::round(value * 1e5) / 1e5;
     return rounded == 0 ? 0.0 : rounded;
 }
+
+} // namespace describing
+
+namespace {
+
 QJsonArray vec(const QVector3D &v) { return {clean(v.x()), clean(v.y()), clean(v.z())}; }
+
 // A value as it was typed, the short number a float holds, as check writes
 // it: 0.6, not 0.6000000238.
 double typed(float value) { return clean(QString::number(value).toDouble()); }
+
+} // namespace
+
+namespace describing {
+
 QJsonArray typedVec(const QVector3D &v) { return {typed(v.x()), typed(v.y()), typed(v.z())}; }
 
-struct Box {
-    QVector3D min{inf, inf, inf}, max{-inf, -inf, -inf};
-    bool valid() const { return min.x() <= max.x(); }
-    void add(const QVector3D &p) {
-        for (int i = 0; i < 3; ++i) {
-            min[i] = std::min(min[i], p[i]);
-            max[i] = std::max(max[i], p[i]);
-        }
-    }
-    void add(const Box &other) {
-        if (other.valid()) {
-            add(other.min);
-            add(other.max);
-        }
-    }
-    QVector3D size() const { return max - min; }
-    QVector3D center() const { return (min + max) / 2; }
-};
+} // namespace describing
+
+namespace {
 
 QJsonValue boxJson(const Box &box) {
     if (!box.valid())
         return QJsonValue::Null;
     return QJsonObject{{"min", vec(box.min)}, {"max", vec(box.max)}, {"size", vec(box.size())}, {"center", vec(box.center())}};
 }
+
+} // namespace
+
+namespace describing {
 
 // How far apart two boxes are along the axis that separates them most;
 // zero or less when they meet or overlap on every axis.
@@ -73,323 +70,6 @@ float boxGap(const Box &a, const Box &b) {
     for (int i = 0; i < 3; ++i)
         gap = std::max({gap, a.min[i] - b.max[i], b.min[i] - a.max[i]});
     return gap;
-}
-
-// A rectangle on the ground plane, X then Z.
-struct Patch {
-    float x0 = inf, x1 = -inf, z0 = inf, z1 = -inf;
-    void add(const QVector3D &p) {
-        x0 = std::min(x0, p.x());
-        x1 = std::max(x1, p.x());
-        z0 = std::min(z0, p.z());
-        z1 = std::max(z1, p.z());
-    }
-};
-
-// Whether two spans on one axis share more than a sliver: a point lying in
-// the other span counts, two boxes standing flush side by side don't.
-bool spansMeet(float a0, float a1, float b0, float b1, float tol) {
-    const float overlap = std::min(a1, b1) - std::max(a0, b0);
-    const float narrow = std::min(a1 - a0, b1 - b0);
-    return overlap >= std::min(narrow * 0.5f, tol) - 1e-5f;
-}
-bool patchesMeet(const Patch &a, const Patch &b, float tol) {
-    return spansMeet(a.x0, a.x1, b.x0, b.x1, tol) && spansMeet(a.z0, a.z1, b.z0, b.z1, tol);
-}
-
-// A direction with its sign put so that it and its opposite are one key,
-// on a grid of about a twentieth of a degree.
-quint64 directionKey(QVector3D d) {
-    for (int i = 0; i < 3; ++i) {
-        if (std::abs(d[i]) > 1e-6f) {
-            if (d[i] < 0)
-                d = -d;
-            break;
-        }
-    }
-    auto q = [](float c) { return quint64(std::lround(c * 1024) + 2048); };
-    return q(d.x()) << 24 | q(d.y()) << 12 | q(d.z());
-}
-
-// One connected piece of an object's evaluated mesh, in world space.
-struct Part {
-    Box box;
-    QVector<QVector3D> points;
-    // Its faces' normals and its edges' directions, each direction once.
-    QVector<QVector3D> normals;
-    QVector<QVector3D> edges;
-    bool manyEdges = false;
-    // Where its lowest and highest points are, seen from above.
-    Patch bottom, top;
-};
-
-// The edge directions a part keeps for the separating-axis test's cross
-// products: a box has 3, a cylinder of 32 sides 17; a ball has hundreds,
-// and then its face normals alone are tested.
-constexpr int maxEdgeDirections = 64;
-
-// An object as the description needs it.
-struct Shape {
-    bool mesh = false;
-    bool visible = true;
-    Box box;
-    QVector<Part> parts;
-    PolyMesh world;
-    int vertices = 0, faces = 0;
-    bool cut = false;
-    // Where its lowest and highest points are, seen from above.
-    Patch bottom, top;
-    // How near counts as touching it (see describeTolerance).
-    float tolerance = describeTolerance;
-};
-
-float toleranceOf(const Shape &a, const Shape &b) { return std::min(a.tolerance, b.tolerance); }
-
-int findRoot(QVector<int> &up, int v) {
-    while (up[v] != v) {
-        up[v] = up[up[v]];
-        v = up[v];
-    }
-    return v;
-}
-
-Shape makeShape(const SceneObject &object) {
-    Shape shape;
-    shape.visible = object.visible;
-    if (!object.hasMesh())
-        return shape;
-    shape.mesh = true;
-    const PolyMesh evaluated = evaluatedMesh(object, &shape.cut);
-    shape.vertices = int(evaluated.vertices.size());
-    shape.faces = int(evaluated.faces.size());
-    const QMatrix4x4 transform = objectTransform(object);
-    shape.world.faces = evaluated.faces;
-    shape.world.vertices.reserve(evaluated.vertices.size());
-    for (const QVector3D &v : evaluated.vertices)
-        shape.world.vertices << transform.map(v);
-    const QVector<QVector3D> &points = shape.world.vertices;
-
-    // The pieces: vertices joined by sharing a face.
-    const int count = int(points.size());
-    QVector<int> up(count);
-    for (int v = 0; v < count; ++v)
-        up[v] = v;
-    QVector<bool> used(count, false);
-    for (const Face face : evaluated.faces) {
-        for (int corner : face) {
-            used[corner] = true;
-            const int a = findRoot(up, face.first()), b = findRoot(up, corner);
-            if (a != b)
-                up[b] = a;
-        }
-    }
-    QHash<int, int> partOfRoot;
-    QVector<int> partOf(count, -1);
-    // Numbered in the order their first faces come, so the original of an
-    // array is part 0 and its copies follow.
-    for (const Face face : evaluated.faces) {
-        const int root = findRoot(up, face.first());
-        if (!partOfRoot.contains(root)) {
-            partOfRoot.insert(root, int(shape.parts.size()));
-            shape.parts.append(Part());
-        }
-    }
-    for (int v = 0; v < count; ++v) {
-        if (!used[v])
-            continue;
-        partOf[v] = partOfRoot.value(findRoot(up, v));
-        Part &part = shape.parts[partOf[v]];
-        part.points << points[v];
-        part.box.add(points[v]);
-        shape.box.add(points[v]);
-    }
-    QVector<std::unordered_set<quint64>> normalKeys(shape.parts.size()), edgeKeys(shape.parts.size());
-    for (int f = 0; f < evaluated.faces.size(); ++f) {
-        const Face face = evaluated.faces[f];
-        const int p = partOf[face.first()];
-        Part &part = shape.parts[p];
-        const QVector3D normal = faceNormal(shape.world, f);
-        if (normal.lengthSquared() > 1e-18f) {
-            const QVector3D n = normal.normalized();
-            if (normalKeys[p].insert(directionKey(n)).second)
-                part.normals << n;
-        }
-        if (part.manyEdges)
-            continue;
-        for (int c = 0; c < face.size(); ++c) {
-            const QVector3D d = points[face[(c + 1) % face.size()]] - points[face[c]];
-            if (d.lengthSquared() <= 1e-18f)
-                continue;
-            const QVector3D e = unitVector(d);
-            if (edgeKeys[p].insert(directionKey(e)).second)
-                part.edges << e;
-        }
-        if (part.edges.size() > maxEdgeDirections) {
-            part.manyEdges = true;
-            part.edges.clear();
-        }
-    }
-    if (shape.box.valid()) {
-        const QVector3D size = shape.box.size();
-        shape.tolerance = std::clamp(describeToleranceShare * std::max({size.x(), size.y(), size.z()}), describeLeastTolerance,
-                                     describeTolerance);
-    }
-    const float tol = shape.tolerance;
-    for (Part &part : shape.parts) {
-        for (const QVector3D &p : std::as_const(part.points)) {
-            if (p.y() <= part.box.min.y() + tol)
-                part.bottom.add(p);
-            if (p.y() >= part.box.max.y() - tol)
-                part.top.add(p);
-        }
-    }
-    for (int v = 0; v < count; ++v)
-        if (used[v] && points[v].y() <= shape.box.min.y() + tol)
-            shape.bottom.add(points[v]);
-    for (int v = 0; v < count; ++v)
-        if (used[v] && points[v].y() >= shape.box.max.y() - tol)
-            shape.top.add(points[v]);
-    return shape;
-}
-
-// The directions every pair is tested along: the scene's axes, so the test
-// is never looser than the parts' boxes, and the diagonals between them.
-const QVector<QVector3D> &fixedAxes() {
-    static const QVector<QVector3D> axes = [] {
-        QVector<QVector3D> list{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {1, -1, 0}, {1, 0, 1}, {1, 0, -1},
-                                {0, 1, 1}, {0, 1, -1}, {1, 1, 1}, {1, 1, -1}, {1, -1, 1}, {-1, 1, 1}};
-        for (QVector3D &axis : list)
-            axis.normalize();
-        return list;
-    }();
-    return axes;
-}
-
-// A pair of parts costs (axes) × (points of both) projections. A pair may
-// take up to maxPairBudget of them, and all pairs together about
-// sceneBudget, a fraction of a second; past its share a pair's face
-// normals are sampled evenly to keep within it.
-constexpr double maxPairBudget = 4e6, minPairBudget = 1e5, sceneBudget = 1.5e8;
-
-// The separating-axis test on the two parts' convex hulls: the overlap of
-// their projections along the axis where it is least. Positive, it is how
-// far one must move to come clear along that axis (the depth); negative,
-// how far apart they are along the axis that parts them best.
-// sampled, if given, is set when the normals had to be sampled.
-float leastOverlap(const Part &a, const Part &b, float tol, double pairBudget, bool *sampled) {
-    QVector<QVector3D> axes = fixedAxes();
-    const double points = double(a.points.size() + b.points.size());
-    const int normals = int(a.normals.size() + b.normals.size());
-    const int room = int(std::max(0.0, pairBudget / std::max(1.0, points) - axes.size()));
-    const int stride = normals <= room ? 1 : int(std::ceil(double(normals) / std::max(1, room)));
-    if (stride > 1)
-        *sampled = true;
-    for (int i = 0; i < normals; i += stride)
-        axes << (i < a.normals.size() ? a.normals[i] : b.normals[i - a.normals.size()]);
-    if (!a.manyEdges && !b.manyEdges && double(a.edges.size()) * b.edges.size() * points <= pairBudget) {
-        for (const QVector3D &ea : a.edges) {
-            for (const QVector3D &eb : b.edges) {
-                const QVector3D cross = QVector3D::crossProduct(ea, eb);
-                if (cross.lengthSquared() > 1e-8f)
-                    axes << cross.normalized();
-            }
-        }
-    }
-    float least = inf;
-    for (const QVector3D &axis : std::as_const(axes)) {
-        float a0 = inf, a1 = -inf, b0 = inf, b1 = -inf;
-        for (const QVector3D &p : a.points) {
-            const float d = QVector3D::dotProduct(p, axis);
-            a0 = std::min(a0, d);
-            a1 = std::max(a1, d);
-        }
-        for (const QVector3D &p : b.points) {
-            const float d = QVector3D::dotProduct(p, axis);
-            b0 = std::min(b0, d);
-            b1 = std::max(b1, d);
-        }
-        least = std::min(least, std::min(a1 - b0, b1 - a0));
-        if (least < -tol)
-            break;
-    }
-    return least;
-}
-
-enum class Contact { Apart, Touching, Overlapping };
-
-struct PairResult {
-    Contact contact = Contact::Apart;
-    float depth = 0;
-    bool sampled = false;
-    Box where;
-};
-
-// How many pairs of parts of the two lie within the tolerance by their boxes.
-int candidatePairs(const Shape &a, const Shape &b) {
-    const float tol = toleranceOf(a, b);
-    int pairs = 0;
-    if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
-        return 0;
-    for (const Part &pa : a.parts) {
-        if (boxGap(pa.box, b.box) > tol)
-            continue;
-        for (const Part &pb : b.parts)
-            pairs += boxGap(pa.box, pb.box) <= tol;
-    }
-    return pairs;
-}
-
-PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
-    const float tol = toleranceOf(a, b);
-    PairResult result;
-    if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
-        return result;
-    for (const Part &pa : a.parts) {
-        if (boxGap(pa.box, b.box) > tol)
-            continue;
-        for (const Part &pb : b.parts) {
-            if (boxGap(pa.box, pb.box) > tol)
-                continue;
-            const float least = leastOverlap(pa, pb, tol, pairBudget, &result.sampled);
-            if (least < -tol)
-                continue;
-            Box where;
-            for (int i = 0; i < 3; ++i) {
-                where.min[i] = std::max(pa.box.min[i], pb.box.min[i]);
-                where.max[i] = std::min(pa.box.max[i], pb.box.max[i]);
-                // Parts a hair apart meet in a box turned inside out: its
-                // middle is where they meet.
-                if (where.min[i] > where.max[i])
-                    where.min[i] = where.max[i] = (where.min[i] + where.max[i]) / 2;
-            }
-            if (least > tol) {
-                if (result.contact != Contact::Overlapping || least > result.depth) {
-                    result.depth = least;
-                    result.where = where;
-                }
-                result.contact = Contact::Overlapping;
-            } else if (result.contact == Contact::Apart) {
-                result.contact = Contact::Touching;
-                result.where = where;
-            } else if (result.contact == Contact::Touching) {
-                result.where.add(where);
-            }
-        }
-    }
-    return result;
-}
-
-// Whether some part of a sits on top of some part of b: its lowest point
-// within the tolerance of b's highest, where the two are, seen from above.
-bool restsOn(const Shape &a, const Shape &b) {
-    const float tol = toleranceOf(a, b);
-    for (const Part &pa : a.parts) {
-        for (const Part &pb : b.parts) {
-            if (std::abs(pa.box.min.y() - pb.box.max.y()) <= tol && patchesMeet(pa.bottom, pb.top, tol))
-                return true;
-        }
-    }
-    return false;
 }
 
 QJsonObject ref(const QVector<SceneObject> &objects, int row) {
@@ -401,32 +81,6 @@ QString refText(const QJsonValue &value) {
     return QString("%1 [%2]").arg(object.value("name").toString()).arg(object.value("index").toInt());
 }
 
-// What a mesh's attributes are, and between what values: the values
-// themselves are in the file.
-QJsonArray attributesReport(const PolyMesh &mesh) {
-    QJsonArray list;
-    for (const Attribute &attribute : mesh.attributes) {
-        QJsonObject entry{{"name", attribute.name},
-                          {"on", attributeOnName(attribute.on)},
-                          {"type", attributeTypeName(attribute.type)},
-                          {"count", attribute.values.size() / attribute.width()}};
-        QJsonArray low, high;
-        for (int i = 0; i < attribute.width() && !attribute.values.isEmpty(); ++i) {
-            float least = attribute.values[i], most = least;
-            for (qsizetype at = i; at < attribute.values.size(); at += attribute.width()) {
-                least = std::min(least, attribute.values[at]);
-                most = std::max(most, attribute.values[at]);
-            }
-            low << clean(least);
-            high << clean(most);
-        }
-        entry.insert("min", attribute.width() == 1 && !low.isEmpty() ? low[0] : QJsonValue(low));
-        entry.insert("max", attribute.width() == 1 && !high.isEmpty() ? high[0] : QJsonValue(high));
-        list << entry;
-    }
-    return list;
-}
-
 // The row of the object with the lasting id, or -1.
 int rowWith(const QVector<SceneObject> &objects, const QString &key) {
     for (int row = 0; row < objects.size(); ++row)
@@ -435,47 +89,9 @@ int rowWith(const QVector<SceneObject> &objects, const QString &key) {
     return -1;
 }
 
-QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
-    QJsonArray list;
-    const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
-    for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
-        const Modifier &modifier = object.modifiers[i];
-        QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
-        switch (modifier.type) {
-        case Modifier::Mirror:
-            entry.insert("axes", QJsonArray{modifier.axes[0], modifier.axes[1], modifier.axes[2]});
-            break;
-        case Modifier::Array:
-            entry.insert("count", modifier.count);
-            entry.insert("offset", typedVec(modifier.offset));
-            break;
-        case Modifier::Subdivision:
-            entry.insert("levels", modifier.levels);
-            break;
-        case Modifier::Boolean: {
-            entry.insert("how", booleanName(modifier.how));
-            const int with = rowWith(stored, modifier.with);
-            entry.insert("with", with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
-            entry.insert("keep", modifier.keep);
-            if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
-                entry.insert("trouble", trouble);
-            break;
-        }
-        }
-        list << entry;
-    }
-    return list;
-}
+} // namespace describing
 
-QJsonArray tracksJson(const QVector<Track> &tracks) {
-    QJsonArray list;
-    for (const Track &track : tracks)
-        list << QJsonObject{{"channel", channelName(track.channel)},
-                            {"keys", int(track.keys.size())},
-                            {"first", track.keys.first().frame},
-                            {"last", track.keys.last().frame}};
-    return list;
-}
+namespace {
 
 // The render camera as numbers, as RenderScene.qml places it: at the
 // camera's place, turned by its rotation, looking along its -Z, with its
@@ -552,23 +168,22 @@ View viewOf(const Shape &shape, const Frustum &frustum) {
     return view;
 }
 
-QJsonObject warning(const QString &code, const QString &message, const QJsonArray &objects = {}) {
+} // namespace
+
+namespace describing {
+
+QJsonObject warning(const QString &code, const QString &message, const QJsonArray &objects) {
     QJsonObject entry{{"code", code}, {"message", message}};
     if (!objects.isEmpty())
         entry.insert("objects", objects);
     return entry;
 }
 
-QString refPlain(const QVector<SceneObject> &objects, int row) { return QString("%1 [%2]").arg(objects[row].name).arg(row); }
+} // namespace describing
 
-// Whether the object has the one in the row cut out of it, as shown.
-bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, int with) {
-    for (qsizetype i = 0; i < object.modifiers.size(); ++i)
-        if (const Modifier &modifier = object.modifiers[i]; modifier.type == Modifier::Boolean && modifier.enabled
-            && modifier.how == BooleanKind::Difference && modifier.with == stored[with].key)
-            return modifierTroubles(object).value(i) == ModifierTrouble::None;
-    return false;
-}
+namespace {
+
+QString refPlain(const QVector<SceneObject> &objects, int row) { return QString("%1 [%2]").arg(objects[row].name).arg(row); }
 
 const QString relationsMethod =
     "A separating-axis test, part by part (each connected piece of an object's evaluated mesh), on the convex hulls "
@@ -579,10 +194,12 @@ const QString relationsMethod =
     "L-shaped mesh) counts as its hull and a round one as its faces, so things can read as touching or overlapping "
     "when they only come close, never the other way round. Two objects touch when they are within the smaller of "
     "their two tolerances: each object's is a fiftieth of its longest side, and at most the one given here.";
+
 const QString depthMeans =
     "How far one of the two would have to move to come clear, along the axis where they overlap least: for boxes "
     "the smallest side of their overlap, for something sunk through a plane how deep it is sunk; where is the "
     "overlap of the two parts' boxes.";
+
 const QString supportMethod =
     "onFloor: the object's lowest point is within its tolerance of y = 0. restsOn: a part of it has its lowest "
     "point within the tolerance (the smaller of the two objects') of the highest point of a part of another visible object, where the two meet seen "
@@ -590,6 +207,7 @@ const QString supportMethod =
     "point and over its highest, where they meet seen from above, with the gap between (negative when sunk into "
     "it by less than half its height). Each part is judged by its highest and lowest level only, so something on "
     "a lower level of a one-piece mesh (the seat of a chair made as one piece) reads as floating over it.";
+
 } // namespace
 
 // Each collection by its path, and what is in it itself.
@@ -1181,294 +799,4 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                   {"animatedObjects", animatedObjects},
                                   {"keys", keys}}},
         {"warnings", warnings}};
-}
-
-namespace {
-// A number for the text: three decimals at most, no trailing zeros.
-QString num(double value) {
-    const double rounded = std::round(value * 1000) / 1000;
-    return QString::number(rounded == 0 ? 0.0 : rounded);
-}
-// A gap: to the hundred-thousandth when it is small, as a hair's breadth is
-// what matters on something modelled in metres.
-QString gapText(double value) {
-    return std::abs(value) < 0.01 ? QString::number(std::round(value * 1e5) / 1e5, 'g', 4) : num(value);
-}
-QString vecText(const QJsonValue &value) {
-    const QJsonArray a = value.toArray();
-    QStringList parts;
-    for (const QJsonValue &c : a)
-        parts << num(c.toDouble());
-    return parts.join(' ');
-}
-QString sizeText(const QJsonValue &value) {
-    const QJsonArray a = value.toArray();
-    return QString("%1 × %2 × %3").arg(num(a[0].toDouble()), num(a[1].toDouble()), num(a[2].toDouble()));
-}
-QVector3D toVector(const QJsonValue &value) {
-    const QJsonArray a = value.toArray();
-    return QVector3D(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
-}
-QString refsText(const QJsonArray &refs) {
-    QStringList names;
-    for (const QJsonValue &r : refs)
-        names << refText(r);
-    return names.join(", ");
-}
-} // namespace
-
-QString describeText(const QJsonObject &d) {
-    QStringList lines;
-    const QJsonArray objects = d.value("objects").toArray();
-    QString head = QString("%1 at frame %2").arg(d.value("file").toString()).arg(d.value("frame").toInt());
-    if (d.value("bounds").isObject()) {
-        const QJsonObject b = d.value("bounds").toObject();
-        head += QString(": visible meshes span %1, x %2 to %3, y %4 to %5, z %6 to %7")
-                    .arg(sizeText(b.value("size")))
-                    .arg(num(b.value("min").toArray()[0].toDouble()), num(b.value("max").toArray()[0].toDouble()),
-                         num(b.value("min").toArray()[1].toDouble()), num(b.value("max").toArray()[1].toDouble()),
-                         num(b.value("min").toArray()[2].toDouble()), num(b.value("max").toArray()[2].toDouble()));
-    } else {
-        head += ": no visible mesh";
-    }
-    lines << head;
-    for (const QJsonValue &value : objects) {
-        const QJsonObject o = value.toObject();
-        QString line = QString("%1  %2  %3").arg(o.value("index").toInt()).arg(o.value("name").toString(), o.value("kind").toString());
-        if (o.value("bounds").isObject()) {
-            const QJsonObject b = o.value("bounds").toObject();
-            line += QString("  size %1  at %2  y %3 to %4")
-                        .arg(sizeText(b.value("size")), vecText(b.value("center")))
-                        .arg(num(b.value("min").toArray()[1].toDouble()), num(b.value("max").toArray()[1].toDouble()));
-            if ((toVector(b.value("center")) - toVector(o.value("position"))).length() > o.value("tolerance").toDouble(describeTolerance))
-                line += QString("  (origin %1)").arg(vecText(o.value("position")));
-            const QVector3D r = toVector(o.value("rotation"));
-            if (!r.isNull())
-                line += QString("  turned %1").arg(vecText(o.value("rotation")));
-            const QJsonArray rests = o.value("restsOn").toArray();
-            QStringList support;
-            if (o.value("onFloor").toBool())
-                support << "on the floor";
-            if (!rests.isEmpty())
-                support << "rests on " + refsText(rests);
-            if (support.isEmpty()) {
-                const QJsonObject below = o.value("below").toObject();
-                const double gap = below.value("gap").toDouble();
-                const QString what = below.value("object").isObject() ? refText(below.value("object")) : QString("the floor");
-                if (gap > 0)
-                    line += QString("  floats %1 above %2").arg(gapText(gap), what);
-                else
-                    line += QString("  sunk %1 into %2").arg(gapText(-gap), what);
-            } else {
-                line += "  " + support.join(", ");
-            }
-            // A gap or a clash just over its top, as a leg a little short
-            // of the seat it holds up: small next to its height.
-            if (o.value("above").isObject()) {
-                const QJsonObject above = o.value("above").toObject();
-                const double gap = above.value("gap").toDouble();
-                const double height = b.value("size").toArray()[1].toDouble();
-                if (std::abs(gap) > o.value("tolerance").toDouble(describeTolerance) && std::abs(gap) <= std::max(0.05, 0.1 * height))
-                    line += gap > 0 ? QString("  %1 short of %2 above").arg(gapText(gap), refText(above.value("object")))
-                                    : QString("  pokes %1 into %2 above").arg(gapText(-gap), refText(above.value("object")));
-            }
-        } else if (o.value("position").isArray()) {
-            line += QString("  at %1").arg(vecText(o.value("position")));
-            if (o.value("bounds").isNull() && o.value("material").isObject())
-                line += "  no faces";
-            if (!toVector(o.value("rotation")).isNull())
-                line += QString("  turned %1").arg(vecText(o.value("rotation")));
-            if (o.value("light").isObject()) {
-                const QJsonObject l = o.value("light").toObject();
-                line += QString("  strength %1").arg(num(l.value("strength").toDouble()));
-                if (l.contains("direction"))
-                    line += "  pointing " + vecText(l.value("direction"));
-            }
-            if (o.value("camera").isObject()) {
-                const QJsonObject c = o.value("camera").toObject();
-                line += QString("  field of view %1  looking %2%3")
-                            .arg(num(c.value("fieldOfView").toDouble()), vecText(c.value("direction")),
-                                 c.value("renders").toBool() ? "  renders" : "");
-            }
-        }
-        const QString view = o.value("inCameraView").toString();
-        if (view == "partial")
-            line += "  partly in view";
-        else if (view == "none")
-            line += "  out of view";
-        if (!o.value("visible").toBool())
-            line += o.value("hiddenByCollection").toBool() ? "  hidden by its collection" : "  hidden";
-        if (o.contains("collection"))
-            line += "  in " + o.value("collection").toString();
-        if (o.value("parent").isObject())
-            line += "  parent " + refText(o.value("parent"));
-        if (o.value("animated").toBool()) {
-            QStringList frames;
-            for (const QJsonValue &f : o.value("keyFrames").toArray())
-                frames << QString::number(f.toInt());
-            line += frames.isEmpty() ? QString("  moves with its parent") : "  keys at " + frames.join(", ");
-        }
-        lines << line;
-        // The second line: what it is made of, when it isn't one piece.
-        QStringList detail;
-        const QJsonArray parts = o.value("parts").toArray();
-        if (o.value("material").isObject())
-            detail << QString("%1 vertices, %2 faces").arg(o.value("vertices").toInt()).arg(o.value("faces").toInt());
-        const int mesh = o.value("sharesMeshWith").toInt(), material = o.value("sharesMaterialWith").toInt();
-        if (mesh > 0 && mesh == material)
-            detail << QString("shares its mesh and material with %1 other%2").arg(mesh).arg(mesh == 1 ? "" : "s");
-        else {
-            if (mesh > 0)
-                detail << QString("shares its mesh with %1 other%2").arg(mesh).arg(mesh == 1 ? "" : "s");
-            if (material > 0)
-                detail << QString("shares its material with %1 other%2").arg(material).arg(material == 1 ? "" : "s");
-        }
-        const QString texture = textureText(o.value("material").toObject().value("texture"));
-        if (!texture.isEmpty())
-            detail << texture;
-        const QJsonArray attributes = o.value("attributes").toArray();
-        if (o.contains("onlyShapes")) {
-            QStringList names;
-            for (const QJsonValue &one : o.value("onlyShapes").toArray())
-                names << refText(one);
-            detail << "not drawn: only shapes " + names.join(", ");
-        }
-        if (!attributes.isEmpty()) {
-            QStringList names;
-            for (const QJsonValue &attribute : attributes)
-                names << QString("%1 (%2 on each %3)").arg(attribute["name"].toString(), attribute["type"].toString(), attribute["on"].toString());
-            detail << "attributes " + names.join(", ");
-        }
-        if (!o.value("modifiers").toArray().isEmpty()) {
-            QStringList mods;
-            for (const QJsonValue &m : o.value("modifiers").toArray()) {
-                const QJsonObject mod = m.toObject();
-                QString text = mod.value("type").toString();
-                if (text == "array")
-                    text += QString(" %1 × (%2)").arg(mod.value("count").toInt()).arg(vecText(mod.value("offset")));
-                else if (text == "subdivision")
-                    text += QString(" %1").arg(mod.value("levels").toInt());
-                else if (text == "boolean") {
-                    text = mod.value("how").toString() + " with " + refText(mod.value("with"));
-                    if (mod.contains("trouble"))
-                        text += " (does nothing: " + mod.value("trouble").toString() + ")";
-                }
-                else if (text == "mirror") {
-                    const QJsonArray axes = mod.value("axes").toArray();
-                    for (int a = 0; a < 3; ++a)
-                        if (axes[a].toBool())
-                            text += QString(" ") + "XYZ"[a];
-                }
-                if (!mod.value("enabled").toBool())
-                    text += " (off)";
-                mods << text;
-            }
-            detail << "modifiers " + mods.join(", ");
-        }
-        if (parts.size() > 1 || o.contains("partsTruncated")) {
-            const int total = int(parts.size()) + o.value("partsTruncated").toInt();
-            QStringList where;
-            for (int p = 0; p < std::min(int(parts.size()), 8); ++p) {
-                const QJsonObject part = parts[p].toObject();
-                where << QString("%1 at %2").arg(sizeText(part.value("size")), vecText(part.value("center")));
-            }
-            if (total > where.size())
-                where << QString("and %1 more").arg(total - where.size());
-            detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
-        }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || o.contains("onlyShapes")))
-            lines << "   " + detail.join("  ");
-    }
-
-    const QJsonObject relations = d.value("relations").toObject();
-    const QJsonArray overlaps = relations.value("overlaps").toArray(), touching = relations.value("touching").toArray();
-    if (overlaps.isEmpty() && touching.isEmpty()) {
-        lines << "Nothing overlaps or touches.";
-    } else {
-        for (const QJsonValue &value : overlaps) {
-            const QJsonObject o = value.toObject();
-            lines << QString("overlap  %1 and %2, %3 deep").arg(refText(o.value("a")), refText(o.value("b")), num(o.value("depth").toDouble()));
-        }
-        for (const QJsonValue &value : touching) {
-            const QJsonObject o = value.toObject();
-            lines << QString("touch    %1 and %2").arg(refText(o.value("a")), refText(o.value("b")));
-        }
-    }
-    lines << QString("(contact within %1 units, tested part by part on convex hulls: close round or hollow shapes can "
-                     "read as touching or overlapping)")
-                 .arg(num(relations.value("tolerance").toDouble()));
-
-    if (d.value("camera").isObject()) {
-        const QJsonObject c = d.value("camera").toObject();
-        QStringList seen;
-        for (const QJsonValue &value : c.value("sees").toArray()) {
-            const QJsonObject s = value.toObject();
-            const QJsonArray lo = s.value("screen").toObject().value("min").toArray(), hi = s.value("screen").toObject().value("max").toArray();
-            seen << QString("%1 %2 (x %3-%4, y %5-%6)")
-                        .arg(refText(s), s.value("view").toString(), num(lo[0].toDouble()), num(hi[0].toDouble()),
-                             num(lo[1].toDouble()), num(hi[1].toDouble()));
-        }
-        lines << QString("camera %1 at %2 looking %3, field of view %4 (%5 across)")
-                     .arg(refText(c), vecText(c.value("position")), vecText(c.value("direction")),
-                          num(c.value("fieldOfView").toDouble()), num(c.value("horizontalFieldOfView").toDouble()));
-        lines << "  sees " + (seen.isEmpty() ? QString("nothing") : seen.join(", "));
-        if (c.value("depthOfField").isObject()) {
-            const QJsonObject f = c.value("depthOfField").toObject();
-            const QJsonArray sharp = f.value("sharp").toArray();
-            QStringList blurs;
-            for (const QJsonValue &value : f.value("objects").toArray())
-                blurs << QString("%1 %2").arg(refText(value.toObject()), num(value.toObject().value("blur").toDouble()));
-            lines << QString("  depth of field: blur %1, focus %2%3 (%4), sharp from %5 to %6")
-                         .arg(num(f.value("blur").toDouble()), num(f.value("focus").toDouble()),
-                              f.value("focusSet").toBool() ? QString() : QString(" (none set: what is in the middle)"),
-                              f.value("atFocus").toArray().isEmpty() ? QString("nothing there") : "on " + refsText(f.value("atFocus").toArray()),
-                              num(sharp[0].toDouble()), sharp[1].isNull() ? QString("the horizon") : num(sharp[1].toDouble()));
-            if (!blurs.isEmpty())
-                lines << "  blurred by (share of the picture's height): " + blurs.join(", ");
-        }
-        if (!c.value("misses").toArray().isEmpty())
-            lines << "  misses " + refsText(c.value("misses").toArray());
-        lines << "  (frustum only, not what hides what; screen 0 to 1 from the top left)";
-    } else {
-        lines << "no camera";
-    }
-    const QJsonArray lights = d.value("lights").toArray();
-    if (!lights.isEmpty()) {
-        QStringList names;
-        for (const QJsonValue &value : lights) {
-            const QJsonObject l = value.toObject();
-            names << QString("%1 %2 %3%4").arg(refText(l), l.value("kind").toString(), num(l.value("strength").toDouble()),
-                                               l.value("visible").toBool() ? "" : " hidden");
-        }
-        lines << "lights " + names.join(", ");
-    }
-    const QJsonObject environment = d.value("environment").toObject();
-    if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
-        || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
-        QString line = "environment " + environment.value("kind").toString();
-        if (environment.contains("image"))
-            line += " " + environment.value("image").toString();
-        if (environment.contains("sunHeight"))
-            line += " sun " + num(environment.value("sunHeight").toDouble()) + " degrees up";
-        line += QString(", strength %1, rotation %2").arg(num(environment.value("strength").toDouble()),
-                                                           num(environment.value("rotation").toDouble()));
-        if (environment.value("visible").toBool())
-            line += ", visible";
-        lines << line;
-        const QJsonObject sun = environment.value("sun").toObject();
-        if (!sun.isEmpty())
-            lines << QString("  its sun shines %1, %2, brightness %3")
-                         .arg(vecText(sun.value("direction")), sun.value("color").toString(),
-                              num(sun.value("brightness").toDouble()));
-    }
-    const QJsonObject animation = d.value("animation").toObject();
-    if (animation.value("animatedObjects").toInt() > 0)
-        lines << QString("animation frames %1-%2 at %3 fps, %4 animated")
-                     .arg(animation.value("first").toInt())
-                     .arg(animation.value("last").toInt())
-                     .arg(animation.value("fps").toInt())
-                     .arg(animation.value("animatedObjects").toInt());
-    for (const QJsonValue &value : d.value("warnings").toArray())
-        lines << "warning: " + value.toObject().value("message").toString();
-    return lines.join('\n');
 }
