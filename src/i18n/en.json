@@ -593,6 +593,8 @@
   "See the scene as it was before an agent's change, or after": "See the scene as it was before an agent's change, or after",
   "Dismiss an agent's change": "Dismiss an agent's change",
   "Rules: not checked": "Rules: not checked",
+  "The scene is meant as it is": "The scene is meant as it is",
+  "%1 is meant as it is": "%1 is meant as it is",
   "Not checked: the rules take in more than 1,000 objects.": "Not checked: the rules take in more than 1,000 objects.",
   "and %Ln more": {
     "one": "and %Ln more",

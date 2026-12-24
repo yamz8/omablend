@@ -45,3 +45,7 @@ QString opsSummary();
 // Every operation with every field's type, range and default, and an
 // example of each: what `edit --ops-help` prints.
 QString opsReference();
+// Only these operations, by name, "notes" being what follows them all: the
+// values of keys, and textures. Empty with *error set when there is no such.
+QString opsReference(const QStringList &parts, QString *error);
+QString opsNotes();

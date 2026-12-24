@@ -11,6 +11,7 @@
 #include "backend.h"
 #include "curve.h"
 #include "describe.h"
+#include "describeremarks.h"
 #include "gltfexport.h"
 #include "rig.h"
 #include "scenefile.h"
@@ -321,6 +322,24 @@ private slots:
             }
         settleRigs(&objects);
         QVERIFY(near(named(objects, "B").position, named(scene, "B").position, 5));
+    }
+
+    // A formula that comes to nothing is said among the likeliest mistakes, and
+    // an object's numbers in the short description, as they are what to change.
+    void describeTellsOfThem() {
+        Backend scene;
+        apply(scene, sofa);
+        const auto told = [&] { return describeScene(scene.storedObjects(), {}, 1, "sofa.omablend", {}); };
+        const auto formulas = [&] {
+            int count = 0;
+            for (const QJsonValue &one : told().value("warnings").toArray())
+                count += one.toObject().value("code") == "formula";
+            return count;
+        };
+        QCOMPARE(formulas(), 0);
+        QVERIFY(briefText(told(), readScene(told())).contains("width = "));
+        QVERIFY(!apply(scene, "[{'op':'number','object':'Sofa','numbers':{'width':null}}]").isEmpty());
+        QVERIFY(formulas() > 0);
     }
 
     // Settling only what a formula reaches comes to what settling everything does.

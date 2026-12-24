@@ -5,13 +5,13 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QPainter>
+#include <QSet>
 #include <algorithm>
 
 #include "backend.h"
 #include "lookrender.h"
 
 namespace {
-constexpr int tileSize = 384;
 constexpr int captionHeight = 24;
 // More names than this hide what they name.
 constexpr int maxNames = 16;
@@ -61,13 +61,13 @@ bool canDrawTo(const QString &path, QString *error) {
 }
 
 // One view under another.
-SheetLayout columnLayout(int views) {
-    SheetLayout layout = sheetLayout(1, QSize(tileSize, tileSize), captionHeight);
+SheetLayout columnLayout(int views, const QSize &tile) {
+    SheetLayout layout = sheetLayout(1, tile, captionHeight);
     layout.rows = views;
-    layout.sheet = QSize(tileSize, tileSize * layout.rows);
+    layout.sheet = QSize(tile.width(), tile.height() * layout.rows);
     for (int i = 1; i < layout.rows; ++i) {
-        layout.tiles << layout.tiles[0].translated(0, i * tileSize);
-        layout.pictures << layout.pictures[0].translated(0, i * tileSize);
+        layout.tiles << layout.tiles[0].translated(0, i * tile.height());
+        layout.pictures << layout.pictures[0].translated(0, i * tile.height());
     }
     return layout;
 }
@@ -75,14 +75,14 @@ SheetLayout columnLayout(int views) {
 // A scene in these views, framed on box, with the eyes outside all. Null
 // with *error set.
 QImage drawColumn(Backend *scene, const QStringList &names, const SheetLayout &layout, const LookBox &box, const LookBox &all,
-                  double scale, QVector<LookView> *views, QString *error) {
+                  double scale, QVector<LookView> *views, QString *error, const QRectF &region = {0, 0, 1, 1}) {
     const QVector<SceneObject> objects = scene->objects();
     const QSize picture = layout.pictures[0].size();
     for (const QString &name : names) {
         if (name == "camera") {
             const SceneObject &camera = objects[cameraRow(*scene)];
             *views << cameraView(camera.position, camera.rotation, camera.fieldOfView,
-                                 double(scene->renderWidth()) / scene->renderHeight(), picture, all);
+                                 double(scene->renderWidth()) / scene->renderHeight(), picture, all, region);
             views->last().cameraName = camera.name;
         } else {
             *views << (name == "persp" ? perspectiveView(box, all, picture) : orthographicView(name, box, all, scale, picture));
@@ -123,9 +123,61 @@ QVector<ChangeMark> changeMarks(const QJsonObject &diff, const QVector<SceneObje
                 mark.name = now[row].name;
                 mark.after = lookBounds(now, {row});
             }
+            static const QSet<QString> looks{"recoloured", "changed the material of", "changed the texture of", "renamed", "changed the notes of"};
+            const QJsonArray deeds = one.toObject().value("how").toArray();
+            mark.looksOnly = how == ChangeMark::Changed && !deeds.isEmpty()
+                          && std::all_of(deeds.begin(), deeds.end(), [](const QJsonValue &deed) { return looks.contains(deed.toString()); });
             marks << mark;
         }
     return marks;
+}
+
+QVector<ChangeMark> marksTogether(const QJsonObject &diff, const QVector<ChangeMark> &marks, const Backend &before, const Backend &after) {
+    // What an object goes with: the topmost it hangs from, or else its
+    // collection, or else nothing but itself.
+    const auto placeOf = [](const Backend &scene, const QString &key, QString *name) -> QString {
+        const int id = scene.withKey(key);
+        if (id <= 0)
+            return {};
+        int top = id;
+        for (int up = scene.parentOf(top); up > 0; up = scene.parentOf(up))
+            top = up;
+        const SceneObject &object = scene.storedObjects()[scene.rowOf(top)];
+        if (top != id || !scene.descendantsOf({id}).isEmpty()) {
+            *name = object.name;
+            return "tree " + object.key;
+        }
+        if (object.collection.isEmpty())
+            return {};
+        *name = collectionPath(scene.collections(), object.collection);
+        return "collection " + object.collection;
+    };
+    QVector<ChangeMark> together;
+    QHash<QString, int> placeAt;
+    qsizetype i = 0;
+    for (const char *field : {"added", "removed", "changed"})
+        for (const QJsonValue &one : diff.value(QLatin1String(field)).toArray()) {
+            const ChangeMark &mark = marks[i++];
+            QString name;
+            const QString key = placeOf(mark.how == ChangeMark::Removed ? before : after, one.toObject().value("id").toString(), &name);
+            if (key.isEmpty()) {
+                together << mark;
+                continue;
+            }
+            const QString kind = QString::number(mark.how) + (mark.looksOnly ? "l " : " ") + key;
+            if (!placeAt.contains(kind)) {
+                placeAt.insert(kind, int(together.size()));
+                together << mark;
+                continue;
+            }
+            ChangeMark &all = together[placeAt.value(kind)];
+            all.name = name;
+            if (!mark.before.empty)
+                all.before.add(mark.before);
+            if (!mark.after.empty)
+                all.after.add(mark.after);
+        }
+    return together;
 }
 
 QVariantList changeItems(const QJsonObject &diff, const QVector<SceneObject> &before, const QVector<SceneObject> &after, int most) {
@@ -243,7 +295,8 @@ QImage composeChange(const QImage &before, const QImage &after, const QVector<Lo
     return image;
 }
 
-bool drawVersions(const QVector<SceneVersion> &versions, const QString &path, QString *error, const QStringList &names) {
+bool drawVersions(const QVector<SceneVersion> &versions, const QString &path, QString *error, const VersionsLook &look) {
+    const QStringList &names = look.views;
     if (!canDrawTo(path, error))
         return false;
     LookBox all;
@@ -252,12 +305,16 @@ bool drawVersions(const QVector<SceneVersion> &versions, const QString &path, QS
         one.scene->setCurrentFrame(versions[0].scene->currentFrame());
         all.add(lookBounds(one.scene->objects()));
         // What one took away isn't in it to be outlined.
-        marks << (one.diff.isEmpty() ? QVector<ChangeMark>() : changeMarks(one.diff, {}, one.scene->objects()));
+        QVector<ChangeMark> its;
+        if (look.outlines && !one.diff.isEmpty())
+            its = marksTogether(one.diff, changeMarks(one.diff, {}, one.scene->objects()), *one.scene, *one.scene);
+        its.removeIf([](const ChangeMark &mark) { return mark.looksOnly; });
+        marks << its;
     }
     constexpr int inRow = 4;
     const int columns = std::min(inRow, int(versions.size())), rows = (int(versions.size()) + inRow - 1) / inRow;
-    const QSize tile(tileSize, tileSize);
-    const SheetLayout layout = columnLayout(int(names.size()));
+    const QSize tile = look.tile;
+    const SheetLayout layout = columnLayout(int(names.size()), tile);
     const QSize block(tile.width(), changeHeader + layout.sheet.height());
     const double scale = commonPixelsPerUnit(all, names, layout.pictures[0].size());
     QImage image(block.width() * columns, block.height() * rows, QImage::Format_ARGB32_Premultiplied);
@@ -295,30 +352,52 @@ bool drawVersions(const QVector<SceneVersion> &versions, const QString &path, QS
     return true;
 }
 
-bool drawChange(Backend *before, Backend *after, const QJsonObject &diff, const QString &path, QString *error, QStringList names) {
+bool drawChange(Backend *before, Backend *after, const QJsonObject &diff, const QString &path, QString *error, const ChangeLook &look) {
     if (!canDrawTo(path, error))
         return false;
     // At one frame, or an animation would look like a change.
     before->setCurrentFrame(after->currentFrame());
+    if (!look.camera.isEmpty())
+        for (Backend *scene : {before, after}) {
+            const int id = scene->withKey(look.camera);
+            if (id <= 0) {
+                *error = QString("The scene %1 the change has no such camera to compare with.").arg(scene == before ? "before" : "after");
+                return false;
+            }
+            scene->lookFrom(id);
+        }
+    const bool bothSee = cameraRow(*before) >= 0 && cameraRow(*after) >= 0;
+    const bool closely = !look.camera.isEmpty() || look.region != QRectF(0, 0, 1, 1);
+    if (closely && !bothSee) {
+        *error = "A part of the picture is of what a camera sees, and one of the two scenes has none.";
+        return false;
+    }
+    QStringList names = look.views;
+    if (closely && names.isEmpty())
+        names = QStringList{"camera"};
     if (names.isEmpty()) {
         names = QStringList{"persp", "front", "top"};
-        if (cameraRow(*before) >= 0 && cameraRow(*after) >= 0)
+        if (bothSee)
             names << "camera";
     }
-    const QVector<ChangeMark> marks = changeMarks(diff, before->objects(), after->objects());
+    QVector<ChangeMark> marks = changeMarks(diff, before->objects(), after->objects());
+    // With so many, a box each would hide what they are round.
+    if (marks.size() > maxNames)
+        marks = marksTogether(diff, marks, *before, *after);
     LookBox scenes = lookBounds(before->objects());
     scenes.add(lookBounds(after->objects()));
     const LookBox box = changeBounds(marks, scenes);
     LookBox all = scenes;
     all.add(box);
 
-    const SheetLayout layout = columnLayout(int(names.size()));
+    const int side = closely ? 2 * changeTile : changeTile;
+    const SheetLayout layout = columnLayout(int(names.size()), QSize(side, side));
     const double scale = commonPixelsPerUnit(box, names, layout.pictures[0].size());
     QImage columns[2];
     QVector<LookView> views[2];
-    for (const int side : {0, 1}) {
-        columns[side] = drawColumn(side ? after : before, names, layout, box, all, scale, &views[side], error);
-        if (columns[side].isNull())
+    for (const int which : {0, 1}) {
+        columns[which] = drawColumn(which ? after : before, names, layout, box, all, scale, &views[which], error, look.region);
+        if (columns[which].isNull())
             return false;
     }
     const QImage image = composeChange(columns[0], columns[1], views[0], views[1], layout.pictures, marks, diff.value("summary").toString());

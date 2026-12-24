@@ -8,7 +8,10 @@
 
 #include "agentcommands.h"
 #include "curve.h"
+#include "cuts.h"
 #include "describe.h"
+#include "describeparts.h"
+#include "picking.h"
 #include "shadowfit.h"
 #include "shownscene.h"
 
@@ -256,54 +259,122 @@ using Pair = QPair<QString, QString>;
 struct Contacts {
     QSet<Pair> touching;
     QHash<Pair, double> overlaps;
+    // Near enough to touch, but not compared.
+    QSet<Pair> skipped;
 };
 
-// What these rows touch and overlap. To describe the scene is to measure
-// every object in it, so only those near enough to matter are described.
-// False when too many are.
-bool contactsOf(const SceneState &state, const QVector<SceneObject> &shown, const QVector<int> &rows, Contacts *contacts) {
+// Which of the moved objects moved as one, by their order in the lists of
+// rows: those of one number went the same way, whether shifted, turned or
+// scaled, so what they touch among themselves is as it was. -1 is on its own.
+QVector<int> piecesOf(const QVector<SceneObject> &before, const QVector<int> &rowsBefore, const QVector<SceneObject> &after,
+                      const QVector<int> &rowsAfter) {
+    constexpr qsizetype mostPieces = 64;
+    QVector<int> pieces(rowsAfter.size(), -1);
+    QVector<QMatrix4x4> ways;
+    for (int i = 0; i < rowsAfter.size(); ++i) {
+        const SceneObject &a = before[rowsBefore[i]], &b = after[rowsAfter[i]];
+        if (!a.hasMesh() || a.mesh != b.mesh || !(a.modifiers == b.modifiers))
+            continue;
+        const QMatrix4x4 from = objectTransform(a), to = objectTransform(b);
+        // The corners of a unit box round it tell one way from another.
+        const auto goes = [&](const QMatrix4x4 &way) {
+            for (const QVector3D &corner : {QVector3D(0, 0, 0), QVector3D(1, 0, 0), QVector3D(0, 1, 0), QVector3D(0, 0, 1)}) {
+                const QVector3D there = to.map(corner), size = to.mapVector(QVector3D(1, 1, 1));
+                if ((way.map(from.map(corner)) - there).length() > 1e-4f * std::max(1e-3f, size.length()) + 1e-6f * there.length())
+                    return false;
+            }
+            return true;
+        };
+        for (int piece = 0; piece < ways.size() && pieces[i] < 0; ++piece)
+            if (goes(ways[piece]))
+                pieces[i] = piece;
+        bool turnsBack = false;
+        const QMatrix4x4 back = from.inverted(&turnsBack);
+        if (pieces[i] < 0 && turnsBack && ways.size() < mostPieces) {
+            pieces[i] = int(ways.size());
+            ways << to * back;
+        }
+    }
+    // What is made with others is shaped by where they are, so it is only as
+    // it was if they went the same way. That may be true of them for others
+    // again, so it is asked until nothing changes.
+    QHash<QString, int> placeOf;
+    for (int i = 0; i < rowsAfter.size(); ++i)
+        placeOf.insert(after[rowsAfter[i]].key, i);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int i = 0; i < rowsAfter.size(); ++i) {
+            if (pieces[i] < 0)
+                continue;
+            for (const QString &key : cutBy(after[rowsAfter[i]]))
+                if (const int other = placeOf.value(key, -1); other < 0 || pieces[other] != pieces[i]) {
+                    pieces[i] = -1;
+                    changed = true;
+                    break;
+                }
+        }
+    }
+    return pieces;
+}
+
+// What these rows touch and overlap, but for those of one piece among
+// themselves. Only what is near enough to matter is measured, and when that
+// is too much, what matters most.
+Contacts contactsOf(const QVector<SceneObject> &shown, const QVector<int> &rows, const QVector<int> &pieces) {
+    Contacts contacts;
     MeshBoxes boxes;
     fitShadows(shown, &boxes);
-    const QSet<int> asked(rows.cbegin(), rows.cend());
-    const QVector3D reach(describeTolerance, describeTolerance, describeTolerance);
-    QVector<SceneObject> near;
-    DescribeOptions options;
-    for (int row = 0; row < shown.size(); ++row) {
-        const MeshBoxes::Placed &box = boxes.placed[row];
-        if (box.vertices.isEmpty())
-            continue;
-        const QVector3D low = box.low - reach, high = box.high + reach;
-        const bool changed = asked.contains(row);
-        if (!changed && std::none_of(rows.cbegin(), rows.cend(), [&](int other) {
-                const MeshBoxes::Placed &b = boxes.placed[other];
-                return !b.vertices.isEmpty() && low.x() <= b.high.x() && high.x() >= b.low.x() && low.y() <= b.high.y()
-                    && high.y() >= b.low.y() && low.z() <= b.high.z() && high.z() >= b.low.z();
-            }))
-            continue;
-        if (near.size() == maxNearObjects)
-            return false;
-        if (changed)
-            options.only << int(near.size());
-        near << shown[row];
-        // As it is shown, and no longer to be moved.
-        near.last().tracks.clear();
-        near.last().parent = 0;
-        near.last().collection.clear();
+    QHash<int, int> placeOf; // Of a changed row, its place in rows.
+    for (int i = 0; i < rows.size(); ++i)
+        placeOf.insert(rows[i], i);
+    const auto there = [&](int row) { return shown[row].visible && !boxes.placed[row].vertices.isEmpty(); };
+    QVector<int> order;
+    for (int row = 0; row < shown.size(); ++row)
+        if (there(row))
+            order << row;
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return boxes.placed[a].low.x() < boxes.placed[b].low.x(); });
+    QVector<QPair<int, int>> pairs;
+    for (int i = 0; i < order.size(); ++i) {
+        const MeshBoxes::Placed &a = boxes.placed[order[i]];
+        const int mine = placeOf.value(order[i], -1);
+        for (int j = i + 1; j < order.size(); ++j) {
+            const MeshBoxes::Placed &b = boxes.placed[order[j]];
+            if (b.low.x() > a.high.x() + describeTolerance)
+                break;
+            const int its = placeOf.value(order[j], -1);
+            if ((mine < 0 && its < 0) || (mine >= 0 && its >= 0 && pieces[mine] >= 0 && pieces[mine] == pieces[its]))
+                continue;
+            if (b.low.y() <= a.high.y() + describeTolerance && a.low.y() <= b.high.y() + describeTolerance
+                && b.low.z() <= a.high.z() + describeTolerance && a.low.z() <= b.high.z() + describeTolerance)
+                pairs << qMakePair(std::min(order[i], order[j]), std::max(order[i], order[j]));
+        }
     }
-    // None listed would be all of them.
-    if (options.only.isEmpty())
-        return true;
-    const QJsonObject relations = describeScene(near, state.timing, state.timing.first, {}, options).value("relations").toObject();
-    const auto pairOf = [&](const QJsonObject &one) {
-        const QString a = near.at(one.value("a").toObject().value("index").toInt()).key;
-        const QString b = near.at(one.value("b").toObject().value("index").toInt()).key;
+    const auto pairOf = [&](const QPair<int, int> &pair) {
+        const QString &a = shown[pair.first].key, &b = shown[pair.second].key;
         return a < b ? Pair(a, b) : Pair(b, a);
     };
-    for (const QJsonValue &one : relations.value("touching").toArray())
-        contacts->touching << pairOf(one.toObject());
-    for (const QJsonValue &one : relations.value("overlaps").toArray())
-        contacts->overlaps.insert(pairOf(one.toObject()), one.toObject().value("depth").toDouble());
-    return true;
+    std::sort(pairs.begin(), pairs.end());
+    if (pairs.size() > maxComparedPairs) {
+        // What moved against what stayed says more than two that both moved,
+        // and large things more than small ones.
+        const auto weight = [&](const QPair<int, int> &pair) {
+            const auto size = [&](int row) { return (boxes.placed[row].high - boxes.placed[row].low).length(); };
+            const bool both = placeOf.contains(pair.first) && placeOf.contains(pair.second);
+            return std::pair(!both, std::min(size(pair.first), size(pair.second)));
+        };
+        std::stable_sort(pairs.begin(), pairs.end(), [&](const auto &a, const auto &b) { return weight(a) > weight(b); });
+        for (qsizetype i = maxComparedPairs; i < pairs.size(); ++i)
+            contacts.skipped << pairOf(pairs[i]);
+        pairs.resize(maxComparedPairs);
+    }
+    const QVector<describing::PairResult> results = describing::contactsOfPairs(shown, pairs);
+    for (int i = 0; i < pairs.size(); ++i) {
+        if (results[i].contact == describing::Contact::Overlapping)
+            contacts.overlaps.insert(pairOf(pairs[i]), describing::clean(results[i].depth));
+        else if (results[i].contact == describing::Contact::Touching)
+            contacts.touching << pairOf(pairs[i]);
+    }
+    return contacts;
 }
 
 QString count(int n, const QString &one) { return QString("%1 %2%3").arg(n).arg(one, n == 1 ? "" : "s"); }
@@ -403,6 +474,26 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
                 break;
             }
     }
+    // What is made with one of these has another shape now, though nothing of
+    // its own was changed, and may touch other things.
+    QSet<QString> shapers;
+    for (int row : std::as_const(placedB))
+        shapers << after.objects[row].key;
+    for (bool found = hasCuts(after.objects); found;) {
+        found = false;
+        for (int row = 0; row < after.objects.size(); ++row) {
+            const SceneObject &object = after.objects[row];
+            const int old = rowsA.value(object.key, -1);
+            const QVector<QString> used = cutBy(object);
+            if (old < 0 || shapers.contains(object.key)
+                || std::none_of(used.cbegin(), used.cend(), [&](const QString &key) { return shapers.contains(key); }))
+                continue;
+            shapers << object.key;
+            placedA << old;
+            placedB << row;
+            found = true;
+        }
+    }
     for (int row = 0; row < before.objects.size(); ++row)
         if (!rowsB.contains(before.objects[row].key))
             removed << refOf(before.objects[row], row);
@@ -449,10 +540,17 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
 
     QJsonValue contacts;
     Contacts a, b;
-    const bool any = measured && !placedA.isEmpty() && placedA.size() <= maxContactObjects;
+    const bool any = measured && !placedA.isEmpty();
     const QVector<SceneObject> shownA = any ? shownScene(before.objects, before.timing.first) : QVector<SceneObject>();
     const QVector<SceneObject> shownB = any ? shownScene(after.objects, after.timing.first) : QVector<SceneObject>();
-    if ((measured && placedA.isEmpty()) || (any && contactsOf(before, shownA, placedA, &a) && contactsOf(after, shownB, placedB, &b))) {
+    if (measured) {
+        if (any) {
+            const QVector<int> pieces = piecesOf(shownA, placedA, shownB, placedB);
+            a = contactsOf(shownA, placedA, pieces);
+            b = contactsOf(shownB, placedB, pieces);
+        }
+        // Compared in one of the two alone, a pair says nothing.
+        const QSet<Pair> skipped = a.skipped + b.skipped;
         QJsonArray broken, made, overlapsMade, overlapsGone;
         if (any) {
             // One that came, went or was hidden is told of as that.
@@ -468,7 +566,7 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
             const auto each = [&](const QList<Pair> &pairs, const auto &use) {
                 QList<Pair> kept;
                 for (const Pair &pair : pairs)
-                    if (inBoth(pair.first) && inBoth(pair.second))
+                    if (!skipped.contains(pair) && inBoth(pair.first) && inBoth(pair.second))
                         kept << pair;
                 const auto place = [&](const Pair &pair) { return qMakePair(std::min(rowsB.value(pair.first), rowsB.value(pair.second)), std::max(rowsB.value(pair.first), rowsB.value(pair.second))); };
                 std::sort(kept.begin(), kept.end(), [&](const Pair &x, const Pair &y) { return place(x) < place(y); });
@@ -486,7 +584,8 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
                     made << refs(pair);
             });
             each(b.overlaps.keys(), [&](const Pair &pair) {
-                if (a.overlaps.contains(pair))
+                // Stones pressed into the ground they are laid on are meant.
+                if (a.overlaps.contains(pair) || describing::madeWith(after.objects[rowsB.value(pair.first)], after.objects[rowsB.value(pair.second)]))
                     return;
                 QJsonObject one = refs(pair);
                 one.insert("depth", b.overlaps.value(pair));
@@ -497,7 +596,8 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
                     overlapsGone << refs(pair);
             });
         }
-        contacts = QJsonObject{{"broken", broken}, {"made", made}, {"overlapsMade", overlapsMade}, {"overlapsGone", overlapsGone}};
+        contacts = QJsonObject{{"broken", broken}, {"made", made}, {"overlapsMade", overlapsMade}, {"overlapsGone", overlapsGone},
+                               {"notCompared", int(skipped.size())}};
         if (!broken.isEmpty())
             said << count(int(broken.size()), "contact") + " broken";
         if (!made.isEmpty())
@@ -590,8 +690,8 @@ QString diffText(const QJsonObject &diff, int most) {
     pairs("overlapsMade", "! %1 and %2 now overlap");
     pairs("made", "  %1 and %2 now touch");
     pairs("overlapsGone", "  %1 and %2 no longer overlap");
-    if (diff.value("contacts").isNull())
-        lines << QString("  too many objects are near what moved, so what touches what wasn't compared");
+    if (const int skipped = contacts.value("notCompared").toInt())
+        lines << QString("  what touches what was compared where it matters most; %1 more pairs near each other weren't").arg(skipped);
     for (const QJsonValue &one : diff.value("added").toArray())
         lines << "+ " + nameOf(one.toObject());
     for (const QJsonValue &one : diff.value("removed").toArray())

@@ -737,16 +737,7 @@ private slots:
         QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cube'}, {'op': 'add', 'kind': 'camera', 'position': [0, 0, 5]},"
                                " {'op': 'scene', 'width': 64, 'height': 64}]").ok);
         QVERIFY(backend.saveAs(path("r.omablend")));
-        QDir(m_dir.path()).mkdir("a");
-        const Result list = run({"render", "r.omablend", "a/f.png", "--frames", "40,1,90,40", "--json"});
-        QVERIFY2(list.code == 0, list.err.constData());
-        QCOMPARE(QDir(path("a")).entryList(QDir::Files).size(), 3);
-        QCOMPARE(list.json().value("rendered").toArray(), (QJsonArray{1, 40, 90}));
-        QDir(m_dir.path()).mkdir("b");
-        QCOMPARE(run({"render", "r.omablend", "b/f.png", "--frames", "1-60/24"}).code, 0);
-        QStringList files = QDir(path("b")).entryList(QDir::Files);
-        QCOMPARE(files.size(), 3);
-        QVERIFY2(files.join(' ').contains("49"), qPrintable(files.join(' ')));
+        // Refused before anything is drawn, so with no GPU too.
         for (const char *wrong : {"5-1", "1-10/0", "1,,2", "1-2-3", "4,", "1-999999999"}) {
             const Result refused = run({"render", "r.omablend", "b/x.png", "--frames", wrong});
             QVERIFY2(refused.code != 0, wrong);
@@ -755,6 +746,18 @@ private slots:
         const Result video = run({"render", "r.omablend", "v.mp4", "--frames", "1,5"});
         QVERIFY(video.code != 0);
         QVERIFY2(video.err.contains("video"), video.err.constData());
+        QDir(m_dir.path()).mkdir("a");
+        const Result list = run({"render", "r.omablend", "a/f.png", "--frames", "40,1,90,40", "--json"});
+        if (list.err.contains("needs a GPU"))
+            QSKIP("No GPU renderer here, so no frames are drawn.");
+        QVERIFY2(list.code == 0, list.err.constData());
+        QCOMPARE(QDir(path("a")).entryList(QDir::Files).size(), 3);
+        QCOMPARE(list.json().value("rendered").toArray(), (QJsonArray{1, 40, 90}));
+        QDir(m_dir.path()).mkdir("b");
+        QCOMPARE(run({"render", "r.omablend", "b/f.png", "--frames", "1-60/24"}).code, 0);
+        QStringList files = QDir(path("b")).entryList(QDir::Files);
+        QCOMPARE(files.size(), 3);
+        QVERIFY2(files.join(' ').contains("49"), qPrintable(files.join(' ')));
     }
 };
 

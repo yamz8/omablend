@@ -112,7 +112,7 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
 }
 
 // An object's numbers, formulas and path (see rig.h), those it has.
-void rigReport(const QVector<SceneObject> &stored, int row, QJsonObject *entry) {
+void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &troubles, QJsonObject *entry) {
     const Rig &rig = stored[row].rig;
     QJsonObject numbers, drives;
     for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
@@ -138,9 +138,8 @@ void rigReport(const QVector<SceneObject> &stored, int row, QJsonObject *entry) 
             follow.insert("turn", typedVec(rig.follow.turn));
         entry->insert("follow", follow);
     }
-    if (hasRig(stored[row]))
-        if (const QStringList wrong = rigTroubles(stored, row); !wrong.isEmpty())
-            entry->insert("trouble", QJsonArray::fromStringList(wrong));
+    if (!troubles.isEmpty())
+        entry->insert("trouble", QJsonArray::fromStringList(troubles));
 }
 
 QJsonArray tracksJson(const QVector<Track> &tracks) {
@@ -168,6 +167,14 @@ bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, in
             && modifier.how == BooleanKind::Difference && modifier.with == stored[with].key)
             return modifierTroubles(object).value(i) == ModifierTrouble::None;
     return false;
+}
+
+bool madeWith(const SceneObject &a, const SceneObject &b) {
+    const auto uses = [](const SceneObject &object, const SceneObject &other) {
+        return std::any_of(object.modifiers.cbegin(), object.modifiers.cend(),
+                           [&](const Modifier &modifier) { return modifier.enabled && modifier.uses().contains(other.key); });
+    };
+    return uses(a, b) || uses(b, a);
 }
 
 } // namespace describing

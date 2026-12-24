@@ -58,7 +58,7 @@ int diffCommand(const QStringList &arguments) {
         const auto hasCamera = [](const Backend &scene) { return scene.activeCameraId() >= 0; };
         if (parser.isSet("views") && !parseLookViews(parser.value("views"), hasCamera(before) && hasCamera(after), &views, &error))
             return refuse(error);
-        if (!drawChange(&before, &after, diff, parser.value("picture"), &error, views))
+        if (!drawChange(&before, &after, diff, parser.value("picture"), &error, {views, {}, {0, 0, 1, 1}}))
             return refuse(error);
         diff.insert("picture", QFileInfo(parser.value("picture")).absoluteFilePath());
     }

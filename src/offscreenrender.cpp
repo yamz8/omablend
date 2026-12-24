@@ -165,7 +165,10 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
             averaged = image.value<QImage>();
             finished = true;
         });
-        if (lens.start(w.view, m_scene, size, size.height())) {
+        // The blur is as wide as it is in the whole picture, of which this may
+        // be a part.
+        const double share = w.view->property("region").toRectF().height();
+        if (lens.start(w.view, m_scene, size, share > 0 ? int(size.height() / share) : size.height())) {
             if (!waitFor([&] { return finished || w.failed; }, 600000) || averaged.isNull()) {
                 lens.cancel();
                 return fail(SceneError::RenderFailed);

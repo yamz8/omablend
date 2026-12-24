@@ -22,6 +22,7 @@ QVector<QImage> drawLookViews(Backend *backend, const QVector<LookView> &views, 
             {"pixelsPerUnit", view.pixelsPerUnit},
             {"clipFar", view.clipFar},
             {"withCamera", withCamera},
+            {"region", view.region},
             {"colors", colors}};
         SceneError::Kind problem = SceneError::None;
         QString detail;

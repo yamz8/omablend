@@ -593,6 +593,8 @@
   "See the scene as it was before an agent's change, or after": "Se scenen som den var før en agents ændring, eller efter",
   "Dismiss an agent's change": "Luk en agents ændring",
   "Rules: not checked": "Regler: ikke tjekket",
+  "The scene is meant as it is": "Scenen skal være, som den er",
+  "%1 is meant as it is": "%1 skal være, som det er",
   "Not checked: the rules take in more than 1,000 objects.": "Ikke tjekket: reglerne omfatter mere end 1.000 objekter.",
   "and %Ln more": {
     "one": "og %Ln mere",

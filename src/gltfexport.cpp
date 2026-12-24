@@ -13,6 +13,7 @@
 
 #include "gltfanim.h"
 #include "gltflayers.h"
+#include "gltfnest.h"
 #include "gltfstage.h"
 #include "likemeshes.h"
 #include "sceneimage.h"
@@ -380,9 +381,11 @@ QVector<SceneObject> gltfObjects(const QVector<SceneObject> &objects) {
 }
 
 QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts, float aspect) {
-    const Gltf gltf = gltfOf(objects, aspect);
+    Gltf gltf = gltfOf(objects, aspect);
     if (counts)
         *counts = gltf.counts;
+    nameMaterials(&gltf.json);
+    nestNodes(&gltf.json, &gltf.bin, objects);
     return packGlb(gltf.json, gltf.bin);
 }
 
@@ -390,18 +393,22 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
     Gltf gltf = gltfOf(gltfObjects(objects), aspect);
     if (leftOut)
         *leftOut = gltfLeftOut(objects);
+    QVector<int> nodeIndex;
+    int next = 0;
+    for (const SceneObject &object : objects)
+        nodeIndex << (hasNode(object) ? next++ : -1);
     // The motion is worked out over every object, so one carried by a parent
     // that isn't in the file moves; only those that are, in list order, get
     // channels.
     if (isAnimated(objects)) {
-        QVector<int> nodeIndex;
-        int next = 0;
-        for (const SceneObject &object : objects)
-            nodeIndex << (hasNode(object) ? next++ : -1);
         gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing);
         if (gltf.counts.animated > 0)
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
     }
+    nameMaterials(&gltf.json);
+    const QVector<int> rehung = nestNodes(&gltf.json, &gltf.bin, objects, nodeIndex);
+    if (leftOut)
+        *leftOut += gltfRehung(objects, rehung, nodeIndex);
     if (counts)
         *counts = gltf.counts;
     return packGlb(gltf.json, gltf.bin);

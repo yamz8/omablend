@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QMatrix4x4>
+#include <QRegularExpression>
 #include <QSet>
 #include <QtMath>
 #include <algorithm>
@@ -92,6 +93,46 @@ std::optional<Box> worldBox(const SceneObject &object) {
     return box;
 }
 
+void include(std::optional<Box> *all, const std::optional<Box> &one) {
+    if (!one)
+        return;
+    if (!*all) {
+        *all = one;
+        return;
+    }
+    for (int i = 0; i < 3; ++i) {
+        (*all)->min[i] = std::min((*all)->min[i], one->min[i]);
+        (*all)->max[i] = std::max((*all)->max[i], one->max[i]);
+    }
+}
+
+// The middle of the box round several objects as shown, or of their places
+// when none has a mesh.
+QVector3D centreOfAll(const Run &run, const QVector<int> &ids) {
+    std::optional<Box> all;
+    for (int id : ids)
+        include(&all, worldBox(run.shownObject(id)));
+    if (all)
+        return (all->min + all->max) / 2;
+    QVector3D sum;
+    for (int id : ids)
+        sum += run.shownObject(id).position;
+    return sum / float(ids.size());
+}
+
+// The names a copy's name goes on with: "Leaf" with "Leaf 2" and "Leaf 3",
+// "Leaf 5" with "Leaf 6", "Post_007" with "Post_008".
+QString numberedOn(const QString &name, int i) {
+    if (i <= 1)
+        return name;
+    static const QRegularExpression numbered("^(.*[\\s_.-])(\\d{1,8})$");
+    const QRegularExpressionMatch match = numbered.match(name);
+    if (!match.hasMatch())
+        return QString("%1 %2").arg(name).arg(i);
+    const QString digits = match.captured(2);
+    return match.captured(1) + QString::number(digits.toInt() + i - 1).rightJustified(digits.size(), '0');
+}
+
 QVector3D centreOf(const SceneObject &object) {
     if (const auto box = worldBox(object))
         return (box->min + box->max) / 2;
@@ -140,6 +181,45 @@ QVector3D vec(const QJsonValue &value) {
 
 namespace {
 
+// Moves an object along Y so that the lowest point of it and of what it
+// carries, as far as that is drawn, is at the top of the others, or of the
+// floor when there are none.
+bool stand(Run &run, int id, const QVector<int> &on, bool atFrame, bool direct, QString *error) {
+    Backend &backend = run.backend;
+    const auto placed = [&](int which) { return atFrame ? run.shownObject(which) : run.object(which); };
+    std::optional<Box> box = worldBox(placed(id));
+    if (!box) {
+        *error = QString("%1 has an empty mesh, so it has no bottom to rest").arg(nameOf(run.object(id)));
+        return false;
+    }
+    const QSet<int> carried = backend.descendantsOf({id});
+    for (int child : carried)
+        if (run.shownObject(child).visible)
+            include(&box, worldBox(placed(child)));
+    float top = 0;
+    if (!on.isEmpty()) {
+        std::optional<Box> under;
+        for (int other : on)
+            if (other != id && !carried.contains(other))
+                include(&under, worldBox(run.shownObject(other)));
+        if (!under) {
+            *error = on.size() > 1 ? QString("restOn: nothing in the collection has a top %1 can rest on").arg(nameOf(run.object(id)))
+                     : carried.contains(on.first())
+                         ? QString("restOn: %1 is carried by %2, so it can't be rested on by it").arg(nameOf(run.object(on.first())), nameOf(run.object(id)))
+                         : QString("restOn: %1 has an empty mesh, so it has no top to rest on").arg(nameOf(run.object(on.first())));
+            return false;
+        }
+        top = under->max.y();
+    }
+    const SceneObject shown = placed(id);
+    const QVector3D goal(shown.position.x(), tidy(shown.position.y() + top - box->min.y()), shown.position.z());
+    if (direct)
+        backend.setRestValue(id, "position", goal);
+    else
+        backend.setTransform(id, goal, shown.rotation, shown.scale);
+    return true;
+}
+
 // The fields that set (and add) treat, in the order they are applied.
 bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString *error) {
     Backend &backend = run.backend;
@@ -153,18 +233,36 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     int parentId = 0;
     if (op.contains("parent") && !op.value("parent").isNull() && (parentId = run.resolve(op.value("parent"), "parent", error)) < 0)
         return false;
+    // The objects of a collection that a field names in place of one.
+    const auto resolveMany = [&](const QString &field, QVector<int> *all) {
+        if (!run.resolveAll({op.value(field)}, field, all, error))
+            return false;
+        if (all->isEmpty())
+            *error = QString("%1: the collection %2 is empty").arg(field, quoted(op.value(field).toObject().value("collection").toString()));
+        return !all->isEmpty();
+    };
     int lookId = -1;
     QVector3D lookPoint;
-    if (op.contains("lookAt")) {
+    QVector<int> lookIds, focusIds, restOnIds;
+    if (isCollectionRef(op.value("lookAt"))) {
+        if (!resolveMany("lookAt", &lookIds))
+            return false;
+    } else if (op.contains("lookAt")) {
         if (!vec3(op.value("lookAt"), &lookPoint) && (lookId = run.resolve(op.value("lookAt"), "lookAt", error)) < 0)
             return false;
     }
+    const auto lookTarget = [&] {
+        return lookId >= 0 ? centreOf(run.shownObject(lookId)) : !lookIds.isEmpty() ? centreOfAll(run, lookIds) : lookPoint;
+    };
     // What focus names, checked now; its distance is taken once the camera
     // has moved, as the operation may move it.
     int focusId = -1;
     QVector3D focusPoint;
     const QJsonValue focus = op.value("focus");
-    if (op.contains("focus") && !focus.isDouble() && !vec3(focus, &focusPoint)) {
+    if (isCollectionRef(focus)) {
+        if (!resolveMany("focus", &focusIds))
+            return false;
+    } else if (op.contains("focus") && !focus.isDouble() && !vec3(focus, &focusPoint)) {
         const QJsonValue target = focus.isObject() ? focus.toObject().value("object") : focus;
         if ((focusId = run.resolve(target, "focus", error)) < 0)
             return false;
@@ -174,7 +272,10 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         }
     }
     int restOnId = -1;
-    if (op.contains("restOn")) {
+    if (isCollectionRef(op.value("restOn"))) {
+        if (!resolveMany("restOn", &restOnIds))
+            return false;
+    } else if (op.contains("restOn")) {
         if ((restOnId = run.resolve(op.value("restOn"), "restOn", error)) < 0)
             return false;
         if (!run.object(restOnId).hasMesh()) {
@@ -182,8 +283,14 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                          .arg(nameOf(run.object(restOnId)), kindOf(run.object(restOnId)));
             return false;
         }
+        restOnIds = {restOnId};
     }
     const bool onFloor = op.value("onFloor").toBool();
+    const bool alone = op.value("alone").toBool();
+    if (alone && hasFrame) {
+        *error = "alone leaves the children of a pose as they are, and a key's children go where it takes them: leave out frame or alone";
+        return false;
+    }
     if (ids.size() > 1 && op.contains("name")) {
         *error = "name names one object: give it with \"object\"";
         return false;
@@ -261,7 +368,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                                  .arg(kindOf(object));
                     return false;
                 }
-                distance = ((lookId >= 0 ? centreOf(run.shownObject(lookId)) : lookPoint) - from).length();
+                distance = (lookTarget() - from).length();
             }
             const double strength =
                 LightLevel::strengthFor(object.kind, op.value("brightness").toDouble(), distance);
@@ -316,30 +423,12 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             if (op.contains("scaleBy"))
                 place.scale *= scaleOf(op.value("scaleBy"));
             if (op.contains("lookAt")) {
-                const QVector3D point = lookId >= 0 ? centreOf(run.shownObject(lookId)) : lookPoint;
+                const QVector3D point = lookTarget();
                 if ((point - place.position).length() < 1e-6f) {
                     *error = QString("%1 is at the point it is to look at, so it has no way to face").arg(nameOf(run.object(id)));
                     return false;
                 }
                 place.rotation = lookRotation(place.position, point, hasFrame ? base.rotation.y() : 0);
-            }
-            if (op.contains("restOn") || onFloor) {
-                SceneObject placed = run.object(id);
-                placed.position = place.position;
-                placed.rotation = place.rotation;
-                placed.scale = place.scale;
-                const auto box = worldBox(placed);
-                if (!box) {
-                    *error = QString("%1 has an empty mesh, so it has no bottom to rest").arg(nameOf(placed));
-                    return false;
-                }
-                const auto under = onFloor ? std::optional<Box>() : worldBox(run.shownObject(restOnId));
-                if (!onFloor && !under) {
-                    *error = QString("restOn: %1 has an empty mesh, so it has no top to rest on").arg(nameOf(run.object(restOnId)));
-                    return false;
-                }
-                const float top = onFloor ? 0.0f : under->max.y();
-                place.position.setY(tidy(place.position.y() + top - box->min.y()));
             }
             places << place;
         }
@@ -357,9 +446,17 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         std::stable_sort(places.begin(), places.end(), [&](const Place &a, const Place &b) { return depth(a.id) < depth(b.id); });
         // Only the channels the operation names are written; the others
         // keep what an earlier parent's move carried them to.
-        const bool movesPosition = op.contains("position") || op.contains("move") || op.contains("restOn") || onFloor;
+        const bool movesPosition = op.contains("position") || op.contains("move");
         const bool turns = op.contains("rotation") || op.contains("rotate") || op.contains("lookAt");
         const bool scales = op.contains("scale") || op.contains("scaleBy");
+        // Left alone, the children are let go of while it moves.
+        QList<QPair<int, int>> letGo;
+        if (alone)
+            for (const SceneObject &object : run.stored())
+                if (ids.contains(object.parent) && !ids.contains(object.id))
+                    letGo << qMakePair(object.id, object.parent);
+        for (const auto &[child, parent] : std::as_const(letGo))
+            backend.clearParent({child});
         for (const Place &place : std::as_const(places)) {
             if (direct) {
                 if (movesPosition)
@@ -380,6 +477,14 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                                      turns ? place.rotation : shown.rotation, scales ? place.scale : shown.scale);
             }
         }
+        // Once all are where they go, each is stood on its lowest point, or on
+        // that of what it carries.
+        if (op.contains("restOn") || onFloor)
+            for (const Place &place : std::as_const(places))
+                if (!stand(run, place.id, onFloor ? QVector<int>() : restOnIds, hasFrame, direct, error))
+                    return false;
+        for (const auto &[child, parent] : std::as_const(letGo))
+            backend.setParent({child}, parent);
     }
 
     // The other channels, each object on its own: a key at the frame, the
@@ -424,10 +529,12 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         if (op.contains("focus")) {
             double distance = focus.toDouble();
             if (!focus.isDouble()) {
-                const QVector3D point = focusId >= 0 ? centreOfBounds(run.shownObject(focusId)) : focusPoint;
+                const QVector3D point = focusId >= 0 ? centreOfBounds(run.shownObject(focusId))
+                                      : !focusIds.isEmpty() ? centreOfAll(run, focusIds) : focusPoint;
                 distance = depthAlong(run.shownObject(id), point);
                 if (distance < minFocus || distance > maxFocus) {
-                    const QString what = focusId >= 0 ? nameOf(run.object(focusId)) : QString("the point");
+                    const QString what = focusId >= 0 ? nameOf(run.object(focusId))
+                                       : !focusIds.isEmpty() ? QString("the middle of the collection") : QString("the point");
                     *error = distance < minFocus
                                  ? QString("focus: %1 is not in front of %2, so it can't be focused on").arg(what, nameOf(run.object(id)))
                                  : QString("focus: %1 is %2 ahead of %3, past the farthest focus, %4")
@@ -499,9 +606,12 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     const QString kind = makesShape(made) ? importedKind : op.value("kind").toString();
     int id = -1;
     if (makesShape(made)) {
-        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : made == "text" ? textFrom(op, error) : shapeFrom(op, error);
+        QString note;
+        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : made == "text" ? textFrom(op, error) : shapeFrom(op, error, &note);
         if (!mesh)
             return false;
+        if (!note.isEmpty())
+            outcome->extra.insert("closed", note);
         id = backend.addMesh(*mesh);
         // Named after what made it until it is given a name.
         backend.rename(id, made.left(1).toUpper() + made.mid(1));
@@ -524,7 +634,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     for (const char *field : {"op", "kind", "mesh", "modifiers"})
         fields.remove(field);
     if (makesShape(made))
-        for (const char *field : {"profile", "segments", "degrees", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales", "points", "sides", "steps"})
+        for (const char *field : {"profile", "segments", "degrees", "thickness", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales", "points", "sides", "steps"})
             fields.remove(field);
     if (made == "text")
         for (const QString &field : textFields())
@@ -558,7 +668,11 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // here it goes exactly where the offset says, its keys with it.
     const QVector3D nudge(0.5f, 0, 0.5f);
     QVector<QHash<QString, QString>> copies(count); // Of each round, by their originals.
+    QSet<QString> taken;
+    for (const SceneObject &object : run.stored())
+        taken.insert(object.name);
     for (int id : ids) {
+        int next = 2;
         for (int i = 1; i <= count; ++i) {
             const int copy = op.value("linked").toBool() ? backend.duplicateLinked(id) : backend.duplicate(id);
             if (copy < 0) {
@@ -573,7 +687,13 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
                     backend.setKeyAt(copy, "position", key.frame, key.value + shift, easeName(key.ease));
             if (op.contains("name")) {
                 const QString name = op.value("name").toString().trimmed();
-                backend.rename(copy, i == 1 ? name : QString("%1 %2").arg(name).arg(i));
+                backend.rename(copy, numberedOn(name, i));
+            } else if (const QString name = run.object(id).name; numberedOn(name, 2) != name + " 2") {
+                // A copy of "Leaf 2" is "Leaf 3", or the next that is free.
+                while (taken.contains(numberedOn(name, next)))
+                    ++next;
+                taken.insert(numberedOn(name, next));
+                backend.rename(copy, numberedOn(name, next));
             }
             outcome->ids << copy;
             copies[i - 1].insert(run.object(id).key, run.object(copy).key);
@@ -690,9 +810,14 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     QVector<int> ids;
     if (!run.targets(op, &ids, error))
         return false;
+    if (ids.size() > 1 && name == "boolean") {
+        *error = "object: a boolean cuts one object at a time, and this names several";
+        return false;
+    }
     if (name == "set") {
         outcome->ids = ids;
-        return applySet(run, ids, op, error);
+        // Of a collection with nothing in it.
+        return ids.isEmpty() || applySet(run, ids, op, error);
     }
     const CurveWatch watch(run, ids, outcome);
     if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {

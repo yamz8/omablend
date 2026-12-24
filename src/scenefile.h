@@ -213,7 +213,9 @@
 // Rules (see rules.h) are at the root as well, and need no new version either:
 //
 //   "rules": [{"id": "w4c9mz2e", "rule": "restsOn", "object": "k7m2xq9d", "with": "t8n3bqrv"},
-//             {"id": "y6d2hk5s", "rule": "top", "object": "k7m2xq9d", "is": 0.45, "must": true}]
+//             {"id": "y6d2hk5s", "rule": "top", "object": "k7m2xq9d", "is": 0.45, "must": true},
+//             {"id": "b8f3wq2n", "rule": "accept", "object": "k7m2xq9d", "what": "overlaps",
+//              "cases": {"overlaps k7m2xq9d t8n3bqrv": 0.12}}]
 constexpr int sceneVersion = 3;
 
 // The scene's "environment" (see environment.h) sits at the root too,
