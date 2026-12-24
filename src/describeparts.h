@@ -3,12 +3,16 @@
 #include <QJsonArray>
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <unordered_set>
 
 #include "backend.h"
 #include "cuts.h"
 #include "describe.h"
 #include "modifiers.h"
+#include "trianglecontact.h"
 
 // What the files that make up `omablend describe` share, and nothing else
 // should.
@@ -70,7 +74,27 @@ struct Part {
     bool manyEdges = false;
     // Where its lowest and highest points are, seen from above.
     Patch bottom, top;
+    // Its faces, by their place in the object's mesh.
+    QVector<int> faces;
+    // Whether it has an inside, and whether it is its own hull: a ball, a box
+    // or a flat square, not a bowl or an L.
+    bool closed = false, convex = false;
+    // Its triangles, sorted the first time they are asked for by any thread.
+    struct Surface {
+        std::once_flag once;
+        std::optional<TriangleTree> tree;
+    };
+    std::shared_ptr<Surface> surface = std::make_shared<Surface>();
 };
+
+// A part of more triangles than this is judged by its hull, as sorting them
+// would take longer than everything else in the scene.
+inline constexpr int mostTriangles = 1500000;
+
+struct Shape;
+
+// The part's triangles, or null when it has too many.
+const TriangleTree *surfaceOf(const Shape &shape, const Part &part);
 
 // An object as the description needs it.
 struct Shape {
@@ -103,6 +127,8 @@ struct PairResult {
     Contact contact = Contact::Apart;
     float depth = 0;
     bool sampled = false;
+    // Judged by the hulls of shapes that aren't their own, for being too large.
+    bool byHull = false;
     Box where;
 };
 
@@ -111,13 +137,54 @@ int candidatePairs(const Shape &a, const Shape &b);
 
 PairResult compare(const Shape &a, const Shape &b, double pairBudget);
 
-// Whether some part of a sits on top of some part of b: its lowest point
-// within the tolerance of b's highest, where the two are, seen from above.
-bool restsOn(const Shape &a, const Shape &b);
+// Whether some part of a stands on some part of b: its lowest points within
+// the tolerance of b's surface under them. contact is what compare() said.
+bool restsOn(const Shape &a, const Shape &b, Contact contact);
+
+// The nearest part of the others under the shape's lowest points and over its
+// highest, by their place in the list, -1 for none: under it that is the floor.
+struct Support {
+    float belowGap = 0, aboveGap = inf;
+    int below = -1, above = -1;
+};
+Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int row);
+// The same for each of the rows that is listed, by its place in shapes.
+QVector<Support> supportsOf(const QVector<Shape> &shapes, const QVector<int> &rows, const QVector<bool> &listed);
+
+// The pairs of these rows whose boxes are within the tolerance of each other,
+// the first of each the lower, in order.
+QVector<QPair<int, int>> nearPairs(const QVector<Shape> &shapes, const QVector<int> &rows);
+
+struct PairContact {
+    PairResult result;
+    bool aOnB = false, bOnA = false;
+};
+// How each pair with one that is listed meets, worked out side by side, and
+// with resting, which of the two stands on the other.
+QVector<PairContact> contactsAmong(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed,
+                                   bool resting = true);
+
+// How each of these pairs of objects as shown meets, by themselves: only the
+// objects named are measured. One that cuts its place in the other touches it.
+QVector<PairResult> contactsOfPairs(const QVector<SceneObject> &shown, const QVector<QPair<int, int>> &pairs);
 
 QJsonObject ref(const QVector<SceneObject> &objects, int row);
 
 QString refText(const QJsonValue &value);
+
+// A number for the text: three decimals at most, no trailing zeros. A gap has
+// more when it is small, as a hair's breadth is what matters on something
+// modelled in metres.
+QString num(double value);
+QString gapText(double value);
+QString vecText(const QJsonValue &value);
+QString sizeText(const QJsonValue &value);
+
+// The parts of the text the short reading of a scene has as the long one does:
+// its first line, and the lines on the lights, the environment and the
+// animation.
+QString headText(const QJsonObject &description);
+QStringList stageText(const QJsonObject &description);
 
 // What a mesh's attributes are, and between what values: the values
 // themselves are in the file.
@@ -140,17 +207,3 @@ QJsonObject warning(const QString &code, const QString &message, const QJsonArra
 bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, int with);
 
 } // namespace describing
-// A number for the text: three decimals at most, no trailing zeros. A gap has
-// more when it is small, as a hair's breadth is what matters on something
-// modelled in metres.
-QString num(double value);
-QString gapText(double value);
-QString vecText(const QJsonValue &value);
-QString sizeText(const QJsonValue &value);
-
-// The parts of the text the short reading of a scene has as the long one does:
-// its first line, and the lines on the lights, the environment and the
-// animation.
-QString headText(const QJsonObject &description);
-QStringList stageText(const QJsonObject &description);
-

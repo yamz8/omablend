@@ -928,8 +928,11 @@ Run it after every change and read it before rendering:
   counts as touching, or within a fiftieth of an object's longest side when
   that is less, so a scene built in metres is judged as closely.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
-  (touching is fine). Overlaps are tested on each connected piece's convex
-  hull, so a ring or a bowl can read as overlapping what sits in its hollow.
+  (touching is fine). They are measured on the meshes' own triangles, so a vase
+  in a bowl rests on the bowl's inside and a post through a ring touches
+  nothing. Two pieces of over 1.5 million triangles together are measured by
+  their convex hulls instead, which fill a hollow; that is said where it
+  happens (`byHull`).
 - "not drawn: only shapes Wall" marks an object that a boolean modifier cuts
   or joins with (`onlyShapes` in the JSON). It still has a place and can be
   moved. A boolean that does nothing is a warning, with why.

@@ -147,6 +147,12 @@ target_link_libraries(reading_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME reading_tests COMMAND reading_tests)
 set_tests_properties(reading_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# What touches what, measured on hollow and bent shapes.
+add_executable(contact_tests tests/contact_tests.cpp)
+target_link_libraries(contact_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME contact_tests COMMAND contact_tests)
+set_tests_properties(contact_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # What is different between two scenes.
 add_executable(diff_tests tests/diff_tests.cpp)
 target_link_libraries(diff_tests PRIVATE omablend_core Qt6::Test)
