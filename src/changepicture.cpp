@@ -47,6 +47,58 @@ int cameraRow(const Backend &backend) {
             return row;
     return -1;
 }
+
+bool canDrawTo(const QString &path, QString *error) {
+    if (QFileInfo(path).suffix().toLower() != "png") {
+        *error = "Name a picture ending in .png.";
+        return false;
+    }
+    if (const QString folder = QFileInfo(path).absolutePath(); !QDir().mkpath(folder) || !QFileInfo(folder).isWritable()) {
+        *error = "Can't write to " + folder + ".";
+        return false;
+    }
+    return true;
+}
+
+// One view under another.
+SheetLayout columnLayout(int views) {
+    SheetLayout layout = sheetLayout(1, QSize(tileSize, tileSize), captionHeight);
+    layout.rows = views;
+    layout.sheet = QSize(tileSize, tileSize * layout.rows);
+    for (int i = 1; i < layout.rows; ++i) {
+        layout.tiles << layout.tiles[0].translated(0, i * tileSize);
+        layout.pictures << layout.pictures[0].translated(0, i * tileSize);
+    }
+    return layout;
+}
+
+// A scene in these views, framed on box, with the eyes outside all. Null
+// with *error set.
+QImage drawColumn(Backend *scene, const QStringList &names, const SheetLayout &layout, const LookBox &box, const LookBox &all,
+                  double scale, QVector<LookView> *views, QString *error) {
+    const QVector<SceneObject> objects = scene->objects();
+    const QSize picture = layout.pictures[0].size();
+    for (const QString &name : names) {
+        if (name == "camera") {
+            const SceneObject &camera = objects[cameraRow(*scene)];
+            *views << cameraView(camera.position, camera.rotation, camera.fieldOfView,
+                                 double(scene->renderWidth()) / scene->renderHeight(), picture, all);
+            views->last().cameraName = camera.name;
+        } else {
+            *views << (name == "persp" ? perspectiveView(box, all, picture) : orthographicView(name, box, all, scale, picture));
+        }
+    }
+    const QVector<QImage> pictures = drawLookViews(scene, *views, error);
+    if (pictures.isEmpty())
+        return {};
+    LookSheet sheet;
+    sheet.layout = layout;
+    sheet.views = *views;
+    sheet.marks = lookMarks(objects);
+    sheet.gridSpacing = gridSpacingFor(scale);
+    sheet.labels = false;
+    return composeLookSheet(sheet, pictures);
+}
 } // namespace
 
 QVector<ChangeMark> changeMarks(const QJsonObject &diff, const QVector<SceneObject> &old, const QVector<SceneObject> &now) {
@@ -160,21 +212,66 @@ QImage composeChange(const QImage &before, const QImage &after, const QVector<Lo
     return image;
 }
 
+bool drawVersions(const QVector<SceneVersion> &versions, const QString &path, QString *error, const QStringList &names) {
+    if (!canDrawTo(path, error))
+        return false;
+    LookBox all;
+    QVector<QVector<ChangeMark>> marks;
+    for (const SceneVersion &one : versions) {
+        one.scene->setCurrentFrame(versions[0].scene->currentFrame());
+        all.add(lookBounds(one.scene->objects()));
+        // What one took away isn't in it to be outlined.
+        marks << (one.diff.isEmpty() ? QVector<ChangeMark>() : changeMarks(one.diff, {}, one.scene->objects()));
+    }
+    constexpr int inRow = 4;
+    const int columns = std::min(inRow, int(versions.size())), rows = (int(versions.size()) + inRow - 1) / inRow;
+    const QSize tile(tileSize, tileSize);
+    const SheetLayout layout = columnLayout(int(names.size()));
+    const QSize block(tile.width(), changeHeader + layout.sheet.height());
+    const double scale = commonPixelsPerUnit(all, names, layout.pictures[0].size());
+    QImage image(block.width() * columns, block.height() * rows, QImage::Format_ARGB32_Premultiplied);
+    image.fill(QColor("#14151a"));
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < versions.size(); ++i) {
+        const QPoint corner(i % inRow * block.width(), i / inRow * block.height());
+        QVector<LookView> views;
+        const QImage column = drawColumn(versions[i].scene, names, layout, all, all, scale, &views, error);
+        if (column.isNull())
+            return false;
+        painter.drawImage(corner + QPoint(0, changeHeader), column);
+        for (int v = 0; v < views.size(); ++v) {
+            const QPoint offset = layout.pictures[v].topLeft() + corner + QPoint(0, changeHeader);
+            painter.setClipRect(views[v].area.translated(offset));
+            for (const ChangeMark &mark : std::as_const(marks[i]))
+                if (!mark.after.empty)
+                    outline(painter, drawnRect(views[v], mark.after, offset), colorOf(mark.how), false);
+        }
+        painter.setClipping(false);
+        const QRect strip(corner.x() + 8, corner.y(), block.width() - 16, changeHeader);
+        painter.setFont(lookFont(13, true));
+        painter.setPen(QColor("#e6e6e9"));
+        painter.drawText(strip, Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(painter.font()).elidedText(versions[i].caption, Qt::ElideRight, strip.width()));
+        painter.setPen(QPen(QColor("#e6e6e9"), 1));
+        if (i % inRow)
+            painter.drawLine(QPointF(corner.x() + 0.5, corner.y()), QPointF(corner.x() + 0.5, corner.y() + block.height()));
+    }
+    painter.end();
+    if (!versions[0].scene->saveRender(image, path)) {
+        *error = versions[0].scene->error();
+        return false;
+    }
+    return true;
+}
+
 bool drawChange(Backend *before, Backend *after, const QJsonObject &diff, const QString &path, QString *error, QStringList names) {
-    if (QFileInfo(path).suffix().toLower() != "png") {
-        *error = "Name a picture ending in .png.";
+    if (!canDrawTo(path, error))
         return false;
-    }
-    if (const QString folder = QFileInfo(path).absolutePath(); !QDir().mkpath(folder) || !QFileInfo(folder).isWritable()) {
-        *error = "Can't write to " + folder + ".";
-        return false;
-    }
     // At one frame, or an animation would look like a change.
     before->setCurrentFrame(after->currentFrame());
-    const int cameraBefore = cameraRow(*before), cameraAfter = cameraRow(*after);
     if (names.isEmpty()) {
         names = QStringList{"persp", "front", "top"};
-        if (cameraBefore >= 0 && cameraAfter >= 0)
+        if (cameraRow(*before) >= 0 && cameraRow(*after) >= 0)
             names << "camera";
     }
     const QVector<ChangeMark> marks = changeMarks(diff, before->objects(), after->objects());
@@ -184,40 +281,14 @@ bool drawChange(Backend *before, Backend *after, const QJsonObject &diff, const 
     LookBox all = scenes;
     all.add(box);
 
-    SheetLayout layout = sheetLayout(1, QSize(tileSize, tileSize), captionHeight);
-    layout.rows = int(names.size());
-    layout.sheet = QSize(tileSize, tileSize * layout.rows);
-    for (int i = 1; i < layout.rows; ++i) {
-        layout.tiles << layout.tiles[0].translated(0, i * tileSize);
-        layout.pictures << layout.pictures[0].translated(0, i * tileSize);
-    }
-    const QSize picture = layout.pictures[0].size();
-    const double scale = commonPixelsPerUnit(box, names, picture);
+    const SheetLayout layout = columnLayout(int(names.size()));
+    const double scale = commonPixelsPerUnit(box, names, layout.pictures[0].size());
     QImage columns[2];
     QVector<LookView> views[2];
     for (const int side : {0, 1}) {
-        Backend *scene = side ? after : before;
-        const QVector<SceneObject> objects = scene->objects();
-        for (const QString &name : std::as_const(names)) {
-            if (name == "camera") {
-                const SceneObject &camera = objects[side ? cameraAfter : cameraBefore];
-                views[side] << cameraView(camera.position, camera.rotation, camera.fieldOfView,
-                                          double(scene->renderWidth()) / scene->renderHeight(), picture, all);
-                views[side].last().cameraName = camera.name;
-            } else {
-                views[side] << (name == "persp" ? perspectiveView(box, all, picture) : orthographicView(name, box, all, scale, picture));
-            }
-        }
-        const QVector<QImage> pictures = drawLookViews(scene, views[side], error);
-        if (pictures.isEmpty())
+        columns[side] = drawColumn(side ? after : before, names, layout, box, all, scale, &views[side], error);
+        if (columns[side].isNull())
             return false;
-        LookSheet sheet;
-        sheet.layout = layout;
-        sheet.views = views[side];
-        sheet.marks = lookMarks(objects);
-        sheet.gridSpacing = gridSpacingFor(scale);
-        sheet.labels = false;
-        columns[side] = composeLookSheet(sheet, pictures);
     }
     const QImage image = composeChange(columns[0], columns[1], views[0], views[1], layout.pictures, marks, diff.value("summary").toString());
     if (!after->saveRender(image, path)) {

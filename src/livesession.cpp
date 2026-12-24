@@ -17,6 +17,7 @@
 #include "backend.h"
 #include "orbitcamera.h"
 #include "scenelock.h"
+#include "variants.h"
 #include "scenediff.h"
 #include "sceneops.h"
 
@@ -149,7 +150,7 @@ QString LiveSession::holder() const {
 void LiveSession::flush() {
     for (int i = 0; i < m_waiting.size();) {
         const QString what = m_waiting[i].request.value("do").toString();
-        const bool changes = what == "edit" || what == "select";
+        const bool changes = what == "edit" || what == "take" || what == "select";
         if (changes && !holder().isEmpty()) {
             ++i;
             continue;
@@ -172,6 +173,8 @@ QJsonObject LiveSession::answer(const QJsonObject &request) {
         return {{"ok", true},
                 {"dirty", m_backend->dirty()},
                 {"scene", QString::fromUtf8(m_backend->sceneData(QFileInfo(m_backend->filePath()).absolutePath()))}};
+    if (what == "take")
+        return take(request);
     if (what == "edit")
         return edit(request);
     if (what == "select")
@@ -211,6 +214,26 @@ QJsonObject LiveSession::edit(const QJsonObject &request) {
                       {"warnings", QJsonArray::fromStringList(cutShort(m_backend->storedObjects()))}};
     if (saved && !m_backend->keptOld().isEmpty())
         reply.insert("keptOld", m_backend->keptOld());
+    return reply;
+}
+
+QJsonObject LiveSession::take(const QJsonObject &request) {
+    QJsonObject reply;
+    OpenVariant variant;
+    QString error;
+    if (!openVariant(m_backend->filePath(), request.value("variant").toString(), &variant, &error))
+        return refusal(error);
+    Backend copy;
+    copy.keepNoHistory();
+    copy.startFrom(*m_backend);
+    const bool took = takeVariant(variant, &copy, {request.value("only").toArray(), request.value("prefer").toString()}, &reply);
+    reply.insert("ok", took);
+    if (!took)
+        return reply;
+    const bool clean = !m_backend->dirty() && !m_backend->changedOnDisk();
+    m_backend->takeFrom(copy, 1);
+    rememberTaken(variant);
+    reply.insert("saved", clean && m_backend->save());
     return reply;
 }
 

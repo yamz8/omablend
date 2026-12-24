@@ -23,6 +23,8 @@ class QLocalSocket;
 //   {"do": "state"}                    what is open, selected and in view
 //   {"do": "scene"}                    "scene", the file as it would be saved
 //   {"do": "edit", "ops": [...]}       applyOps()'s result, "saved" with it
+//   {"do": "take", "variant": "cosy", "only": [..], "prefer": ""}
+//                                      takeVariant()'s result, "saved" with it
 //   {"do": "select", "objects": [..]}  selects them, and brings them in view
 //   {"do": "picture", "file": "x.png"} the window as the person sees it
 //
@@ -62,6 +64,7 @@ private:
     QString holder() const;
     QJsonObject answer(const QJsonObject &request);
     QJsonObject edit(const QJsonObject &request);
+    QJsonObject take(const QJsonObject &request);
     QJsonObject select(const QJsonObject &request);
     QJsonObject picture(const QJsonObject &request) const;
 

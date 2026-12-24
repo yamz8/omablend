@@ -8,6 +8,7 @@
 #include "askagent.h"
 #include "backend.h"
 #include "environment.h"
+#include "scenediff.h"
 #include "scenefile.h"
 #include "sceneimage.h"
 #include "scenelock.h"
@@ -454,6 +455,12 @@ void Backend::startFrom(const Backend &other) {
     startScene(other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_rules, other.m_extra, other.m_filePath);
     m_nextId = other.m_nextId;
     m_imageFolder = other.m_imageFolder;
+}
+
+void Backend::takeState(const SceneState &state) {
+    QVector<SceneObject> objects = state.objects;
+    renumber(&objects, matchingIds(objects));
+    takeScene(objects, state.render, state.timing, state.collections, state.rules);
 }
 
 void Backend::takeFrom(const Backend &other, int operations) {

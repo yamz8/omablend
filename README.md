@@ -130,6 +130,17 @@ the object. Edits in a row add up into one change, so it also says what was done
 while you were away. `Shift+B` dismisses it, and so does working on. From the
 scene as it was, working on leaves the change out, as after undo.
 
+## Variants
+
+To try something without touching the scene, or several ideas at once, make
+variants of it: `omablend variant new room.omablend cosy` copies the scene to
+`room.variants/cosy.omablend`, to be worked on like any other, by you or by an
+agent. `omablend variant look room.omablend compare.png` draws them all side by
+side, and `omablend variant take room.omablend cosy` brings one back, or with
+`--only Lamp` some of its objects. The scene may be worked on meanwhile: what
+each side alone changed is kept, and where both changed one thing it asks.
+`omablend variant --help` has the rest.
+
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array or a

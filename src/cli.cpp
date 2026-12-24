@@ -38,7 +38,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "render", "session", "skill", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -63,6 +63,7 @@ QString usage() {
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
+           "  variant <what> <scene>       Try something on copies of a scene, compare them, and take what is good\n"
            "  skill [install]              Print the skill for coding agents, or install it\n\n"
            "Options:\n"
            "  -h, --help                   Show this help\n"
@@ -1009,6 +1010,8 @@ int runCli(const QStringList &arguments) {
         return sessionCommand(arguments);
     if (command == "skill")
         return skill(arguments);
+    if (command == "variant")
+        return variantCommand(arguments);
     if (command == "help")
         return help(arguments);
     const QStringList rest = arguments.mid(1);
