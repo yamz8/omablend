@@ -974,7 +974,10 @@ whole of it with stable keys, however large the scene, and the short reading as
 two versions: added (`+`), removed (`-`) and changed (`~`) objects with each
 value before and after, and first the contacts broken and overlaps made (`!`).
 Objects are matched by their ids, so a renamed one is the same. Copy the scene
-before a large change to compare with after it. `omablend diff
+before a large change to compare with after it. What moved the same way is
+compared as one piece, so moving a large assembly costs little; when more
+things still lie near each other than it measures (6,000 pairs), those that
+matter most are compared and `notCompared` counts the rest. `omablend diff
 scene.omablend` alone compares a scene open in the window, the person's
 unsaved work included, with its saved file. `--json` gives the same with every
 value. `--picture change.png` draws both side by side, as for `edit`, from the

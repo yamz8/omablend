@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QTest>
 
 #include "describe.h"
@@ -148,17 +149,46 @@ private slots:
         QVERIFY2(diff.value("same").toBool(), qPrintable(diffText(diff)));
     }
 
-    void tooManyIsSaid() {
+    // Hundreds of objects that move as one are compared with what they left and
+    // came to, and not with each other.
+    void aLargeAssemblyThatMovesIsCompared() {
         Backend backend;
+        const int floor = backend.add("cube", {0, -0.5f, 0});
+        backend.setTransform(floor, {0, -0.5f, 0}, {}, {100, 1, 100});
+        const int post = backend.add("cube", {-1, 0.5f, 0});
         QList<int> ids;
-        for (int i = 0; i <= maxContactObjects; ++i)
-            ids << backend.add("cube", {float(i) * 2, 0.5f, 0});
+        for (int i = 0; i < 600; ++i)
+            ids << backend.add("cube", {float(i % 20), 0.5f + float(i / 400), float(i / 20 % 20)});
         const SceneState before = SceneState::of(backend);
         for (int id : std::as_const(ids))
-            backend.setTransform(id, {0, 5, 0}, {}, {1, 1, 1});
+            backend.setTransform(id, backend.storedObjects()[backend.rowOf(id)].position + QVector3D(3, 0, 0), {}, {1, 1, 1});
+        QElapsedTimer timer;
+        timer.start();
+        const QJsonObject contacts = diffScenes(before, SceneState::of(backend)).value("contacts").toObject();
+        qInfo("600 moved as one compared in %lld ms", timer.elapsed());
+        // The post stood against one of them, and met three along an edge or at
+        // a corner; the floor is still under them all.
+        QCOMPARE(contacts.value("broken").toArray().size(), 4);
+        QCOMPARE(contacts.value("broken").toArray()[0].toObject().value("a").toObject().value("index").toInt(), backend.rowOf(post));
+        QCOMPARE(contacts.value("made").toArray().size(), 0);
+        QCOMPARE(contacts.value("notCompared").toInt(), 0);
+    }
+
+    void whatIsNotComparedIsSaid() {
+        Backend backend;
+        QList<int> ids;
+        for (int i = 0; i < 150; ++i)
+            ids << backend.add("cube", {0, float(i) * 2, 0});
+        const SceneState before = SceneState::of(backend);
+        // Each its own way, and all of them into one another.
+        for (int i = 0; i < ids.size(); ++i)
+            backend.setTransform(ids[i], {i * 0.001f, 5, 0}, {0, float(i), 0}, {1, 1, 1});
         const QJsonObject diff = diffScenes(before, SceneState::of(backend));
-        QVERIFY(diff.value("contacts").isNull());
-        QVERIFY(diffText(diff).contains("wasn't compared"));
+        const int pairs = 150 * 149 / 2;
+        const QJsonObject contacts = diff.value("contacts").toObject();
+        QCOMPARE(contacts.value("notCompared").toInt(), pairs - int(maxComparedPairs));
+        QCOMPARE(contacts.value("overlapsMade").toArray().size(), int(maxComparedPairs));
+        QVERIFY(diffText(diff, 100000).contains(QString("%1 more pairs near each other weren't").arg(pairs - maxComparedPairs)));
     }
 };
 
