@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "backend.h"
+#include "importimages.h"
 
 // Wavefront OBJ import: what Omablend can hold of a file another tool wrote.
 //
@@ -40,6 +41,7 @@ constexpr qint64 maxObjBytes = 64ll * 1024 * 1024;
 struct ObjImport {
     QVector<SceneObject> objects; // Ids left at 0 for the scene to give.
     int droppedFaces = 0;         // Faces that folded back on themselves.
+    QVector<ImportedImage> images; // What its textures name by mark, until placeImages().
     QStringList leftOut;          // What else didn't come in, a sentence each, in English.
     QString file;                 // The file's name, for saying so.
     SceneError error;             // The file's name first, then the details.

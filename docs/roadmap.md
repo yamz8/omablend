@@ -64,8 +64,8 @@ is one text file written whole.
   text, knife, bridge, geometry nodes, sculpting, remeshing.
 - **Motion:** curve editing, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.
-- **Exchange:** USD, FBX (ufbx), textures and skins from glTF, `.blend` through
-  an installed Blender.
+- **Exchange:** textures from and to glTF (here), USD, FBX (ufbx), skins from
+  glTF, `.blend` through an installed Blender.
 
 ## 3. What Blender with an agent bolted on can't do well
 

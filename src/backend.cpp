@@ -11,6 +11,7 @@
 #include "backendparts.h"
 #include "cuts.h"
 #include "filepicker.h"
+#include "heldimages.h"
 #include "meshes.h"
 #include "picking.h"
 #include "sceneimage.h"
@@ -280,7 +281,8 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
 
 Backend::Backend(QObject *parent) : Backend(nullptr, parent) {}
 
-Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(parent), m_picker(picker) {
+Backend::Backend(FilePicker *picker, QObject *parent)
+    : QAbstractListModel(parent), m_picker(picker), m_held(std::make_shared<HeldImages>()) {
     // The shown objects are made again after any change to the list, from
     // whichever path it came. Connected first, so whatever else hears of a
     // change reads the scene as it now is.

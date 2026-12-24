@@ -59,5 +59,8 @@ Status probe(const QString &path);
 // maxUploadSide, as 32-bit RGBA. A builtin is made at its own size. A null
 // image with *status saying why when it can't be had.
 QImage load(const QString &path, Status *status = nullptr);
+// Says that the file at one path has just been copied to another, so that
+// what was decoded of it serves for both.
+void copied(const QString &from, const QString &to);
 
 } // namespace sceneimage
