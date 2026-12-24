@@ -60,8 +60,8 @@ is one text file written whole.
 - **Looks:** traced renders and glass are here; next, tracing in the viewport,
   shared and several materials per object, clear coat, skin, fog, procedural
   textures, passes, a GPU tracer.
-- **Shape:** UV unwrapping (here), live booleans (Manifold), bevel, solidify,
-  curves, text, knife, bridge, geometry nodes, sculpting, remeshing.
+- **Shape:** UV unwrapping and live booleans (here), bevel, solidify, curves,
+  text, knife, bridge, geometry nodes, sculpting, remeshing.
 - **Motion:** curve editing, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.
 - **Exchange:** USD, FBX (ufbx), textures and skins from glTF, `.blend` through

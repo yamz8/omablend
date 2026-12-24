@@ -98,14 +98,18 @@
 //   "modifiers": [{"type": "mirror", "axes": [true, false, false]},
 //                 {"type": "array", "count": 4, "offset": [2.2, 0, 0],
 //                  "enabled": false},
-//                 {"type": "subdivision", "levels": 2}]
+//                 {"type": "subdivision", "levels": 2},
+//                 {"type": "boolean", "how": "difference", "with": "k3f9a2"}]
 //
 // A mirror needs its three axes, X, Y and Z, an array its count (1 to 100,
 // the original included) and its offset (in scene units along the object's
 // own axes, each at most 10000 either way), and a subdivision its levels (a
-// whole number, 1 to 4). "enabled" may be left out for true, and only a
-// disabled modifier writes it. An unknown type, a field missing, out of
-// range or belonging to another type, more than 16
+// whole number, 1 to 4). A boolean needs the object it cuts by or joins,
+// "with", by lasting id or by place in the list; "how" is difference (the
+// default), union or intersection, and "keep" true draws that object as well.
+// Objects that cut each other in a ring are refused. "enabled" may be left
+// out for true, and only a disabled modifier writes it. An unknown type, a
+// field missing, out of range or belonging to another type, more than 16
 // modifiers, or modifiers on a light or a camera make the file fail to
 // open. Only an object with modifiers writes the field, so this needed no
 // new version either; an older Omablend opens such a file without them,

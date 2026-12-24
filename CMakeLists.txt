@@ -84,6 +84,12 @@ target_link_libraries(groups_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Booleans that stay editable: objects cut by, or joined with, others.
+add_executable(cuts_tests tests/cuts_tests.cpp)
+target_link_libraries(cuts_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME cuts_tests COMMAND cuts_tests)
+set_tests_properties(cuts_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The promises a scene keeps.
 add_executable(rules_tests tests/rules_tests.cpp)
 target_link_libraries(rules_tests PRIVATE omablend_core Qt6::Test)

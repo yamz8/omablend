@@ -537,8 +537,16 @@ void Arrangement::meet(Triangle &t, Triangle &u) {
     }
     if (shared == 2)
         return;
+    // Neighbours round a corner mostly meet there and nowhere else, which is
+    // no news to either.
+    const auto onlyThere = [](const std::array<Wide, 3> &s) {
+        const int below = (s[0] < 0) + (s[1] < 0) + (s[2] < 0), above = (s[0] > 0) + (s[1] > 0) + (s[2] > 0);
+        return below == 2 || above == 2;
+    };
+    if (shared == 1 && !(ofU[0] && ofU[1] && ofU[2]) && onlyThere(ofU))
+        return;
     const std::array<Wide, 3> ofT = sidesOn(u, t);
-    if (oneSide(ofT))
+    if (oneSide(ofT) || (shared == 1 && !(ofT[0] && ofT[1] && ofT[2]) && onlyThere(ofT)))
         return;
 
     // Each crosses the line both planes share between two points, or one.
@@ -625,6 +633,10 @@ void Arrangement::clipOnto(Triangle &t, const Triangle &u) {
 
 void Arrangement::split(int index) {
     Triangle &t = triangles[index];
+    if (t.cuts.empty() && t.touches.empty()) {
+        loops.push_back({index, {t.corners[0], t.corners[1], t.corners[2]}});
+        return;
+    }
     std::vector<Cut> lines;
     for (int i = 0; i < 3; ++i) {
         const int a = t.corners[i], b = t.corners[(i + 1) % 3];
@@ -1722,9 +1734,12 @@ ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind) 
     const bool done = std::any_of(std::begin(Nears), std::end(Nears), [&](double near) { return pieces.assemble(near, &result); });
     if (!done)
         return failed("These solids meet in a way that couldn't be worked out. Move one a little.");
-    if (result.mesh.faces.isEmpty())
-        return failed(kind == BooleanKind::Intersection ? "The solids don't overlap, so they have nothing in common."
-                                                        : "Nothing is left: the second solid covers the whole of the first.");
+    if (result.mesh.faces.isEmpty()) {
+        result = failed(kind == BooleanKind::Intersection ? "The solids don't overlap, so they have nothing in common."
+                                                          : "Nothing is left: the second solid covers the whole of the first.");
+        result.nothing = true;
+        return result;
+    }
     carryByPlace({&a, &b}, &result.mesh);
     return result;
 }

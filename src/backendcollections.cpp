@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "backend.h"
+#include "cuts.h"
 #include "sceneindex.h"
 
 // Puts these in place of the scene's, and hides or shows what they do. The
@@ -27,13 +28,13 @@ void Backend::setCollections(const Collections &collections) {
     const Snapshot before = snapshot();
     QSet<int> seen;
     for (const SceneObject &object : objects())
-        if (object.visible)
+        if (object.inWindow())
             seen << object.id;
     restoreCollections(collections);
     // What is hidden leaves the selection, as when it is hidden itself.
     QSet<int> gone;
     for (const SceneObject &object : objects())
-        if (!object.visible && seen.contains(object.id))
+        if (!object.inWindow() && seen.contains(object.id))
             gone << object.id;
     record(before);
     if (m_selected.intersects(gone))
@@ -134,6 +135,7 @@ void Backend::removeCollection(const QString &key, bool objects) {
         for (SceneObject &object : target.objects)
             while (gone.contains(object.parent))
                 object.parent = parents.value(object.parent);
+        dropLostCuts(&target.objects);
         target.selectedIds -= gone;
     } else {
         for (SceneObject &object : target.objects)
@@ -177,7 +179,7 @@ void Backend::selectCollection(const QString &key, bool add) {
     QSet<int> ids;
     int first = -1;
     for (int id : collectionObjects(key))
-        if (objects()[rowOf(id)].visible) {
+        if (objects()[rowOf(id)].inWindow()) {
             ids << id;
             first = first < 0 ? id : first;
         }

@@ -85,6 +85,8 @@ QVariant ObjectTree::data(const QModelIndex &index, int role) const {
         case OpenRole: return false;
         case CountRole: return 0;
         case WithheldRole: return m_scene->storedObjects()[row].withheld;
+        // One that shows as an outline isn't hidden: its eye is open.
+        case Backend::VisibleRole: return m_scene->objects()[row].inWindow();
         }
         return m_scene->data(m_scene->index(row), role);
     }

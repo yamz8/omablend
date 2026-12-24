@@ -18,6 +18,7 @@
 #include "depthoffield.h"
 #include "lights.h"
 #include "attributes.h"
+#include "cuts.h"
 #include "modifiers.h"
 #include "picking.h"
 #include "shownscene.h"
@@ -426,9 +427,19 @@ QJsonArray attributesReport(const PolyMesh &mesh) {
     return list;
 }
 
-QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
+// The row of the object with the lasting id, or -1.
+int rowWith(const QVector<SceneObject> &objects, const QString &key) {
+    for (int row = 0; row < objects.size(); ++row)
+        if (objects[row].key == key)
+            return row;
+    return -1;
+}
+
+QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
-    for (const Modifier &modifier : modifiers) {
+    const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
+    for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
+        const Modifier &modifier = object.modifiers[i];
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
         switch (modifier.type) {
         case Modifier::Mirror:
@@ -441,6 +452,15 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
         case Modifier::Subdivision:
             entry.insert("levels", modifier.levels);
             break;
+        case Modifier::Boolean: {
+            entry.insert("how", booleanName(modifier.how));
+            const int with = rowWith(stored, modifier.with);
+            entry.insert("with", with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
+            entry.insert("keep", modifier.keep);
+            if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
+                entry.insert("trouble", trouble);
+            break;
+        }
         }
         list << entry;
     }
@@ -541,6 +561,15 @@ QJsonObject warning(const QString &code, const QString &message, const QJsonArra
 
 QString refPlain(const QVector<SceneObject> &objects, int row) { return QString("%1 [%2]").arg(objects[row].name).arg(row); }
 
+// Whether the object has the one in the row cut out of it, as shown.
+bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, int with) {
+    for (qsizetype i = 0; i < object.modifiers.size(); ++i)
+        if (const Modifier &modifier = object.modifiers[i]; modifier.type == Modifier::Boolean && modifier.enabled
+            && modifier.how == BooleanKind::Difference && modifier.with == stored[with].key)
+            return modifierTroubles(object).value(i) == ModifierTrouble::None;
+    return false;
+}
+
 const QString relationsMethod =
     "A separating-axis test, part by part (each connected piece of an object's evaluated mesh), on the convex hulls "
     "of the parts of each pair of visible objects with a mesh, along the scene's axes and diagonals, the parts' face "
@@ -635,7 +664,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             resting[b] << a;
         if (!listed[a] && !listed[b])
             continue;
-        const PairResult pair = compare(shapes[a], shapes[b], pairBudget);
+        PairResult pair = compare(shapes[a], shapes[b], pairBudget);
+        // One that has cut its own place in the other fills it, whatever
+        // their hulls say.
+        if (pair.contact == Contact::Overlapping && (hasCutOut(stored, shown[a], b) || hasCutOut(stored, shown[b], a)))
+            pair.contact = Contact::Touching;
         QJsonObject entry{{"a", ref(stored, a)}, {"b", ref(stored, b)}, {"where", boxJson(pair.where)}};
         if (pair.sampled)
             entry.insert("sampled", true);
@@ -712,7 +745,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                           {"vertices", shape.vertices},
                           {"faces", shape.faces},
                           {"parts", parts},
-                          {"modifiers", modifiersJson(object.modifiers)},
+                          {"modifiers", modifiersJson(stored, object)},
                           {"animated", animated[row]},
                           {"keyFrames", keyFrames},
                           {"restsOn", rests}};
@@ -721,6 +754,14 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         // Said, as making the object itself visible wouldn't show it.
         if (object.withheld)
             entry.insert("hiddenByCollection", true);
+        // Nor would making this one visible: it is there to cut or join these.
+        if (object.tool) {
+            QJsonArray shapesOf;
+            for (int other = 0; other < count; ++other)
+                if (cutBy(stored[other]).contains(object.key))
+                    shapesOf << ref(stored, other);
+            entry.insert("onlyShapes", shapesOf);
+        }
         // How many others change with it when its mesh or its material does.
         if (const int others = meshUsers.value(object.meshId) - 1; others > 0)
             entry.insert("sharesMeshWith", others);
@@ -1059,6 +1100,20 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                 QString("%1 is %2 across, under a hundredth of the scene's typical object (%3).")
                                     .arg(refPlain(stored, row)).arg(clean(big)).arg(clean(median)),
                                 QJsonArray{ref(stored, row)});
+        if (!cutBy(stored[row]).isEmpty()) {
+            const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
+            for (qsizetype i = 0; i < troubles.size(); ++i) {
+                const Modifier &modifier = stored[row].modifiers[i];
+                if (modifier.type != Modifier::Boolean || troubles[i] == ModifierTrouble::None || troubles[i] == ModifierTrouble::Short)
+                    continue;
+                const int with = rowWith(stored, modifier.with);
+                warnings << warning("boolean",
+                                    QString("%1's modifier %2, a %3, does nothing: %4.")
+                                        .arg(refPlain(stored, row)).arg(i).arg(booleanName(modifier.how),
+                                             troubleText(troubles[i], with < 0 ? QString() : stored[with].name)),
+                                    with < 0 ? QJsonArray{ref(stored, row)} : QJsonArray{ref(stored, row), ref(stored, with)});
+            }
+        }
         if (shape.cut)
             warnings << warning("cut-short",
                                 QString("%1's modifiers were cut short at the limit of %2 faces.").arg(refPlain(stored, row)).arg(maxEvaluatedFaces),
@@ -1272,6 +1327,12 @@ QString describeText(const QJsonObject &d) {
         if (!texture.isEmpty())
             detail << texture;
         const QJsonArray attributes = o.value("attributes").toArray();
+        if (o.contains("onlyShapes")) {
+            QStringList names;
+            for (const QJsonValue &one : o.value("onlyShapes").toArray())
+                names << refText(one);
+            detail << "not drawn: only shapes " + names.join(", ");
+        }
         if (!attributes.isEmpty()) {
             QStringList names;
             for (const QJsonValue &attribute : attributes)
@@ -1287,6 +1348,11 @@ QString describeText(const QJsonObject &d) {
                     text += QString(" %1 × (%2)").arg(mod.value("count").toInt()).arg(vecText(mod.value("offset")));
                 else if (text == "subdivision")
                     text += QString(" %1").arg(mod.value("levels").toInt());
+                else if (text == "boolean") {
+                    text = mod.value("how").toString() + " with " + refText(mod.value("with"));
+                    if (mod.contains("trouble"))
+                        text += " (does nothing: " + mod.value("trouble").toString() + ")";
+                }
                 else if (text == "mirror") {
                     const QJsonArray axes = mod.value("axes").toArray();
                     for (int a = 0; a < 3; ++a)
@@ -1310,7 +1376,7 @@ QString describeText(const QJsonObject &d) {
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty()))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || o.contains("onlyShapes")))
             lines << "   " + detail.join("  ");
     }
 

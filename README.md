@@ -31,8 +31,8 @@ It does:
   hidden, selected, exported or looked at together.
 - Rules: what the scene is to keep, such as a cup resting on its tray, checked
   after every change, yours or an agent's.
-- Mirror, Array and Subdivision modifiers, which repeat or smooth a mesh
-  without changing it.
+- Mirror, Array, Subdivision and Boolean modifiers, which repeat, smooth, cut
+  or join a mesh without changing it: move a window and its hole goes along.
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
   automatic shading.
 - Solid, wireframe and material preview views.
@@ -51,7 +51,7 @@ It does:
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do booleans or bevels as modifiers, skeletal animation, curve
+It doesn't do bevels as modifiers, skeletal animation, curve
 editing or sculpting, and traced renders are made from the command line,
 not yet in the window. Imported models leave their textures behind. Where it
 is going is in [docs/roadmap.md](docs/roadmap.md).
@@ -149,9 +149,9 @@ changes before your eyes.
 
 ## Modifiers
 
-The properties panel's Modifiers part adds a Mirror, an Array or a
-Subdivision to the active object, and shows each as a card, applied first
-to last. They change what is drawn, picked, rendered and exported, not the
+The properties panel's Modifiers part adds a Mirror, an Array, a
+Subdivision or a Boolean to the active object, and shows each as a card,
+applied first to last. They change what is drawn, picked, rendered and exported, not the
 object's own mesh, which edit mode goes on editing: an edit shows in every
 copy at once.
 
@@ -166,6 +166,12 @@ copy at once.
 - **Subdivision** smooths the mesh by Catmull-Clark, 1 to 4 levels, each
   splitting every face into quads, so a cube rounds into a ball; with Auto
   shading the result is drawn smooth, and applying it sets the object Smooth.
+- **Boolean** cuts the other selected objects out of the active one, joins
+  them into it or keeps what they have in common, as `Ctrl+-`, `Ctrl++` and
+  `Ctrl+*` do. The others stay, drawn as outlines: move, turn or reshape one
+  and the cut follows as you drag. They go along with the object they shape,
+  and are neither rendered nor exported unless Shown is on. A cut that can't
+  be made says why on its card.
 
 The switch on a card turns a modifier off and on; Apply bakes it, with any
 before it, into the mesh; Remove drops it. Each is a step to undo. Arrays
@@ -227,7 +233,8 @@ edit mode, which holds the frame still.
 | `Shift+B` | Dismiss an agent's change |
 | `Ctrl+P` | Parent the selection to the active object |
 | `Alt+P` | Clear the selection's parents |
-| `Ctrl+-` / `Ctrl++` / `Ctrl+*` | Cut the others out of the active object / join them into it / keep what they have in common |
+| `Ctrl+-` / `Ctrl++` / `Ctrl+*` | Cut the others out of the active object / join them into it / keep what they have in common, all still editable |
+| `Ctrl+Alt+-` / `Ctrl+Alt++` / `Ctrl+Alt+*` | The same, for good: the others are used up |
 
 ### Move, rotate, scale
 

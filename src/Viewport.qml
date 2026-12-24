@@ -418,6 +418,7 @@ Item {
                 required property bool itemSelected
                 required property bool itemActive
                 required property bool itemVisible
+                required property bool itemOutlined
                 required property real itemMetallic
                 required property real itemRoughness
                 required property real itemEmission
@@ -429,7 +430,11 @@ Item {
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
                                                 && itemKind !== "camera"
 
-                visible: itemVisible && hasMesh
+                // One that only cuts or joins another shows as its edges.
+                readonly property bool inLines: viewport.viewMode === "wireframe" || itemOutlined
+
+                visible: (itemVisible || itemOutlined) && hasMesh
+                castsShadows: !itemOutlined
                 geometry: MeshGeometry {
                     id: surface
                     inBlocks: true
@@ -455,7 +460,7 @@ Item {
                 }
                 ObjectMaterial {
                     id: objectMaterial
-                    viewMode: viewport.viewMode
+                    viewMode: inLines ? "wireframe" : viewport.viewMode
                     color: itemColor
                     metallic: itemMetallic
                     roughness: itemRoughness
@@ -468,9 +473,10 @@ Item {
                 // The wireframe: the mesh's edges, where the surface was.
                 Q3D.Model {
                     objectName: "wire"
-                    visible: viewport.viewMode === "wireframe"
+                    visible: inLines
+                    castsShadows: false
                     // Made only to be seen: it takes a while for a large mesh.
-                    geometry: MeshWireGeometry { mesh: viewport.viewMode === "wireframe" ? itemMesh : undefined }
+                    geometry: MeshWireGeometry { mesh: inLines ? itemMesh : undefined }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
                         baseColor: viewport.wireColor(itemColor)

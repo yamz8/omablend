@@ -2,6 +2,7 @@
 
 #include "attributes.h"
 
+#include <QElapsedTimer>
 #include <QMultiHash>
 #include <QMutex>
 #include <algorithm>
@@ -13,6 +14,7 @@ QString modifierTypeName(Modifier::Type type) {
     switch (type) {
     case Modifier::Array: return QStringLiteral("array");
     case Modifier::Subdivision: return QStringLiteral("subdivision");
+    case Modifier::Boolean: return QStringLiteral("boolean");
     case Modifier::Mirror: break;
     }
     return QStringLiteral("mirror");
@@ -25,9 +27,35 @@ bool modifierTypeFromName(const QString &name, Modifier::Type *type) {
         *type = Modifier::Array;
     else if (name == "subdivision")
         *type = Modifier::Subdivision;
+    else if (name == "boolean")
+        *type = Modifier::Boolean;
     else
         return false;
     return true;
+}
+
+QString booleanName(BooleanKind kind) {
+    switch (kind) {
+    case BooleanKind::Union: return QStringLiteral("union");
+    case BooleanKind::Intersection: return QStringLiteral("intersection");
+    case BooleanKind::Difference: break;
+    }
+    return QStringLiteral("difference");
+}
+
+QString troubleText(ModifierTrouble trouble, const QString &with) {
+    const QString other = with.isEmpty() ? QStringLiteral("what it names") : u'"' + with + u'"';
+    switch (trouble) {
+    case ModifierTrouble::None: break;
+    case ModifierTrouble::Short: return QStringLiteral("cut short at the limit of %1 faces").arg(maxEvaluatedFaces);
+    case ModifierTrouble::Lost: return other + QStringLiteral(" can't be found, or one of the two is scaled to nothing");
+    case ModifierTrouble::Open: return QStringLiteral("its own surface is open, so it has no inside to cut or join");
+    case ModifierTrouble::OtherOpen: return other + QStringLiteral(" has an open surface, so it has no inside to cut or join with");
+    case ModifierTrouble::Missed: return other + QStringLiteral(" doesn't reach into it");
+    case ModifierTrouble::NothingLeft: return QStringLiteral("nothing would be left of it");
+    case ModifierTrouble::Failed: return QStringLiteral("it meets %1 in a way that couldn't be worked out; move one a little").arg(other);
+    }
+    return {};
 }
 
 namespace {
@@ -136,6 +164,48 @@ void subdivide(PolyMesh *mesh, int levels, bool *cut, bool *subdividedOut) {
     *subdividedOut = true;
 }
 
+// The mesh cut by, joined with or kept within the piece.
+ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces) {
+    const auto piece = std::find_if(pieces.cbegin(), pieces.cend(), [&](const ModifierPiece &one) { return one.key == modifier.with; });
+    if (piece == pieces.cend() || piece->mesh.isEmpty())
+        return ModifierTrouble::Lost;
+    if (qint64(mesh->faces.size()) + piece->mesh.faces.size() > maxEvaluatedFaces
+        || qint64(mesh->vertices.size()) + piece->mesh.vertices.size() > maxEvaluatedVertices)
+        return ModifierTrouble::Short;
+    PolyMesh other = piece->mesh;
+    for (QVector3D &vertex : other.vertices)
+        vertex = piece->into.map(vertex);
+    // Whether their boxes are apart, which takes no working out.
+    bool apart = mesh->vertices.isEmpty();
+    for (int axis = 0; axis < 3 && !apart; ++axis) {
+        const auto less = [axis](const QVector3D &a, const QVector3D &b) { return a[axis] < b[axis]; };
+        const auto [lowA, highA] = std::minmax_element(mesh->vertices.cbegin(), mesh->vertices.cend(), less);
+        const auto [lowB, highB] = std::minmax_element(other.vertices.cbegin(), other.vertices.cend(), less);
+        apart = (*lowA)[axis] > (*highB)[axis] || (*lowB)[axis] > (*highA)[axis];
+    }
+    if (!isClosedMesh(*mesh))
+        return ModifierTrouble::Open;
+    if (!isClosedMesh(other))
+        return ModifierTrouble::OtherOpen;
+    if (apart && modifier.how == BooleanKind::Difference)
+        return ModifierTrouble::Missed;
+    if (apart && modifier.how == BooleanKind::Intersection)
+        return ModifierTrouble::NothingLeft;
+    const ShapeResult result = meshBoolean(*mesh, other, modifier.how);
+    if (!result.ok())
+        return result.nothing ? ModifierTrouble::NothingLeft : ModifierTrouble::Failed;
+    if (result.mesh.faces.size() > maxEvaluatedFaces || result.mesh.vertices.size() > maxEvaluatedVertices)
+        return ModifierTrouble::Short;
+    // One that only touches it takes nothing off.
+    if (modifier.how == BooleanKind::Difference && result.faces.isEmpty()) {
+        const double was = std::abs(meshVolume(*mesh));
+        if (std::abs(was - std::abs(meshVolume(result.mesh))) <= was * 1e-6)
+            return ModifierTrouble::Missed;
+    }
+    *mesh = result.mesh;
+    return ModifierTrouble::None;
+}
+
 bool anyEnabled(const QVector<Modifier> &modifiers) {
     return std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled; });
 }
@@ -143,12 +213,15 @@ bool anyEnabled(const QVector<Modifier> &modifiers) {
 } // namespace
 
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
-                        bool *subdividedOut) {
+                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles) {
     bool stopped = false, smoothed = false;
     PolyMesh mesh = base;
-    for (const Modifier &modifier : modifiers) {
+    QVector<ModifierTrouble> came(modifiers.size(), ModifierTrouble::None);
+    for (qsizetype i = 0; i < modifiers.size(); ++i) {
+        const Modifier &modifier = modifiers[i];
         if (!modifier.enabled)
             continue;
+        const bool before = std::exchange(stopped, false);
         switch (modifier.type) {
         case Modifier::Mirror:
             for (int axis = 0; axis < 3; ++axis)
@@ -161,8 +234,19 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
         case Modifier::Subdivision:
             subdivide(&mesh, modifier.levels, &stopped, &smoothed);
             break;
+        case Modifier::Boolean:
+            came[i] = combine(&mesh, modifier, pieces);
+            stopped = came[i] == ModifierTrouble::Short;
+            // Drawn smooth throughout, the edge of a cut would be too.
+            smoothed = smoothed && came[i] != ModifierTrouble::None;
+            break;
         }
+        if (stopped)
+            came[i] = ModifierTrouble::Short;
+        stopped |= before;
     }
+    if (troubles)
+        *troubles = came;
     if (cut)
         *cut = stopped;
     if (subdividedOut)
@@ -189,8 +273,7 @@ std::shared_ptr<const EvaluatedMeshCache> keptLike(const SceneObject &object) {
     const QMutexLocker lock(&all.mutex);
     const void *base = object.mesh.vertices.constData();
     for (auto it = all.results.constFind(base); it != all.results.constEnd() && it.key() == base; ++it)
-        if (const auto kept = it.value().lock(); kept && kept->scale == object.scale && kept->modifiers == object.modifiers
-            && kept->base == object.mesh)
+        if (const auto kept = it.value().lock(); kept && kept->holdsFor(object))
             return kept;
     return nullptr;
 }
@@ -206,32 +289,55 @@ void keep(const std::shared_ptr<const EvaluatedMeshCache> &made) {
 }
 } // namespace
 
+// Comparing with a mesh that shares its data is instant, so a cache that still
+// holds costs next to nothing to confirm.
+bool EvaluatedMeshCache::holdsFor(const SceneObject &object) const {
+    if (modifiers != object.modifiers || base != object.mesh)
+        return false;
+    // Only an array's step is measured in the scene.
+    if (scale != object.scale
+        && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled && m.type == Modifier::Array; }))
+        return false;
+    return pieces == object.pieces;
+}
+
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
     if (cut)
         *cut = false;
     if (!object.hasMesh() || !anyEnabled(object.modifiers))
         return object.mesh;
     const std::shared_ptr<const EvaluatedMeshCache> &kept = object.evaluated;
-    // Comparing with a mesh that shares its data is instant, so a cache
-    // that still holds costs next to nothing to confirm.
-    if (!kept || kept->scale != object.scale || kept->modifiers != object.modifiers || kept->base != object.mesh) {
+    if (!kept || !kept->holdsFor(object)) {
         if (auto like = keptLike(object)) {
             object.evaluated = like;
             if (cut)
                 *cut = like->cut;
             return like->result;
         }
+        QElapsedTimer timer;
+        timer.start();
         auto fresh = std::make_shared<EvaluatedMeshCache>();
         fresh->base = object.mesh;
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
-        fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided);
+        fresh->pieces = object.pieces;
+        fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
+                                       &fresh->troubles);
+        fresh->took = timer.elapsed();
         object.evaluated = fresh;
         keep(fresh);
     }
     if (cut)
         *cut = object.evaluated->cut;
     return object.evaluated->result;
+}
+
+QVector<ModifierTrouble> modifierTroubles(const SceneObject &object) {
+    if (object.hasMesh() && anyEnabled(object.modifiers)) {
+        evaluatedMesh(object);
+        return object.evaluated->troubles;
+    }
+    return QVector<ModifierTrouble>(object.modifiers.size(), ModifierTrouble::None);
 }
 
 Shading drawnShading(const SceneObject &object) {

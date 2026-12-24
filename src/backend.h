@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -114,7 +115,17 @@ struct SceneObject {
     // False for one an export is told to leave out (Backend::exportOnly());
     // no part of its content either.
     bool wanted = true;
-    bool isExported() const { return hasMesh() && wanted; }
+    // Whether it is there only to cut or join another, and is no surface to
+    // be seen: worked out by settleCuts() (see cuts.h), which also hands an
+    // object with booleans the pieces they name. shownScene() hides a tool
+    // and says so in `outlined` where it would be seen otherwise, for the
+    // window to draw its outline. None of it is content.
+    bool tool = false;
+    bool outlined = false;
+    QVector<ModifierPiece> pieces;
+    bool isExported() const { return hasMesh() && wanted && !tool; }
+    // Whether the window shows anything of it to take hold of.
+    bool inWindow() const { return visible || outlined; }
     // The modifiers on its mesh, first to last (see modifiers.h); only an
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
@@ -185,6 +196,8 @@ struct SceneError {
         SceneBusy,       // file: another program holds its lock.
         NotSolid,        // object: its surface is open, so it has no inside.
         NothingLeft,     // object: a boolean would leave nothing of it.
+        CutLoop,         // cutter, object: the one's shape depends on the other's.
+        ManyCuts,        // object, the most modifiers it can have.
         CutMissed,       // cutter, object: the one doesn't reach into the other.
         ImportFormat,    // file: not a format Omablend imports.
         NoAgent,         // Omarchy's agent launcher isn't there.
@@ -386,7 +399,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole };
+                ParentRole, ParentNameRole, TextureRole, OutlinedRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -586,6 +599,19 @@ public:
     // limit cut the result short) and "evaluatedFaceLimit" (that limit,
     // maxEvaluatedFaces).
     Q_INVOKABLE int addModifier(int id, const QString &type);
+    // Booleans: `other` cut out of the object ("difference"), joined into it
+    // ("union") or what the two share ("intersection"). canCut() says whether
+    // it can be, as it can't when `other` is shaped by the object itself; the
+    // cut need not reach, as either can be moved. addBoolean() returns its
+    // place, or -1. In `selected` each has "how", "withId", "withName",
+    // "keep" and "trouble", what is wrong with it, in the user's language.
+    // Applying one takes away what it cut by, unless that is kept or cuts
+    // something else, and is refused for one that did nothing.
+    Q_INVOKABLE bool canCut(int id, int other) const;
+    Q_INVOKABLE int addBoolean(int id, int other, const QString &how);
+    Q_INVOKABLE void setBooleanHow(int id, int index, const QString &how);
+    Q_INVOKABLE void setBooleanWith(int id, int index, int other);
+    Q_INVOKABLE void setBooleanKeep(int id, int index, bool keep);
     Q_INVOKABLE void removeModifier(int id, int index);
     Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
     Q_INVOKABLE void setMirrorAxes(int id, int index, bool x, bool y, bool z);
@@ -954,6 +980,11 @@ public:
     // ("difference"), joins them into it ("union") or keeps what they share
     // ("intersection"); they go, and what they did to it stays, as one step.
     Q_INVOKABLE bool combineSelected(const QString &how);
+    // The same with Boolean modifiers: the others stay, as outlines, and the
+    // cut follows them. They become the active object's children where they
+    // are nobody's, so that they go where it goes.
+    Q_INVOKABLE bool cutSelected(const QString &how);
+    void hangOn(int id, int parent);
     bool setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease = {});
     bool removeKeyAt(int id, const QString &channel, int frame);
     bool setRestValue(int id, const QString &channel, const QVector3D &value);
@@ -1221,6 +1252,21 @@ private:
     QTimer m_ruleTimer;
     QVariantList m_ruleList;
     int m_brokenRules = 0;
+    // What is cut by, or joined with, another object (see cuts.h).
+    void settleCuts();
+    void forgetLostCuts();
+    bool bakeModifier(int id, int index);
+    QString troubleOf(ModifierTrouble trouble, const QString &with) const;
+    bool m_anyCuts = false;
+    void cutAside();
+    void tellCut(const QVector<int> &rows);
+    // How long the last took, in milliseconds, and how long is too long for
+    // a step of a drag.
+    static constexpr qint64 slowCut = 20;
+    qint64 m_cutTook = 0;
+    bool m_cutting = false, m_cutAgain = false;
+    int m_cutRound = 0;
+    QThreadPool m_cutPool;
     // Whether any object may be hidden by its collection.
     bool m_anyWithheld = false;
     int m_frame = 1;

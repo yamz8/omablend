@@ -135,7 +135,11 @@ int editCommand(const QStringList &arguments) {
             }
             if (const int others = one.value("alsoChanged").toInt(); others > 0)
                 line += QString("  and %1 other%2 that share it").arg(others).arg(others == 1 ? "" : "s");
+            if (const QJsonArray gone = one.value("removedWithIt").toArray(); !gone.isEmpty())
+                line += "  and removed " + QVariant(gone.toVariantList()).toStringList().join(", ") + ", which only made it";
             print(stdout, line);
+            for (const QJsonValue &trouble : one.value("trouble").toArray())
+                print(stdout, "  " + trouble.toString());
         }
         if (result.contains("keptOld"))
             print(stdout, "The scene as it was, for an older Omablend: " + result.value("keptOld").toString());

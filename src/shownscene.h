@@ -39,8 +39,9 @@ QVector<bool> animatedRows(const QVector<SceneObject> &objects);
 // The objects as shown at the frame, which may be between whole frames.
 // One whose collection is hidden is shown hidden, whatever its keys say.
 // With neither anywhere it is the list itself, as cheap as a copy of it.
-// Meshes and modifiers are the stored ones; an object's evaluatedMesh()
-// with an animated scale is worked out afresh for that scale.
+// Meshes and modifiers are the stored ones, and what a boolean cuts by is
+// where the frame has it. One that is there only to cut or join another is
+// hidden too, and `outlined` if it would be seen otherwise (see cuts.h).
 QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame);
 
 // The shown pose of every object at the frame, as posesAt() gives it.
