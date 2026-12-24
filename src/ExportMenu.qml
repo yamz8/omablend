@@ -12,7 +12,7 @@ Popup {
     property bool rightToLeft: false
     property int current: 0
 
-    // The chosen format, "obj", "glb" or "stl", for the window to export.
+    // The chosen format, "obj", "glb", "stl" or "usda", for the window to export.
     signal chosen(string format)
 
     // From the moment it starts to open until it starts to close. `opened`
@@ -42,7 +42,8 @@ Popup {
     readonly property var formats: [
         { format: "obj", name: "OBJ", detail: qsTr("Wavefront, with an .mtl for the colors") },
         { format: "glb", name: "glTF", detail: qsTr("One .glb, each object keeping its transform") },
-        { format: "stl", name: "STL", detail: qsTr("One solid for 3D printing, Z up") }
+        { format: "stl", name: "STL", detail: qsTr("One solid for 3D printing, Z up") },
+        { format: "usda", name: "USD", detail: qsTr("One .usda, each object under its parent") }
     ]
 
     function openMenu() {
@@ -68,6 +69,7 @@ Popup {
     Shortcut { sequence: "1"; enabled: menu.active; onActivated: menu.choose(0) }
     Shortcut { sequence: "2"; enabled: menu.active; onActivated: menu.choose(1) }
     Shortcut { sequence: "3"; enabled: menu.active; onActivated: menu.choose(2) }
+    Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.choose(3) }
 
     ColumnLayout {
         spacing: 2

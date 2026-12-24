@@ -4,7 +4,7 @@ description: |
   Build, change, check, export, import and render Omablend 3D scenes
   (.omablend files) from the command line. Use for ANY request to make or
   change a 3D scene, model or animation, to inspect, validate, or convert an
-  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
+  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb), USD (.usda) or STL for
   another 3D tool or a 3D printer, to turn a glTF, FBX or OBJ into a scene, to
   work on the scene a person has open in the Omablend window, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an
@@ -211,7 +211,8 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
   V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
   laid by its shape, as above; remove it to go back to that. glTF and OBJ
   bring it in and take it out. Omablend draws by no other attribute yet:
-  the rest are kept for you to read.
+  the rest are kept for you to read, and go along in a `.usda`, where a
+  `number` on edges named `crease`, 0 to 1, is USD's own crease.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
   `max`; the values themselves are in the file.
 
@@ -430,7 +431,7 @@ preview (Z) shows the same light as the render.
 The first render with a new sky height or image prepares its light, about
 0.1 seconds more (0.15 for a large panorama); it is kept in the user's cache folder
 (`~/.cache/omablend/environment`, at most 64 MB), so later renders take no
-longer than with the studio. Exports (.glb, .obj, .stl) leave the
+longer than with the studio. Exports (.glb, .obj, .usda, .stl) leave the
 environment out and say so.
 
 #### Depth of field
@@ -568,6 +569,23 @@ You may write or edit the file directly. Then:
      colour, material, light and camera settings aren't animated in glTF.
      `--json` then reports `animation` (`animatedObjects`, `frames`, `fps`).
      The other formats hold the scene at rest.
+   - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
+     parent's, with its mesh (modifiers applied, polygons kept, normals as
+     drawn) in a child prim of the same name. A prim's name is the object's in
+     plain letters and its id, `/Scene/Oak_table_k3f9x2ab`, so its path stays
+     the same from one export to the next unless it is renamed or parented
+     anew; `displayName` and `userProperties:omablend:name` and `:id` hold the
+     name and id as they are. A mesh several objects share is written once and
+     referred to. Attributes on points, faces and corners are primvars (`uv`
+     is `st`). A material is a `UsdPreviewSurface` with its colour, metallic,
+     roughness, glow, ior and clear coat; `transmission` becomes a lower
+     opacity. A hidden object is there, invisible, and doesn't hide its
+     children. An object with children has its scale on its mesh, not on its
+     `Xform`, as a parent's scale doesn't stretch its children here.
+     Not in it yet: textures, lights, cameras and keyframes. `leftOut` in
+     `--json` (and stderr) has a sentence for each kind of thing left out, and
+     for sheen and subsurface, which are kept as custom properties that other
+     programs don't draw: read it before saying the scene is all there.
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
      slicers read as a millimetre, so scale the scene first if that matters.

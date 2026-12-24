@@ -67,6 +67,7 @@ public:
     void importModel(const QString &folder) override { asked << "import", suggested << folder; }
     void exportGltf(const QString &path) override { asked << "glb", suggested << path; }
     void exportStl(const QString &path) override { asked << "stl", suggested << path; }
+    void exportUsd(const QString &path) override { asked << "usda", suggested << path; }
 
     void choose(const QString &path) { emit chosen(QUrl::fromLocalFile(path)); }
     void dismiss() { emit canceled(); }
@@ -1334,7 +1335,7 @@ private slots:
         QVERIFY(parseGlb(read(w.path("room.glb"))).problem.isEmpty());
         QVERIFY(w.menuGone());
 
-        // A digit: STL, the third. Up from the first wraps to it too.
+        // A digit: STL, the third. Up from the first wraps to the last, USD.
         w.key(Qt::Key_E, Qt::ControlModifier);
         w.key(Qt::Key_3);
         QCOMPARE(w.picker.asked.last(), QString("stl"));
@@ -1344,7 +1345,7 @@ private slots:
         w.key(Qt::Key_E, Qt::ControlModifier);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Return);
-        QCOMPARE(w.picker.asked.last(), QString("stl"));
+        QCOMPARE(w.picker.asked.last(), QString("usda"));
         w.picker.dismiss();
         QVERIFY(w.menuGone());
 
@@ -1361,6 +1362,30 @@ private slots:
         // Exporting is not saving.
         QVERIFY(!w.backend.dirty());
         QCOMPARE(w.backend.count(), 1);
+        QVERIFY(w.clean());
+    }
+
+    void anExportToUsdSaysThatItLacksSomething() {
+        Window w;
+        QVERIFY(w.load());
+        w.backend.add("cube");
+        const auto exportTo = [&](const QString &name) {
+            w.key(Qt::Key_E, Qt::ControlModifier);
+            w.key(Qt::Key_4);
+            QCOMPARE(w.picker.asked.last(), QString("usda"));
+            QVERIFY(w.picker.suggested.last().endsWith(".usda"));
+            // A name with no extension gets the format's.
+            w.picker.choose(w.path(name));
+            QVERIFY(read(w.path(name + ".usda")).startsWith("#usda 1.0\n"));
+            QVERIFY(w.menuGone());
+            QVERIFY(w.idle());
+        };
+        exportTo("all");
+        QCOMPARE(w.backend.notice(), QString());
+        w.backend.add("sun");
+        exportTo("less");
+        QVERIFY(w.backend.notice().startsWith("less.usda doesn't hold all"));
+        QCOMPARE(w.backend.leftOut().size(), 1);
         QVERIFY(w.clean());
     }
 

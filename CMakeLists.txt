@@ -190,6 +190,13 @@ add_test(NAME importimages_tests COMMAND importimages_tests)
 set_tests_properties(importimages_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
+# USD export, read back by the test itself and, where they are installed, by
+# OpenUSD's usdchecker and by Blender.
+add_executable(usdexport_tests tests/usdexport_tests.cpp)
+target_link_libraries(usdexport_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME usdexport_tests COMMAND usdexport_tests)
+set_tests_properties(usdexport_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Image textures: the field, image paths, texture coordinates, builtins,
 # edit and describe, and the exports.
 add_executable(texture_tests tests/texture_tests.cpp)

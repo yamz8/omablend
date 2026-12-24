@@ -20,6 +20,7 @@
 #include "sceneimage.h"
 #include "shownscene.h"
 #include "stlexport.h"
+#include "usdexport.h"
 
 // Backend's exports and imports, and the dialogs that choose their files.
 
@@ -73,6 +74,29 @@ bool Backend::exportGltf(const QString &path) {
 }
 
 bool Backend::exportStl(const QString &path) { return exportWith(path, writeStl); }
+
+bool Backend::exportUsd(const QString &path) {
+    // Given the whole scene, as a mesh's parents place it and what is left
+    // out is said.
+    const QString name = QFileInfo(path).fileName();
+    if (const QString scene = QFileInfo(m_filePath).canonicalFilePath();
+        !scene.isEmpty() && QFileInfo(path).canonicalFilePath() == scene) {
+        setError(SceneError::ExportOverScene, {fileName()});
+        return false;
+    }
+    QString detail;
+    QStringList leftOut;
+    if (!writeUsda(m_objects, path, &detail, &leftOut)) {
+        setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
+        return false;
+    }
+    clearError();
+    setNotice(0, name);
+    m_leftOut = leftOut;
+    if (!m_leftOut.isEmpty())
+        setFileNotice(FileNotice::NotCarried);
+    return true;
+}
 
 // One file written by a writer that takes the whole scene, never over the
 // scene's own file.
@@ -168,6 +192,8 @@ void Backend::chooseExportGltf() { m_exportFormat = "glb", choose("export"); }
 
 void Backend::chooseExportStl() { m_exportFormat = "stl", choose("export"); }
 
+void Backend::chooseExportUsd() { m_exportFormat = "usda", choose("export"); }
+
 void Backend::chooseTextureImage(const QString &field) {
     m_textureField = field;
     m_textureIds = selectedIds();
@@ -216,6 +242,8 @@ void Backend::choose(const QString &action) {
         m_picker->exportGltf(QDir(dialogFolder()).filePath(base + ".glb"));
     else if (m_exportFormat == "stl")
         m_picker->exportStl(QDir(dialogFolder()).filePath(base + ".stl"));
+    else if (m_exportFormat == "usda")
+        m_picker->exportUsd(QDir(dialogFolder()).filePath(base + ".usda"));
     else
         m_picker->exportObj(QDir(dialogFolder()).filePath(base + ".obj"));
 }
@@ -253,6 +281,8 @@ void Backend::chosen(const QUrl &url) {
         ok = exportGltf(path);
     else if (m_exportFormat == "stl")
         ok = exportStl(path);
+    else if (m_exportFormat == "usda")
+        ok = exportUsd(path);
     else
         ok = exportObj(path);
     emit finished(action, ok);

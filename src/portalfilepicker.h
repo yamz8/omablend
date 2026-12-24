@@ -24,6 +24,7 @@ public:
     void importModel(const QString &folder) override;
     void exportGltf(const QString &suggestedPath) override;
     void exportStl(const QString &suggestedPath) override;
+    void exportUsd(const QString &suggestedPath) override;
     void saveRender(const QString &suggestedPath) override;
     void saveVideo(const QString &suggestedPath) override;
     void openEnvironmentImage(const QString &folder) override;
