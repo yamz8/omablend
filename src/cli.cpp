@@ -29,6 +29,7 @@
 #include "livesession.h"
 #include "scenediff.h"
 #include "scenefile.h"
+#include "shownscene.h"
 #include "stlexport.h"
 #include "exposure.h"
 #include "offscreenrender.h"
@@ -818,6 +819,16 @@ int render(const QStringList &arguments) {
                  "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.";
     };
     const QString camera = objectName(backend, backend.activeCameraId());
+    // Those the frames are seen through, in turn, when it cuts between them.
+    const QVector<SceneObject> &stored = backend.storedObjects();
+    const bool cutting = !cameraCuts(stored).isEmpty();
+    QStringList cameras = cutting ? QStringList() : QStringList{camera};
+    for (int at : cutting ? wanted : QList<int>()) {
+        const int row = cameraAt(stored, at);
+        const QString name = row >= 0 ? objectName(backend, stored[row].id) : camera;
+        if (!cameras.contains(name))
+            cameras << name;
+    }
     if (traced && !PathTrace::available())
         return refuse("This Omablend was built without Embree, which traced renders need; leave out --traced.");
     trace.size = QSize(backend.renderWidth(), backend.renderHeight());
@@ -928,6 +939,8 @@ int render(const QStringList &arguments) {
                     list << at;
                 result.insert("rendered", list);
             }
+            if (cameras.size() > 1)
+                result.insert("cameras", QJsonArray::fromStringList(cameras));
             if (video)
                 result.insert("mp4", QFileInfo(output).absoluteFilePath());
             else
@@ -941,7 +954,7 @@ int render(const QStringList &arguments) {
             print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 at %7 fps%8")
                               .arg(first)
                               .arg(last)
-                              .arg(camera)
+                              .arg(cameras.join(", then "))
                               .arg(size.width())
                               .arg(size.height())
                               .arg(output)
@@ -951,12 +964,11 @@ int render(const QStringList &arguments) {
                                                                      framePath(QFileInfo(output).dir().filePath(QFileInfo(output).completeBaseName() + ".png"), last))
                                                           : QString()));
         } else {
-            print(stdout, QString("Rendered frames %1 from %2 at %3x%4 to %5 to %6")
-                              .arg(framesText(wanted))
-                              .arg(camera)
+            print(stdout, QString("Rendered frame%1 %2 from %3 at %4x%5 to %6%7")
+                              .arg(total == 1 ? "" : "s", framesText(wanted), cameras.join(", then "))
                               .arg(size.width())
                               .arg(size.height())
-                              .arg(framePath(output, first), framePath(output, last)));
+                              .arg(framePath(output, first), total == 1 ? QString() : " to " + framePath(output, last)));
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));

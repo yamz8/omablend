@@ -727,7 +727,7 @@ another, or the animation:
   `shot-0001.png` and on.
 
 These print progress on stderr, a line per frame. `--json` gives `first`,
-`last`, `frames` (how many), `rendered` (which, for a list or a step), `fps`, `width`, `height`, `camera`, `pattern`
+`last`, `frames` (how many), `rendered` (which, for a list or a step), `fps`, `width`, `height`, `camera`, `cameras` (in turn, when it cuts between them), `pattern`
 (a sequence) or `mp4` (a video), and `written`, every file written. Before
 drawing anything they refuse a range that is backwards or outside 0 to
 100000, a scene with no camera, a video with no `ffmpeg` on `PATH`, and an
