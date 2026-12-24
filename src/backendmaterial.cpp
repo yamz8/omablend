@@ -149,8 +149,12 @@ bool Backend::setTextureField(const QList<int> &ids, const QString &field, const
         if (field == "image") {
             if (path.isEmpty())
                 texture = SceneTexture();
-            else
+            else {
+                // A file's image put where none was keeps its proportions.
+                if (!sceneimage::isBuiltin(full) && (!texture.isSet() || sceneimage::isBuiltin(texture.image)) && texture.fit == TextureFit::Stretch)
+                    texture.fit = TextureFit::Keep;
                 texture.image = full;
+            }
             return true;
         }
         // An object with no texture has nothing to change but its image.
@@ -164,6 +168,12 @@ bool Backend::setTextureField(const QList<int> &ids, const QString &field, const
             texture.size = number <= 0 ? 0 : float(std::clamp(number, double(SceneTexture::minSize), double(SceneTexture::maxSize)));
         else if (field == "rotation" && ok && std::isfinite(number))
             texture.rotation = float(std::clamp(number, -360.0, 360.0));
+        else if (field == "fit" && textureFitNames().contains(value.toString())) {
+            texture.fit = TextureFit(textureFitNames().indexOf(value.toString()));
+            // An image that lies once has no tiles to have a size.
+            if (liesOnce(texture.fit))
+                texture.size = 0;
+        }
         else
             return false;
         return true;

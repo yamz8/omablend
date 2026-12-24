@@ -16,6 +16,7 @@
 #include "gltfexport.h"
 #include "pathtrace.h"
 #include "sceneops.h"
+#include "textureexport.h"
 
 namespace {
 QJsonArray ops(const QString &text) {
@@ -38,6 +39,11 @@ bool apply(Backend &backend, const QString &text, QString *error = nullptr, QJso
 float linear(int byte) {
     const float c = byte / 255.0f;
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+// The JSON a .glb's first chunk holds.
+QJsonObject glbJson(const QByteArray &glb) {
+    const quint32 length = quint32(uchar(glb[12])) | quint32(uchar(glb[13])) << 8 | quint32(uchar(glb[14])) << 16;
+    return QJsonDocument::fromJson(glb.mid(20, length)).object();
 }
 const QString eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
 } // namespace
@@ -165,9 +171,7 @@ private slots:
             QFile file(path);
             return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
         };
-        QByteArray bytes = read(glb);
-        const quint32 length = quint32(uchar(bytes[12])) | quint32(uchar(bytes[13])) << 8 | quint32(uchar(bytes[14])) << 16;
-        const QJsonObject material = QJsonDocument::fromJson(bytes.mid(20, length)).object().value("materials").toArray()[0].toObject();
+        const QJsonObject material = glbJson(read(glb)).value("materials").toArray()[0].toObject();
         QCOMPARE(material.value("emissiveTexture"), material.value("pbrMetallicRoughness").toObject().value("baseColorTexture"));
         QVERIFY(material.contains("emissiveTexture"));
         QVERIFY(read(usd).contains("/Glow.outputs:rgb>") && read(usd).contains("float4 inputs:scale = (3, 3, 3, 1)"));
@@ -180,6 +184,109 @@ private slots:
         QVERIFY(read_.open(again));
         QCOMPARE(read_.objects().first().material.emission, 3.0f);
         QVERIFY(read_.objects().first().material.texture.isSet());
+    }
+
+    // A picture twice as wide as it is high, red on the left and blue on the
+    // right, on a panel of the same proportions.
+    void aWidePictureIsNotSqueezed_data() {
+        QTest::addColumn<QString>("fit");
+        QTest::addColumn<bool>("whole"); // Whether both halves are seen.
+        QTest::newRow("a file that says nothing") << "" << false;
+        QTest::newRow("stretch") << ", 'size': 2, 'fit': 'stretch'" << false;
+        QTest::newRow("keep") << ", 'size': 2, 'fit': 'keep'" << true;
+        QTest::newRow("face") << ", 'fit': 'face'" << true;
+        QTest::newRow("front") << ", 'fit': 'front'" << true;
+    }
+    void aWidePictureIsNotSqueezed() {
+        QFETCH(QString, fit);
+        QFETCH(bool, whole);
+        // Green above and red and blue below: squeezed to a square, a panel
+        // half as high as it is wide has only the lower half.
+        QImage image(400, 200, QImage::Format_RGB888);
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 400; ++x)
+                image.setPixelColor(x, y, y < 100 ? Qt::green : x < 200 ? Qt::red : Qt::blue);
+        const QString path = m_folder.filePath("wide.png");
+        QVERIFY(image.save(path));
+        SceneTexture texture;
+        const QJsonObject json = QJsonDocument::fromJson(QString("{'image': '%1'%2}").arg(path, fit).replace('\'', '"').toUtf8()).object();
+        QVERIFY(textureFromJson(json, &texture));
+        if (fit.isEmpty())
+            texture.size = 2;
+        // Whichever way the panel faces.
+        for (const QVector3D &scale : {QVector3D(2, 1, 0.02f), QVector3D(0.02f, 1, 2), QVector3D(2, 0.02f, 1)}) {
+            if (fit.contains("front") && scale.z() > 0.02f)
+                continue;
+            const PolyMesh cube = makePrimitive("cube");
+            const auto uvs = textureCoordinates(cube, textureMapping("cube", scale, texture));
+            float low = 1e9f, high = -1e9f, left = 1e9f, right = -1e9f;
+            const int thin = scale.x() < 0.1f ? 0 : scale.y() < 0.1f ? 1 : 2;
+            for (int f = 0; f < cube.faces.size(); ++f) {
+                if (std::abs(faceNormal(cube, f)[thin]) < 0.5f)
+                    continue;
+                for (const QVector2D &uv : uvs[f])
+                    low = std::min(low, uv.y()), high = std::max(high, uv.y()), left = std::min(left, uv.x()), right = std::max(right, uv.x());
+            }
+            QCOMPARE(right - left, 1.0f);
+            QCOMPARE(high - low, whole ? 1.0f : 0.5f);
+        }
+    }
+
+    // Fitted once, the picture is the right way round from both sides, and
+    // stays on its panel in a trace, the plain render and an export.
+    void aPictureFitsAFace() {
+        const QString image = halves("poster.png", Qt::red, Qt::blue, {400, 200});
+        Backend backend;
+        QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'Poster', 'scale': [0.02, 1, 2], 'color': '#ffffff', 'emission': 1,"
+                                       "  'texture': {'image': '%1', 'fit': 'face'}},"
+                                       " {'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [4, 0, 0], 'rotation': [0, 90, 0], 'fov': 30}]").arg(image)));
+        for (const float side : {1.0f, -1.0f}) {
+            QVERIFY(apply(backend, QString("[{'op': 'set', 'object': 'Camera', 'position': [%1, 0, 0], 'rotation': [0, %2, 0]}]").arg(4 * side).arg(90 * side)));
+            const Traced picture = trace(backend, 16);
+            QVERIFY(picture.at(0.35, 0.5).x() > 0.9f && picture.at(0.35, 0.5).z() < 0.1f);
+            QVERIFY(picture.at(0.65, 0.5).z() > 0.9f && picture.at(0.65, 0.5).x() < 0.1f);
+            const QImage drawn = plain(backend);
+            if (!drawn.isNull()) {
+                QVERIFY(drawn.pixelColor(56, 60).red() > 200 && drawn.pixelColor(56, 60).blue() < 90);
+                QVERIFY(drawn.pixelColor(104, 60).blue() > 200 && drawn.pixelColor(104, 60).red() < 90);
+            }
+        }
+        const QString usd = m_folder.filePath("poster.usda");
+        QVERIFY(run({"export", backend.filePath().isEmpty() && !backend.saveAs(m_folder.filePath("p.omablend")) ? QString() : backend.filePath(),
+                     usd, "--json"}).value("ok").toBool());
+        QFile file(usd);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray text = file.readAll();
+        QVERIFY(text.contains("inputs:wrapS = \"clamp\"") && !text.contains("\"repeat\""));
+        const QByteArray glb = glbBytes(backend.objects());
+        const QJsonArray samplers = glbJson(glb).value("samplers").toArray();
+        QCOMPARE(samplers.size(), 2);
+        QCOMPARE(samplers[1].toObject().value("wrapS").toInt(), 33071);
+    }
+
+    // A picture newly put on something keeps its proportions; a file that
+    // says nothing means what it always did.
+    void aNewTextureKeepsItsPicturesProportions() {
+        const QString image = halves("new.png", Qt::red, Qt::blue, {40, 20});
+        Backend backend;
+        QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'A', 'texture': {'image': '%1'}},"
+                                       " {'op': 'add', 'kind': 'cube', 'name': 'B', 'texture': {'image': 'builtin:wood'}},"
+                                       " {'op': 'add', 'kind': 'cube', 'name': 'C', 'texture': {'image': '%1', 'fit': 'stretch'}}]").arg(image)));
+        QCOMPARE(backend.objects()[0].material.texture.fit, TextureFit::Keep);
+        QCOMPARE(backend.objects()[1].material.texture.fit, TextureFit::Stretch);
+        QCOMPARE(backend.objects()[2].material.texture.fit, TextureFit::Stretch);
+        QVERIFY(!textureToJson(backend.objects()[2].material.texture).contains("fit"));
+        QCOMPARE(textureToJson(backend.objects()[0].material.texture).value("fit").toString(), QString("keep"));
+        const QString said = textureText(textureReport(backend.objects()[2].material.texture, m_folder.path()));
+        QVERIFY2(said.contains("40 x 20 pixels stretched to a square"), qPrintable(said));
+        QString why;
+        QVERIFY(!apply(backend, QString("[{'op': 'set', 'object': 'A', 'texture': {'image': '%1', 'fit': 'face', 'size': 2}}]").arg(image), &why));
+        QVERIFY2(why.contains("leave one of them out"), qPrintable(why));
+        // In the window, choosing a side takes the size away.
+        const int id = backend.objects()[0].id;
+        QVERIFY(backend.setTextureField({id}, "size", 2));
+        QVERIFY(backend.setTextureField({id}, "fit", "face"));
+        QCOMPARE(backend.objects()[0].material.texture.size, 0.0f);
     }
 };
 

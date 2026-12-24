@@ -148,6 +148,17 @@ An object with a mesh may carry a `"texture"`, an image on its surface:
   across. Leave it out for the builtin's own size.
 - `"rotation"`: degrees the image turns on the surface; `90` turns wood's
   grain the other way.
+- `"fit"`: how the image lies. For a poster, a screen, a label or a book
+  cover use `"face"`: the picture exactly once over the object's broadest
+  side, whichever way that faces, with no `size` to work out. `"front"`,
+  `"top"` or `"side"` name the side instead (across Z, Y or X). Give the
+  object the picture's proportions (`describe` says its `pixels`) or it is
+  stretched to the side. The opposite side shows it too, unmirrored.
+  `"keep"` repeats it in tiles `size` wide, as high as the picture's
+  proportions make them; `edit` writes it for a file's image that names no
+  fit. `"stretch"` makes every tile a square: it is what a file without a
+  `fit` means, so scenes from before look as they did, and `describe` says
+  when it squeezes a picture that isn't square.
 
 Coordinates are made from the shape: a sphere, and the side of a cylinder
 or cone, are wrapped; every other face takes the image straight on from the

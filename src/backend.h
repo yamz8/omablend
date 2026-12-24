@@ -586,8 +586,8 @@ public:
     // one's texture: "image" (a path or builtin, or "" to remove the
     // texture), "normal" and "roughness" (a path or builtin, "" for none or
     // the builtin's own), "size" (scene units a tile, 0 for the image's own)
-    // or "rotation" (degrees); an object with no texture takes one only from
-    // its image. chooseTextureImage() asks for the field's image through the
+    // "rotation" (degrees) or "fit" (see texturefit.h); an object with no
+    // texture takes one only from its image. chooseTextureImage() asks for the field's image through the
     // file dialog and sets it on the selected meshes; it finishes as
     // "texture".
     Q_INVOKABLE bool setTexture(const QList<int> &ids, const QVariant &texture);

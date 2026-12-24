@@ -59,6 +59,9 @@ Status probe(const QString &path);
 // maxUploadSide, as 32-bit RGBA. A builtin is made at its own size. A null
 // image with *status saying why when it can't be had.
 QImage load(const QString &path, Status *status = nullptr);
+// How large the image is, the right way up, without decoding it: empty for
+// one that can't be read. Remembered until the file changes.
+QSize sizeOf(const QString &path);
 // Says that the file at one path has just been copied to another, so that
 // what was decoded of it serves for both.
 void copied(const QString &from, const QString &to);

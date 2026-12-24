@@ -152,6 +152,7 @@ private:
     // What the file calls a material's images, empty for none.
     struct Maps {
         QString color, normal, roughness;
+        bool once = false; // Not repeated.
         bool any() const { return !color.isEmpty() || !normal.isEmpty() || !roughness.isEmpty(); }
     };
     struct Material {
@@ -360,7 +361,8 @@ void Writer::arrange() {
             found = byId.insert(id, int(m_materials.size()));
             Material made{row, freeOf(QStringLiteral("Material_") + plainName(id, QStringLiteral("0")), &materials), {}};
             if (const SceneTexture &texture = object.material.texture; texture.isSet())
-                made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap())};
+                made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap()),
+                             liesOnce(texture.fit)};
             m_materials << made;
         }
         node.material = *found;
@@ -413,13 +415,15 @@ std::optional<TextureMapping> Writer::mappingOf(const SceneObject &object, const
     if (!maps.any())
         return std::nullopt;
     TextureMapping mapping = textureMapping(object.kind, object.scale, object.material.texture);
-    if (ownTextureCoordinates(mesh)) {
+    if (laidByItsOwn(mesh, mapping.fit)) {
         if (mapping.size == 1 && mapping.rotation == 0)
             return std::nullopt;
         // These don't matter to it.
         mapping.kind.clear();
         mapping.scale = {1, 1, 1};
         mapping.upright = false;
+        mapping.fit = TextureFit::Stretch;
+        mapping.proportion = 1;
     }
     return mapping;
 }
@@ -603,8 +607,9 @@ void Writer::image(int depth, const Material &material, const char *name, const 
     line(depth + 1, "asset inputs:file = @" + file.toUtf8() + '@');
     line(depth + 1, QByteArray("token inputs:sourceColorSpace = \"") + space + '"');
     line(depth + 1, "float2 inputs:st.connect = </Scene/Materials/" + material.name + "/Coordinates.outputs:result>");
-    line(depth + 1, "token inputs:wrapS = \"repeat\"");
-    line(depth + 1, "token inputs:wrapT = \"repeat\"");
+    const QByteArray wrap = material.maps.once ? "\"clamp\"" : "\"repeat\"";
+    line(depth + 1, "token inputs:wrapS = " + wrap);
+    line(depth + 1, "token inputs:wrapT = " + wrap);
     varying(depth + 1, "float4 inputs:scale", material.row, scale);
     // A normal map's 0 to 1 stands for -1 to 1.
     if (qstrcmp(name, "Normal") == 0)

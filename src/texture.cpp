@@ -45,6 +45,19 @@ bool SceneTexture::upright() const {
     return !name.isEmpty() && builtinimages::upright(name);
 }
 
+float SceneTexture::proportion() const {
+    const QSize pixels = fit == TextureFit::Keep ? sceneimage::sizeOf(image) : QSize();
+    return pixels.isEmpty() ? 1.0f : float(pixels.width()) / float(pixels.height());
+}
+
+QJsonValue newTexture(const QJsonValue &value) {
+    QJsonObject json = value.toObject();
+    if (json.isEmpty() || json.contains("fit") || sceneimage::isBuiltin(json.value("image").toString()))
+        return value;
+    json.insert("fit", textureFitName(TextureFit::Keep));
+    return json;
+}
+
 QJsonObject textureToJson(const SceneTexture &texture, const QString &folder) {
     QJsonObject json{{"image", sceneimage::relative(texture.image, folder)}};
     if (!texture.normal.isEmpty())
@@ -55,6 +68,8 @@ QJsonObject textureToJson(const SceneTexture &texture, const QString &folder) {
         json.insert("size", shortest(texture.size));
     if (texture.rotation != 0)
         json.insert("rotation", shortest(texture.rotation));
+    if (texture.fit != TextureFit::Stretch)
+        json.insert("fit", textureFitName(texture.fit));
     return json;
 }
 
@@ -70,7 +85,7 @@ bool textureFromJson(const QJsonValue &value, SceneTexture *texture, QString *ke
     if (!value.isObject())
         return fail({}, "texture must be an object like {\"image\": \"builtin:wood\"}, or null for none");
     const QJsonObject json = value.toObject();
-    static const QStringList known{"image", "normal", "roughness", "size", "rotation"};
+    static const QStringList known{"image", "normal", "roughness", "size", "rotation", "fit"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (!known.contains(it.key()))
             return fail(it.key(), QString("texture has no field \"%1\"; it takes %2").arg(it.key(), known.join(", ")));
@@ -104,6 +119,15 @@ bool textureFromJson(const QJsonValue &value, SceneTexture *texture, QString *ke
             return fail("rotation", "texture.rotation must be degrees from -360 to 360");
         read.rotation = float(number);
     }
+    if (json.contains("fit")) {
+        const qsizetype fit = textureFitNames().indexOf(json.value("fit").toString());
+        if (fit < 0)
+            return fail("fit", "texture.fit must be one of " + textureFitNames().join(", "));
+        read.fit = TextureFit(fit);
+        if (liesOnce(read.fit) && json.contains("size"))
+            return fail("size", QString("texture.size has no meaning with the fit \"%1\", which lays the image once over that side "
+                                        "of the object: leave one of them out").arg(textureFitName(read.fit)));
+    }
     *texture = read;
     return true;
 }
@@ -132,7 +156,10 @@ QVariantMap textureMap(const SceneTexture &texture) {
             {"roughness", texture.roughnessMap()},
             {"size", texture.tileSize()},
             {"rotation", texture.rotation},
-            {"upright", texture.upright()}};
+            {"upright", texture.upright()},
+            {"fit", int(texture.fit)},
+            {"proportion", texture.proportion()},
+            {"once", liesOnce(texture.fit)}};
 }
 
 QVariantMap textureFields(const SceneTexture &texture) {
@@ -144,6 +171,8 @@ QVariantMap textureFields(const SceneTexture &texture) {
             {"size", texture.tileSize()},
             {"sizeGiven", texture.size > 0},
             {"rotation", texture.rotation},
+            {"fit", textureFitName(texture.fit)},
+            {"once", liesOnce(texture.fit)},
             {"builtin", sceneimage::builtinName(texture.image)}};
 }
 
@@ -185,6 +214,9 @@ QJsonValue textureReport(const SceneTexture &texture, const QString &folder) {
     }
     report.insert("size", shortest(texture.tileSize()));
     report.insert("rotation", shortest(texture.rotation));
+    report.insert("fit", textureFitName(texture.fit));
+    const QSize pixels = sceneimage::sizeOf(texture.image);
+    report.insert("pixels", pixels.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray{pixels.width(), pixels.height()}));
     report.insert("missing", missing);
     return report;
 }
@@ -197,7 +229,17 @@ QString textureText(const QJsonValue &value) {
     for (const char *field : {"normal", "roughness"})
         if (report.value(field).isString())
             maps << field;
-    QString text = QString("texture %1, tile %2").arg(report.value("image").toString()).arg(report.value("size").toDouble());
+    const QString fit = report.value("fit").toString();
+    const QJsonArray pixels = report.value("pixels").toArray();
+    const bool square = pixels.size() < 2 || pixels[0] == pixels[1];
+    QString text = "texture " + report.value("image").toString();
+    if (fit == "stretch" || fit == "keep")
+        text += QString(", tile %1").arg(report.value("size").toDouble());
+    else
+        text += fit == "face" ? QString(", once over its broadest side") : QString(", once over its %1").arg(fit);
+    if (!square)
+        text += QString(", %1 x %2 pixels%3").arg(pixels[0].toInt()).arg(pixels[1].toInt())
+                    .arg(fit == "stretch" ? QString(" stretched to a square (\"fit\": \"keep\" keeps its proportions)") : QString());
     if (report.value("rotation").toDouble() != 0)
         text += QString(" turned %1").arg(report.value("rotation").toDouble());
     if (!maps.isEmpty())

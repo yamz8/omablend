@@ -41,7 +41,7 @@ QVector<Field> lookFields() {
         {"ior", Type::Number, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, "mesh; how strongly glass bends light: water 1.33, glass 1.5 (default), diamond 2.4"},
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
         {"texture", Type::Texture, 0, 0,
-         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\"}; "
+         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"}; "
          "null removes it"},
         {"visible", Type::Bool, 0, 0, "default true"},
         {"strength", Type::Number, 0, maxStrength, "light; sun default 1, point and spot 4"},
@@ -431,7 +431,7 @@ QString typeText(const Field &field) {
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
-    case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
+    case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"} or null";
     case Type::Points2: return "[[x, y], ...]";
     case Type::Points3: return "[[x, y, z], ...]";
     case Type::FontName: return "\"family\"";
@@ -454,8 +454,8 @@ QString typeText(const Field &field) {
 // What a texture takes, after why one was refused.
 QString textureHelp() {
     return QString(". A texture is {\"image\": \"builtin:wood\"} or {\"image\": \"photos/oak.png\"} (relative to the scene's "
-                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile) and \"rotation\" "
-                   "(degrees) optional; the builtins are %1")
+                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile), \"rotation\" "
+                   "(degrees) and \"fit\" (stretch, keep, face, front, top or side) optional; the builtins are %1")
         .arg(builtinimages::names().join(", "));
 }
 
@@ -545,7 +545,9 @@ QString opsReference() {
           << "Textures: \"texture\": {\"image\": ..., \"normal\": ..., \"roughness\": ..., \"size\": 1, \"rotation\": 0} on add or set,"
           << "null removes it. The image multiplies the colour (set the colour \"#ffffff\" to see it as it is); size is the"
           << "scene units one tile covers, whatever the object's scale. A path is a local file, relative to the scene's"
-          << "folder; or a builtin pattern, which needs no file and brings its own normal and roughness maps:";
+          << "folder; its tiles keep its proportions (\"fit\": \"keep\"). \"fit\": \"face\" instead lays it exactly once over the"
+          << "object's broadest side, for a poster or a screen, and front, top or side name the side. Or a builtin pattern,"
+          << "which needs no file and brings its own normal and roughness maps:";
     for (const QString &name : builtinimages::names())
         lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
     lines << "  e.g. {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";

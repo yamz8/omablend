@@ -16,6 +16,8 @@ TextureMapping textureMapping(const QString &kind, const QVector3D &scale, const
     mapping.size = texture.tileSize();
     mapping.rotation = texture.rotation;
     mapping.upright = texture.upright();
+    mapping.fit = texture.fit;
+    mapping.proportion = texture.proportion();
     return mapping;
 }
 

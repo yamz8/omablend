@@ -99,16 +99,18 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         const SceneTexture &texture = surface.texture;
         bool textured = false;
         if (texture.isSet()) {
+            // One laid once isn't repeated past its edges.
+            const QString clamp = liesOnce(texture.fit) ? "-clamp on " : "";
             const QString image = place(texture.image);
             textured = !image.isEmpty();
             if (textured)
-                mtl += "map_Kd " + image + "\n";
+                mtl += "map_Kd " + clamp + image + "\n";
             if (textured && surface.emission > 0)
-                mtl += "map_Ke " + image + "\n";
+                mtl += "map_Ke " + clamp + image + "\n";
             if (const QString normal = place(texture.normalMap()); !normal.isEmpty())
-                mtl += "map_Bump " + normal + "\n";
+                mtl += "map_Bump " + clamp + normal + "\n";
             if (const QString rough = place(texture.roughnessMap()); !rough.isEmpty())
-                mtl += "map_Pr " + rough + "\n";
+                mtl += "map_Pr " + clamp + rough + "\n";
         }
 
         // Scale, then rotate, then translate, as Qt Quick 3D's Node does.

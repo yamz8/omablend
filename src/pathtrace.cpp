@@ -60,19 +60,20 @@ namespace {
 
 using namespace parts;
 
-// An image on a surface, bilinear and repeating. Each pixel takes many
+// An image on a surface, bilinear, repeating unless it lies there once. Each pixel takes many
 // samples, which is what smooths a floor seen far off.
 class Map {
 public:
     Map() = default;
-    Map(const QString &path, bool srgb) : m_srgb(srgb) {
+    Map(const QString &path, bool srgb, bool once) : m_srgb(srgb), m_once(once) {
         if (!path.isEmpty())
             m_image = sceneimage::load(path).convertToFormat(QImage::Format_RGBA8888);
     }
     bool isSet() const { return !m_image.isNull(); }
     V3 at(float u, float v) const {
         const int w = m_image.width(), h = m_image.height();
-        const float x = (u - std::floor(u)) * w - 0.5f, y = (1 - (v - std::floor(v))) * h - 0.5f;
+        const auto within = [this](float t) { return m_once ? std::clamp(t, 0.0f, 1.0f) : t - std::floor(t); };
+        const float x = within(u) * w - 0.5f, y = (1 - within(v)) * h - 0.5f;
         const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
         const float fx = x - x0, fy = y - y0;
         return mix(mix(texel(x0, y0), texel(x0 + 1, y0), fx), mix(texel(x0, y0 + 1), texel(x0 + 1, y0 + 1), fx), fy);
@@ -87,13 +88,15 @@ private:
             return t;
         }();
         const int w = m_image.width(), h = m_image.height();
-        const uchar *p = m_image.constScanLine((y % h + h) % h) + 4 * ((x % w + w) % w);
+        x = m_once ? std::clamp(x, 0, w - 1) : (x % w + w) % w;
+        y = m_once ? std::clamp(y, 0, h - 1) : (y % h + h) % h;
+        const uchar *p = m_image.constScanLine(y) + 4 * x;
         if (m_srgb)
             return {light[p[0]], light[p[1]], light[p[2]]};
         return V3{float(p[0]), float(p[1]), float(p[2])} * (1 / 255.0f);
     }
     QImage m_image;
-    bool m_srgb = false;
+    bool m_srgb = false, m_once = false;
 };
 
 // The triangles of one mesh. In the scene's own space for most bodies; one
@@ -855,9 +858,9 @@ private:
             m_glass = true;
         }
         if (texture.isSet()) {
-            body.image = Map(texture.image, true);
-            body.normal = Map(texture.normalMap(), false);
-            body.rough = Map(texture.roughnessMap(), false);
+            body.image = Map(texture.image, true, liesOnce(texture.fit));
+            body.normal = Map(texture.normalMap(), false, liesOnce(texture.fit));
+            body.rough = Map(texture.roughnessMap(), false, liesOnce(texture.fit));
         }
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
         rtcReleaseGeometry(geometry);
