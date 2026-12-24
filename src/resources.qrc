@@ -50,6 +50,7 @@
         <file alias="glowdownsample.frag">glowdownsample.frag</file>
         <file alias="glowblur.frag">glowblur.frag</file>
         <file alias="glowcomposite.frag">glowcomposite.frag</file>
+        <file alias="develop.frag">develop.frag</file>
         <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="AskDialog.qml">AskDialog.qml</file>
         <file alias="RecoveryDialog.qml">RecoveryDialog.qml</file>

@@ -19,7 +19,7 @@ struct Session::Inside {};
 Session::Session(int) {}
 Session::~Session() = default;
 bool Session::setScene(const SceneCopy &, const Stopped &) { return false; }
-void Session::look(const Eye &, const QSize &, const QColor &) {}
+void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &) {}
 bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
 QImage Session::picture(bool, const Stopped &) const { return {}; }
@@ -51,6 +51,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "pathlayers.h"
 #include "pathparts.h"
 #include "picking.h"
+#include "exposure.h"
 #include "sceneimage.h"
 #include "studioprobe.h"
 #include "texcoords.h"
@@ -641,7 +642,10 @@ public:
     }
 
     // Where the picture is taken from, before any path is traced.
-    void look(const Eye &eye, const QSize &size, const QColor &background, bool transparent) {
+    void look(const Eye &eye, const QSize &size, const QColor &background, bool transparent, const PictureView &view) {
+        m_gain = float(std::exp2(view.exposure));
+        // Filmic shows light up to 16 times white, which is then not a speck.
+        m_most = (view.filmic ? 4 : 1) / m_gain;
         m_settings.size = size, m_settings.background = background, m_settings.transparent = transparent;
         m_background = transparent ? V3{} : linear(background);
         m_backdropShown = m_visible && !transparent;
@@ -1313,7 +1317,7 @@ private:
             // path is kept from leaving a bright speck.
             const auto add = [&](V3 light, bool seen) {
                 const V3 part = carried * light;
-                const float limit = seen ? 4.0f : 12.0f, most = largest(part);
+                const float limit = (seen ? 4.0f : 12.0f) * m_most, most = largest(part);
                 if (std::isfinite(most))
                     sum += most > limit ? part * (limit / most) : part;
             };
@@ -1451,7 +1455,7 @@ private:
             }
         }
         pixel->light += sum;
-        const double l = std::min(1.0f, luminance(sum));
+        const double l = std::min(1.0f, luminance(sum) * m_gain);
         pixel->squares += l * l;
     }
 
@@ -1478,6 +1482,9 @@ private:
     V3 m_background;
     bool m_glass = false;
     float m_lampRadius = 0.05f;
+    // What the picture's exposure multiplies light by, and how much brighter
+    // or darker than usual the light is that it can show.
+    float m_gain = 1, m_most = 1;
     V3 m_eye, m_right, m_up, m_ahead;
     float m_halfWidth = 1, m_halfHeight = 1, m_lensRadius = 0, m_focus = 1;
 };
@@ -1555,7 +1562,8 @@ private:
 struct Light {
     std::vector<V3> light, albedo, normal;
     double noise = 0; // As Result has it.
-    explicit Light(const Canvas &canvas) {
+    Light(const Canvas &canvas, const PictureView &view) {
+        const float gain = float(std::exp2(view.exposure));
         const std::vector<Pixel> &pixels = canvas.pixels();
         const int done = canvas.done();
         light.resize(pixels.size()), albedo.resize(pixels.size()), normal.resize(pixels.size());
@@ -1565,7 +1573,7 @@ struct Light {
             const Pixel &pixel = pixels[i];
             light[i] = pixel.light * share, albedo[i] = pixel.albedo * share, normal[i] = pixel.normal * share;
             if (pixel.alpha > 0 && done > 1) {
-                const double mean = std::min(1.0f, luminance(light[i]));
+                const double mean = std::min(1.0f, luminance(light[i]) * gain);
                 noise += std::sqrt(std::max(0.0, pixel.squares / done - mean * mean) / (done - 1));
                 ++counted;
             }
@@ -1574,12 +1582,46 @@ struct Light {
     }
 };
 
+// The light by the scene's view (see pictureview.h). Without the filmic curve
+// it is eased as above.
+class Shown {
+public:
+    explicit Shown(const PictureView &view) : m_filmic(view.filmic), m_changes(view.exposure != 0 || view.whiteBalance != PictureView::neutral) {
+        const QMatrix3x3 balance = view.balance();
+        for (int i = 0; i < 3; ++i)
+            m_rows[i] = {balance(i, 0), balance(i, 1), balance(i, 2)};
+    }
+    V3 operator()(V3 light) const {
+        if (m_changes)
+            light = {dot(m_rows[0], light), dot(m_rows[1], light), dot(m_rows[2], light)};
+        return m_filmic ? from(PictureView::filmicOf({light.x, light.y, light.z})) : V3{shown(light.x), shown(light.y), shown(light.z)};
+    }
+
+private:
+    bool m_filmic, m_changes;
+    V3 m_rows[3];
+};
+
+// The exposure that suits the light, but for what glows and the background.
+double exposureFor(const Canvas &canvas, const Light &light, const PictureView &view) {
+    QVector<QVector3D> seen;
+    const size_t step = std::max<size_t>(1, canvas.pixels().size() / 20000);
+    for (size_t i = 0; i < canvas.pixels().size(); i += step) {
+        const Pixel &pixel = canvas.pixels()[i];
+        const float alpha = pixel.alpha / canvas.done();
+        if (alpha > 0.5f && pixel.glow <= 0)
+            seen << QVector3D(light.light[i].x, light.light[i].y, light.light[i].z) / alpha;
+    }
+    return bestExposure(seen, view);
+}
+
 // The light as a picture, and where plain is given, that with what glows and
 // the visible environment replaced by the background.
 QImage develop(const Canvas &canvas, const Light &light, const Settings &settings, int threads, QImage *plain) {
     const int w = settings.size.width(), h = settings.size.height();
     const float share = 1.0f / canvas.done();
     const V3 background = linear(settings.background);
+    const Shown show(settings.view);
     QImage image(w, h, QImage::Format_RGBA8888);
     if (plain)
         *plain = QImage(w, h, QImage::Format_RGBA8888);
@@ -1598,8 +1640,7 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
             if (alpha <= 0) {
                 std::copy(clear, clear + 4, out);
             } else {
-                const V3 straight = light.light[i] * (1 / alpha);
-                V3 seen{shown(straight.x), shown(straight.y), shown(straight.z)};
+                V3 seen = show(light.light[i] * (1 / alpha));
                 if (!settings.transparent)
                     seen = mix(background, seen, alpha);
                 out[0] = byte(toSrgb(seen.x)), out[1] = byte(toSrgb(seen.y)), out[2] = byte(toSrgb(seen.z));
@@ -1644,7 +1685,7 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
         result.problem = tracer.problem;
         return result;
     }
-    tracer.look(eye, settings.size, settings.background, settings.transparent);
+    tracer.look(eye, settings.size, settings.background, settings.transparent, settings.view);
     albedoTable(); // Made before the threads all want it.
     if (tracer.hasSheen())
         sheenTable();
@@ -1667,7 +1708,7 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
             return result;
     }
 
-    Light light(canvas);
+    Light light(canvas, settings.view);
     result.noise = light.noise;
     if (settings.denoise)
         result.denoised = Cleaner().clean(light.light, light.albedo, light.normal, settings.size, false, settings.stopped);
@@ -1698,7 +1739,12 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
         passes.count();
     }
 
-    result.image = develop(canvas, light, settings, threads, &result.withoutGlow);
+    result.bestExposure = exposureFor(canvas, light, settings.view);
+    Settings developed = settings;
+    if (settings.autoExposure)
+        developed.view.exposure = result.bestExposure;
+    result.exposure = developed.view.exposure;
+    result.image = develop(canvas, light, developed, threads, &result.withoutGlow);
     result.samples = canvas.done();
     result.seconds = timer.elapsed() / 1000.0;
     return result;
@@ -1737,9 +1783,10 @@ bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) {
     return true;
 }
 
-void Session::look(const Eye &eye, const QSize &size, const QColor &background) {
+void Session::look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view) {
+    m->settings.view = view;
     m->settings.size = size, m->settings.background = background, m->settings.transparent = background.alpha() < 255;
-    m->tracer->look(eye, size, background, m->settings.transparent);
+    m->tracer->look(eye, size, background, m->settings.transparent, view);
     m->canvas = Canvas(size);
 }
 
@@ -1747,7 +1794,7 @@ bool Session::add(int paths, const Stopped &stopped) { return m->canvas.add(*m->
 int Session::samples() const { return m->canvas.done(); }
 
 QImage Session::picture(bool quick, const Stopped &stopped) const {
-    Light light(m->canvas);
+    Light light(m->canvas, m->settings.view);
     m->cleaner.clean(light.light, light.albedo, light.normal, m->settings.size, quick, stopped);
     if (isStopped(stopped))
         return {};

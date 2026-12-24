@@ -33,6 +33,11 @@ QVariantMap Backend::shadowFit() const {
     return m_shadowFit;
 }
 
+bool Backend::showsGlass() const {
+    return std::any_of(m_objects.cbegin(), m_objects.cend(),
+                       [](const SceneObject &object) { return object.hasMesh() && object.material.transmission > 0; });
+}
+
 // Called once rows have come or gone. The active camera may be another by it,
 // which is said of its row, and whoever is still to hear of the rows would
 // take that for a row they don't know.
@@ -216,6 +221,30 @@ void Backend::setRenderSettings(const RenderSettings &settings) {
     const Snapshot before = snapshot();
     restoreRender(next);
     record(before);
+}
+
+QVariantMap Backend::pictureViewMap() const {
+    const PictureView &view = m_render.view;
+    const QMatrix3x3 balance = view.balance();
+    const auto row = [&](int at) { return QVector3D(balance(at, 0), balance(at, 1), balance(at, 2)); };
+    return {{"exposure", view.exposure}, {"view", viewName(view.filmic)}, {"whiteBalance", view.whiteBalance},
+            {"plain", view.isPlain()},   {"filmic", view.filmic},         {"red", row(0)},
+            {"green", row(1)},           {"blue", row(2)}};
+}
+
+void Backend::setPictureView(const QVariantMap &changes) {
+    RenderSettings next = m_render;
+    const auto number = [&](const char *key, double low, double high, double *to) {
+        bool ok = false;
+        const double value = changes.value(key).toDouble(&ok);
+        if (ok && std::isfinite(value))
+            *to = std::clamp(value, low, high);
+    };
+    number("exposure", -PictureView::maxExposure, PictureView::maxExposure, &next.view.exposure);
+    number("whiteBalance", PictureView::coolest, PictureView::warmest, &next.view.whiteBalance);
+    if (changes.contains("view"))
+        viewFromName(changes.value("view").toString(), &next.view.filmic);
+    setRenderSettings(next);
 }
 
 QVariantMap Backend::environmentMap() const {

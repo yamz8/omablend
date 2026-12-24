@@ -114,6 +114,12 @@ QJsonObject renderToJson(const RenderSettings &render) {
         json.insert("background", colorName(render.background));
     if (render.transparent)
         json.insert("transparent", true);
+    if (render.view.exposure != 0)
+        json.insert("exposure", render.view.exposure);
+    if (render.view.filmic)
+        json.insert("view", viewName(true));
+    if (render.view.whiteBalance != PictureView::neutral)
+        json.insert("whiteBalance", render.view.whiteBalance);
     return json;
 }
 
@@ -147,6 +153,23 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
             return false;
         }
         render->transparent = json.value("transparent").toBool();
+    }
+    const auto number = [&](const char *name, double low, double high, double *to) {
+        const QJsonValue given = json.value(QLatin1String(name));
+        if (given.isUndefined())
+            return true;
+        *field = name;
+        if (!given.isDouble() || !(given.toDouble() >= low && given.toDouble() <= high))
+            return false;
+        *to = given.toDouble();
+        return true;
+    };
+    if (!number("exposure", -PictureView::maxExposure, PictureView::maxExposure, &render->view.exposure)
+        || !number("whiteBalance", PictureView::coolest, PictureView::warmest, &render->view.whiteBalance))
+        return false;
+    if (json.contains("view") && !viewFromName(json.value("view").toString(), &render->view.filmic)) {
+        *field = "view";
+        return false;
     }
     return true;
 }

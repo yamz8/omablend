@@ -321,8 +321,11 @@ Lights, cameras and the environment are left out of every export.
 #### Lighting that works the first time
 
 A render shows each surface as its own colour times the light falling on
-it, clipped at white, with no tonemapping to soften it: a white surface is
-full white at a brightness of 1, and anything over that is lost. The light
+it. In a scene whose `view` is `standard` (any file that doesn't say) that is
+clipped at white: a white surface is full white at a brightness of 1, and
+anything over that is lost. A new scene is `filmic`: the same up to 0.4, and
+above that easing toward white, which takes a light of 16 (see "The
+picture" below). The light
 on a surface adds up from every light that reaches it:
 
 - a sun gives 0.96 × strength;
@@ -374,11 +377,39 @@ background and what glows. More than 2% blown out is too bright, and it
 adds a sentence saying so: lower the strongest light that falls on the
 white parts (halving it is a good step). `--json` has the same under
 `exposure`: `blownOut`, `black`, `brightness`, `counted` (the share that
-isn't background), `verdict` (`ok`, `too bright`, `too dark`) and `advice`.
+isn't background), `verdict` (`ok`, `too bright`, `too dark`), `advice`, `stops`
+(the exposure used) and, when it isn't ok, `recommendedStops`: the `exposure`
+that would put it right.
 
 The render's settings sit at the root, all optional: `"render": {"width":
 1920, "height": 1080, "background": "#404040", "transparent": false}`
 (sizes 16 to 4096; a transparent background leaves the PNG's alpha clear).
+
+#### The picture: exposure, highlights and white balance
+
+Three more fields of `render` say how the scene's light becomes a picture,
+the same in the window's material and traced views, a plain or traced render
+and every frame of a video. `edit`'s `scene` operation sets them:
+`{"op": "scene", "exposure": 1.5, "view": "filmic", "whiteBalance": 3200}`.
+
+- `exposure`: stops, -10 to 10 (default 0). Each doubles or halves the light,
+  so 1 is twice as bright. When a picture is well lit but too dark or bright as
+  a whole, change this and leave the lights alone.
+- `view`: `filmic` lets highlights roll off, so a bright lamp or a window
+  keeps its shape and colour rather than ending in flat white; colours in
+  ordinary light (up to 0.4 of full white, `#aaaaaa`) are exactly as given. A
+  white card in a light of 1 is `#dadada`. `edit --new` and the window's new
+  scenes write it. `standard`, what a file without the field means, is as
+  scenes always looked; turn an old one to `filmic` if its highlights burn out.
+- `whiteBalance`: the temperature in kelvin of the light that comes out
+  white, 2000 to 12000 (default 6500, daylight). In a room lit by warm lamps,
+  3200 to 4500 takes the orange out; above 6500 warms the picture.
+
+**Let it be found**: `render --exposure auto` finds the stops that suit the
+picture, draws it with them and says which, changing nothing in the scene;
+keep them with the `scene` operation. In a video the first frame's serve for
+all. `--exposure 1.5` tries a number. The background colour stays exactly as
+chosen whatever these are, and `--passes` keeps the light as it was.
 
 #### The environment: studio, sky or image
 

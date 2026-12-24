@@ -355,6 +355,56 @@ ColumnLayout {
                 backend.setRenderTransparent(checked)
             }
         }
+        // How the light becomes a picture (see pictureview.h).
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                spacing: 4
+                Caption { text: qsTr("Exposure (stops)") }
+                PropertyField {
+                    objectName: "exposureField"
+                    Layout.fillWidth: true
+                    keyHome: stage.keyHome
+                    shown: stage.format(backend.pictureView.exposure, 2, translator.language)
+                    onCommit: (id, text) => {
+                        const number = stage.parse(text)
+                        if (!isNaN(number))
+                            backend.setPictureView({exposure: number})
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                spacing: 4
+                Caption { text: qsTr("White balance (K)") }
+                PropertyField {
+                    objectName: "whiteBalanceField"
+                    Layout.fillWidth: true
+                    keyHome: stage.keyHome
+                    shown: String(Math.round(backend.pictureView.whiteBalance))
+                    onCommit: (id, text) => {
+                        const number = stage.parse(text)
+                        if (!isNaN(number))
+                            backend.setPictureView({whiteBalance: number})
+                    }
+                }
+            }
+        }
+        Switch {
+            objectName: "filmicSwitch"
+            Layout.fillWidth: true
+            padding: 0
+            text: qsTr("Soft highlights (filmic)")
+            checked: backend.pictureView.filmic === true
+            onToggled: {
+                stage.keyHome.forceActiveFocus()
+                backend.setPictureView({view: checked ? "filmic" : "standard"})
+            }
+        }
         Caption {
             Layout.fillWidth: true
             wrapMode: Text.Wrap

@@ -44,6 +44,10 @@ struct Settings {
     int bounces = 8;
     bool denoise = true;
     QColor background = "#404040";
+    // How the light is made into the picture; the passes keep the light.
+    PictureView view;
+    // Finds the exposure itself, whatever the view's, and says it in Result.
+    bool autoExposure = false;
     bool transparent = false;
     // Whether to say what each pixel shows too (see renderpasses.h).
     bool passes = false;
@@ -68,6 +72,9 @@ struct Result {
     // share of full white, over the pixels that aren't background.
     double noise = 0;
     bool denoised = false;
+    // The exposure the picture has, and what would suit it (see
+    // bestExposure()).
+    double exposure = 0, bestExposure = 0;
     // Empty unless they were asked for.
     RenderPasses passes;
     QString problem;

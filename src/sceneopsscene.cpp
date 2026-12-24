@@ -53,6 +53,12 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
         color(op.value("background"), &render.background);
     if (op.contains("transparent"))
         render.transparent = op.value("transparent").toBool();
+    if (op.contains("exposure"))
+        render.view.exposure = op.value("exposure").toDouble();
+    if (op.contains("whiteBalance"))
+        render.view.whiteBalance = op.value("whiteBalance").toDouble();
+    if (op.contains("view"))
+        viewFromName(op.value("view").toString(), &render.view.filmic);
     if (op.contains("environment")) {
         // The whole environment, as the file has it; its image read from
         // the scene's folder, and there now.

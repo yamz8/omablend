@@ -261,6 +261,9 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
     setting("height", before.render.height, after.render.height);
     setting("background", before.render.background.name(), after.render.background.name());
     setting("transparent", before.render.transparent, after.render.transparent);
+    setting("exposure", before.render.view.exposure, after.render.view.exposure);
+    setting("view", viewName(before.render.view.filmic), viewName(after.render.view.filmic));
+    setting("whiteBalance", before.render.view.whiteBalance, after.render.view.whiteBalance);
     if (!(before.render.environment == after.render.environment))
         scene.insert("environment", QJsonObject{{"from", before.render.environment.kind}, {"to", after.render.environment.kind}});
     setting("first", before.timing.first, after.timing.first);

@@ -277,7 +277,10 @@ int check(const QStringList &arguments) {
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
                                       {"background", backend.renderBackground().name()},
-                                      {"transparent", backend.renderTransparent()}}},
+                                      {"transparent", backend.renderTransparent()},
+                                      {"exposure", backend.renderSettings().view.exposure},
+                                      {"view", viewName(backend.renderSettings().view.filmic)},
+                                      {"whiteBalance", backend.renderSettings().view.whiteBalance}}},
                {"animation", QJsonObject{{"first", timing.first},
                                          {"last", timing.last},
                                          {"fps", timing.fps},
@@ -572,6 +575,7 @@ int importModel(const QStringList &arguments) {
     if (QFileInfo::exists(output) && !command.parser.isSet("force"))
         return refuse(output + " exists; pass --force to replace it.");
     Backend backend;
+    backend.newScene();
     if (!backend.importModel(input))
         return refuse(backend.error());
     QDir().mkpath(QFileInfo(output).absolutePath());
@@ -656,6 +660,9 @@ int render(const QStringList &arguments) {
                     "A PNG's exposure follows: the share blown out to white and the share black, and the mean "
                     "brightness, leaving out the background and what glows, with a sentence on what to do when "
                     "more than 2% is blown out (or a quarter is black). --json has them under \"exposure\".\n\n"
+                    "--exposure auto finds the stops that suit the picture and draws it with them, saying which; "
+                    "--exposure 1.5 draws it so. Neither changes the scene: keep one with "
+                    "{\"op\": \"scene\", \"exposure\": 1.5}.\n\n"
                     "An animated scene renders the frame it opens on, or another with --frame N. --frames renders "
                     "the scene's whole frame range, or the range given (--frames 1-48), a PNG per frame named after "
                     "the output: shot.png writes shot-0001.png, shot-0002.png and on. An output ending in .mp4, or "
@@ -680,6 +687,7 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of A-B", "A-B"});
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
     command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
+    command.parser.addOption({"exposure", "Expose by N stops rather than the scene's own, or find what suits it: auto", "N|auto"});
     command.parser.addOption({"traced", "Follow light through the scene, on the processor: slower, and true to life"});
     command.parser.addOption({"samples", "Paths per pixel of a traced render (128 unless given)", "N"});
     command.parser.addOption({"seconds", "Stop each traced picture after about this long", "S"});
@@ -706,6 +714,15 @@ int render(const QStringList &arguments) {
         frame = command.parser.value("frame").toInt(&number);
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
+    }
+    const QString exposureText = command.parser.value("exposure");
+    const bool autoExposure = exposureText == "auto";
+    double stops = 0;
+    if (command.parser.isSet("exposure") && !autoExposure) {
+        bool number = false;
+        stops = exposureText.toDouble(&number);
+        if (!number || !(std::abs(stops) <= PictureView::maxExposure))
+            return fail(QString("--exposure takes stops from -%1 to %1, or auto.").arg(PictureView::maxExposure));
     }
     const bool traced = command.parser.isSet("traced");
     PathTrace::Settings trace;
@@ -763,6 +780,9 @@ int render(const QStringList &arguments) {
                               .arg(RenderSettings::maxSize));
         backend.setRenderSize(width, height);
     }
+    // For this run: the file keeps its own.
+    if (command.parser.isSet("exposure") && !autoExposure)
+        backend.setPictureView({{"exposure", stops}});
     // Everything that can be known without drawing is said before the
     // first frame is drawn, the GPU last: it is the one only drawing tells.
     // The window's own advice is about keys; here it is about the file.
@@ -786,6 +806,8 @@ int render(const QStringList &arguments) {
     trace.size = QSize(backend.renderWidth(), backend.renderHeight());
     trace.background = backend.renderBackground();
     trace.transparent = backend.renderTransparent();
+    trace.view = backend.renderSettings().view;
+    trace.autoExposure = autoExposure;
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
     // The scene as it shows now, traced.
     const auto drawTraced = [&](bool tell) {
@@ -806,6 +828,22 @@ int render(const QStringList &arguments) {
         });
     };
 
+    // The exposure that suits the scene as it shows now, by the plain render:
+    // a frame of drawing, several stops darker so that what is too bright in
+    // the picture is still told apart, and with nothing that glows in it.
+    const auto exposureThatSuits = [&](OffscreenRenderer &renderer) {
+        PictureView darker = backend.renderSettings().view;
+        const double measured = -4;
+        SceneError::Kind problem = SceneError::None;
+        QString detail;
+        const QImage image = renderer.render(QSize(backend.renderWidth(), backend.renderHeight()),
+                                             {{"glowOff", true}, {"backdropOff", true}, {"exposureOffset", measured - darker.exposure}},
+                                             &problem, &detail);
+        darker.exposure = measured;
+        return bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), darker), darker);
+    };
+    const QVariantMap asItIs{{"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}};
+
     if (frames || video) {
         // The frames one by one through one offscreen window, written as
         // AnimationRender writes the window's.
@@ -820,6 +858,10 @@ int render(const QStringList &arguments) {
             QImage image;
             if (traced) {
                 const PathTrace::Result result = drawTraced(false);
+                // The first frame's serves for all, or the picture would
+                // pulse as things move.
+                trace.view.exposure = result.exposure;
+                trace.autoExposure = false;
                 image = result.image;
                 detail = result.problem;
                 const QString beside = framePath(passesPath, at);
@@ -832,7 +874,9 @@ int render(const QStringList &arguments) {
                     }
                 }
             } else {
-                image = renderer.render(&problem, &detail);
+                if (autoExposure && at == first)
+                    backend.setPictureView({{"exposure", exposureThatSuits(renderer)}});
+                image = renderer.render(QSize(backend.renderWidth(), backend.renderHeight()), asItIs, &problem, &detail);
             }
             if (image.isNull()) {
                 animation.failFrame(at, problem == SceneError::RenderNeedsGpu ? AnimationRender::NeedsGpu
@@ -883,6 +927,7 @@ int render(const QStringList &arguments) {
                                {"height", size.height()},
                                {"camera", camera},
                                {"lights", backend.sceneLit() ? "scene" : "studio"},
+                               {"exposure", QJsonObject{{"stops", traced ? trace.view.exposure : backend.renderSettings().view.exposure}}},
                                {"written", QJsonArray::fromStringList(written)}};
             if (video)
                 result.insert("mp4", QFileInfo(output).absoluteFilePath());
@@ -940,8 +985,12 @@ int render(const QStringList &arguments) {
         tracedResult = drawTraced(true);
         image = tracedResult.image;
         detail = tracedResult.problem;
+        trace.view.exposure = tracedResult.exposure;
     } else {
-        image = renderer.render(&problem, &detail);
+        if (autoExposure)
+            backend.setPictureView({{"exposure", exposureThatSuits(renderer)}});
+        image = renderer.render(QSize(backend.renderWidth(), backend.renderHeight()), asItIs, &problem, &detail);
+        trace.view = backend.renderSettings().view;
     }
     if (problem == SceneError::RenderNeedsGpu)
         return refuse(gpuMessage(detail));
@@ -970,6 +1019,13 @@ int render(const QStringList &arguments) {
         withoutGlow = renderer.render(image.size(), {{"glowOff", glows}, {"backdropOff", backdrop}}, &problem, &detail);
     Exposure exposure = measureExposure(image, backend.renderBackground(), backend.renderTransparent(), withoutGlow);
     exposure.glowLeftOut = glows;
+    exposure.stops = trace.view.exposure;
+    // What would suit it, when it isn't right: a picture that is too bright
+    // doesn't say by how much, so it is measured once more.
+    if (exposure.verdict() != "ok" && exposure.counted > 0)
+        exposure.better = traced                                  ? tracedResult.bestExposure
+                          : exposure.verdict() == "too bright"    ? exposureThatSuits(renderer)
+                                                                  : bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), trace.view, withoutGlow), trace.view);
     const QStringList lights = (backend.sceneLit() ? QStringList{"scene"} : QStringList())
                          + (environment.isStudio() || !imageProblem.isEmpty()
                                 ? (backend.sceneLit() ? QStringList() : QStringList{"studio"})

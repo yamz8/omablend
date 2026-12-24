@@ -25,6 +25,20 @@ Helpers.ExtendedSceneEnvironment {
     // The background when the environment isn't shown behind the scene: the
     // owner's colour, or clear.
     property bool transparent: false
+    // That colour, and how the light is made into a picture: a Backend's
+    // pictureView, or nothing for the light as it is. Without one the frame
+    // is drawn just as it was before there was a choice.
+    property color background: "#404040"
+    property var picture: ({plain: true})
+    property real exposureOffset: 0
+    // Glass bends what is behind it, so it must have the background there to
+    // bend; it is then drawn as the colour the view turns into the right one.
+    property bool glass: false
+    property color glassBackground: background
+    readonly property bool developed: preview && (picture.plain === false || exposureOffset !== 0)
+    readonly property bool backdrop: preview && (setting.visible ?? false)
+    readonly property bool laidUnder: developed && !transparent && !backdrop && !glass
+    clearColor: developed && glass ? glassBackground : background
 
     readonly property string kind: setting.kind ?? "studio"
     readonly property real strength: setting.strength ?? 1
@@ -53,8 +67,8 @@ Helpers.ExtendedSceneEnvironment {
     probeOrientation: Qt.vector3d(0, -rotation, 0)
     // Shown behind the scene in place of the colour, but a clear
     // background stays clear.
-    backgroundMode: transparent ? Q3D.SceneEnvironment.Transparent
-                  : preview && (setting.visible ?? false) ? Q3D.SceneEnvironment.SkyBox
+    backgroundMode: transparent || laidUnder ? Q3D.SceneEnvironment.Transparent
+                  : backdrop ? Q3D.SceneEnvironment.SkyBox
                   : Q3D.SceneEnvironment.Color
 
     // The glow: an EmissionGlow's effect, which the View3D makes and hands
@@ -62,7 +76,13 @@ Helpers.ExtendedSceneEnvironment {
     // off: it works from the finished picture, so it can't tell an
     // emissive object from a brightly lit one (see EmissionGlow.qml).
     property Q3D.Effect glow
-    effects: preview && glow ? [glow] : []
+    property Q3D.Effect develop: DevelopEffect {
+        picture: environment.picture
+        offset: environment.exposureOffset
+        background: environment.background
+        backed: environment.laidUnder
+    }
+    effects: (preview && glow ? [glow] : []).concat(developed ? [develop] : [])
 
     // The studio, baked once and shipped already prefiltered: Qt Quick 3D
     // would otherwise spend over a second of every render's start making a

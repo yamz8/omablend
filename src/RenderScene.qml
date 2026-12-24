@@ -30,6 +30,9 @@ Q3D.View3D {
     // Nor is the environment shown behind it: render draws that same second
     // frame so, to tell the sky from the scene (exposure.h).
     property bool backdropOff: false
+    // Stops on top of the scene's own exposure: render draws a frame that
+    // came out too bright once more, darker, to see by how much it is.
+    property real exposureOffset: 0
 
     // Depth of field: LensRender (lensrender.h) draws the frame once for
     // each point on the lens, with the eye moved by lensShift (in scene
@@ -49,7 +52,11 @@ Q3D.View3D {
     camera: lensOn ? lensCamera : renderCamera
     environment: StudioEnvironment {
         id: sceneEnvironment
-        clearColor: view.objects ? view.objects.renderBackground : "#404040"
+        background: view.objects ? view.objects.renderBackground : "#404040"
+        picture: view.objects ? view.objects.pictureView : ({plain: true})
+        exposureOffset: view.exposureOffset
+        glass: view.objects ? view.objects.showsGlass : false
+        glassBackground: glass && view.objects ? view.objects.beforeView(background) : background
         transparent: view.objects ? view.objects.renderTransparent : false
         // The environment shown behind the scene, unless backdropOff.
         setting: view.objects ? Object.assign({}, view.objects.environment, view.backdropOff ? {visible: false} : {}) : ({})

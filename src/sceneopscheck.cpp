@@ -417,6 +417,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         }
         return true;
     }
+    case Type::PictureViewName: {
+        bool filmic = false;
+        return viewFromName(value.toString(), &filmic) || fail("filmic or standard");
+    }
     case Type::Texture: {
         SceneTexture texture;
         if (value.isNull() || textureFromJson(value, &texture, nullptr, why))
@@ -726,8 +730,8 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     if (name == "scene") {
         if (op->size() == 1) {
-            *why = "scene changes nothing: give width, height, background, transparent, camera, first, last, fps or "
-                   "environment";
+            *why = "scene changes nothing: give width, height, background, transparent, exposure, view, whiteBalance, "
+                   "camera, first, last, fps or environment";
             return false;
         }
         if (op->contains("first") && op->contains("last") && op->value("last").toInt() < op->value("first").toInt()) {

@@ -10,6 +10,8 @@
 #include <QVector>
 #include <memory>
 
+#include "pictureview.h"
+
 struct Environment;
 struct SceneObject;
 
@@ -25,10 +27,11 @@ struct LiveView {
     // What is seen past the scene, where the environment isn't shown behind
     // it. It may be clear, for the picture to be laid over something.
     QColor background{"#404040"};
+    PictureView picture; // How the light is made into it.
 
     bool operator==(const LiveView &other) const {
         return position == other.position && rotation == other.rotation && fieldOfView == other.fieldOfView && blur == other.blur
-            && focus == other.focus && size == other.size && background == other.background;
+            && focus == other.focus && size == other.size && background == other.background && picture == other.picture;
     }
     bool operator!=(const LiveView &other) const { return !(*this == other); }
 };
@@ -66,7 +69,7 @@ struct LiveView {
 // to be scaled up smoothly.
 //
 // Its light is the material preview's: the same lamps at the same strengths
-// give a surface the same brightness, with no exposure of its own, and
+// give a surface the same brightness, by the same exposure and view, and
 // background is exactly the colour given. It differs above 0.6 of full
 // white, where it eases towards white and the preview goes straight on and
 // clips, so highlights are a little darker here and keep their shape; and it

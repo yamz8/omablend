@@ -331,6 +331,7 @@ class Backend : public QAbstractListModel {
     // How shadows are drawn to suit the scene's size (see shadowfit.h):
     // "scale", "sun", and "lamps" by the light's id as text.
     Q_PROPERTY(QVariantMap shadowFit READ shadowFit NOTIFY shadowFitChanged)
+    Q_PROPERTY(bool showsGlass READ showsGlass NOTIFY sceneTouched)
     Q_PROPERTY(int cameraCount READ cameraCount NOTIFY stageChanged)
     Q_PROPERTY(int activeCameraId READ activeCameraId NOTIFY stageChanged)
     Q_PROPERTY(QVariantMap activeCamera READ activeCamera NOTIFY stageChanged)
@@ -339,6 +340,11 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(int renderHeight READ renderHeight NOTIFY renderSettingsChanged)
     Q_PROPERTY(QColor renderBackground READ renderBackground NOTIFY renderSettingsChanged)
     Q_PROPERTY(bool renderTransparent READ renderTransparent NOTIFY renderSettingsChanged)
+    // How the render's light becomes a picture (see pictureview.h): its
+    // "exposure", "view" and "whiteBalance", and for DevelopEffect.qml
+    // "plain" (nothing to do), "filmic", and the rows "red", "green" and
+    // "blue" of what the light is multiplied by.
+    Q_PROPERTY(QVariantMap pictureView READ pictureViewMap NOTIFY renderSettingsChanged)
     // The environment (environment.h) as a map of its fields, the image
     // absolute, for the window.
     Q_PROPERTY(QVariantMap environment READ environmentMap NOTIFY renderSettingsChanged)
@@ -829,6 +835,8 @@ public:
     bool sceneLit() const { return m_stage.lights > 0; }
     QVariantMap shadowFit() const;
     int cameraCount() const { return m_stage.cameras; }
+    // Whether anything in the scene is glass, drawn or hidden.
+    bool showsGlass() const;
     // The camera marked active, or else the first in the list, or -1.
     int activeCameraId() const { return m_stage.activeCamera; }
     QVariantMap activeCamera() const { return get(m_stage.activeCamera); }
@@ -869,6 +877,12 @@ public:
     Q_INVOKABLE void setRenderBackground(const QColor &color);
     Q_INVOKABLE void setRenderTransparent(bool transparent);
     void setRenderSettings(const RenderSettings &settings);
+    QVariantMap pictureViewMap() const;
+    // Changes the fields given ("exposure", "view", "whiteBalance"), numbers
+    // clamped to their range, as a step.
+    Q_INVOKABLE void setPictureView(const QVariantMap &changes);
+    // The colour that the view turns into this one.
+    Q_INVOKABLE QColor beforeView(const QColor &color) const { return m_render.view.before(color); }
     // The environment: setEnvironment() changes the fields given (kind,
     // image, strength, rotation, visible, sunHeight), as a step, numbers
     // clamped to their range; an image path is resolved against the

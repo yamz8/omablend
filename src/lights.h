@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include "environment.h"
+#include "pictureview.h"
 
 // Lights and cameras: scene objects with a place and a direction but no
 // mesh. A light or camera looks along its own -Z, turned by its rotation, as
@@ -47,7 +48,8 @@ float initialStrength(const QString &kind);
 // started with when the format was made, so old files keep their look.
 float fileStrength(const QString &kind);
 
-// The render: its size in pixels, and its background, a colour or nothing.
+// The render: its size in pixels, its background, a colour or nothing, and
+// how its light is made into a picture (see pictureview.h).
 // The background is the scene's own choice, not the theme's, so a render
 // looks the same whoever makes it.
 struct RenderSettings {
@@ -61,6 +63,7 @@ struct RenderSettings {
     int height = 1080;
     QColor background{"#404040"};
     bool transparent = false;
+    PictureView view;
     // What lights the scene from all around: kept with the render settings
     // so it is undone, saved and compared with them, though the file has it
     // at its root (see environment.h).
@@ -68,7 +71,16 @@ struct RenderSettings {
 
     bool operator==(const RenderSettings &other) const {
         return width == other.width && height == other.height && background == other.background
-            && transparent == other.transparent && environment == other.environment;
+            && transparent == other.transparent && view == other.view && environment == other.environment;
+    }
+    // Those a new scene begins with. A file that leaves a setting out means
+    // what it always did, so these are written, not taken for granted: light
+    // too bright for white rolls off, as nearly everyone wants of a picture,
+    // and the studio's key light goes off once something else lights the scene.
+    static RenderSettings forNewScene() {
+        RenderSettings fresh;
+        fresh.view.filmic = true;
+        return fresh;
     }
     bool operator!=(const RenderSettings &other) const { return !(*this == other); }
 };

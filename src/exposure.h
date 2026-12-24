@@ -4,6 +4,11 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QString>
+#include <QVector3D>
+#include <QVector>
+#include <optional>
+
+#include "pictureview.h"
 
 // How well exposed a finished render is, in numbers an agent can act on
 // without looking: how much of it is blown out to white, how much is
@@ -22,6 +27,10 @@ struct Exposure {
     // The share of the picture counted: what isn't background.
     double counted = 0;
     bool glowLeftOut = false;
+    // The stops the picture was exposed by, and those that would suit it when
+    // it isn't right as it is.
+    double stops = 0;
+    std::optional<double> better;
 
     // A pixel is blown out when all its channels are at least this: white,
     // or so near it that no shading is left. Black is at most blackLevel.
@@ -51,3 +60,16 @@ struct Exposure {
 // out only when it is in both.
 Exposure measureExposure(const QImage &image, const QColor &background, bool transparent,
                          const QImage &withoutGlow = {});
+
+// The light in a picture that was made by view, but for its background and
+// what glows: the view undone, from as many pixels as it takes to know. What
+// was too bright for the picture comes back as white.
+QVector<QVector3D> lightIn(const QImage &image, const QColor &background, bool transparent, const PictureView &view,
+                           const QImage &withoutGlow = {});
+
+// The exposure that suits such light, in stops, a view's other settings being
+// as they are: as bright as it can be with next to nothing blown out, the
+// brightest parts short of white and the whole not above middling. A dark
+// thing with a bright rim keeps its rim, then, rather than being made grey. 0
+// when there is no light to go by.
+double bestExposure(const QVector<QVector3D> &light, const PictureView &view);

@@ -282,6 +282,9 @@ void mergeSettings(Merger &merger, const SceneState &base, const SceneState &min
     r.height = size.second;
     r.background = merger.pick(b.background, m.background, t.background, "background");
     r.transparent = merger.pick(b.transparent, m.transparent, t.transparent, "transparent");
+    r.view.exposure = merger.pick(b.view.exposure, m.view.exposure, t.view.exposure, "exposure");
+    r.view.filmic = merger.pick(b.view.filmic, m.view.filmic, t.view.filmic, "view");
+    r.view.whiteBalance = merger.pick(b.view.whiteBalance, m.view.whiteBalance, t.view.whiteBalance, "whiteBalance");
     r.environment = merger.pick(b.environment, m.environment, t.environment, "environment");
     const Timing &tb = base.timing, &tm = mine.timing, &tt = theirs.timing;
     const auto range = merger.pick(std::pair(tb.first, tb.last), std::pair(tm.first, tm.last), std::pair(tt.first, tt.last), "frames");

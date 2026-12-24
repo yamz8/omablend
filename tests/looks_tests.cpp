@@ -15,6 +15,7 @@
 #include "backend.h"
 #include "gltfexport.h"
 #include "pathtrace.h"
+#include "pictureview.h"
 #include "sceneops.h"
 #include "textureexport.h"
 
@@ -36,10 +37,7 @@ bool apply(Backend &backend, const QString &text, QString *error = nullptr, QJso
         qWarning("%s", qPrintable(why));
     return ok;
 }
-float linear(int byte) {
-    const float c = byte / 255.0f;
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
+float linearOf(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 // The JSON a .glb's first chunk holds.
 QJsonObject glbJson(const QByteArray &glb) {
     const quint32 length = quint32(uchar(glb[12])) | quint32(uchar(glb[13])) << 8 | quint32(uchar(glb[14])) << 16;
@@ -105,7 +103,9 @@ class LooksTests : public QObject {
         return QJsonDocument::fromJson(process.readAllStandardOutput()).object();
     }
     // The plain render, or null with no graphics card.
-    QImage plain(Backend &backend, const QStringList &more = {}, QJsonObject *result = nullptr) {
+    QImage plain(Backend &backend) { return shot(backend); }
+    // What render draws, with whatever else it is told.
+    QImage shot(Backend &backend, const QStringList &more = {}, QJsonObject *result = nullptr) {
         const QString scene = m_folder.filePath("plain.omablend"), png = m_folder.filePath("plain.png");
         if (!backend.saveAs(scene))
             return {};
@@ -287,6 +287,127 @@ private slots:
         QVERIFY(backend.setTextureField({id}, "size", 2));
         QVERIFY(backend.setTextureField({id}, "fit", "face"));
         QCOMPARE(backend.objects()[0].material.texture.size, 0.0f);
+    }
+
+    void theFilmicCurveEasesOnlyWhatIsBright() {
+        QCOMPARE(PictureView::eased(0.2f), 0.2f);
+        QCOMPARE(PictureView::eased(PictureView::white), 1.0f);
+        QVERIFY(std::abs(PictureView::eased(1) - 0.7f) < 0.002f);
+        float before = 0;
+        for (float light = 0; light < 17; light += 0.05f) {
+            const float now = PictureView::eased(light);
+            QVERIFY(now >= before);
+            before = now;
+            if (light < PictureView::white)
+                QVERIFY(std::abs(PictureView::unease(now) - light) < 0.01f + 0.01f * light);
+        }
+        // There and back for a colour, by every setting at once.
+        const PictureView view{1.3, true, 3500};
+        const QColor grey("#404040"), blue("#3050c0");
+        for (const QColor &colour : {grey, blue}) {
+            const QColor given = view.before(colour);
+            const QVector3D light(linearOf(given.redF()), linearOf(given.greenF()), linearOf(given.blueF()));
+            const QVector3D shown = view.shown(light);
+            QVERIFY(std::abs(shown.x() - linearOf(colour.redF())) < 0.004f && std::abs(shown.y() - linearOf(colour.greenF())) < 0.004f
+                    && std::abs(shown.z() - linearOf(colour.blueF())) < 0.004f);
+        }
+        QVERIFY(PictureView().isPlain());
+        QCOMPARE(PictureView().before(blue), blue);
+    }
+
+    void whiteBalanceMakesItsLightWhite() {
+        // Lamplight of 3200 K, in linear Rec. 709 (from its chromaticity).
+        const QVector3D lamp(1.677f, 0.873f, 0.267f);
+        const QVector3D seen = PictureView{0, false, 3200}.shown(lamp * 0.4f);
+        QVERIFY2(std::abs(seen.x() - seen.y()) < 0.03f && std::abs(seen.z() - seen.y()) < 0.03f,
+                 qPrintable(QString("%1 %2 %3").arg(seen.x()).arg(seen.y()).arg(seen.z())));
+        const QVector3D day = PictureView{0, false, 3200}.shown({0.5f, 0.5f, 0.5f});
+        QVERIFY(day.z() > 1.5f * day.x());
+    }
+
+    // The traced and the plain render make the picture by the same curve, and
+    // both leave the background as it was chosen.
+    void bothRendersHaveTheSamePicture_data() {
+        QTest::addColumn<double>("exposure");
+        QTest::addColumn<bool>("filmic");
+        QTest::addColumn<double>("whiteBalance");
+        QTest::newRow("a stop up") << 1.0 << false << 6500.0;
+        QTest::newRow("filmic") << 0.0 << true << 6500.0;
+        QTest::newRow("filmic, two stops up, warm") << 2.0 << true << 4000.0;
+        QTest::newRow("two stops down") << -2.0 << false << 6500.0;
+    }
+    void bothRendersHaveTheSamePicture() {
+        QFETCH(double, exposure);
+        QFETCH(bool, filmic);
+        QFETCH(double, whiteBalance);
+        Backend backend;
+        // A card that glows evenly is the same light either way.
+        QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'Card', 'scale': [1, 1, 0.1], 'color': '#805a30', 'emission': 1.5},"
+                                       " {'op': 'scene', 'background': '#c03050', 'exposure': %1, 'view': '%2', 'whiteBalance': %3}, %4]")
+                                   .arg(exposure).arg(filmic ? "filmic" : "standard").arg(whiteBalance).arg(eye)));
+        const PictureView view = backend.renderSettings().view;
+        QCOMPARE(view, (PictureView{exposure, filmic, whiteBalance}));
+        const QColor card("#805a30");
+        const QVector3D want = view.shown(QVector3D(linearOf(card.redF()), linearOf(card.greenF()), linearOf(card.blueF())) * 1.5f);
+        const QImage traced = shot(backend, {"--traced", "--samples", "8"}), drawn = shot(backend);
+        QCOMPARE(traced.pixelColor(3, 3).name(), QString("#c03050"));
+        const auto near = [&](const QColor &colour, float slack) {
+            return std::abs(linearOf(colour.redF()) - want.x()) < slack && std::abs(linearOf(colour.greenF()) - want.y()) < slack
+                && std::abs(linearOf(colour.blueF()) - want.z()) < slack;
+        };
+        // The trace eases a little above 0.6 in the standard view.
+        QVERIFY2(near(traced.pixelColor(80, 60), filmic ? 0.02f : 0.2f), qPrintable(traced.pixelColor(80, 60).name()));
+        if (drawn.isNull())
+            QSKIP("No graphics card here, so the plain render isn't checked.");
+        QCOMPARE(drawn.pixelColor(3, 3).name(), QString("#c03050"));
+        // Its glow lies over the card too, so it is a little lighter.
+        QVERIFY2(near(drawn.pixelColor(80, 60), 0.2f), qPrintable(drawn.pixelColor(80, 60).name() + " " + traced.pixelColor(80, 60).name()));
+    }
+
+    // A scene that says nothing is drawn as it was, one begun anew is filmic.
+    void onlyNewScenesAreFilmic() {
+        QVERIFY(RenderSettings().view.isPlain());
+        Backend backend;
+        QVERIFY(!backend.renderSettings().view.filmic);
+        backend.newScene();
+        QVERIFY(backend.renderSettings().view.filmic);
+        QVERIFY(!backend.dirty());
+        const QString path = m_folder.filePath("new.omablend");
+        QVERIFY(backend.saveAs(path));
+        Backend again;
+        QVERIFY(again.open(path));
+        QVERIFY(again.renderSettings().view.filmic);
+        const QString made = m_folder.filePath("made.omablend");
+        QFile operations(m_folder.filePath("ops.json"));
+        QVERIFY(operations.open(QIODevice::WriteOnly) && operations.write("[{\"op\": \"add\", \"kind\": \"cube\"}]") > 0);
+        operations.close();
+        QVERIFY(run({"edit", made, "--new", "--ops", operations.fileName(), "--json"}).value("ok").toBool());
+        QVERIFY(again.open(made));
+        QVERIFY(again.renderSettings().view.filmic);
+    }
+
+    // A picture far too dark says by how much, and that is right.
+    void theExposureThatSuitsIsFound() {
+        Backend backend;
+        QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'cube', 'name': 'Card', 'scale': [4, 4, 0.1], 'color': '#c8c8c8'},"
+                                       " {'op': 'add', 'kind': 'sun', 'name': 'Sun', 'position': [0, 0, 3], 'rotation': [0, 0, 0], 'strength': 0.02},"
+                                       " {'op': 'scene', 'environment': {'kind': 'studio', 'strength': 0}}, %1]").arg(eye)));
+        QJsonObject dark, found;
+        shot(backend, {"--traced", "--samples", "16"}, &dark);
+        QCOMPARE(dark.value("exposure").toObject().value("verdict").toString(), QString("too dark"));
+        const double stops = dark.value("exposure").toObject().value("recommendedStops").toDouble();
+        QVERIFY2(stops > 3 && stops < 7, qPrintable(QString::number(stops)));
+        shot(backend, {"--traced", "--samples", "16", "--exposure", "auto"}, &found);
+        QCOMPARE(found.value("exposure").toObject().value("verdict").toString(), QString("ok"));
+        QCOMPARE(found.value("exposure").toObject().value("stops").toDouble(), stops);
+        // Far too bright, the plain render has to look again to say so.
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Sun', 'strength': 12}]"));
+        QJsonObject bright;
+        if (shot(backend, {}, &bright).isNull())
+            QSKIP("No graphics card here, so the plain render isn't checked.");
+        QCOMPARE(bright.value("exposure").toObject().value("verdict").toString(), QString("too bright"));
+        const double down = bright.value("exposure").toObject().value("recommendedStops").toDouble();
+        QVERIFY2(down < -3 && down > -6, qPrintable(QString::number(down)));
     }
 };
 

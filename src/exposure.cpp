@@ -55,6 +55,65 @@ Exposure measureExposure(const QImage &image, const QColor &background, bool tra
     return result;
 }
 
+namespace {
+constexpr qsizetype enough = 20000; // Pixels to go by.
+
+double encoded(double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055; }
+double decoded(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+
+// Whether light exposed so is no brighter than it should be.
+bool within(const QVector<QVector3D> &light, const PictureView &view) {
+    constexpr double middling = 0.46, nearWhite = 0.88, blownShare = 0.005;
+    QVector<float> brightness;
+    brightness.reserve(light.size());
+    double sum = 0;
+    qsizetype blownOut = 0;
+    for (const QVector3D &one : light) {
+        const QVector3D seen = view.shown(one);
+        const double r = encoded(seen.x()), g = encoded(seen.y()), b = encoded(seen.z());
+        const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        blownOut += std::min({r, g, b}) * 255 >= Exposure::blownLevel;
+        sum += luma;
+        brightness << float(luma);
+    }
+    const auto high = brightness.begin() + (brightness.size() - 1) * 95 / 100;
+    std::nth_element(brightness.begin(), high, brightness.end());
+    return sum <= middling * light.size() && *high <= nearWhite && blownOut <= blownShare * light.size();
+}
+} // namespace
+
+QVector<QVector3D> lightIn(const QImage &image, const QColor &background, bool transparent, const PictureView &view,
+                           const QImage &withoutGlow) {
+    QVector<QVector3D> light;
+    if (image.isNull())
+        return light;
+    const QImage &whole = withoutGlow.size() == image.size() ? withoutGlow : image;
+    const QImage picture = whole.convertToFormat(QImage::Format_ARGB32);
+    const QRgb backdrop = background.rgb() | 0xff000000;
+    const qsizetype all = qsizetype(picture.width()) * picture.height(), step = std::max<qsizetype>(1, all / enough);
+    for (qsizetype i = 0; i < all; i += step) {
+        const QRgb pixel = reinterpret_cast<const QRgb *>(picture.constScanLine(int(i / picture.width())))[i % picture.width()];
+        if (transparent ? qAlpha(pixel) == 0 : (pixel | 0xff000000) == backdrop)
+            continue;
+        light << view.lightOf({float(decoded(qRed(pixel) / 255.0)), float(decoded(qGreen(pixel) / 255.0)), float(decoded(qBlue(pixel) / 255.0))});
+    }
+    return light;
+}
+
+double bestExposure(const QVector<QVector3D> &light, const PictureView &view) {
+    const bool any = std::any_of(light.cbegin(), light.cend(), [](const QVector3D &one) { return std::max({one.x(), one.y(), one.z()}) > 1e-5f; });
+    if (!any)
+        return 0;
+    PictureView tried = view;
+    double low = -PictureView::maxExposure, high = PictureView::maxExposure;
+    while (high - low > 0.02) {
+        tried.exposure = (low + high) / 2;
+        (within(light, tried) ? low : high) = tried.exposure;
+    }
+    // A tenth of a stop is as fine as anyone sees.
+    return std::floor(low * 10 + 0.5) / 10;
+}
+
 QString Exposure::verdict() const {
     if (blownOut > tooBright)
         return "too bright";
@@ -93,6 +152,8 @@ QJsonObject Exposure::toJson() const {
             {"brightness", brightness},
             {"counted", counted},
             {"glowLeftOut", glowLeftOut},
+            {"stops", stops},
+            {"recommendedStops", better ? QJsonValue(*better) : QJsonValue()},
             {"verdict", verdict()},
             {"advice", why.isEmpty() ? QJsonValue() : QJsonValue(why)}};
 }

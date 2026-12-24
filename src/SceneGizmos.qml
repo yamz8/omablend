@@ -15,6 +15,8 @@ Q3D.Node {
     // The OrbitCamera.
     property var camera
     property real aspect: 16 / 9
+    // The colour to draw for one to be seen: see Viewport.qml's ink().
+    property var ink: color => color
 
     // The camera's arguments are only there so a binding that calls this
     // follows the view as it moves.
@@ -55,9 +57,9 @@ Q3D.Node {
             }
             materials: Q3D.PrincipledMaterial {
                 lighting: Q3D.PrincipledMaterial.NoLighting
-                baseColor: !itemSelected ? theme.foreground
+                baseColor: gizmos.ink(!itemSelected ? theme.foreground
                     : itemActive ? theme.accent
-                    : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45))
+                    : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45)))
             }
         }
     }

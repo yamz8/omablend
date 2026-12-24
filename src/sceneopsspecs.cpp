@@ -344,6 +344,12 @@ const QVector<OpSpec> &specs() {
                        {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
                        {"background", Type::Color, 0, 0, "default #404040"},
                        {"transparent", Type::Bool, 0, 0, "default false"},
+                       {"exposure", Type::Number, -PictureView::maxExposure, PictureView::maxExposure,
+                        "stops brighter or darker, each a doubling or a halving of the light; default 0. render --exposure auto finds one"},
+                       {"view", Type::PictureViewName, 0, 0,
+                        "filmic lets highlights roll off to white, as a new scene has it; standard ends at white, as an old one does"},
+                       {"whiteBalance", Type::Number, PictureView::coolest, PictureView::warmest,
+                        "the temperature in kelvin of the light that comes out white, 6500 (default) for daylight, 3200 for lamplight"},
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
@@ -430,6 +436,7 @@ QString typeText(const Field &field) {
     case Type::ModifierType: return modifierNames().join("|");
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
+    case Type::PictureViewName: return "filmic|standard";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
     case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"} or null";
     case Type::Points2: return "[[x, y], ...]";

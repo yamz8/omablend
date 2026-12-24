@@ -157,7 +157,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     emit dragEnded();
 }
 
-void Backend::newScene() { startScene({}, {}, {}, {}, {}, {}, {}); }
+void Backend::newScene() { startScene({}, RenderSettings::forNewScene(), {}, {}, {}, {}, {}); }
 
 QByteArray Backend::sceneData(const QString &folder, const QHash<QString, QString> &moved) const {
     QByteArray data;
