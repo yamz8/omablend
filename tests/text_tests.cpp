@@ -159,7 +159,11 @@ private slots:
         const PolyMesh own = textMesh(text);
         text.font = "No Such Font Anywhere";
         QVERIFY(textWarning(text).contains("No Such Font Anywhere"));
-        QCOMPARE(textMesh(text), own);
+        const PolyMesh instead = textMesh(text);
+        QCOMPARE(instead.vertices, own.vertices);
+        QCOMPARE(instead.faces, own.faces);
+        // It goes on asking for its font, for a computer that has it.
+        QCOMPARE(instead.text->font, text.font);
     }
 
     void itIsMadeAndRewordedByEdits() {
