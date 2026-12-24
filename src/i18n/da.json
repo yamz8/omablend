@@ -515,5 +515,7 @@
   "Took \"%1\". Ctrl+Z goes back.": "Tog \"%1\". Ctrl+Z går tilbage.",
   "Compare the scene's variants and take from them": "Sammenlign scenens varianter og tag fra dem",
   "%Ln more variants aren't shown": {"one": "%Ln variant mere vises ikke", "other": "%Ln varianter mere vises ikke"},
-  "Take %Ln objects": {"one": "Tag %Ln objekt", "other": "Tag %Ln objekter"}
+  "Take %Ln objects": {"one": "Tag %Ln objekt", "other": "Tag %Ln objekter"},
+  "It can't be read": "Den kan ikke læses",
+  "Opening…": "Åbner…"
 }

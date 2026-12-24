@@ -118,12 +118,15 @@ int variantCommand(const QStringList &arguments) {
         Variant made;
         // Of a variant, it begins where that one did, or its changes so far
         // would be none.
-        Backend begun;
-        if (parser.isSet("from")) {
-            begun.startFrom(scene);
-            begun.takeState(from.begun);
+        Backend begun, now;
+        const bool ofVariant = parser.isSet("from");
+        for (Backend *one : {&begun, &now}) {
+            one->keepNoHistory();
+            one->startFrom(scene);
+            if (ofVariant)
+                one->takeState(one == &begun ? from.begun : from.now);
         }
-        if (!makeVariant(path, parser.isSet("from") ? begun : scene, parser.isSet("from") ? from.scene : scene, name, parser.value("note"), &made, &error))
+        if (!makeVariant(path, begun, now, name, parser.value("note"), &made, &error))
             return failWith(error, {{"file", file}});
         result.insert("variant", QJsonObject{{"name", made.name}, {"file", made.path}, {"note", made.note}, {"made", made.made}});
         return done("Made " + made.path);
@@ -136,7 +139,7 @@ int variantCommand(const QStringList &arguments) {
             QString line = one.name + (one.note.isEmpty() ? QString() : "  \"" + one.note + "\"");
             OpenVariant open;
             if (openVariant(path, one.name, &open, &error)) {
-                const QJsonObject changes = diffScenes(open.begun, SceneState::of(open.scene));
+                const QJsonObject changes = diffScenes(open.begun, open.now);
                 entry.insert("changes", diffShort(changes));
                 entry.insert("taken", open.wasTaken);
                 line += "\n  " + changedText(changes) + (open.wasTaken ? "; taken from before" : "") + "\n  " + one.path;
@@ -163,14 +166,17 @@ int variantCommand(const QStringList &arguments) {
                 names << one.name;
         if (names.isEmpty())
             return failWith("The scene has no variants to look at.", {{"file", file}});
-        std::vector<std::unique_ptr<OpenVariant>> open;
+        std::vector<std::unique_ptr<Backend>> scenes;
         QVector<SceneVersion> versions{{&scene, "The scene as it is", {}}};
         for (const QString &one : std::as_const(names)) {
-            open.push_back(std::make_unique<OpenVariant>());
-            if (!openVariant(path, one, open.back().get(), &error))
+            OpenVariant open;
+            if (!openVariant(path, one, &open, &error))
                 return failWith(error, {{"file", file}});
-            const QJsonObject diff = diffScenes(open.back()->begun, SceneState::of(open.back()->scene));
-            versions << SceneVersion{&open.back()->scene, one + ": " + changedText(diff), diff};
+            scenes.push_back(std::make_unique<Backend>());
+            scenes.back()->keepNoHistory();
+            scenes.back()->takeState(open.now);
+            const QJsonObject diff = diffScenes(open.begun, open.now);
+            versions << SceneVersion{scenes.back().get(), one + ": " + changedText(diff), diff};
         }
         QStringList views{"persp"};
         if (parser.isSet("views")) {
@@ -198,7 +204,7 @@ int variantCommand(const QStringList &arguments) {
             return failWith("The variant is open in a window; close it there first.", {{"file", file}});
         // As it is now that nobody else writes it.
         OpenVariant now;
-        if (!openVariant(path, name, &now, &error) || !updateVariant(&now, scene, prefer, &result))
+        if (!openVariant(path, name, &now, &error) || !updateVariant(now, scene, prefer, &result))
             return failWith(error.isEmpty() ? result.value("error").toString() : error, result);
         return done(QString("Brought into \"%1\": %2.").arg(name, changedText(result.value("changes").toObject())));
     }
@@ -217,7 +223,7 @@ int variantCommand(const QStringList &arguments) {
         MergeOptions merge;
         merge.preferTheirs = true;
         merge.taken = variant.wasTaken ? &variant.taken : nullptr;
-        const MergeResult merged = mergeScenes(variant.begun, before, SceneState::of(variant.scene), merge);
+        const MergeResult merged = mergeScenes(variant.begun, before, variant.now, merge);
         QJsonObject diff = diffScenes(before, merged.scene);
         diff.insert("ok", true);
         diff.insert("file", file);

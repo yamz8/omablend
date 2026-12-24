@@ -1,22 +1,29 @@
 #pragma once
 
+#include <QDateTime>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QObject>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVariantList>
 #include <memory>
 #include <vector>
 
+#include "look.h"
 #include "variants.h"
 
 // The variants of the window's scene, opened to be compared and taken from:
-// what VariantsView.qml shows. While it is open it follows their files, as
-// the agents that make them may still be at work.
+// what VariantsView.qml shows. They are read on threads of their own, so the
+// window goes on meanwhile, and each is there once it is read. While the
+// board is open it follows their files, as the agents that make them may
+// still be at work.
 class VariantBoard : public QObject {
     Q_OBJECT
     Q_PROPERTY(Backend *scene READ scene WRITE setScene NOTIFY sceneChanged)
-    // Each {"name", "note", "scene": its Backend, "taken", "items": what it
-    // changed, as changeItems() has it, "count": how many in all}.
+    // Each {"name", "note", "ready": whether it is read, "scene": its Backend,
+    // "items": what it changed, as changeItems() has it, "error": why it
+    // can't be read, or empty}.
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
     // How many there are beyond those shown.
     Q_PROPERTY(int more READ more NOTIFY entriesChanged)
@@ -29,6 +36,7 @@ public:
     static constexpr int mostShown = 8;
 
     explicit VariantBoard(QObject *parent = nullptr);
+    ~VariantBoard() override;
 
     Backend *scene() const { return m_scene; }
     void setScene(Backend *scene);
@@ -37,7 +45,7 @@ public:
     QVector3D center() const { return m_center; }
     double radius() const { return m_radius; }
 
-    // Opens the variants there are now and follows them; how many there are.
+    // Lists the variants there are now, reads and follows them; how many.
     Q_INVOKABLE int open();
     Q_INVOKABLE void close();
     // Takes one into the scene, or, with keys, only those objects of it.
@@ -45,24 +53,41 @@ public:
     // changed when it asks whose to go by, "rules": [ids] of those it would
     // break, "error": anything else, in English}.
     Q_INVOKABLE QVariantMap take(int index, const QStringList &keys, const QString &prefer);
-    Q_INVOKABLE bool drop(int index);
 
 signals:
     void sceneChanged();
     void entriesChanged();
 
 private:
-    using Opened = std::vector<std::shared_ptr<OpenVariant>>;
-    void read();
-    void watch();
-    void letGo(Opened opened);
+    // What a thread makes of a variant's files.
+    struct Read {
+        OpenVariant variant;
+        QVariantList items;
+        LookBox box;
+        QString error;
+    };
+    struct Shown {
+        Variant variant;
+        // The file as it was when it was last asked for, to read it again
+        // only when it is another.
+        QDateTime stamp;
+        std::shared_ptr<const Read> read;
+        std::shared_ptr<Backend> scene;
+    };
+    void list();
+    void ask(const Variant &variant);
+    void take(const QString &name, const QDateTime &stamp, const std::shared_ptr<const Read> &read);
+    void tell();
 
     Backend *m_scene = nullptr;
-    Opened m_open;
+    bool m_following = false;
+    std::vector<Shown> m_shown;
     QVariantList m_entries;
     int m_more = 0;
+    LookBox m_sceneBox;
     QVector3D m_center;
     double m_radius = 1;
     QFileSystemWatcher m_watcher;
     QTimer m_settle;
+    QThreadPool m_threads;
 };

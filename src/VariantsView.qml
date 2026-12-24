@@ -74,7 +74,7 @@ Popup {
         asked = ({})
     }
     function take(prefer) {
-        if (!entry || kept.length === 0 && items.length > 0)
+        if (!entry || !entry.ready || kept.length === 0 && items.length > 0)
             return
         // All of it is more than all of its objects: the scene's settings too.
         const all = kept.length === items.length
@@ -113,7 +113,10 @@ Popup {
         objectName: "variantBoard"
         scene: backend
         // One that was changed meanwhile is asked about afresh.
-        onEntriesChanged: view.asked = ({})
+        onEntriesChanged: {
+            view.asked = ({})
+            view.frameAll()
+        }
     }
     ChangeWords { id: words }
 
@@ -159,10 +162,10 @@ Popup {
 
                     Loader {
                         anchors.fill: parent
-                        active: view.canRender && (cell.index === 0 || cell.entry !== null)
+                        active: view.canRender && (cell.index === 0 || cell.entry !== null && cell.entry.ready)
                         sourceComponent: Component {
                             LookScene {
-                                objects: cell.index === 0 ? backend : cell.entry ? cell.entry.scene : null
+                                objects: cell.index === 0 ? backend : cell.entry?.scene ?? null
                                 view: "perspective"
                                 eyePosition: orbit.position
                                 eyeRotation: orbit.rotation
@@ -187,6 +190,15 @@ Popup {
                         font.bold: true
                         color: cell.chosen ? theme.accent : theme.foreground
                         text: cell.index === 0 ? qsTr("The scene as it is") : cell.entry ? cell.entry.name : ""
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        width: parent.width - 40
+                        visible: cell.entry !== null && !cell.entry.ready
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: view.muted
+                        text: cell.entry && cell.entry.error !== "" ? qsTr("It can't be read") : qsTr("Opening…")
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -349,7 +361,7 @@ Popup {
                 Layout.fillWidth: true
                 visible: !view.asking
                 highlighted: true
-                enabled: view.entry !== null && (view.kept.length > 0 || view.items.length === 0)
+                enabled: view.entry !== null && view.entry.ready && (view.kept.length > 0 || view.items.length === 0)
                 text: view.kept.length === view.items.length ? qsTr("Take all of it") : qsTr("Take %Ln objects", "", view.kept.length)
                 onClicked: view.take("")
             }

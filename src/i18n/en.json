@@ -515,5 +515,7 @@
   "Took \"%1\". Ctrl+Z goes back.": "Took \"%1\". Ctrl+Z goes back.",
   "Compare the scene's variants and take from them": "Compare the scene's variants and take from them",
   "%Ln more variants aren't shown": {"one": "%Ln more variant isn't shown", "other": "%Ln more variants aren't shown"},
-  "Take %Ln objects": {"one": "Take %Ln object", "other": "Take %Ln objects"}
+  "Take %Ln objects": {"one": "Take %Ln object", "other": "Take %Ln objects"},
+  "It can't be read": "It can't be read",
+  "Opening…": "Opening…"
 }

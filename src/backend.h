@@ -712,6 +712,9 @@ public:
     // Makes the scene this one, as one step. Its objects are numbered from 1
     // in their order, and those with an id one here has are taken for it.
     void takeState(const SceneState &state);
+    // Begins as this one, whose objects are numbered already, for a Backend
+    // that is only made to show it.
+    void startWith(const SceneState &state);
     // What another program did to the scene since the person last worked on
     // it, or empty: {"before": whether the scene shows as it was, "steps",
     // "added", "removed", "changed": how many objects, "settings", "groups",

@@ -49,10 +49,10 @@ bool dropVariant(const QString &scenePath, const QString &name, QString *error);
 // A variant with what it is compared with.
 struct OpenVariant {
     Variant variant;
-    Backend scene;
-    SceneState begun, taken;
+    SceneState now, begun, taken;
     bool wasTaken = false;
 };
+// May be called on any thread.
 bool openVariant(const QString &scenePath, const QString &name, OpenVariant *variant, QString *error);
 
 struct TakeOptions {
@@ -74,4 +74,4 @@ void rememberTaken(const OpenVariant &variant);
 // Brings the scene's own changes since into the variant, which then begins
 // at the scene as it now is. Saves the variant, whose lock (scenelock.h) the
 // caller holds.
-bool updateVariant(OpenVariant *variant, const Backend &scene, const QString &prefer, QJsonObject *result);
+bool updateVariant(const OpenVariant &variant, const Backend &scene, const QString &prefer, QJsonObject *result);
