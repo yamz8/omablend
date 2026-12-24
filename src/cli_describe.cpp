@@ -9,6 +9,7 @@
 #include "backend.h"
 #include "describe.h"
 #include "livesession.h"
+#include "scenediff.h"
 #include "scenefile.h"
 
 // omablend describe: the scene in numbers, worked out by describeScene()
@@ -86,10 +87,15 @@ int describeCommand(const QStringList &arguments) {
             if (const int row = backend.rowOf(id); !options.only.contains(row))
                 options.only << row;
     }
-    const QJsonObject description = describeScene(backend.storedObjects(), timing, frame, file, options);
-    if (json)
+    QJsonObject description = describeScene(backend.storedObjects(), timing, frame, file, options);
+    const QJsonArray rules = rulesReport(SceneState::of(backend));
+    description.insert("rules", rules);
+    if (json) {
         print(description);
-    else
-        print(stdout, describeText(description));
+    } else {
+        QStringList text{describeText(description)};
+        text << rulesText(rules, true);
+        print(stdout, text.join('\n'));
+    }
     return 0;
 }

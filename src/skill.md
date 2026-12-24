@@ -88,6 +88,10 @@ parent or a collection that isn't there, or collections that loop back make
 the file fail to check. Prefer the operation `collection`, which sees to the
 ids.
 
+A scene may keep `rules` beside `objects`, each a promise checked after every
+change: `{"id": "w4", "rule": "restsOn", "object": "k7", "with": "t8", "must":
+true}`. Make them with the operation `rule`, not by hand.
+
 An object's material is six more optional fields, each left out for its
 default:
 
@@ -706,6 +710,19 @@ degrees):
   which by its path: `"House / Kitchen"`. Group anything over a dozen
   objects: the person finds their way in the list, and you can then change,
   hide, look at and export a part of the scene by its name.
+- `rule`: has the scene keep a promise, saved with it and checked after every
+  change, yours or the person's. `rule` is `restsOn`, `touches` or `gap` (with
+  `with`, the other object), `apart` (overlaps nothing, or not `with`),
+  `onFloor`, `size` (with `axis`), `top` (the height of its highest point),
+  `place` (at `at`, or where it is) or `inView`. `size`, `top` and `gap` take
+  `is`, or `min`, `max` or both; `within` is how far off still counts. It is
+  about an `object`, or every object in a `collection`. `"must": true` has an
+  edit that breaks it refused; `note` says why it is there. `"remove": "#id"`
+  ends one. Make rules of what the person asked for in so many words ("the
+  seat is 45 cm high", "the cup stays on the tray"), so that later edits,
+  another agent's too, can't undo it unseen. When an edit breaks a rule, mend
+  the scene; when it is refused, change the edit. Remove a rule, or take one
+  that must hold away, only when the person wants it gone.
 - `modifier`: add one with `type` and its fields (mirror `axes`; array
   `count`, `offset`; subdivision `levels`); change one with `index` (-1 is
   the last) and `enabled`, `axes`, `count`, `offset` or `levels`; or `index`

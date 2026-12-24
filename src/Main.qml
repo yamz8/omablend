@@ -67,6 +67,8 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
     // Which collection the selection goes in; in edit mode M marks seams.
     Shortcut { sequence: "M"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: win.openCollectionMenu(null) }
+    // What one object keeps, or one to another; see rules.h.
+    Shortcut { sequence: "K"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: collectionMenu.openToKeep(win.menuPoint()) }
     // The solids: the other selected objects cut out of the active one,
     // joined into it, or only what they share kept.
     readonly property bool combines: idle && !backend.editing && backend.selectedCount > 1
@@ -206,8 +208,9 @@ ApplicationWindow {
     // Where the selection goes: at a point in the window, else where the
     // pointer is over the viewport, else in the middle.
     function openCollectionMenu(point) {
-        collectionMenu.openToMove(point ? point : pointerOverView ? viewport.mapToItem(null, pointer.point.position) : null)
+        collectionMenu.openToMove(point ? point : menuPoint())
     }
+    function menuPoint() { return pointerOverView ? viewport.mapToItem(null, pointer.point.position) : null }
 
     // Unsaved work: `pending` is what to do once the user has answered, and
     // `awaitingSave` that a save through the file dialog is still out. A
@@ -489,6 +492,13 @@ ApplicationWindow {
                             color: theme.colors.selection
                         }
 
+                        RuleList {
+                            id: ruleList
+                            Layout.fillWidth: true
+                            visible: backend.rules.length > 0
+                            keyHome: viewport
+                        }
+
                         Label {
                             text: qsTr("Properties")
                             font.bold: true
@@ -498,7 +508,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             // All it needs when there is room; else what the
                             // list leaves it, scrolling the rest.
-                            Layout.preferredHeight: Math.min(properties.implicitHeight, sideColumn.height - sideColumn.listShare - 80)
+                            Layout.preferredHeight: Math.min(properties.implicitHeight, sideColumn.height - sideColumn.listShare - 80 - (ruleList.visible ? ruleList.implicitHeight + 8 : 0))
                             contentWidth: width
                             contentHeight: properties.implicitHeight
                             clip: true

@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "backend.h"
+#include "rules.h"
 
 // The .omablend file: versioned JSON, one entry per object, in list order.
 //
@@ -183,6 +184,11 @@
 // isn't there make the file fail to open. Only a scene that has some writes
 // them, so this needed no new version: an older Omablend keeps the fields as
 // ones it doesn't know, and shows everything.
+//
+// Rules (see rules.h) are at the root as well, and need no new version either:
+//
+//   "rules": [{"id": "w4c9mz2e", "rule": "restsOn", "object": "k7m2xq9d", "with": "t8n3bqrv"},
+//             {"id": "y6d2hk5s", "rule": "top", "object": "k7m2xq9d", "is": 0.45, "must": true}]
 constexpr int sceneVersion = 3;
 
 // The scene's "environment" (see environment.h) sits at the root too,
@@ -193,7 +199,7 @@ constexpr int sceneVersion = 3;
 // written relative to folder, the file's, when one is given.
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {},
                        const Timing &timing = {}, const QString &folder = {}, const QJsonObject &extra = {},
-                       const Collections &collections = {});
+                       const Collections &collections = {}, const Rules &rules = {});
 
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
@@ -202,7 +208,7 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
 // is in fileVersion.
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error,
                    RenderSettings *render = nullptr, Timing *timing = nullptr, QJsonObject *extra = nullptr,
-                   int *fileVersion = nullptr, Collections *collections = nullptr);
+                   int *fileVersion = nullptr, Collections *collections = nullptr, Rules *rules = nullptr);
 
 // A field Omablend doesn't know, on an object, in its light or camera, or at
 // the root or in its render or animation settings, never stops a scene

@@ -38,13 +38,14 @@ struct ReadScene {
     RenderSettings render;
     Timing timing;
     Collections collections;
+    Rules rules;
     QJsonObject extra;
     int version = 0;
 };
 
 bool readScene(const QByteArray &data, const QString &path, ReadScene *scene, SceneError *problem) {
     if (!sceneFromJson(data, &scene->objects, problem, &scene->render, &scene->timing, &scene->extra, &scene->version,
-                       &scene->collections))
+                       &scene->collections, &scene->rules))
         return false;
     // Image paths are held absolute while the scene is open (see
     // environment.h and sceneimage.h).
@@ -88,7 +89,7 @@ bool Backend::openData(const QByteArray &data, const QString &path) {
     for (int row = 0; row < scene.objects.size(); ++row)
         fresh << m_nextId++;
     renumber(&scene.objects, fresh);
-    startScene(scene.objects, scene.render, scene.timing, scene.collections, scene.extra, path);
+    startScene(scene.objects, scene.render, scene.timing, scene.collections, scene.rules, scene.extra, path);
     m_diskHash = hashOf(data);
     m_diskVersion = scene.version;
     return true;
@@ -97,7 +98,7 @@ bool Backend::openData(const QByteArray &data, const QString &path) {
 // A scene opened or made new: nothing selected, nothing to undo, at its
 // first frame, and saved as it stands.
 void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                         const Collections &collections, const QJsonObject &extra, const QString &path) {
+                         const Collections &collections, const Rules &rules, const QJsonObject &extra, const QString &path) {
     setEditing(false);
     setPlaying(false);
     m_dragIds.clear();
@@ -110,6 +111,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     m_objects = objects;
     giveIds(&m_objects, NewIds::FromPlace);
     m_collections = collections;
+    m_rules = rules;
     withhold(&m_objects, m_collections);
     m_anyWithheld = !hiddenCollections(m_collections).isEmpty();
     m_index.forget();
@@ -120,6 +122,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     resetAnnounced();
     settleStage();
     emit collectionsChanged();
+    emit rulesChanged();
     if (m_frame != frameBefore)
         emit currentFrameChanged();
     if (count() != countBefore)
@@ -138,6 +141,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     restoreTiming(timing);
     m_savedTiming = m_timing;
     m_savedCollections = m_collections;
+    m_savedRules = m_rules;
     updateDirty();
     m_diskHash.clear();
     m_diskVersion = 0;
@@ -149,14 +153,14 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     emit dragEnded();
 }
 
-void Backend::newScene() { startScene({}, {}, {}, {}, {}, {}); }
+void Backend::newScene() { startScene({}, {}, {}, {}, {}, {}, {}); }
 
 QByteArray Backend::sceneData(const QString &folder) const {
     QVector<SceneObject> written = m_objects;
     if (!folder.isEmpty())
         for (SceneObject &object : written)
             object.material.texture = relativeTexture(object.material.texture, folder);
-    return sceneToJson(written, m_render, m_timing, folder, m_extra, m_collections);
+    return sceneToJson(written, m_render, m_timing, folder, m_extra, m_collections, m_rules);
 }
 
 bool Backend::changedOnDisk() const {
@@ -240,6 +244,7 @@ void Backend::markSaved() {
     m_savedRender = m_render;
     m_savedTiming = m_timing;
     m_savedCollections = m_collections;
+    m_savedRules = m_rules;
     setDiskConflict(false);
     updateDirty(true);
 }
@@ -333,7 +338,7 @@ bool Backend::loadFromDisk() {
     }
     renumber(&scene.objects, matchingIds(scene.objects));
     m_extra = scene.extra;
-    takeScene(scene.objects, scene.render, scene.timing, scene.collections);
+    takeScene(scene.objects, scene.render, scene.timing, scene.collections, scene.rules);
     m_diskHash = hashOf(data);
     m_diskVersion = scene.version;
     markSaved();
@@ -414,7 +419,7 @@ void Backend::keepIds(QVector<SceneObject> *objects) const {
 // The whole scene changed by something other than the person's own hand: one
 // step, with the selection left where they had it.
 void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                        const Collections &collections) {
+                        const Collections &collections, const Rules &rules) {
     finishDrag();
     const Snapshot before = snapshot();
     const QSet<int> selected = m_selected;
@@ -426,23 +431,24 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
     target.render = render;
     target.timing = timing;
     target.collections = collections;
+    target.rules = rules;
     restore(target);
     if (!m_editing)
         setSelection(selected, active);
     if (!sameScene(before.objects, m_objects) || before.render != m_render || before.timing != m_timing
-        || before.collections != m_collections)
+        || before.collections != m_collections || before.rules != m_rules)
         record(before);
 }
 
 void Backend::startFrom(const Backend &other) {
-    startScene(other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_extra, other.m_filePath);
+    startScene(other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_rules, other.m_extra, other.m_filePath);
     m_nextId = other.m_nextId;
     m_imageFolder = other.m_imageFolder;
 }
 
 void Backend::takeFrom(const Backend &other, int operations) {
     m_nextId = std::max(m_nextId, other.m_nextId);
-    takeScene(other.m_objects, other.m_render, other.m_timing, other.m_collections);
+    takeScene(other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_rules);
     setFileNotice(FileNotice::EditedLive, operations);
 }
 
@@ -466,7 +472,7 @@ bool Backend::recover(const QByteArray &data, const QString &path, const QByteAr
     }
     renumber(&scene.objects, matchingIds(scene.objects));
     m_extra = scene.extra;
-    takeScene(scene.objects, scene.render, scene.timing, scene.collections);
+    takeScene(scene.objects, scene.render, scene.timing, scene.collections, scene.rules);
     if (!disk.isEmpty())
         m_diskHash = disk;
     clearError();

@@ -103,6 +103,9 @@ int editCommand(const QStringList &arguments) {
                 named << QString("%1 \"%2\"").arg(index.isNull() ? QString("(gone)") : QString::number(index.toInt()),
                                                  object.toObject().value("name").toString());
             }
+            if (const QJsonObject rule = one.value("rule").toObject(); !rule.isEmpty())
+                named.prepend(QString("#%1 %2%3").arg(rule.value("id").toString(), rule.value("says").toString(),
+                                                     rule.value("removed").toBool() ? " (removed)" : ""));
             if (const QJsonObject collection = one.value("collection").toObject(); !collection.isEmpty())
                 named.prepend(QString("\"%1\"%2").arg(collection.value("name").toString(),
                                                     collection.value("removed").toBool() ? " removed" : collection.value("made").toBool() ? " made" : ""));
@@ -238,6 +241,10 @@ int editCommand(const QStringList &arguments) {
                                 {"op", op.isString() ? op : QJsonValue()}});
     }
 
+    const QJsonObject changes = diffShort(diffScenes(before, SceneState::of(backend)));
+    if (const QString refused = refusedByRules(changes); !refused.isEmpty())
+        return failWith(refused, {{"file", file}, {"rules", changes.value("rules")}});
+
     if (write && !backend.saveLocked(target))
         return failWith(backend.error(), {{"file", QFileInfo(target).absoluteFilePath()}});
 
@@ -245,7 +252,7 @@ int editCommand(const QStringList &arguments) {
                        {"applied", int(ops.size())},
                        {"results", results},
                        {"objects", backend.count()},
-                       {"changes", diffShort(diffScenes(before, SceneState::of(backend)))},
+                       {"changes", changes},
                        {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
                                                                   + cutShort(backend.storedObjects()))}};
     if (!backend.keptOld().isEmpty())

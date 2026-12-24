@@ -74,6 +74,40 @@ Popup {
         ], point)
     }
 
+    // What the selection is to keep: of one object, how it now is, and of
+    // two, how the other stands to the active one.
+    function openToKeep(point) {
+        const ids = backend.selectedIds
+        const active = backend.selectedId
+        const made = []
+        const one = (text, kind, id, other, axis) => made.push({ text: text, depth: 0, act: () => backend.keepRule(kind, id, other, axis) })
+        if (ids.length === 2) {
+            const other = ids[0] === active ? ids[1] : ids[0]
+            const name = backend.selected.name
+            title = qsTr("Keep %1").arg(backend.get(other).name)
+            one(qsTr("Resting on %1").arg(name), "restsOn", other, active, "")
+            one(qsTr("Touching %1").arg(name), "touches", other, active, "")
+            one(qsTr("Clear of %1").arg(name), "apart", other, active, "")
+            one(qsTr("As far from %1 as now").arg(name), "gap", other, active, "")
+        } else if (ids.length === 1) {
+            title = qsTr("Keep %1").arg(backend.selected.name)
+            const staged = ["sun", "point", "spot", "camera"].includes(backend.selected.kind)
+            one(qsTr("Where it is"), "place", active, -1, "")
+            if (!staged) {
+                one(qsTr("On the floor"), "onFloor", active, -1, "")
+                one(qsTr("Clear of everything"), "apart", active, -1, "")
+                one(qsTr("Its top at this height"), "top", active, -1, "")
+                one(qsTr("This size along X"), "size", active, -1, "x")
+                one(qsTr("This size along Y"), "size", active, -1, "y")
+                one(qsTr("This size along Z"), "size", active, -1, "z")
+                one(qsTr("In the camera's view"), "inView", active, -1, "")
+            }
+        } else {
+            return
+        }
+        show(made, point)
+    }
+
     // At a point in the window when one is given, else in the middle; kept
     // inside the window either way.
     function show(made, point) {

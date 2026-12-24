@@ -341,7 +341,36 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after) {
         if (!overlapsGone.isEmpty())
             said << count(int(overlapsGone.size()), "overlap") + " gone";
     }
+    const QJsonArray rulesA = rulesReport(before), rulesB = rulesReport(after);
+    const auto without = [](const QJsonArray &list, const QJsonArray &other) {
+        QSet<QString> ids;
+        for (const QJsonValue &one : other)
+            ids << one.toObject().value("id").toString();
+        QJsonArray kept;
+        for (const QJsonValue &one : list)
+            if (!ids.contains(one.toObject().value("id").toString()))
+                kept << one;
+        return kept;
+    };
+    const QJsonArray brokenRules = newlyBroken(rulesA, rulesB), newRules = without(rulesB, rulesA), goneRules = without(rulesA, rulesB);
+    QJsonArray keptAgain;
+    for (const QJsonValue &one : newlyBroken(rulesB, rulesA))
+        for (const QJsonValue &now : rulesB)
+            if (now.toObject().value("id") == one.toObject().value("id") && now.toObject().value("ok").toBool())
+                keptAgain << now;
+    const int allBroken = int(newlyBroken({}, rulesB).size());
+    if (!newRules.isEmpty())
+        said << "added " + count(int(newRules.size()), "rule");
+    if (!goneRules.isEmpty())
+        said << "removed " + count(int(goneRules.size()), "rule");
+    if (!brokenRules.isEmpty())
+        said << count(int(brokenRules.size()), "rule") + " broken";
+    if (!keptAgain.isEmpty())
+        said << count(int(keptAgain.size()), "rule") + " kept again";
+    const QJsonObject rules{{"broken", brokenRules}, {"stillBroken", allBroken - int(brokenRules.size())}, {"keptAgain", keptAgain},
+                            {"added", newRules}, {"removed", goneRules}};
     return {{"same", said.isEmpty()},
+            {"rules", rules},
             {"summary", said.isEmpty() ? QString("nothing changed") : said.join(", ")},
             {"added", added},
             {"removed", removed},
@@ -352,7 +381,16 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after) {
 }
 
 QJsonObject diffShort(const QJsonObject &diff) {
-    return {{"summary", diff.value("summary")}, {"contacts", diff.value("contacts")}};
+    return {{"summary", diff.value("summary")}, {"contacts", diff.value("contacts")}, {"rules", diff.value("rules")}};
+}
+
+QString refusedByRules(const QJsonObject &diff) {
+    QStringList broken;
+    for (const QJsonValue &value : diff.value("rules").toObject().value("broken").toArray())
+        if (const QJsonObject one = value.toObject(); one.value("must").toBool())
+            broken << QString("%1 (#%2), but %3").arg(one.value("says").toString(), one.value("id").toString(), one.value("why").toString())
+                          + (one.contains("note") ? ". It is there because: " + one.value("note").toString() : QString());
+    return broken.isEmpty() ? QString() : "Nothing was changed: this would break a rule that must hold. " + broken.join(". ") + ".";
 }
 
 QString diffText(const QJsonObject &diff, int most) {
@@ -370,6 +408,10 @@ QString diffText(const QJsonObject &diff, int most) {
             lines << line;
         }
     };
+    const QJsonObject rules = diff.value("rules").toObject();
+    lines << rulesText(rules.value("broken").toArray(), false);
+    if (const int still = rules.value("stillBroken").toInt())
+        lines << QString("! %1 broken already before this; describe says which").arg(count(still, "rule"));
     pairs("broken", "! %1 and %2 no longer touch");
     pairs("overlapsMade", "! %1 and %2 now overlap");
     pairs("made", "  %1 and %2 now touch");
@@ -390,6 +432,9 @@ QString diffText(const QJsonObject &diff, int most) {
     }
     if (const QJsonObject scene = diff.value("scene").toObject(); !scene.isEmpty())
         lines << "~ scene  " + fieldsText(scene);
+    for (const auto &[key, mark] : {std::pair("added", "+"), std::pair("removed", "-")})
+        for (const QJsonValue &one : rules.value(key).toArray())
+            lines << QString("%1 rule #%2: %3").arg(mark, one.toObject().value("id").toString(), one.toObject().value("says").toString());
     const QJsonObject groups = diff.value("collections").toObject();
     for (const auto &[key, mark] : {std::pair("added", "+"), std::pair("removed", "-"), std::pair("changed", "~")})
         for (const QJsonValue &name : groups.value(key).toArray())

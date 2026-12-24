@@ -29,6 +29,8 @@ It does:
 - Parenting: an object linked to another moves, turns and scales with it.
 - Collections: named groups of objects, one in another, shown as folders and
   hidden, selected, exported or looked at together.
+- Rules: what the scene is to keep, such as a cup resting on its tray, checked
+  after every change, yours or an agent's.
 - Mirror, Array and Subdivision modifiers, which repeat or smooth a mesh
   without changing it.
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
@@ -91,6 +93,22 @@ collection at most.
 
 `omablend export scene.omablend chairs.glb --collection Chairs` exports one
 collection, and `describe` and `look` take `--collection` too.
+
+## Rules a scene keeps
+
+`K` has the scene keep something as it is: one object where it is, on the
+floor, clear of everything, at its size or height, or in the camera's view; or,
+with two selected, the other one resting on the active one, touching it, clear
+of it or as far from it as now. Rules are saved with the scene and listed under
+the objects, broken ones first with what was measured. A rule changes nothing
+by itself. Its lock makes it one that must hold: an agent's edit that would
+break it is refused, and the agent is told why. You can still break it by hand.
+
+Agents make them with the operation `rule`, which also takes a range, a whole
+collection and a note on why the rule is there. `describe` and `check` say how
+each stands, and `edit` and `diff` which were broken or are kept again. Rules
+are about the first frame, and one that would need more than 1,000 objects
+measured says that it wasn't checked.
 
 ## Changes you can read
 
@@ -174,6 +192,7 @@ edit mode, which holds the frame still.
 | `H` | Hide the selection |
 | `Alt+H` | Show every object |
 | `M` | Put the selection in a collection |
+| `K` | Have the scene keep something as it is |
 | `Ctrl+P` | Parent the selection to the active object |
 | `Alt+P` | Clear the selection's parents |
 | `Ctrl+-` / `Ctrl++` / `Ctrl+*` | Cut the others out of the active object / join them into it / keep what they have in common |

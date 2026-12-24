@@ -17,6 +17,7 @@
 #include <functional>
 
 #include "collections.h"
+#include "rules.h"
 #include "animation.h"
 #include "lights.h"
 #include "meshedit.h"
@@ -203,6 +204,7 @@ struct SceneError {
         RenderBusy,
         BadRenderSetting, // file, the setting
         BadCollection,    // file, collection number, field
+        BadRule,          // file, rule number, field
         RenderOverScene, // the scene's file name
         ParentLoop,      // file, object number: its parents lead back to it.
         // Modifiers.
@@ -328,6 +330,8 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(int firstFrame READ firstFrame WRITE setFirstFrame NOTIFY timingChanged)
     Q_PROPERTY(int lastFrame READ lastFrame WRITE setLastFrame NOTIFY timingChanged)
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY timingChanged)
+    Q_PROPERTY(QVariantList rules READ ruleList NOTIFY rulesChecked)
+    Q_PROPERTY(int brokenRules READ brokenRules NOTIFY rulesChecked)
     Q_PROPERTY(QVariantList collections READ collectionList NOTIFY collectionsChanged)
     // Playback, the view's too: the frame follows the wall clock at fps,
     // from the frame it started at, and at the last frame goes round to the
@@ -813,6 +817,20 @@ public:
     Timing timing() const { return m_timing; }
     void setTiming(const Timing &timing);
 
+    // The promises the scene keeps (see rules.h); a change is one step.
+    const Rules &rules() const { return m_rules; }
+    void setRules(const Rules &rules);
+    // For the window: {key, kind, object, id, with, clear, many, axis, amount, now,
+    // must, note, ok, checked}, as they were when the scene was last at rest
+    // for a moment; amounts as numbers, `now` what broke one.
+    QVariantList ruleList() const { return m_ruleList; }
+    int brokenRules() const { return m_brokenRules; }
+    // Adds a rule that the object keeps as it now is: its amount or place is
+    // what it has. False when there is one just like it.
+    Q_INVOKABLE bool keepRule(const QString &kind, int id, int withId = -1, const QString &axis = {});
+    Q_INVOKABLE void removeRule(const QString &key);
+    Q_INVOKABLE void setRuleMust(const QString &key, bool must);
+
     // Collections (see collections.h), each named by its lasting id; the
     // empty id is none, the scene itself. Every change is one step.
     const Collections &collections() const { return m_collections; }
@@ -945,6 +963,8 @@ signals:
     void currentFrameChanged();
     void timingChanged();
     void collectionsChanged();
+    void rulesChanged();
+    void rulesChecked();
     void playingChanged();
     void loopChanged();
     void keysChanged();
@@ -964,6 +984,7 @@ private:
         RenderSettings render;
         Timing timing;
         Collections collections;
+        Rules rules;
     };
 
     const SceneIndex &known() const;
@@ -1002,9 +1023,9 @@ private:
     enum class FileNotice { None, Reloaded, EditedLive, LeftOut, KeptOld };
     void setFileNotice(FileNotice kind, int operations = 0);
     void startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                    const Collections &collections, const QJsonObject &extra, const QString &path);
+                    const Collections &collections, const Rules &rules, const QJsonObject &extra, const QString &path);
     void takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                   const Collections &collections);
+                   const Collections &collections, const Rules &rules);
     QVector<int> matchingIds(const QVector<SceneObject> &objects);
     void keepIds(QVector<SceneObject> *objects) const;
     bool writeTo(const QString &path, bool overwrite);
@@ -1163,6 +1184,13 @@ private:
     Timing m_savedTiming;
     Collections m_collections;
     Collections m_savedCollections;
+    Rules m_rules, m_savedRules;
+    void checkRulesNow();
+    void takeRuleStates(QVariantList list, const QVector<RuleState> &states);
+    bool m_checkingRules = false;
+    QTimer m_ruleTimer;
+    QVariantList m_ruleList;
+    int m_brokenRules = 0;
     // Whether any object may be hidden by its collection.
     bool m_anyWithheld = false;
     int m_frame = 1;

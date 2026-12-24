@@ -108,7 +108,7 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
 }
 
 // The fields each part of the file has. Anything else in it is kept aside.
-const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections"};
+const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections", "rules"};
 const QStringList objectFields{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
@@ -785,7 +785,7 @@ private:
 } // namespace
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                       const QString &folder, const QJsonObject &extra, const Collections &collections) {
+                       const QString &folder, const QJsonObject &extra, const Collections &collections, const Rules &rules) {
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
     MeshTable meshes(objects);
@@ -854,12 +854,14 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         root.insert("animation", timingToJson(timing));
     if (!collections.isEmpty())
         root.insert("collections", collectionsToJson(collections));
+    if (!rules.isEmpty())
+        root.insert("rules", rulesToJson(rules));
     addUnknown(&root, extra, rootParts);
     return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
 
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render,
-                   Timing *timing, QJsonObject *extra, int *fileVersion, Collections *collections) {
+                   Timing *timing, QJsonObject *extra, int *fileVersion, Collections *collections, Rules *rules) {
     QJsonParseError parse;
     const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
     if (parse.error != QJsonParseError::NoError) {
@@ -910,6 +912,15 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         QString field;
         if (!collectionsFromJson(root.value("collections"), &groups, &number, &field)) {
             *error = {SceneError::BadCollection, {QString::number(number), field}};
+            return false;
+        }
+    }
+    Rules promises;
+    if (root.contains("rules")) {
+        int number = 0;
+        QString field;
+        if (!rulesFromJson(root.value("rules"), &promises, &number, &field)) {
+            *error = {SceneError::BadRule, {QString::number(number), field}};
             return false;
         }
     }
@@ -1074,6 +1085,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
     *objects = read;
     if (collections)
         *collections = groups;
+    if (rules)
+        *rules = promises;
     if (render)
         *render = settings;
     if (timing)
