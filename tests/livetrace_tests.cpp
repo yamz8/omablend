@@ -333,6 +333,9 @@ private slots:
             QSKIP("OMABLEND_MEASURE isn't set.");
         QFETCH(int, objects);
         Backend backend;
+        // An undo step for each of ten thousand objects, each with a list of
+        // them all, is more than the memory there is.
+        backend.keepNoHistory();
         QByteArray batch = "[{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'position': [0, -0.5, 0], 'scale': [60, 1, 60], 'color': '#808080'}, " + sun;
         const int across = int(std::ceil(std::sqrt(objects)));
         const char *const kinds[] = {"cube", "sphere", "cylinder", "torus", "cone"};
