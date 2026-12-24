@@ -340,7 +340,7 @@ bool Backend::bakeModifier(int id, int index) {
             object.meshId = freshId();
         bool smoothed = false;
         object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces);
-        object.mesh.curve = nullptr;
+        object.mesh.makePlain();
         object.modifiers.remove(0, index + 1);
         // Auto draws a subdivided mesh smooth (drawnShading()); once baked
         // it is a plain mesh, so it is set smooth to go on looking the same.
@@ -438,7 +438,7 @@ bool Backend::combineSelected(const QString &how) {
     const Snapshot before = snapshot();
     const QVector<Snapshot> undone = m_undo;
     m_objects[row].mesh = withoutUnusedVertices(result.mesh);
-    m_objects[row].mesh.curve = nullptr; // Joined or cut for good, it is no curve.
+    m_objects[row].mesh.makePlain();
     changed(row);
     for (const SceneObject &other : std::as_const(others))
         remove(other.id);

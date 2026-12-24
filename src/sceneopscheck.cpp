@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "curveops.h"
+#include "textops.h"
 #include "agentcommands.h"
 #include "attributejson.h"
 #include "attributes.h"
@@ -318,6 +319,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (value.isBool() && value.toBool()) || fail("true (or left out)");
     case Type::Text:
         return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a name that isn't blank");
+    case Type::FontName:
+        return value.isString() || fail("the name of a font family");
+    case Type::TextAlign:
+        return QStringList{"left", "center", "right"}.contains(value.toString()) || fail("left, center or right");
     case Type::Color:
         return color(value) || fail("a colour \"#rrggbb\", or [r, g, b] each from 0 to 1");
     case Type::Kind:
@@ -600,7 +605,7 @@ bool checkShape(QJsonObject *op, QString *why) {
         }
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
-             {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"import", "file"},
+             {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"text", "string"}, {"import", "file"},
              {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
              {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
@@ -609,6 +614,10 @@ bool checkShape(QJsonObject *op, QString *why) {
         }
     if (name == "sweep" && !op->contains("radius") && !op->contains("profile")) {
         *why = "sweep needs a section: \"radius\" for a round one, or \"profile\", its outline as [[x, y], ...]";
+        return false;
+    }
+    if (name == "editText" && std::none_of(textFields().cbegin(), textFields().cend(), [&](const QString &field) { return op->contains(field); })) {
+        *why = "editText changes nothing: give " + textFields().join(", ");
         return false;
     }
     if (name == "editCurve") {

@@ -253,7 +253,7 @@ void Backend::setEditedMesh(const PolyMesh &mesh, const ElementSelection &elemen
     finishDrag();
     const Snapshot before = snapshot();
     m_objects[row].mesh = mesh;
-    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
+    m_objects[row].mesh.makePlain();
     m_elements = elements;
     changed(row);
     record(before);
@@ -362,7 +362,7 @@ bool Backend::extrude(QVector3D *normal) {
         elements.faces = extrusion.faces;
     const int row = rowOf(id);
     m_objects[row].mesh = extrusion.mesh;
-    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
+    m_objects[row].mesh.makePlain();
     m_elements = elements;
     changed(row);
     updateDirty();
@@ -371,7 +371,7 @@ bool Backend::extrude(QVector3D *normal) {
     return true;
 }
 
-void Backend::previewMesh(int id, const PolyMesh &mesh) {
+void Backend::previewMesh(int id, const PolyMesh &mesh, bool asItWas) {
     const int row = rowOf(id);
     if (row < 0)
         return;
@@ -379,7 +379,8 @@ void Backend::previewMesh(int id, const PolyMesh &mesh) {
     if (m_objects[row].mesh == mesh)
         return;
     m_objects[row].mesh = mesh;
-    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
+    if (!asItWas)
+        m_objects[row].mesh.makePlain();
     changed(row);
     updateDirty();
 }
@@ -391,7 +392,7 @@ bool Backend::setMesh(int id, const PolyMesh &mesh) {
     finishDrag();
     const Snapshot before = snapshot();
     m_objects[row].mesh = withoutUnusedVertices(mesh);
-    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
+    m_objects[row].mesh.makePlain();
     changed(row);
     record(before);
     return true;
@@ -403,7 +404,7 @@ void Backend::previewShape(const PolyMesh &mesh, const QSet<int> &faces, const Q
         return;
     beginDrag({id});
     m_objects[row].mesh = mesh;
-    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
+    m_objects[row].mesh.makePlain();
     m_elements = {};
     if (m_elementMode == FaceMode)
         m_elements.faces = faces;

@@ -387,6 +387,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("sharesMaterialWith", others);
         if (object.mesh.curve)
             entry.insert("curve", curveReport(*object.mesh.curve));
+        if (object.mesh.text)
+            entry.insert("text", textToJson(*object.mesh.text));
         if (object.hasMesh() && !object.mesh.attributes.isEmpty())
             entry.insert("attributes", attributesReport(object.mesh));
         if (shape.parts.size() > describeMaxParts)
@@ -726,6 +728,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                     QString("%1's curve folds into itself: %2. Make it thinner there, or ease the bend.")
                                         .arg(refPlain(stored, row), folds),
                                     QJsonArray{ref(stored, row)});
+        if (stored[row].mesh.text)
+            if (const QString wrong = textWarning(*stored[row].mesh.text); !wrong.isEmpty())
+                warnings << warning("text", QString("%1's text: %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
         if (!cutBy(stored[row]).isEmpty()) {
             const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
             for (qsizetype i = 0; i < troubles.size(); ++i) {

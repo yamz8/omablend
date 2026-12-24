@@ -63,6 +63,11 @@ Canvas {
             g.fillStyle = "transparent"
             g.moveTo(w * .14, h * .8)
             g.bezierCurveTo(w * .3, h * -.1, w * .7, h * 1.1, w * .86, h * .2)
+        } else if (kind === "text") {
+            // A letter T with a foot.
+            g.moveTo(w * .14, h * .3); g.lineTo(w * .14, h * .14); g.lineTo(w * .86, h * .14); g.lineTo(w * .86, h * .3)
+            g.moveTo(w * .5, h * .14); g.lineTo(w * .5, h * .88)
+            g.moveTo(w * .34, h * .88); g.lineTo(w * .66, h * .88)
         } else if (kind === "collection") {
             // A folder with its tab.
             g.moveTo(w * .08, h * .82); g.lineTo(w * .08, h * .2); g.lineTo(w * .4, h * .2); g.lineTo(w * .5, h * .34)

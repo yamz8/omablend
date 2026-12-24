@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "curve.h"
+#include "text.h"
 #include "attributes.h"
 #include "backend.h"
 #include "builtinimages.h"
@@ -141,6 +142,33 @@ const QVector<OpSpec> &specs() {
                        {"sides", Type::Whole, Curve::minSides, Curve::maxSides, "round a radius"},
                        {"steps", Type::Whole, 1, Curve::maxSteps, "pieces each bend is drawn with"}},
                       "{\"op\": \"editCurve\", \"object\": \"Cable\", \"point\": 1, \"at\": [0.5, 0.6, 0]}"};
+        ops << OpSpec{"text", "Add words made solid, which stay text: signs, titles, labels, numbers.",
+                      making({{"string", Type::Text, 0, 0, "required: the words; \\n starts a line"},
+                       {"font", Type::FontName, 0, 0, "a family installed here (`fc-list : family`), or \"\" for Omablend's own, the same everywhere; default that"},
+                       {"bold", Type::Bool, 0, 0, "default false"},
+                       {"italic", Type::Bool, 0, 0, "default false"},
+                       {"size", Type::Number, Text::minSize, Text::maxSize, "in scene units; a capital is about 0.7 of it; default 1"},
+                       {"depth", Type::Number, Text::minDepth, Text::maxSize, "how thick, half to each side along Z; default 0.2"},
+                       {"align", Type::TextAlign, 0, 0, "which side of it is at x = 0; default center"},
+                       {"width", Type::Number, 0, 1000000, "breaks longer lines between words; default 0, never"},
+                       {"lineSpacing", Type::Number, 0, 10, "beside the font's own; default 1"},
+                       {"letterSpacing", Type::Number, -1, 10, "more between letters, as a share of the size; default 0"},
+                       {"steps", Type::Whole, 1, Text::maxSteps, "pieces each bend is drawn with; default 6"}}),
+                      "{\"op\": \"text\", \"name\": \"Sign\", \"string\": \"OPEN\", \"size\": 0.4, \"depth\": 0.05, \"bold\": true, \"color\": \"#e8b04a\"}"};
+        ops << OpSpec{"editText", "Change a text's words or how they look; what isn't given stays.",
+                      {objectField(), objectsField(),
+                       {"string", Type::Text, 0, 0, "the words"},
+                       {"font", Type::FontName, 0, 0, "a family installed here (`fc-list : family`), or \"\" for Omablend's own, the same everywhere; default that"},
+                       {"bold", Type::Bool, 0, 0, "default false"},
+                       {"italic", Type::Bool, 0, 0, "default false"},
+                       {"size", Type::Number, Text::minSize, Text::maxSize, "in scene units; a capital is about 0.7 of it; default 1"},
+                       {"depth", Type::Number, Text::minDepth, Text::maxSize, "how thick, half to each side along Z; default 0.2"},
+                       {"align", Type::TextAlign, 0, 0, "which side of it is at x = 0; default center"},
+                       {"width", Type::Number, 0, 1000000, "breaks longer lines between words; default 0, never"},
+                       {"lineSpacing", Type::Number, 0, 10, "beside the font's own; default 1"},
+                       {"letterSpacing", Type::Number, -1, 10, "more between letters, as a share of the size; default 0"},
+                       {"steps", Type::Whole, 1, Text::maxSteps, "pieces each bend is drawn with; default 6"}},
+                      "{\"op\": \"editText\", \"object\": \"Sign\", \"string\": \"CLOSED\"}"};
         ops << OpSpec{"import", "Add what a glTF (.glb, .gltf) or OBJ file holds.",
                       {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
                        {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
@@ -398,6 +426,8 @@ QString typeText(const Field &field) {
     case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
     case Type::Points2: return "[[x, y], ...]";
     case Type::Points3: return "[[x, y, z], ...]";
+    case Type::FontName: return "\"family\"";
+    case Type::TextAlign: return "left, center or right";
     case Type::CurvePoints: return "[[x, y, z] or {\"at\", \"corner\", \"in\", \"out\", \"size\", \"tilt\"}, ...]";
     case Type::Outlines: return "[[[x, y], ...], ...]";
     case Type::Sizes: return "[number, ...]";
@@ -462,7 +492,7 @@ bool normalise(QJsonObject *op, QString *why) {
     return true;
 }
 
-bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve"; }
+bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text"; }
 
 bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && !makesShape(op); }
 

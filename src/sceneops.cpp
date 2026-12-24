@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "curveops.h"
+#include "textops.h"
 #include "agentcommands.h"
 #include "backend.h"
 #include "builtinimages.h"
@@ -475,7 +476,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     const QString kind = makesShape(made) ? importedKind : op.value("kind").toString();
     int id = -1;
     if (makesShape(made)) {
-        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : shapeFrom(op, error);
+        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : made == "text" ? textFrom(op, error) : shapeFrom(op, error);
         if (!mesh)
             return false;
         id = backend.addMesh(*mesh);
@@ -501,6 +502,9 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         fields.remove(field);
     if (makesShape(made))
         for (const char *field : {"profile", "segments", "degrees", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales", "points", "sides", "steps"})
+            fields.remove(field);
+    if (made == "text")
+        for (const QString &field : textFields())
             fields.remove(field);
     for (const char *field : {"restOn", "onFloor"})
         if (fields.contains(field))
@@ -567,14 +571,16 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     return true;
 }
 
-// Tells which of the objects were curves before an operation and are plain
-// meshes after it, as they can't be bent any more.
+// Tells which of the objects were curves or text before an operation and are
+// plain meshes after it, as they can't be bent or reworded any more.
 class CurveWatch {
 public:
     CurveWatch(const Run &run, const QVector<int> &ids, Outcome *outcome) : m_run(run), m_outcome(outcome) {
         for (int id : ids)
             if (run.object(id).mesh.curve)
                 m_curves << id;
+            else if (run.object(id).mesh.text)
+                m_texts << id;
     }
     ~CurveWatch() {
         QJsonArray plain;
@@ -583,6 +589,12 @@ public:
                 plain << m_run.object(id).name;
         if (!plain.isEmpty())
             m_outcome->extra.insert("noLongerCurve", plain);
+        plain = {};
+        for (int id : std::as_const(m_texts))
+            if (m_run.rowOf(id) >= 0 && !m_run.object(id).mesh.text)
+                plain << m_run.object(id).name;
+        if (!plain.isEmpty())
+            m_outcome->extra.insert("noLongerText", plain);
     }
     CurveWatch(const CurveWatch &) = delete;
     CurveWatch &operator=(const CurveWatch &) = delete;
@@ -590,7 +602,7 @@ public:
 private:
     const Run &m_run;
     Outcome *m_outcome;
-    QVector<int> m_curves;
+    QVector<int> m_curves, m_texts;
 };
 
 bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
@@ -630,7 +642,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applySet(run, ids, op, error);
     }
     const CurveWatch watch(run, ids, outcome);
-    if (name == "bevel" || name == "editCurve" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {
+    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
@@ -658,9 +670,11 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             for (int id : std::as_const(ids)) {
                 const SceneObject object = run.object(id);
                 if (std::exchange(done[object.meshId], QJsonObject{{"done", true}}).isEmpty()
-                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : changeShape)(backend, object, op, error))
+                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : name == "editText" ? changeText : changeShape)(backend, object, op, error))
                     return false;
             }
+            if (name == "editText")
+                reportTroubles(run, ids, outcome);
             return true;
         }
         QVector<int> others;

@@ -82,6 +82,14 @@ Item {
     // A shaping tool found nothing it could work on: "inset", "bevel" or "cut",
     // or, for a curve, "extend" or "remove".
     signal refused(string mode)
+    // Edit mode was asked for on a text: its words are what there is to edit.
+    signal wordsWanted()
+    function toggleEditing() {
+        if (backend.text.string !== undefined && !backend.editing)
+            wordsWanted()
+        else
+            backend.toggleEditing()
+    }
     // Qt Quick 3D draws only on a scene graph built on Qt's RHI. On the
     // software renderer it draws nothing, and the window says why. Unknown,
     // before the scene graph starts, counts as able, so nothing flashes.
@@ -213,10 +221,10 @@ Item {
     // Tab enters and leaves edit mode for the selected object. It is on
     // whenever the keyboard is free, doing nothing with nothing selected,
     // so it never falls through to moving the focus.
-    Shortcut { sequence: "Tab"; enabled: viewport.free; onActivated: backend.toggleEditing() }
+    Shortcut { sequence: "Tab"; enabled: viewport.free; onActivated: viewport.toggleEditing() }
     // Shift+Tab, which arrives as Backtab, does the same rather than move
     // the focus into the properties out of the blue.
-    Shortcut { sequences: ["Shift+Tab", "Backtab"]; enabled: viewport.free; onActivated: backend.toggleEditing() }
+    Shortcut { sequences: ["Shift+Tab", "Backtab"]; enabled: viewport.free; onActivated: viewport.toggleEditing() }
 
     Shortcut { sequence: "G"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
     Shortcut { sequence: "R"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }

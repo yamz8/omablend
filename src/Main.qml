@@ -399,6 +399,7 @@ ApplicationWindow {
                         objectName: "viewport"
                         anchors.fill: parent
                         focus: true
+                        onWordsWanted: properties.editText()
                         onRefused: mode => win.say(mode === "inset" ? qsTr("Select faces with an edge around them to inset")
                             : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
                             : mode === "extend" ? qsTr("Select an end of an open curve to extend it")
@@ -610,8 +611,17 @@ ApplicationWindow {
         id: addMenu
         objectName: "addMenu"
         rightToLeft: win.rightToLeft
-        onChosen: kind => backend.add(kind, win.addPoint)
-        onClosed: viewport.forceActiveFocus()
+        property bool wantsWords: false
+        onChosen: kind => {
+            backend.add(kind, win.addPoint)
+            wantsWords = kind === "text"
+        }
+        // New text is there to be typed over.
+        onClosed: {
+            if (!wantsWords || !properties.editText())
+                viewport.forceActiveFocus()
+            wantsWords = false
+        }
     }
 
     CollectionMenu {

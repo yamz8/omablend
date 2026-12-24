@@ -577,7 +577,7 @@ void TransformTool::showStart() {
     else if (m_startMesh.curve)
         m_backend->previewCurve(m_id, *m_startMesh.curve);
     else
-        m_backend->previewMesh(m_id, m_startMesh);
+        m_backend->previewMesh(m_id, m_startMesh, true);
 }
 
 // A curve's section at the chosen points, so many times as thick as it was
@@ -803,7 +803,7 @@ void TransformTool::cancel() {
         if (startMesh.curve)
             m_backend->previewCurve(id, *startMesh.curve);
         else
-            m_backend->previewMesh(id, startMesh);
+            m_backend->previewMesh(id, startMesh, true);
         m_backend->cancelTransform(id);
     } else if (!edit) {
         m_backend->previewTransforms(starts);
