@@ -53,6 +53,9 @@ It does:
   what is behind it. They need no GPU and no display. Sheen and light under
   the surface show only here: the window's renderer has neither, though it
   does have the clear coat.
+- Render passes, `--traced --passes`: the light, albedo, normals, position,
+  depth, and which object and material each pixel shows, in one OpenEXR file
+  that Blender and compositing tools read.
 - glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`) and STL. A glTF or FBX brings its textures, and a glTF
   takes them along.
@@ -373,6 +376,8 @@ omablend session scene.omablend                # what you have open in the windo
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
 omablend render scene.omablend shot.mp4        # the animation as an H.264 MP4 (ffmpeg)
+omablend render scene.omablend out.png --traced --passes   # and out.exr: depth, normals, ids ...
+omablend pixel out.exr 320,180                 # which object is at a pixel, and where in the scene
 omablend skill install                         # the skill for coding agents
 ```
 
