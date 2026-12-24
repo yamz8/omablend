@@ -202,7 +202,7 @@ Popup {
                 { keys: "Ctrl+O", action: qsTr("Open a scene") },
                 { keys: "Ctrl+S", action: qsTr("Save") },
                 { keys: "Ctrl+Shift+S", action: qsTr("Save as") },
-                { keys: "Ctrl+E", action: qsTr("Export as OBJ, glTF, or STL") },
+                { keys: "Ctrl+E", action: qsTr("Export as OBJ, glTF, STL, or USD") },
                 { keys: "Ctrl+I", action: qsTr("Import a glTF, FBX or OBJ") },
                 { keys: "/", action: qsTr("Ask your agent to change the scene") },
                 { keys: "?", action: qsTr("Show or hide the shortcuts") },

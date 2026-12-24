@@ -14,7 +14,8 @@
 // scene is the numbers of its meshes, and a tree of JSON values takes many
 // times the room of those numbers, so they never go through one: the rest of
 // the file does, with the meshes put in, or taken out, around it. Shared by
-// the files that read and write a scene, and nothing else should use it.
+// the files that read and write a scene; an export may use TextOut too, and
+// nothing else should use the rest.
 
 namespace scenefile {
 

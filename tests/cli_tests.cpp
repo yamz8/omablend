@@ -425,13 +425,29 @@ private slots:
         // 84 bytes of header and count, then 50 a triangle.
         QCOMPARE(read(path("scene.STL")).size(), 84 + 50 * json.value("triangles").toInt());
 
+        QVERIFY(write(path("lamp.omablend"), QByteArray(scene).replace("\"objects\": [", "\"objects\": [{\"name\": \"Lamp\", \"kind\": \"point\", \"position\": [0, 3, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1], \"color\": \"#ffffff\"},")));
         const Result text = run({"export", "scene.omablend", "scene.glb"});
         QCOMPARE(text.code, 0);
         QVERIFY(text.out.contains("Exported 2 objects to scene.glb"));
         QCOMPARE(run({"help", "export"}).out.contains(".stl"), true);
 
+        // USD says what it doesn't hold, once, on stderr and in the JSON.
+        const Result usd = run({"export", "lamp.omablend", "out/lamp.usda", "--json"});
+        QCOMPARE(usd.code, 0);
+        json = usd.json();
+        QCOMPARE(json.value("format").toString(), QString("usda"));
+        QCOMPARE(canonical(json.value("usda").toString()), canonical(path("out/lamp.usda")));
+        QCOMPARE(json.value("objects").toInt(), 2);
+        QCOMPARE(json.value("leftOut").toArray(), QJsonArray({"Lights are left out: \"Lamp\"."}));
+        QCOMPARE(usd.err.trimmed(), QString("Lights are left out: \"Lamp\"."));
+        QVERIFY(read(path("out/lamp.usda")).startsWith("#usda 1.0\n"));
+        const Result whole = run({"export", "scene.omablend", "out/scene.usda"});
+        QCOMPARE(whole.code, 0);
+        QVERIFY(whole.err.isEmpty());
+        QVERIFY(whole.out.contains("Exported 2 objects to out/scene.usda"));
+
         // Over the scene itself, never, whatever it is called.
-        for (const QString &name : {QString("model.glb"), QString("model.stl")}) {
+        for (const QString &name : {QString("model.glb"), QString("model.stl"), QString("model.usda")}) {
             QVERIFY(write(path(name), scene));
             const Result over = run({"export", name, name, "--json"});
             QCOMPARE(over.code, 1);

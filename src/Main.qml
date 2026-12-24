@@ -644,6 +644,8 @@ ApplicationWindow {
                 backend.chooseExportGltf()
             else if (format === "stl")
                 backend.chooseExportStl()
+            else if (format === "usda")
+                backend.chooseExportUsd()
             else
                 backend.chooseExportObj()
         }
