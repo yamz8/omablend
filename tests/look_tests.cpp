@@ -941,7 +941,7 @@ private slots:
         after.removeSelected();
         after.add("sphere", {3, 2.5f, 0});
         const QJsonObject diff = diffScenes(SceneState::of(before), SceneState::of(after));
-        const QVector<ChangeMark> marks = changeMarks(diff, before, after);
+        const QVector<ChangeMark> marks = changeMarks(diff, before.objects(), after.objects());
         QCOMPARE(marks.size(), 3);
         QCOMPARE(int(marks[0].how), int(ChangeMark::Added));
         QVERIFY(marks[0].before.empty && !marks[0].after.empty);

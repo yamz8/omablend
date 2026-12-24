@@ -807,6 +807,7 @@ void Backend::record(const Snapshot &before) {
     if (m_keepsHistory)
         m_undo << before;
     m_redo.clear();
+    dismissChange();
     emit undoChanged();
     updateDirty();
 }
@@ -2031,6 +2032,7 @@ void Backend::undo() {
     m_redo << snapshot();
     const Snapshot target = m_undo.takeLast();
     restore(target);
+    followChange();
     emit undoChanged();
     updateDirty();
 }
@@ -2042,6 +2044,7 @@ void Backend::redo() {
     m_undo << snapshot();
     const Snapshot target = m_redo.takeLast();
     restore(target);
+    followChange();
     emit undoChanged();
     updateDirty();
 }

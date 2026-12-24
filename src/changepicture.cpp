@@ -49,8 +49,7 @@ int cameraRow(const Backend &backend) {
 }
 } // namespace
 
-QVector<ChangeMark> changeMarks(const QJsonObject &diff, const Backend &before, const Backend &after) {
-    const QVector<SceneObject> old = before.objects(), now = after.objects();
+QVector<ChangeMark> changeMarks(const QJsonObject &diff, const QVector<SceneObject> &old, const QVector<SceneObject> &now) {
     QHash<QString, int> oldRow, newRow;
     for (int row = 0; row < old.size(); ++row)
         oldRow.insert(old[row].key, row);
@@ -178,7 +177,7 @@ bool drawChange(Backend *before, Backend *after, const QJsonObject &diff, const 
         if (cameraBefore >= 0 && cameraAfter >= 0)
             names << "camera";
     }
-    const QVector<ChangeMark> marks = changeMarks(diff, *before, *after);
+    const QVector<ChangeMark> marks = changeMarks(diff, before->objects(), after->objects());
     LookBox scenes = lookBounds(before->objects());
     scenes.add(lookBounds(after->objects()));
     const LookBox box = changeBounds(marks, scenes);

@@ -49,7 +49,8 @@ Item {
         id: heading
         objectName: "rulesHeading"
         anchors.left: parent.left
-        text: backend.brokenRules > 0 ? qsTr("Rules: %Ln broken", "", backend.brokenRules) : qsTr("Rules")
+        text: backend.brokenRules > 0 ? qsTr("Rules: %Ln broken", "", backend.brokenRules)
+            : backend.rules.some(r => !r.checked) ? qsTr("Rules: not checked") : qsTr("Rules")
         font.bold: true
         color: backend.brokenRules > 0 ? theme.accent : theme.foreground
     }
@@ -102,8 +103,8 @@ Item {
                 font.bold: row.broken
                 color: theme.foreground
                 opacity: row.modelData.checked ? 1 : 0.5
-                ToolTip.text: text + (row.modelData.note ? "\n" + row.modelData.note : "")
-                ToolTip.visible: hover.hovered && (truncated || !!row.modelData.note)
+                ToolTip.text: text + (row.modelData.checked ? "" : "\n" + qsTr("Not checked: the rules take in more than 1,000 objects.")) + (row.modelData.note ? "\n" + row.modelData.note : "")
+                ToolTip.visible: hover.hovered && (truncated || !row.modelData.checked || !!row.modelData.note)
                 ToolTip.delay: 600
             }
             HoverHandler { id: hover }

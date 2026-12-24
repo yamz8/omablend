@@ -67,6 +67,9 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
     // Which collection the selection goes in; in edit mode M marks seams.
     Shortcut { sequence: "M"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: win.openCollectionMenu(null) }
+    // What an agent changed: the scene as it was, and after it again.
+    Shortcut { sequence: "B"; enabled: win.idle && !backend.editing && backend.change.items !== undefined; onActivated: backend.toggleChange() }
+    Shortcut { sequence: "Shift+B"; enabled: win.idle && backend.change.items !== undefined; onActivated: backend.dismissChange() }
     // What one object keeps, or one to another; see rules.h.
     Shortcut { sequence: "K"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: collectionMenu.openToKeep(win.menuPoint()) }
     // The solids: the other selected objects cut out of the active one,
@@ -412,6 +415,14 @@ ApplicationWindow {
                             acceptedButtons: Qt.AllButtons
                             onActiveChanged: if (active && !viewport.activeFocus) viewport.forceActiveFocus()
                         }
+                    }
+
+                    ChangeCard {
+                        objectName: "changeCard"
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: 12
+                        keyHome: viewport
                     }
 
                     // Say plainly when there is nothing to see and why.

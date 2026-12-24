@@ -86,6 +86,8 @@ Popup {
                 { keys: "Alt+H", action: qsTr("Show every object") },
                 { keys: "M", action: qsTr("Put the selection in a collection") },
                 { keys: "K", action: qsTr("Have the scene keep something as it is") },
+                { keys: "B", action: qsTr("See the scene as it was before an agent's change, or after") },
+                { keys: "Shift+B", action: qsTr("Dismiss an agent's change") },
                 { keys: "Ctrl+P", action: qsTr("Parent the selection to the active object") },
                 { keys: "Alt+P", action: qsTr("Clear the selection's parents") },
                 { keys: "Ctrl+-", action: qsTr("Cut the others out of the active object") },

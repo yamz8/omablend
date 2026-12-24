@@ -12,6 +12,7 @@
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTemporaryDir>
@@ -23,6 +24,7 @@
 #include "animationrender.h"
 #include "backend.h"
 #include "livesession.h"
+#include "sceneops.h"
 #include "recovery.h"
 #include "sceneimage.h"
 #include "qmltypes.h"
@@ -358,6 +360,131 @@ private slots:
         QCOMPARE(open.backend.storedObjects()[0].position, QVector3D());
         QVERIFY(!open.backend.canUndo());
         QCOMPARE(open.warnings, QStringList());
+    }
+
+    // Edits add up into one change, which can be looked at from before and
+    // after, and ends when the person works on.
+    void aChangeIsShownBeforeAndAfter() {
+        Backend backend;
+        const int table = backend.add("cube", {0, 0.5f, 0}), lamp = backend.add("sphere", {2, 0.5f, 0});
+        QVERIFY(backend.change().isEmpty());
+        const auto edit = [&](const char *ops) {
+            Backend copy;
+            copy.keepNoHistory();
+            copy.startFrom(backend);
+            QJsonArray results;
+            QString error;
+            int failed = -1;
+            QVERIFY2(applyOps(copy, QJsonDocument::fromJson(json(ops)).array(), &results, &error, &failed), qPrintable(error));
+            backend.takeFrom(copy, 1);
+        };
+        backend.select(table);
+        edit("[{'op': 'set', 'object': 0, 'move': [0, 1, 0]}]");
+        QCOMPARE(backend.change().value("changed").toInt(), 1);
+        edit("[{'op': 'add', 'kind': 'cone', 'name': 'Tree'}, {'op': 'remove', 'object': 1}]");
+        QCOMPARE(backend.change().value("steps").toInt(), 2);
+        QCOMPARE(backend.change().value("added").toInt(), 1);
+        QCOMPARE(backend.change().value("removed").toInt(), 1);
+        const QVariantList items = backend.change().value("items").toList();
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(items[0].toMap().value("name").toString(), "Tree");
+        QCOMPARE(items[1].toMap().value("id").toInt(), lamp);
+        QVERIFY(items[2].toMap().value("moved").toBool());
+        QCOMPARE(items[2].toMap().value("old").toMap().value("center").value<QVector3D>(), QVector3D(0, 0.5f, 0));
+        QCOMPARE(items[2].toMap().value("now").toMap().value("center").value<QVector3D>(), QVector3D(0, 1.5f, 0));
+
+        const QByteArray after = backend.sceneData({});
+        backend.toggleChange();
+        QVERIFY(backend.change().value("before").toBool());
+        QCOMPARE(names(backend), (QStringList{"Cube", "Sphere"}));
+        QCOMPARE(backend.selectedId(), table);
+        backend.toggleChange();
+        QVERIFY(!backend.change().value("before").toBool());
+        QCOMPARE(backend.sceneData({}), after);
+        QCOMPARE(backend.selectedId(), table);
+
+        // By undo's own steps it is before once both are taken back.
+        backend.undo();
+        QVERIFY(!backend.change().value("before").toBool());
+        backend.undo();
+        QVERIFY(backend.change().value("before").toBool());
+        backend.redo();
+        // From between its steps, too, it goes to one or the other.
+        backend.toggleChange();
+        QVERIFY(backend.change().value("before").toBool());
+        backend.toggleChange();
+        QCOMPARE(backend.sceneData({}), after);
+
+        // An edit made while it shows as before starts from there.
+        backend.toggleChange();
+        edit("[{'op': 'add', 'kind': 'cube', 'name': 'New'}]");
+        QCOMPARE(backend.change().value("steps").toInt(), 1);
+        QCOMPARE(names(backend), (QStringList{"Cube", "Sphere", "New"}));
+        // Taken back by a later one it is no change.
+        edit("[{'op': 'remove', 'object': 2}]");
+        QVERIFY(backend.change().isEmpty());
+
+        edit("[{'op': 'set', 'object': 0, 'name': 'Table'}]");
+        QVERIFY(!backend.change().isEmpty());
+        backend.rename(table, "Mine");
+        QVERIFY(backend.change().isEmpty());
+        backend.toggleChange();
+        QCOMPARE(backend.storedObjects()[0].name, "Mine");
+        edit("[{'op': 'set', 'object': 0, 'name': 'Table'}]");
+        backend.dismissChange();
+        QVERIFY(backend.change().isEmpty());
+        QCOMPARE(backend.storedObjects()[0].name, "Table");
+        edit("[{'op': 'set', 'object': 0, 'name': 'Desk'}]");
+        backend.newScene();
+        QVERIFY(backend.change().isEmpty());
+    }
+
+    void onlyAnothersWorkIsShown() {
+        const QString path = m_dir->filePath("mine.omablend");
+        Backend backend;
+        backend.add("cube");
+        QVERIFY(backend.saveAs(path));
+        Backend other;
+        QVERIFY(other.open(path));
+        other.add("cone");
+        const QByteArray unsaved = other.sceneData({});
+        QVERIFY(other.save());
+        QVERIFY(backend.loadFromDisk());
+        QVERIFY(backend.change().value("file").toBool());
+        QCOMPARE(backend.change().value("added").toInt(), 1);
+        // Work given back after a crash is the person's own.
+        Backend back;
+        QVERIFY(back.saveAs(m_dir->filePath("empty.omablend")));
+        QVERIFY(back.recover(unsaved, m_dir->filePath("empty.omablend"), {}));
+        QCOMPARE(back.count(), 2);
+        QVERIFY(back.change().isEmpty());
+    }
+
+    void theWindowShowsAnEdit() {
+        const QString path = m_dir->filePath("shown.omablend");
+        {
+            Backend made;
+            made.add("cube", {0, 0.5f, 0});
+            QVERIFY(made.saveAs(path));
+        }
+        Open open(path);
+        QVERIFY(open.ready);
+        auto *card = open.window->findChild<QQuickItem *>("changeCard");
+        QVERIFY(card && !card->isVisible());
+        Run run({"edit", path}, json("[{'op': 'set', 'object': 0, 'move': [1, 0, 0]}, {'op': 'add', 'kind': 'cone'}]"));
+        QCOMPARE(run.finish(), 0);
+        QTRY_VERIFY(card->isVisible());
+        QTest::keyClick(open.window, Qt::Key_B);
+        QTRY_COMPARE(open.backend.count(), 1);
+        QCOMPARE(open.backend.storedObjects()[0].position.x(), 0.0f);
+        QTest::keyClick(open.window, Qt::Key_B);
+        QTRY_COMPARE(open.backend.count(), 2);
+        // As the file has it again, with nothing to save.
+        QVERIFY(!open.backend.dirty());
+        QTest::keyClick(open.window, Qt::Key_B, Qt::ShiftModifier);
+        QTRY_VERIFY(!card->isVisible());
+        QCOMPARE(open.backend.count(), 2);
+        QVERIFY2(open.warnings.isEmpty(), qPrintable(open.warnings.join('\n')));
     }
 
     void anEditKeepsThePersonsUnsavedWork() {

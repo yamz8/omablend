@@ -510,6 +510,41 @@ Item {
             }
         }
 
+        // What an agent changed (see ChangeCard.qml): each object's box in the
+        // colour of what became of it, and where one was moved from in grey.
+        // The boxes are of one frame and say nothing in another.
+        Q3D.Repeater3D {
+            id: changeBoxes
+            objectName: "changeBoxes"
+            readonly property var change: backend.change
+            readonly property bool before: change.before === true
+            model: change.items === undefined || backend.editing || backend.currentFrame !== change.frame ? [] : change.items
+            delegate: Q3D.Node {
+                id: changed
+                required property var modelData
+                readonly property var here: changeBoxes.before ? modelData.old : modelData.now
+                readonly property var ghost: !changeBoxes.before && modelData.moved ? modelData.old : undefined
+                Q3D.Repeater3D {
+                    model: [changed.here, changed.ghost]
+                    delegate: Q3D.Model {
+                        required property var modelData
+                        required property int index
+                        visible: !!modelData
+                        castsShadows: false
+                        position: modelData ? modelData.center : Qt.vector3d(0, 0, 0)
+                        // A little outside the object, and never flat.
+                        scale: modelData ? modelData.size.times(1.02).plus(Qt.vector3d(0.01, 0.01, 0.01)) : Qt.vector3d(1, 1, 1)
+                        geometry: SelectionBoxGeometry { unit: true }
+                        materials: Q3D.PrincipledMaterial {
+                            lighting: Q3D.PrincipledMaterial.NoLighting
+                            baseColor: index === 1 ? Qt.tint(theme.foreground, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.5))
+                                : changed.modelData.how === "added" ? "#9ece6a" : changed.modelData.how === "removed" ? "#f7768e" : "#e0af68"
+                        }
+                    }
+                }
+            }
+        }
+
         // Edit mode over the edited object: the selected faces tinted, then
         // its edges and vertices, the selected ones in the accent.
         Q3D.Model {

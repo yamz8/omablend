@@ -133,6 +133,7 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
     }
     m_undo.clear();
     m_redo.clear();
+    dismissChange();
     emit undoChanged();
     m_extra = extra;
     m_saved = m_objects;
@@ -339,6 +340,11 @@ bool Backend::loadFromDisk() {
     renumber(&scene.objects, matchingIds(scene.objects));
     m_extra = scene.extra;
     takeScene(scene.objects, scene.render, scene.timing, scene.collections, scene.rules);
+    // Written by an agent, or by git or an editor.
+    if (!m_change.isEmpty()) {
+        m_change.insert("file", true);
+        emit changeNoted();
+    }
     m_diskHash = hashOf(data);
     m_diskVersion = scene.version;
     markSaved();
@@ -421,6 +427,8 @@ void Backend::keepIds(QVector<SceneObject> *objects) const {
 void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
                         const Collections &collections, const Rules &rules) {
     finishDrag();
+    // It adds to a change that is still being shown.
+    const qsizetype steps = m_undo.size(), from = m_changeTo == steps ? m_changeFrom : steps;
     const Snapshot before = snapshot();
     const QSet<int> selected = m_selected;
     const int active = m_selectedId;
@@ -438,6 +446,8 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
     if (!sameScene(before.objects, m_objects) || before.render != m_render || before.timing != m_timing
         || before.collections != m_collections || before.rules != m_rules)
         record(before);
+    if (m_undo.size() > steps)
+        noteChange(from);
 }
 
 void Backend::startFrom(const Backend &other) {
@@ -473,6 +483,8 @@ bool Backend::recover(const QByteArray &data, const QString &path, const QByteAr
     renumber(&scene.objects, matchingIds(scene.objects));
     m_extra = scene.extra;
     takeScene(scene.objects, scene.render, scene.timing, scene.collections, scene.rules);
+    // The person's own work, given back.
+    dismissChange();
     if (!disk.isEmpty())
         m_diskHash = disk;
     clearError();
