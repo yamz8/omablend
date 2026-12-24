@@ -14,6 +14,7 @@
 #include "animationrender.h"
 #include "backend.h"
 #include "cli.h"
+#include "heldimages.h"
 #include "livesession.h"
 #include "portalfilepicker.h"
 #include "qmltypes.h"
@@ -79,6 +80,10 @@ int main(int argc, char *argv[]) {
     backend.setWatching(true);
     LiveSession session(&backend);
     Recovery recovery(&backend);
+    // The images of imported models last as long as the recovery copies that
+    // name them, and what windows long gone left of either is cleared.
+    backend.heldImages().keepIn(HeldImages::defaultRoot());
+    HeldImages::clearOld(HeldImages::defaultRoot(), Recovery::defaultFolder());
 
     registerQmlTypes();
     QQmlApplicationEngine engine;

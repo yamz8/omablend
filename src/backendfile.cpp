@@ -8,6 +8,7 @@
 #include "askagent.h"
 #include "backend.h"
 #include "environment.h"
+#include "heldimages.h"
 #include "scenediff.h"
 #include "scenefile.h"
 #include "sceneimage.h"
@@ -157,8 +158,9 @@ void Backend::startScene(const QVector<SceneObject> &objects, const RenderSettin
 
 void Backend::newScene() { startScene({}, {}, {}, {}, {}, {}, {}); }
 
-QByteArray Backend::sceneData(const QString &folder) const {
+QByteArray Backend::sceneData(const QString &folder, const QHash<QString, QString> &moved) const {
     QVector<SceneObject> written = m_objects;
+    movePaths(&written, moved);
     if (!folder.isEmpty())
         for (SceneObject &object : written)
             object.material.texture = relativeTexture(object.material.texture, folder);
@@ -217,8 +219,15 @@ bool Backend::saveLocked(const QString &path) {
             m_keptOld = old;
         }
     }
+    // The images of models imported since the last save go beside the scene.
+    QString why;
+    const QHash<QString, QString> moved = m_held->settle(m_objects, path, &why);
+    if (!why.isEmpty()) {
+        setError(SceneError::SaveFailed, {name, why});
+        return false;
+    }
     // Image paths are written relative to the folder the scene goes to.
-    const QByteArray data = sceneData(QFileInfo(path).absolutePath());
+    const QByteArray data = sceneData(QFileInfo(path).absolutePath(), moved);
     // Written beside the file and renamed over it, so a failure halfway
     // leaves the last good save; never rewritten in place.
     QSaveFile file(path);
@@ -229,6 +238,8 @@ bool Backend::saveLocked(const QString &path) {
     }
     m_diskHash = hashOf(data);
     m_diskVersion = sceneVersion;
+    if (!moved.isEmpty())
+        followImages(moved);
     markSaved();
     setFilePath(path);
     // The rename put another file in the watched one's place.
@@ -239,6 +250,22 @@ bool Backend::saveLocked(const QString &path) {
         setFileNotice(FileNotice::KeptOld);
     }
     return true;
+}
+
+// The scene here names its images where the save put them. It isn't a step to
+// undo: they are the same images.
+void Backend::followImages(const QHash<QString, QString> &moved) {
+    for (auto it = moved.begin(); it != moved.end(); ++it)
+        sceneimage::copied(it.key(), it.value());
+    QVector<int> rows;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const SceneTexture &texture = m_objects[row].material.texture;
+        if (moved.contains(texture.image) || moved.contains(texture.normal) || moved.contains(texture.roughness))
+            rows << row;
+    }
+    movePaths(&m_objects, moved);
+    for (int row : std::as_const(rows))
+        changed(row);
 }
 
 void Backend::markSaved() {
@@ -455,6 +482,7 @@ void Backend::startFrom(const Backend &other) {
     startScene(other.m_objects, other.m_render, other.m_timing, other.m_collections, other.m_rules, other.m_extra, other.m_filePath);
     m_nextId = other.m_nextId;
     m_imageFolder = other.m_imageFolder;
+    m_held = other.m_held;
 }
 
 void Backend::startWith(const SceneState &state) {

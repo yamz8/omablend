@@ -1,5 +1,6 @@
 #include "gltfexport.h"
 
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -109,7 +110,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
         if (!bytes.isEmpty()) {
             const qsizetype from = bin.size();
             bin += bytes;
-            images << QJsonObject{{"bufferView", view(from, 0)}, {"mimeType", mime}};
+            // Its own name, for whoever takes it out of the file again.
+            const QString name = sceneimage::isBuiltin(path) ? QString(path).replace(':', '-').replace('/', '-')
+                                                             : QFileInfo(path).completeBaseName();
+            images << QJsonObject{{"name", name}, {"bufferView", view(from, 0)}, {"mimeType", mime}};
             pad(&bin, '\0');
             textures << QJsonObject{{"sampler", 0}, {"source", int(images.size() - 1)}};
             index = int(textures.size() - 1);
