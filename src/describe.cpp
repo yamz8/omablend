@@ -397,6 +397,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("cut", true);
         if (!stored[row].tracks.isEmpty())
             entry.insert("tracks", tracksJson(stored[row].tracks));
+        rigReport(stored, row, &entry);
         if (shape.mesh) {
             QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
                                  {"metallic", typed(object.material.metallic)},

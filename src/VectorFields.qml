@@ -75,6 +75,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 40
                     keyHome: vector.keyHome
+                    target: vector.channel === "" ? "" : vector.channel + "." + axisRow.modelData.toLowerCase()
+                    formula: target !== "" && backend.selected.drives ? backend.selected.drives[target] || "" : ""
                     shown: vector.value === undefined ? ""
                         : vector.format(vector.component(vector.value, axisRow.index), translator.language)
                     onCommit: (id, text) => vector.apply(id, axisRow.index, text)

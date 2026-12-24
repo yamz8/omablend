@@ -1,0 +1,333 @@
+#include "sceneopsparts.h"
+
+#include <QJsonObject>
+#include <cmath>
+
+#include "backend.h"
+#include "gltfanim.h"
+#include "picking.h"
+#include "rig.h"
+#include "sceneops.h"
+#include "shownscene.h"
+
+// The operations on numbers, formulas and paths (see rig.h).
+
+using namespace sceneops;
+
+namespace {
+
+// Why a formula can't be read, saying where a name that was meant for an object
+// went, or empty.
+QString readFormula(const QString &text, RigNumber *number) {
+    QString why;
+    number->text = text.trimmed();
+    return Formula::read(number->text, &number->formula, &why) ? QString() : why;
+}
+
+QStringList drivesOf(const SceneObject &object, Channel channel) {
+    QStringList said;
+    for (const RigDrive &drive : object.rig.drives)
+        if (drive.target.channel == channel)
+            said << QString("%1 is \"%2\"").arg(rigTargetName(drive.target), drive.text);
+    return said;
+}
+
+bool isPlace(Channel channel, const Rig &rig) {
+    return rig.follow.isSet() && (channel == Channel::Position || (channel == Channel::Rotation && rig.follow.face));
+}
+
+QVector<RigNode> nodesOf(const Run &run) {
+    QVector<RigNode> nodes = rigNodes(run.stored());
+    rigOrder(&nodes);
+    return nodes;
+}
+
+// Whether a row knows every name a formula has, or why not. One that comes to no
+// number just now, as by a division by 0, still fits: what it is made of may
+// change. A name nothing has is a slip.
+bool namesFit(const QVector<RigNode> &nodes, int row, const Formula &formula, QString *why) {
+    QStringList wanted = formula.names(), known{"value", "frame"};
+    wanted.removeAll("value");
+    wanted.removeAll("frame");
+    for (qsizetype steps = 0; !wanted.isEmpty() && row >= 0 && steps <= nodes.size(); ++steps, row = nodes[row].parent) {
+        if (nodes[row].rig->follow.isSet())
+            known << "along";
+        known << nodes[row].rig->numbers.keys();
+        wanted.removeIf([&](const QString &name) { return known.contains(name); });
+    }
+    if (wanted.isEmpty())
+        return true;
+    known.removeDuplicates();
+    const QString name = wanted.first();
+    *why = name == "along" ? QString("\"along\" is how far it has come along a path, and neither it nor anything above it follows one")
+                           : QString("there is no number \"%1\" on it or on anything above it; it knows %2").arg(name, known.join(", "))
+                                 + didYouMean(name, known);
+    return false;
+}
+
+} // namespace
+
+namespace sceneops {
+
+bool formulaFits(const Run &run, int id, const QString &text, QString *why) {
+    RigNumber number;
+    *why = readFormula(text, &number);
+    return why->isEmpty() && namesFit(nodesOf(run), run.rowOf(id), number.formula, why);
+}
+
+QString keyRefused(const SceneObject &object, Channel channel) {
+    if (isPlace(channel, object.rig))
+        return QString("%1 follows a path, which says its %2: key along instead").arg(nameOf(object), channelName(channel));
+    const QStringList drives = drivesOf(object, channel);
+    if (channel == Channel::Along && !object.rig.follow.isSet())
+        return QString("%1 follows no path: give it one with the follow operation first").arg(nameOf(object));
+    if (channel == Channel::Along && !object.rig.follow.behind.isEmpty())
+        return QString("%1 keeps behind another, which says how far along it is: key that one").arg(nameOf(object));
+    if (drives.isEmpty())
+        return {};
+    if (channel == Channel::Rotation)
+        return QString("%1's rotation has a formula (%2), and has either those or keys: put frame in the formula, or remove it with drive")
+            .arg(nameOf(object), drives.join(", "));
+    // A formula that says "value" builds on the keys.
+    const bool heard = channelSize(channel) > drives.size()
+        || std::any_of(object.rig.drives.cbegin(), object.rig.drives.cend(),
+                       [channel](const RigDrive &drive) { return drive.target.channel == channel && drive.formula.uses("value"); });
+    if (heard)
+        return {};
+    return QString("%1's %2 has a formula, which keys wouldn't change (%3): use value in it for what the keys say, or remove it with drive")
+        .arg(nameOf(object), channelName(channel), drives.join(", "));
+}
+
+QString setRefused(const SceneObject &object, Channel channel) {
+    if (isPlace(channel, object.rig))
+        return QString("%1 follows a path, which says its %2: change along, offset or turn with the follow operation").arg(nameOf(object), channelName(channel));
+    const QStringList drives = drivesOf(object, channel);
+    if (drives.isEmpty() || (channel != Channel::Rotation && drives.size() < channelSize(channel)))
+        return {};
+    return QString("%1's %2 has a formula (%3): change what that is made of, or the formula with drive").arg(nameOf(object), channelName(channel), drives.join(", "));
+}
+
+QString setUndone(const SceneObject &object, const QVector3D &asked) {
+    for (int axis = 0; axis < 3; ++axis)
+        if (const RigDrive *drive = object.rig.drive({Channel::Position, axis}); drive && std::abs(object.position[axis] - asked[axis]) > 1e-3f)
+            return QString("%1's %2 has a formula (\"%3\"), which has it at %4, not %5: change what that is made of, or the formula with drive")
+                .arg(nameOf(object), rigTargetName(drive->target), drive->text, number(std::round(object.position[axis] * 1000.0) / 1000), number(std::round(asked[axis] * 1000.0) / 1000));
+    return {};
+}
+
+bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    const bool drives = op.value("op").toString() == "drive";
+    const QJsonObject given = op.value(drives ? "drives" : "numbers").toObject();
+    QHash<QString, RigNumber> read;
+    QHash<QString, RigTarget> targets;
+    for (auto it = given.begin(); it != given.end(); ++it) {
+        if (drives) {
+            RigTarget target;
+            if (!rigTargetFromName(it.key(), &target)) {
+                Channel channel;
+                *error = channelFromName(it.key().section('.', 0, 0), &channel) && channel != Channel::Active && channelSize(channel) > 1
+                    ? QString("drives: %1 is three numbers: say which, as in \"%1.%2\"").arg(it.key().section('.', 0, 0), channel == Channel::Color ? "r" : "x")
+                    : QString("drives: \"%1\" isn't something a formula can set; those are position.x, rotation.y, scale.z, color.r and the like, "
+                              "and metallic, roughness, emission, strength, fov, focus, blur, visible and along").arg(it.key());
+                return false;
+            }
+            targets.insert(it.key(), target);
+        } else if (!isRigNumberName(it.key())) {
+            *error = QString("numbers: \"%1\" can't name one: a name is letters, digits and _, and none of the words formulas have").arg(it.key());
+            return false;
+        }
+        if (it.value().isNull())
+            continue;
+        RigNumber number;
+        number.value = it.value().toDouble();
+        // A plain number is as good a formula as any.
+        if (it.value().isString() || drives)
+            if (const QString why = readFormula(it.value().isString() ? it.value().toString() : sceneops::number(number.value), &number); !why.isEmpty()) {
+                *error = QString("%1: %2").arg(it.key(), why);
+                return false;
+            }
+        read.insert(it.key(), number);
+    }
+    for (int id : ids) {
+        const SceneObject object = run.object(id);
+        for (auto it = targets.cbegin(); it != targets.cend(); ++it) {
+            const Channel channel = it->channel;
+            if (!read.contains(it.key())) {
+                if (object.rig.drive(*it))
+                    continue;
+                *error = QString("drives: %1 has no formula on %2").arg(nameOf(object), it.key());
+                return false;
+            }
+            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()) || (channel == Channel::Scale && !object.hasMesh()))
+                *error = QString("drives: %1 is %2, which has no %3").arg(nameOf(object), kindOf(object), channelName(channel));
+            else if (isPlace(channel, object.rig))
+                *error = QString("drives: %1 follows a path, which says its %2").arg(nameOf(object), channelName(channel));
+            else if (channel == Channel::Rotation && trackFor(object.tracks, channel))
+                *error = QString("drives: %1's rotation has keys, and has either those or formulas: remove them with unkey first").arg(nameOf(object));
+            else if (channel == Channel::Along && !object.rig.follow.isSet())
+                *error = QString("drives: %1 follows no path: give it one with the follow operation first").arg(nameOf(object));
+            else if (channel == Channel::Along && !object.rig.follow.behind.isEmpty())
+                *error = QString("drives: %1 keeps behind another, which says how far along it is").arg(nameOf(object));
+            else
+                continue;
+            return false;
+        }
+        for (auto it = given.begin(); !drives && it != given.end(); ++it)
+            if (it.value().isNull() && !object.rig.numbers.contains(it.key())) {
+                *error = QString("numbers: %1 has no \"%2\" of its own").arg(nameOf(object), it.key());
+                return false;
+            }
+    }
+    // All as one change, as everything is put in its place after each.
+    const QVector<SceneObject> stored = run.stored();
+    backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [&](SceneObject &one) {
+        for (auto it = given.begin(); it != given.end(); ++it) {
+            if (!drives) {
+                if (it.value().isNull())
+                    one.rig.numbers.remove(it.key());
+                else
+                    one.rig.numbers.insert(it.key(), read.value(it.key()));
+                continue;
+            }
+            const RigTarget target = targets.value(it.key());
+            if (target.channel == Channel::Rotation && !one.rig.drivesChannel(Channel::Rotation)) {
+                one.rig.within = one.rotation;
+                if (const int parent = backend.parentOf(one.id); parent > 0)
+                    one.rig.within = tidyAngles((QQuaternion::fromEulerAngles(stored[run.rowOf(parent)].rotation).inverted()
+                                                 * QQuaternion::fromEulerAngles(one.rotation)).toEulerAngles());
+            }
+            one.rig.drives.removeIf([&](const RigDrive &drive) { return drive.target == target; });
+            if (read.contains(it.key()))
+                one.rig.drives << RigDrive{target, read.value(it.key()).text, read.value(it.key()).formula};
+        }
+        // In one order, so that the same formulas are the same.
+        std::sort(one.rig.drives.begin(), one.rig.drives.end(), [](const RigDrive &a, const RigDrive &b) {
+            return a.target.channel != b.target.channel ? a.target.channel < b.target.channel : a.target.axis < b.target.axis;
+        });
+        return true;
+    });
+    const QVector<RigNode> nodes = nodesOf(run);
+    for (int id : ids)
+        for (auto it = read.cbegin(); it != read.cend(); ++it)
+            if (QString why; !it->text.isEmpty() && !namesFit(nodes, run.rowOf(id), it->formula, &why)) {
+                *error = QString("%1: %2").arg(it.key(), why);
+                return false;
+            }
+    outcome->ids = ids;
+    // What the numbers now come to, so that needn't be asked for.
+    QJsonObject come;
+    for (int id : ids)
+        for (auto it = run.object(id).rig.numbers.cbegin(); it != run.object(id).rig.numbers.cend(); ++it)
+            if (!it->text.isEmpty() && read.contains(it.key()))
+                come.insert(it.key(), it->value);
+    if (ids.size() == 1 && !come.isEmpty())
+        outcome->extra.insert("numbers", come);
+    reportTroubles(run, ids, outcome);
+    return true;
+}
+
+bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    outcome->ids = ids;
+    if (op.value("path").isNull() && op.contains("path")) {
+        if (op.size() > 3) {
+            *error = "path: null has it follow nothing, so the rest says nothing";
+            return false;
+        }
+        backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [](SceneObject &one) {
+            const bool did = one.rig.follow.isSet();
+            one.rig.follow = {};
+            one.rig.along = 0;
+            one.rig.drives.removeIf([](const RigDrive &drive) { return drive.target.channel == Channel::Along; });
+            one.tracks.removeIf([](const Track &track) { return track.channel == Channel::Along; });
+            return did;
+        });
+        return true;
+    }
+    int path = -1, behind = -1;
+    if (op.contains("path")) {
+        if ((path = run.resolve(op.value("path"), "path", error)) < 0)
+            return false;
+        if (!run.object(path).mesh.curve) {
+            *error = QString("path: %1 is no curve; make one with the curve operation").arg(nameOf(run.object(path)));
+            return false;
+        }
+    }
+    if (op.contains("behind") && !op.value("behind").isNull() && (behind = run.resolve(op.value("behind"), "behind", error)) < 0)
+        return false;
+    if (behind > 0 && !run.object(behind).rig.follow.isSet()) {
+        *error = QString("behind: %1 follows no path itself").arg(nameOf(run.object(behind)));
+        return false;
+    }
+    if (op.contains("along") && behind > 0) {
+        *error = "give along or behind, not both: one that keeps behind another is as far along as that has it";
+        return false;
+    }
+    // Several with a gap are a train: each keeps behind the one before it.
+    const bool train = ids.size() > 1 && (op.contains("gap") || behind > 0);
+    int before = behind;
+    for (int id : ids) {
+        const SceneObject object = run.object(id);
+        if (path < 0 && !object.rig.follow.isSet()) {
+            *error = QString("%1 follows no path yet: give path, a curve").arg(nameOf(object));
+            return false;
+        }
+        const QString pathKey = path > 0 ? run.object(path).key : object.rig.follow.path;
+        if (id == path || pathKey == object.key || (path > 0 && backend.descendantsOf({id}).contains(path))) {
+            *error = QString("path: %1 is under %2, so it would follow itself").arg(nameOf(run.object(path)), nameOf(object));
+            return false;
+        }
+        for (int up = before, steps = 0; up > 0 && steps <= run.stored().size(); ++steps) {
+            if (up == id) {
+                *error = QString("behind: %1 keeps behind %2 already, so they would wait for each other")
+                             .arg(nameOf(run.object(before)), nameOf(object));
+                return false;
+            }
+            const QString next = run.object(up).rig.follow.behind;
+            up = next.isEmpty() ? -1 : backend.withKey(next);
+        }
+        if (object.rig.drivesChannel(Channel::Position) || object.rig.drivesChannel(Channel::Rotation)) {
+            *error = QString("%1's place has formulas, which the path would overrule: remove them with drive first").arg(nameOf(object));
+            return false;
+        }
+        const bool keeps = before > 0;
+        if (keeps && (trackFor(object.tracks, Channel::Along) || object.rig.drivesChannel(Channel::Along))) {
+            *error = QString("behind: %1's along has %2 of its own: remove those first")
+                         .arg(nameOf(object), trackFor(object.tracks, Channel::Along) ? "keys" : "a formula");
+            return false;
+        }
+        if (op.contains("along") && !keeps && object.rig.drivesChannel(Channel::Along)) {
+            *error = setRefused(object, Channel::Along);
+            return false;
+        }
+        const QString behindKey = keeps ? run.object(before).key : QString();
+        backend.editRigs({id}, [&](SceneObject &one) {
+            RigFollow &follow = one.rig.follow;
+            follow.path = pathKey;
+            if (keeps || op.contains("behind") || train)
+                follow.behind = behindKey;
+            if (op.contains("gap"))
+                follow.gap = op.value("gap").toDouble();
+            if (op.contains("offset"))
+                follow.offset = vec(op.value("offset"));
+            if (op.contains("face"))
+                follow.face = op.value("face").toBool();
+            if (op.contains("turn"))
+                follow.turn = vec(op.value("turn"));
+            if (op.contains("along") && !keeps)
+                one.rig.along = op.value("along").toDouble();
+            return true;
+        });
+        if (train)
+            before = id;
+    }
+    // How long the path is, which is what along goes by.
+    const int on = backend.withKey(run.object(ids.first()).rig.follow.path);
+    const RigPath measured(*run.object(on).mesh.curve, run.object(on).scale);
+    outcome->extra.insert("path", QJsonObject{{"length", std::round(measured.length() * 1000) / 1000}, {"closed", measured.isClosed()}});
+    reportTroubles(run, ids, outcome);
+    return true;
+}
+
+} // namespace sceneops

@@ -21,6 +21,7 @@ Pose restPose(const SceneObject &object) {
     pose.focus = object.focus;
     pose.blur = object.blur;
     pose.visible = object.visible;
+    pose.along = float(object.rig.along);
     return pose;
 }
 
@@ -42,7 +43,7 @@ void setPose(SceneObject *object, const Pose &pose) {
 Pose ownPose(const SceneObject &object, double frame) { return posed(restPose(object), object.tracks, frame); }
 
 bool isAnimated(const QVector<SceneObject> &objects) {
-    return std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &o) { return !o.tracks.isEmpty(); });
+    return std::any_of(objects.cbegin(), objects.cend(), changesWithFrame);
 }
 
 QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
@@ -51,24 +52,30 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
     nodes.reserve(objects.size());
     for (qsizetype row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
-        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasMesh()};
+        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasMesh(), object.rig, -1, -1, nullptr};
+    }
+    if (hasRigs(objects)) {
+        const QVector<RigNode> rigs = rigNodes(objects);
+        for (qsizetype row = 0; row < objects.size(); ++row) {
+            nodes[row].path = rigs[row].path;
+            nodes[row].behind = rigs[row].behind;
+            nodes[row].measured = rigs[row].measured;
+        }
     }
     return nodes;
 }
 
 QVector<bool> animatedRows(const QVector<SceneObject> &objects) {
-    const QVector<int> parents = parentRows(objects);
     QVector<bool> rows(objects.size(), false);
-    for (qsizetype row = 0; row < objects.size(); ++row) {
-        // Up the chain to the first object with a track; a scene never
-        // loops, but the walk is bounded all the same.
-        int at = int(row);
-        for (qsizetype steps = 0; at >= 0 && steps <= objects.size(); ++steps, at = parents[at]) {
-            if (!objects[at].tracks.isEmpty()) {
-                rows[row] = true;
-                break;
-            }
-        }
+    if (!isAnimated(objects))
+        return rows;
+    // Parents first, and a path and what goes ahead before what follows: each
+    // moves by itself or with one of those.
+    QVector<RigNode> nodes = rigNodes(objects);
+    for (const int row : rigOrder(&nodes)) {
+        const RigNode &node = nodes[row];
+        const auto moves = [&](int other) { return other >= 0 && rows[other]; };
+        rows[row] = changesWithFrame(objects[row]) || moves(node.parent) || moves(node.path) || moves(node.behind);
     }
     return rows;
 }
@@ -101,10 +108,12 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
     QVector<SceneObject> shown = objects;
     if (isAnimated(objects)) {
         const QVector<bool> animated = animatedRows(objects);
-        const QVector<Pose> poses = shownPoses(objects, frame);
+        QVector<double> alongs;
+        const QVector<Pose> poses = posesAt(animatedNodes(objects), frame, &alongs);
         for (qsizetype row = 0; row < shown.size(); ++row)
             if (animated[row])
                 setPose(&shown[row], poses[row]);
+        settleInputs(&shown, alongs, frame);
         if (const int camera = cameraAt(objects, frame); camera >= 0)
             for (qsizetype row = 0; row < shown.size(); ++row)
                 if (std::as_const(shown)[row].activeCamera != (row == camera))

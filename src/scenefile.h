@@ -128,6 +128,13 @@
 // new version either; an older Omablend opens such a file without them,
 // each object's own mesh as it is.
 //
+// An object may have numbers with names, formulas that set its fields from
+// those, and a path it follows (see rig.h, and scenefilerig.cpp for every field):
+//
+//   "numbers": {"width": 2.1, "seat": "width / 3"},
+//   "drives": {"position.x": "width / 2"}, "along": 6,
+//   "follow": {"path": "<id>", "gap": 2.4, "behind": "<id>"}
+//
 // Keyframe animation (see animation.h and shownscene.h) is two more
 // optional parts. The scene's frame range and speed sit at the root:
 //

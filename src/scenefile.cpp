@@ -302,6 +302,7 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         // Only an animated object says so.
         if (!object.tracks.isEmpty())
             entry.insert("tracks", tracksToJson(object.tracks));
+        rigToJson(object.rig, &entry);
         addUnknown(&entry, object.extra, objectParts);
         list << entry;
     }
@@ -543,6 +544,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         }
         if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
             return false;
+        if (QString wrong; !rigFromJson(entry, &object.rig, &wrong))
+            return bad(wrong);
         object.extra = unknownIn(entry, objectFields, objectParts);
         read << object;
     }
@@ -570,6 +573,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
     if (!readCuts(&read, error))
         return false;
     withhold(&read, groups);
+    settleRigs(&read);
     settleCuts(&read);
     *objects = read;
     if (collections)

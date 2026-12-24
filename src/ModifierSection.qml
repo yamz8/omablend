@@ -377,6 +377,9 @@ ColumnLayout {
                             visible: inputRow.input.object !== true
                             keyHome: section.keyHome
                             horizontalAlignment: TextInput.AlignRight
+                            target: "modifier." + card.index + "." + inputRow.input.name
+                            formula: inputRow.input.formula || ""
+                            keepsTarget: true
                             readonly property int decimals: inputRow.input.whole === true ? 0 : 3
                             shown: inputRow.input.value !== undefined ? section.format(inputRow.input.value, decimals, translator.language) : ""
                             onCommit: (id, text) => {

@@ -213,6 +213,10 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             if (!channelFields().contains(it.key()))
                 continue;
             const Channel channel = channelFields().value(it.key());
+            if (const QString why = setRefused(object, channel); !why.isEmpty()) {
+                *error = why;
+                return false;
+            }
             if (checked.contains(int(channel)))
                 continue;
             checked.insert(int(channel));
@@ -482,6 +486,10 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             backend.clearParent(list);
     }
     backend.setCurrentFrame(run.first());
+    if (op.contains("position") && !hasFrame)
+        for (int id : ids)
+            if (*error = setUndone(run.object(id), vec(op.value("position"))); !error->isEmpty())
+                return false;
     return true;
 }
 
@@ -574,7 +582,19 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // A copy is cut by the copy of what cuts its original, where that was
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
-        const QVector<Modifier> modifiers = run.object(copy).modifiers;
+        const SceneObject object = run.object(copy);
+        if (object.parent > 0 || object.rig.follow.isSet())
+            for (const QHash<QString, QString> &made : std::as_const(copies)) {
+                if (std::find(made.cbegin(), made.cend(), object.key) == made.cend())
+                    continue;
+                if (const QString key = object.parent > 0 ? made.value(run.object(object.parent).key) : QString(); !key.isEmpty())
+                    backend.setParent({copy}, backend.withKey(key));
+                backend.editRigs({copy}, [&](SceneObject &one) {
+                    exchangePaths(&one.rig, made);
+                    return true;
+                });
+            }
+        const QVector<Modifier> modifiers = object.modifiers;
         // Most are made with no other object, and looking for thousands of copies among
         // as many rounds takes minutes.
         if (std::none_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return !one.uses().isEmpty(); }))
@@ -792,6 +812,10 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "modifier")
         return applyModifierOp(run, ids, op, outcome, error);
+    if (name == "number" || name == "drive")
+        return applyFormulas(run, ids, op, outcome, error);
+    if (name == "follow")
+        return applyFollow(run, ids, op, outcome, error);
     if (name == "key")
         return applyKey(run, ids, op, outcome, error);
     if (name == "unkey")

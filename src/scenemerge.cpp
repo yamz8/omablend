@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <algorithm>
+#include <optional>
 
 #include "cuts.h"
 #include "sceneindex.h"
@@ -124,13 +125,51 @@ QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVe
     return merged;
 }
 
+// Number by number and formula by formula.
+Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs) {
+    Rig merged = mine;
+    QStringList names = base.numbers.keys() + mine.numbers.keys() + theirs.numbers.keys();
+    names.removeDuplicates();
+    const auto numberOf = [](const Rig &rig, const QString &name) {
+        const auto found = rig.numbers.constFind(name);
+        return found == rig.numbers.cend() ? std::optional<RigNumber>() : std::optional<RigNumber>(*found);
+    };
+    for (const QString &name : std::as_const(names)) {
+        if (const auto one = merger.pick(numberOf(base, name), numberOf(mine, name), numberOf(theirs, name), "numbers"))
+            merged.numbers.insert(name, *one);
+        else
+            merged.numbers.remove(name);
+    }
+    QVector<RigDrive> all = mine.drives;
+    for (const Rig *rig : {&theirs, &base})
+        for (const RigDrive &drive : rig->drives)
+            if (std::none_of(all.cbegin(), all.cend(), [&](const RigDrive &one) { return one.target == drive.target; }))
+                all << drive;
+    const auto driveOf = [](const Rig &rig, const RigTarget &target) {
+        const RigDrive *found = rig.drive(target);
+        return found ? std::optional<RigDrive>(*found) : std::optional<RigDrive>();
+    };
+    merged.drives.clear();
+    for (const RigDrive &drive : std::as_const(all))
+        if (const auto one = merger.pick(driveOf(base, drive.target), driveOf(mine, drive.target), driveOf(theirs, drive.target), "formulas"))
+            merged.drives << *one;
+    merged.follow = merger.pick(base.follow, mine.follow, theirs.follow, "follow");
+    merged.along = merged.follow.behind.isEmpty() && !merged.drivesChannel(Channel::Along) ? merger.pick(base.along, mine.along, theirs.along, "along") : mine.along;
+    merged.within = merger.pick(base.within, mine.within, theirs.within, "rotation");
+    return merged;
+}
+
 Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Entry &theirs) {
     Entry merged = mine;
     SceneObject &o = merged.object;
     const SceneObject &b = base.object, &m = mine.object, &t = theirs.object;
     o.name = merger.pick(b.name, m.name, t.name, "name");
-    o.position = merger.pick(b.position, m.position, t.position, "position");
-    o.rotation = merger.pick(b.rotation, m.rotation, t.rotation, "rotation");
+    o.rig = mergeRig(merger, b.rig, m.rig, t.rig);
+    // Where a formula or a path puts it is worked out again from those.
+    if (!o.rig.drivesChannel(Channel::Position) && !o.rig.follow.isSet())
+        o.position = merger.pick(b.position, m.position, t.position, "position");
+    if (!o.rig.drivesChannel(Channel::Rotation) && !o.rig.follow.isSet())
+        o.rotation = merger.pick(b.rotation, m.rotation, t.rotation, "rotation");
     o.scale = merger.pick(b.scale, m.scale, t.scale, "scale");
     const Shape shape = merger.pick(shapeOf(b), shapeOf(m), shapeOf(t), "mesh");
     o.kind = shape.kind;
@@ -455,6 +494,8 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
         merger.at(object.key, object.name);
         merger.conflict("modifiers");
     }
+    dropLostPaths(&result.scene.objects);
+    settleRigs(&result.scene.objects);
     settleCuts(&result.scene.objects);
 
     // Collections: those of what is taken, and those they are in.

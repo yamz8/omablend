@@ -263,6 +263,18 @@ int addModifier(Run &run, int id, const QJsonObject &fields, QString *error);
 bool applyRecipeOp(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
+// Whether a formula can be worked out for an object as the scene is, or why not.
+bool formulaFits(const Run &run, int id, const QString &text, QString *why);
+// Why a channel of an object can't be given keys, or a value of its own, as a
+// formula or its path has it; empty when it can.
+QString keyRefused(const SceneObject &object, Channel channel);
+QString setRefused(const SceneObject &object, Channel channel);
+// The same after it was put somewhere, where a formula has one axis of it.
+QString setUndone(const SceneObject &object, const QVector3D &asked);
+// The number and drive operations, and follow.
+bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
