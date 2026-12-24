@@ -10,9 +10,14 @@ QString sceneRuntimeFolder() {
     // Read here rather than from QStandardPaths, which warns on stderr when
     // the variable isn't set, as in a container.
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    const QString path = !runtime.isEmpty() && QFileInfo(runtime).isDir()
-                             ? runtime + "/omablend"
-                             : QDir::tempPath() + "/omablend-" + QString::number(getuid());
+    const QString mine = "/omablend-" + QString::number(getuid());
+    QString path = !runtime.isEmpty() && QFileInfo(runtime).isDir() ? runtime + "/omablend" : QDir::tempPath() + mine;
+    // A socket's whole path has to fit in 107 bytes, and one that didn't
+    // would leave a window nobody can find. Of a longer folder's name only a
+    // hash is kept, so programs still meet when they were told the same one.
+    constexpr qsizetype longest = 60;
+    if (QFile::encodeName(path).size() > longest)
+        path = "/tmp" + mine + '-' + QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
     const QByteArray name = QFile::encodeName(path);
     if (mkdir(name.constData(), 0700) != 0 && errno != EEXIST)
         return {};

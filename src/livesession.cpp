@@ -122,7 +122,8 @@ void LiveSession::listen() {
         name = QString("%1/window-%2-%3.sock").arg(folder).arg(QCoreApplication::applicationPid()).arg(quintptr(this), 0, 16);
     // What a window that died left behind.
     QLocalServer::removeServer(name);
-    m_server.listen(name);
+    if (!m_server.listen(name))
+        qWarning("Omablend can't be reached from the command line while this scene is open: %s", qPrintable(m_server.errorString()));
 }
 
 void LiveSession::accept() {
