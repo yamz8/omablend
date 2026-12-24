@@ -14,6 +14,7 @@
 #include "backend.h"
 #include "gltfexport.h"
 #include "pathtrace.h"
+#include "pictureregion.h"
 #include "scenefile.h"
 #include "sceneops.h"
 
@@ -82,6 +83,45 @@ class PathTraceTests : public QObject {
     }
 
 private slots:
+    // A part of the picture is that part of it, only finer: shrunk to the size
+    // it has in the whole one, it is the same.
+    void aRegionIsThatPartOfThePicture() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Red', 'color': '#ff0000', 'position': [0.45, 0.3, 0], 'rotation': [0, 30, 0], 'scale': [0.6, 0.6, 0.6]},"
+                                          "{'op': 'add', 'kind': 'sphere', 'name': 'Green', 'color': '#00ff00', 'position': [-0.5, -0.3, 0]}, ") + eye + "]"));
+        PathTrace::Settings settings;
+        settings.size = {160, 120};
+        settings.samples = 64;
+        settings.denoise = false;
+        const SceneObject camera = backend.objects().last();
+        const QImage whole = PathTrace::render(backend.objects(), camera, grey(), settings).image;
+        const QRectF region(0.5, 0.25, 0.4, 0.3);
+        PathTrace::Eye from = PathTrace::Eye::of(camera, backend.objects());
+        from.region = region;
+        settings.size = regionSize(region, {160, 120});
+        QCOMPARE(settings.size, QSize(160, 90));
+        const QImage part = PathTrace::render(PathTrace::SceneCopy::of(backend.objects(), grey()), from, settings).image;
+        QCOMPARE(part.size(), settings.size);
+        const QImage small = part.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), cut = whole.copy(80, 30, 64, 36);
+        double off = 0;
+        for (int y = 0; y < 36; ++y)
+            for (int x = 0; x < 64; ++x)
+                off += std::abs(qRed(small.pixel(x, y)) - qRed(cut.pixel(x, y))) + std::abs(qGreen(small.pixel(x, y)) - qGreen(cut.pixel(x, y)));
+        off /= 64 * 36 * 2;
+        QVERIFY2(off < 4, qPrintable(QString::number(off)));
+    }
+
+    void aRegionIsReadAndRefused() {
+        QRectF region;
+        QVERIFY(parseRegion("0.5, 0.25,0.2,0.2", &region));
+        QCOMPARE(region, QRectF(0.5, 0.25, 0.2, 0.2));
+        QVERIFY(parseRegion("0.6667,0,0.3334,1", &region) && region.right() <= 1);
+        for (const char *wrong : {"", "0,0,1", "0,0,1,1,1", "0.5,0,0.6,1", "-0.1,0,0.5,0.5", "0,0,0,1", "a,0,1,1", "nan,0,1,1"})
+            QVERIFY2(!parseRegion(wrong, &region), wrong);
+    }
+
     void initTestCase() {
         if (!PathTrace::available())
             QSKIP("Built without Embree.");
@@ -290,6 +330,18 @@ private slots:
         QCOMPARE(run({"--samples", "4"}, &out), 1);
         QVERIFY2(out.contains("--traced"), out.constData());
         QCOMPARE(run({"--traced", "--samples", "0"}, &out), 1);
+        // A part of the picture, from a camera that isn't the active one.
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'camera', 'name': 'Side', 'position': [4, 0, 0], 'lookAt': [0, 0, 0]}]"));
+        QVERIFY(backend.save());
+        QCOMPARE(run({"--traced", "--samples", "4", "--camera", "Side", "--region", "0.25,0,0.25,0.5"}, &out), 0);
+        const QJsonObject part = QJsonDocument::fromJson(out).object();
+        QCOMPARE(part.value("camera").toString(), QString("Side"));
+        QCOMPARE(part.value("detail").toDouble(), 2.0);
+        QCOMPARE(QImage(png).size(), QSize(32, 48));
+        QCOMPARE(run({"--traced", "--region", "0.5,0,0.6,1"}, &out), 1);
+        QVERIFY2(out.contains("--region"), out.constData());
+        QCOMPARE(run({"--traced", "--camera", "Cube"}, &out), 1);
+        QCOMPARE(run({"--traced", "--camera", "Nobody"}, &out), 1);
     }
 };
 

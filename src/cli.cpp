@@ -31,6 +31,7 @@
 #include "exposure.h"
 #include "offscreenrender.h"
 #include "pathtrace.h"
+#include "pictureregion.h"
 
 // The command line speaks English, as the tools agents drive do: what it
 // prints is read by scripts, not shown in the window.
@@ -670,7 +671,11 @@ int render(const QStringList &arguments) {
                     "an OpenEXR file beside the picture (shot.exr for shot.png, shot-0001.exr for each frame): the light "
                     "before it is fitted to a picture (R G B A), albedo, normal, position, depth, and the objectId "
                     "and materialId, which --json lists by name with where each is in the picture. "
-                    "omablend pixel shot.exr 320,180 says what is at a pixel.");
+                    "omablend pixel shot.exr 320,180 says what is at a pixel.\n\n"
+                    "--camera NAME renders from that camera, whichever the scene renders from, and leaves the scene as "
+                    "it was. --region 0.5,0.25,0.2,0.2 renders that part of the picture alone (its left, top, width and "
+                    "height as shares of the picture), as large as --size or the scene's size has room for: a fifth of "
+                    "the width and height is drawn five times as finely, not enlarged. Both go with everything else here.");
     command.scene();
     command.parser.addPositionalArgument("output", "The image to write, ending in .png, or the video, ending in .mp4",
                                          "<out.png|out.mp4>");
@@ -704,6 +709,8 @@ int render(const QStringList &arguments) {
     if (one) {
         bool number = false;
         frame = command.parser.value("frame").toInt(&number);
+    command.parser.addOption({"camera", "Render from this camera (its index or name) rather than the scene's", "ref"});
+    command.parser.addOption({"region", "Render this part of the picture alone, from 0 to 1, closely", "x,y,w,h"});
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
     }
@@ -735,6 +742,9 @@ int render(const QStringList &arguments) {
     const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
                                     .arg(Timing::minFrame)
                                     .arg(Timing::maxFrame);
+    QRectF region = wholePicture;
+    if (command.parser.isSet("region") && !parseRegion(command.parser.value("region"), &region))
+        return fail(regionAdvice());
     if (!rangeText.isEmpty() && !parseRange(rangeText, &first, &last))
         return fail(rangeAdvice);
     Backend backend;
@@ -783,7 +793,15 @@ int render(const QStringList &arguments) {
     const QString camera = objectName(backend, backend.activeCameraId());
     if (traced && !PathTrace::available())
         return refuse("This Omablend was built without Embree, which traced renders need; leave out --traced.");
-    trace.size = QSize(backend.renderWidth(), backend.renderHeight());
+    const bool inPart = region != wholePicture;
+    const QSize pictureSize = regionSize(region, QSize(backend.renderWidth(), backend.renderHeight()));
+    const double times = std::round(regionDetail(region) * 100) / 100;
+    const QString partNote = !inPart ? QString() : QString(", the part %1 of the picture, %2 times as finely").arg(command.parser.value("region")).arg(times);
+    // What the raster render's view is given (see RenderScene.qml).
+    const auto drawRaster = [&](OffscreenRenderer &renderer, SceneError::Kind *problem, QString *detail) {
+        return renderer.render(pictureSize, {{"region", region}}, problem, detail);
+    };
+    trace.size = pictureSize;
     trace.background = backend.renderBackground();
     trace.transparent = backend.renderTransparent();
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
@@ -791,12 +809,24 @@ int render(const QStringList &arguments) {
     const auto drawTraced = [&](bool tell) {
         const QVector<SceneObject> objects = backend.objects();
         SceneObject eye;
+    if (command.parser.isSet("camera")) {
+        QString error;
+        const int row = resolveObject(backend.storedObjects(), command.parser.value("camera"), &error);
+        if (row < 0)
+            return refuse("--camera: " + error);
+        const SceneObject &object = backend.storedObjects()[row];
+        if (!object.isCamera())
+            return refuse(QString("--camera: \"%1\" is a %2, not a camera.").arg(object.name, object.kind));
+        backend.lookFrom(object.id);
+    }
         for (const SceneObject &object : objects)
             if (object.id == backend.activeCameraId())
                 eye = object;
         QElapsedTimer sinceTold;
         sinceTold.start();
-        return PathTrace::render(objects, eye, backend.environment(), trace, [&](int done, int total) {
+        PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
+        from.region = region;
+        return PathTrace::render(PathTrace::SceneCopy::of(objects, backend.environment()), from, trace, [&](int done, int total) {
             if (tell && sinceTold.elapsed() > 5000) {
                 sinceTold.restart();
                 print(stderr, trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
@@ -832,7 +862,7 @@ int render(const QStringList &arguments) {
                     }
                 }
             } else {
-                image = renderer.render(&problem, &detail);
+                image = drawRaster(renderer, &problem, &detail);
             }
             if (image.isNull()) {
                 animation.failFrame(at, problem == SceneError::RenderNeedsGpu ? AnimationRender::NeedsGpu
@@ -840,6 +870,7 @@ int render(const QStringList &arguments) {
                                     detail);
                 return;
             }
+        animation.setPictureSize(pictureSize);
             animation.submitFrame(at, QVariant::fromValue(image));
             print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(at - first + 1).arg(total));
         });
@@ -871,7 +902,7 @@ int render(const QStringList &arguments) {
             }
         }
         const QStringList written = animation.writtenFiles() + passesWritten;
-        const QSize size(backend.renderWidth(), backend.renderHeight());
+        const QSize size = pictureSize;
         if (json) {
             QJsonObject result{{"ok", true},
                                {"file", backend.filePath()},
@@ -920,6 +951,8 @@ int render(const QStringList &arguments) {
         if (!json && !layersNote.isEmpty())
             print(stdout, layersNote);
         return 0;
+            if (inPart)
+                result.insert("region", regionJson(region));
     }
 
     if (one)
@@ -941,7 +974,7 @@ int render(const QStringList &arguments) {
         image = tracedResult.image;
         detail = tracedResult.problem;
     } else {
-        image = renderer.render(&problem, &detail);
+        image = drawRaster(renderer, &problem, &detail);
     }
     if (problem == SceneError::RenderNeedsGpu)
         return refuse(gpuMessage(detail));
@@ -1016,7 +1049,7 @@ int render(const QStringList &arguments) {
                           .arg(output, camera)
                           .arg(image.width())
                           .arg(image.height())
-                          .arg(one ? QString(", frame %1").arg(frame) : QString()));
+                          .arg((one ? QString(", frame %1").arg(frame) : QString()) + partNote));
         if (traced)
             print(stdout, QString("Traced: %1 samples in %2 s, grain %3%%4")
                               .arg(tracedResult.samples)
@@ -1030,6 +1063,10 @@ int render(const QStringList &arguments) {
         if (const QString advice = exposure.advice(); !advice.isEmpty())
             print(stdout, advice);
         if (!environmentNote.isEmpty())
+        if (inPart) {
+            result.insert("region", regionJson(region));
+            result.insert("detail", times);
+        }
             print(stdout, environmentNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);

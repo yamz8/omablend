@@ -105,6 +105,9 @@ public:
     void setGpu(bool gpu);
     bool keepFrames() const { return m_keepFrames; }
     void setKeepFrames(bool keep);
+    // The size of the pictures that will be submitted, when it isn't the
+    // scene's: a part of its picture has another shape.
+    void setPictureSize(const QSize &size) { m_wantedSize = size; }
     // ffmpeg by default, found on PATH; a path is taken as it is.
     QString encoderProgram() const { return m_program; }
     void setEncoderProgram(const QString &program) { m_program = program; }
@@ -187,6 +190,7 @@ private:
     int m_waiting = -1;
     int m_restoreFrame = 0;
     QSize m_size;
+    QSize m_wantedSize; // See setPictureSize().
     QColor m_background;
     int m_fps = 24;
     double m_encodeProgress = 0;

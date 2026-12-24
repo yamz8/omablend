@@ -642,6 +642,13 @@ can only draw in software (no GPU or display, or `QT_QUICK_BACKEND=software`)
 it fails saying so, and a scene with no camera fails too. Look at the PNG to
 check the framing.
 
+`--camera Name` renders from another camera than the active one. `--region
+0.5,0.25,0.2,0.2` renders that part of the picture alone (left, top, width and
+height, from 0 to 1 from the top left) as large as the size allows, so a fifth
+of it comes out five times as fine: use it to look closely at one thing without
+moving the camera. The JSON's `detail` is how many times as fine. Both work with
+`--traced`, for frames and video, and for `edit --picture`.
+
 An animated scene renders the frame it opens on (its first). To render
 another, or the animation:
 

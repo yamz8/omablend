@@ -60,6 +60,8 @@ void Backend::updateStage() {
         }
     }
     stage.activeCamera = marked >= 0 ? marked : first;
+    if (const int row = rowOf(m_lookFrom); row >= 0 && m_objects[row].isCamera())
+        stage.activeCamera = m_lookFrom;
     const int before = m_stage.activeCamera;
     m_stage.activeCamera = stage.activeCamera;
     stage.activeCameraMap = get(stage.activeCamera);
@@ -76,6 +78,11 @@ void Backend::updateStage() {
             emit selectedChanged();
     }
     emit stageChanged();
+}
+
+void Backend::lookFrom(int cameraId) {
+    m_lookFrom = cameraId;
+    updateStage();
 }
 
 // One setting applied to every listed object it means something to, as one

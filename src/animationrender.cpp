@@ -240,7 +240,7 @@ bool AnimationRender::start(Mode mode, const QString &path, int first, int last)
     m_last = last;
     m_waiting = -1;
     m_encodeProgress = 0;
-    m_size = QSize(m_scene->renderWidth(), m_scene->renderHeight());
+    m_size = m_wantedSize.isEmpty() ? QSize(m_scene->renderWidth(), m_scene->renderHeight()) : m_wantedSize;
     m_background = m_scene->renderBackground();
     m_fps = m_scene->timing().fps;
     m_temporary = std::move(temporary);
