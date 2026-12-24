@@ -1753,6 +1753,55 @@ private slots:
         QVERIFY(!backend.dirty());
     }
 
+    void manyCopiesGetNamesOfTheirOwn() {
+        Backend backend;
+        const int a = backend.add("cube"), b = backend.add("cube"), c = backend.add("cube");
+        backend.rename(a, "Leg");
+        backend.rename(b, "Leg 2 7");
+        backend.rename(c, "Leg 5");
+        backend.selectAll();
+        backend.duplicateSelected();
+        backend.selectAll();
+        backend.duplicateSelected();
+        QStringList names;
+        for (const SceneObject &object : backend.objects())
+            names << object.name;
+        // The first number free, whichever of those copied asks for it.
+        QCOMPARE(names.mid(0, 6), (QStringList{"Leg", "Leg 2 7", "Leg 5", "Leg 2", "Leg 2 2", "Leg 3"}));
+        QCOMPARE(QSet<QString>(names.begin(), names.end()).size(), 12);
+        // In a scene of its own order again after every other one went.
+        const QVector<SceneObject> before = backend.objects();
+        QList<int> odd;
+        for (int row = 0; row < backend.count(); row += 2)
+            odd << before[row].id;
+        backend.selectObjects(odd, false);
+        backend.removeSelected();
+        QCOMPARE(backend.count(), 6);
+        backend.undo();
+        QCOMPARE(backend.objects(), before);
+        QCOMPARE(backend.selectedIds(), odd);
+    }
+
+    void savingInADragLeavesNothingUnsaved() {
+        QTemporaryDir dir;
+        Backend backend;
+        const int cube = backend.add("cube");
+        QVERIFY(backend.saveAs(dir.filePath("drag.omablend")));
+        backend.previewTransforms({{cube, {1, 0, 0}, {}, {1, 1, 1}}});
+        QVERIFY(backend.dirty());
+        QVERIFY(backend.save());
+        QVERIFY(!backend.dirty());
+        backend.previewTransforms({{cube, {2, 0, 0}, {}, {1, 1, 1}}});
+        QVERIFY(backend.dirty());
+        // The file has it at 1, so that is where nothing is unsaved.
+        backend.previewTransforms({{cube, {1, 0, 0}, {}, {1, 1, 1}}});
+        backend.commitTransforms();
+        QVERIFY(!backend.dirty());
+        // And back where the drag began it isn't what the file has.
+        backend.undo();
+        QVERIFY(backend.dirty());
+    }
+
     void aDescendantFollowsItsNearestPlacedAncestor() {
         Backend backend;
         const int body = backend.add("cube", {0, 0, 0});

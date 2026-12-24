@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick3D as Q3D
+import Omablend
 
 // The scene's own lights as Qt Quick 3D lights: a sun is a directional
 // light, a point light a point light, a spot a spot light, each with its
@@ -35,7 +36,7 @@ Q3D.Node {
     }
 
     Q3D.Repeater3D {
-        model: lights.scene
+        model: StagedObjects { scene: lights.scene ?? null }
         delegate: Q3D.Node {
             id: light
             required property int itemId

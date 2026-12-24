@@ -36,6 +36,13 @@ Item {
     // look.h); an object past the list's end keeps its own.
     property var colors: []
 
+    ObjectGroups {
+        id: objectGroups
+        objectName: "groups"
+        scene: look.objects ?? null
+        colors: look.colors
+    }
+
     Q3D.View3D {
         id: solid
         anchors.fill: parent
@@ -71,10 +78,10 @@ Item {
         }
         StudioLight {}
 
+        GroupedObjects { groups: objectGroups }
         Q3D.Repeater3D {
-            model: look.objects
+            model: objectGroups.singles
             delegate: Q3D.Model {
-                required property int index
                 required property string itemKind
                 required property var itemMesh
                 required property vector3d itemPosition
@@ -96,7 +103,7 @@ Item {
                 scale: itemScale
                 materials: ObjectMaterial {
                     viewMode: "solid"
-                    color: index < look.colors.length ? look.colors[index] : itemColor
+                    color: itemColor
                     roughness: itemRoughness
                     emission: itemEmission
                     transmission: itemTransmission

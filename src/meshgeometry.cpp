@@ -265,40 +265,49 @@ bool MeshGeometry::follow() {
     return true;
 }
 
+Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &texture, const QString &kind, const QVector3D &scale,
+                  QVector<QVector<QVector2D>> *laid) {
+    if (texture.isEmpty())
+        return triangulate(mesh, shading);
+    TextureMapping mapping;
+    mapping.kind = kind;
+    mapping.scale = scale;
+    mapping.size = texture.value("size").toFloat();
+    mapping.rotation = texture.value("rotation").toFloat();
+    mapping.upright = texture.value("upright").toBool();
+    const QVector<QVector<QVector2D>> coordinates = textureCoordinates(mesh, mapping);
+    if (laid)
+        *laid = coordinates;
+    return triangulate(mesh, shading, coordinates);
+}
+
 void MeshGeometry::rebuild() {
     m_isLive = false;
     m_uvs.clear();
-    Mesh triangles;
-    if (textured()) {
-        TextureMapping mapping;
-        mapping.kind = m_kind;
-        mapping.scale = m_scale;
-        mapping.size = m_texture.value("size").toFloat();
-        mapping.rotation = m_texture.value("rotation").toFloat();
-        mapping.upright = m_texture.value("upright").toBool();
-        const QVector<QVector<QVector2D>> laid = textureCoordinates(m_mesh, mapping);
-        triangles = triangulate(m_mesh, m_shading, laid);
-        // Kept for a drag to go on from.
-        if (ownTextureCoordinates(m_mesh)) {
-            m_uvs.reserve(m_mesh.faces.cornerCount());
-            for (const QVector<QVector2D> &face : laid)
-                m_uvs += face;
-        }
-    } else {
-        triangles = triangulate(m_mesh, m_shading);
+    QVector<QVector<QVector2D>> laid;
+    const Mesh triangles = drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
+    // Kept for a drag to go on from.
+    if (textured() && ownTextureCoordinates(m_mesh)) {
+        m_uvs.reserve(m_mesh.faces.cornerCount());
+        for (const QVector<QVector2D> &face : std::as_const(laid))
+            m_uvs += face;
     }
     draw(triangles);
 }
 
 void MeshGeometry::draw(const Mesh &triangles) {
-    clear();
     if (m_inBlocks && triangles.indices.size() / 3 >= manyTriangles) {
+        clear();
         drawBlocks(triangles);
         update();
         return;
     }
     dropBlocks();
+    putSurface(this, triangles);
+}
 
+void putSurface(QQuick3DGeometry *geometry, const Mesh &triangles) {
+    geometry->clear();
     const int floats = floatsIn(triangles);
     QByteArray vertices(triangles.positions.size() * floats * qsizetype(sizeof(float)), Qt::Uninitialized);
     auto *out = reinterpret_cast<float *>(vertices.data());
@@ -312,9 +321,9 @@ void MeshGeometry::draw(const Mesh &triangles) {
     const QByteArray indices(reinterpret_cast<const char *>(triangles.indices.constData()),
                              triangles.indices.size() * qsizetype(sizeof(quint32)));
 
-    setVertexData(vertices);
-    setIndexData(indices);
-    setBounds(low, high);
-    layOut(this, floats);
-    update();
+    geometry->setVertexData(vertices);
+    geometry->setIndexData(indices);
+    geometry->setBounds(low, high);
+    layOut(geometry, floats);
+    geometry->update();
 }

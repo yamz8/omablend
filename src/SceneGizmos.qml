@@ -27,7 +27,7 @@ Q3D.Node {
     }
 
     Q3D.Repeater3D {
-        model: backend
+        model: StagedObjects { scene: backend }
         delegate: Q3D.Model {
             required property string itemKind
             required property vector3d itemPosition

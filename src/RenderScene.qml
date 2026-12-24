@@ -128,9 +128,21 @@ Q3D.View3D {
         fit: view.fit
     }
 
+    // Every copy in full, however small: a render has the time.
+    ObjectGroups {
+        id: objectGroups
+        objectName: "groups"
+        parent: view
+        scene: view.objects ?? null
+    }
+    GroupedObjects {
+        groups: objectGroups
+        viewMode: "material"
+        glowOff: view.glowOff
+    }
     Q3D.Repeater3D {
         objectName: "renderObjects"
-        model: view.objects
+        model: objectGroups.singles
         delegate: Q3D.Model {
             required property string itemKind
             required property var itemMesh

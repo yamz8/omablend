@@ -38,16 +38,23 @@ struct ShadowFit {
 // smoothly below, and in proportion to the length from 1 down.
 double shadowShare(double reach);
 
-// The box round a mesh, kept while the mesh stays the same: a drag asks for
-// every object's at every step.
+// What fitShadows() found, kept for the next time: a drag asks at every step,
+// and most of the scene hasn't moved.
 class MeshBoxes {
 public:
     struct Box {
         QVector3D low, high;
     };
-    Box of(int id, const QVector<QVector3D> &vertices);
-    // Forgets every object but these.
-    void keepOnly(const QSet<int> &ids);
+    // The box round a mesh, worked out once for all that share it.
+    Box of(const QVector<QVector3D> &vertices);
+    // An object's box in the scene, kept by its row until it is moved or has
+    // another mesh.
+    struct Placed {
+        QVector<QVector3D> vertices;
+        QVector3D position, rotation, scale;
+        QVector3D low, high, middle;
+    };
+    QVector<Placed> placed;
 
 private:
     struct Kept {
@@ -55,7 +62,7 @@ private:
         QVector<QVector3D> vertices;
         Box box;
     };
-    QHash<int, Kept> m_kept;
+    QHash<const void *, Kept> m_kept;
 };
 
 // How the scene's shadows fit it, for the objects as shown. A sun's reach is

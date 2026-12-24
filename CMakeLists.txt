@@ -78,6 +78,12 @@ target_link_libraries(sharing_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME sharing_tests COMMAND sharing_tests)
 set_tests_properties(sharing_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# What the window draws together, and more simply from afar.
+add_executable(groups_tests tests/groups_tests.cpp)
+target_link_libraries(groups_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME groups_tests COMMAND groups_tests)
+set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Unwrapping: many shapes, each laid flat and looked over.
 add_executable(unwrap_tests tests/unwrap_tests.cpp)
 target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)

@@ -19,6 +19,7 @@
         <file alias="ModifierSection.qml">ModifierSection.qml</file>
         <file alias="TextureSection.qml">TextureSection.qml</file>
         <file alias="ObjectList.qml">ObjectList.qml</file>
+        <file alias="GroupedObjects.qml">GroupedObjects.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
         <file alias="PropertyPanel.qml">PropertyPanel.qml</file>

@@ -22,6 +22,9 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | Dragging one vertex, 1M faces | 24 ms a frame, or 34 ms from close up | not measured |
 | Bevelling every edge, 100k faces | 3.9 s with loading and saving | 1.1 s, the bevel alone |
 | Union of two 100k-face meshes | 6.0 s with loading and saving | 0.34 s with Manifold, the union alone |
+| Opening 10,000 chairs in the window | 0.8 s (was 10.6 s) | not measured |
+| Turning the view, 10,000 chairs | 16 ms a frame, 18 with all in view (was 338) | not measured |
+| Turning the view, 100,000 chairs | 18 ms a frame, 21 with all in view | not measured |
 | Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
 | Moving 10,000 objects in one batch | 0.9 s, the whole run (was 47 s) | 1.9 s, the whole run |
 | Faces a modifier may make | 250,000 | no such limit |
@@ -44,8 +47,8 @@ is one text file written whole.
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks
    instancing, asset libraries, comparing two versions of a scene. Here so
    far: lasting ids, linked copies, and files, glTF exports and large traced renders
-   that hold a shared mesh once. The window still draws each copy on its own,
-   and there are no collections.
+   that hold a shared mesh once, and a window that draws like objects together.
+   There are no collections.
 3. **A graph that works out only what changed.** Modifiers, constraints,
    drivers, simulations and nodes as one kind of thing. A lathe or a boolean
    stays adjustable after it is made.
@@ -87,17 +90,23 @@ level, and a walk through the scene in real time in Omablend itself.
 
 ## Drawing many objects
 
-A trial on a laptop's Intel UHD 620 in December 2026, the view turning, with
-a ball of 768 triangles. The screen holds it to 16 ms a frame at best:
+The window draws objects of one shape and look together, leaves out those out
+of view, and draws far ones with fewer triangles, within about a quarter of
+a pixel of the full shape. An object stays on its own while it is edited, or if it is glass,
+is mirrored by its scale, or has fewer than eleven like it. Measured on a
+laptop's Intel UHD 620 in December 2026, with chairs of 768 triangles, all of
+them in view:
 
-| | First picture | A frame | Memory |
-|---|---|---|---|
-| 10,000, each its own, as the window draws now | 2.3 s | 458 ms | 1,267 MB |
-| 10,000 drawn together, corners shared | 0.3 s | 24 ms | 129 MB |
-| 100,000 drawn together, corners shared | 0.4 s | 131 ms | 142 MB |
-| 100,000 drawn together, 48 triangles each | 0.4 s | 20 ms | 142 MB |
+| A frame | 10,000 | 100,000 |
+|---|---|---|
+| Turning the view, solid | 18 ms | 21 ms |
+| Turning the view, material preview with shadows | 24 ms | 25 ms |
+| Turning the view, wireframe | 25 ms | 28 ms |
+| Dragging one | 17 ms | 27 ms |
+| Selecting one after another | 16 ms | 33 ms |
+| Moving all of them at once | 44 ms | 311 ms |
+| First picture | 0.8 s | 2.6 s |
+| Memory | 232 MB | 464 MB |
 
-So the window is to draw like objects together, leave out those out of view,
-and draw far ones with fewer triangles. Done when 10,000 chairs open in under
-a second and turn at 60 frames a second, and 100,000 at 30 or more, with
-selecting, dragging, wireframe, glass and shadows as they are now.
+What is left: moving 100,000 at once, where each is still placed on its own,
+and opening them.
