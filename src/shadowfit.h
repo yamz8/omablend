@@ -40,29 +40,17 @@ double shadowShare(double reach);
 
 // What fitShadows() found, kept for the next time: a drag asks at every step,
 // and most of the scene hasn't moved.
-class MeshBoxes {
-public:
-    struct Box {
-        QVector3D low, high;
-    };
-    // The box round a mesh, worked out once for all that share it.
-    Box of(const QVector<QVector3D> &vertices);
+struct MeshBoxes {
     // An object's box in the scene, kept by its row until it is moved or has
-    // another mesh.
+    // another mesh, and its mesh's own, kept while it has that.
     struct Placed {
+        // Shares the mesh's own list, so an unchanged one is told by its address.
         QVector<QVector3D> vertices;
         QVector3D position, rotation, scale;
+        QVector3D meshLow, meshHigh;
         QVector3D low, high, middle;
     };
     QVector<Placed> placed;
-
-private:
-    struct Kept {
-        // Shares the mesh's own list, so an unchanged one is told by its address.
-        QVector<QVector3D> vertices;
-        Box box;
-    };
-    QHash<const void *, Kept> m_kept;
 };
 
 // How the scene's shadows fit it, for the objects as shown. A sun's reach is

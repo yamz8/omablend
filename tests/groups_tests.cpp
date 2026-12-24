@@ -13,6 +13,7 @@
 #include "objectgroups.h"
 #include "orbitcamera.h"
 #include "picking.h"
+#include "shadowfit.h"
 
 namespace {
 // The scene read plainly, against what would be drawn. No camera, so all of
@@ -209,6 +210,9 @@ private slots:
             groups.bringUpToDate();
             const QString what = wrong(backend, groups);
             QVERIFY2(what.isEmpty(), qPrintable(QString("step %1: %2").arg(step).arg(what)));
+            // What is kept for the shadows gives what is worked out afresh.
+            MeshBoxes none;
+            QVERIFY(backend.shadowFit() == fitShadows(backend.objects(), &none));
             if (backend.count() > 250) {
                 backend.selectAll();
                 backend.toggleSelected(any());

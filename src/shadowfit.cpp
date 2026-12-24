@@ -13,71 +13,61 @@ double shadowShare(double reach) {
     return reach >= 1 ? reach * reach / 16 : reach / 16;
 }
 
-MeshBoxes::Box MeshBoxes::of(const QVector<QVector3D> &vertices) {
-    const auto found = m_kept.constFind(vertices.constData());
-    if (found != m_kept.cend() && found->vertices.size() == vertices.size())
-        return found->box;
-    Box box{vertices.first(), vertices.first()};
-    for (const QVector3D &p : vertices) {
-        for (int i = 0; i < 3; ++i) {
-            box.low[i] = std::min(box.low[i], p[i]);
-            box.high[i] = std::max(box.high[i], p[i]);
-        }
+namespace {
+void widen(QVector3D *low, QVector3D *high, const QVector3D &p) {
+    for (int i = 0; i < 3; ++i) {
+        (*low)[i] = std::min((*low)[i], p[i]);
+        (*high)[i] = std::max((*high)[i], p[i]);
     }
-    // Shapes that are gone aren't held on to for long.
-    if (m_kept.size() > 256)
-        m_kept.clear();
-    m_kept.insert(vertices.constData(), {vertices, box});
-    return box;
 }
+} // namespace
 
 ShadowFit fitShadows(const QVector<SceneObject> &shown, MeshBoxes *boxes) {
     QVector<QVector3D> middles;
     QVector3D low, high;
-    // By row; one that is another object by now is seen to differ.
+    // A mesh several objects share is measured once.
+    QHash<const void *, const MeshBoxes::Placed *> measured;
     boxes->placed.resize(shown.size());
     MeshBoxes::Placed *placed = boxes->placed.data();
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = shown[row];
-        if (!object.visible || !object.hasMesh())
-            continue;
-        const PolyMesh mesh = evaluatedMesh(object);
-        if (mesh.vertices.isEmpty())
-            continue;
+        // Of an object that was in this row before, everything differs that
+        // could matter, or it has the same box.
         MeshBoxes::Placed &kept = placed[row];
-        if (kept.vertices.constData() == mesh.vertices.constData() && kept.vertices.size() == mesh.vertices.size() && kept.position == object.position && kept.rotation == object.rotation
-            && kept.scale == object.scale) {
-            if (middles.isEmpty())
-                low = kept.low, high = kept.high;
-            for (int i = 0; i < 3; ++i) {
-                low[i] = std::min(low[i], kept.low[i]);
-                high[i] = std::max(high[i], kept.high[i]);
-            }
-            middles << kept.middle;
+        const PolyMesh mesh = object.visible && object.hasMesh() ? evaluatedMesh(object) : PolyMesh();
+        if (mesh.vertices.isEmpty()) {
+            kept = {};
             continue;
         }
-        const MeshBoxes::Box box = boxes->of(mesh.vertices);
-        QVector3D &from = kept.low, &to = kept.high;
-        const QMatrix4x4 place = objectTransform(object);
-        for (int corner = 0; corner < 8; ++corner) {
-            const QVector3D p = place.map(QVector3D(corner & 1 ? box.high.x() : box.low.x(), corner & 2 ? box.high.y() : box.low.y(),
-                                                    corner & 4 ? box.high.z() : box.low.z()));
-            if (corner == 0)
-                from = to = p;
-            for (int i = 0; i < 3; ++i) {
-                from[i] = std::min(from[i], p[i]);
-                to[i] = std::max(to[i], p[i]);
+        const void *address = mesh.vertices.constData();
+        const bool sameMesh = kept.vertices.constData() == address && kept.vertices.size() == mesh.vertices.size();
+        if (!sameMesh) {
+            if (const MeshBoxes::Placed *other = measured.value(address)) {
+                kept.meshLow = other->meshLow, kept.meshHigh = other->meshHigh;
+            } else {
+                kept.meshLow = kept.meshHigh = mesh.vertices.first();
+                for (const QVector3D &p : mesh.vertices)
+                    widen(&kept.meshLow, &kept.meshHigh, p);
             }
+            kept.vertices = mesh.vertices;
+            measured.insert(address, &kept);
+        }
+        if (!sameMesh || kept.position != object.position || kept.rotation != object.rotation || kept.scale != object.scale) {
+            kept.position = object.position, kept.rotation = object.rotation, kept.scale = object.scale;
+            const QVector3D ends[2] = {kept.meshLow, kept.meshHigh};
+            const QMatrix4x4 place = objectTransform(object);
+            for (int corner = 0; corner < 8; ++corner) {
+                const QVector3D p = place.map(QVector3D(ends[corner & 1].x(), ends[corner >> 1 & 1].y(), ends[corner >> 2].z()));
+                if (corner == 0)
+                    kept.low = kept.high = p;
+                widen(&kept.low, &kept.high, p);
+            }
+            kept.middle = place.map((kept.meshLow + kept.meshHigh) / 2);
         }
         if (middles.isEmpty())
-            low = from, high = to;
-        for (int i = 0; i < 3; ++i) {
-            low[i] = std::min(low[i], from[i]);
-            high[i] = std::max(high[i], to[i]);
-        }
-        kept.vertices = mesh.vertices;
-        kept.position = object.position, kept.rotation = object.rotation, kept.scale = object.scale;
-        kept.middle = place.map((box.low + box.high) / 2);
+            low = kept.low, high = kept.high;
+        widen(&low, &high, kept.low);
+        widen(&low, &high, kept.high);
         middles << kept.middle;
     }
 
