@@ -796,7 +796,8 @@ private slots:
         for (const SceneObject &object : objects) {
             if (!object.hasMesh())
                 continue;
-            const char *who = QTest::toString(object.name);
+            const QByteArray named = object.name.toUtf8();
+            const char *who = named.constData();
             const QJsonObject got = meshes.value(object.key).toObject();
             QVERIFY2(!got.isEmpty(), who);
             ++compared;
