@@ -1,0 +1,96 @@
+#include "describeparts.h"
+
+#include <QJsonArray>
+#include <algorithm>
+#include <unordered_set>
+
+#include "attributes.h"
+#include "backend.h"
+#include "cuts.h"
+#include "describe.h"
+#include "modifiers.h"
+
+// What an object carries: its attributes, modifiers and keys.
+
+using namespace describing;
+
+namespace describing {
+
+// What a mesh's attributes are, and between what values: the values
+// themselves are in the file.
+QJsonArray attributesReport(const PolyMesh &mesh) {
+    QJsonArray list;
+    for (const Attribute &attribute : mesh.attributes) {
+        QJsonObject entry{{"name", attribute.name},
+                          {"on", attributeOnName(attribute.on)},
+                          {"type", attributeTypeName(attribute.type)},
+                          {"count", attribute.values.size() / attribute.width()}};
+        QJsonArray low, high;
+        for (int i = 0; i < attribute.width() && !attribute.values.isEmpty(); ++i) {
+            float least = attribute.values[i], most = least;
+            for (qsizetype at = i; at < attribute.values.size(); at += attribute.width()) {
+                least = std::min(least, attribute.values[at]);
+                most = std::max(most, attribute.values[at]);
+            }
+            low << clean(least);
+            high << clean(most);
+        }
+        entry.insert("min", attribute.width() == 1 && !low.isEmpty() ? low[0] : QJsonValue(low));
+        entry.insert("max", attribute.width() == 1 && !high.isEmpty() ? high[0] : QJsonValue(high));
+        list << entry;
+    }
+    return list;
+}
+
+QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
+    QJsonArray list;
+    const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
+    for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
+        const Modifier &modifier = object.modifiers[i];
+        QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
+        switch (modifier.type) {
+        case Modifier::Mirror:
+            entry.insert("axes", QJsonArray{modifier.axes[0], modifier.axes[1], modifier.axes[2]});
+            break;
+        case Modifier::Array:
+            entry.insert("count", modifier.count);
+            entry.insert("offset", typedVec(modifier.offset));
+            break;
+        case Modifier::Subdivision:
+            entry.insert("levels", modifier.levels);
+            break;
+        case Modifier::Boolean: {
+            entry.insert("how", booleanName(modifier.how));
+            const int with = rowWith(stored, modifier.with);
+            entry.insert("with", with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
+            entry.insert("keep", modifier.keep);
+            if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
+                entry.insert("trouble", trouble);
+            break;
+        }
+        }
+        list << entry;
+    }
+    return list;
+}
+
+QJsonArray tracksJson(const QVector<Track> &tracks) {
+    QJsonArray list;
+    for (const Track &track : tracks)
+        list << QJsonObject{{"channel", channelName(track.channel)},
+                            {"keys", int(track.keys.size())},
+                            {"first", track.keys.first().frame},
+                            {"last", track.keys.last().frame}};
+    return list;
+}
+
+// Whether the object has the one in the row cut out of it, as shown.
+bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, int with) {
+    for (qsizetype i = 0; i < object.modifiers.size(); ++i)
+        if (const Modifier &modifier = object.modifiers[i]; modifier.type == Modifier::Boolean && modifier.enabled
+            && modifier.how == BooleanKind::Difference && modifier.with == stored[with].key)
+            return modifierTroubles(object).value(i) == ModifierTrouble::None;
+    return false;
+}
+
+} // namespace describing

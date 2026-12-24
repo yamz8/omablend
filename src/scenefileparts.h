@@ -1,0 +1,99 @@
+#pragma once
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QStringList>
+#include <charconv>
+
+#include "backend.h"
+#include "cuts.h"
+
+// What the files that read and write a .omablend file share, and nothing else
+// should.
+
+namespace scenefile {
+
+// A float as the shortest decimal that reads back as the same float, so the
+// file says 0.1 rather than 0.10000000149011612 and still round-trips exactly.
+double shortest(float value);
+
+QJsonArray toArray(const QVector3D &vector);
+
+bool fromArray(const QJsonValue &value, QVector3D *vector);
+
+QString colorName(const QColor &color);
+
+// The fields each part of the file has. Anything else in it is kept aside.
+inline const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections", "rules"};
+
+inline const QStringList objectFields{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
+                               "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
+                               "transmission", "ior",
+                               "texture",   "modifiers", "parent",  "collection", "tracks",   "light",   "camera"};
+
+inline const QStringList materialFields{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
+
+inline const QStringList lightFields{"strength", "angle", "shadows"};
+
+inline const QStringList cameraFields{"fov", "active", "focus", "blur"};
+
+inline const QStringList renderFields{"width", "height", "background", "transparent"};
+
+inline const QStringList animationFields{"first", "last", "fps"};
+
+using Parts = QVector<QPair<QString, QStringList>>;
+
+inline const Parts rootParts{{"render", renderFields}, {"animation", animationFields}};
+
+inline const Parts objectParts{{"light", lightFields}, {"camera", cameraFields}};
+
+// What json has beyond these fields, those of its parts under the part's
+// own name.
+QJsonObject unknownIn(const QJsonObject &json, const QStringList &fields, const Parts &parts);
+
+// Puts back what unknownIn() took, never over a field that is written.
+void addUnknown(QJsonObject *json, const QJsonObject &unknown, const Parts &parts);
+
+// A light's or camera's own settings, only those that differ from a new
+// one's, so a file says no more than it must.
+void writeStaging(const SceneObject &object, QJsonObject *entry);
+
+// The settings a light or camera entry has, each checked, or false with the
+// field that is wrong.
+bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field);
+
+QJsonArray modifiersToJson(const QVector<Modifier> &modifiers);
+
+// The object's "modifiers", each checked, or false with what was wrong.
+bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<Modifier> *modifiers, SceneError *error);
+
+QJsonArray tracksToJson(const QVector<Track> &tracks);
+
+// The object's "tracks", each checked against the object, or false with
+// what was wrong.
+bool tracksFromJson(const QJsonValue &value, const SceneObject &object, const QString &number, QVector<Track> *tracks,
+                    SceneError *error);
+
+QJsonObject timingToJson(const Timing &timing);
+
+bool timingFromJson(const QJsonValue &value, Timing *timing, QString *field);
+
+QJsonObject renderToJson(const RenderSettings &render);
+
+bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *field);
+
+// An object's colour and material, as its entry or the scene's "materials"
+// holds them. Only what differs from the default is written, so a plain
+// object stays a few lines.
+QJsonObject materialToJson(const QColor &color, const SurfaceMaterial &material);
+
+// Reads them back. False with the field at fault: a material field is a
+// number in its range, or left out for the default; one out of range is
+// refused rather than quietly clamped.
+bool materialFromJson(const QJsonObject &entry, QColor *color, SurfaceMaterial *material, QString *field);
+
+// What the boolean modifiers name, by lasting id: refused where it isn't
+// there, has no surface, or leads back to the object.
+bool readCuts(QVector<SceneObject> *read, SceneError *error);
+
+} // namespace scenefile

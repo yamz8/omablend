@@ -1,0 +1,707 @@
+#include "sceneopsparts.h"
+
+#include <QColor>
+#include <QJsonObject>
+#include <algorithm>
+#include <cmath>
+
+#include "agentcommands.h"
+#include "attributejson.h"
+#include "attributes.h"
+#include "backend.h"
+#include "builtinimages.h"
+#include "depthoffield.h"
+#include "environment.h"
+#include "modelling.h"
+#include "shapeops.h"
+
+// Whether an operation has the shape its table entry says, before anything is
+// changed.
+
+using namespace sceneops;
+
+namespace sceneops {
+
+QString shown(const QJsonValue &value) {
+    switch (value.type()) {
+    case QJsonValue::Null: return "null";
+    case QJsonValue::Bool: return value.toBool() ? "true" : "false";
+    case QJsonValue::Double: return number(value.toDouble());
+    case QJsonValue::String: return quoted(value.toString());
+    case QJsonValue::Array: return "a list of " + QString::number(value.toArray().size());
+    case QJsonValue::Object: return "an object";
+    default: return "nothing";
+    }
+}
+
+} // namespace sceneops
+
+namespace {
+
+bool isWhole(const QJsonValue &value) {
+    return value.isDouble() && std::abs(value.toDouble()) <= 1e9 && value.toDouble() == std::floor(value.toDouble());
+}
+
+// Finite as a float too, which is what the scene keeps.
+bool isFinite(const QJsonValue &value) {
+    return value.isDouble() && std::isfinite(value.toDouble()) && std::abs(value.toDouble()) <= 1e30;
+}
+
+bool isRef(const QJsonValue &value) { return value.isString() || (isWhole(value) && value.toDouble() >= 0); }
+
+} // namespace
+
+namespace sceneops {
+
+bool vec3(const QJsonValue &value, QVector3D *out) {
+    const QJsonArray list = value.toArray();
+    if (!value.isArray() || list.size() != 3)
+        return false;
+    for (const QJsonValue &part : list)
+        if (!isFinite(part))
+            return false;
+    if (out)
+        *out = QVector3D(float(list[0].toDouble()), float(list[1].toDouble()), float(list[2].toDouble()));
+    return true;
+}
+
+bool color(const QJsonValue &value, QColor *out) {
+    QColor read;
+    if (value.isString()) {
+        read = QColor::fromString(value.toString());
+    } else if (value.isArray()) {
+        QVector3D rgb;
+        if (!vec3(value, &rgb))
+            return false;
+        for (int i = 0; i < 3; ++i)
+            if (rgb[i] < 0 || rgb[i] > 1)
+                return false;
+        read = QColor::fromRgbF(rgb.x(), rgb.y(), rgb.z());
+    }
+    if (!read.isValid())
+        return false;
+    if (out)
+        *out = read.toRgb();
+    return true;
+}
+
+QVector3D colorValue(const QColor &rgb) { return {float(rgb.redF()), float(rgb.greenF()), float(rgb.blueF())}; }
+
+// A mesh as an operation gives it, with a sentence saying what is wrong.
+bool parseMesh(const QJsonValue &value, PolyMesh *out, QString *why) {
+    const QJsonObject object = value.toObject();
+    if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray()) {
+        *why = "mesh must be {\"vertices\": [[x, y, z], ...], \"faces\": [[0, 1, 2], ...]}";
+        return false;
+    }
+    for (auto it = object.begin(); it != object.end(); ++it)
+        if (it.key() != "vertices" && it.key() != "faces" && it.key() != "attributes") {
+            *why = QString("mesh has an unknown field %1: it takes vertices, faces and attributes").arg(quoted(it.key()));
+            return false;
+        }
+    PolyMesh mesh;
+    const QJsonArray vertices = object.value("vertices").toArray();
+    for (qsizetype v = 0; v < vertices.size(); ++v) {
+        QVector3D point;
+        if (!vec3(vertices[v], &point)) {
+            *why = QString("mesh.vertices[%1] must be three numbers [x, y, z]").arg(v);
+            return false;
+        }
+        mesh.vertices << point;
+    }
+    const QJsonArray faces = object.value("faces").toArray();
+    if (faces.isEmpty()) {
+        *why = "mesh.faces is empty: a mesh needs at least one face";
+        return false;
+    }
+    for (qsizetype f = 0; f < faces.size(); ++f) {
+        const QJsonArray corners = faces[f].toArray();
+        if (!faces[f].isArray() || corners.size() < 3) {
+            *why = QString("mesh.faces[%1] must list three or more vertex numbers").arg(f);
+            return false;
+        }
+        QVector<int> face;
+        for (qsizetype c = 0; c < corners.size(); ++c) {
+            const QJsonValue corner = corners[c];
+            if (!isWhole(corner) || corner.toDouble() < 0 || corner.toDouble() >= vertices.size()) {
+                *why = QString("mesh.faces[%1][%2] is %3, but a corner is a vertex number from 0 to %4")
+                           .arg(f)
+                           .arg(c)
+                           .arg(shown(corner))
+                           .arg(vertices.size() - 1);
+                return false;
+            }
+            if (face.contains(corner.toInt())) {
+                *why = QString("mesh.faces[%1] names vertex %2 twice").arg(f).arg(corner.toInt());
+                return false;
+            }
+            face << corner.toInt();
+        }
+        mesh.faces << face;
+    }
+    if (object.contains("attributes")) {
+        QString wrong;
+        if (!attributesFromJson(object.value("attributes"), &mesh, &wrong)) {
+            *why = "mesh." + wrong;
+            return false;
+        }
+    }
+    if (out)
+        *out = mesh;
+    return true;
+}
+
+// A key's value for a channel, from what an operation gives.
+bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString *why) {
+    const QString name = channelName(channel);
+    switch (channel) {
+    case Channel::Position:
+    case Channel::Rotation:
+    case Channel::Scale:
+        if (vec3(value, out))
+            return true;
+        *why = QString("a key's value on %1 must be three numbers [x, y, z], not %2").arg(name, shown(value));
+        return false;
+    case Channel::Color: {
+        QColor rgb;
+        if (color(value, &rgb)) {
+            if (out)
+                *out = colorValue(rgb);
+            return true;
+        }
+        *why = QString("a color key's value must be \"#rrggbb\" or [r, g, b] from 0 to 1, not %1").arg(shown(value));
+        return false;
+    }
+    case Channel::Visible:
+        if (value.isBool() || (value.isDouble() && (value.toDouble() == 0 || value.toDouble() == 1))) {
+            if (out)
+                *out = {value.isBool() ? (value.toBool() ? 1.0f : 0.0f) : float(value.toDouble()), 0, 0};
+            return true;
+        }
+        *why = QString("a visible key's value must be true or false, not %1").arg(shown(value));
+        return false;
+    default: {
+        double low = 0, high = 1;
+        if (channel == Channel::Emission)
+            high = SurfaceMaterial::maxEmission;
+        else if (channel == Channel::Strength)
+            high = maxStrength;
+        else if (channel == Channel::FieldOfView)
+            low = minFieldOfView, high = maxFieldOfView;
+        else if (channel == Channel::Focus)
+            low = minFocus, high = maxFocus;
+        else if (channel == Channel::Blur)
+            high = maxBlur;
+        if (isFinite(value) && value.toDouble() >= low && value.toDouble() <= high) {
+            if (out)
+                *out = {float(value.toDouble()), 0, 0};
+            return true;
+        }
+        *why = QString("a key's value on %1 must be a number from %2 to %3, not %4")
+                   .arg(name, number(low), number(high), shown(value));
+        return false;
+    }
+    }
+}
+
+} // namespace sceneops
+
+namespace {
+
+bool checkKeys(Channel channel, bool haveChannel, const QJsonValue &value, QString *why);
+
+bool checkModifierFields(const QJsonObject &fields, const QString &where, bool adding, QString *why);
+
+// Whether a value has a field's type, and if not why not.
+bool checkType(const Field &field, const QJsonValue &value, QString *why) {
+    const QString name = field.name;
+    auto fail = [&](const QString &wanted) {
+        *why = QString("%1 must be %2, not %3").arg(name, wanted, shown(value));
+        return false;
+    };
+    switch (field.type) {
+    case Type::Ref:
+        return isRef(value) || fail("an object's index (a whole number from 0) or its name (a string)");
+    case Type::RefOrNull:
+        return value.isNull() || isRef(value) || fail("an object's index or name, or null for none");
+    case Type::Group:
+        return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name");
+    case Type::GroupOrNull:
+        return value.isNull() || (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name, or null for none");
+    case Type::Refs: {
+        const QJsonArray list = value.toArray();
+        if (!value.isArray() || list.isEmpty())
+            return fail("a list of objects' indexes or names");
+        for (const QJsonValue &item : list)
+            if (!isRef(item) && !(item.isObject() && item.toObject().size() == 1 && item.toObject().value("collection").isString()))
+                return fail("a list of objects' indexes (whole numbers from 0) or names (strings)");
+        return true;
+    }
+    case Type::Vec3: {
+        QVector3D v;
+        if (!vec3(value, &v))
+            return fail("three numbers [x, y, z]");
+        if (field.max > field.min)
+            for (int i = 0; i < 3; ++i)
+                if (v[i] < field.min || v[i] > field.max)
+                    return fail("three numbers each from " + rangeText(field));
+        return true;
+    }
+    case Type::Scale:
+        return isFinite(value) || vec3(value) || fail("a number, or three numbers [x, y, z]");
+    case Type::Number:
+        return (isFinite(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
+            || fail("a number from " + rangeText(field));
+    case Type::Whole:
+        return (isWhole(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
+            || fail("a whole number from " + rangeText(field));
+    case Type::Points2:
+        return isPoints2(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y]").arg(int(field.min)));
+    case Type::Points3:
+        return isPoints3(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y, z]").arg(int(field.min)));
+    case Type::Outlines: {
+        const QJsonArray list = value.toArray();
+        return (value.isArray() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isPoints2(one, 3); }))
+            || fail("a list of outlines, each a list of at least 3 points [x, y]");
+    }
+    case Type::Sizes: {
+        const QJsonArray list = value.toArray();
+        return (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isFinite(one) && one.toDouble() >= 0; }))
+            || fail("a list of numbers, none below 0");
+    }
+    case Type::Faces: {
+        const QJsonArray list = value.toArray();
+        return sideNames().contains(value.toString())
+            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isWhole(one) && one.toDouble() >= 0; }))
+            || fail("a side (" + sideNames().join(", ") + ") or a list of face numbers");
+    }
+    case Type::Edges: {
+        const QJsonArray list = value.toArray();
+        return value.toString() == "sharp" || sideNames().contains(value.toString())
+            || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) {
+                    const QJsonArray pair = one.toArray();
+                    return pair.size() == 2 && isWhole(pair[0]) && isWhole(pair[1]) && pair[0].toDouble() >= 0 && pair[1].toDouble() >= 0;
+                }))
+            || fail("sharp, a side (" + sideNames().join(", ") + ") or a list of edges [a, b] by their vertices' numbers");
+    }
+    case Type::Share:
+        return QStringList{"both", "mesh", "material"}.contains(value.toString()) || fail("both, mesh or material");
+    case Type::Combine: {
+        BooleanKind kind;
+        return booleanFromName(value.toString(), &kind) || fail("difference, union or intersection");
+    }
+    case Type::AttributeOn: {
+        ::AttributeOn on;
+        return attributeOnFromName(value.toString(), &on) || fail("point, edge, face or corner");
+    }
+    case Type::AttributeType: {
+        ::AttributeType type;
+        return attributeTypeFromName(value.toString(), &type) || fail("number, whole, flag, vector2, vector3 or color");
+    }
+    case Type::Values:
+        return value.isArray() || fail("a list of values");
+    case Type::Points: {
+        const QJsonArray list = value.toArray();
+        return (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isWhole(one) && one.toDouble() >= 0; }))
+            || fail("a list of points by their numbers");
+    }
+    case Type::Index:
+        return isWhole(value) || fail("a whole number (from 0, or -1 for the last)");
+    case Type::Bool:
+        return value.isBool() || fail("true or false");
+    case Type::True:
+        return (value.isBool() && value.toBool()) || fail("true (or left out)");
+    case Type::Text:
+        return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a name that isn't blank");
+    case Type::Color:
+        return color(value) || fail("a colour \"#rrggbb\", or [r, g, b] each from 0 to 1");
+    case Type::Kind:
+        if (value.isString() && kindNames().contains(value.toString()))
+            return true;
+        *why = QString("kind must be one of %1, not %2.%3")
+                   .arg(kindNames().join(", "), shown(value), didYouMean(value.toString(), kindNames()));
+        return false;
+    case Type::Shading: {
+        Shading shading;
+        return (value.isString() && shadingFromName(value.toString(), &shading)) || fail("auto, flat or smooth");
+    }
+    case Type::Channel: {
+        Channel channel;
+        if (value.isString() && channelFromName(value.toString(), &channel))
+            return true;
+        *why = QString("channel must be one of %1, not %2.%3")
+                   .arg(channelNames().join(", "), shown(value), didYouMean(value.toString(), channelNames()));
+        return false;
+    }
+    case Type::Ease: {
+        Ease ease;
+        return (value.isString() && easeFromName(value.toString(), &ease)) || fail("constant, linear or smooth");
+    }
+    case Type::Mesh:
+        return parseMesh(value, nullptr, why);
+    case Type::Target:
+        return vec3(value) || isRef(value) || fail("a point [x, y, z], or an object's index or name");
+    case Type::Focus:
+        // A number is a distance here, never an index: an object by its
+        // index is given as {"object": 3}.
+        if (value.isDouble())
+            return (isFinite(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
+                || fail("a distance " + rangeText(field));
+        return vec3(value) || value.isString()
+            || (value.isObject() && value.toObject().size() == 1 && isRef(value.toObject().value("object")))
+            || fail("a distance, a point [x, y, z], an object's name, or {\"object\": index or name}");
+    case Type::Modifiers: {
+        if (!value.isArray())
+            return fail("a list of modifiers, each like {\"type\": \"mirror\"}");
+        const QJsonArray list = value.toArray();
+        for (qsizetype i = 0; i < list.size(); ++i) {
+            const QString where = QString("modifiers[%1]").arg(i);
+            if (!list[i].isObject()) {
+                *why = where + " must be an object like {\"type\": \"array\", \"count\": 2}";
+                return false;
+            }
+            if (!checkModifierFields(list[i].toObject(), where, true, why))
+                return false;
+        }
+        if (list.size() > maxModifiers) {
+            *why = QString("an object takes at most %1 modifiers").arg(maxModifiers);
+            return false;
+        }
+        return true;
+    }
+    case Type::Keys:
+        return checkKeys(Channel::Position, false, value, why);
+    case Type::Value:
+        return true; // Checked with its channel.
+    case Type::Frames: {
+        const QJsonArray list = value.toArray();
+        if (!value.isArray() || list.isEmpty())
+            return fail("a list of frames");
+        for (const QJsonValue &item : list)
+            if (!isWhole(item) || item.toDouble() < Timing::minFrame || item.toDouble() > Timing::maxFrame)
+                return fail(QString("a list of whole frames from %1 to %2").arg(Timing::minFrame).arg(Timing::maxFrame));
+        return true;
+    }
+    case Type::ModifierType:
+        if (value.isString() && modifierNames().contains(value.toString()))
+            return true;
+        *why = QString("type must be mirror, array or subdivision, not %1.%2")
+                   .arg(shown(value), didYouMean(value.toString(), modifierNames()));
+        return false;
+    case Type::Axes: {
+        const QJsonArray list = value.toArray();
+        if (!value.isArray() || list.size() != 3 || !list[0].isBool() || !list[1].isBool() || !list[2].isBool())
+            return fail("[x, y, z], each true or false");
+        return true;
+    }
+    case Type::Environment: {
+        if (value.isNull())
+            return true;
+        ::Environment environment;
+        QString wrong;
+        if (!value.isObject())
+            return fail("an object like {\"kind\": \"sky\", \"sunHeight\": 35}, or null for the studio");
+        if (!EnvironmentFile::fromJson(value, &environment, &wrong)) {
+            *why = QString("environment has no valid %1: %2").arg(wrong.mid(QString("environment ").size()), shown(value));
+            return false;
+        }
+        return true;
+    }
+    case Type::Texture: {
+        SceneTexture texture;
+        if (value.isNull() || textureFromJson(value, &texture, nullptr, why))
+            return true;
+        *why += textureHelp();
+        return false;
+    }
+    }
+    return true;
+}
+
+// A key list's entries, each {"frame", "value", "ease"}; the values are
+// checked against the channel when it is known.
+bool checkKeys(Channel channel, bool haveChannel, const QJsonValue &value, QString *why) {
+    const QJsonArray list = value.toArray();
+    if (!value.isArray() || list.isEmpty()) {
+        *why = "keys must be a list like [{\"frame\": 1, \"value\": [0, 0, 0]}, ...]";
+        return false;
+    }
+    const Field frame{"frame", Type::Whole, Timing::minFrame, lastFrame, {}};
+    const Field ease{"ease", Type::Ease, 0, 0, {}};
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        const QString where = QString("keys[%1]").arg(i);
+        const QJsonObject key = list[i].toObject();
+        if (!list[i].isObject() || !key.contains("frame")) {
+            *why = where + " must be an object with a frame, like {\"frame\": 24, \"value\": [0, 1, 0]}";
+            return false;
+        }
+        for (auto it = key.begin(); it != key.end(); ++it) {
+            if (it.key() != "frame" && it.key() != "value" && it.key() != "ease") {
+                *why = QString("%1 has an unknown field %2: a key takes frame, value and ease.%3")
+                           .arg(where, quoted(it.key()), didYouMean(it.key(), {"frame", "value", "ease"}));
+                return false;
+            }
+        }
+        QString inner;
+        if (!checkType(frame, key.value("frame"), &inner) || (key.contains("ease") && !checkType(ease, key.value("ease"), &inner))
+            || (haveChannel && key.contains("value") && !keyValue(channel, key.value("value"), nullptr, &inner))) {
+            *why = where + ": " + inner;
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+namespace sceneops {
+
+// Which modifier type a modifier field belongs to, or -1 for any.
+int modifierFieldType(const QString &field) {
+    if (field == "axes")
+        return Modifier::Mirror;
+    if (field == "count" || field == "offset")
+        return Modifier::Array;
+    if (field == "levels")
+        return Modifier::Subdivision;
+    if (field == "with" || field == "how" || field == "keep")
+        return Modifier::Boolean;
+    return -1;
+}
+
+QString modifierFieldOwner(const QString &field) {
+    switch (modifierFieldType(field)) {
+    case Modifier::Mirror: return "a mirror's";
+    case Modifier::Array: return "an array's";
+    case Modifier::Subdivision: return "a subdivision's";
+    case Modifier::Boolean: return "a boolean's";
+    }
+    return {};
+}
+
+} // namespace sceneops
+
+namespace {
+
+// A modifier as add's "modifiers" lists it, or the fields of a modifier
+// operation: each field known, of its type, and belonging to the type.
+bool checkModifierFields(const QJsonObject &fields, const QString &where, bool adding, QString *why) {
+    const OpSpec *spec = specFor("modifier");
+    QStringList names;
+    for (const Field &field : spec->fields)
+        if (!adding || (field.name != "object" && field.name != "objects" && field.name != "index" && field.name != "remove"
+                        && field.name != "apply"))
+            names << field.name;
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        if (adding && it.key() == "op")
+            continue;
+        const Field *field = fieldOf(*spec, it.key());
+        if (!field || !names.contains(it.key())) {
+            *why = QString("%1 has an unknown field %2: it takes %3.%4")
+                       .arg(where, quoted(it.key()), names.join(", "), didYouMean(it.key(), names));
+            return false;
+        }
+        QString inner;
+        if (!checkType(*field, it.value(), &inner)) {
+            *why = where + ": " + inner;
+            return false;
+        }
+    }
+    if (adding && !fields.contains("type")) {
+        *why = where + " needs a type: mirror, array, subdivision or boolean";
+        return false;
+    }
+    if (fields.contains("type")) {
+        Modifier::Type type;
+        modifierTypeFromName(fields.value("type").toString(), &type);
+        if (type == Modifier::Boolean && !fields.contains("with") && !fields.contains("index")) {
+            *why = where + " needs \"with\": the object to cut by, or to join";
+            return false;
+        }
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            const int owner = modifierFieldType(it.key());
+            if (owner >= 0 && owner != int(type)) {
+                *why = QString("%1: %2 is %3 field, and this modifier is %4")
+                           .arg(where, it.key(), modifierFieldOwner(it.key()), withArticle(fields.value("type").toString()));
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+namespace sceneops {
+
+// The shape of one operation, with no scene: its name, its fields, their
+// types and ranges, and what must or mustn't go together.
+bool checkShape(QJsonObject *op, QString *why) {
+    if (!op->value("op").isString()) {
+        *why = "an operation needs \"op\": one of " + QStringList([] {
+                   QStringList names;
+                   for (const OpSpec &spec : specs())
+                       names << spec.name;
+                   return names;
+               }()).join(", ");
+        return false;
+    }
+    const QString name = op->value("op").toString();
+    const OpSpec *spec = specFor(name);
+    if (!spec) {
+        QStringList names;
+        for (const OpSpec &s : specs())
+            names << s.name;
+        *why = QString("there is no operation %1.%2 The operations are %3.")
+                   .arg(quoted(name), didYouMean(name, names), names.join(", "));
+        return false;
+    }
+    if (!normalise(op, why))
+        return false;
+    QStringList names;
+    for (const Field &field : spec->fields)
+        names << field.name;
+    for (auto it = op->begin(); it != op->end(); ++it) {
+        if (it.key() == "op")
+            continue;
+        const Field *field = fieldOf(*spec, it.key());
+        if (!field) {
+            *why = QString("%1 has no field %2.%3 It takes %4.")
+                       .arg(name, quoted(it.key()), didYouMean(it.key(), names), names.join(", "));
+            return false;
+        }
+        if (!checkType(*field, it.value(), why))
+            return false;
+    }
+    for (const auto &[a, b] : clashes())
+        if (op->contains(a) && op->contains(b)) {
+            *why = QString("give %1 or %2, not both").arg(a, b);
+            return false;
+        }
+    if (needsObjects(name) && !op->contains("object") && !op->contains("objects")) {
+        *why = name + " needs \"object\" (an index or a name) or \"objects\" (a list of them)";
+        return false;
+    }
+    if (name == "add") {
+        if (!op->contains("kind")) {
+            *why = "add needs a kind: " + kindNames().join(", ");
+            return false;
+        }
+        const QString kind = op->value("kind").toString();
+        if ((kind == importedKind) != op->contains("mesh")) {
+            *why = kind == importedKind ? QString("kind mesh needs a mesh: {\"vertices\": [[x, y, z], ...], \"faces\": [[0, 1, 2], ...]}")
+                                        : QString("a mesh is given with kind mesh; a %1 is made from its own primitive").arg(kind);
+            return false;
+        }
+    }
+    for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
+             {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"import", "file"},
+             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
+             {"link", "to"}, {"collection", "name"}})
+        if (name == needing && !op->contains(field)) {
+            *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
+            return false;
+        }
+    if (name == "sweep" && !op->contains("radius") && !op->contains("profile")) {
+        *why = "sweep needs a section: \"radius\" for a round one, or \"profile\", its outline as [[x, y], ...]";
+        return false;
+    }
+    if (name == "set") {
+        bool changes = false, channels = false;
+        for (auto it = op->begin(); it != op->end(); ++it) {
+            changes |= it.key() != "op" && it.key() != "object" && it.key() != "objects" && it.key() != "frame" && it.key() != "rest";
+            channels |= channelFields().contains(it.key());
+        }
+        if (!changes) {
+            *why = "set changes nothing: give a field to change, such as position, color or name";
+            return false;
+        }
+        if ((op->contains("frame") || op->contains("rest")) && !channels) {
+            *why = QString("%1 is for values keys can hold (%2); the other fields have no keys")
+                       .arg(op->contains("frame") ? "frame" : "rest")
+                       .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, visible");
+            return false;
+        }
+    }
+    if (name == "attribute") {
+        const bool one = op->contains("value"), all = op->contains("values"), remove = op->contains("remove");
+        if (one + all + remove != 1) {
+            *why = "attribute needs one of value (the same for all it is set on), values (one for each) or remove";
+            return false;
+        }
+        const int chosen = op->contains("faces") + op->contains("edges") + op->contains("points");
+        if (chosen > 1) {
+            *why = "give one of faces, edges or points";
+            return false;
+        }
+        if (remove && op->size() != 4) {
+            *why = "remove takes the object and the attribute's name, and nothing else";
+            return false;
+        }
+        if (all && (op->contains("faces") || op->contains("points") || op->value("edges").isString())) {
+            *why = "values gives one for each of the whole mesh, or for each of edges as a list of [a, b]; for a part of it, use value";
+            return false;
+        }
+    }
+    if (name == "modifier") {
+        if (!op->contains("type") && !op->contains("index")) {
+            *why = "modifier needs \"type\" (mirror, array, subdivision or boolean) to add one, or \"index\" to change one";
+            return false;
+        }
+        if (!op->contains("index") && (op->contains("remove") || op->contains("apply"))) {
+            *why = QString("%1 needs the modifier's index").arg(op->contains("remove") ? "remove" : "apply");
+            return false;
+        }
+        if (op->contains("remove") || op->contains("apply")) {
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
+                if (op->contains(field)) {
+                    *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
+                               .arg(op->contains("remove") ? "remove" : "apply", field);
+                    return false;
+                }
+        }
+        QJsonObject fields = *op;
+        fields.remove("op");
+        if (!checkModifierFields(fields, "modifier", false, why))
+            return false;
+        if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
+            bool any = false;
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
+                any |= op->contains(field);
+            if (!any) {
+                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, remove or apply";
+                return false;
+            }
+        }
+    }
+    if (name == "key") {
+        if (!op->contains("channel")) {
+            *why = "key needs a channel: " + channelNames().join(", ");
+            return false;
+        }
+        Channel channel;
+        channelFromName(op->value("channel").toString(), &channel);
+        if (!op->contains("frame") && !op->contains("keys")) {
+            *why = "key needs \"frame\" (with \"value\" and \"ease\" if you like), or \"keys\": [{\"frame\": 1, \"value\": ...}, ...]";
+            return false;
+        }
+        if (op->contains("value") && !keyValue(channel, op->value("value"), nullptr, why))
+            return false;
+        if (op->contains("keys") && !checkKeys(channel, true, op->value("keys"), why))
+            return false;
+    }
+    if (name == "scene") {
+        if (op->size() == 1) {
+            *why = "scene changes nothing: give width, height, background, transparent, camera, first, last, fps or "
+                   "environment";
+            return false;
+        }
+        if (op->contains("first") && op->contains("last") && op->value("last").toInt() < op->value("first").toInt()) {
+            *why = QString("last (%1) is before first (%2)").arg(op->value("last").toInt()).arg(op->value("first").toInt());
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace sceneops

@@ -19,6 +19,15 @@ add_library(omablend_core STATIC ${omablend_sources})
 target_include_directories(omablend_core PUBLIC src)
 target_link_libraries(omablend_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::DBus)
+
+# Qt's headers are most of what each file takes to compile. Read once, a build
+# from nothing is much shorter; what a file includes still has to be right, as
+# the checks build without this.
+option(OMABLEND_PCH "Precompile Qt's headers for shorter builds" OFF)
+if(OMABLEND_PCH)
+  target_precompile_headers(omablend_core PRIVATE
+    <QtCore/QtCore> <QtGui/QtGui> <QtQuick/QtQuick> <algorithm> <cmath> <functional> <memory> <optional> <vector>)
+endif()
 target_compile_options(omablend_core PUBLIC -Wall -Wextra)
 # Traced renders (pathtrace.h): Embree finds what a ray meets and Open Image
 # Denoise cleans the grain. Without them the app builds and says so.
