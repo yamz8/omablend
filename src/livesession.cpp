@@ -16,6 +16,7 @@
 #include "agentcommands.h"
 #include "backend.h"
 #include "curve.h"
+#include "jsontext.h"
 #include "orbitcamera.h"
 #include "scenelock.h"
 #include "variants.h"
@@ -72,8 +73,11 @@ LiveAnswer ask(const QString &socketFile, const QJsonObject &request, int wait, 
         }
     }
     if (!reply.endsWith('\n'))
-        return {LiveAnswer::NoAnswer, {}};
-    return {LiveAnswer::Answered, QJsonDocument::fromJson(reply).object()};
+        return {LiveAnswer::NoAnswer, {}, {}};
+    QByteArray scene;
+    if (request.value("do") == "scene")
+        takeText(&reply, "scene", &scene);
+    return {LiveAnswer::Answered, QJsonDocument::fromJson(reply).object(), scene};
 }
 } // namespace
 
@@ -160,7 +164,16 @@ void LiveSession::flush() {
         // Whoever asked may have given up while it waited.
         if (!next.socket || next.socket->state() != QLocalSocket::ConnectedState)
             continue;
-        next.socket->write(line(answer(next.request)));
+        const QJsonObject reply = answer(next.request);
+        if (what == "scene" && m_backend->dirty()) {
+            const AroundText around(reply, "scene");
+            next.socket->write(around.before);
+            const auto quote = [&](QByteArrayView piece) { return next.socket->write(quotedText(piece)) >= 0; };
+            m_backend->sendScene(quote, QFileInfo(m_backend->filePath()).absolutePath());
+            next.socket->write(around.after + '\n');
+        } else {
+            next.socket->write(line(reply));
+        }
         next.socket->flush();
         next.socket->disconnectFromServer();
     }
@@ -170,10 +183,10 @@ QJsonObject LiveSession::answer(const QJsonObject &request) {
     const QString what = request.value("do").toString();
     if (what == "state")
         return state();
+    // The scene itself is put in as it is sent, and only when it isn't what
+    // the file says already.
     if (what == "scene")
-        return {{"ok", true},
-                {"dirty", m_backend->dirty()},
-                {"scene", QString::fromUtf8(m_backend->sceneData(QFileInfo(m_backend->filePath()).absolutePath()))}};
+        return m_backend->dirty() ? QJsonObject{{"ok", true}, {"dirty", true}, {"scene", ""}} : QJsonObject{{"ok", true}, {"dirty", false}};
     if (what == "take")
         return take(request);
     if (what == "edit")
@@ -369,7 +382,7 @@ bool openAsShown(Backend *backend, const QString &path, bool *inWindow) {
             *inWindow = true;
         // With nothing unsaved the file says the same, and reads as ever.
         if (answer.reply.value("dirty").toBool())
-            return backend->openData(answer.reply.value("scene").toString().toUtf8(), path);
+            return backend->openData(answer.scene, path);
     }
     return backend->open(path);
 }

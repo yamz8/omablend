@@ -83,6 +83,12 @@ target_link_libraries(environment_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME environment_tests COMMAND environment_tests)
 set_tests_properties(environment_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# A scene's file, its meshes written and read straight from memory.
+add_executable(scenefile_tests tests/scenefile_tests.cpp)
+target_link_libraries(scenefile_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME scenefile_tests COMMAND scenefile_tests)
+set_tests_properties(scenefile_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Curves: the path through their points, the mesh made along it, and both
 # through the file and edits.
 add_executable(curve_tests tests/curve_tests.cpp)

@@ -36,8 +36,8 @@ bool writeScene(const Backend &scene, const QString &path, QString *error) {
         return false;
     }
     const auto written = [&] {
-        const QByteArray data = scene.sceneData(folder, moved);
-        return file.write(data) == data.size() && file.commit();
+        const auto write = [&](QByteArrayView piece) { return file.write(piece.data(), piece.size()) == piece.size(); };
+        return scene.sendScene(write, folder, moved) && file.commit();
     };
     if (QDir().mkpath(folder) && file.open(QIODevice::WriteOnly) && written())
         return true;
