@@ -31,7 +31,7 @@ ApplicationWindow {
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || unsavedDialog.active || diskDialog.active || askDialog.active
+        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active
         || recoveryDialog.active || exportMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -67,6 +67,12 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
     // Which collection the selection goes in; in edit mode M marks seams.
     Shortcut { sequence: "M"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: win.openCollectionMenu(null) }
+    // The scene and its variants, side by side.
+    Shortcut {
+        sequence: "V"
+        enabled: win.idle && !backend.editing
+        onActivated: if (!variantsView.show()) win.say(qsTr("This scene has no variants. Ask an agent to try something on a few."))
+    }
     // What an agent changed: the scene as it was, and after it again.
     Shortcut { sequence: "B"; enabled: win.idle && !backend.editing && backend.change.items !== undefined; onActivated: backend.toggleChange() }
     Shortcut { sequence: "Shift+B"; enabled: win.idle && backend.change.items !== undefined; onActivated: backend.dismissChange() }
@@ -631,6 +637,16 @@ ApplicationWindow {
         id: help
         objectName: "help"
         rightToLeft: win.rightToLeft
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    VariantsView {
+        id: variantsView
+        objectName: "variantsView"
+        rightToLeft: win.rightToLeft
+        canRender: win.canRender
+        ruleWords: ruleList
+        onTook: name => win.say(qsTr("Took \"%1\". Ctrl+Z goes back.").arg(name))
         onClosed: viewport.forceActiveFocus()
     }
 

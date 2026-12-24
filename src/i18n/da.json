@@ -502,5 +502,20 @@
   "Rules: not checked": "Regler: ikke tjekket",
   "Not checked: the rules take in more than 1,000 objects.": "Ikke tjekket: reglerne omfatter mere end 1.000 objekter.",
   "and %Ln more": {"one": "og %Ln mere", "other": "og %Ln mere"},
-  "Changed in the file": "Ændret i filen"
+  "Changed in the file": "Ændret i filen",
+  "The scene as it is": "Scenen som den er",
+  "Both you and the variant changed: %1. Whose should it be?": "Både du og varianten har ændret: %1. Hvis skal det være?",
+  "Taking it would break a rule that must hold: %1": "Det ville bryde en regel, der skal holde: %1",
+  "It couldn't be taken": "Den kunne ikke tages",
+  "T  The variant's": "T  Variantens",
+  "K  Keep mine": "K  Behold mine",
+  "Take all of it": "Tag det hele",
+  "← → choose a variant, ↑ ↓ and Space what to take of it, Return takes it, Escape goes back.": "← → vælger en variant, ↑ ↓ og mellemrum hvad der tages af den, Retur tager den, Escape går tilbage.",
+  "This scene has no variants. Ask an agent to try something on a few.": "Scenen har ingen varianter. Bed en agent om at prøve noget på et par stykker.",
+  "Took \"%1\". Ctrl+Z goes back.": "Tog \"%1\". Ctrl+Z går tilbage.",
+  "Compare the scene's variants and take from them": "Sammenlign scenens varianter og tag fra dem",
+  "%Ln more variants aren't shown": {"one": "%Ln variant mere vises ikke", "other": "%Ln varianter mere vises ikke"},
+  "Take %Ln objects": {"one": "Tag %Ln objekt", "other": "Tag %Ln objekter"},
+  "It can't be read": "Den kan ikke læses",
+  "Opening…": "Åbner…"
 }

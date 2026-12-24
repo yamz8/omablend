@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVector>
 
 #include "look.h"
@@ -26,6 +27,12 @@ struct ChangeMark {
 };
 // What diffScenes() says changed between the two, as they show now.
 QVector<ChangeMark> changeMarks(const QJsonObject &diff, const QVector<SceneObject> &before, const QVector<SceneObject> &after);
+
+// The same for the window to list and outline: the first `most` of them, each
+// {"key", "name", "how": "added" | "removed" | "changed", "deeds": ["moved"],
+// "moved": whether its box is elsewhere, "old", "now": {"center", "size"}},
+// key being its lasting id.
+QVariantList changeItems(const QJsonObject &diff, const QVector<SceneObject> &before, const QVector<SceneObject> &after, int most);
 
 // What the views are framed on: the marks with some of what is around them,
 // or without any, both scenes whole.

@@ -76,8 +76,8 @@ is one text file written whole.
   before and after pictures, for every edit. Here: from `edit` and `diff`, and
   in the window, which outlines an agent's change and shows it before and after.
 - **Branches.** Several agents try variants at once; the person compares them
-  side by side and takes parts of each. Here from the command line
-  (`omablend variant`); next, side by side in the window.
+  side by side and takes parts of each. Here, from the command line
+  (`omablend variant`) and in the window (`V`).
 - **Checking its own work.** Pictures from unseen sides, exact contact and
   collision, watertightness, stability, likeness to a reference picture.
 - **A harder benchmark.** Today's is passed at 100 by every model, so it no

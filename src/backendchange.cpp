@@ -9,30 +9,18 @@
 namespace {
 // Boxes for more objects than this say no more than that it was many.
 constexpr int maxItems = 200;
-
-QVariant boxOf(const LookBox &box) {
-    return box.empty ? QVariant() : QVariant(QVariantMap{{"center", box.center()}, {"size", box.size()}});
-}
 } // namespace
 
 void Backend::noteChange(qsizetype from) {
     const Snapshot &before = m_undo.at(from);
     const SceneState old{before.objects, before.render, before.timing, before.collections, before.rules};
-    QJsonObject diff = diffScenes(old, SceneState::of(*this), false);
+    const QJsonObject diff = diffScenes(old, SceneState::of(*this), false);
     // Edits that took each other back.
     if (diff.value("same").toBool() && before.rules == m_rules)
         return;
     QVariantMap change;
-    int room = maxItems;
-    // How many there are in all, and the first of them.
-    for (const char *kind : {"added", "removed", "changed"}) {
-        const QJsonArray all = diff.value(QLatin1String(kind)).toArray();
-        change.insert(kind, int(all.size()));
-        QJsonArray first;
-        for (qsizetype i = 0; i < all.size() && room > 0; ++i, --room)
-            first << all[i];
-        diff.insert(QLatin1String(kind), first);
-    }
+    for (const char *kind : {"added", "removed", "changed"})
+        change.insert(kind, int(diff.value(QLatin1String(kind)).toArray().size()));
     const QJsonObject groups = diff.value("collections").toObject();
     change.insert("settings", !diff.value("scene").toObject().isEmpty());
     change.insert("groups", !groups.value("added").toArray().isEmpty() || !groups.value("removed").toArray().isEmpty()
@@ -42,26 +30,17 @@ void Backend::noteChange(qsizetype from) {
     change.insert("before", false);
     change.insert("frame", m_frame);
 
-    const QVector<ChangeMark> marks = changeMarks(diff, shownScene(before.objects, m_frame), objects());
     QHash<QString, int> ids;
     for (const SceneObject &object : before.objects)
         ids.insert(object.key, object.id);
     for (const SceneObject &object : std::as_const(m_objects))
         ids.insert(object.key, object.id);
-    QVariantList items;
-    for (const auto &[kind, how] : {std::pair("added", ChangeMark::Added), std::pair("removed", ChangeMark::Removed),
-                                    std::pair("changed", ChangeMark::Changed)})
-        for (const QJsonValue &value : diff.value(QLatin1String(kind)).toArray()) {
-            const ChangeMark &mark = marks[items.size()];
-            items << QVariantMap{{"name", mark.name},
-                                 {"id", ids.value(value.toObject().value("id").toString(), -1)},
-                                 {"how", QLatin1String(kind)},
-                                 {"deeds", value.toObject().value("how").toArray().toVariantList()},
-                                 {"moved", !mark.before.empty && !mark.after.empty
-                                               && ((mark.before.min - mark.after.min).length() + (mark.before.max - mark.after.max).length()) > 1e-4f},
-                                 {"old", boxOf(mark.before)},
-                                 {"now", boxOf(mark.after)}};
-        }
+    QVariantList items = changeItems(diff, shownScene(before.objects, m_frame), objects(), maxItems);
+    for (QVariant &item : items) {
+        QVariantMap one = item.toMap();
+        one.insert("id", ids.value(one.value("key").toString(), -1));
+        item = one;
+    }
     change.insert("items", items);
     m_changeFrom = from;
     m_changeTo = m_undo.size();

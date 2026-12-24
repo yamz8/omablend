@@ -457,6 +457,12 @@ void Backend::startFrom(const Backend &other) {
     m_imageFolder = other.m_imageFolder;
 }
 
+void Backend::startWith(const SceneState &state) {
+    startScene(state.objects, state.render, state.timing, state.collections, state.rules, {}, {});
+    for (const SceneObject &object : state.objects)
+        m_nextId = std::max(m_nextId, object.id + 1);
+}
+
 void Backend::takeState(const SceneState &state) {
     QVector<SceneObject> objects = state.objects;
     renumber(&objects, matchingIds(objects));

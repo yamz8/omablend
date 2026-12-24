@@ -49,10 +49,10 @@ bool dropVariant(const QString &scenePath, const QString &name, QString *error);
 // A variant with what it is compared with.
 struct OpenVariant {
     Variant variant;
-    Backend scene;
-    SceneState begun, taken;
+    SceneState now, begun, taken;
     bool wasTaken = false;
 };
+// May be called on any thread.
 bool openVariant(const QString &scenePath, const QString &name, OpenVariant *variant, QString *error);
 
 struct TakeOptions {
@@ -66,9 +66,12 @@ struct TakeOptions {
 // *result has "changes" (diffShort()), "conflicts" [{"id", "name", "field"}]
 // and, when refused, "error". A rule that must hold is never broken by it.
 bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &options, QJsonObject *result);
+// The same into the scene of a window, as one step there, saved when nothing
+// in it was unsaved: *result then has "saved" too.
+bool takeInWindow(const OpenVariant &variant, Backend *window, const TakeOptions &options, QJsonObject *result);
 // Once a take is made: the variant is remembered as it was taken.
 void rememberTaken(const OpenVariant &variant);
 // Brings the scene's own changes since into the variant, which then begins
 // at the scene as it now is. Saves the variant, whose lock (scenelock.h) the
 // caller holds.
-bool updateVariant(OpenVariant *variant, const Backend &scene, const QString &prefer, QJsonObject *result);
+bool updateVariant(const OpenVariant &variant, const Backend &scene, const QString &prefer, QJsonObject *result);

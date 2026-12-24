@@ -223,17 +223,7 @@ QJsonObject LiveSession::take(const QJsonObject &request) {
     QString error;
     if (!openVariant(m_backend->filePath(), request.value("variant").toString(), &variant, &error))
         return refusal(error);
-    Backend copy;
-    copy.keepNoHistory();
-    copy.startFrom(*m_backend);
-    const bool took = takeVariant(variant, &copy, {request.value("only").toArray(), request.value("prefer").toString()}, &reply);
-    reply.insert("ok", took);
-    if (!took)
-        return reply;
-    const bool clean = !m_backend->dirty() && !m_backend->changedOnDisk();
-    m_backend->takeFrom(copy, 1);
-    rememberTaken(variant);
-    reply.insert("saved", clean && m_backend->save());
+    reply.insert("ok", takeInWindow(variant, m_backend, {request.value("only").toArray(), request.value("prefer").toString()}, &reply));
     return reply;
 }
 

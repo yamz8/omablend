@@ -35,6 +35,9 @@ Item {
     // Each object's colour by its row, as look shades it (lookShade() in
     // look.h); an object past the list's end keeps its own.
     property var colors: []
+    // Outlined in the colours of a change: each {"how", "now": {"center",
+    // "size"}}, as changeItems() gives them (see changepicture.h).
+    property var marks: []
 
     ObjectGroups {
         id: objectGroups
@@ -78,6 +81,22 @@ Item {
         }
         StudioLight {}
 
+        Q3D.Repeater3D {
+            model: look.marks
+            delegate: Q3D.Model {
+                required property var modelData
+                readonly property var box: modelData.now
+                visible: !!box
+                castsShadows: false
+                position: box ? box.center : Qt.vector3d(0, 0, 0)
+                scale: box ? box.size.times(1.02).plus(Qt.vector3d(0.01, 0.01, 0.01)) : Qt.vector3d(1, 1, 1)
+                geometry: SelectionBoxGeometry { unit: true }
+                materials: Q3D.PrincipledMaterial {
+                    lighting: Q3D.PrincipledMaterial.NoLighting
+                    baseColor: modelData.how === "added" ? "#9ece6a" : "#e0af68"
+                }
+            }
+        }
         GroupedObjects { groups: objectGroups }
         Q3D.Repeater3D {
             model: objectGroups.singles

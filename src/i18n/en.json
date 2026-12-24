@@ -502,5 +502,20 @@
   "Rules: not checked": "Rules: not checked",
   "Not checked: the rules take in more than 1,000 objects.": "Not checked: the rules take in more than 1,000 objects.",
   "and %Ln more": {"one": "and %Ln more", "other": "and %Ln more"},
-  "Changed in the file": "Changed in the file"
+  "Changed in the file": "Changed in the file",
+  "The scene as it is": "The scene as it is",
+  "Both you and the variant changed: %1. Whose should it be?": "Both you and the variant changed: %1. Whose should it be?",
+  "Taking it would break a rule that must hold: %1": "Taking it would break a rule that must hold: %1",
+  "It couldn't be taken": "It couldn't be taken",
+  "T  The variant's": "T  The variant's",
+  "K  Keep mine": "K  Keep mine",
+  "Take all of it": "Take all of it",
+  "← → choose a variant, ↑ ↓ and Space what to take of it, Return takes it, Escape goes back.": "← → choose a variant, ↑ ↓ and Space what to take of it, Return takes it, Escape goes back.",
+  "This scene has no variants. Ask an agent to try something on a few.": "This scene has no variants. Ask an agent to try something on a few.",
+  "Took \"%1\". Ctrl+Z goes back.": "Took \"%1\". Ctrl+Z goes back.",
+  "Compare the scene's variants and take from them": "Compare the scene's variants and take from them",
+  "%Ln more variants aren't shown": {"one": "%Ln more variant isn't shown", "other": "%Ln more variants aren't shown"},
+  "Take %Ln objects": {"one": "Take %Ln object", "other": "Take %Ln objects"},
+  "It can't be read": "It can't be read",
+  "Opening…": "Opening…"
 }

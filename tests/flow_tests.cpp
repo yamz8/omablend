@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "variants.h"
 #include "animationrender.h"
 #include "backend.h"
 #include "filepicker.h"
@@ -1229,6 +1230,96 @@ private slots:
         QTRY_VERIFY(!w.item("rulesHeading")->isVisible());
         w.backend.undo();
         QTRY_VERIFY(w.item("rule0"));
+    }
+
+    void variantsThroughTheWindow() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("room.omablend");
+        Flow w;
+        QVERIFY(w.load());
+        const int sofa = w.backend.add("cube", {0, 0.5f, 0}), lamp = w.backend.add("sphere", {3, 0.5f, 0});
+        QVERIFY(w.backend.saveAs(path));
+        QObject *view = w.window->findChild<QObject *>("variantsView");
+        // With none there is nothing to show.
+        w.key(Qt::Key_V);
+        QTest::qWait(50);
+        QVERIFY(!view->property("active").toBool());
+
+        const auto make = [&](const QString &name, const std::function<void(Backend &)> &change) {
+            Backend scene;
+            QVERIFY(scene.open(path));
+            Variant made;
+            QString error;
+            QVERIFY2(makeVariant(path, scene, scene, name, "", &made, &error), qPrintable(error));
+            QVERIFY(scene.open(made.path));
+            change(scene);
+            QVERIFY(scene.save());
+        };
+        const auto moved = [](Backend &scene, int row, const QVector3D &to) {
+            scene.setTransform(scene.storedObjects()[row].id, to, {}, {1, 1, 1});
+        };
+        make("first", [&](Backend &scene) { moved(scene, 0, {0, 0.5f, 5}); });
+        make("second", [&](Backend &scene) {
+            moved(scene, 0, {0, 0.5f, 9});
+            moved(scene, 1, {3, 0.5f, 9});
+        });
+        w.key(Qt::Key_V);
+        QTRY_VERIFY(view->property("opened").toBool());
+        QCOMPARE(w.item("variantName")->property("text").toString(), "first");
+        QVERIFY(w.item("variantCell2"));
+        w.key(Qt::Key_Right);
+        QCOMPARE(w.item("variantName")->property("text").toString(), "second");
+
+        // An agent still at work on it is followed.
+        {
+            Backend scene;
+            QVERIFY(scene.open(dir.filePath("room.variants/second.omablend")));
+            scene.add("cone", {-3, 0.5f, 0});
+            QVERIFY(scene.save());
+        }
+        QTRY_COMPARE(view->property("items").toList().size(), 3);
+        // All but the first, the cone that was added, is taken.
+        w.key(Qt::Key_Space);
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(!view->property("visible").toBool());
+        const auto at = [&](int id) { return w.backend.storedObjects()[w.backend.rowOf(id)].position; };
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(at(sofa), QVector3D(0, 0.5f, 9));
+        QCOMPARE(at(lamp), QVector3D(3, 0.5f, 9));
+        QCOMPARE(w.backend.change().value("changed").toInt(), 2);
+        w.backend.undo();
+        QCOMPARE(at(sofa), QVector3D(0, 0.5f, 0));
+
+        // Where both moved it, it is asked whose it should be.
+        w.backend.setTransform(sofa, {4, 0.5f, 0}, {}, {1, 1, 1});
+        w.key(Qt::Key_V);
+        QTRY_VERIFY(view->property("opened").toBool());
+        w.key(Qt::Key_Return);
+        QVERIFY(view->property("asking").toBool());
+        QVERIFY(w.item("variantAnswer")->property("text").toString().contains("Cube"));
+        QCOMPARE(at(sofa), QVector3D(4, 0.5f, 0));
+        w.key(Qt::Key_T);
+        QTRY_VERIFY(!view->property("visible").toBool());
+        QCOMPARE(at(sofa), QVector3D(0, 0.5f, 5));
+        w.backend.undo();
+
+        // A rule that must hold does.
+        Rule rule;
+        rule.kind = "place";
+        rule.object = w.backend.storedObjects()[1].key;
+        rule.at = {3, 0.5f, 0};
+        rule.must = true;
+        w.backend.setRules({rule});
+        w.key(Qt::Key_V);
+        QTRY_VERIFY(view->property("opened").toBool());
+        w.key(Qt::Key_Right);
+        w.key(Qt::Key_Return);
+        w.key(Qt::Key_T);
+        QVERIFY(view->property("visible").toBool());
+        QVERIFY(w.item("variantAnswer")->property("text").toString().contains("must hold"));
+        QCOMPARE(at(lamp), QVector3D(3, 0.5f, 0));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!view->property("visible").toBool());
     }
 
     void collectionsThroughTheWindow() {

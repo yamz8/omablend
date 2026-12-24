@@ -163,11 +163,7 @@ bool openVariant(const QString &scenePath, const QString &name, OpenVariant *var
             + (names.isEmpty() ? QString(" The scene has none.") : QString(" There are: %1.").arg(names.join(", ")));
         return false;
     }
-    if (!variant->scene.open(variant->variant.path)) {
-        *error = variant->scene.error();
-        return false;
-    }
-    if (!readState(begunFile(scenePath, name), &variant->begun, error))
+    if (!readState(variant->variant.path, &variant->now, error) || !readState(begunFile(scenePath, name), &variant->begun, error))
         return false;
     const QString taken = takenFile(scenePath, name);
     variant->wasTaken = QFileInfo::exists(taken);
@@ -179,7 +175,7 @@ bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &
         result->insert("error", why);
         return false;
     };
-    const SceneState theirs = SceneState::of(variant.scene), mine = SceneState::of(*scene);
+    const SceneState &theirs = variant.now, mine = SceneState::of(*scene);
     MergeOptions merge;
     merge.preferTheirs = options.prefer == "variant";
     merge.taken = variant.wasTaken ? &variant.taken : nullptr;
@@ -206,18 +202,34 @@ bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &
     return true;
 }
 
+bool takeInWindow(const OpenVariant &variant, Backend *window, const TakeOptions &options, QJsonObject *result) {
+    Backend copy;
+    copy.keepNoHistory();
+    copy.startFrom(*window);
+    if (!takeVariant(variant, &copy, options, result))
+        return false;
+    const bool clean = !window->dirty() && !window->changedOnDisk();
+    window->takeFrom(copy, 1);
+    rememberTaken(variant);
+    result->insert("saved", clean && window->save());
+    return true;
+}
+
 void rememberTaken(const OpenVariant &variant) {
     // Without it a later take may ask about what this one did; no more is lost.
     QString error;
     const QFileInfo info(variant.variant.path);
-    writeScene(variant.scene, info.dir().filePath(".taken/" + info.fileName()), &error);
+    Backend scene;
+    scene.keepNoHistory();
+    scene.takeState(variant.now);
+    writeScene(scene, info.dir().filePath(".taken/" + info.fileName()), &error);
 }
 
-bool updateVariant(OpenVariant *variant, const Backend &scene, const QString &prefer, QJsonObject *result) {
-    const SceneState mine = SceneState::of(variant->scene);
+bool updateVariant(const OpenVariant &variant, const Backend &scene, const QString &prefer, QJsonObject *result) {
+    const SceneState &mine = variant.now;
     MergeOptions options;
     options.preferTheirs = prefer == "scene";
-    const MergeResult merged = mergeScenes(variant->begun, mine, SceneState::of(scene), options);
+    const MergeResult merged = mergeScenes(variant.begun, mine, SceneState::of(scene), options);
     result->insert("conflicts", conflictsJson(merged.conflicts));
     if (!merged.conflicts.isEmpty() && prefer.isEmpty()) {
         result->insert("error", QString("Nothing was changed: the scene and the variant both changed the same things since the variant was made. %1. "
@@ -226,12 +238,18 @@ bool updateVariant(OpenVariant *variant, const Backend &scene, const QString &pr
         return false;
     }
     result->insert("changes", diffShort(diffScenes(mine, merged.scene)));
-    variant->scene.takeState(merged.scene);
-    if (!variant->scene.saveLocked(variant->variant.path)) {
-        result->insert("error", variant->scene.error());
+    // Opened anew, for what the file holds that a merge knows nothing of.
+    Backend file;
+    file.keepNoHistory();
+    const QFileInfo info(variant.variant.path);
+    if (file.open(variant.variant.path))
+        file.takeState(merged.scene);
+    if (file.error().isEmpty())
+        file.saveLocked(variant.variant.path);
+    if (!file.error().isEmpty()) {
+        result->insert("error", file.error());
         return false;
     }
-    const QFileInfo info(variant->variant.path);
     QString error;
     if (!writeScene(scene, info.dir().filePath(".begun/" + info.fileName()), &error)) {
         result->insert("error", error);
