@@ -103,6 +103,8 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             textured = !image.isEmpty();
             if (textured)
                 mtl += "map_Kd " + image + "\n";
+            if (textured && surface.emission > 0)
+                mtl += "map_Ke " + image + "\n";
             if (const QString normal = place(texture.normalMap()); !normal.isEmpty())
                 mtl += "map_Bump " + normal + "\n";
             if (const QString rough = place(texture.roughnessMap()); !rough.isEmpty())

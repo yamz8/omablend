@@ -64,6 +64,8 @@ Q3D.PrincipledMaterial {
     // so a floor seen far off doesn't shimmer. Qt Quick 3D has no
     // anisotropic filtering to turn on.
     baseColorMap: colorImage.ok ? colorMap : null
+    // What glows with an image glows as the image is, a screen its picture.
+    emissiveMap: colorImage.ok && emission > 0 ? colorMap : null
     normalMap: normalImage.ok ? normalTexture : null
     roughnessMap: roughnessImage.ok ? roughnessTexture : null
     roughnessChannel: Q3D.Material.R

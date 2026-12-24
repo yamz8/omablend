@@ -551,7 +551,10 @@ void Writer::material(int depth, const Material &material) {
         varying(depth + 1, "color3f inputs:diffuseColor", material.row, colorOf);
     else
         from("color3f inputs:diffuseColor", "Color.outputs:rgb");
-    if (surface.emission > 0 || trackFor(object.tracks, Channel::Emission))
+    const bool glows = surface.emission > 0 || trackFor(object.tracks, Channel::Emission);
+    if (glows && !maps.color.isEmpty())
+        from("color3f inputs:emissiveColor", "Glow.outputs:rgb");
+    else if (glows)
         varying(depth + 1, "color3f inputs:emissiveColor", material.row, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
     varying(depth + 1, "float inputs:metallic", material.row, [](const Pose &pose) { return pose.metallic; });
     if (maps.roughness.isEmpty())
@@ -581,6 +584,10 @@ void Writer::material(int depth, const Material &material) {
     if (!maps.color.isEmpty())
         image(depth, material, "Color", maps.color, "sRGB", "float3 outputs:rgb",
               [](const Pose &pose) { return QVector4D(linear(pose.color), 1); });
+    // The same image again, as strong as the object glows.
+    if (glows && !maps.color.isEmpty())
+        image(depth, material, "Glow", maps.color, "sRGB", "float3 outputs:rgb",
+              [](const Pose &pose) { return QVector4D(linear(pose.color) * pose.emission, 1); });
     if (!maps.normal.isEmpty())
         image(depth, material, "Normal", maps.normal, "raw", "float3 outputs:rgb", [](const Pose &) { return QVector4D(2, 2, 2, 1); });
     if (!maps.roughness.isEmpty())

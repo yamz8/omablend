@@ -245,6 +245,9 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                     material.insert("emissiveFactor", QJsonArray{linearColor[0].toDouble() * factor,
                                                                  linearColor[1].toDouble() * factor,
                                                                  linearColor[2].toDouble() * factor});
+                    // It glows with its image, where it has one.
+                    if (texcoords >= 0 && colorTexture >= 0)
+                        material.insert("emissiveTexture", QJsonObject{{"index", colorTexture}});
                     if (surface.emission > 1) {
                         material.insert("extensions",
                                         QJsonObject{{"KHR_materials_emissive_strength",

@@ -137,11 +137,33 @@ struct Body {
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
+    // One that glows with an image is brighter in some places than in others,
+    // so its triangles are parted into cells, glowSteps to a side, each with
+    // a chance of its own: those of the first triangle, then the second's.
+    int glowSteps = 0;
+    std::vector<float> glowDensities;
+    float glowDensityAt(unsigned triangle, float u, float v) const {
+        if (glowSteps == 0)
+            return glowDensity;
+        const size_t cells = size_t(glowSteps) * size_t(glowSteps);
+        return glowDensities[size_t(triangle) * cells + size_t(glowCell(glowSteps, u, v))];
+    }
+    // The cells in rows along the triangle's second side, each row of them
+    // standing on its base and on its tip by turns.
+    static int glowCell(int steps, float u, float v) {
+        const int row = std::clamp(int(v * steps), 0, steps - 1);
+        const int along = std::clamp(int(u * steps), 0, steps - 1 - row);
+        const bool tip = (u * steps - along) + (v * steps - row) > 1 && along + row < steps - 1;
+        return row * (2 * steps - row) + 2 * along + (tip ? 1 : 0);
+    }
 };
 
+// A triangle that gives light, or a cell of one.
 struct GlowTriangle {
     V3 a, ab, ac, normal;
     int body;
+    float density = 0;
+    QVector2D at, along, up; // The image at a, and how it changes along ab and ac.
 };
 
 // A sun, or a lamp with a place.
@@ -596,8 +618,13 @@ public:
         // Five centimetres, a bulb's size, and less in a scene of small things.
         m_lampRadius = 0.05f * std::clamp(length(across) / 4, 0.0f, 1.0f);
         const float total = m_glowPicker.total;
-        for (Body &body : m_bodies)
+        for (Body &body : m_bodies) {
             body.glowDensity = total > 0 ? luminance(body.glow) / total : 0;
+            for (float &density : body.glowDensities)
+                density = total > 0 ? density / total : 0;
+        }
+        for (GlowTriangle &triangle : m_glows)
+            triangle.density = total > 0 ? triangle.density / total : 0;
         const bool sceneLit = !scene.lamps.isEmpty();
         if (kept && kept->around && kept->sceneLit == sceneLit && kept->environment == scene.environment)
             m_around = kept->around;
@@ -839,16 +866,28 @@ private:
                 const V3 p = form->points[form->indices[corner]];
                 return once ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
             };
+            const bool pictured = body.image.isSet() && !form->texcoords.empty();
+            if (pictured) {
+                constexpr double mostCells = 8192;
+                const double each = std::sqrt(mostCells / std::max<size_t>(1, form->indices.size() / 3));
+                body.glowSteps = std::clamp(int(each), 1, 32);
+                body.glowDensities.reserve(form->indices.size() / 3 * size_t(body.glowSteps * body.glowSteps));
+            }
             for (size_t i = 0; i + 2 < form->indices.size(); i += 3) {
                 const V3 a = point(i);
                 GlowTriangle triangle{a, point(i + 1) - a, point(i + 2) - a, {}, int(m_bodies.size())};
                 const V3 square = cross(triangle.ab, triangle.ac);
                 const float area = length(square) / 2;
-                if (area <= 0)
-                    continue;
-                triangle.normal = square * (0.5f / area);
-                m_glows.push_back(triangle);
-                m_glowPicker.add(area * luminance(body.glow));
+                if (area > 0)
+                    triangle.normal = square * (0.5f / area);
+                if (pictured) {
+                    triangle.at = form->texcoords[form->indices[i]];
+                    triangle.along = form->texcoords[form->indices[i + 1]] - triangle.at;
+                    triangle.up = form->texcoords[form->indices[i + 2]] - triangle.at;
+                    addGlowCells(triangle, area, &body);
+                } else if (area > 0) {
+                    addGlow(triangle, area, luminance(body.glow));
+                }
             }
         }
         // Embree has the points of one held where it is, and nothing else
@@ -857,6 +896,40 @@ private:
             std::vector<V3>().swap(form->points);
         body.form = std::move(form);
         m_bodies.push_back(std::move(body));
+    }
+
+    // The light picker takes one as often as it gives light.
+    void addGlow(GlowTriangle triangle, float area, float brightness) {
+        triangle.density = brightness;
+        m_glows.push_back(triangle);
+        m_glowPicker.add(area * brightness);
+    }
+
+    // The same for each cell of a triangle that glows with an image, by how
+    // bright the image is there. A cell that is black where it is looked at
+    // is never picked, and what light it has is found by chance.
+    void addGlowCells(const GlowTriangle &whole, float area, Body *body) {
+        const int steps = body->glowSteps;
+        const float step = 1.0f / steps;
+        for (int row = 0; row < steps; ++row)
+            for (int cell = 0; cell < 2 * (steps - row) - 1; ++cell) {
+                const bool tip = cell % 2;
+                const float u = (cell / 2 + (tip ? 1 : 0)) * step, v = (row + (tip ? 1 : 0)) * step, side = tip ? -step : step;
+                GlowTriangle part = whole;
+                part.a = whole.a + whole.ab * u + whole.ac * v, part.ab = whole.ab * side, part.ac = whole.ac * side;
+                part.at = whole.at + whole.along * u + whole.up * v, part.along = whole.along * side, part.up = whole.up * side;
+                constexpr int looks = 4;
+                V3 sum;
+                for (int i = 0; i < looks; ++i)
+                    for (int j = 0; j < looks - i; ++j) {
+                        const QVector2D at = part.at + part.along * ((i + 1 / 3.0f) / looks) + part.up * ((j + 1 / 3.0f) / looks);
+                        sum += body->image.at(at.x(), at.y());
+                    }
+                const float brightness = area > 0 ? luminance(body->glow * sum) * (2.0f / (looks * (looks + 1))) : 0;
+                body->glowDensities.push_back(brightness);
+                if (brightness > 0)
+                    addGlow(part, area * step * step, brightness);
+            }
     }
 
     void aim(const Eye &camera) {
@@ -976,8 +1049,10 @@ private:
         hit.inside = behind;
         if (!form.texcoords.empty()) {
             const QVector2D at = form.texcoords[corner[0]] * w + form.texcoords[corner[1]] * u + form.texcoords[corner[2]] * v;
-            if (body.image.isSet())
-                hit.color *= body.image.at(at.x(), at.y());
+            if (body.image.isSet()) {
+                const V3 image = body.image.at(at.x(), at.y());
+                hit.color *= image, hit.glow *= image;
+            }
             if (body.rough.isSet())
                 hit.roughness *= body.rough.at(at.x(), at.y()).x;
             if (body.normal.isSet()) {
@@ -1118,9 +1193,14 @@ private:
                 const float leaning = std::abs(dot(way, triangle.normal));
                 float density = 0;
                 if (leaning > 1e-4f && hit.opensTo(way)) {
-                    const float chance = body.glowDensity * d2 / leaning;
+                    const float chance = triangle.density * d2 / leaning;
                     const V3 sent = surface.value(v, frame.in(way), &density);
-                    const V3 light = sent * body.glow * (trust(chance, density) / chance);
+                    V3 glow = body.glow;
+                    if (body.glowSteps > 0) {
+                        const QVector2D there = triangle.at + triangle.along * (s * (1 - at.y)) + triangle.up * (s * at.y);
+                        glow *= body.image.at(there.x(), there.y());
+                    }
+                    const V3 light = sent * glow * (trust(chance, density) / chance);
                     if (largest(light) > 0)
                         sum += light * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
                 }
@@ -1256,7 +1336,8 @@ private:
             }
             if (glows) {
                 const float leaning = std::max(1e-4f, std::abs(dot(hit.flat, way))), far = travelled + hit.distance;
-                add(hit.glow * byChance(density, m_bodies[size_t(hit.body)].glowDensity * far * far / leaning), seeing);
+                const float picked = m_bodies[size_t(hit.body)].glowDensityAt(hit.triangle, hit.u, hit.v);
+                add(hit.glow * byChance(density, picked * far * far / leaning), seeing);
             }
             const Frame frame(hit.normal);
             const V3 v = frame.in(back);
