@@ -318,8 +318,6 @@ struct Meeting {
     int count = 0;
 };
 
-// Where the two come within reach of each other. It stops once it knows
-// enough of the places to say where they are.
 // Whether two triangles are farther apart than reach, as their boxes or the
 // planes they lie in say at once. False says nothing.
 bool farApart(const V *a, const V *b, float reach) {
@@ -339,6 +337,8 @@ bool farApart(const V *a, const V *b, float reach) {
     return false;
 }
 
+// Where the two come within reach of each other. It stops once it knows
+// enough of the places to say where they are.
 Meeting meetingOf(const TriangleTree &a, const TriangleTree &b, float reach) {
     constexpr int enough = 256;
     Meeting meeting;
