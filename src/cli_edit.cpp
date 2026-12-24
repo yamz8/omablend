@@ -21,6 +21,43 @@
 
 namespace {
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
+
+// What a retiming did, a line for each kind of thing.
+QStringList retimeText(const QJsonObject &retimed) {
+    if (retimed.isEmpty())
+        return {};
+    const QJsonObject last = retimed.value("last").toObject();
+    const int keys = retimed.value("keys").toInt(), from = last.value("from").toInt(), to = last.value("to").toInt();
+    QStringList lines{QString("%1 key%2 moved; the scene's last frame %3")
+                          .arg(keys)
+                          .arg(keys == 1 ? "" : "s", from == to ? QString("stays %1").arg(to) : QString("goes %1 → %2").arg(from).arg(to))};
+    const auto say = [&](const char *name, const auto &text) {
+        for (const QJsonValue &value : retimed.value(name).toArray()) {
+            const QJsonObject note = value.toObject();
+            lines << QString("%1 %2 ").arg(note.value("object").toString(), note.value("channel").toString()) + text(note);
+        }
+        if (const int more = retimed.value(QString("%1More").arg(name)).toInt(); more > 0)
+            lines << QString("and %1 more like that").arg(more);
+    };
+    say("longer", [](const QJsonObject &note) {
+        const QJsonArray was = note.value("from").toArray(), now = note.value("to").toArray();
+        return QString("was under way: its move over frames %1-%2 is now over %3-%4")
+            .arg(was[0].toInt()).arg(was[1].toInt()).arg(now[0].toInt()).arg(now[1].toInt());
+    });
+    say("held", [](const QJsonObject &note) {
+        return QString(note.value("midMove").toBool() ? "stops half way from frame %1 to %2" : "stands still from frame %1 to %2")
+            .arg(note.value("from").toInt()).arg(note.value("to").toInt());
+    });
+    say("recorded", [](const QJsonObject &note) {
+        return QString("has a key on every frame, worked out anew: %1 keys became %2")
+            .arg(note.value("keysBefore").toInt()).arg(note.value("keysAfter").toInt());
+    });
+    say("replaced", [](const QJsonObject &note) {
+        return "lost its keys at " + QVariant(note.value("frames").toArray().toVariantList()).toStringList().join(", ") + ", which were in the way";
+    });
+    return lines;
+}
+
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
 QString help() {
@@ -142,6 +179,8 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer a curve");
             for (const QJsonValue &name : one.value("noLongerText").toArray())
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer text");
+            for (const QString &said : retimeText(one.value("retimed").toObject()))
+                print(stdout, "  " + said);
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }

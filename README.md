@@ -223,8 +223,12 @@ selection's keys, leaving each object as it shows at the current frame.
 
 Keys on the timeline select with a click (Shift+click adds), move with a
 drag (with `Ctrl` held at the release they are copied instead), and the
-buttons beside the frame set how the selected keys ease into the next one:
-constant, linear or smooth. Moving through frames never changes the scene
+buttons beside the frame set how the selected keys go on to the next one:
+constant, linear, smooth, through (past the keys without stopping), a slow
+start or a slow end, overshoot or bounce. `Shift+I` retimes: everything from a
+frame on comes later or earlier, or a range is played slower or faster with
+what follows carried along; the scene's last frame goes with it. A key on a
+camera's ◆ beside "Renders come from this camera" cuts to it there. Moving through frames never changes the scene
 or its undo; every key change is one step to undo. The timeline is off in
 edit mode, which holds the frame still.
 
@@ -301,6 +305,7 @@ edit mode, which holds the frame still.
 | --- | --- |
 | `I` | Key the selection's position, rotation and scale |
 | `Alt+I` | Remove the selection's keys at this frame |
+| `Shift+I` | Retime: move, slow or speed up keys |
 | `P` | Play or pause |
 | `←` / `→` | The frame before / after |
 | `Shift+←` / `Shift+→` | The key before / after |
@@ -407,20 +412,23 @@ A scene file may carry keyframe animation: the frame range and speed as
 `"animation": {"first": 1, "last": 120, "fps": 24}` at its root, and per
 object `"tracks"`, one per animated channel (position, rotation, scale,
 colour, metallic, roughness, emission, a light's strength, a camera's fov,
-visibility), each a list of keys with a frame, a value and an ease
-(constant, linear or smooth). Keys are world-space values like the object's
+visibility, a cut to a camera), each a list of keys with a frame, a value and
+an ease (constant, linear, smooth, through, easeIn, easeOut, overshoot or
+bounce). Keys are world-space values like the object's
 own, which are its rest pose. A scene without animation writes neither, so
 older files are written back byte for byte. `omablend skill` has the
 details and `omablend check` lists and counts the keys.
 
 `render` draws one frame (the first, or `--frame N`), the scene's whole
-range with `--frames` (or `--frames 10-20`), one PNG per frame named after
+range with `--frames` (or `--frames 10-20`, `1,40,90`, `1-216/24`), one PNG per frame named after
 the output, or an MP4 at the scene's frame rate when the output ends in
 `.mp4` (or with `--video`), its PNG frames removed after unless
 `--keep-frames`. A video needs `ffmpeg` on `PATH`; a transparent render is
 laid over its background colour, since MP4 has no alpha. Progress goes to
 stderr, and `--json` lists every file written. An export to `.glb` carries
-the animation too, every moving object baked a key per frame.
+the cameras, the lights (`KHR_lights_punctual`) and the animation too, every
+moving object baked a key per frame, and names what glTF can't hold on stderr
+and as `leftOut` in `--json`.
 
 An export to `.usda` keeps each object under its parent with its polygons as
 they are, writes a mesh that several objects share once, and takes along

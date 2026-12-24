@@ -144,6 +144,13 @@ QString describeText(const QJsonObject &d) {
             for (const QJsonValue &f : o.value("keyFrames").toArray())
                 frames << QString::number(f.toInt());
             line += frames.isEmpty() ? QString("  moves with its parent") : "  keys at " + frames.join(", ");
+            QStringList eases;
+            for (const QJsonValue &track : o.value("tracks").toArray())
+                for (const QJsonValue &ease : track.toObject().value("eases").toArray())
+                    if (!eases.contains(ease.toString()))
+                        eases << ease.toString();
+            if (!eases.isEmpty())
+                line += " (" + eases.join(", ") + ")";
         }
         lines << line;
         // The second line: what it is made of, when it isn't one piece.
@@ -330,6 +337,12 @@ QString describeText(const QJsonObject &d) {
                      .arg(animation.value("last").toInt())
                      .arg(animation.value("fps").toInt())
                      .arg(animation.value("animatedObjects").toInt());
+    QStringList cuts;
+    for (const QJsonValue &value : animation.value("cuts").toArray())
+        cuts << QString("to %1 at %2").arg(value.toObject().value("camera").toObject().value("name").toString())
+                    .arg(value.toObject().value("frame").toInt());
+    if (!cuts.isEmpty())
+        lines << "cuts " + cuts.join(", ");
     for (const QJsonValue &value : d.value("warnings").toArray())
         lines << "warning: " + value.toObject().value("message").toString();
     return lines.join('\n');

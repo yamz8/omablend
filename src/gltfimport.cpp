@@ -2,6 +2,7 @@
 
 #include "attributes.h"
 #include "gltflayers.h"
+#include "gltfstage.h"
 #include "importimages.h"
 #include "importparts.h"
 #include "texcoords.h"
@@ -1254,6 +1255,10 @@ bool Reader::addCamera(const QJsonObject &camera, const QString &name, const Pla
     const double fov = camera.value("perspective").toObject().value("yfov").toDouble(NAN);
     if (std::isfinite(fov))
         object.fieldOfView = std::clamp(float(std::round(qRadiansToDegrees(fov) * 1e4) / 1e4), minFieldOfView, maxFieldOfView);
+    // What our own export kept of it. A scene has one active camera at most.
+    takeOwnCamera(camera, &object);
+    object.activeCamera = object.activeCamera
+        && std::none_of(objects.cbegin(), objects.cend(), [](const SceneObject &other) { return other.activeCamera; });
     objects << object;
     return true;
 }
@@ -1278,6 +1283,12 @@ void Reader::addLight(const QJsonObject &light, const QString &name, const Place
         // glTF's is from the middle to the edge, the scene's edge to edge.
         const double half = light.value("spot").toObject().value("outerConeAngle").toDouble(M_PI / 4);
         object.spotAngle = std::clamp(float(std::round(qRadiansToDegrees(half) * 2e4) / 1e4), minSpotAngle, maxSpotAngle);
+    }
+    // One of our own says how strong it was; the others only mean something
+    // beside each other.
+    if (takeOwnLight(light, &object)) {
+        objects << object;
+        return;
     }
     const double intensity = light.value("intensity").toDouble(1);
     m_intensities << QPair<int, double>{int(objects.size()), std::clamp(intensity, 0.0, farthest)};

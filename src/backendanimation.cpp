@@ -136,7 +136,7 @@ void Backend::updateKeys() {
             keyed |= hasKey(object.tracks, track.channel, m_frame);
         if (object.id != m_selectedId)
             continue;
-        for (int c = int(Channel::Position); c <= int(Channel::Visible); ++c) {
+        for (int c = int(Channel::Position); c <= int(Channel::Active); ++c) {
             const Channel channel = Channel(c);
             if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()))
                 continue;
@@ -320,7 +320,7 @@ bool Backend::insertKey(const QString &channel) {
             // A camera with no focus set keys the one it renders with.
             if (c == Channel::Focus && value.x() < minFocus)
                 value.setX(float(autoFocus(objects(), objects()[rowOf(object.id)])));
-            any |= setKey(&object.tracks, c, m_frame, value, easeAt(object.tracks, c, m_frame));
+            any |= setKey(&object.tracks, c, m_frame, value, easeFor(object.tracks, c, m_frame));
         }
         return any;
     });
@@ -362,6 +362,76 @@ bool Backend::setKeyEase(const QList<int> &frames, const QString &ease) {
             any |= setEase(&object.tracks, frame, value);
         return any;
     });
+}
+
+bool Backend::retime(const QList<int> &ids, const Retime &how, bool keepLast, RetimeReport *report, RetimeProblem *problem) {
+    finishDrag();
+    QList<int> rows;
+    QVector<QVector<Track>> tracks, was;
+    bool whole = true;
+    for (int row = 0; row < count(); ++row) {
+        const SceneObject &object = m_objects.at(row);
+        whole = whole && (ids.isEmpty() || object.tracks.isEmpty() || ids.contains(object.id));
+        if (ids.isEmpty() && !object.tracks.isEmpty())
+            rows << row;
+    }
+    for (int id : ids)
+        if (const int row = rowOf(id); row >= 0)
+            rows << row;
+    for (int row : std::as_const(rows))
+        tracks << m_objects.at(row).tracks;
+    was = tracks;
+    if (!::retime(&tracks, how, report, problem))
+        return false;
+    Timing timing = m_timing;
+    if (!keepLast)
+        timing.last = retimedLast(m_timing, how, whole, was, tracks);
+    if (tracks == was && timing == m_timing)
+        return true;
+    QVector<SceneObject> scene = m_objects;
+    for (qsizetype i = 0; i < rows.size(); ++i)
+        scene[rows[i]].tracks = tracks[i];
+    const Snapshot before = snapshot();
+    writeScene(scene, rows);
+    restoreTiming(timing);
+    record(before);
+    return true;
+}
+
+QVariantMap Backend::retimeKeys(const QString &what, int from, int to, double amount, bool selectedOnly, bool hold) {
+    const auto say = [](bool ok, const QString &text) { return QVariantMap{{"ok", ok}, {"text", text}}; };
+    const bool stretch = what == u"stretch";
+    Retime how;
+    how.from = from;
+    how.stretch = stretch;
+    if (stretch) {
+        how.to = to;
+        how.length = int(std::lround(std::clamp((to - from) * amount, 1.0, double(Timing::maxFrame))));
+    } else {
+        how.shift = int(std::lround(std::clamp(amount, -double(Timing::maxFrame), double(Timing::maxFrame))));
+        how.hold = hold && how.shift > 0;
+    }
+    QList<int> ids;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (!object.tracks.isEmpty() && (!selectedOnly || m_selected.contains(object.id)))
+            ids << object.id;
+    if (ids.isEmpty())
+        return say(false, selectedOnly ? tr("Nothing selected has keys") : tr("Nothing in the scene has keys"));
+    if (stretch ? how.length == to - from : how.shift == 0)
+        return say(false, tr("That would change nothing"));
+    RetimeReport report;
+    RetimeProblem problem;
+    if (retime(ids, how, false, &report, &problem))
+        return say(true, tr("%n keys moved; the last frame is %1", "", report.keys).arg(m_timing.last));
+    const int row = rowOf(ids.value(problem.object, -1));
+    const QString name = row < 0 ? QString() : m_objects.at(row).name;
+    switch (problem.kind) {
+    case RetimeProblem::BadRange: return say(false, tr("The last frame has to be after the first"));
+    case RetimeProblem::Collision: return say(false, tr("%1 has a key in the way at frame %2").arg(name).arg(problem.frames.value(0)));
+    case RetimeProblem::OutOfRange: return say(false, tr("A key of %1 would go to frame %2, where there is none").arg(name).arg(problem.frames.value(0)));
+    case RetimeProblem::TooMany: return say(false, tr("%1 would have more keys than an object can").arg(name));
+    default: return say(false, tr("There are no keys there"));
+    }
 }
 
 QString Backend::keyEase(const QList<int> &frames) const {
@@ -447,6 +517,8 @@ bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3
     Ease how = Ease::Smooth;
     if (row < 0 || !fittingChannel(m_objects[row], channel, &named) || (!ease.isEmpty() && !easeFromName(ease, &how)))
         return false;
+    if (ease.isEmpty())
+        how = easeFor(m_objects[row].tracks, named, frame);
     finishDrag();
     SceneObject object = m_objects[row];
     if (!::setKey(&object.tracks, named, frame, value, how))

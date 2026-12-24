@@ -1,4 +1,5 @@
 #include "backendparts.h"
+#include "shownscene.h"
 
 #include <QBuffer>
 #include <QEventLoopLocker>
@@ -150,13 +151,10 @@ bool Backend::lookThroughCamera() {
 }
 
 void Backend::setActiveCamera(int id) {
-    if (m_stageStale) {
-        m_batch = false;
-        updateStage();
-        m_batch = true;
-    }
     const int row = rowOf(id);
-    if (row < 0 || !m_objects[row].isCamera() || (m_stage.activeCamera == id && m_objects[row].activeCamera))
+    // The mark that counts is the first one.
+    const auto marked = std::find_if(m_objects.cbegin(), m_objects.cend(), [](const SceneObject &o) { return o.isCamera() && o.activeCamera; });
+    if (row < 0 || !m_objects[row].isCamera() || (marked != m_objects.cend() && marked->id == id))
         return;
     finishDrag();
     const Snapshot before = snapshot();
@@ -170,6 +168,13 @@ void Backend::setActiveCamera(int id) {
         }
     }
     record(before);
+}
+
+void Backend::useCamera(int id) {
+    if (cameraCuts(m_objects).isEmpty())
+        setActiveCamera(id);
+    else
+        setKeyAt(id, channelName(Channel::Active), m_frame, {1, 0, 0}, easeName(Ease::Constant));
 }
 
 int Backend::placeCamera(const QVector3D &position, const QVector3D &rotation) {
@@ -190,8 +195,7 @@ int Backend::placeCamera(const QVector3D &position, const QVector3D &rotation) {
         select(object.id);
         return object.id;
     }
-    const QVector3D scale = objects()[rowOf(id)].scale;
-    setTransform(id, position, rotation, scale);
+    aim(id, position, rotation);
     return id;
 }
 

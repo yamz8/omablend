@@ -67,7 +67,8 @@ void channelRange(Channel channel, float *low, float *high) {
 }
 
 // A key's value as the file has it, or false: three numbers or one, each
-// finite and in the channel's range; visible is 0 or 1, or true or false.
+// finite and in the channel's range; visible is 0 or 1, or true or false,
+// and active always 1.
 bool keyValueFromJson(const QJsonValue &json, Channel channel, QVector3D *value) {
     float low, high;
     channelRange(channel, &low, &high);
@@ -86,6 +87,11 @@ bool keyValueFromJson(const QJsonValue &json, Channel channel, QVector3D *value)
             return false;
         *value = {float(json.toDouble()), 0, 0};
         return true;
+    }
+    // A cut to the camera; there is no key that says not to.
+    if (channel == Channel::Active) {
+        *value = {1, 0, 0};
+        return (json.isBool() && json.toBool()) || (json.isDouble() && json.toDouble() == 1);
     }
     if (!json.isDouble() || !std::isfinite(json.toDouble()))
         return false;

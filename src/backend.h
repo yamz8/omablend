@@ -25,6 +25,7 @@
 #include "lights.h"
 #include "meshedit.h"
 #include "materiallayers.h"
+#include "retime.h"
 #include "meshes.h"
 #include "modifiers.h"
 #include "sceneindex.h"
@@ -547,6 +548,10 @@ public:
     // and a turn keyed from a drag is put within half a turn of the track's
     // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
+    // The same for a turn that was worked out, to look at something or to match
+    // a view: a key takes the angles for it that turn the least from the keys on
+    // either side, where setTransform() keys what was typed.
+    void aim(int id, const QVector3D &position, const QVector3D &rotation);
     // The object as the map `selected` gives, empty for an unknown id.
     Q_INVOKABLE QVariantMap get(int id) const;
 
@@ -847,6 +852,7 @@ public:
     QVariantMap shadowFit() const;
     int cameraCount() const { return m_stage.cameras; }
     // The camera marked active, or else the first in the list, or -1.
+    // The camera looked through at the frame shown.
     int activeCameraId() const { return m_stage.activeCamera; }
     QVariantMap activeCamera() const { return get(m_stage.activeCamera); }
 
@@ -869,8 +875,12 @@ public:
     // Whether there is a camera to look through; with none it says so in
     // `error`.
     Q_INVOKABLE bool lookThroughCamera();
-    // Makes a camera the one renders come from, as a step.
+    // Makes a camera the one renders come from, as a step; in a scene with cuts
+    // between cameras, the one they come from before the first.
     Q_INVOKABLE void setActiveCamera(int id);
+    // The same for a person looking at a frame: where the scene cuts between
+    // cameras it cuts to this one at the frame shown.
+    Q_INVOKABLE void useCamera(int id);
     // Puts the active camera at a place and turning, as a step; with no
     // camera, adds one there and selects it. Returns the camera's id.
     Q_INVOKABLE int placeCamera(const QVector3D &position, const QVector3D &rotation);
@@ -991,7 +1001,7 @@ public:
     // On the keys at these frames of the selected objects: move or copy
     // them by delta frames, replacing keys at the targets (all or nothing:
     // a target outside Timing::minFrame..maxFrame changes nothing), delete
-    // them, or set their ease ("constant", "linear", "smooth").
+    // them, or set their ease (a name of easeNames()).
     Q_INVOKABLE bool moveKeys(const QList<int> &frames, int delta);
     Q_INVOKABLE bool copyKeys(const QList<int> &frames, int delta);
     Q_INVOKABLE bool deleteKeys(const QList<int> &frames);
@@ -1009,6 +1019,17 @@ public:
     // them.
     Q_INVOKABLE bool clearAnimation();
 
+    // Changes when things happen, as one step (see retime.h): the keys of these
+    // objects, or of every one with nothing given, and then the scene's last
+    // frame goes along unless keepLast. False with the problem, changing
+    // nothing, when it can't.
+    bool retime(const QList<int> &ids, const Retime &how, bool keepLast, RetimeReport *report, RetimeProblem *problem);
+    // The same as the timeline asks for it: `what` is "shift", with the frames to
+    // put in at `from`, or "stretch", with how many times as long `from` to `to`
+    // becomes, carrying on what is after it. {"ok", "text"}, the text saying in
+    // the person's language what became of it.
+    Q_INVOKABLE QVariantMap retimeKeys(const QString &what, int from, int to, double amount, bool selectedOnly, bool hold);
+
     // For `omablend edit`, which names objects, frames and values outright
     // rather than through the selection and the frame shown. Each is one
     // step, and none when it changes nothing or can't: an unknown id, a
@@ -1016,7 +1037,7 @@ public:
     // isn't whole. addMesh() adds an object of importedKind with this mesh
     // (named "Mesh", selected), returning its id or -1. setKeyAt() sets one
     // key, its value as the file stores it (where it is in the scene before
-    // any parent's carry), with this ease, or smooth when ease is empty.
+    // any parent's carry), with this ease, or what easeFor() says when it is empty.
     // removeKeyAt() removes one. setRestValue() sets a channel's rest value
     // whether or not it has a track, the value underneath the keys; a rest
     // move of position, rotation or scale carries the descendants' rest
@@ -1185,6 +1206,7 @@ private:
     void setDiskConflict(bool conflict);
     bool wouldLoop(int child, int parent) const;
     bool writeScene(const QVector<SceneObject> &scene, const QList<int> &firstRows = {});
+    void place(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale, bool aimed);
     bool setVisibility(const QList<int> &rows, bool visible);
     bool editSelectedTracks(const std::function<bool(SceneObject &object)> &edit);
     void showFrame(int frame);

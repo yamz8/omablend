@@ -34,7 +34,10 @@ constexpr int maxNearObjects = 1000;
 //   "added": [{"index", "name", "id"}],      (index: in the second scene)
 //   "removed": [{"index", "name", "id"}],    (index: in the first)
 //   "changed": [{"index", "name", "id", "how": ["moved"],
-//                "fields": {"position": {"from": [..], "to": [..]}}}],
+//                "fields": {"position": {"from": [..], "to": [..]},
+//                           "keys": {"from": 5, "to": 6, "channels": [{"channel": "position",
+//                               "moved": [{"first": 88, "last": 144, "by": 12, "keys": 5}],
+//                               "added": [60], "removed": [..], "changed": [..]}]}}}],
 //   "scene": {"width": {"from": 1920, "to": 1280}},
 //   "collections": {"added": ["House"], "removed": [], "changed": []},
 //   "contacts": {"broken": [{"a": {..}, "b": {..}}], "made": [..],
@@ -44,6 +47,9 @@ constexpr int maxNearObjects = 1000;
 //
 // Rules are as rulesReport() lists them; broken ones are those the change
 // broke, or that came with it and don't hold.
+//
+// Of an animation, moved is each run of keys that went as far, by the frames
+// they were at; added, removed and changed (another value or ease) are frames.
 //
 // Contacts are those of the first frame, between objects that are in both
 // scenes and visible in both.

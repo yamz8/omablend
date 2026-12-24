@@ -336,10 +336,23 @@ const QVector<OpSpec> &specs() {
                        {"channel", Type::Channel, 0, 0, "required"},
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "one key, or give keys"},
                        {"value", Type::Value, 0, 0, "default: what the object shows there; [x,y,z], a colour, a number or a bool"},
-                       {"ease", Type::Ease, 0, 0, "how it goes on to the next key (for every key in keys that gives none); default the key's own or smooth"},
+                       {"ease", Type::Ease, 0, 0, "how it goes on to the next key (for every key in keys that gives none); default the key's own, through among through keys, or smooth"},
                        {"keys", Type::Keys, 0, 0, "[{\"frame\": 1, \"value\": ..., \"ease\": ...}, ...]"}},
                       "{\"op\": \"key\", \"object\": \"Ball\", \"channel\": \"position\", "
                       "\"keys\": [{\"frame\": 1, \"value\": [0, 0.5, 0]}, {\"frame\": 24, \"value\": [3, 0.5, 0]}]}"};
+        ops << OpSpec{"retime", "Change when things happen: move keys in time, or play a range slower or faster, all channels alike.",
+                      {{"object", Type::Ref, 0, 0, "default everything with keys"},
+                       {"objects", Type::Refs, 0, 0, "or these"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "the first frame it is about; default the scene's first (with shift, 0)"},
+                       {"to", Type::Whole, Timing::minFrame, lastFrame, "the last; default the end of everything"},
+                       {"shift", Type::Whole, -lastFrame, lastFrame, "frames later: all from from on, or only from from to to"},
+                       {"stretch", Type::Number, 0.01, 100, "how many times as long from to to takes: 1.2 is 20% slower, 0.5 twice as fast"},
+                       {"length", Type::Whole, 1, lastFrame, "or how many frames it takes"},
+                       {"ripple", Type::Bool, 0, 0, "what is after to is carried along by a stretch, default true; false leaves it where it is"},
+                       {"hold", Type::True, 0, 0, "what is half way at from stops there for the time a shift puts in, instead of taking longer"},
+                       {"replace", Type::True, 0, 0, "keys landed on or passed go (the result names them), instead of refusing"},
+                       {"keepLast", Type::True, 0, 0, "leave the scene's last frame"}},
+                      "{\"op\": \"retime\", \"from\": 40, \"to\": 88, \"stretch\": 1.2}"};
         ops << OpSpec{"unkey", "Remove keys: at frames, of a channel, or all of them.",
                       {objectField(), objectsField(),
                        {"channel", Type::Channel, 0, 0, "default every channel"},
@@ -402,7 +415,7 @@ namespace sceneops {
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
 
 QStringList channelNames() {
-    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible"};
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active"};
 }
 
 QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
@@ -430,7 +443,7 @@ QString typeText(const Field &field) {
     case Type::Kind: return kindNames().join("|");
     case Type::Shading: return "auto|flat|smooth";
     case Type::Channel: return channelNames().join("|");
-    case Type::Ease: return "constant|linear|smooth";
+    case Type::Ease: return easeNames().join("|");
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
     case Type::Target: return "[x, y, z] or index or name";
     case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, or {\"object\": index or name}";
@@ -482,7 +495,7 @@ const QHash<QString, Channel> &channelFields() {
         {"color", Channel::Color},       {"metallic", Channel::Metallic},   {"roughness", Channel::Roughness},
         {"emission", Channel::Emission}, {"strength", Channel::Strength},   {"fov", Channel::FieldOfView},
         {"visible", Channel::Visible},   {"brightness", Channel::Strength},
-        {"focus", Channel::Focus},       {"blur", Channel::Blur},
+        {"focus", Channel::Focus},       {"blur", Channel::Blur},           {"active", Channel::Active},
     };
     return map;
 }
@@ -515,7 +528,7 @@ bool normalise(QJsonObject *op, QString *why) {
 
 bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text"; }
 
-bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "recipe" && !makesShape(op); }
+bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "retime" && op != "recipe" && !makesShape(op); }
 
 } // namespace sceneops
 
@@ -551,8 +564,12 @@ QString opsReference() {
         lines << "  e.g. " + spec.example << "";
     }
     lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
-          << "emission, strength 0 to 1000; fov 5 to 150; visible true or false. Channels by kind: position, rotation,"
-          << "visible on all; scale, color, metallic, roughness, emission on meshes; color, strength on lights; fov on cameras."
+          << "emission, strength 0 to 1000; fov 5 to 150; visible true or false; active true, a cut to that camera, which holds"
+          << "until another has one. Channels by kind: position, rotation, visible on all; scale, color, metallic, roughness,"
+          << "emission on meshes; color, strength on lights; fov, focus, blur, active on cameras."
+          << "Eases, from a key to the next: smooth starts and stops; through passes keys without stopping or overshooting;"
+          << "easeIn starts slowly, easeOut ends slowly; overshoot goes a tenth past and back; bounce lands and bounces;"
+          << "linear is even; constant stands and jumps."
           << "Results name every object made or changed as {\"index\", \"name\"}, by its place after the whole batch."
           << ""
           << "Textures: \"texture\": {\"image\": ..., \"normal\": ..., \"roughness\": ..., \"size\": 1, \"rotation\": 0} on add or set,"

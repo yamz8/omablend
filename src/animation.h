@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 #include <QVector3D>
 
@@ -12,11 +13,29 @@
 
 // What a track animates. Vector channels use all of Key::value; the others
 // use its x. Color is linear-free sRGB red, green, blue in 0..1; Visible is
-// 0 or 1 and always steps.
-enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible };
+// 0 or 1 and always steps. Active is a cut to a camera: its keys are always 1,
+// and the camera with the latest one is the one looked through until another
+// has one (cameraAt() in shownscene.h), so it is no part of a pose.
+enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active };
 
-// How the value travels from a key to the next one.
-enum class Ease { Constant, Linear, Smooth };
+// How the value travels from a key to the next one: a key's ease is about
+// what comes after it, and the last key's is about nothing.
+//
+// Every one but Through has a shape of its own, the same wherever it is used:
+// Smooth starts and ends at rest, EaseIn starts at rest and arrives at speed
+// (evenly faster, as a thing falls), EaseOut leaves at speed and comes to
+// rest, Overshoot goes a tenth too far and comes back, and Bounce lands and
+// bounces three times, each lower. Bounce never passes the key.
+//
+// Through goes past the keys at either end of it without stopping, where the
+// move goes on. It is a cubic whose speed at a key is made of the keys on both
+// sides: the same coming in as going out, so a run of Through keys is one
+// unbroken move. It is held low enough never to pass a key and come back, and
+// it is nothing at a key where the value turns round, at the first key and at
+// the last. Each of a vector's three numbers is worked out by itself. Next to
+// another ease it takes up that one's speed, so EaseIn, Through, EaseOut is one
+// move, and next to one that stands still it comes to rest.
+enum class Ease { Constant, Linear, Smooth, Through, EaseIn, EaseOut, Overshoot, Bounce };
 
 struct Key {
     int frame = 1;
@@ -72,29 +91,32 @@ struct Pose {
 };
 
 // File and UI names: "position", "rotation", "scale", "color", "metallic",
-// "roughness", "emission", "strength", "fov", "focus", "blur", "visible"; "constant",
-// "linear", "smooth".
+// "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active"; "constant",
+// "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce".
 QString channelName(Channel channel);
 bool channelFromName(const QString &name, Channel *channel);
 QString easeName(Ease ease);
 bool easeFromName(const QString &name, Ease *ease);
+// Every ease's name, in the order they are offered.
+QStringList easeNames();
 // 3 for position, rotation, scale and color; 1 for the rest.
 int channelSize(Channel channel);
 // Which kinds of object have the channel: every object has position,
 // rotation, scale and visible; meshes have color and the material ones;
-// lights have color and strength; cameras have fov, focus and blur.
+// lights have color and strength; cameras have fov, focus, blur and active.
 bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera);
 
 // The track's value at a frame, which may be between whole frames. Before the
-// first key it is the first key's value, after the last the last's. False
-// when the track has no keys.
+// first key it is the first key's value, after the last the last's. An
+// Overshoot stops where the channel's own range does (a roughness of 1), and
+// never turns a scale inside out. False when the track has no keys.
 bool valueAt(const Track &track, double frame, QVector3D *value);
 // The pose with every track's value at the frame written over it.
 Pose posed(const Pose &rest, const QVector<Track> &tracks, double frame);
 // One channel of a pose, read and written the way keys hold it. Color is
 // red, green, blue in 0..1 (an invalid colour reads as black) and is clamped
 // to 0..1 when written, keeping the pose colour's alpha; Visible reads 0 or
-// 1 and is written true for x >= 0.5.
+// 1 and is written true for x >= 0.5. Active reads 1 and writes nothing.
 QVector3D channelValue(const Pose &pose, Channel channel);
 void setChannelValue(Pose *pose, Channel channel, const QVector3D &value);
 
@@ -103,17 +125,22 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value);
 // channel order, so equal edits give equal track lists. A key's frame must
 // lie in Timing::minFrame..maxFrame and its value be finite; a one-number
 // channel keeps only x (y and z are stored as 0), and Visible stores 1 for
-// x >= 0.5 and 0 otherwise. A track holds at most maxKeysPerTrack keys: a
+// x >= 0.5 and 0 otherwise, and Active always 1. A track holds at most maxKeysPerTrack keys: a
 // new key past that is refused, replacing one is not, and a copy that would
 // overfill any track changes nothing at all.
 bool setKey(QVector<Track> *tracks, Channel channel, int frame, const QVector3D &value, Ease ease = Ease::Smooth);
 bool removeKey(QVector<Track> *tracks, Channel channel, int frame);
 bool removeKeysAt(QVector<Track> *tracks, int frame);
+bool dropTrack(QVector<Track> *tracks, Channel channel);
 // Moves every key at `from` to `to`, replacing keys already there.
 bool moveKeys(QVector<Track> *tracks, int from, int to);
 // Copies every key at `from` to `to`, replacing keys already there.
 bool copyKeys(QVector<Track> *tracks, int from, int to);
 bool setEase(QVector<Track> *tracks, int frame, Ease ease);
+// The ease a key set at the frame has when none is asked for: that of the key
+// there, or Through where the move it lands in is one, which it would
+// otherwise bring to a stop, or Smooth.
+Ease easeFor(const QVector<Track> &tracks, Channel channel, int frame);
 bool hasKey(const QVector<Track> &tracks, Channel channel, int frame);
 const Track *trackFor(const QVector<Track> &tracks, Channel channel);
 // Every frame that has a key on any track, ascending, each once.

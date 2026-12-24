@@ -16,8 +16,11 @@ description: |
 Omablend is a small keyboard-driven 3D modeler. A scene is one `.omablend`
 file: JSON listing objects, each with a name, the primitive it started as
 (`kind`: cube, sphere, cylinder, cone, torus, plane, or `mesh` for one imported
-from another tool), a position, a rotation in
-degrees (Euler X, Y, Z), a scale, a colour, and its own polygon mesh. The scene
+from another tool), a position, a rotation (`[x, y, z]`, in
+degrees), a scale, a colour, and its own polygon mesh. The three turns of a
+rotation are made about the scene's own axes, which don't turn along: first
+about Z (its roll), then about X (its tilt), then about Y (its heading). So a
+tilted camera swings round with Y alone and its horizon stays level. The scene
 is Y up, and a primitive at scale 1 is one unit across. To build or change a
 scene, use `omablend edit` (see "Building and changing a scene" below) rather
 than writing this JSON by hand.
@@ -321,7 +324,10 @@ Objects of kind `sun`, `point` and `spot` are lights and `camera` is a
 camera. They have a position and rotation but no mesh (don't give them one)
 and no scale (it is read as 1). A light's `color` is the colour it shines; a
 sun shines along its local -Z, as does a spot, so a spot pointing straight
-down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too.
+down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too. X
+tilts it (below 0 is down), Y is its heading (0 looks along -Z, 90 along -X,
+-90 along +X, 180 along +Z) and Z rolls it; `edit` works them out from
+`lookAt`.
 
 ```json
 {"name": "Key", "kind": "sun", "position": [0, 4, 0], "rotation": [-50, 20, 0],
@@ -351,7 +357,8 @@ a scene with no visible light gets the studio's own key light instead, so it
 is never black. (The window's material preview is lit the same way; its
 solid and wireframe views always use the studio lighting.) A sky or an image
 can light the scene instead of the studio: see "The environment" below.
-Lights, cameras and the environment are left out of every export.
+Lights and cameras go along in `.glb`, `.usda` and `.usdz`; `.obj` and `.stl`
+hold shapes alone. No export holds the environment.
 
 #### Lighting that works the first time
 
@@ -543,16 +550,39 @@ key per frame:
 
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
-  mesh; `strength` on a light; `fov`, `focus` and `blur` on a camera.
+  mesh; `strength` on a light; `fov`, `focus`, `blur` and `active` on a
+  camera.
+- `active` cuts between cameras: a key on it (its value is always `true`)
+  has the scene looked through that camera from its frame until another
+  camera has one. Before the first cut it is the scene's own active camera.
+  Give each shot a camera of its own and cut to it, rather than jump one
+  about: `{"op": "key", "object": "Close-up", "channel": "active", "frame":
+  88}`. Renders, videos, `describe` and `look` follow the cuts.
 - `value` is three numbers for position, rotation, scale and color (each
   colour part 0 to 1), one number for the rest, in the same ranges as the
   object's own fields; `visible` is 0 or 1.
 - Rotation keys are degrees exactly as keyed, never wrapped: 0 to 720 turns
-  twice.
-- `ease` says how the value goes on to the next key: `constant` holds it,
-  `linear` goes straight, `smooth` (the default) eases out and in, never
-  overshooting. Before the first key a channel holds the first key's value,
-  after the last the last's. Visibility always steps.
+  twice, and 170 to -170 goes the long way, by 0. What `edit` works out for
+  itself (`lookAt` at a `frame`) is keyed with the angles nearest the keys
+  beside it, so it goes the short way.
+- `ease` is a key's own, and says how the value goes on from it to the next
+  key; the last key's says nothing. Before the first key a channel holds the
+  first key's value, after the last the last's. Visibility always steps.
+  - `smooth` (the default): starts and stops at rest. A row of these stops at
+    every key.
+  - `through`: goes past keys without stopping at them and without passing a
+    value and coming back. For anything that goes on: a camera's path, a thing
+    along a road. Give it to every key of the move, the first included; it is
+    at rest at the first and last key and wherever the value turns round.
+  - `easeIn`: starts slowly and arrives at speed, as a thing falls. `easeOut`:
+    leaves at speed and comes to rest. Next to a `through` they join it at its
+    speed: `easeIn`, `through`, ..., `easeOut` is one move.
+  - `overshoot`: a tenth too far, and back. `bounce`: lands, and bounces lower
+    and lower. Both are for the move that ends at the next key.
+  - `linear`: evenly, for what never starts or stops, such as a wheel.
+    `constant`: stands still, then jumps.
+- A key added with no `ease` keeps the one it replaces, or is `through` among
+  `through` keys, else `smooth`.
 - A channel with no track shows the object's own field at every frame: the
   object's `position`, `rotation`, `scale`, colour and the rest are its rest
   pose.
@@ -571,6 +601,32 @@ frame outside 0 to 100000, a value of the wrong shape or out of range, more
 than 10000 keys in a track, or `animation` settings out of range make the
 file fail to check, naming the object, the track and the key (each counted
 from 1).
+
+**Changing the timing.** Never work new frames out key by key: `retime` moves
+everything alike, so what happened together still does. A director's notes:
+
+- "Everything after the turn half a second later", the turn being at frame 88,
+  at 24 a second: `{"op": "retime", "from": 88, "shift": 12}`. Keys from 88 on
+  come 12 frames later and so does the scene's end. What has a key at 88
+  waits there for the 12 frames. What is half way through a move at 88 takes
+  12 frames longer over it, unless `"hold": true` stops it on the spot. A
+  thing keyed on every frame stops dead there and goes on after.
+- "The approach 20% slower, but the ending stays in sync": `{"op": "retime",
+  "from": 40, "to": 88, "stretch": 1.2}`. Frames 40 to 88 take 1.2 times as
+  long (`length` gives the number of frames instead) and everything after
+  follows, together. `"ripple": false` leaves what follows at its frames.
+- To make time without anything standing still, stretch the frames around the
+  place rather than shift from it.
+- For some things only, give `object` or `objects` (a collection too:
+  `[{"collection": "Birds"}]`); the scene is then only made longer if their
+  keys need it. `"keepLast": true` never touches the last frame.
+- Keys that would land on others, or pass them, refuse it, named with their
+  frames; `"replace": true` lets them go and the result names them.
+- The result's `retimed` says what it did: `keys` moved, `last` (the last
+  frame before and after), `longer` (moves that were under way at an edge and
+  take another time now), `held` (what stands still), `recorded` (tracks with
+  a key on every frame, worked out anew rather than spread) and `replaced`.
+  Read `longer`: it is where a cut or a hit may have come apart.
 
 You may write or edit the file directly. Then:
 
@@ -607,13 +663,22 @@ You may write or edit the file directly. Then:
      kept in the material's `extras`, which only Omablend reads. A texture's
      images are embedded, with the coordinates they are drawn by. Y up, metres,
      as the scene is.
+     Cameras go along, and lights as `KHR_lights_punctual` (`lights` and
+     `cameras` in `--json` count them). Their strength suits viewers where a
+     brightness of 1 is white, as three.js; lamps fade by the square of the
+     distance there, so they are as bright as here some 3.2 units away.
+     Blender's import shows them dark unless its Lighting Mode is `Unitless`.
      An animated scene's file also carries one animation, "Animation": each
      object that moves over the scene's range (by its own tracks or carried
      by a moving parent, a light or camera parent included) gets a
      translation, rotation and scale key per frame, in seconds from 0 at the
-     scene's fps; the nodes themselves hold the rest pose. Visibility,
-     colour, material, light and camera settings aren't animated in glTF.
-     `--json` then reports `animation` (`animatedObjects`, `frames`, `fps`).
+     scene's fps; the nodes themselves hold the rest pose. glTF can't animate
+     visibility, so an object with keys on `visible` has a scale of 0 while it
+     is hidden, in steps. Colour, material, light and camera settings and cuts
+     between cameras can't be animated in it.
+     `leftOut` (and stderr) has a sentence for each kind of thing left out or
+     changed, as for USD below: read it. `--json` reports `animation`
+     (`animatedObjects`, `frames`, `fps`).
      `.obj` and `.stl` hold the scene at rest.
    - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
      parent's, with its mesh (modifiers applied, polygons kept, normals as
@@ -696,7 +761,9 @@ another, or the animation:
 - `omablend render scene.omablend shot.png --frames` renders every frame of
   the scene's range, a PNG each, named after the output with the frame
   number padded to four digits: `shot-0001.png`, `shot-0002.png`, and on
-  (frame 0 is `shot-0000.png`). `--frames 10-20` renders that range instead.
+  (frame 0 is `shot-0000.png`). `--frames 10-20` renders that range instead,
+  `--frames 1,40,90` those frames, and `--frames 1-216/24` every 24th from 1:
+  check the timing of a film on a few frames before rendering all of it.
 - `omablend render scene.omablend shot.mp4` (or any output with `--video`)
   renders the range (all of it, or `--frames A-B`) and encodes it with
   `ffmpeg` to an H.264 MP4 in yuv420p at the scene's fps, an odd size padded
@@ -706,7 +773,7 @@ another, or the animation:
   `shot-0001.png` and on.
 
 These print progress on stderr, a line per frame. `--json` gives `first`,
-`last`, `frames` (how many), `fps`, `width`, `height`, `camera`, `pattern`
+`last`, `frames` (how many), `rendered` (which, for a list or a step), `fps`, `width`, `height`, `camera`, `cameras` (in turn, when it cuts between them), `pattern`
 (a sequence) or `mp4` (a video), and `written`, every file written. Before
 drawing anything they refuse a range that is backwards or outside 0 to
 100000, a scene with no camera, a video with no `ffmpeg` on `PATH`, and an
@@ -719,7 +786,9 @@ An image that can't be read is left out of an export: stderr says which, and
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
 glTF into a new scene: an object for each mesh (one for each material, where a
-mesh has several), its perspective cameras and its lights. Its materials bring
+mesh has several), its perspective cameras and its lights (those of a `.glb`
+of Omablend's own with their strength, shadows, focus and blur as they were).
+Its materials bring
 their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
@@ -926,6 +995,9 @@ degrees):
 - `key`: `object(s)`, `channel`, then `frame` (plus `value` and `ease`) or
   `keys`: [{"frame", "value", "ease"}, ...]. A key without a value keeps what
   the object shows there. This is the only operation that starts animation.
+- `retime`: `shift` (frames), `stretch` (times as long) or `length` (frames),
+  with `from`, `to`, `object(s)`, `ripple`, `hold`, `replace`, `keepLast`.
+  Moves keys in time, all channels alike: see "Changing the timing" above.
 - `unkey`: `object(s)`, optional `channel` and `frame`/`frames`.
 - `clearAnimation`: `object(s)` and `frame`. Removes every key and keeps
   that frame's pose.
@@ -997,6 +1069,9 @@ data with stable keys; it is long, so prefer the text, or `--json --object`.
 `omablend diff before.omablend after.omablend` says what is different between
 two versions: added (`+`), removed (`-`) and changed (`~`) objects with each
 value before and after, and first the contacts broken and overlaps made (`!`).
+Of an animation it says, channel by channel, which keys moved and how far, and
+the frames of those added, removed or changed: "position: 88-200 12 later (5
+keys); changed 40".
 Objects are matched by their ids, so a renamed one is the same. Copy the scene
 before a large change to compare with after it. `omablend diff
 scene.omablend` alone compares a scene open in the window, the person's

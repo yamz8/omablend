@@ -31,7 +31,7 @@ ApplicationWindow {
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active
+        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
         || recoveryDialog.active || exportMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -125,6 +125,7 @@ ApplicationWindow {
     readonly property bool animationKeys: idle && !backend.editing
     Shortcut { sequence: "I"; enabled: win.animationKeys; onActivated: win.insertKey() }
     Shortcut { sequence: "Alt+I"; enabled: win.animationKeys; onActivated: win.removeKey() }
+    Shortcut { sequence: "Shift+I"; enabled: win.idle && !backend.editing; onActivated: retimeDialog.openAt(backend.currentFrame, win.keySelection) }
     Shortcut { sequence: "P"; enabled: win.animationKeys; onActivated: backend.togglePlaying() }
     Shortcut { sequence: "Left"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.currentFrame - 1 }
     Shortcut { sequence: "Right"; enabled: win.animationKeys; onActivated: backend.currentFrame = backend.currentFrame + 1 }
@@ -592,6 +593,7 @@ ApplicationWindow {
                 onKeysMoveRequested: (delta, copy) => win.moveKeys(delta, copy)
                 onKeysDeleteRequested: backend.deleteKeys(win.keySelection)
                 onEaseRequested: ease => backend.setKeyEase(win.keySelection, ease)
+                onRetimeRequested: retimeDialog.openAt(backend.currentFrame, win.keySelection)
             }
 
             StatusLine {
@@ -676,6 +678,14 @@ ApplicationWindow {
         objectName: "askDialog"
         rightToLeft: win.rightToLeft
         onAsked: request => backend.askAgent(request)
+        onClosed: viewport.forceActiveFocus()
+    }
+
+    RetimeDialog {
+        id: retimeDialog
+        objectName: "retimeDialog"
+        rightToLeft: win.rightToLeft
+        onDone: text => win.say(text)
         onClosed: viewport.forceActiveFocus()
     }
 

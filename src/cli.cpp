@@ -13,7 +13,9 @@
 #include <QEventLoop>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cstdio>
 
 #include "animationrender.h"
@@ -27,6 +29,7 @@
 #include "livesession.h"
 #include "scenediff.h"
 #include "scenefile.h"
+#include "shownscene.h"
 #include "stlexport.h"
 #include "exposure.h"
 #include "offscreenrender.h"
@@ -435,7 +438,7 @@ int exportScene(const QStringList &arguments) {
         }
         backend.exportOnly(ids);
     }
-    // Lights and cameras are only in USD, which counts them for itself.
+    // Lights and cameras are in USD and glTF, and counted apart.
     const QVector<SceneObject> exported = meshObjects(backend.objects());
     // The environment has no place in these formats; one that isn't the
     // default studio is named, so nobody expects it in the file.
@@ -458,6 +461,18 @@ int exportScene(const QStringList &arguments) {
             print(stdout, QString("The scene's %1 environment is left out: the file carries none.")
                               .arg(environment));
     };
+    int lights = 0, cameras = 0;
+    for (const SceneObject &object : backend.storedObjects()) {
+        lights += object.wanted && object.isLight();
+        cameras += object.wanted && object.isCamera();
+    }
+    const auto counted = [&] {
+        QStringList what{objectCount(int(exported.size()))};
+        for (const auto &[count, one] : {qMakePair(lights, QString("light")), qMakePair(cameras, QString("camera"))})
+            if (count > 0)
+                what << QString("%1 %2%3").arg(count).arg(one, count == 1 ? "" : "s");
+        return what.join(", ");
+    };
     if (usd) {
         if (!backend.exportUsd(output)) {
             if (command.parser.isSet("json"))
@@ -466,11 +481,6 @@ int exportScene(const QStringList &arguments) {
         }
         for (const QString &leftOut : backend.leftOut())
             print(stderr, leftOut);
-        int lights = 0, cameras = 0;
-        for (const SceneObject &object : backend.storedObjects()) {
-            lights += object.wanted && object.isLight();
-            cameras += object.wanted && object.isCamera();
-        }
         if (command.parser.isSet("json")) {
             const ObjCounts counts = countObj(exported);
             print(noteEnvironment({{"ok", true},
@@ -484,11 +494,7 @@ int exportScene(const QStringList &arguments) {
                                    {"cameras", cameras},
                                    {"leftOut", QJsonArray::fromStringList(backend.leftOut())}}));
         } else {
-            QStringList what{objectCount(int(exported.size()))};
-            for (const auto &[count, one] : {qMakePair(lights, QString("light")), qMakePair(cameras, QString("camera"))})
-                if (count > 0)
-                    what << QString("%1 %2%3").arg(count).arg(one, count == 1 ? "" : "s");
-            print(stdout, QString("Exported %1 to %2").arg(what.join(", "), output));
+            print(stdout, QString("Exported %1 to %2").arg(counted(), output));
             sayEnvironment();
         }
         return 0;
@@ -505,6 +511,8 @@ int exportScene(const QStringList &arguments) {
         if (glb) {
             sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
             triangles = counts.triangles;
+            for (const QString &leftOut : backend.leftOut())
+                print(stderr, leftOut);
         } else {
             stlBytes(exported, &triangles);
         }
@@ -517,6 +525,9 @@ int exportScene(const QStringList &arguments) {
             if (glb) {
                 result.insert("vertices", counts.vertices);
                 result.insert("materials", counts.materials);
+                result.insert("lights", counts.lights);
+                result.insert("cameras", counts.cameras);
+                result.insert("leftOut", QJsonArray::fromStringList(backend.leftOut()));
                 // What moves, baked a key per frame; absent when nothing does.
                 if (counts.animated > 0)
                     result.insert("animation", QJsonObject{{"animatedObjects", counts.animated},
@@ -526,11 +537,11 @@ int exportScene(const QStringList &arguments) {
             print(noteEnvironment(result));
         } else if (glb && counts.animated > 0) {
             print(stdout, QString("Exported %1 to %2, %3 animated over %4 frames")
-                              .arg(objectCount(int(exported.size())), output)
+                              .arg(counted(), output)
                               .arg(counts.animated)
                               .arg(counts.frames));
         } else {
-            print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
+            print(stdout, QString("Exported %1 to %2").arg(glb ? counted() : objectCount(int(exported.size())), output));
         }
         if (!command.parser.isSet("json"))
             sayEnvironment();
@@ -632,10 +643,10 @@ QString objectName(const Backend &backend, int id) {
 }
 
 // QCommandLineParser has no option whose value may be left out, so
-// "--frames" alone, or followed by something that isn't a range, is
+// "--frames" alone, or followed by something that names no frames, is
 // spelled "--frames=" (the scene's own range) before it parses.
 QStringList withFramesValue(const QStringList &arguments) {
-    static const QRegularExpression range("^\\d+-\\d+$");
+    static const QRegularExpression range("^\\d[\\d,/-]*$");
     QStringList result;
     for (qsizetype i = 0; i < arguments.size(); ++i) {
         if (arguments[i] != "--frames") {
@@ -649,16 +660,39 @@ QStringList withFramesValue(const QStringList &arguments) {
     return result;
 }
 
-// "A-B" as two frames within what a scene can have, the first not after
-// the last; false otherwise.
-bool parseRange(const QString &text, int *first, int *last) {
-    static const QRegularExpression range("^(\\d{1,9})-(\\d{1,9})$");
-    const QRegularExpressionMatch match = range.match(text);
-    if (!match.hasMatch())
-        return false;
-    *first = match.captured(1).toInt();
-    *last = match.captured(2).toInt();
-    return *first >= Timing::minFrame && *last <= Timing::maxFrame && *first <= *last;
+// Frames as they are asked for, "12", "10-20", "1-216/24" (every 24th of them,
+// from the first) or several of those with commas between, in order and each
+// once. Empty when it is none of these, a range runs backwards or a frame is
+// more than a scene can have.
+QList<int> parseFrames(const QString &text) {
+    static const QRegularExpression part("^(\\d{1,9})(?:-(\\d{1,9})(?:/(\\d{1,9}))?)?$");
+    QSet<int> frames;
+    for (const QString &each : text.split(',')) {
+        const QRegularExpressionMatch match = part.match(each);
+        if (!match.hasMatch())
+            return {};
+        const int first = match.captured(1).toInt();
+        const int last = match.hasCaptured(2) ? match.captured(2).toInt() : first;
+        const int step = match.hasCaptured(3) ? match.captured(3).toInt() : 1;
+        if (first < Timing::minFrame || last > Timing::maxFrame || first > last || step < 1)
+            return {};
+        for (qint64 frame = first; frame <= last; frame += step)
+            frames << int(frame);
+    }
+    QList<int> list(frames.cbegin(), frames.cend());
+    std::sort(list.begin(), list.end());
+    return list;
+}
+
+// The same said short: "1-48", or "1, 40, 90" with what is left counted.
+QString framesText(const QList<int> &frames) {
+    if (frames.size() > 1 && frames.last() - frames.first() + 1 == frames.size())
+        return QString("%1-%2").arg(frames.first()).arg(frames.last());
+    constexpr int most = 8;
+    QStringList said;
+    for (int frame : frames.mid(0, most))
+        said << QString::number(frame);
+    return said.join(", ") + (frames.size() > most ? QString(" and %1 more").arg(frames.size() - most) : QString());
 }
 
 int render(const QStringList &arguments) {
@@ -672,7 +706,8 @@ int render(const QStringList &arguments) {
                     "brightness, leaving out the background and what glows, with a sentence on what to do when "
                     "more than 2% is blown out (or a quarter is black). --json has them under \"exposure\".\n\n"
                     "An animated scene renders the frame it opens on, or another with --frame N. --frames renders "
-                    "the scene's whole frame range, or the range given (--frames 1-48), a PNG per frame named after "
+                    "the scene's whole frame range, or the frames given (--frames 1-48, --frames 1,40,90, or every "
+                    "24th with --frames 1-216/24), a PNG per frame named after "
                     "the output: shot.png writes shot-0001.png, shot-0002.png and on. An output ending in .mp4, or "
                     "--video, renders the range to an H.264 MP4 at the scene's frame rate through ffmpeg, a "
                     "transparent background laid over the render's colour; its frames are removed after, or kept "
@@ -692,7 +727,7 @@ int render(const QStringList &arguments) {
     command.json();
     command.parser.addOption({"size", "Render at this size rather than the scene's, like 640x360", "WxH"});
     command.parser.addOption({"frame", "Render this frame of the animation to the one PNG", "N"});
-    command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of A-B", "A-B"});
+    command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of these: 1-48, 1,40,90 or 1-216/24", "FRAMES"});
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
     command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
     command.parser.addOption({"traced", "Follow light through the scene, on the processor: slower, and true to life"});
@@ -746,12 +781,15 @@ int render(const QStringList &arguments) {
     trace.passes = command.parser.isSet("passes");
     const QString passesPath = RenderPasses::pathBeside(output);
     const QString rangeText = command.parser.value("frames");
-    int first = 0, last = 0;
-    const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
+    const QString rangeAdvice = QString("--frames takes a range like 1-48, frames like 1,40,90, or every 24th as 1-216/24: frames %1 to %2, "
+                                        "the first of a range not after its last.")
                                     .arg(Timing::minFrame)
                                     .arg(Timing::maxFrame);
-    if (!rangeText.isEmpty() && !parseRange(rangeText, &first, &last))
+    QList<int> wanted = rangeText.isEmpty() ? QList<int>() : parseFrames(rangeText);
+    if (!rangeText.isEmpty() && wanted.isEmpty())
         return fail(rangeAdvice);
+    if (video && !wanted.isEmpty() && wanted.last() - wanted.first() + 1 != wanted.size())
+        return fail("A video needs every frame of a range, like --frames 1-48; name a .png to have the frames given, one each.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -763,10 +801,10 @@ int render(const QStringList &arguments) {
             print({{"ok", false}, {"file", backend.filePath()}, {"error", message}});
         return fail(message);
     };
-    if (rangeText.isEmpty()) {
-        first = backend.timing().first;
-        last = backend.timing().last;
-    }
+    if (wanted.isEmpty())
+        for (int at = backend.timing().first; at <= backend.timing().last; ++at)
+            wanted << at;
+    const int first = wanted.first(), last = wanted.last();
     if (command.parser.isSet("size")) {
         const QStringList parts = command.parser.value("size").split('x');
         bool w = false, h = false;
@@ -796,6 +834,16 @@ int render(const QStringList &arguments) {
                  "DISPLAY must be set, and QT_QUICK_BACKEND must not be software.";
     };
     const QString camera = objectName(backend, backend.activeCameraId());
+    // Those the frames are seen through, in turn, when it cuts between them.
+    const QVector<SceneObject> &stored = backend.storedObjects();
+    const bool cutting = !cameraCuts(stored).isEmpty();
+    QStringList cameras = cutting ? QStringList() : QStringList{camera};
+    for (int at : cutting ? wanted : QList<int>()) {
+        const int row = cameraAt(stored, at);
+        const QString name = row >= 0 ? objectName(backend, stored[row].id) : camera;
+        if (!cameras.contains(name))
+            cameras << name;
+    }
     if (traced && !PathTrace::available())
         return refuse("This Omablend was built without Embree, which traced renders need; leave out --traced.");
     trace.size = QSize(backend.renderWidth(), backend.renderHeight());
@@ -827,7 +875,7 @@ int render(const QStringList &arguments) {
         OffscreenRenderer renderer(&backend);
         AnimationRender animation(&backend);
         animation.setKeepFrames(command.parser.isSet("keep-frames"));
-        const int total = last - first + 1;
+        const int total = int(wanted.size());
         QStringList passesWritten;
         QObject::connect(&animation, &AnimationRender::frameRequested, &animation, [&](int at) {
             SceneError::Kind problem = SceneError::None;
@@ -856,7 +904,7 @@ int render(const QStringList &arguments) {
                 return;
             }
             animation.submitFrame(at, QVariant::fromValue(image));
-            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(at - first + 1).arg(total));
+            print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(wanted.indexOf(at) + 1).arg(total));
         });
         QObject::connect(&animation, &AnimationRender::encodingChanged, &animation, [&] {
             if (animation.encoding())
@@ -868,7 +916,7 @@ int render(const QStringList &arguments) {
             ok = done;
             loop.quit();
         });
-        if (!animation.start(video ? AnimationRender::Video : AnimationRender::Sequence, output, first, last)) {
+        if (!(video ? animation.start(AnimationRender::Video, output, first, last) : animation.startFrames(output, wanted))) {
             if (animation.problem() == AnimationRender::SaveFailed)
                 return refuse("Could not save the frames: " + animation.problemDetail());
             return refuse(animation.error());
@@ -899,6 +947,15 @@ int render(const QStringList &arguments) {
                                {"camera", camera},
                                {"lights", backend.sceneLit() ? "scene" : "studio"},
                                {"written", QJsonArray::fromStringList(written)}};
+            // Those of a list or a step, which the ends don't tell.
+            if (last - first + 1 != total) {
+                QJsonArray list;
+                for (int at : std::as_const(wanted))
+                    list << at;
+                result.insert("rendered", list);
+            }
+            if (cameras.size() > 1)
+                result.insert("cameras", QJsonArray::fromStringList(cameras));
             if (video)
                 result.insert("mp4", QFileInfo(output).absoluteFilePath());
             else
@@ -912,7 +969,7 @@ int render(const QStringList &arguments) {
             print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 at %7 fps%8")
                               .arg(first)
                               .arg(last)
-                              .arg(camera)
+                              .arg(cameras.join(", then "))
                               .arg(size.width())
                               .arg(size.height())
                               .arg(output)
@@ -922,13 +979,11 @@ int render(const QStringList &arguments) {
                                                                      framePath(QFileInfo(output).dir().filePath(QFileInfo(output).completeBaseName() + ".png"), last))
                                                           : QString()));
         } else {
-            print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 to %7")
-                              .arg(first)
-                              .arg(last)
-                              .arg(camera)
+            print(stdout, QString("Rendered frame%1 %2 from %3 at %4x%5 to %6%7")
+                              .arg(total == 1 ? "" : "s", framesText(wanted), cameras.join(", then "))
                               .arg(size.width())
                               .arg(size.height())
-                              .arg(framePath(output, first), framePath(output, last)));
+                              .arg(framePath(output, first), total == 1 ? QString() : " to " + framePath(output, last)));
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));

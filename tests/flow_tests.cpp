@@ -3284,6 +3284,54 @@ private slots:
 
     // Animation.
 
+    // Shift+I: everything from the frame shown comes later, or the keys chosen
+    // in the timeline take longer; what can't be done is said where it was asked.
+    void retimingFromTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        const int id = w.backend.add("cube", {0, 0.5f, 0});
+        for (int frame : {1, 20, 40})
+            QVERIFY(w.backend.setKeyAt(id, "position", frame, {float(frame), 0, 0}));
+        const auto frames = [&] { return w.backend.keyFrames(); };
+        QObject *dialog = w.window->findChild<QObject *>("retimeDialog");
+        QVERIFY(dialog);
+        w.backend.setCurrentFrame(20);
+        w.key(Qt::Key_I, Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(!w.idle());
+        QCOMPARE(w.text("retimeFrom"), QString("20"));
+        QCOMPARE(w.text("retimeAmount"), QString("12"));
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(frames(), (QList<int>{1, 20, 32, 52}));
+        QVERIFY(w.window->property("keyMessage").toString().contains("132"));
+        w.backend.undo();
+        QCOMPARE(frames(), (QList<int>{1, 20, 40}));
+        QCOMPARE(w.backend.lastFrame(), 120);
+
+        // Onto a key of its own it stays open and says why.
+        w.click(w.item("timelineRetime"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        w.item("retimeAmount")->setProperty("text", "-19");
+        w.key(Qt::Key_Return);
+        QVERIFY(dialog->property("visible").toBool());
+        QVERIFY2(w.text("retimeProblem").contains("frame 1"), qPrintable(w.text("retimeProblem")));
+        QCOMPARE(frames(), (QList<int>{1, 20, 40}));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        w.window->setProperty("keySelection", QVariantList{1, 20});
+        w.click(w.item("timelineRetime"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(dialog->property("stretching").toBool());
+        QCOMPARE(w.text("retimeTo"), QString("20"));
+        w.item("retimePercent")->setProperty("text", "200");
+        w.click(w.item("retimeButton"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(frames(), (QList<int>{1, 39, 59}));
+        QVERIFY(w.clean());
+    }
+
     void theTimelineFollowsTheScene() {
         Flow w;
         QVERIFY(w.load());
