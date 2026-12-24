@@ -15,8 +15,8 @@
 //
 // A light's colour is the object's own colour. A sun's strength is its
 // brightness everywhere; a point or spot light's falls off with the
-// distance d as strength / (1 + d²), so one of strength 10 two units above
-// the ground lights it as a sun of strength 2 would. New suns start at 1,
+// distance d as strength / (1 + d² / 10), so one of strength 10 two units above
+// the ground lights it as a sun of strength 7 would. New suns start at 1,
 // point and spot lights at 4: at 10, a lamp hung a unit and a half over a
 // table washed it out to white beside one sun. A spot's angle is its cone,
 // edge to edge.

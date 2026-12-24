@@ -438,16 +438,34 @@ private slots:
         QCOMPARE(json.value("format").toString(), QString("usda"));
         QCOMPARE(canonical(json.value("usda").toString()), canonical(path("out/lamp.usda")));
         QCOMPARE(json.value("objects").toInt(), 2);
-        QCOMPARE(json.value("leftOut").toArray(), QJsonArray({"Lights are left out: \"Lamp\"."}));
-        QCOMPARE(usd.err.trimmed(), QString("Lights are left out: \"Lamp\"."));
+        QCOMPARE(json.value("lights").toInt(), 1);
+        QCOMPARE(json.value("cameras").toInt(), 0);
+        QCOMPARE(json.value("leftOut").toArray().size(), 1);
+        QVERIFY(json.value("leftOut")[0].toString().startsWith("Lamps fade faster in USD"));
+        QCOMPARE(usd.err.trimmed(), json.value("leftOut")[0].toString());
+        QVERIFY(run({"export", "lamp.omablend", "out/lamp.usda"}).out.contains("Exported 2 objects, 1 light to out/lamp.usda"));
         QVERIFY(read(path("out/lamp.usda")).startsWith("#usda 1.0\n"));
         const Result whole = run({"export", "scene.omablend", "out/scene.usda"});
         QCOMPARE(whole.code, 0);
         QVERIFY(whole.err.isEmpty());
         QVERIFY(whole.out.contains("Exported 2 objects to out/scene.usda"));
 
+        // Its images go along, beside it or in it, and one that is missing is
+        // said once.
+        QVERIFY(write(path("wood.omablend"), QByteArray(scene).replace("\"kind\": \"cube\"", "\"kind\": \"cube\", \"texture\": {\"image\": \"builtin:checker\", \"normal\": \"gone.png\"}")));
+        for (const QString &format : {QString("usda"), QString("usdz")}) {
+            const Result wood = run({"export", "wood.omablend", "wooden/wood." + format, "--json"});
+            QCOMPARE(wood.code, 0);
+            QCOMPARE(canonical(wood.json().value(format).toString()), canonical(path("wooden/wood." + format)));
+            QCOMPARE(wood.json().value("missingImages").toArray().size(), 1);
+            QCOMPARE(wood.err.trimmed(), QString("Images that can't be read are left out: \"gone.png\"."));
+            QCOMPARE(QFileInfo::exists(path("wooden/textures/builtin-checker.png")), format == "usda");
+            QVERIFY(read(path("wooden/wood." + format)).contains("textures/builtin-checker.png"));
+            QDir(path("wooden")).removeRecursively();
+        }
+
         // Over the scene itself, never, whatever it is called.
-        for (const QString &name : {QString("model.glb"), QString("model.stl"), QString("model.usda")}) {
+        for (const QString &name : {QString("model.glb"), QString("model.stl"), QString("model.usda"), QString("model.usdz")}) {
             QVERIFY(write(path(name), scene));
             const Result over = run({"export", name, name, "--json"});
             QCOMPARE(over.code, 1);

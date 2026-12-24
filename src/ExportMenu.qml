@@ -12,7 +12,7 @@ Popup {
     property bool rightToLeft: false
     property int current: 0
 
-    // The chosen format, "obj", "glb", "stl" or "usda", for the window to export.
+    // The chosen format, "obj", "glb", "stl", "usda" or "usdz", for the window to export.
     signal chosen(string format)
 
     // From the moment it starts to open until it starts to close. `opened`
@@ -43,7 +43,8 @@ Popup {
         { format: "obj", name: "OBJ", detail: qsTr("Wavefront, with an .mtl for the colors") },
         { format: "glb", name: "glTF", detail: qsTr("One .glb, each object keeping its transform") },
         { format: "stl", name: "STL", detail: qsTr("One solid for 3D printing, Z up") },
-        { format: "usda", name: "USD", detail: qsTr("One .usda, each object under its parent") }
+        { format: "usda", name: "USD", detail: qsTr("One .usda, its images in a folder beside it") },
+        { format: "usdz", name: "USDZ", detail: qsTr("The same USD with its images in one file") }
     ]
 
     function openMenu() {

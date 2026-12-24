@@ -784,6 +784,57 @@ private slots:
         QCOMPARE(again.finish(), 0);
         QVERIFY(again.json().value("inWindow").toBool());
     }
+
+    // A socket's path can be no longer than some hundred letters, and an edit
+    // that found no window would change the file behind it.
+    void longPathsStillReachTheWindow_data() {
+        QTest::addColumn<int>("scene");
+        QTest::addColumn<int>("runtime"); // The length of its path.
+        QTest::addColumn<bool>("temporary");
+        QTest::newRow("a long scene path") << 3000 << 0 << false;
+        QTest::newRow("a long runtime folder") << 0 << 200 << false;
+        QTest::newRow("one just short enough") << 0 << 51 << false;
+        QTest::newRow("one just too long") << 0 << 52 << false;
+        QTest::newRow("a long temporary folder and no other") << 0 << 200 << true;
+    }
+    void longPathsStillReachTheWindow() {
+        QFETCH(int, scene);
+        QFETCH(int, runtime);
+        QFETCH(bool, temporary);
+        const auto deep = [](QString folder, int letters) {
+            for (; letters > 0; letters -= 100)
+                folder += '/' + QString(std::min(letters, 100), 'x');
+            return QDir().mkpath(folder) ? folder : QString();
+        };
+        const QString folder = deep(m_dir->path(), scene), meeting = deep(m_runtime->path(), runtime - int(m_runtime->path().size()) - 1);
+        QVERIFY(!folder.isEmpty() && !meeting.isEmpty());
+        const QByteArray before = qgetenv("TMPDIR");
+        const auto restore = qScopeGuard([&] { before.isNull() ? qunsetenv("TMPDIR") : qputenv("TMPDIR", before); });
+        if (temporary)
+            qunsetenv("XDG_RUNTIME_DIR");
+        qputenv(temporary ? "TMPDIR" : "XDG_RUNTIME_DIR", QFile::encodeName(meeting));
+
+        const QString file = folder + "/scene.omablend";
+        {
+            Backend backend;
+            backend.rename(backend.add("cube"), "A");
+            QVERIFY(backend.saveAs(file));
+        }
+        Open open(file);
+        open.backend.rename(open.backend.add("cube"), "Unsaved");
+        Run edit({"edit", file, "--json"}, addOp("B"));
+        QVERIFY2(edit.finish() == 0, edit.err.constData());
+        QVERIFY(edit.json().value("inWindow").toBool());
+        QCOMPARE(names(open.backend), (QStringList{"A", "Unsaved", "B"}));
+        QCOMPARE(namesIn(file), QStringList{"A"});
+        Run session({"session", "--json"});
+        QCOMPARE(session.finish(), 0);
+        QVERIFY(session.out.contains("scene.omablend"));
+        // Only this user's programs meet there.
+        QCOMPARE(QFileInfo(sceneRuntimeFolder()).permissions() & (QFile::ReadGroup | QFile::ReadOther | QFile::ExeOther), QFile::Permissions());
+        if (runtime)
+            QVERIFY(QDir(sceneRuntimeFolder()).removeRecursively());
+    }
 };
 
 QTEST_MAIN(LiveSessionTests)

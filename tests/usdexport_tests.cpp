@@ -4,7 +4,11 @@
 // where they are installed, OpenUSD's usdchecker looks at the same files, and
 // Blender opens one and is asked what it got.
 
+#include <QBuffer>
+#include <QDir>
 #include <QFile>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -22,8 +26,15 @@
 #include "attributes.h"
 #include "backend.h"
 #include "cuts.h"
+#include "depthoffield.h"
+#include "lightlevel.h"
 #include "meshedit.h"
+#include "sceneimage.h"
+#include "pathtrace.h"
 #include "sceneindex.h"
+#include "shownscene.h"
+#include "texcoords.h"
+#include "textureexport.h"
 #include "usdexport.h"
 
 namespace {
@@ -150,7 +161,7 @@ QString text(const QString &quoted) {
 }
 int width(const QString &type) {
     const QString one = type.chopped(2);
-    return one == "float2" || one == "texCoord2f" ? 2 : one == "float3" || one == "normal3f" || one == "point3f" ? 3 : one == "color4f" ? 4 : 1;
+    return one == "float2" || one == "texCoord2f" ? 2 : one == "float3" || one == "color3f" || one == "normal3f" || one == "point3f" ? 3 : one == "color4f" ? 4 : 1;
 }
 
 // A mesh with what it refers to under what it says itself.
@@ -176,8 +187,35 @@ QStringList problemsOf(const Stage &stage) {
         for (const QString &said : prim->metadata)
             if (said.startsWith("prepend references = ") && (!stage.at(target(said)) || stage.at(target(said))->type != prim->type))
                 wrong("refers to nothing");
+        for (auto field = prim->fields.cbegin(); field != prim->fields.cend(); ++field) {
+            if (!field.key().endsWith(".connect"))
+                continue;
+            const QString output = target(field->value);
+            const Prim *from = stage.at(output.section('.', 0, 0));
+            const Field given = from ? from->fields.value(output.section('.', 1)) : Field();
+            if (given.type.isEmpty())
+                wrong(field.key() + " leads nowhere");
+            else if (width(given.type + "[]") != width(field->type + "[]"))
+                wrong(field.key() + " gets what doesn't fit it");
+        }
         if (prim->type == "Material" && !stage.at(target(prim->fields.value("outputs:surface.connect").value).section('.', 0, 0)))
             wrong("no surface");
+        for (auto field = prim->fields.cbegin(); field != prim->fields.cend(); ++field) {
+            if (!field.key().endsWith(".timeSamples"))
+                continue;
+            if (!prim->fields.contains(field.key().chopped(12)))
+                wrong(field.key() + " has nothing at rest");
+            double last = -1;
+            static const QRegularExpression time("[{,] (-?\\d+): ");
+            for (auto found = time.globalMatch(field->value); found.hasNext();) {
+                const double next = found.next().captured(1).toDouble();
+                if (next <= last)
+                    wrong(field.key() + " goes back in time");
+                last = next;
+            }
+            if (last < 0)
+                wrong(field.key() + " has no times");
+        }
         if (prim->type != "Mesh")
             continue;
         const QHash<QString, Field> fields = meshFields(stage, *prim);
@@ -185,6 +223,8 @@ QStringList problemsOf(const Stage &stage) {
             const Prim *material = stage.at(target(fields.value("material:binding").value));
             if (!material || material->type != "Material" || !material->path.startsWith("/Scene/"))
                 wrong("no material");
+            else if (material->child("Coordinates") && !fields.contains("primvars:st"))
+                wrong("images with nothing to lie by");
         }
         const QVector<double> counts = numbers(fields.value("faceVertexCounts").value), corners = numbers(fields.value("faceVertexIndices").value),
                               points = numbers(fields.value("points").value), extent = numbers(fields.value("extent").value);
@@ -233,13 +273,42 @@ QStringList problemsOf(const Stage &stage) {
     return problems;
 }
 
+// A field's numbers at a time: between its samples if it has them, where a word
+// stays as it was, and otherwise as it is at rest.
+constexpr double atRest = -1e9;
+QVector<double> valueAt(const Prim *prim, const QString &name, double time = atRest) {
+    const auto read = [](const QString &value) {
+        return value.startsWith('"') ? QVector<double>{value == "\"invisible\"" ? 0.0 : 1.0} : numbers(value);
+    };
+    const QString samples = prim->fields.value(name + ".timeSamples").value;
+    if (samples.isEmpty() || time == atRest)
+        return read(prim->fields.value(name).value);
+    static const QRegularExpression sample("(-?\\d+): (\\([^)]*\\)|[^,}]+?)(?=,| })");
+    double last = 0;
+    QVector<double> value;
+    for (auto found = sample.globalMatch(samples); found.hasNext();) {
+        const auto one = found.next();
+        const double at = one.captured(1).toDouble();
+        const QVector<double> next = read(one.captured(2));
+        if (at <= time || value.isEmpty()) {
+            value = next, last = at;
+            continue;
+        }
+        if (!one.captured(2).startsWith('"'))
+            for (qsizetype i = 0; i < value.size(); ++i)
+                value[i] += (next[i] - value[i]) * std::max(0.0, time - last) / (at - last);
+        break;
+    }
+    return value;
+}
+
 // Where a prim is, by its own fields and those above it.
-QMatrix4x4 worldOf(const Prim *prim) {
+QMatrix4x4 worldOf(const Prim *prim, double time = atRest) {
     QMatrix4x4 world;
     for (; prim && prim->parent; prim = prim->parent) {
         const QString order = prim->fields.value("xformOpOrder").value;
         const auto field = [&](const char *name) {
-            const QVector<double> read = numbers(prim->fields.value(name).value);
+            const QVector<double> read = valueAt(prim, name, time);
             return read.size() == 3 ? QVector3D(float(read[0]), float(read[1]), float(read[2])) : QVector3D(qQNaN(), 0, 0);
         };
         QMatrix4x4 local;
@@ -365,6 +434,59 @@ QVector<SceneObject> everything() {
     return numbered(objects);
 }
 
+QByteArray contents(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// A .usdz taken apart, or what is wrong with it: read both by the list at its
+// end and by what stands before each file, as USD itself does.
+QString unpacked(const QByteArray &zip, QList<QPair<QString, QByteArray>> *files) {
+    files->clear();
+    const auto number = [&](qsizetype at, int bytes) {
+        qint64 value = 0;
+        for (int i = 0; i < bytes; ++i)
+            value |= qint64(uchar(at + i < zip.size() ? zip[at + i] : 0)) << (8 * i);
+        return value;
+    };
+    const qsizetype end = zip.size() - 22;
+    if (end < 0 || zip.mid(end, 4) != QByteArray("PK\5\6", 4) || number(end + 20, 2))
+        return "no end, or something after it";
+    const qint64 count = number(end + 10, 2), listed = number(end + 16, 4);
+    if (listed + number(end + 12, 4) != end)
+        return "the list isn't where it says";
+    qsizetype at = 0, entry = listed;
+    for (int i = 0; i < count; ++i) {
+        if (zip.mid(at, 4) != QByteArray("PK\3\4", 4) || zip.mid(entry, 4) != QByteArray("PK\1\2", 4))
+            return "a file that doesn't begin";
+        if (number(entry + 42, 4) != at)
+            return "a file isn't where the list has it";
+        // From the flags to the length of the name they are the same.
+        if (zip.mid(at + 6, 22) != zip.mid(entry + 8, 22))
+            return "the list says other things than the file";
+        if (number(at + 6, 2) || number(at + 8, 2) || number(at + 18, 4) != number(at + 22, 4))
+            return "flags, or something compressed";
+        const qint64 size = number(at + 18, 4), named = number(at + 26, 2), extra = number(at + 28, 2);
+        const QByteArray name = zip.mid(at + 30, named), data = zip.mid(at + 30 + named + extra, size);
+        if (extra && number(at + 32 + named, 2) + 4 != extra)
+            return "an extra field that is as long as it doesn't say";
+        if ((at + 30 + named + extra) % 64)
+            return name + " doesn't start at a multiple of 64";
+        quint32 sum = ~0u;
+        for (const char c : data) {
+            sum ^= uchar(c);
+            for (int bit = 0; bit < 8; ++bit)
+                sum = sum & 1 ? 0xedb88320u ^ (sum >> 1) : sum >> 1;
+        }
+        if (~sum != quint32(number(at + 14, 4)) || data.size() != size)
+            return name + " isn't what its checksum says";
+        *files << qMakePair(QString::fromLatin1(name), data);
+        at += 30 + named + extra + size;
+        entry += 46 + named;
+    }
+    return at == listed && entry == end ? QString() : QString("something between");
+}
+
 const Prim *primOf(const Stage &stage, const SceneObject &object, const QString &type = "Xform") {
     for (const Prim *prim : stage.prims) {
         const Prim *holds = type == "Xform" ? prim : prim->parent;
@@ -380,39 +502,92 @@ class UsdExportTests : public QObject {
 
     QTemporaryDir m_dir;
     int m_files = 0;
+    UsdStage m_stage; // What the files below are written with.
     QString m_lastPath;
 
-    // Writes the scene, and has it looked at by the reader here and by
-    // usdchecker, if there is one. Null, with why, if either minds.
-    std::unique_ptr<Stage> written(const QVector<SceneObject> &objects, QStringList *leftOut = nullptr) {
-        m_lastPath = m_dir.filePath(QStringLiteral("%1.usda").arg(++m_files));
-        QString detail;
-        if (!writeUsda(objects, m_lastPath, &detail, leftOut)) {
-            qWarning().noquote() << detail;
-            return nullptr;
-        }
-        QFile file(m_lastPath);
-        if (!file.open(QIODevice::ReadOnly))
-            return nullptr;
-        auto stage = readUsda(file.readAll());
-        const QStringList problems = problemsOf(*stage);
+    bool checked(const QString &path) {
+        const QString checker = QStandardPaths::findExecutable("usdchecker");
+        if (checker.isEmpty())
+            return true;
+        QProcess check;
+        check.setProcessChannelMode(QProcess::MergedChannels);
+        check.start(checker, {"--strict", path});
+        if (check.waitForFinished(60000) && check.exitStatus() == QProcess::NormalExit && check.exitCode() == 0)
+            return true;
+        qWarning().noquote() << check.readAll();
+        return false;
+    }
+    std::unique_ptr<Stage> looked(const QByteArray &layer, const std::function<bool(const QString &)> &has) {
+        auto stage = readUsda(layer);
+        QStringList problems = problemsOf(*stage);
+        for (const Prim *prim : stage->prims)
+            if (const QString file = prim->fields.value("inputs:file").value; !file.isEmpty() && !has(file.mid(1).chopped(1)))
+                problems << prim->path + " names no file: " + file;
         if (!problems.isEmpty()) {
             qWarning().noquote() << problems.mid(0, 20).join('\n');
             return nullptr;
         }
-        if (const QString checker = QStandardPaths::findExecutable("usdchecker"); !checker.isEmpty()) {
-            QProcess check;
-            check.setProcessChannelMode(QProcess::MergedChannels);
-            check.start(checker, {"--strict", m_lastPath});
-            if (!check.waitForFinished(60000) || check.exitStatus() != QProcess::NormalExit || check.exitCode() != 0) {
-                qWarning().noquote() << check.readAll();
-                return nullptr;
-            }
-        }
         return stage;
     }
 
+    // Writes the scene, and has it looked at by the reader here and by
+    // usdchecker, if there is one. Null, with why, if either minds.
+    std::unique_ptr<Stage> written(const QVector<SceneObject> &objects, QStringList *leftOut = nullptr) {
+        // A folder each, so the images of one aren't found by another.
+        const QString folder = m_dir.filePath(QString::number(++m_files));
+        m_lastPath = folder + "/scene.usda";
+        QString detail;
+        if (!QDir().mkpath(folder) || !writeUsd(objects, m_stage, m_lastPath, &detail, leftOut)) {
+            qWarning().noquote() << detail;
+            return nullptr;
+        }
+        auto stage = looked(contents(m_lastPath), [&](const QString &file) { return QFileInfo(folder + '/' + file).isFile(); });
+        return stage && checked(m_lastPath) ? std::move(stage) : nullptr;
+    }
+    // The same in one file, by its files' names and what is in them.
+    std::unique_ptr<Stage> packed(const QVector<SceneObject> &objects, QList<QPair<QString, QByteArray>> *files, QStringList *leftOut = nullptr) {
+        m_lastPath = m_dir.filePath(QStringLiteral("%1.usdz").arg(++m_files));
+        QString detail;
+        if (!writeUsd(objects, m_stage, m_lastPath, &detail, leftOut)) {
+            qWarning().noquote() << detail;
+            return nullptr;
+        }
+        const QString wrong = unpacked(contents(m_lastPath), files);
+        if (!wrong.isEmpty() || files->isEmpty() || files->first().first != "scene.usda") {
+            qWarning().noquote() << "not a .usdz:" << wrong;
+            return nullptr;
+        }
+        auto stage = looked(files->first().second, [&](const QString &file) {
+            return std::any_of(files->cbegin(), files->cend(), [&](const auto &one) { return "./" + one.first == file; });
+        });
+        return stage && checked(m_lastPath) ? std::move(stage) : nullptr;
+    }
+
+    // What Blender says of the file last written; empty, with why, if it
+    // can't read it.
+    QJsonObject blenderSays() {
+        const QString answer = m_dir.filePath("blender.json");
+        QProcess run;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("HOME", m_dir.path());
+        run.setProcessEnvironment(environment);
+        run.setProcessChannelMode(QProcess::MergedChannels);
+        run.start("blender", {"--background", "--factory-startup", "--python-exit-code", "1", "--python", QFINDTESTDATA("usd_blender.py"), "--",
+                            m_lastPath, answer});
+        const bool ended = run.waitForFinished(120000);
+        QFile file(answer);
+        if (!ended || run.exitCode() != 0 || !file.open(QIODevice::ReadOnly)) {
+            qWarning().noquote() << run.readAll();
+            return {};
+        }
+        const QJsonObject said = QJsonDocument::fromJson(file.readAll()).object();
+        file.remove();
+        return said;
+    }
+
 private slots:
+    void init() { m_stage = {}; }
+
     void theReaderSeesWhatIsWrong() {
         // What usdchecker lets pass, this must not.
         QByteArray good;
@@ -442,15 +617,10 @@ private slots:
         QVERIFY(stage);
         for (const SceneObject &object : objects) {
             const Prim *prim = primOf(*stage, object);
-            if (object.isCamera()) {
-                QVERIFY(!prim);
-                continue;
-            }
             QVERIFY2(prim, qPrintable(object.name));
             // Under its parent, or the scene.
             const Prim *above = object.parent ? primOf(*stage, objects[object.parent - 1]) : stage->at("/Scene");
             QCOMPARE(prim->parent, above);
-            // The light is only a place; the rest have their mesh.
             const Prim *mesh = primOf(*stage, object, "Mesh");
             QCOMPARE(bool(mesh), object.hasMesh());
             if (mesh)
@@ -707,14 +877,17 @@ private slots:
         QVERIFY(written(numbered({objectOf("Plain", "cube")}), &leftOut));
         QCOMPARE(leftOut, QStringList());
 
-        for (int row : {6, 7, 8, 9, 10})
-            objects[row].material.texture.image = "builtin:wood";
-        objects[3].tracks << Track{Channel::Position, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
+        // The lamp fades otherwise; a hole that moves stays where it was.
+        Modifier hole;
+        hole.type = Modifier::Boolean;
+        hole.with = objects[7].key;
+        objects[4].modifiers << hole;
+        objects[7].tracks << Track{Channel::Position, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
+        settleCuts(&objects);
         QVERIFY(written(objects, &leftOut));
-        // The shade moves with the lamp it hangs from.
-        QCOMPARE(leftOut, QStringList({"Lights are left out: \"Lamp\".", "Cameras are left out: \"Eye\".",
-                                       "Animation is left out; at rest in the file: \"Shade\".",
-                                       "Textures are left out; in their plain colour: \"In the mirror\", \"4 legs\", \"4 legs\" and 2 more.",
+        QCOMPARE(leftOut.size(), 5);
+        QVERIFY(leftOut[0].startsWith("Lamps fade faster in USD") && leftOut[0].endsWith(": \"Lamp\"."));
+        QCOMPARE(leftOut.mid(1), QStringList({"Cuts by or in what moves are as they are at rest: \"Shade\".",
                                        "USD's surface has no sheen; kept as custom properties, which other programs don't draw: \"Cup\".",
                                        "USD's surface has no subsurface; kept as custom properties, which other programs don't draw: \"Spoon\".",
                                        "USD has no place for values on edges but creases; attributes left out: \"wear\"."}));
@@ -728,6 +901,560 @@ private slots:
         QCOMPARE(stage->all("Material").size(), 1);
         QCOMPARE(stage->all("Xform").size(), 3);
         QVERIFY(apart(worldOf(primOf(*stage, objects[1], "Mesh")), modelOf(objects[1])) < 3e-6f);
+    }
+
+    // Images: each file's own bytes, whatever it is called.
+    QString image(const QString &name, const QColor &color, const char *format = "PNG") {
+        const QString path = m_dir.filePath(name);
+        QImage made(8, 4, QImage::Format_RGB32);
+        made.fill(color);
+        made.setPixelColor(0, 0, Qt::white);
+        return QDir().mkpath(QFileInfo(path).path()) && made.save(path, format) ? path : QString();
+    }
+    // Every way a texture can lie: a builtin with its maps, a mesh with its
+    // own coordinates as they are and turned, one mesh at two scales, images
+    // of every kind and one that isn't there.
+    QVector<SceneObject> textured() {
+        QVector<SceneObject> objects{objectOf("Wood", "cube", {0, 0, 0}, {}, {2, 0.5f, 1}), objectOf("Turned", "cylinder", {3, 0, 0}),
+                                     objectOf("Own", "mesh", {6, 0, 0}),                    objectOf("Own turned", "mesh", {9, 0, 0}),
+                                     objectOf("Small", "cube", {12, 0, 0}),                 objectOf("Large", "cube", {15, 0, 0}, {}, {3, 3, 3}),
+                                     objectOf("Large too", "cube", {20, 0, 0}, {}, {3, 3, 3}), objectOf("Lost", "sphere", {25, 0, 0}),
+                                     objectOf("Plain", "mesh", {30, 0, 0})};
+        const auto texture = [&](int row) -> SceneTexture & { return objects[row].material.texture; };
+        texture(0).image = "builtin:wood";
+        texture(1).image = "builtin:brick", texture(1).rotation = 30, texture(1).size = 0.7f;
+        texture(2).image = image("a/oak one.png", Qt::red);
+        texture(3).image = image("b/oak one.png", Qt::blue), texture(3).size = 2, texture(3).rotation = 90;
+        texture(3).normal = image("b/bump.jpg", QColor(128, 128, 255), "JPG");
+        for (int row : {4, 5, 6})
+            texture(row).image = image("b/\u6728 @(1).bmp", Qt::green, "BMP");
+        texture(7).image = m_dir.filePath("gone.png");
+        texture(7).roughness = image("b/rough.png", Qt::gray);
+        objects[2].mesh = marked();
+        objects[3].mesh = objects[8].mesh = objects[2].mesh;
+        objects[5].mesh = objects[6].mesh = objects[4].mesh;
+        objects[0].color = QColor("#ff8000");
+        objects[0].material.roughness = 0.4f;
+        return numbered(objects);
+    }
+
+    void texturesLieAsTheWindowHasThem() {
+        const QVector<SceneObject> objects = textured();
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QCOMPARE(leftOut, QStringList({"Images that can't be read are left out: \"gone.png\".",
+                                       "USD has no place for values on edges but creases; attributes left out: \"wear\"."}));
+        for (const SceneObject &object : objects) {
+            const auto fields = meshFields(*stage, *primOf(*stage, object, "Mesh"));
+            const Field st = fields.value("primvars:st");
+            QCOMPARE(st.type, QString("texCoord2f[]"));
+            QCOMPARE(st.metadata.last(), QString("interpolation = \"faceVarying\""));
+            TextureMapping mapping = textureMapping(object.kind, object.scale, object.material.texture);
+            if (!object.material.texture.isSet())
+                mapping.size = 1, mapping.rotation = 0;
+            const QVector<double> values = numbers(st.value);
+            qsizetype at = 0;
+            for (const auto &face : textureCoordinates(evaluatedMesh(object), mapping))
+                for (const QVector2D &corner : face) {
+                    QCOMPARE(float(values[at++]), corner.x());
+                    QCOMPARE(float(values[at++]), corner.y());
+                }
+            QCOMPARE(at, values.size());
+        }
+        // Those that lie alike share their mesh, a large one and a small one
+        // don't, and one's own coordinates as they are do with one untextured.
+        const auto shares = [&](int row) { return primOf(*stage, objects[row], "Mesh")->metadata.value(1); };
+        QVERIFY(!shares(5).isEmpty() && shares(5) == shares(6) && shares(4).isEmpty());
+        QVERIFY(!shares(2).isEmpty() && shares(2) == shares(8) && shares(3).isEmpty());
+
+        const auto node = [&](int row, const QString &name) {
+            return stage->at(target(primOf(*stage, objects[row], "Mesh")->fields.value("material:binding").value))->child(name);
+        };
+        const Prim *surface = node(0, "Surface"), *color = node(0, "Color"), *normal = node(0, "Normal"), *rough = node(0, "Roughness");
+        QVERIFY(surface && color && normal && rough);
+        QVERIFY(!surface->fields.contains("inputs:diffuseColor") && !surface->fields.contains("inputs:roughness"));
+        QCOMPARE(target(surface->fields.value("inputs:diffuseColor.connect").value), color->path + ".outputs:rgb");
+        QCOMPARE(target(surface->fields.value("inputs:roughness.connect").value), rough->path + ".outputs:r");
+        QCOMPARE(target(surface->fields.value("inputs:normal.connect").value), normal->path + ".outputs:rgb");
+        QCOMPARE(color->fields.value("inputs:file").value, QString("@./textures/builtin-wood.png@"));
+        QCOMPARE(color->fields.value("inputs:sourceColorSpace").value, QString("\"sRGB\""));
+        const QVector<double> scale = numbers(color->fields.value("inputs:scale").value);
+        QVERIFY(scale[0] == 1 && std::abs(scale[1] - 0.2158605) < 1e-5 && scale[2] == 0 && scale[3] == 1);
+        QCOMPARE(numbers(rough->fields.value("inputs:scale").value).first(), 0.4);
+        QCOMPARE(rough->fields.value("inputs:sourceColorSpace").value, QString("\"raw\""));
+        QCOMPARE(normal->fields.value("inputs:sourceColorSpace").value, QString("\"raw\""));
+        QCOMPARE(numbers(normal->fields.value("inputs:scale").value), QVector<double>({2, 2, 2, 1}));
+        QCOMPARE(numbers(normal->fields.value("inputs:bias").value), QVector<double>({-1, -1, -1, 0}));
+        for (const Prim *one : {color, normal, rough})
+            for (const char *way : {"inputs:wrapS", "inputs:wrapT"})
+                QCOMPARE(one->fields.value(way).value, QString("\"repeat\""));
+        // Without its colour image it keeps its other maps.
+        QVERIFY(!node(7, "Color") && node(7, "Roughness") && node(7, "Surface")->fields.contains("inputs:diffuseColor"));
+        QVERIFY(!node(8, "Coordinates"));
+
+        // The images are the ones named, their bytes as they were.
+        const QDir folder(QFileInfo(m_lastPath).path() + "/textures");
+        QCOMPARE(folder.entryList(QDir::Files).size(), 11);
+        QCOMPARE(contents(folder.filePath("oak_one.png")), contents(objects[2].material.texture.image));
+        QCOMPARE(contents(folder.filePath("oak_one-2.png")), contents(objects[3].material.texture.image));
+        QCOMPARE(contents(folder.filePath("bump.jpg")), contents(objects[3].material.texture.normal));
+        QCOMPARE(node(3, "Color")->fields.value("inputs:file").value, QString("@./textures/oak_one-2.png@"));
+        const QImage green(folder.filePath("_1_.png"));
+        QCOMPARE(green.pixelColor(4, 2), QColor(Qt::green));
+        QCOMPARE(QImage(folder.filePath("builtin-wood.png")).convertToFormat(QImage::Format_RGBA8888), sceneimage::load("builtin:wood"));
+    }
+
+    void imagesAreNeverWrittenOver() {
+        const QString folder = m_dir.filePath("mine");
+        QVERIFY(QDir().mkpath(folder + "/textures"));
+        QFile mine(folder + "/textures/oak_one.png");
+        QVERIFY(mine.open(QIODevice::WriteOnly) && mine.write("my own") == 6);
+        mine.close();
+        SceneObject wood = objectOf("Wood", "cube");
+        wood.material.texture.image = image("a/oak one.png", Qt::red);
+        const auto names = [&] { return QDir(folder + "/textures").entryList(QDir::Files); };
+        QString detail;
+        // Twice, and the second finds what the first wrote.
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(writeUsd(numbered({wood}), {}, folder + "/a.usda", &detail));
+            QCOMPARE(contents(mine.fileName()), QByteArray("my own"));
+            QCOMPARE(names(), QStringList({"oak_one-2.png", "oak_one.png"}));
+            QVERIFY(contents(folder + "/a.usda").contains("@./textures/oak_one-2.png@"));
+        }
+        // One that has changed is another image, and the old file keeps its own.
+        const QByteArray before = contents(folder + "/textures/oak_one-2.png");
+        wood.material.texture.image = image("a/oak one.png", Qt::yellow);
+        QVERIFY(writeUsd(numbered({wood}), {}, folder + "/b.usda", &detail));
+        QCOMPARE(contents(folder + "/textures/oak_one-2.png"), before);
+        QVERIFY(contents(folder + "/b.usda").contains("@./textures/oak_one-3.png@"));
+
+        // Where there is no room for the folder nothing is written, and why is
+        // said.
+        const QString full = m_dir.filePath("full");
+        QVERIFY(QDir().mkpath(full));
+        QFile inTheWay(full + "/textures");
+        QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+        QVERIFY(!writeUsd(numbered({wood}), {}, full + "/a.usda", &detail));
+        QVERIFY2(detail.contains("textures"), qPrintable(detail));
+        QVERIFY(!QFileInfo::exists(full + "/a.usda"));
+        // One without images makes no folder.
+        const QString plain = m_dir.filePath("plain");
+        QVERIFY(QDir().mkpath(plain));
+        QVERIFY(writeUsd(numbered({objectOf("Plain", "cube")}), {}, plain + "/a.usda", &detail));
+        QCOMPARE(QDir(plain).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList("a.usda"));
+    }
+
+    void aUsdzHoldsItAll() {
+        const QVector<SceneObject> objects = textured();
+        QVERIFY(written(objects));
+        const QByteArray beside = contents(m_lastPath);
+        QList<QPair<QString, QByteArray>> files;
+        QStringList leftOut;
+        QVERIFY(packed(objects, &files, &leftOut));
+        QVERIFY(leftOut.first().contains("gone.png"));
+        QCOMPARE(files.first().second, beside);
+        QCOMPARE(files.size(), 12);
+        for (const auto &[name, data] : files.mid(1)) {
+            QVERIFY2(name.startsWith("textures/"), qPrintable(name));
+            QCOMPARE(data, contents(m_dir.filePath(QString::number(m_files - 1)) + '/' + name));
+        }
+        // Nothing is left beside it, and the same scene is the same file.
+        const QByteArray first = contents(m_lastPath);
+        QVERIFY(packed(objects, &files));
+        QCOMPARE(contents(m_lastPath), first);
+        // Whatever the lengths of what is in it, all of it lies even.
+        for (int length = 1; length < 70; length += 5) {
+            QString detail;
+            SceneObject one = objectOf(QString(length, 'n'), "cube");
+            one.material.texture.image = "builtin:checker";
+            const QString path = m_dir.filePath("even.USDZ");
+            QVERIFY(writeUsd(numbered({one}), {}, path, &detail));
+            QCOMPARE(unpacked(contents(path), &files), QString());
+            QCOMPARE(files.size(), 2);
+        }
+        QVERIFY(packed({}, &files));
+        QCOMPARE(files.size(), 1);
+    }
+
+    void aPhotoIsTheRightWayUp() {
+        // Taken with the camera on its side: its left is what is up.
+        QImage lying(40, 20, QImage::Format_RGB32);
+        lying.fill(Qt::black);
+        for (int y = 0; y < 20; ++y)
+            for (int x = 0; x < 10; ++x)
+                lying.setPixelColor(x, y, Qt::white);
+        const QString path = m_dir.filePath("photo.jpg");
+        QBuffer buffer;
+        QVERIFY(buffer.open(QIODevice::WriteOnly) && lying.save(&buffer, "JPG"));
+        // Exif's one word for it, "Orientation" 6, after the first two bytes.
+        QByteArray bytes = buffer.data();
+        bytes.insert(2, QByteArray::fromHex("ffe10022457869660000" "4d4d002a00000008" "0001" "011200030000000100060000" "00000000"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size());
+        file.close();
+        QVERIFY(QImageReader(path).transformation() != QImageIOHandler::TransformationNone);
+        SceneObject wall = objectOf("Wall", "cube");
+        wall.material.texture.image = path;
+        QVERIFY(written(numbered({wall})));
+        const QImage upright(QFileInfo(m_lastPath).path() + "/textures/photo.png");
+        QCOMPARE(upright.size(), QSize(20, 40));
+        QVERIFY(upright.pixelColor(10, 2).lightness() > 200 && upright.pixelColor(10, 37).lightness() < 50);
+    }
+
+    // Lights and cameras.
+    QVector<SceneObject> lit() {
+        QVector<SceneObject> objects{objectOf("Floor", "plane", {0, 0, 0}, {}, {10, 1, 10}), objectOf("Sun", "sun", {0, 4, 0}, {-50, 20, 0}),
+                                     objectOf("Bulb", "point", {1, 3, 0}),                    objectOf("Beam", "spot", {0, 3, 2}, {-90, 0, 0}),
+                                     objectOf("Off", "point", {0, 2, 0}),                     objectOf("Eye", "camera", {0, 2, 6}, {-15, 0, 0}),
+                                     objectOf("Tall", "camera", {0, 9, 0}, {-90, 0, 0})};
+        objects[1].strength = 1.5f, objects[1].color = QColor("#ffcc88");
+        objects[2].strength = 4, objects[2].castsShadow = false;
+        objects[3].strength = 10, objects[3].spotAngle = 50;
+        objects[4].visible = false;
+        objects[5].fieldOfView = 40, objects[5].focus = 5, objects[5].blur = 0.02f, objects[5].activeCamera = true;
+        objects[6].fieldOfView = 90, objects[6].blur = 0.5f;
+        return numbered(objects);
+    }
+
+    void lightsShineAsBright() {
+        const QVector<SceneObject> objects = lit();
+        const auto stage = written(objects);
+        QVERIFY(stage);
+        const Prim *sun = primOf(*stage, objects[1], "DistantLight"), *bulb = primOf(*stage, objects[2], "SphereLight"),
+                   *beam = primOf(*stage, objects[3], "SphereLight"), *off = primOf(*stage, objects[4], "SphereLight");
+        QVERIFY(sun && bulb && beam && off);
+        const QList<const Prim *> lights{sun, bulb, beam, off};
+        for (int row = 1; row <= 4; ++row) {
+            const Prim *light = lights[row - 1];
+            QVERIFY(apart(worldOf(light), modelOf(objects[row])) < 1e-6f);
+            QCOMPARE(light->fields.value("inputs:normalize").value, QString("1"));
+            QCOMPARE(float(valueAt(light, "userProperties:omablend:strength")[0]), objects[row].strength);
+            // As UsdLux says it: the light a surface facing it gets, which a
+            // white one sends on by a pi-th.
+            const double intensity = valueAt(light, "inputs:intensity")[0], distance = std::sqrt(10.0);
+            const double sent = (light == sun ? intensity : intensity / (4 * distance * distance)) / M_PI;
+            QVERIFY(std::abs(sent / objects[row].strength - (light == sun ? 1 : 0.5)) < 1e-5);
+        }
+        const QVector<double> color = valueAt(sun, "inputs:color");
+        QVERIFY(color[0] == 1 && std::abs(color[1] - 0.6038273) < 1e-5 && std::abs(color[2] - 0.2462013) < 1e-5);
+        QCOMPARE(valueAt(sun, "inputs:angle")[0], 1.0);
+        QVERIFY(std::abs(valueAt(bulb, "inputs:radius")[0] - 0.05) < 1e-6);
+        QCOMPARE(bulb->metadata, QStringList("prepend apiSchemas = [\"ShadowAPI\"]"));
+        QCOMPARE(bulb->fields.value("inputs:shadow:enable").value, QString("0"));
+        QCOMPARE(beam->metadata, QStringList("prepend apiSchemas = [\"ShapingAPI\"]"));
+        QCOMPARE(valueAt(beam, "inputs:shaping:cone:angle")[0], 25.0);
+        QCOMPARE(valueAt(beam, "inputs:shaping:cone:softness")[0], 0.25);
+        QCOMPARE(off->fields.value("visibility").value, QString("\"invisible\""));
+        QVERIFY(!bulb->fields.contains("visibility"));
+    }
+
+    void camerasSeeTheSame() {
+        const QVector<SceneObject> objects = lit();
+        for (const float aspect : {16.0f / 9, 0.5f}) {
+            m_stage.aspect = aspect;
+            const auto stage = written(objects);
+            QVERIFY(stage);
+            for (int row : {5, 6}) {
+                const SceneObject &object = objects[row];
+                const Prim *camera = primOf(*stage, object, "Camera");
+                QVERIFY(camera && apart(worldOf(camera), modelOf(object)) < 1e-6f);
+                const auto value = [&](const char *name) { return valueAt(camera, name)[0]; };
+                const double high = value("verticalAperture"), length = value("focalLength");
+                QVERIFY(std::abs(value("horizontalAperture") / high - double(aspect)) < 1e-4);
+                QVERIFY(std::abs(2 * qRadiansToDegrees(std::atan(high / 2 / length)) - double(object.fieldOfView)) < 1e-3);
+                // As wide a lens, the length being in tenths of a unit.
+                QVERIFY(std::abs(length / 10 / value("fStop") - double(object.blur)) < 1e-5);
+                QVERIFY(std::abs(value("focusDistance") - focusOf(objects, object)) < 1e-4);
+                QCOMPARE(value("userProperties:omablend:renders"), row == 5 ? 1.0 : 0.0);
+            }
+        }
+    }
+
+    // OpenUSD's own renderer that follows UsdLux to the letter, and ours, over
+    // the same white floor.
+    void openUsdLightsItAsWeDo() {
+        if (!PathTrace::available())
+            QSKIP("Built without the traced render");
+        if (QStandardPaths::findExecutable("usdrecord").isEmpty())
+            QSKIP("usdrecord isn't installed");
+        SceneObject floor = objectOf("Floor", "plane", {}, {}, {16, 1, 16}), eye = objectOf("Eye", "camera", {0, 40, 0}, {-90, 0, 0});
+        floor.material.roughness = 1, floor.color = Qt::white;
+        eye.fieldOfView = 6;
+        const float met = std::sqrt(10.0f);
+        const QList<QPair<SceneObject, double>> lights{
+            // How much brighter it is there, by what usdexport.h says.
+            {objectOf("Sun", "sun", {}, {-90, 0, 0}), 1}, {objectOf("Slanted", "sun", {}, {-40, 70, 0}), 1},
+            {objectOf("Lamp", "point", {0, met, 0}), 1},  {objectOf("Low", "point", {0, 2, 0}), 1.75},
+            {objectOf("High", "point", {0, 8, 0}), 0.578}, {objectOf("Spot", "spot", {0, met, 0}, {-90, 0, 0}), 1},
+        };
+        for (auto [light, brighter] : lights) {
+            light.color = Qt::white;
+            light.strength = light.kind == "sun" ? 0.6f : light.position.y() > 4 ? 5.0f : light.position.y() < 3 ? 0.6f : 1.4f;
+            const QVector<SceneObject> objects = numbered({floor, eye, light});
+            m_stage.aspect = 1;
+            const auto stage = written(objects);
+            QVERIFY(stage);
+            Environment dark;
+            dark.strength = 0;
+            PathTrace::Settings settings;
+            settings.size = {32, 32}, settings.samples = 64, settings.passes = true, settings.denoise = false;
+            const PathTrace::Result ours = PathTrace::render(objects, objects[1], dark, settings);
+            QVERIFY2(ours.problem.isEmpty(), qPrintable(ours.problem));
+
+            const QString picture = m_dir.filePath("record.png");
+            QProcess record;
+            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+            environment.insert("HDEMBREE_USE_LIGHTING", "1");
+            environment.insert("HDEMBREE_USE_FACE_COLORS", "0");
+            environment.insert("HDEMBREE_AMBIENT_OCCLUSION_SAMPLES", "0");
+            environment.insert("HDEMBREE_SAMPLES_TO_CONVERGENCE", "1024");
+            environment.insert("HDEMBREE_RANDOM_NUMBER_SEED", "1");
+            environment.insert("QT_QPA_PLATFORM", "offscreen");
+            record.setProcessEnvironment(environment);
+            record.setProcessChannelMode(QProcess::MergedChannels);
+            QFile::remove(picture);
+            record.start("usdrecord", {"--disableGpu", "--renderer", "Embree", "--disableCameraLight", "--colorCorrectionMode", "disabled",
+                                       "--imageWidth", "32", "--camera", primOf(*stage, objects[1], "Camera")->path, m_lastPath, picture});
+            QVERIFY(record.waitForFinished(120000));
+            const QImage theirs(picture);
+            if (theirs.isNull())
+                QSKIP("usdrecord has no Embree here");
+            double us = 0, them = 0;
+            for (int y = 12; y < 20; ++y)
+                for (int x = 12; x < 20; ++x) {
+                    us += double(ours.passes.light[(y * 32 + x) * 4]) / 64;
+                    them += theirs.pixelColor(x, y).redF() / 64;
+                }
+            QVERIFY2(std::abs(them / us - brighter) < 0.05 * brighter, qPrintable(QString("%1: %2 here, %3 there").arg(light.name).arg(us).arg(them)));
+        }
+    }
+
+    // Keys.
+
+    // What moves in every way: a spin of two turns, a chain of parents, a lamp
+    // and a camera on them, what comes and goes, and colours of their own.
+    QVector<SceneObject> moving() {
+        QVector<SceneObject> objects{
+            objectOf("Base", "cube", {1, 0, 0}, {0, 10, 0}, {1, 2, 1}),       objectOf("Arm", "cube", {3, 1, 0}, {20, 0, 5}, {1, 1, 1}, 1),
+            objectOf("Hand", "sphere", {5, 1, 1}, {0, 0, 40}, {0.5f, 1, 1}, 2), objectOf("Lamp", "spot", {5, 2, 1}, {-90, 0, 0}, {1, 1, 1}, 3),
+            objectOf("Eye", "camera", {5, 3, 4}, {-20, 5, 0}, {1, 1, 1}, 1),  objectOf("Table", "cylinder", {-8, 0, 0}),
+            objectOf("Cup", "cylinder", {-8, 1, 0.4f}, {0, 33, 0}, {0.1f, 0.1f, 0.1f}, 6), objectOf("Blink", "cube", {0, 9, 0}),
+            objectOf("Stays", "cube", {0, 11, 0}, {}, {1, 1, 1}, 8),          objectOf("Painted", "cube", {0, 0, -9}),
+            objectOf("Alike", "cube", {3, 0, -9}),                            objectOf("Still", "cube", {7, 7, 7})};
+        const auto key = [&](int row, Channel channel, int frame, const QVector3D &value, Ease ease) {
+            QVERIFY(setKey(&objects[row].tracks, channel, frame, value, ease));
+        };
+        key(0, Channel::Position, 3, {1, 0, 0}, Ease::Smooth), key(0, Channel::Position, 20, {4, 3, -2}, Ease::Linear);
+        key(0, Channel::Rotation, 1, {0, 10, 0}, Ease::Smooth), key(0, Channel::Rotation, 30, {0, 730, 0}, Ease::Smooth);
+        key(1, Channel::Rotation, 5, {20, 0, 5}, Ease::Linear), key(1, Channel::Rotation, 25, {-200, 90, 170}, Ease::Linear);
+        key(2, Channel::Scale, 4, {0.5f, 1, 1}, Ease::Constant), key(2, Channel::Scale, 9, {2, 1, 1}, Ease::Linear), key(2, Channel::Scale, 14, {0, 1, 1}, Ease::Linear);
+        key(3, Channel::Strength, 3, {1, 0, 0}, Ease::Linear), key(3, Channel::Strength, 13, {11, 0, 0}, Ease::Linear);
+        key(3, Channel::Color, 3, {1, 1, 1}, Ease::Linear), key(3, Channel::Color, 13, {1, 0, 0}, Ease::Linear);
+        key(4, Channel::FieldOfView, 3, {50, 0, 0}, Ease::Linear), key(4, Channel::FieldOfView, 23, {20, 0, 0}, Ease::Linear);
+        key(4, Channel::Blur, 10, {0, 0, 0}, Ease::Linear), key(4, Channel::Blur, 20, {0.5f, 0, 0}, Ease::Linear);
+        key(5, Channel::Rotation, 3, {0, 0, 0}, Ease::Linear), key(5, Channel::Rotation, 30, {0, 360, 0}, Ease::Linear);
+        key(5, Channel::Position, 3, {-8, 0, 0}, Ease::Smooth), key(5, Channel::Position, 30, {-20, 4, 0}, Ease::Smooth);
+        for (int frame : {3, 12, 20})
+            key(7, Channel::Visible, frame, {frame == 12 ? 0.0f : 1.0f, 0, 0}, Ease::Constant);
+        key(9, Channel::Color, 3, {1, 1, 1}, Ease::Linear), key(9, Channel::Color, 30, {0, 0.5f, 1}, Ease::Linear);
+        key(9, Channel::Emission, 10, {0, 0, 0}, Ease::Linear), key(9, Channel::Emission, 20, {4, 0, 0}, Ease::Linear);
+        key(9, Channel::Roughness, 3, {0.1f, 0, 0}, Ease::Linear), key(9, Channel::Roughness, 8, {0.9f, 0, 0}, Ease::Linear);
+        objects[9].material.texture.image = "builtin:wood";
+        objects[9].materialId = objects[10].materialId = "shared";
+        objects[10].material = objects[9].material;
+        m_stage.timing = {3, 30, 25};
+        return numbered(objects);
+    }
+
+    static QString leafType(const SceneObject &object) {
+        return object.hasMesh() ? "Mesh" : object.isCamera() ? "Camera" : object.kind == "sun" ? "DistantLight" : "SphereLight";
+    }
+    static SceneObject at(SceneObject object, const Pose &pose) {
+        setPose(&object, pose);
+        return object;
+    }
+
+    void whatMovesIsRightAtEveryFrame() {
+        const QVector<SceneObject> objects = moving();
+        const auto stage = written(objects);
+        QVERIFY(stage);
+        for (const char *said : {"startTimeCode = 3", "endTimeCode = 30", "timeCodesPerSecond = 25", "framesPerSecond = 25"})
+            QVERIFY2(stage->metadata.contains(said), said);
+        for (int row = 0; row < objects.size(); ++row) {
+            const Prim *leaf = primOf(*stage, objects[row], leafType(objects[row]));
+            QVERIFY(leaf);
+            QVERIFY(apart(worldOf(leaf), modelOf(objects[row])) < 1e-5f);
+            for (int half = 6; half <= 60; ++half) {
+                const double time = half / 2.0;
+                if ((row == 2 || row == 3) && time == 8.5)
+                    continue; // It jumps there, and what hangs from it too.
+                const SceneObject shown = at(objects[row], shownPoses(objects, time)[row]);
+                const float off = apart(worldOf(leaf, time), modelOf(shown));
+                // Between frames USD goes the straight way, which is near by.
+                QVERIFY2(off < (half % 2 ? 0.12f : 4e-5f), qPrintable(QString("%1 at %2 by %3").arg(shown.name).arg(time).arg(off)));
+                if (half % 2)
+                    continue;
+                if (!shown.isCamera())
+                    QCOMPARE(leaf->fields.contains("visibility.timeSamples") ? valueAt(leaf, "visibility", time)[0] == 1 : true, shown.visible);
+                const auto near = [&](const Prim *prim, const char *name, const QVector3D &wanted, int count) {
+                    const QVector<double> values = valueAt(prim, name, time);
+                    for (int i = 0; i < count; ++i)
+                        if (std::abs(values.value(i, qQNaN()) - double(wanted[i])) > 1e-4 * std::max(1.0, std::abs(double(wanted[i]))))
+                            return false;
+                    return values.size() >= count;
+                };
+                const auto linear = [&](const QColor &color) {
+                    const auto one = [](double c) { return float(c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4)); };
+                    return QVector3D(one(color.redF()), one(color.greenF()), one(color.blueF()));
+                };
+                if (shown.isLight()) {
+                    QVERIFY(near(leaf, "inputs:color", linear(shown.color), 3));
+                    QVERIFY(near(leaf, "inputs:intensity", {float(20 * M_PI) * shown.strength, 0, 0}, 1));
+                }
+                if (shown.isCamera()) {
+                    const double length = valueAt(leaf, "focalLength", time)[0], high = valueAt(leaf, "verticalAperture")[0];
+                    QVERIFY(std::abs(2 * qRadiansToDegrees(std::atan(high / 2 / length)) - double(shown.fieldOfView)) < 1e-2);
+                    const double stop = valueAt(leaf, "fStop", time)[0];
+                    QVERIFY(shown.blur > 0 ? std::abs(length / 10 / stop - double(shown.blur)) < 1e-4 : stop == 0);
+                    const QVector<SceneObject> then = shownScene(objects, time);
+                    if (shown.blur > 0)
+                        QVERIFY(near(leaf, "focusDistance", {float(focusOf(then, then[row])), 0, 0}, 1));
+                }
+                if (row == 9) {
+                    const Prim *material = stage->at(target(leaf->fields.value("material:binding").value));
+                    const Prim *surface = material->child("Surface");
+                    QVERIFY(near(material->child("Color"), "inputs:scale", linear(shown.color), 3));
+                    QVERIFY(near(material->child("Roughness"), "inputs:scale", QVector3D(1, 1, 1) * shown.material.roughness, 3));
+                    QVERIFY(near(surface, "inputs:emissiveColor", linear(shown.color) * shown.material.emission, 3));
+                }
+            }
+        }
+        // One that shares the painted one's material doesn't change with it.
+        QVERIFY(primOf(*stage, objects[9], "Mesh")->fields.value("material:binding").value
+                != primOf(*stage, objects[10], "Mesh")->fields.value("material:binding").value);
+        // Only what changes has samples, and one carried along stays put.
+        const auto samples = [&](int row) {
+            QStringList names;
+            for (const Prim *prim : {primOf(*stage, objects[row]), primOf(*stage, objects[row], leafType(objects[row]))})
+                for (auto field = prim->fields.cbegin(); field != prim->fields.cend(); ++field)
+                    if (field.key().endsWith(".timeSamples"))
+                        names << field.key().section(':', -1).chopped(12);
+            names.sort();
+            return names;
+        };
+        QCOMPARE(samples(6), QStringList());
+        QCOMPARE(samples(8), QStringList());
+        QCOMPARE(samples(11), QStringList());
+        QCOMPARE(samples(5), QStringList({"rotateZXY", "translate"}));
+        QCOMPARE(samples(7), QStringList("visibility"));
+        QCOMPARE(primOf(*stage, objects[7], "Mesh")->fields.value("visibility.timeSamples").value,
+                 QString("{ 3: \"inherited\", 11: \"inherited\", 12: \"invisible\", 19: \"invisible\", 20: \"inherited\", 30: \"inherited\" }"));
+        // The spin is two whole turns, as keyed.
+        QVERIFY(valueAt(primOf(*stage, objects[0]), "xformOp:rotateZXY", 30)[1] > 729);
+
+        // Nothing moves, and there are no times at all.
+        const auto still = written(lit());
+        QVERIFY(still);
+        QVERIFY(std::none_of(still->metadata.cbegin(), still->metadata.cend(), [](const QString &said) { return said.contains("TimeCode"); }));
+    }
+
+    void familiesMoveAsOne() {
+        // Many made-up families, five deep, everything keyed anyhow.
+        QRandomGenerator random(11);
+        const auto among = [&](float low, float high) { return low + float(random.generateDouble()) * (high - low); };
+        QVector<SceneObject> objects;
+        for (int i = 0; i < 100; ++i) {
+            objects << objectOf("Part", i % 7 == 6 ? "point" : "cube", {among(-9, 9), among(-9, 9), among(-9, 9)},
+                                {among(-180, 180), among(-180, 180), among(-180, 180)}, i % 7 == 6 ? QVector3D(1, 1, 1) : QVector3D(among(0.2f, 3), among(0.2f, 3), -among(0.2f, 3)),
+                                i % 5 ? i : 0);
+            for (Channel channel : {Channel::Position, Channel::Rotation, Channel::Scale})
+                if (random.bounded(2) && (channel != Channel::Scale || i % 7 != 6))
+                    for (int k = 0; k < 3; ++k) {
+                        const float most = channel == Channel::Rotation ? 400.0f : 9.0f;
+                        const QVector3D value = channel == Channel::Scale ? QVector3D(among(0.2f, 3), among(0.2f, 3), among(0.2f, 3))
+                                                                          : QVector3D(among(-most, most), among(-most, most), among(-most, most));
+                        QVERIFY(setKey(&objects.last().tracks, channel, random.bounded(1, 13), value, Ease(random.bounded(3))));
+                    }
+        }
+        objects = numbered(objects);
+        m_stage.timing = {1, 12, 24};
+        const auto stage = written(objects);
+        QVERIFY(stage);
+        for (int frame = 1; frame <= 12; ++frame) {
+            const QVector<Pose> poses = shownPoses(objects, frame);
+            for (int row = 0; row < objects.size(); ++row) {
+                const float off = apart(worldOf(primOf(*stage, objects[row], leafType(objects[row])), frame), modelOf(at(objects[row], poses[row])));
+                QVERIFY2(off < 1e-4f, qPrintable(QString("%1 at %2 by %3").arg(row).arg(frame).arg(off)));
+            }
+        }
+    }
+
+    void blenderMovesAndLightsIt() {
+        if (QStandardPaths::findExecutable("blender").isEmpty())
+            QSKIP("Blender isn't installed");
+        const QMatrix4x4 upright(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
+        const auto check = [&](const QVector<SceneObject> &objects) {
+            QVERIFY(written(objects));
+            const QJsonObject said = blenderSays(), frames = said.value("frames").toObject();
+            const bool moves = isAnimated(objects);
+            if (moves)
+                QCOMPARE(frames.size(), m_stage.timing.last - m_stage.timing.first + 1);
+            for (int frame = moves ? m_stage.timing.first : 1; frame <= (moves ? m_stage.timing.last : 1); ++frame) {
+                const QJsonObject things = (moves ? frames.value(QString::number(frame)) : *frames.constBegin()).toObject();
+                const QVector<SceneObject> shown = shownScene(objects, frame);
+                const QVector<Pose> poses = shownPoses(objects, frame);
+                for (int row = 0; row < objects.size(); ++row) {
+                    const SceneObject object = at(objects[row], poses[row]);
+                    const QByteArray named = QString("%1 at %2").arg(object.name).arg(frame).toUtf8();
+                    const char *who = named.constData();
+                    const QJsonObject got = things.value(object.key).toObject();
+                    QVERIFY2(!got.isEmpty(), who);
+                    QMatrix4x4 world, wanted = upright * modelOf(object);
+                    for (int i = 0; i < 16; ++i)
+                        world(i / 4, i % 4) = float(got.value("world")[i / 4][i % 4].toDouble(qQNaN()));
+                    // A scale of nothing loses its turn on the way.
+                    if (object.scale.x() != 0)
+                        QVERIFY2(apart(world, wanted) < 1e-3f, who);
+                    const auto is = [&](const char *name, double value) {
+                        return std::abs(got.value(QLatin1String(name)).toDouble(qQNaN()) - value) < 1e-3 * std::max(1.0, std::abs(value));
+                    };
+                    if (object.isLight()) {
+                        const bool sun = object.kind == "sun";
+                        QCOMPARE(got.value("type").toString(), QString(sun ? "SUN" : object.kind == "spot" ? "SPOT" : "POINT"));
+                        // Watts: a lamp's are pi for each of ours over 4d². A
+                        // sun Blender takes for four times as bright as UsdLux
+                        // says; should that change, this is where it shows.
+                        // Its keys Blender doesn't read, nor those of materials
+                        // and of what is hidden.
+                        if (object.tracks.isEmpty())
+                            QVERIFY2(is("energy", (sun ? 4 * M_PI : 20 * M_PI * M_PI) * double(object.strength)), who);
+                        if (object.kind == "spot")
+                            QVERIFY2(is("angle", qDegreesToRadians(double(object.spotAngle))) && is("blend", 0.25), who);
+                    }
+                    if (object.isCamera()) {
+                        // Its film is as wide as the picture's longer side.
+                        const double lens = got.value("lens").toDouble(), film = got.value("film").toDouble();
+                        const double high = got.value("fit").toString() == "VERTICAL" ? film : film / double(m_stage.aspect);
+                        const double sees = 2 * qRadiansToDegrees(std::atan(high / 2 / lens));
+                        QVERIFY2(std::abs(sees - double(object.fieldOfView)) < 1e-2, qPrintable(named + QString(" sees %1").arg(sees).toUtf8()));
+                        QCOMPARE(got.value("blurs").toBool(), object.blur > 0);
+                        if (object.blur > 0) {
+                            QVERIFY2(is("focus", focusOf(shown, shown[row])), who);
+                            QVERIFY2(std::abs(lens / 1000 / got.value("stop").toDouble() - double(object.blur)) < 1e-3, who);
+                        }
+                    }
+                }
+            }
+        };
+        QVector<SceneObject> objects = lit();
+        objects[4].visible = true; // It passes over what is hidden.
+        for (const float aspect : {16.0f / 9, 0.5f}) {
+            m_stage.aspect = aspect;
+            check(objects);
+        }
+        m_stage = {};
+        check(moving());
     }
 
     void aChainOfParentsCanBeLong() {
@@ -745,7 +1472,7 @@ private slots:
         // Told to stop, it says so.
         QVERIFY(!sendUsda([](QByteArrayView) { return false; }, objects));
         QString detail;
-        QVERIFY(!writeUsda(objects, m_dir.filePath("nowhere/a.usda"), &detail));
+        QVERIFY(!writeUsd(objects, {}, m_dir.filePath("nowhere/a.usda"), &detail));
         QVERIFY(!detail.isEmpty());
         // Twice the same.
         QByteArray first, second;
@@ -769,23 +1496,11 @@ private slots:
     }
 
     void blenderReadsWhatWasWritten() {
-        const QString blender = QStandardPaths::findExecutable("blender");
-        if (blender.isEmpty())
+        if (QStandardPaths::findExecutable("blender").isEmpty())
             QSKIP("Blender isn't installed");
         const QVector<SceneObject> objects = everything();
         QVERIFY(written(objects));
-        const QString answer = m_dir.filePath("blender.json");
-        QProcess run;
-        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-        environment.insert("HOME", m_dir.path());
-        run.setProcessEnvironment(environment);
-        run.setProcessChannelMode(QProcess::MergedChannels);
-        run.start(blender, {"--background", "--factory-startup", "--python-exit-code", "1", "--python", QFINDTESTDATA("usd_blender.py"), "--",
-                            m_lastPath, answer});
-        QVERIFY(run.waitForFinished(120000));
-        QFile file(answer);
-        QVERIFY2(run.exitCode() == 0 && file.open(QIODevice::ReadOnly), run.readAll().constData());
-        const QJsonObject said = QJsonDocument::fromJson(file.readAll()).object();
+        const QJsonObject said = blenderSays();
         const QJsonObject meshes = said.value("meshes").toObject();
 
         // Blender is Z up.
@@ -876,6 +1591,47 @@ private slots:
         for (const QJsonValue &one : said.value("seen").toArray())
             shown << one.toString();
         QCOMPARE(shown, seen);
+    }
+
+    void blenderFindsTheImages() {
+        if (QStandardPaths::findExecutable("blender").isEmpty())
+            QSKIP("Blender isn't installed");
+        const QVector<SceneObject> objects = textured();
+        QList<QPair<QString, QByteArray>> files;
+        for (bool one : {false, true}) {
+            const auto stage = one ? packed(objects, &files) : written(objects);
+            QVERIFY(stage);
+            const QJsonObject meshes = blenderSays().value("meshes").toObject();
+            QCOMPARE(meshes.size(), objects.size());
+            for (const SceneObject &object : objects) {
+                const QJsonObject got = meshes.value(object.key).toObject();
+                const QJsonObject images = got.value("material").toObject().value("images").toObject();
+                const Prim *material = stage->at(target(primOf(*stage, object, "Mesh")->fields.value("material:binding").value));
+                int count = 0;
+                for (const auto &[input, name] : {qMakePair("Base Color", "Color"), qMakePair("Roughness", "Roughness"), qMakePair("Normal", "Normal")}) {
+                    const Prim *node = material->child(name);
+                    if (!node)
+                        continue;
+                    ++count;
+                    const QJsonObject image = images.value(input).toObject();
+                    QCOMPARE(image.value("file").toString(), node->fields.value("inputs:file").value.section('/', -1).chopped(1));
+                    QVERIFY(image.value("size")[0].toInt() > 0);
+                    QCOMPARE(image.value("space").toString(), QString(name == QString("Color") ? "sRGB" : "Non-Color"));
+                    QCOMPARE(image.value("by").toString(), QString("st"));
+                    QVERIFY(image.value("repeats").toBool());
+                    const QVector<double> scale = numbers(node->fields.value("inputs:scale").value);
+                    for (int part = 0; part < 3 && name != QString("Normal"); ++part)
+                        QVERIFY(std::abs(image.value("scale")[part].toDouble() - scale[part]) < 1e-5);
+                }
+                QCOMPARE(images.size(), count);
+                // Where they lie on it.
+                const QVector<double> st = numbers(meshFields(*stage, *primOf(*stage, object, "Mesh")).value("primvars:st").value);
+                const QJsonArray read = got.value("attributes").toObject().value("st").toObject().value("values").toArray();
+                QCOMPARE(read.size() * 2, st.size());
+                for (qsizetype i = 0; i < st.size(); ++i)
+                    QVERIFY(std::abs(read[i / 2][i % 2].toDouble(qQNaN()) - st[i]) < 1e-5);
+            }
+        }
     }
 };
 

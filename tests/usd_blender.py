@@ -32,6 +32,19 @@ def values(attribute):
     return [list(value) if hasattr(value, "__len__") else float(value) for value in read]
 
 
+def picture(node):
+    # The image behind an input, through whatever its numbers go by on the way:
+    # its file, how it is read, and what it is multiplied by.
+    found = {"scale": [1, 1, 1]}
+    while node.type != "TEX_IMAGE":
+        if node.type == "VECT_MATH":
+            found["scale"] = list(node.inputs[1].default_value)
+        node = next(entry for entry in node.inputs if entry.is_linked).links[0].from_node
+    lies = node.inputs["Vector"].links[0].from_node
+    return found | {"file": node.image.name, "size": list(node.image.size), "space": node.image.colorspace_settings.name,
+                    "repeats": node.extension == "REPEAT", "by": lies.uv_map}
+
+
 def material(slot):
     surface = next(node for node in slot.material.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
     read = {}
@@ -39,6 +52,8 @@ def material(slot):
                  "Transmission Weight", "Emission Color", "Emission Strength"):
         value = surface.inputs[name].default_value
         read[name] = list(value) if hasattr(value, "__len__") else value
+    read["images"] = {name: picture(surface.inputs[name].links[0].from_node) for name in ("Base Color", "Roughness", "Normal")
+                      if surface.inputs[name].is_linked}
     return read
 
 
@@ -65,5 +80,26 @@ for thing in bpy.context.scene.objects:
                     if crease and crease.data[edge.index].value > 0],
         "material": material(thing.material_slots[0]),
     }
+# Lights, cameras and places as time goes by.
+scene = bpy.context.scene
+frames = {}
+for frame in range(scene.frame_start, scene.frame_end + 1):
+    scene.frame_set(frame)
+    things = {}
+    for thing in scene.objects:
+        kind = {"LIGHT": "light", "CAMERA": "camera", "MESH": "mesh"}.get(thing.type)
+        if not kind:
+            continue
+        read = things[id_of(thing)] = {"world": [list(row) for row in thing.matrix_world]}
+        data = thing.data
+        if kind == "light":
+            read |= {"type": data.type, "energy": data.energy, "color": list(data.color), "shadow": data.use_shadow}
+            if data.type == "SPOT":
+                read |= {"angle": data.spot_size, "blend": data.spot_blend}
+        if kind == "camera":
+            fit = data.sensor_height if data.sensor_fit == "VERTICAL" else data.sensor_width
+            read |= {"lens": data.lens, "film": fit, "fit": data.sensor_fit, "near": data.clip_start, "far": data.clip_end,
+                     "blurs": data.dof.use_dof, "focus": data.dof.focus_distance, "stop": data.dof.aperture_fstop}
+    frames[frame] = things
 with open(target, "w") as out:
-    json.dump({"seen": seen, "meshes": meshes}, out)
+    json.dump({"seen": seen, "meshes": meshes, "frames": frames}, out)

@@ -192,7 +192,8 @@ void PortalFilePicker::exportStl(const QString &suggestedPath) {
 }
 
 void PortalFilePicker::exportUsd(const QString &suggestedPath) {
-    exportAs(suggestedPath, QStringLiteral("USD"), QStringLiteral("*.usda"), tr("Export USD"));
+    exportAs(suggestedPath, QStringLiteral("USD"), suggestedPath.endsWith(u".usdz") ? QStringLiteral("*.usdz") : QStringLiteral("*.usda"),
+             tr("Export USD"));
 }
 
 void PortalFilePicker::exportAs(const QString &suggestedPath, const QString &kind, const QString &pattern,

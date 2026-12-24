@@ -6,7 +6,8 @@
 // Where Omablend's running programs meet over one scene: a folder only this
 // user can read, under XDG_RUNTIME_DIR (or the temp folder where there is
 // none), with a lock and a socket per scene, named by a hash of the scene's
-// real path so every way of naming a file finds the same ones.
+// real path so every way of naming a file finds the same ones. Where that
+// folder's own path is too long for a socket, a short one in /tmp stands in.
 
 // The folder, made if it isn't there; empty when it can't be made, or
 // belongs to someone else.

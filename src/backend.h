@@ -796,7 +796,8 @@ public:
     // stlexport.h. Like exportObj, never over the scene's own file.
     Q_INVOKABLE bool exportGltf(const QString &path);
     Q_INVOKABLE bool exportStl(const QString &path);
-    // USD as text, .usda; see usdexport.h. leftOut() says what isn't in it.
+    // USD, as a .usda or a .usdz by the path's ending; see usdexport.h.
+    // leftOut() says what isn't in it.
     Q_INVOKABLE bool exportUsd(const QString &path);
     // Adds the objects of a Wavefront OBJ file to the scene, as one undo
     // step, and selects the last; see objimport.h. A file it refuses
@@ -814,6 +815,7 @@ public:
     Q_INVOKABLE void chooseExportGltf();
     Q_INVOKABLE void chooseExportStl();
     Q_INVOKABLE void chooseExportUsd();
+    Q_INVOKABLE void chooseExportUsdz();
     Q_INVOKABLE void chooseImportObj();
 
     // Lights and cameras.
@@ -1284,8 +1286,8 @@ private:
     QString m_imageFolder;
     std::shared_ptr<HeldImages> m_held;
     QList<int> m_textureIds;
-    // What an "export" through the dialog writes: "obj", "glb", "stl"
-    // or "usda".
+    // What an "export" through the dialog writes: "obj", "glb", "stl",
+    // "usda" or "usdz".
     QString m_exportFormat = QStringLiteral("obj");
     bool m_importing = false;
     // The notice: faces an import dropped, and the file's name.

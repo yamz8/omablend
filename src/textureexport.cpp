@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QSaveFile>
 
 #include "sceneimage.h"
@@ -51,8 +52,9 @@ QByteArray embeddedImage(const QString &path, QString *mime) {
     if (!sceneimage::isBuiltin(path) && (suffix == "png" || suffix == "jpg" || suffix == "jpeg")) {
         const QByteArray bytes = fileBytes(path);
         // A file named .png that is really something else is re-encoded.
+        // So is a photo that says which way up it goes, as others don't heed it.
         const bool isPng = bytes.startsWith("\x89PNG"), isJpeg = bytes.startsWith("\xff\xd8");
-        if (isPng || isJpeg) {
+        if ((isPng || isJpeg) && QImageReader(path).transformation() == QImageIOHandler::TransformationNone) {
             *mime = isPng ? "image/png" : "image/jpeg";
             return bytes;
         }
@@ -95,6 +97,11 @@ QString placeImage(const QString &path, const QString &folder, QSet<QString> *ta
         taken->insert(name);
         return name;
     }
+    return placeBytes(name, bytes, folder, taken, detail);
+}
+
+QString placeBytes(const QString &name, const QByteArray &bytes, const QString &folder, QSet<QString> *taken, QString *detail) {
+    const QDir dir(folder);
     const QString base = QFileInfo(name).completeBaseName(), suffix = QFileInfo(name).suffix();
     for (int n = 1;; ++n) {
         const QString candidate = n == 1 ? name : QString("%1-%2.%3").arg(base).arg(n).arg(suffix);
