@@ -69,6 +69,8 @@ Popup {
             keys: [
                 { keys: "Space", action: qsTr("Add an object") },
                 { keys: "Shift+D", action: qsTr("Duplicate the selection") },
+                { keys: "Alt+D", action: qsTr("Make linked copies, changed together") },
+                { keys: "Alt+U", action: qsTr("Make a linked copy its own") },
                 { keys: "Delete", action: qsTr("Remove the selection") },
                 { keys: "↓", action: qsTr("Select the next object") },
                 { keys: "↑", action: qsTr("Select the previous object") },

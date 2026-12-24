@@ -136,6 +136,8 @@ edit mode, which holds the frame still.
 | --- | --- |
 | `Space` | Add an object |
 | `Shift+D` | Duplicate the selection |
+| `Alt+D` | Make linked copies: a change to the shape or material of one changes all |
+| `Alt+U` | Give a linked copy a shape and material of its own |
 | `Delete` | Remove the selection |
 | `↓` / `↑` | Select the next / previous object |
 | `Tab` | Edit the active object's mesh |

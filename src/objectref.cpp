@@ -24,8 +24,14 @@ int byName(const QVector<SceneObject> &objects, const QString &name, QString *er
     }
     if (count == 1)
         return found;
+    // A lasting id, which nothing else begins like but a name that does.
+    if (count == 0 && name.startsWith('#'))
+        for (int row = 0; row < objects.size(); ++row)
+            if (objects[row].key == QStringView(name).mid(1))
+                return row;
     if (error)
-        *error = count == 0 ? QString("No object is named \"%1\".").arg(name)
+        *error = count == 0 && name.startsWith('#') ? QString("No object has the id \"%1\".").arg(name.mid(1))
+               : count == 0 ? QString("No object is named \"%1\".").arg(name)
                             : QString("%1 objects are named \"%2\" (at %3): name one by its place in the list.")
                                   .arg(count)
                                   .arg(name, placesOf(objects, name));

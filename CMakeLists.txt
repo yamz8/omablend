@@ -72,6 +72,12 @@ target_link_libraries(attribute_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME attribute_tests COMMAND attribute_tests)
 set_tests_properties(attribute_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Lasting ids, and meshes and materials that objects share.
+add_executable(sharing_tests tests/sharing_tests.cpp)
+target_link_libraries(sharing_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME sharing_tests COMMAND sharing_tests)
+set_tests_properties(sharing_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Unwrapping: many shapes, each laid flat and looked over.
 add_executable(unwrap_tests tests/unwrap_tests.cpp)
 target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)

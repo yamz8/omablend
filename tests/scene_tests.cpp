@@ -52,18 +52,6 @@ QByteArray read(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-// The scene's objects without their ids, which are the running app's. A
-// parent is an id too, so it becomes its row, counting from 1 (0 is none):
-// two scenes then compare equal however each numbered its objects.
-QVector<SceneObject> withoutIds(QVector<SceneObject> objects) {
-    const QVector<int> parents = parentRows(objects);
-    for (qsizetype row = 0; row < objects.size(); ++row) {
-        objects[row].id = 0;
-        objects[row].parent = parents[row] + 1;
-    }
-    return objects;
-}
-
 // A cube one unit across with its middle at `middle`, in its own space.
 PolyMesh cubeAt(const QVector3D &middle) {
     PolyMesh mesh = makePrimitive("cube");
@@ -720,14 +708,14 @@ private slots:
 
         const QJsonObject root = QJsonDocument::fromJson(read(path)).object();
         QCOMPARE(root.value("format").toString(), QString("omablend"));
-        QCOMPARE(root.value("version").toInt(), 2);
+        QCOMPARE(root.value("version").toInt(), 3);
         // Floats are written as the shortest decimal that reads back the same.
         QVERIFY(read(path).contains("0.1,"));
 
         Backend other;
         other.add("cube");
         QVERIFY(other.open(path));
-        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(sameScene(other.objects(), backend.objects()));
         QCOMPARE(other.filePath(), path);
         QVERIFY(!other.dirty());
         QVERIFY(!other.canUndo());
@@ -750,11 +738,11 @@ private slots:
         const QJsonArray objects = QJsonDocument::fromJson(read(path)).object().value("objects").toArray();
         QVERIFY(!objects[0].toObject().contains("visible"));
         QCOMPARE(objects[1].toObject().value("visible"), QJsonValue(false));
-        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 2);
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 3);
 
         Backend other;
         QVERIFY(other.open(path));
-        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(sameScene(other.objects(), backend.objects()));
         QVERIFY(other.objects()[0].visible);
         QVERIFY(!other.objects()[1].visible);
         QVERIFY(!other.dirty());
@@ -815,7 +803,7 @@ private slots:
         QTest::newRow("another format") << QByteArray(R"({"format": "blend", "version": 1, "objects": []})") << int(SceneError::NotAScene);
         QTest::newRow("no version") << QByteArray(R"({"format": "omablend", "objects": []})") << int(SceneError::NotAScene);
         QTest::newRow("version 0") << QByteArray(R"({"format": "omablend", "version": 0, "objects": []})") << int(SceneError::NotAScene);
-        QTest::newRow("newer version") << QByteArray(R"({"format": "omablend", "version": 3, "objects": []})") << int(SceneError::NewerVersion);
+        QTest::newRow("newer version") << QByteArray(R"({"format": "omablend", "version": 4, "objects": []})") << int(SceneError::NewerVersion);
         QTest::newRow("no objects") << QByteArray(R"({"format": "omablend", "version": 1})") << int(SceneError::NotAScene);
         QTest::newRow("unknown kind") << scene(QByteArray(cube).replace("\"cube\"", "\"teapot\"")) << int(SceneError::UnknownKind);
         QTest::newRow("no kind") << scene(QByteArray(cube).replace("\"kind\"", "\"sort\"")) << int(SceneError::BadField);
@@ -1369,19 +1357,20 @@ private slots:
         QVERIFY(!second.contains("emission") && !second.contains("shading"));
         QCOMPARE(third.value("emission").toDouble(), 2.5);
         QCOMPARE(third.value("shading").toString(), QString("smooth"));
-        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 2);
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 3);
 
         Backend other;
         QVERIFY(other.open(path));
-        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(sameScene(other.objects(), backend.objects()));
         QVERIFY(!other.dirty());
         QCOMPARE(other.get(other.objects()[1].id).value("roughness").toFloat(), 0.15f);
     }
 
     void plainScenesAreWrittenAsBefore() {
         // A scene of plain objects, as written before there were materials,
-        // opens and saves again byte for byte, and naming the defaults is
-        // the same as leaving them out.
+        // opens and saves again with nothing added but the ids of version 3
+        // and the mesh moved to the root, and naming the defaults is the
+        // same as leaving them out.
         QTemporaryDir dir;
         const QByteArray before = R"({
     "format": "omablend",
@@ -1415,7 +1404,17 @@ private slots:
         QVERIFY(backend.open(path));
         QVERIFY(backend.objects().first().material.isDefault());
         QVERIFY(backend.saveAs(dir.filePath("again.omablend")));
-        QCOMPARE(read(dir.filePath("again.omablend")), before);
+        const SceneObject &plane = backend.storedObjects().first();
+        const QByteArray after = QByteArray("{\n    \"format\": \"omablend\",\n    \"meshes\": {\n        \"MESH\": {\n"
+                                            "            \"faces\": [\n                [0, 1, 2, 3]\n            ],\n"
+                                            "            \"vertices\": [\n                [-0.5, 0, 0.5],\n                [0.5, 0, 0.5],\n"
+                                            "                [0.5, 0, -0.75],\n                [-0.5, 0, -0.5]\n            ]\n        }\n    },\n"
+                                            "    \"objects\": [\n        {\n            \"color\": \"#b8bcc4\",\n            \"id\": \"KEY\",\n"
+                                            "            \"kind\": \"plane\",\n            \"mesh\": \"MESH\",\n            \"name\": \"Plane\",\n"
+                                            "            \"position\": [0, 0, 0],\n            \"rotation\": [0, 0, 0],\n            \"scale\": [1, 1, 1]\n"
+                                            "        }\n    ],\n    \"version\": 3\n}\n")
+                                     .replace("MESH", plane.meshId.toUtf8()).replace("KEY", plane.key.toUtf8());
+        QCOMPARE(read(dir.filePath("again.omablend")), after);
 
         QByteArray named = before;
         named.replace(R"("name": "Plane",)", R"("name": "Plane", "metallic": 0, "roughness": 0.6, "emission": 0, "shading": "auto",)");
@@ -1423,7 +1422,7 @@ private slots:
         QVERIFY(backend.open(path));
         QVERIFY(backend.objects().first().material.isDefault());
         QVERIFY(backend.saveAs(dir.filePath("again.omablend")));
-        QCOMPARE(read(dir.filePath("again.omablend")), before);
+        QCOMPARE(read(dir.filePath("again.omablend")), after);
     }
 
     void shadingChoosesTheNormals() {
@@ -1855,12 +1854,12 @@ private slots:
         QVERIFY(!objects[0].toObject().contains("parent"));
         QCOMPARE(objects[1].toObject().value("parent"), QJsonValue(0));
         QCOMPARE(objects[2].toObject().value("parent"), QJsonValue(1));
-        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 2);
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object().value("version").toInt(), 3);
 
         Backend other;
         other.add("cone");
         QVERIFY(other.open(path));
-        QCOMPARE(withoutIds(other.objects()), withoutIds(backend.objects()));
+        QVERIFY(sameScene(other.objects(), backend.objects()));
         QVERIFY(other.objects()[0].id != body);
         QCOMPARE(other.parentOf(other.objects()[2].id), other.objects()[1].id);
         QVERIFY(!other.dirty());

@@ -35,6 +35,7 @@ Result render(const QVector<SceneObject> &, const SceneObject &, const Environme
 
 #include "depthoffield.h"
 #include "envprobe.h"
+#include "likemeshes.h"
 #include "picking.h"
 #include "sceneimage.h"
 #include "studioprobe.h"
@@ -260,15 +261,37 @@ private:
     bool m_srgb = false;
 };
 
+// The triangles of one mesh. In the scene's own space for most bodies; one
+// with many copies is held once in its object's space, with a tree of its
+// own that every copy points to.
+struct Form {
+    std::vector<V3> points, normals, tangents, binormals;
+    std::vector<QVector2D> texcoords;
+    std::vector<quint32> indices;
+    RTCScene tree = nullptr;
+    // Whether it is open, so has no inside: -1 until it is asked.
+    int open = -1;
+    Form() = default;
+    ~Form() {
+        if (tree)
+            rtcReleaseScene(tree);
+    }
+    Form(const Form &) = delete;
+    Form &operator=(const Form &) = delete;
+};
+
 struct Body {
+    std::shared_ptr<const Form> form;
+    // A copy's place, for directions and for normals: columns.
+    bool copy = false;
+    V3 way[3], upright[3];
+    V3 directed(V3 v) const { return copy ? way[0] * v.x + way[1] * v.y + way[2] * v.z : v; }
+    V3 turned(V3 n) const { return copy ? unit(upright[0] * n.x + upright[1] * n.y + upright[2] * n.z) : n; }
     V3 color, glow;
     float metallic = 0, roughness = 0.6f, transmission = 0, ior = 1.5f;
     // An open sheet of glass has no inside, so it doesn't bend light.
     bool thin = false;
     Map image, normal, rough;
-    std::vector<V3> normals, tangents, binormals;
-    std::vector<QVector2D> texcoords;
-    std::vector<quint32> indices;
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
@@ -452,7 +475,9 @@ struct Passing {
 };
 void skipPassed(const RTCFilterFunctionNArguments *args) {
     const auto *passing = reinterpret_cast<const Passing *>(args->context);
-    if (RTCHitN_geomID(args->hit, args->N, 0) == passing->body && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
+    const unsigned copy = RTCHitN_instID(args->hit, args->N, 0, 0);
+    const unsigned body = copy == RTC_INVALID_GEOMETRY_ID ? RTCHitN_geomID(args->hit, args->N, 0) : copy;
+    if (body == passing->body && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
         args->valid[0] = 0;
 }
 
@@ -504,6 +529,7 @@ public:
             problem = "Embree could not start.";
             return;
         }
+        countCopies(shown);
         bool sceneLit = false;
         for (const SceneObject &object : shown) {
             if (!object.visible)
@@ -567,10 +593,7 @@ private:
             m_lamps.push_back(lamp);
     }
 
-    void addBody(const SceneObject &object) {
-        const PolyMesh mesh = evaluatedMesh(object);
-        if (mesh.isEmpty())
-            return;
+    static TextureMapping mappingOf(const SceneObject &object) {
         const SceneTexture &texture = object.material.texture;
         TextureMapping mapping;
         mapping.kind = object.kind;
@@ -578,11 +601,117 @@ private:
         mapping.size = texture.tileSize();
         mapping.rotation = texture.rotation;
         mapping.upright = texture.upright();
-        const Mesh triangles = texture.isSet() ? triangulateTextured(mesh, drawnShading(object), mapping)
-                                               : triangulate(mesh, drawnShading(object));
+        return mapping;
+    }
+    int likeOf(const SceneObject &object, const PolyMesh &mesh) {
+        return m_like.numberOf(mesh, drawnShading(object),
+                               object.material.texture.isSet() ? std::optional(mappingOf(object)) : std::nullopt);
+    }
+
+    // How many objects have each mesh, to know which is worth holding once.
+    void countCopies(const QVector<SceneObject> &shown) {
+        for (const SceneObject &object : shown) {
+            if (!object.visible || !object.hasMesh())
+                continue;
+            const size_t like = size_t(likeOf(object, evaluatedMesh(object)));
+            m_users.resize(std::max(m_users.size(), like + 1));
+            ++m_users[like];
+        }
+        m_forms.resize(m_users.size());
+    }
+
+    // The mesh's triangles, moved to where place puts them, or where they
+    // are in the object with none; null when it has none.
+    std::shared_ptr<Form> formOf(const SceneObject &object, const PolyMesh &mesh, const QMatrix4x4 *place, const Body &body) {
+        const Mesh triangles = object.material.texture.isSet() ? triangulateTextured(mesh, drawnShading(object), mappingOf(object))
+                                                               : triangulate(mesh, drawnShading(object));
         if (triangles.indices.isEmpty())
+            return nullptr;
+        auto form = std::make_shared<Form>();
+        const size_t count = size_t(triangles.positions.size());
+        form->points.reserve(count);
+        form->normals.reserve(count);
+        for (qsizetype i = 0; i < qsizetype(count); ++i) {
+            form->points.push_back(from(place ? place->map(triangles.positions[i]) : triangles.positions[i]));
+            form->normals.push_back(place ? body.turned(from(triangles.normals[i])) : from(triangles.normals[i]));
+        }
+        form->indices.assign(triangles.indices.cbegin(), triangles.indices.cend());
+        if (!triangles.texcoords.isEmpty()) {
+            form->texcoords.assign(triangles.texcoords.cbegin(), triangles.texcoords.cend());
+            for (qsizetype i = 0; i < qsizetype(count); ++i) {
+                form->tangents.push_back(from(place ? place->mapVector(triangles.tangents[i]) : triangles.tangents[i]));
+                form->binormals.push_back(from(place ? place->mapVector(triangles.binormals[i]) : triangles.binormals[i]));
+            }
+        }
+        return form;
+    }
+
+    // The form's triangles for Embree, or null without the memory for them.
+    RTCGeometry trianglesOf(const Form &form) {
+        RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_TRIANGLE);
+        auto *vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
+                                                                      3 * sizeof(float), form.points.size()));
+        auto *indices = static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
+                                                                       3 * sizeof(quint32), form.indices.size() / 3));
+        if (!vertices || !indices) {
+            rtcReleaseGeometry(geometry);
+            problem = "There wasn't enough memory for the scene's meshes.";
+            return nullptr;
+        }
+        for (size_t i = 0; i < form.points.size(); ++i)
+            vertices[3 * i] = form.points[i].x, vertices[3 * i + 1] = form.points[i].y, vertices[3 * i + 2] = form.points[i].z;
+        std::copy(form.indices.cbegin(), form.indices.cend(), indices);
+        rtcCommitGeometry(geometry);
+        return geometry;
+    }
+
+    void addBody(const SceneObject &object) {
+        const PolyMesh mesh = evaluatedMesh(object);
+        if (mesh.isEmpty())
             return;
+        const SceneTexture &texture = object.material.texture;
+        const QMatrix4x4 place = objectTransform(object);
+        const QMatrix3x3 upright = place.normalMatrix();
         Body body;
+        body.copy = true;
+        for (int axis = 0; axis < 3; ++axis) {
+            body.way[axis] = {place(0, axis), place(1, axis), place(2, axis)};
+            body.upright[axis] = {upright(0, axis), upright(1, axis), upright(2, axis)};
+        }
+        // Copies held once are found through a second tree, which takes the
+        // ray a little longer, so it is for what would fill the memory: the
+        // copies past the first adding a hundred thousand corners. One that
+        // is flattened to nothing can't be turned back, and is held whole.
+        constexpr qsizetype manyCorners = 100000;
+        const size_t like = size_t(likeOf(object, mesh));
+        const float size = std::abs(dot(cross(body.way[0], body.way[1]), body.way[2]));
+        const float full = length(body.way[0]) * length(body.way[1]) * length(body.way[2]);
+        const bool once = (m_users[like] - 1) * mesh.vertices.size() >= manyCorners && full > 0 && size > 1e-6f * full;
+        std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, mesh, once ? nullptr : &place, body);
+        if (!form)
+            return;
+        RTCGeometry geometry = nullptr;
+        if (once) {
+            if (!form->tree) {
+                RTCGeometry triangles = trianglesOf(*form);
+                if (!triangles)
+                    return;
+                form->tree = rtcNewScene(m_embree.device);
+                rtcAttachGeometry(form->tree, triangles);
+                rtcReleaseGeometry(triangles);
+                rtcSetSceneFlags(form->tree, RTC_SCENE_FLAG_ROBUST);
+                rtcCommitScene(form->tree);
+                m_forms[like] = form;
+            }
+            geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE);
+            rtcSetGeometryInstancedScene(geometry, form->tree);
+            rtcSetGeometryTimeStepCount(geometry, 1);
+            rtcSetGeometryTransform(geometry, 0, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, place.constData());
+            rtcCommitGeometry(geometry);
+        } else if (!(geometry = trianglesOf(*form))) {
+            return;
+        }
+        body.copy = once;
         body.color = linear(object.color);
         body.glow = body.color * object.material.emission;
         body.metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
@@ -590,7 +719,9 @@ private:
         body.transmission = std::clamp(object.material.transmission, 0.0f, 1.0f) * (1 - body.metallic);
         body.ior = std::clamp(object.material.ior, SurfaceMaterial::minIor, SurfaceMaterial::maxIor);
         if (body.transmission > 0) {
-            body.thin = !closed(mesh);
+            if (form->open < 0)
+                form->open = !closed(mesh);
+            body.thin = form->open;
             m_glass = true;
         }
         if (texture.isSet()) {
@@ -598,49 +729,16 @@ private:
             body.normal = Map(texture.normalMap(), false);
             body.rough = Map(texture.roughnessMap(), false);
         }
-        const QMatrix4x4 place = objectTransform(object);
-        const QMatrix3x3 upright = place.normalMatrix();
-        const auto turned = [&](const QVector3D &n) {
-            return unit({upright(0, 0) * n.x() + upright(0, 1) * n.y() + upright(0, 2) * n.z(),
-                         upright(1, 0) * n.x() + upright(1, 1) * n.y() + upright(1, 2) * n.z(),
-                         upright(2, 0) * n.x() + upright(2, 1) * n.y() + upright(2, 2) * n.z()});
-        };
-        RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_TRIANGLE);
-        const size_t count = size_t(triangles.positions.size());
-        auto *vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
-                                                                      3 * sizeof(float), count));
-        auto *indices = static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
-                                                                       3 * sizeof(quint32), size_t(triangles.indices.size() / 3)));
-        if (!vertices || !indices) {
-            rtcReleaseGeometry(geometry);
-            problem = "There wasn't enough memory for the scene's meshes.";
-            return;
-        }
-        std::vector<V3> points;
-        points.reserve(count);
-        body.normals.reserve(count);
-        for (size_t i = 0; i < count; ++i) {
-            const V3 p = from(place.map(triangles.positions[qsizetype(i)]));
-            points.push_back(p);
-            vertices[3 * i] = p.x, vertices[3 * i + 1] = p.y, vertices[3 * i + 2] = p.z;
-            body.normals.push_back(turned(triangles.normals[qsizetype(i)]));
-        }
-        std::copy(triangles.indices.cbegin(), triangles.indices.cend(), indices);
-        body.indices.assign(triangles.indices.cbegin(), triangles.indices.cend());
-        if (!triangles.texcoords.isEmpty()) {
-            body.texcoords.assign(triangles.texcoords.cbegin(), triangles.texcoords.cend());
-            for (size_t i = 0; i < count; ++i) {
-                body.tangents.push_back(from(place.mapVector(triangles.tangents[qsizetype(i)])));
-                body.binormals.push_back(from(place.mapVector(triangles.binormals[qsizetype(i)])));
-            }
-        }
-        rtcCommitGeometry(geometry);
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
         rtcReleaseGeometry(geometry);
-        if (largest(body.glow) > 0)
-            for (size_t i = 0; i + 2 < body.indices.size(); i += 3) {
-                const V3 a = points[body.indices[i]];
-                GlowTriangle triangle{a, points[body.indices[i + 1]] - a, points[body.indices[i + 2]] - a, {}, int(m_bodies.size())};
+        if (largest(body.glow) > 0) {
+            const auto point = [&](size_t corner) {
+                const V3 p = form->points[form->indices[corner]];
+                return once ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
+            };
+            for (size_t i = 0; i + 2 < form->indices.size(); i += 3) {
+                const V3 a = point(i);
+                GlowTriangle triangle{a, point(i + 1) - a, point(i + 2) - a, {}, int(m_bodies.size())};
                 const V3 square = cross(triangle.ab, triangle.ac);
                 const float area = length(square) / 2;
                 if (area <= 0)
@@ -649,6 +747,12 @@ private:
                 m_glows.push_back(triangle);
                 m_glowPicker.add(area * luminance(body.glow));
             }
+        }
+        // Embree has the points of one held where it is, and nothing else
+        // asks for them.
+        if (!once)
+            std::vector<V3>().swap(form->points);
+        body.form = std::move(form);
         m_bodies.push_back(std::move(body));
     }
 
@@ -720,6 +824,7 @@ private:
         ray.ray.dir_x = way.x, ray.ray.dir_y = way.y, ray.ray.dir_z = way.z;
         ray.ray.tnear = 0, ray.ray.tfar = infinite, ray.ray.mask = unsigned(-1);
         ray.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+        ray.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
         if (past) {
             Passing passing;
             rtcInitRayQueryContext(&passing.context);
@@ -736,33 +841,36 @@ private:
         Hit hit;
         if (ray.hit.geomID == RTC_INVALID_GEOMETRY_ID)
             return hit;
-        const Body &body = m_bodies[ray.hit.geomID];
-        hit.body = int(ray.hit.geomID);
+        const unsigned number = ray.hit.instID[0] == RTC_INVALID_GEOMETRY_ID ? ray.hit.geomID : ray.hit.instID[0];
+        const Body &body = m_bodies[number];
+        const Form &form = *body.form;
+        hit.body = int(number);
         hit.triangle = ray.hit.primID;
         hit.distance = ray.ray.tfar;
         hit.point = origin + way * ray.ray.tfar;
-        const quint32 *corner = &body.indices[3 * size_t(ray.hit.primID)];
+        const quint32 *corner = &form.indices[3 * size_t(ray.hit.primID)];
         const float u = ray.hit.u, v = ray.hit.v, w = 1 - u - v;
-        hit.flat = unit({ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z});
+        // A copy's is in its object's space.
+        hit.flat = unit(body.turned({ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z}));
         if (dot(hit.flat, way) > 0)
             hit.flat = -hit.flat;
-        hit.normal = unit(body.normals[corner[0]] * w + body.normals[corner[1]] * u + body.normals[corner[2]] * v);
+        hit.normal = unit(body.turned(form.normals[corner[0]]) * w + body.turned(form.normals[corner[1]]) * u + body.turned(form.normals[corner[2]]) * v);
         // Seen from behind, a surface faces the ray all the same.
         const bool behind = dot(hit.normal, hit.flat) < 0;
         hit.color = body.color, hit.glow = body.glow;
         hit.metallic = body.metallic, hit.roughness = body.roughness;
         hit.transmission = body.transmission, hit.ior = body.ior;
         hit.inside = behind;
-        if (!body.texcoords.empty()) {
-            const QVector2D at = body.texcoords[corner[0]] * w + body.texcoords[corner[1]] * u + body.texcoords[corner[2]] * v;
+        if (!form.texcoords.empty()) {
+            const QVector2D at = form.texcoords[corner[0]] * w + form.texcoords[corner[1]] * u + form.texcoords[corner[2]] * v;
             if (body.image.isSet())
                 hit.color *= body.image.at(at.x(), at.y());
             if (body.rough.isSet())
                 hit.roughness *= body.rough.at(at.x(), at.y()).x;
             if (body.normal.isSet()) {
                 const V3 bump = body.normal.at(at.x(), at.y()) * 2 - V3{1, 1, 1};
-                const V3 t = body.tangents[corner[0]] * w + body.tangents[corner[1]] * u + body.tangents[corner[2]] * v;
-                const V3 b = body.binormals[corner[0]] * w + body.binormals[corner[1]] * u + body.binormals[corner[2]] * v;
+                const V3 t = body.directed(form.tangents[corner[0]] * w + form.tangents[corner[1]] * u + form.tangents[corner[2]] * v);
+                const V3 b = body.directed(form.binormals[corner[0]] * w + form.binormals[corner[1]] * u + form.binormals[corner[2]] * v);
                 if (dot(t, t) > 0 && dot(b, b) > 0)
                     hit.normal = unit(unit(t) * bump.x + unit(b) * bump.y + hit.normal * std::max(0.05f, bump.z));
             }
@@ -1067,6 +1175,9 @@ private:
     Settings m_settings;
     EmbreeScene m_embree;
     std::vector<Body> m_bodies;
+    LikeMeshes m_like;
+    std::vector<int> m_users;
+    std::vector<std::shared_ptr<Form>> m_forms;
     std::vector<Lamp> m_lamps;
     std::vector<GlowTriangle> m_glows;
     Picker m_glowPicker;

@@ -11,6 +11,7 @@
 #include <cmath>
 
 #include "gltfanim.h"
+#include "likemeshes.h"
 #include "sceneimage.h"
 #include "textureexport.h"
 #include "meshes.h"
@@ -72,6 +73,14 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
     QHash<QString, int> materialOf;
     bool emissiveStrength = false;
     bool glass = false;
+    // Objects with the same geometry share its accessors, and those with the
+    // same material too share the whole mesh.
+    struct Geometry {
+        int positions = -1, normals = -1, texcoords = -1, indices = -1, vertices = 0, triangles = 0;
+    };
+    LikeMeshes like;
+    QVector<Geometry> geometries;
+    QHash<QPair<int, int>, int> meshOf;
 
     // A buffer view over what was just appended to the buffer.
     // An image's view has no target.
@@ -128,62 +137,69 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
         // A mesh's own coordinates go along whether or not it has a texture,
         // for the next program to use, and as they are when it has none.
         const PolyMesh shape = evaluatedMesh(object);
-        const Mesh mesh = colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false) >= 0
-                                                                     || textureFor(texture.roughnessMap(), true) >= 0))
-                              ? triangulateTextured(shape, drawnShading(object),
-                                                    textureMapping(object.kind, object.scale, texture))
-                              : triangulate(shape, drawnShading(object));
-        if (!mesh.indices.isEmpty()) {
-            const int vertexCount = int(mesh.positions.size());
-            qsizetype from = bin.size();
-            QVector3D low = mesh.positions.first(), high = low;
-            for (const QVector3D &p : mesh.positions) {
-                append(&bin, p.x());
-                append(&bin, p.y());
-                append(&bin, p.z());
-                low = QVector3D(std::min(low.x(), p.x()), std::min(low.y(), p.y()), std::min(low.z(), p.z()));
-                high = QVector3D(std::max(high.x(), p.x()), std::max(high.y(), p.y()), std::max(high.z(), p.z()));
-            }
-            accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
-                                     {"count", vertexCount}, {"type", "VEC3"},
-                                     {"min", toArray(low)}, {"max", toArray(high)}};
-            const int positions = int(accessors.size() - 1);
-
-            // glTF wants unit normals; a face with no area has none, so it
-            // gets one that points up rather than a zero.
-            from = bin.size();
-            for (QVector3D n : mesh.normals) {
-                n = n.lengthSquared() > 1e-12f ? n.normalized() : QVector3D(0, 1, 0);
-                append(&bin, n.x());
-                append(&bin, n.y());
-                append(&bin, n.z());
-            }
-            accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
-                                     {"count", vertexCount}, {"type", "VEC3"}};
-            const int normals = int(accessors.size() - 1);
-
-            // glTF's V runs down the image, the window's up it. Tangents are
-            // left to the viewer, which works them out from these as glTF
-            // asks (MikkTSpace), in its own convention.
-            int texcoords = -1;
-            if (!mesh.texcoords.isEmpty()) {
-                from = bin.size();
-                for (const QVector2D &uv : mesh.texcoords) {
-                    append(&bin, uv.x());
-                    append(&bin, 1 - uv.y());
+        std::optional<TextureMapping> mapping;
+        if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false) >= 0
+                                                                     || textureFor(texture.roughnessMap(), true) >= 0)))
+            mapping = textureMapping(object.kind, object.scale, texture);
+        const int kind = like.numberOf(shape, drawnShading(object), mapping);
+        if (kind == geometries.size()) {
+            geometries << Geometry();
+            const Mesh mesh = mapping ? triangulateTextured(shape, drawnShading(object), *mapping) : triangulate(shape, drawnShading(object));
+            if (!mesh.indices.isEmpty()) {
+                const int vertexCount = int(mesh.positions.size());
+                qsizetype from = bin.size();
+                QVector3D low = mesh.positions.first(), high = low;
+                for (const QVector3D &p : mesh.positions) {
+                    append(&bin, p.x());
+                    append(&bin, p.y());
+                    append(&bin, p.z());
+                    low = QVector3D(std::min(low.x(), p.x()), std::min(low.y(), p.y()), std::min(low.z(), p.z()));
+                    high = QVector3D(std::max(high.x(), p.x()), std::max(high.y(), p.y()), std::max(high.z(), p.z()));
                 }
                 accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
-                                         {"count", vertexCount}, {"type", "VEC2"}};
-                texcoords = int(accessors.size() - 1);
+                                         {"count", vertexCount}, {"type", "VEC3"},
+                                         {"min", toArray(low)}, {"max", toArray(high)}};
+                const int positions = int(accessors.size() - 1);
+
+                // glTF wants unit normals; a face with no area has none, so it
+                // gets one that points up rather than a zero.
+                from = bin.size();
+                for (QVector3D n : mesh.normals) {
+                    n = n.lengthSquared() > 1e-12f ? n.normalized() : QVector3D(0, 1, 0);
+                    append(&bin, n.x());
+                    append(&bin, n.y());
+                    append(&bin, n.z());
+                }
+                accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
+                                         {"count", vertexCount}, {"type", "VEC3"}};
+                const int normals = int(accessors.size() - 1);
+
+                // glTF's V runs down the image, the window's up it. Tangents are
+                // left to the viewer, which works them out from these as glTF
+                // asks (MikkTSpace), in its own convention.
+                int texcoords = -1;
+                if (!mesh.texcoords.isEmpty()) {
+                    from = bin.size();
+                    for (const QVector2D &uv : mesh.texcoords) {
+                        append(&bin, uv.x());
+                        append(&bin, 1 - uv.y());
+                    }
+                    accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
+                                             {"count", vertexCount}, {"type", "VEC2"}};
+                    texcoords = int(accessors.size() - 1);
+                }
+
+                from = bin.size();
+                for (quint32 index : mesh.indices)
+                    append(&bin, index);
+                accessors << QJsonObject{{"bufferView", view(from, ElementArrayBuffer)}, {"componentType", UnsignedInt},
+                                         {"count", int(mesh.indices.size())}, {"type", "SCALAR"}};
+                const int indices = int(accessors.size() - 1);
+                geometries.last() = {positions, normals, texcoords, indices, vertexCount, int(mesh.indices.size() / 3)};
             }
-
-            from = bin.size();
-            for (quint32 index : mesh.indices)
-                append(&bin, index);
-            accessors << QJsonObject{{"bufferView", view(from, ElementArrayBuffer)}, {"componentType", UnsignedInt},
-                                     {"count", int(mesh.indices.size())}, {"type", "SCALAR"}};
-            const int indices = int(accessors.size() - 1);
-
+        }
+        if (const Geometry &geometry = geometries[kind]; geometry.indices >= 0) {
+            const int texcoords = geometry.texcoords;
             const QColor color = object.color.toRgb();
             const SurfaceMaterial &surface = object.material;
             const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false) : -1;
@@ -242,18 +258,24 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                 found = materialOf.insert(key, int(materials.size() - 1));
             }
 
-            QJsonObject attributes{{"POSITION", positions}, {"NORMAL", normals}};
-            if (texcoords >= 0)
-                attributes.insert("TEXCOORD_0", texcoords);
-            meshes << QJsonObject{{"name", object.name},
-                                  {"primitives", QJsonArray{QJsonObject{
-                                                     {"attributes", attributes},
-                                                     {"indices", indices},
-                                                     {"material", *found},
-                                                     {"mode", Triangles}}}}};
-            node.insert("mesh", int(meshes.size() - 1));
-            counted.vertices += vertexCount;
-            counted.triangles += int(mesh.indices.size() / 3);
+            const auto made = meshOf.constFind({kind, *found});
+            if (made == meshOf.constEnd()) {
+                QJsonObject attributes{{"POSITION", geometry.positions}, {"NORMAL", geometry.normals}};
+                if (texcoords >= 0)
+                    attributes.insert("TEXCOORD_0", texcoords);
+                meshes << QJsonObject{{"name", object.name},
+                                      {"primitives", QJsonArray{QJsonObject{
+                                                         {"attributes", attributes},
+                                                         {"indices", geometry.indices},
+                                                         {"material", *found},
+                                                         {"mode", Triangles}}}}};
+                meshOf.insert({kind, *found}, int(meshes.size() - 1));
+                node.insert("mesh", int(meshes.size() - 1));
+            } else {
+                node.insert("mesh", *made);
+            }
+            counted.vertices += geometry.vertices;
+            counted.triangles += geometry.triangles;
         }
         roots << int(nodes.size());
         nodes << node;

@@ -409,5 +409,21 @@
   "Focus distance": "Focus distance",
   "Focus on %1": "Focus on %1",
   "To focus on an object, select it, then Shift-click the camera.": "To focus on an object, select it, then Shift-click the camera.",
-  "Focus (automatic)": "Focus (automatic)"
+  "Focus (automatic)": "Focus (automatic)",
+  "Make linked copies, changed together": "Make linked copies, changed together",
+  "Make a linked copy its own": "Make a linked copy its own",
+  "Make its own": "Make its own",
+  "Saved in the new format. The scene as it was is kept as %1.": "Saved in the new format. The scene as it was is kept as %1.",
+  "Shares its shape and material with %n others.": {
+    "one": "Shares its shape and material with %n other.",
+    "other": "Shares its shape and material with %n others."
+  },
+  "Shares its shape with %n others.": {
+    "one": "Shares its shape with %n other.",
+    "other": "Shares its shape with %n others."
+  },
+  "Shares its material with %n others.": {
+    "one": "Shares its material with %n other.",
+    "other": "Shares its material with %n others."
+  }
 }

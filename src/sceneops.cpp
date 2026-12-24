@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 #include "agentcommands.h"
 #include "attributejson.h"
@@ -66,6 +67,7 @@ enum class Type {
     Sizes,        // [number, ...], none below 0.
     Faces,        // A side's name, or a list of face numbers.
     Edges,        // "sharp", a side's name, or a list of [a, b].
+    Share,        // mesh, material or both.
     Combine,      // union, difference or intersection.
     AttributeOn,  // point, edge, face or corner.
     AttributeType,
@@ -88,6 +90,8 @@ struct OpSpec {
 };
 
 const double lastFrame = Timing::maxFrame;
+// The most copies one operation makes.
+constexpr int maxCopies = 10000;
 
 Field objectField() { return {"object", Type::Ref, 0, 0, "the object, by index or name"}; }
 Field objectsField() { return {"objects", Type::Refs, 0, 0, "several objects, instead of object"}; }
@@ -251,8 +255,16 @@ const QVector<OpSpec> &specs() {
                       {objectField(), objectsField(),
                        {"name", Type::Text, 0, 0, "the copy's; more copies are numbered after it"},
                        {"offset", Type::Vec3, 0, 0, "copy i is moved i × offset, keys too; default [0, 0, 0]"},
-                       {"count", Type::Whole, 1, maxArrayCount, "how many copies, default 1"}},
+                       {"count", Type::Whole, 1, maxCopies, "how many copies, default 1"},
+                       {"linked", Type::Bool, 0, 0, "true: the copies share the object's mesh and material, so changing either on one changes it on all; default false"}},
                       "{\"op\": \"duplicate\", \"object\": \"Chair\", \"offset\": [1.5, 0, 0], \"count\": 3}"};
+        ops << OpSpec{"link", "Have objects use another's mesh and material, which they then share: a change to one changes all.",
+                      {objectField(), objectsField(), {"to", Type::Ref, 0, 0, "required: the object whose they take"},
+                       {"share", Type::Share, 0, 0, "default both"}},
+                      "{\"op\": \"link\", \"objects\": [\"Chair 2\", \"Chair 3\"], \"to\": \"Chair\"}"};
+        ops << OpSpec{"unlink", "Give objects a mesh and material of their own again, as they are now.",
+                      {objectField(), objectsField(), {"share", Type::Share, 0, 0, "which, default both"}},
+                      "{\"op\": \"unlink\", \"object\": \"Chair 3\", \"share\": \"material\"}"};
         ops << OpSpec{"parent", "Link objects to a parent; nothing moves, moving the parent carries them.",
                       {objectField(), objectsField(), {"parent", Type::Ref, 0, 0, "required"}},
                       "{\"op\": \"parent\", \"objects\": [\"Leg\", \"Lamp\"], \"parent\": \"Top\"}"};
@@ -420,6 +432,7 @@ QString typeText(const Field &field) {
     case Type::Sizes: return "[number, ...]";
     case Type::Faces: return sideNames().join("|") + " or [face, ...]";
     case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
+    case Type::Share: return "both|mesh|material";
     case Type::Combine: return "difference|union|intersection";
     case Type::AttributeOn: return "point|edge|face|corner";
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
@@ -683,6 +696,8 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
                 }))
             || fail("sharp, a side (" + sideNames().join(", ") + ") or a list of edges [a, b] by their vertices' numbers");
     }
+    case Type::Share:
+        return QStringList{"both", "mesh", "material"}.contains(value.toString()) || fail("both, mesh or material");
     case Type::Combine: {
         BooleanKind kind;
         return booleanFromName(value.toString(), &kind) || fail("difference, union or intersection");
@@ -1018,7 +1033,8 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"import", "file"},
-             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"}})
+             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
+             {"link", "to"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
             return false;
@@ -1232,18 +1248,22 @@ struct Run {
     Backend &backend;
 
     const QVector<SceneObject> &stored() const { return backend.storedObjects(); }
-    int rowOf(int id) const {
-        for (int row = 0; row < stored().size(); ++row)
-            if (stored()[row].id == id)
-                return row;
-        return -1;
-    }
+    int rowOf(int id) const { return backend.rowOf(id); }
     const SceneObject &object(int id) const { return stored()[rowOf(id)]; }
     // The object as shown at the current frame.
     const SceneObject &shownObject(int id) const { return backend.objects()[rowOf(id)]; }
     int first() const { return backend.firstFrame(); }
 
     int resolve(const QJsonValue &reference, const QString &field, QString *error) const {
+        // The usual case, found without reading every name.
+        if (reference.isString()) {
+            const QString text = reference.toString();
+            const QList<int> named = backend.named(text);
+            if (named.size() == 1)
+                return named.first();
+            if (const int id = named.isEmpty() && text.startsWith('#') ? backend.withKey(text.mid(1)) : -1; id > 0)
+                return id;
+        }
         QString why;
         const int row = resolveObject(stored(), reference, &why);
         if (row >= 0)
@@ -1418,7 +1438,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     // A value given with no frame is the stored one, exactly; in a scene
     // with keys the window's setters would take it back through any
     // animated parent's carry at the frame shown, so it goes in directly.
-    const bool direct = !hasFrame && (rest || isAnimated(run.stored()));
+    const bool direct = !hasFrame && (rest || backend.animated());
 
     // Where each object goes, worked out for all of them before any moves,
     // so a parent and its child in one list each end where asked.
@@ -1715,7 +1735,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     const QVector3D nudge(0.5f, 0, 0.5f);
     for (int id : ids) {
         for (int i = 1; i <= count; ++i) {
-            const int copy = backend.duplicate(id);
+            const int copy = op.value("linked").toBool() ? backend.duplicateLinked(id) : backend.duplicate(id);
             if (copy < 0) {
                 *error = QString("%1 couldn't be copied").arg(nameOf(run.object(id)));
                 return false;
@@ -2028,21 +2048,30 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
                 return false;
             }
         outcome->ids = ids;
+        // Objects that share a mesh are changed together by the first of them.
+        QHash<QString, QJsonObject> done;
         if (name == "unwrap") {
             QJsonArray reports;
             for (int id : std::as_const(ids)) {
-                QJsonObject report;
-                if (!unwrapObject(backend, SceneObject(run.object(id)), op, &report, error))
-                    return false;
-                reports << report;
+                const SceneObject object = run.object(id);
+                if (!done.contains(object.meshId)) {
+                    QJsonObject report;
+                    if (!unwrapObject(backend, object, op, &report, error))
+                        return false;
+                    done.insert(object.meshId, report);
+                }
+                reports << done.value(object.meshId);
             }
             outcome->extra.insert("unwrapped", reports);
             return true;
         }
         if (name != "boolean") {
-            for (int id : std::as_const(ids))
-                if (!(name == "attribute" ? changeAttribute : changeShape)(backend, SceneObject(run.object(id)), op, error))
+            for (int id : std::as_const(ids)) {
+                const SceneObject object = run.object(id);
+                if (std::exchange(done[object.meshId], QJsonObject{{"done", true}}).isEmpty()
+                    && !(name == "attribute" ? changeAttribute : changeShape)(backend, object, op, error))
                     return false;
+            }
             return true;
         }
         QVector<int> others;
@@ -2068,6 +2097,24 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             outcome->removed << QJsonObject{{"index", run.rowOf(id)}, {"name", run.object(id).name}};
         for (int id : ids)
             backend.remove(id);
+        return true;
+    }
+    if (name == "link" || name == "unlink") {
+        const QString share = op.value("share").toString("both");
+        const int to = name == "link" ? run.resolve(op.value("to"), "to", error) : -1;
+        if (name == "link" && to < 0)
+            return false;
+        for (int id : QVector<int>(ids) + (to > 0 ? QVector<int>{to} : QVector<int>()))
+            if (!run.object(id).hasMesh()) {
+                *error = QString("%1 is %2, which has no mesh or material to share").arg(nameOf(run.object(id)), kindOf(run.object(id)));
+                return false;
+            }
+        const QList<int> list(ids.cbegin(), ids.cend());
+        if (to > 0)
+            backend.link(list, to, share != "material", share != "mesh");
+        else
+            backend.unlink(list, share != "material", share != "mesh");
+        outcome->ids = ids;
         return true;
     }
     if (name == "duplicate")
@@ -2103,6 +2150,33 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyClear(run, ids, op, outcome, error);
     *error = "there is no operation " + quoted(name);
     return false;
+}
+
+// How many objects the operation changed beyond those it names, for sharing
+// their mesh or their material.
+int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap"};
+    static const QStringList looks{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
+    const QString name = op.value("op").toString();
+    const bool mesh = shapes.contains(name);
+    // A key is the object's own, whatever material it has.
+    const bool material = name == "set" && !op.contains("frame")
+                       && std::any_of(looks.begin(), looks.end(), [&](const QString &field) { return op.contains(field); });
+    if (!mesh && !material)
+        return 0;
+    QSet<QString> seen;
+    int users = 0, named = 0;
+    for (int id : ids) {
+        if (run.rowOf(id) < 0 || !run.object(id).hasMesh())
+            continue;
+        const QString &shared = mesh ? run.object(id).meshId : run.object(id).materialId;
+        ++named;
+        if (seen.contains(shared))
+            continue;
+        seen.insert(shared);
+        users += mesh ? run.backend.meshUsers(id) : run.backend.materialUsers(id);
+    }
+    return users - named;
 }
 
 QString opLabel(int index, const QJsonValue &op) {
@@ -2161,6 +2235,8 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
 
     Run run{backend};
     backend.setCurrentFrame(backend.firstFrame());
+    backend.beginBatch();
+    const auto done = qScopeGuard([&] { backend.endBatch(); });
     QVector<Outcome> outcomes;
     QHash<int, QString> lastName;
     for (qsizetype i = 0; i < checked.size(); ++i) {
@@ -2171,6 +2247,8 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
             *error = opLabel(int(i), ops[i]) + ": " + sentence(why);
             return false;
         }
+        if (const int others = alsoChanged(run, checked[i], outcome.ids); others > 0)
+            outcome.extra.insert("alsoChanged", others);
         for (int id : std::as_const(outcome.ids))
             if (run.rowOf(id) >= 0)
                 lastName.insert(id, run.object(id).name);
@@ -2185,7 +2263,8 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
         for (int id : outcome.ids) {
             const int row = run.rowOf(id);
             objects << QJsonObject{{"index", row >= 0 ? QJsonValue(row) : QJsonValue()},
-                                   {"name", row >= 0 ? run.object(id).name : lastName.value(id)}};
+                                   {"name", row >= 0 ? run.object(id).name : lastName.value(id)},
+                                   {"id", row >= 0 ? QJsonValue(run.object(id).key) : QJsonValue()}};
         }
         QJsonObject result{{"op", checked[i].value("op")}, {"objects", objects}};
         if (!outcome.removed.isEmpty())

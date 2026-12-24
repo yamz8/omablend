@@ -25,17 +25,34 @@ than writing this JSON by hand.
 ```json
 {
   "format": "omablend",
-  "version": 2,
+  "version": 3,
   "objects": [
-    {"name": "Cube", "kind": "cube", "position": [0, 0.5, 0],
+    {"id": "k7m2xq9d", "name": "Cube", "kind": "cube", "position": [0, 0.5, 0],
      "rotation": [0, 45, 0], "scale": [1, 1, 1], "color": "#b8bcc4"},
-    {"name": "Wedge", "kind": "mesh", "position": [2, 0, 0],
+    {"id": "r3vt8hje", "name": "Wedge", "kind": "mesh", "position": [2, 0, 0],
      "rotation": [0, 0, 0], "scale": [1, 1, 1], "color": "#b8bcc4",
-     "mesh": {"vertices": [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], ...],
-              "faces": [[4, 5, 7, 6], [1, 0, 2, 3], ...]}}
-  ]
+     "mesh": "c4hrtw8s"}
+  ],
+  "meshes": {
+    "c4hrtw8s": {"vertices": [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], ...],
+                 "faces": [[4, 5, 7, 6], [1, 0, 2, 3], ...]}
+  }
 }
 ```
+
+An object's `id` is its own for good, whatever it is renamed to and wherever
+it moves in the list. Anywhere an operation or an option names an object,
+`"#k7m2xq9d"` is that one. Leave `id` out when writing a file by hand: it is
+given one. Objects that name the same `mesh`, or the same `material` (a set of
+colour and surface fields under `materials` at the root, in place of the
+object's own), share it, and a change to it is a change to all of them.
+`"mesh": {"copyOf": "c4hrtw8s"}` is a mesh of its own that is still like that
+one. A mesh may also be written in the object itself, as
+`"mesh": {"vertices": ..., "faces": ...}`.
+
+Files from before version 3 open as they did. The first save over one keeps
+it beside the new file as `<name>.version-2.omablend`, as an older Omablend
+can't open the new one (`keptOld` in the result of `edit`).
 
 The mesh is in the object's own space, before its transform. Each face lists
 three or more vertex numbers, counting from 0, counter-clockwise as seen from
@@ -657,8 +674,16 @@ degrees):
   `position`, `rotation`, `scale` (one number), `name`, `parent`. The result's
   `leftOut` says what didn't come in (textures, skins, animation).
 - `remove`: `object(s)`. Children go to their parent.
-- `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count`,
-  `name`. Keys and modifiers are copied; children are not.
+- `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count` (to
+  10,000), `name`. Keys and modifiers are copied; children are not. With
+  `"linked": true` the copies share the object's mesh and material: use it for
+  many of one thing (chairs, bolts, trees), so one operation changes them all.
+- `link`: `object(s)`, `to` and `share` (`both`, `mesh` or `material`) has
+  objects use another's. `unlink`: `object(s)` and `share` gives them their
+  own again. Position, modifiers and keys are never shared. An operation that
+  changed others through what they share says how many in `alsoChanged`, so
+  `unlink` first to change only one. Applying a modifier gives the object a
+  mesh of its own.
 - `parent`: `object(s)` and `parent`. `unparent`: `object(s)`. Nothing
   moves; moving the parent then carries its children.
 - `modifier`: add one with `type` and its fields (mirror `axes`; array
@@ -679,12 +704,12 @@ Values go in exactly as given. A channel that has keys needs `"frame": n`,
 which sets a key there, or `"rest": true`, which changes the value under the
 keys. `"frame"` on a channel without keys is refused: start keys with `key`.
 
-The result lists each operation's objects as {"index", "name"}, numbered as
-the scene stands after the batch.
+The result lists each operation's objects as {"index", "name", "id"},
+numbered as the scene stands after the batch.
 
 Edits made at the same moment by several agents wait for one another, and
-none is lost; but indexes may have moved in between, so name objects when you
-don't work alone.
+none is lost; but indexes may have moved in between, so name objects by `#id`
+or name when you don't work alone.
 
 ### omablend describe
 

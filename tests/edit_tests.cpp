@@ -758,11 +758,11 @@ private slots:
         QVERIFY(backend.objects()[1].mesh == makePrimitive("sphere"));
         QVERIFY(!backend.dirty());
 
-        // Saved again, it is version 2, and reads back the same.
+        // Saved again, it is version 3, and reads back the same.
         QVERIFY(backend.saveAs(dir.filePath("new.omablend")));
         const QByteArray data = read(dir.filePath("new.omablend"));
         const QJsonObject root = QJsonDocument::fromJson(data).object();
-        QCOMPARE(root.value("version").toInt(), 2);
+        QCOMPARE(root.value("version").toInt(), 3);
         // Neither has been edited, so neither needs its mesh written.
         QVERIFY(!root.value("objects").toArray()[0].toObject().contains("mesh"));
         // Lists of numbers sit on one line each.
@@ -1560,6 +1560,28 @@ private slots:
         QCOMPARE(w.backend.elementMode(), QString("vertex"));
         QTest::keyClick(w.window, Qt::Key_3, Qt::AltModifier);
         QCOMPARE(orbit->yaw(), 90.0);
+        QVERIFY(w.clean());
+    }
+
+    void linkedCopiesAreMadeAndPartedFromTheWindow() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube");
+        QVERIFY(!w.item("sharing")->isVisible());
+        QTest::keyClick(w.window, Qt::Key_D, Qt::AltModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(w.backend.meshUsers(cube), 2);
+        QTRY_VERIFY(w.item("sharing")->isVisible());
+        QCOMPARE(w.item("sharingText")->property("text").toString(), QString("Shares its shape and material with 1 other."));
+        // Above what it is about.
+        QVERIFY(w.item("sharing")->mapToScene({}).y() < w.item("colorField")->mapToScene({}).y());
+        QTest::keyClick(w.window, Qt::Key_U, Qt::AltModifier);
+        QCOMPARE(w.backend.meshUsers(cube), 1);
+        QTRY_VERIFY(!w.item("sharing")->isVisible());
+        w.backend.undo();
+        QTRY_VERIFY(w.item("sharing")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(w.item("makeOwn"), "clicked"));
+        QCOMPARE(w.backend.meshUsers(cube), 1);
         QVERIFY(w.clean());
     }
 

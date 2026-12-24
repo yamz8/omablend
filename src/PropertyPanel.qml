@@ -129,6 +129,46 @@ Item {
             }
         }
 
+        // Says whom else a change of the shape, the color or the material
+        // reaches, above all of them, and offers to part the selection.
+        RowLayout {
+            id: sharing
+            objectName: "sharing"
+            readonly property var source: backend.selectedMaterial
+            readonly property int others: Math.max(source.meshUsers || 0, source.materialUsers || 0) - 1
+            Layout.fillWidth: true
+            visible: panel.hasSelection && others > 0
+            spacing: 8
+            Label {
+                objectName: "sharingText"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                color: theme.accent
+                text: sharing.source.materialUsers === sharing.source.meshUsers
+                    ? qsTr("Shares its shape and material with %n others.", "", sharing.others)
+                    : sharing.source.meshUsers > 1 ? qsTr("Shares its shape with %n others.", "", sharing.source.meshUsers - 1)
+                    : qsTr("Shares its material with %n others.", "", sharing.source.materialUsers - 1)
+            }
+            Button {
+                objectName: "makeOwn"
+                flat: true
+                Material.roundedScale: theme.radius
+                Layout.preferredHeight: 32
+                topInset: 0
+                bottomInset: 0
+                font.pixelSize: 12
+                leftPadding: 8
+                rightPadding: 8
+                text: qsTr("Make its own")
+                onClicked: {
+                    panel.keyHome.forceActiveFocus()
+                    backend.unlinkSelected()
+                }
+            }
+        }
+
         // The selection's keys, all of them, taken away; each object keeps
         // the pose it shows now.
         RowLayout {

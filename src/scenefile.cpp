@@ -108,11 +108,12 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
 }
 
 // The fields each part of the file has. Anything else in it is kept aside.
-const QStringList rootFields{"format", "version", "objects", "render", "environment", "animation"};
-const QStringList objectFields{"name",      "kind",     "position", "rotation", "scale",   "color",
+const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation"};
+const QStringList objectFields{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
                                "texture",   "modifiers", "parent",  "tracks",   "light",   "camera"};
+const QStringList materialFields{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
 const QStringList lightFields{"strength", "angle", "shadows"};
 const QStringList cameraFields{"fov", "active", "focus", "blur"};
 const QStringList renderFields{"width", "height", "background", "transparent"};
@@ -623,44 +624,203 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
 }
 } // namespace
 
+namespace {
+// An object's colour and material, as its entry or the scene's "materials"
+// holds them. Only what differs from the default is written, so a plain
+// object stays a few lines.
+QJsonObject materialToJson(const QColor &color, const SurfaceMaterial &material) {
+    QJsonObject json{{"color", colorName(color)}};
+    const SurfaceMaterial plain;
+    if (material.metallic != plain.metallic)
+        json.insert("metallic", shortest(material.metallic));
+    if (material.roughness != plain.roughness)
+        json.insert("roughness", shortest(material.roughness));
+    if (material.emission != plain.emission)
+        json.insert("emission", shortest(material.emission));
+    if (material.transmission != plain.transmission)
+        json.insert("transmission", shortest(material.transmission));
+    if (material.ior != plain.ior)
+        json.insert("ior", shortest(material.ior));
+    if (material.shading != plain.shading)
+        json.insert("shading", shadingName(material.shading));
+    if (material.texture.isSet())
+        json.insert("texture", textureToJson(material.texture));
+    return json;
+}
+
+// Reads them back. False with the field at fault: a material field is a
+// number in its range, or left out for the default; one out of range is
+// refused rather than quietly clamped.
+bool materialFromJson(const QJsonObject &entry, QColor *color, SurfaceMaterial *material, QString *field) {
+    const auto bad = [&](const QString &name) {
+        *field = name;
+        return false;
+    };
+    const QString name = entry.value("color").toString();
+    // QColor also takes SVG names; the file keeps to #rrggbb and #aarrggbb.
+    if (!name.startsWith('#') || !QColor::isValidColorName(name))
+        return bad("color");
+    *color = QColor::fromString(name);
+    struct Range {
+        const char *field;
+        float low, high;
+        float *out;
+    };
+    for (const Range &range : {Range{"metallic", 0, 1, &material->metallic}, Range{"roughness", 0, 1, &material->roughness},
+                               Range{"emission", 0, SurfaceMaterial::maxEmission, &material->emission},
+                               Range{"transmission", 0, 1, &material->transmission},
+                               Range{"ior", SurfaceMaterial::minIor, SurfaceMaterial::maxIor, &material->ior}}) {
+        if (!entry.contains(range.field))
+            continue;
+        const QJsonValue value = entry.value(range.field);
+        const double number = value.toDouble();
+        if (!value.isDouble() || !std::isfinite(number) || number < range.low || number > range.high)
+            return bad(range.field);
+        *range.out = float(number);
+    }
+    if (entry.contains("shading")
+        && (!entry.value("shading").isString() || !shadingFromName(entry.value("shading").toString(), &material->shading)))
+        return bad("shading");
+    if (entry.contains("texture")) {
+        QString key;
+        if (!textureFromJson(entry.value("texture"), &material->texture, &key))
+            return bad(key.isEmpty() ? QStringLiteral("texture") : "texture." + key);
+    }
+    return true;
+}
+
+// The scene's "meshes" as it is written: each mesh once, however many
+// objects have one like it.
+class MeshTable {
+public:
+    explicit MeshTable(const QVector<SceneObject> &objects) {
+        for (const SceneObject &object : objects)
+            if (!object.meshId.isEmpty())
+                ++m_users[object.meshId];
+    }
+    QJsonObject json;
+
+    // What the object's "mesh" is: undefined to leave it out.
+    QJsonValue of(const SceneObject &object) {
+        const bool shared = m_users.value(object.meshId) > 1;
+        // A primitive nobody has edited is made again from its kind. One
+        // that is shared says so, or it would open as its own.
+        if (object.mesh == makePrimitive(object.kind)) {
+            if (!shared)
+                return QJsonValue(QJsonValue::Undefined);
+            if (!json.contains(object.meshId))
+                json.insert(object.meshId, QJsonObject{{"primitive", object.kind}});
+            return object.meshId;
+        }
+        // Objects with no ids, which only the app's own code makes, hold
+        // their meshes themselves.
+        if (object.meshId.isEmpty())
+            return meshToJson(object.mesh);
+        if (json.contains(object.meshId))
+            return object.meshId;
+        // One nobody shares may still be just like one written already, as
+        // a copy is until it is edited.
+        const QString like = written(object.mesh);
+        if (!like.isEmpty() && !shared)
+            return QJsonObject{{"copyOf", like}};
+        json.insert(object.meshId, meshToJson(object.mesh));
+        m_written[hash(object.mesh)] << QPair<QString, PolyMesh>{object.meshId, object.mesh};
+        return object.meshId;
+    }
+
+private:
+    // Meshes that share their points hash once: copies nearly always do.
+    size_t hash(const PolyMesh &mesh) {
+        const auto found = m_hashes.constFind(mesh.vertices.constData());
+        if (found != m_hashes.constEnd())
+            return *found;
+        const size_t all = qHashBits(mesh.vertices.constData(), size_t(mesh.vertices.size()) * sizeof(QVector3D));
+        m_hashes.insert(mesh.vertices.constData(), all);
+        return all;
+    }
+    QString written(const PolyMesh &mesh) {
+        for (const auto &[id, other] : m_written.value(hash(mesh)))
+            if (other == mesh)
+                return id;
+        return {};
+    }
+    QHash<QString, int> m_users;
+    QHash<const QVector3D *, size_t> m_hashes;
+    QHash<size_t, QVector<QPair<QString, PolyMesh>>> m_written;
+};
+
+// The scene's "meshes" as it is read: each made once, when first asked for,
+// and shared by every object that has it.
+class ReadMeshes {
+public:
+    explicit ReadMeshes(const QJsonObject &table) : m_table(table) {}
+    bool find(const QString &id, PolyMesh *mesh, QString *why) {
+        if (const auto found = m_read.constFind(id); found != m_read.constEnd()) {
+            *mesh = *found;
+            return true;
+        }
+        if (!m_table.contains(id)) {
+            *why = QString("the scene's meshes have no \"%1\"").arg(id);
+            return false;
+        }
+        const QJsonObject entry = m_table.value(id).toObject();
+        if (entry.contains("primitive")) {
+            const QString kind = entry.value("primitive").toString();
+            if (!meshKinds().contains(kind)) {
+                *why = QString("mesh \"%1\" is no primitive Omablend knows").arg(id);
+                return false;
+            }
+            *mesh = makePrimitive(kind);
+        } else if (!meshFromJson(entry, mesh, why)) {
+            return false;
+        }
+        m_read.insert(id, *mesh);
+        return true;
+    }
+
+private:
+    QJsonObject m_table;
+    QHash<QString, PolyMesh> m_read;
+};
+} // namespace
+
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
                        const QString &folder, const QJsonObject &extra) {
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
+    MeshTable meshes(objects);
+    QJsonObject materials;
+    QHash<QString, int> materialUsers;
+    for (const SceneObject &object : objects)
+        if (!object.materialId.isEmpty())
+            ++materialUsers[object.materialId];
     for (qsizetype row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
         QJsonObject entry{{"name", object.name},
                           {"kind", object.kind},
                           {"position", toArray(object.position)},
                           {"rotation", toArray(object.rotation)},
-                          {"scale", toArray(object.scale)},
-                          {"color", colorName(object.color)}};
-        // A primitive nobody has edited is made again from its kind.
-        if (object.hasMesh() && object.mesh != makePrimitive(object.kind))
-            entry.insert("mesh", meshToJson(object.mesh));
+                          {"scale", toArray(object.scale)}};
+        if (!object.key.isEmpty())
+            entry.insert("id", object.key);
+        if (object.hasMesh())
+            if (const QJsonValue mesh = meshes.of(object); !mesh.isUndefined())
+                entry.insert("mesh", mesh);
         // Only a hidden object says so, so a scene with nothing hidden is
         // written as it always was.
         if (!object.visible)
             entry.insert("visible", false);
-        // The same for the material: only what differs from the default is
-        // written, so a scene with plain objects is written as it always was.
-        // A light or a camera has no surface and never writes one.
-        const SurfaceMaterial &material = object.hasMesh() ? object.material : SurfaceMaterial();
-        const SurfaceMaterial plain;
-        if (material.metallic != plain.metallic)
-            entry.insert("metallic", shortest(material.metallic));
-        if (material.roughness != plain.roughness)
-            entry.insert("roughness", shortest(material.roughness));
-        if (material.emission != plain.emission)
-            entry.insert("emission", shortest(material.emission));
-        if (material.transmission != plain.transmission)
-            entry.insert("transmission", shortest(material.transmission));
-        if (material.ior != plain.ior)
-            entry.insert("ior", shortest(material.ior));
-        if (material.shading != plain.shading)
-            entry.insert("shading", shadingName(material.shading));
-        if (material.texture.isSet())
-            entry.insert("texture", textureToJson(material.texture));
+        // A light or a camera has no surface and never writes a material but
+        // its colour. One that is shared is written once, in "materials".
+        if (object.hasMesh() && materialUsers.value(object.materialId) > 1) {
+            entry.insert("material", object.materialId);
+            if (!materials.contains(object.materialId))
+                materials.insert(object.materialId, materialToJson(object.color, object.material));
+        } else {
+            const QJsonObject look = materialToJson(object.color, object.hasMesh() ? object.material : SurfaceMaterial());
+            for (auto it = look.begin(); it != look.end(); ++it)
+                entry.insert(it.key(), it.value());
+        }
         if (object.isLight() || object.isCamera())
             writeStaging(object, &entry);
         // Only an object with modifiers says so.
@@ -677,6 +837,10 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         list << entry;
     }
     QJsonObject root{{"format", "omablend"}, {"version", sceneVersion}, {"objects", list}};
+    if (!meshes.json.isEmpty())
+        root.insert("meshes", meshes.json);
+    if (!materials.isEmpty())
+        root.insert("materials", materials);
     // The environment sits at the root, not in "render", though it is kept
     // with the render settings; each is written only when it isn't the
     // default.
@@ -691,7 +855,7 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
 }
 
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render,
-                   Timing *timing, QJsonObject *extra) {
+                   Timing *timing, QJsonObject *extra, int *fileVersion) {
     QJsonParseError parse;
     const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
     if (parse.error != QJsonParseError::NoError) {
@@ -736,6 +900,16 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         }
     }
 
+    for (const char *table : {"meshes", "materials"})
+        if (root.contains(table) && !root.value(table).isObject()) {
+            *error = {SceneError::NotAScene, {}};
+            return false;
+        }
+    ReadMeshes meshes(root.value("meshes").toObject());
+    const QJsonObject materials = root.value("materials").toObject();
+    QSet<QString> keys;
+    QHash<int, QString> parentKeys;
+
     QVector<SceneObject> read;
     bool activeSeen = false;
     const QJsonArray list = root.value("objects").toArray();
@@ -768,48 +942,33 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad("rotation");
         if (!fromArray(entry.value("scale"), &object.scale))
             return bad("scale");
-        const QString color = entry.value("color").toString();
-        // QColor also takes SVG names; the file keeps to #rrggbb and #aarrggbb.
-        if (!color.startsWith('#') || !QColor::isValidColorName(color))
-            return bad("color");
-        object.color = QColor::fromString(color);
         // An imported mesh has no primitive to stand in for it.
         if (imported && (version.toDouble() < 2 || !entry.contains("mesh")))
             return bad("mesh");
         if (entry.contains("visible") && !entry.value("visible").isBool())
             return bad("visible");
         object.visible = entry.value("visible").toBool(true);
-        // A material field is a number in its range, or left out for the
-        // default; one out of range is refused rather than quietly clamped.
-        auto readNumber = [&](const char *field, float low, float high, float *out) {
-            if (!entry.contains(field))
-                return true;
-            const QJsonValue value = entry.value(field);
-            const double number = value.toDouble();
-            if (!value.isDouble() || !std::isfinite(number) || number < low || number > high)
-                return false;
-            *out = float(number);
-            return true;
-        };
-        if (!readNumber("metallic", 0, 1, &object.material.metallic))
-            return bad("metallic");
-        if (!readNumber("roughness", 0, 1, &object.material.roughness))
-            return bad("roughness");
-        if (!readNumber("emission", 0, SurfaceMaterial::maxEmission, &object.material.emission))
-            return bad("emission");
-        if (!readNumber("transmission", 0, 1, &object.material.transmission))
-            return bad("transmission");
-        if (!readNumber("ior", SurfaceMaterial::minIor, SurfaceMaterial::maxIor, &object.material.ior))
-            return bad("ior");
-        if (entry.contains("shading")
-            && (!entry.value("shading").isString()
-                || !shadingFromName(entry.value("shading").toString(), &object.material.shading)))
-            return bad("shading");
-        if (entry.contains("texture")) {
-            QString key;
-            if (!textureFromJson(entry.value("texture"), &object.material.texture, &key))
-                return bad(key.isEmpty() ? QStringLiteral("texture") : "texture." + key);
+        // Its lasting id; two objects can't have the same.
+        if (entry.contains("id")) {
+            object.key = entry.value("id").toString();
+            if (!isId(object.key) || keys.contains(object.key))
+                return bad("id");
+            keys.insert(object.key);
         }
+        // Its material is its own fields, or one of the scene's by id, and
+        // never some of each, which would leave it unclear which counts.
+        QJsonObject look = entry;
+        if (entry.contains("material")) {
+            object.materialId = entry.value("material").toString();
+            if (staged || !isId(object.materialId) || !materials.value(object.materialId).isObject())
+                return bad("material");
+            for (const QString &field : materialFields)
+                if (entry.contains(field))
+                    return bad(field);
+            look = materials.value(object.materialId).toObject();
+        }
+        if (QString field; !materialFromJson(look, &object.color, &object.material, &field))
+            return bad(entry.contains("material") ? "material: " + field : field);
         if (staged) {
             // A light or a camera has no shape to carry, no scale, and no
             // surface for a material: a file that gives it one is refused,
@@ -829,6 +988,16 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad(entry.contains("light") ? "light" : "camera");
         } else if (version.toDouble() < 2 || !entry.contains("mesh")) {
             object.mesh = makePrimitive(object.kind);
+        } else if (const QJsonValue mesh = entry.value("mesh"); mesh.isString() || mesh.toObject().contains("copyOf")) {
+            // The scene's mesh with this id: the same one as the others
+            // that name it, or its own that is like it for now.
+            const QString id = mesh.isString() ? mesh.toString() : mesh.toObject().value("copyOf").toString();
+            if (QString why; !isId(id) || !meshes.find(id, &object.mesh, &why)) {
+                *error = {SceneError::BadMesh, {number, why.isEmpty() ? QStringLiteral("its mesh names no id") : why}};
+                return false;
+            }
+            if (mesh.isString())
+                object.meshId = id;
         } else if (QString why; !meshFromJson(entry.value("mesh"), &object.mesh, &why)) {
             *error = {SceneError::BadMesh, {number, why}};
             return false;
@@ -845,7 +1014,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         // The parent's place in the list, counting from 0. Kept for now as
         // the id the parent is read with, which is one more; it is checked
         // once every object is read, as a child may come before its parent.
-        if (entry.contains("parent")) {
+        if (entry.value("parent").isString()) {
+            parentKeys.insert(int(i), entry.value("parent").toString());
+        } else if (entry.contains("parent")) {
             const double parent = entry.value("parent").toDouble(-1);
             if (!entry.value("parent").isDouble() || parent != std::floor(parent) || parent < 0 || parent >= list.size())
                 return bad("parent");
@@ -855,6 +1026,15 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return false;
         object.extra = unknownIn(entry, objectFields, objectParts);
         read << object;
+    }
+    // One named by its lasting id.
+    for (auto it = parentKeys.begin(); it != parentKeys.end(); ++it) {
+        const auto parent = std::find_if(read.cbegin(), read.cend(), [&](const SceneObject &o) { return o.key == it.value(); });
+        if (it.value().isEmpty() || parent == read.cend()) {
+            *error = {SceneError::BadField, {QString::number(it.key() + 1), "parent"}};
+            return false;
+        }
+        read[it.key()].parent = parent->id;
     }
     // A loop of parents has no top for its objects to hang from: refused,
     // naming the first object in it.
@@ -875,6 +1055,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         *timing = frames;
     if (extra)
         *extra = unknownIn(root, rootFields, rootParts);
+    if (fileVersion)
+        *fileVersion = version.toInt();
     return true;
 }
 

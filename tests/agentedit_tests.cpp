@@ -22,6 +22,15 @@
 #include "sceneops.h"
 
 namespace {
+// An operation's object without its lasting id, which is another each time.
+QJsonObject unmarked(const QJsonValue &object) {
+    QJsonObject rest = object.toObject();
+    if (rest.contains("id"))
+        rest.remove("id");
+    else
+        rest.insert("id", "missing");
+    return rest;
+}
 // Operations written with ' for ", so they read as JSON in the source
 // without escapes (and without raw strings, which moc can't read).
 QJsonArray ops(const char *text) {
@@ -141,7 +150,7 @@ private slots:
         }
         QVERIFY(kept.canUndo());
         QVERIFY(!thrown.canUndo());
-        QCOMPARE(thrown.storedObjects(), kept.storedObjects());
+        QVERIFY(sameScene(thrown.storedObjects(), kept.storedObjects()));
     }
 
     // Shapes.
@@ -385,7 +394,7 @@ private slots:
             "{'op': 'add', 'kind': 'camera', 'fov': 35, 'active': true, 'position': [0, 1, 5]}]");
         QVERIFY2(applied.ok, qPrintable(applied.error));
         QCOMPARE(applied.results.size(), 11);
-        QCOMPARE(applied.results[0].toObject().value("objects").toArray()[0].toObject(),
+        QCOMPARE(unmarked(applied.results[0].toObject().value("objects").toArray()[0]),
                  (QJsonObject{{"index", 0}, {"name", "Box"}}));
         QCOMPARE(applied.results[1].toObject().value("objects").toArray()[0].toObject().value("name").toString(),
                  QString("Sphere"));
@@ -472,8 +481,8 @@ private slots:
         QVERIFY2(applied.ok, qPrintable(applied.error));
         // The copies by their places after the batch: Gone's removal moved them up.
         const QJsonArray copies = applied.results[2].toObject().value("objects").toArray();
-        QCOMPARE(copies[0].toObject(), (QJsonObject{{"index", 1}, {"name", "Seat"}}));
-        QCOMPARE(copies[1].toObject(), (QJsonObject{{"index", 2}, {"name", "Seat 2"}}));
+        QCOMPARE(unmarked(copies[0]), (QJsonObject{{"index", 1}, {"name", "Seat"}}));
+        QCOMPARE(unmarked(copies[1]), (QJsonObject{{"index", 2}, {"name", "Seat 2"}}));
         const QJsonObject removed = applied.results[4].toObject();
         QVERIFY(removed.value("removed").toBool());
         QCOMPARE(removed.value("objects").toArray()[0].toObject(), (QJsonObject{{"index", 1}, {"name", "Gone"}}));
@@ -881,8 +890,11 @@ private slots:
         QCOMPARE(json.value("file").toString(), QFileInfo(scene).absoluteFilePath());
         QCOMPARE(json.value("applied").toInt(), 1);
         QCOMPARE(json.value("objects").toInt(), 1);
-        QCOMPARE(json.value("results").toArray()[0].toObject(),
-                 (QJsonObject{{"op", "add"}, {"objects", QJsonArray{QJsonObject{{"index", 0}, {"name", "Box"}}}}}));
+        const QJsonObject added = json.value("results").toArray()[0].toObject();
+        QCOMPARE(added.keys(), (QStringList{"objects", "op"}));
+        QCOMPARE(added.value("op").toString(), "add");
+        QCOMPARE(added.value("objects").toArray().size(), 1);
+        QCOMPARE(unmarked(added.value("objects").toArray()[0]), (QJsonObject{{"index", 0}, {"name", "Box"}}));
 
         result = run({"edit", scene, "--new"}, "[]");
         QCOMPARE(result.code, 1);
