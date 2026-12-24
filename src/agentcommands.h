@@ -145,6 +145,8 @@ QString resolveCollection(const Collections &collections, const QString &referen
 int sessionCommand(const QStringList &arguments);
 int editCommand(const QStringList &arguments);
 int describeCommand(const QStringList &arguments);
+// The recipes there are, their nodes, and a check of one (see recipe.h).
+int recipeCommand(const QStringList &arguments);
 // omablend diff <before> [<after>] [--json]: see scenediff.h for the shape.
 int diffCommand(const QStringList &arguments);
 

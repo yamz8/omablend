@@ -317,9 +317,20 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
+                       {"recipe", Type::Recipe, 0, 0,
+                        "recipe: required, what makes the shape: \"builtin:stairs\", the name of one the scene has, or a whole one (omablend recipe)"},
+                       {"inputs", Type::Inputs, 0, 0, "recipe: its numbers and objects, {\"steps\": 12, \"curve\": \"Path\"}; null puts one back"},
+                       {"shows", Type::Text, 0, 0, "recipe: the node to show instead of its result, so two objects can share one and differ in material"},
                        {"remove", Type::True, 0, 0, "remove the modifier at index"},
                        {"apply", Type::True, 0, 0, "bake the modifiers up to index into the mesh"}},
                       "{\"op\": \"modifier\", \"object\": \"Leg\", \"type\": \"array\", \"count\": 2, \"offset\": [-2.2, 0, 0]}"};
+        ops << OpSpec{"recipe",
+                      "Change a recipe for every object that wears it, by its name.",
+                      {{"recipe", Type::Recipe, 0, 0, "required: the whole of it, with the name of the one it replaces"}},
+                      "{\"op\": \"recipe\", \"recipe\": {\"name\": \"Posts\", \"inputs\": {\"count\": 5}, \"nodes\": {"
+                      "\"post\": {\"node\": \"cylinder\", \"size\": [0.1, 1, 0.1]}, "
+                      "\"row\": {\"node\": \"places\", \"count\": \"count\", \"at\": [\"index * 0.5\", 0.5, 0]}, "
+                      "\"posts\": {\"node\": \"copy\", \"of\": \"post\", \"on\": \"row\"}}, \"result\": \"posts\"}}"};
         ops << OpSpec{"key", "Set keys on one channel; this is what starts a channel's animation.",
                       {objectField(), objectsField(),
                        {"channel", Type::Channel, 0, 0, "required"},
@@ -394,7 +405,7 @@ QStringList channelNames() {
     return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible"};
 }
 
-QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean"}; }
+QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
 
 QString number(double value) { return QString::number(value, 'g', 10); }
 
@@ -428,6 +439,8 @@ QString typeText(const Field &field) {
     case Type::Value: return "the channel's value";
     case Type::Frames: return "[frame, ...]";
     case Type::ModifierType: return modifierNames().join("|");
+    case Type::Recipe: return "\"builtin:name\", \"name\" or {\"name\", \"inputs\", \"nodes\", \"result\"}";
+    case Type::Inputs: return "{\"name\": number, object or null, ...}";
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
@@ -502,7 +515,7 @@ bool normalise(QJsonObject *op, QString *why) {
 
 bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text"; }
 
-bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && !makesShape(op); }
+bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "recipe" && !makesShape(op); }
 
 } // namespace sceneops
 

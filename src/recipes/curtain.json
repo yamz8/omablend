@@ -1,0 +1,159 @@
+{
+  "name": "Curtain",
+  "about": "A hanging curtain along X with soft folds, its foot at y = 0.",
+  "inputs": {
+    "width": {
+      "value": 1.4,
+      "least": 0.05,
+      "most": 100,
+      "about": "as it hangs"
+    },
+    "height": {
+      "value": 2.3,
+      "least": 0.05,
+      "most": 100,
+      "about": "from top to foot"
+    },
+    "folds": {
+      "value": 9,
+      "least": 1,
+      "most": 200,
+      "about": "how many",
+      "whole": true
+    },
+    "depth": {
+      "value": 0.07,
+      "least": 0,
+      "most": 10,
+      "about": "how deep the folds are"
+    },
+    "loose": {
+      "value": 0.5,
+      "least": 0,
+      "most": 1,
+      "about": "how unlike one another the folds are"
+    },
+    "seed": {
+      "value": 0,
+      "least": 0,
+      "most": 1000000.0,
+      "about": "another number gives other folds",
+      "whole": true
+    }
+  },
+  "nodes": {
+    "thread": {
+      "node": "places",
+      "count": "folds * 12 + 1",
+      "at": [
+        "(t - 0.5) * width",
+        0,
+        0
+      ]
+    },
+    "cloth": {
+      "node": "sweep",
+      "along": "thread",
+      "profile": [
+        [
+          -0.002,
+          0
+        ],
+        [
+          0.002,
+          0
+        ],
+        [
+          0.002,
+          "height * 0.1"
+        ],
+        [
+          0.002,
+          "height * 0.2"
+        ],
+        [
+          0.002,
+          "height * 0.3"
+        ],
+        [
+          0.002,
+          "height * 0.4"
+        ],
+        [
+          0.002,
+          "height * 0.5"
+        ],
+        [
+          0.002,
+          "height * 0.6"
+        ],
+        [
+          0.002,
+          "height * 0.7"
+        ],
+        [
+          0.002,
+          "height * 0.8"
+        ],
+        [
+          0.002,
+          "height * 0.9"
+        ],
+        [
+          0.002,
+          "height * 1.0"
+        ],
+        [
+          -0.002,
+          "height * 1.0"
+        ],
+        [
+          -0.002,
+          "height * 0.9"
+        ],
+        [
+          -0.002,
+          "height * 0.8"
+        ],
+        [
+          -0.002,
+          "height * 0.7"
+        ],
+        [
+          -0.002,
+          "height * 0.6"
+        ],
+        [
+          -0.002,
+          "height * 0.5"
+        ],
+        [
+          -0.002,
+          "height * 0.4"
+        ],
+        [
+          -0.002,
+          "height * 0.3"
+        ],
+        [
+          -0.002,
+          "height * 0.2"
+        ],
+        [
+          -0.002,
+          "height * 0.1"
+        ]
+      ]
+    },
+    "curtain": {
+      "node": "shift",
+      "of": "cloth",
+      "by": [
+        "loose * width / folds * 0.35 * noise(x / width * folds, 5 + y / height, seed)",
+        0,
+        "depth * (0.5 + 0.5 * (1 - y / height)) * sin(x / width * folds * 360 + loose * 120 * noise(x / width * folds * 0.7, y / height * 1.5, seed))"
+      ]
+    }
+  },
+  "result": "curtain"
+}

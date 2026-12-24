@@ -1,0 +1,95 @@
+{
+  "name": "Bricks",
+  "about": "A wall of bricks in the usual bond, along X, standing on y = 0. Give an object behind it the colour of the mortar.",
+  "inputs": {
+    "width": {
+      "value": 3,
+      "least": 0.1,
+      "most": 200,
+      "about": "of the wall"
+    },
+    "height": {
+      "value": 1.5,
+      "least": 0.05,
+      "most": 200,
+      "about": "of the wall"
+    },
+    "brick": {
+      "value": 0.21,
+      "least": 0.01,
+      "most": 10,
+      "about": "how long a brick is"
+    },
+    "course": {
+      "value": 0.065,
+      "least": 0.005,
+      "most": 5,
+      "about": "how high a brick is"
+    },
+    "depth": {
+      "value": 0.1,
+      "least": 0.005,
+      "most": 10,
+      "about": "how deep a brick is"
+    },
+    "joint": {
+      "value": 0.01,
+      "least": 0,
+      "most": 1,
+      "about": "the gap between bricks"
+    },
+    "uneven": {
+      "value": 0.2,
+      "least": 0,
+      "most": 1,
+      "about": "how much they stand in and out"
+    }
+  },
+  "nodes": {
+    "rows": {
+      "node": "number",
+      "value": "max(1, round(height / (course + joint)))"
+    },
+    "each_row": {
+      "node": "number",
+      "value": "max(1, round(width / (brick + joint)))"
+    },
+    "spots": {
+      "node": "places",
+      "count": "rows * (each_row + 1)",
+      "at": [
+        "(index % (each_row + 1) - each_row / 2 + if(floor(index / (each_row + 1)) % 2, 0, 0.5)) * (brick + joint)",
+        "(floor(index / (each_row + 1)) + 0.5) * (course + joint)",
+        0
+      ]
+    },
+    "edge": {
+      "node": "number",
+      "value": "each_row / 2 * (brick + joint)"
+    },
+    "used": {
+      "node": "keep",
+      "of": "spots",
+      "where": "abs(x) < edge + brick / 4"
+    },
+    "shape": {
+      "node": "cube"
+    },
+    "bricks": {
+      "node": "copy",
+      "of": "shape",
+      "on": "used",
+      "move": [
+        "if(abs(x) + brick / 2 > edge, -sign(x) * brick / 4, 0)",
+        0,
+        "(random(index) - 0.5) * uneven * depth * 0.2"
+      ],
+      "size": [
+        "if(abs(x) + brick / 2 > edge, brick / 2 - joint / 2, brick)",
+        "course",
+        "depth"
+      ]
+    }
+  },
+  "result": "bricks"
+}

@@ -1,3 +1,5 @@
+#include "builtinrecipes.h"
+#include "recipe.h"
 #include "sceneopsparts.h"
 
 #include <QColor>
@@ -395,9 +397,22 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::ModifierType:
         if (value.isString() && modifierNames().contains(value.toString()))
             return true;
-        *why = QString("type must be mirror, array or subdivision, not %1.%2")
+        *why = QString("type must be mirror, array, subdivision, boolean or recipe, not %1.%2")
                    .arg(shown(value), didYouMean(value.toString(), modifierNames()));
         return false;
+    case Type::Recipe: {
+        QString wrong;
+        if (value.isObject() ? ::Recipe::read(value, &wrong) != nullptr : value.isString() && !value.toString().trimmed().isEmpty())
+            return true;
+        *why = wrong.isEmpty() ? QString("recipe must be the name of one, or a whole one, not " + shown(value)) : "recipe: " + wrong;
+        return false;
+    }
+    case Type::Inputs: {
+        const QJsonObject inputs = value.toObject();
+        if (!value.isObject() || std::any_of(inputs.begin(), inputs.end(), [](const QJsonValue &one) { return !one.isDouble() && !one.isString() && !one.isNull(); }))
+            return fail("{\"name\": value, ...}, each a number, an object's name or null");
+        return true;
+    }
     case Type::Axes: {
         const QJsonArray list = value.toArray();
         if (!value.isArray() || list.size() != 3 || !list[0].isBool() || !list[1].isBool() || !list[2].isBool())
@@ -476,6 +491,8 @@ int modifierFieldType(const QString &field) {
         return Modifier::Subdivision;
     if (field == "with" || field == "how" || field == "keep")
         return Modifier::Boolean;
+    if (field == "recipe" || field == "inputs" || field == "shows")
+        return Modifier::Recipe;
     return -1;
 }
 
@@ -485,6 +502,7 @@ QString modifierFieldOwner(const QString &field) {
     case Modifier::Array: return "an array's";
     case Modifier::Subdivision: return "a subdivision's";
     case Modifier::Boolean: return "a boolean's";
+    case Modifier::Recipe: return "a recipe's";
     }
     return {};
 }
@@ -492,6 +510,10 @@ QString modifierFieldOwner(const QString &field) {
 } // namespace sceneops
 
 namespace {
+
+QString builtinList() {
+    return "\"builtin:" + builtinrecipes::names().join("\", \"builtin:") + "\", the name of one the scene has, or a whole one";
+}
 
 // A modifier as add's "modifiers" lists it, or the fields of a modifier
 // operation: each field known, of its type, and belonging to the type.
@@ -518,7 +540,7 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
     }
     if (adding && !fields.contains("type")) {
-        *why = where + " needs a type: mirror, array, subdivision or boolean";
+        *why = where + " needs a type: mirror, array, subdivision, boolean or recipe";
         return false;
     }
     if (fields.contains("type")) {
@@ -526,6 +548,10 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         modifierTypeFromName(fields.value("type").toString(), &type);
         if (type == Modifier::Boolean && !fields.contains("with") && !fields.contains("index")) {
             *why = where + " needs \"with\": the object to cut by, or to join";
+            return false;
+        }
+        if (type == Modifier::Recipe && !fields.contains("recipe") && !fields.contains("index")) {
+            *why = where + " needs \"recipe\": " + builtinList();
             return false;
         }
         for (auto it = fields.begin(); it != fields.end(); ++it) {
@@ -607,7 +633,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"text", "string"}, {"import", "file"},
              {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
-             {"link", "to"}, {"collection", "name"}})
+             {"recipe", "recipe"}, {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
             return false;
@@ -677,9 +703,13 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
     }
+    if (name == "recipe" && !op->value("recipe").isObject()) {
+        *why = "recipe needs the whole of it: {\"name\", \"inputs\", \"nodes\", \"result\"}; to wear one by name, use a modifier of type recipe";
+        return false;
+    }
     if (name == "modifier") {
         if (!op->contains("type") && !op->contains("index")) {
-            *why = "modifier needs \"type\" (mirror, array, subdivision or boolean) to add one, or \"index\" to change one";
+            *why = "modifier needs \"type\" (mirror, array, subdivision, boolean or recipe) to add one, or \"index\" to change one";
             return false;
         }
         if (!op->contains("index") && (op->contains("remove") || op->contains("apply"))) {
@@ -687,7 +717,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
         if (op->contains("remove") || op->contains("apply")) {
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "recipe", "inputs", "shows"})
                 if (op->contains(field)) {
                     *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
                                .arg(op->contains("remove") ? "remove" : "apply", field);
@@ -700,10 +730,10 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
             bool any = false;
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "recipe", "inputs", "shows"})
                 any |= op->contains(field);
             if (!any) {
-                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, remove or apply";
+                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, recipe, inputs, shows, remove or apply";
                 return false;
             }
         }

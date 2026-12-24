@@ -573,6 +573,10 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
             for (int i = 0; i < modifiers.size(); ++i)
                 if (const QString key = made.value(modifiers[i].with); modifiers[i].type == Modifier::Boolean && !key.isEmpty())
                     backend.setBooleanWith(copy, i, backend.withKey(key));
+            for (int i = 0; i < modifiers.size(); ++i)
+                for (auto it = modifiers[i].objects.cbegin(); it != modifiers[i].objects.cend(); ++it)
+                    if (const QString key = made.value(it.value()); !key.isEmpty())
+                        backend.setRecipeObject(copy, i, it.key(), backend.withKey(key));
         }
     }
     return true;
@@ -643,6 +647,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "scene")
         return applyScene(run, op, outcome, error);
+    if (name == "recipe")
+        return applyRecipeOp(run, op, outcome, error);
     if (name == "rule")
         return applyRule(run, op, outcome, error);
     if (name == "collection")
