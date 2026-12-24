@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <cstdio>
 
+#include "changepicture.h"
 #include "livesession.h"
 #include "scenediff.h"
 
@@ -24,6 +25,8 @@ int diffCommand(const QStringList &arguments) {
         "file as last saved.");
     parser.addHelpOption();
     parser.addOption({"json", "Print the result as JSON"});
+    parser.addOption({"picture", "Draw both, side by side, framed on what changed; needs a GPU", "out.png"});
+    parser.addOption({"views", "Which views the picture has: front, back, right, left, top, bottom, persp, camera", "list"});
     parser.addPositionalArgument("diff", QString());
     parser.addPositionalArgument("before", ".omablend scene", "<before>");
     parser.addPositionalArgument("after", ".omablend scene", "[<after>]");
@@ -47,6 +50,18 @@ int diffCommand(const QStringList &arguments) {
     if (files.size() == 1 && !inWindow)
         return refuse(QString("%1 isn't open in a window, so there is nothing to compare its file with; name a second scene.").arg(files[0]));
     QJsonObject diff = diffScenes(SceneState::of(before), SceneState::of(after));
+    if (parser.isSet("views") && !parser.isSet("picture"))
+        return refuse("--views is about the --picture.");
+    if (parser.isSet("picture")) {
+        QString error;
+        QStringList views;
+        const auto hasCamera = [](const Backend &scene) { return scene.activeCameraId() >= 0; };
+        if (parser.isSet("views") && !parseLookViews(parser.value("views"), hasCamera(before) && hasCamera(after), &views, &error))
+            return refuse(error);
+        if (!drawChange(&before, &after, diff, parser.value("picture"), &error, views))
+            return refuse(error);
+        diff.insert("picture", QFileInfo(parser.value("picture")).absoluteFilePath());
+    }
     if (json) {
         diff.insert("ok", true);
         diff.insert("before", QFileInfo(files[0]).absoluteFilePath());
@@ -54,6 +69,8 @@ int diffCommand(const QStringList &arguments) {
         print(diff);
     } else {
         print(stdout, diffText(diff, 200));
+        if (parser.isSet("picture"))
+            print(stdout, "Drew " + parser.value("picture"));
     }
     return 0;
 }

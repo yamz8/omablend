@@ -749,6 +749,13 @@ It also says what became of the scene, as `changes`: a `summary` ("moved 1,
 `overlapsMade`. In the text these are the lines with `!`. Read them: a cup
 that no longer touches the tray, or a chair now in the wall, is there at once.
 
+`--picture change.png` draws the scene before and after side by side, from the
+same sides and framed on what changed: added in green, removed in red, changed
+in amber with the old place dashed. With `--dry-run` it shows an edit before
+you make it. Look at it after anything whose numbers don't tell you enough. It
+needs a GPU; when it can't be drawn the edit is made all the same, and
+`pictureError` says why.
+
 Edits made at the same moment by several agents wait for one another, and
 none is lost; but indexes may have moved in between, so name objects by `#id`
 or name when you don't work alone.
@@ -795,7 +802,8 @@ Objects are matched by their ids, so a renamed one is the same. Copy the scene
 before a large change to compare with after it. `omablend diff
 scene.omablend` alone compares a scene open in the window, the person's
 unsaved work included, with its saved file. `--json` gives the same with every
-value.
+value. `--picture change.png` draws both side by side, as for `edit`, from the
+sides in `--views front,camera` when given.
 
 ### omablend look
 

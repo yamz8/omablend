@@ -9,6 +9,7 @@
 #include <cstdio>
 
 #include "backend.h"
+#include "changepicture.h"
 #include "livesession.h"
 #include "scenefile.h"
 #include "scenelock.h"
@@ -23,11 +24,12 @@ void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintab
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
 QString help() {
-    return "Usage: omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new] [--dry-run] [--json]\n\n"
+    return "Usage: omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new] [--dry-run] [--picture <out.png>] [--json]\n\n"
            "Change a scene by a JSON array of operations, read from --ops (or stdin for - or when left out),\n"
            "all or none: the first that can't be done stops the batch and nothing is written. The scene is\n"
            "saved over itself, or to --out. --new starts an empty scene, for a file that doesn't exist yet;\n"
-           "--dry-run applies the batch and reports it but writes nothing. Exits 0, or 1 with the reason on\n"
+           "--dry-run applies the batch and reports it but writes nothing. --picture draws the scene before and\n"
+           "after side by side, framed on what changed, with --dry-run too; it needs a GPU. Exits 0, or 1 with the reason on\n"
            "stderr (and as JSON with --json).\n\n"
            "Operations and their fields (omablend edit --ops-help for types, ranges and examples):\n"
          + opsSummary()
@@ -71,6 +73,7 @@ int editCommand(const QStringList &arguments) {
     parser.addOption({"dry-run", "Apply and report, but write nothing"});
     parser.addOption({"json", "Print the result as JSON"});
     parser.addOption({"ops-help", "Print every operation's fields, types and ranges"});
+    parser.addOption({"picture", "Draw the scene before and after, side by side", "out.png"});
     const bool json = rest.contains("--json");
     auto failWith = [&](const QString &message, const QJsonObject &extra = {}) {
         if (json) {
@@ -81,6 +84,18 @@ int editCommand(const QStringList &arguments) {
         }
         print(stderr, message);
         return 1;
+    };
+    // Draws the change when asked to. By then it is made, so a picture that
+    // can't be drawn is said beside what was done and is no failure of it.
+    const auto picture = [&](Backend *before, Backend *after, QJsonObject *result) {
+        if (!parser.isSet("picture"))
+            return;
+        const QString path = parser.value("picture");
+        QString error;
+        if (drawChange(before, after, diffScenes(SceneState::of(*before), SceneState::of(*after)), path, &error))
+            result->insert("picture", QFileInfo(path).absoluteFilePath());
+        else
+            result->insert("pictureError", error);
     };
     // What was done, by the window or here, as JSON or as a line each.
     const auto report = [&](QJsonObject result, const QString &target, bool written) {
@@ -128,6 +143,10 @@ int editCommand(const QStringList &arguments) {
             print(stdout, "warning: " + warning.toString());
         if (result.contains("changes"))
             print(stdout, diffText(result.value("changes").toObject()));
+        if (result.contains("picture"))
+            print(stdout, "Drew " + parser.value("picture"));
+        if (result.contains("pictureError"))
+            print(stderr, "The picture wasn't drawn: " + result.value("pictureError").toString());
         const int objects = result.value("objects").toInt();
         const QString what = !written ? QString("Would save (dry run) %1").arg(target)
                            : !live    ? QString("Saved %1").arg(target)
@@ -140,6 +159,8 @@ int editCommand(const QStringList &arguments) {
     };
     if (!parser.parse(arguments.mid(1)))
         return failWith(parser.errorText() + ". See omablend edit --help.");
+    if (parser.isSet("picture") && QFileInfo(parser.value("picture")).suffix().toLower() != "png")
+        return failWith("--picture takes a file ending in .png.");
     const QStringList positional = parser.positionalArguments();
     if (positional.isEmpty())
         return failWith("Name the .omablend scene to edit. See omablend edit --help.");
@@ -216,7 +237,15 @@ int editCommand(const QStringList &arguments) {
                 extra.remove("error");
                 return failWith(answer.reply.value("error").toString(), extra);
             }
-            return report(answer.reply, target, true);
+            QJsonObject reply = answer.reply;
+            if (parser.isSet("picture")) {
+                Backend after;
+                if (openAsShown(&after, path))
+                    picture(&backend, &after, &reply);
+                else
+                    reply.insert("pictureError", after.error());
+            }
+            return report(reply, target, true);
         }
         // Closed just now: the file is what there is.
     }
@@ -232,6 +261,9 @@ int editCommand(const QStringList &arguments) {
         return failWith(backend.error(), {{"file", file}});
 
     const SceneState before = SceneState::of(backend);
+    Backend old;
+    if (parser.isSet("picture"))
+        old.startFrom(backend);
     QJsonArray results;
     QString error;
     int failedAt = -1;
@@ -257,5 +289,6 @@ int editCommand(const QStringList &arguments) {
                                                                   + cutShort(backend.storedObjects()))}};
     if (!backend.keptOld().isEmpty())
         result.insert("keptOld", backend.keptOld());
+    picture(&old, &backend, &result);
     return report(result, target, write);
 }

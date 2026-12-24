@@ -118,6 +118,10 @@ values before and after, and which contacts were broken. Named alone, a scene
 open in the window is compared with its saved file. `omablend edit` says the
 same in short after every edit: "Moved 1, 1 contact broken".
 
+With `--picture change.png` both draw it too: before and after side by side,
+framed on what changed, with what was added, removed and changed outlined.
+`omablend edit --dry-run --picture` shows a change without making it.
+
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array or a

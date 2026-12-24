@@ -17,11 +17,15 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QElapsedTimer>
+#include <QRegularExpression>
 #include <algorithm>
 #include <numeric>
 
 #include "agentcommands.h"
 #include "backend.h"
+#include "changepicture.h"
+#include "scenediff.h"
 #include "look.h"
 #include "meshes.h"
 #include "orbitcamera.h"
@@ -890,6 +894,124 @@ private slots:
         QVERIFY2(crowded.out.contains("no room for a label: top (") && crowded.out.contains("--object"), crowded.out.constData());
         // Never a change to the scene.
         QCOMPARE(read(path("draw.omablend")), before);
+    }
+
+    // Many objects with many names: what is behind what, the groups and the
+    // legend mustn't ask each about every other, which took minutes.
+    void manyAreQuick() {
+        QVector<SceneObject> objects;
+        const int across = 200, count = across * across;
+        const SceneObject cube = object("Cube", "cube", {0, 0, 0});
+        for (int i = 0; i < count; ++i) {
+            SceneObject one = cube;
+            one.name = QString("Thing%1 part").arg(QString::number(i, 36).replace(QRegularExpression("[0-9]"), "x"));
+            one.position = {float(i % across) * 1.5f, 0, float(i / across) * 1.5f};
+            objects << one;
+        }
+        // One hangs over another, seen from the top.
+        objects[7].position = objects[3].position + QVector3D(0, 5, 0);
+        QElapsedTimer timer;
+        timer.start();
+        const QVector<LookMark> marks = lookMarks(objects);
+        const LookBox box = lookBounds(objects);
+        const LookView top = orthographicView("top", box, box, commonPixelsPerUnit(box, {"top"}, picture), picture);
+        const QVector<bool> behind = behindOthers(lookSolids(objects), marks, top);
+        QCOMPARE(behind.count(true), 1);
+        QVERIFY(behind[3]);
+        const QVector<LegendLine> lines = legendLines(marks, 20);
+        QCOMPARE(lines.size(), 20);
+        qsizetype rows = 0;
+        for (const LegendLine &line : lines)
+            rows += line.rows.size();
+        QCOMPARE(rows, count);
+        QVERIFY2(timer.elapsed() < 20000, qPrintable(QString::number(timer.elapsed())));
+        qInfo("%lld ms", timer.elapsed());
+    }
+
+    // Drawn with no GPU: the marks, what they are framed on, and where the
+    // outlines land on two plain pictures.
+    void aChangeIsOutlined() {
+        Backend before, after;
+        const int stays = before.add("cube", {0, 0.5f, 0}), moves = before.add("cube", {-3, 0.5f, 0}), goes = before.add("cube", {3, 0.5f, 0});
+        Q_UNUSED(stays);
+        after.startFrom(before);
+        const QString movedKey = before.storedObjects()[1].key;
+        after.setTransform(moves, {-1, 2.5f, 0}, {}, {1, 1, 1});
+        after.select(goes);
+        after.removeSelected();
+        after.add("sphere", {3, 2.5f, 0});
+        const QJsonObject diff = diffScenes(SceneState::of(before), SceneState::of(after));
+        const QVector<ChangeMark> marks = changeMarks(diff, before, after);
+        QCOMPARE(marks.size(), 3);
+        QCOMPARE(int(marks[0].how), int(ChangeMark::Added));
+        QVERIFY(marks[0].before.empty && !marks[0].after.empty);
+        QCOMPARE(int(marks[1].how), int(ChangeMark::Removed));
+        QVERIFY(!marks[1].before.empty && marks[1].after.empty);
+        QCOMPARE(int(marks[2].how), int(ChangeMark::Changed));
+        QCOMPARE(marks[2].before.center(), QVector3D(-3, 0.5f, 0));
+        QCOMPARE(marks[2].after.center(), QVector3D(-1, 2.5f, 0));
+
+        const LookBox box = changeBounds(marks, {});
+        for (const ChangeMark &mark : marks)
+            for (const LookBox &one : {mark.before, mark.after})
+                QVERIFY(one.empty || (one.min.x() > box.min.x() && one.max.x() < box.max.x() && one.max.y() < box.max.y()));
+        LookBox whole;
+        whole.add({-9, 0, -9});
+        whole.add({9, 1, 9});
+        QCOMPARE(changeBounds({}, whole).max, whole.max);
+
+        const QSize area(400, 300);
+        const QVector<LookView> views{orthographicView("front", box, box, commonPixelsPerUnit(box, {"front"}, area), area)};
+        QImage plain(area, QImage::Format_ARGB32_Premultiplied);
+        plain.fill(QColor("#404040"));
+        const QImage image = composeChange(plain, plain, views, views, {QRect(QPoint(0, 0), area)}, marks, "moved 1");
+        QCOMPARE(image.size(), QSize(800, 300 + changeHeader));
+        // The pixels of a colour on the left and on the right.
+        const auto count = [&](const char *name) {
+            const QColor want(name);
+            QPair<int, int> found;
+            for (int y = changeHeader; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (const QColor c = image.pixelColor(x, y);
+                        std::abs(c.red() - want.red()) + std::abs(c.green() - want.green()) + std::abs(c.blue() - want.blue()) < 24)
+                        ++(x < 400 ? found.first : found.second);
+            return found;
+        };
+        const auto green = count("#9ece6a"), red = count("#f7768e"), amber = count("#e0af68");
+        QVERIFY(green.first == 0 && green.second > 100);
+        QVERIFY(red.first > 100 && red.second == 0);
+        QVERIFY(amber.first > 100 && amber.second > 100);
+        QCOMPARE(after.storedObjects()[1].key, movedKey);
+    }
+
+    void editAndDiffDrawTheChange() {
+        QVERIFY(write(path("was.omablend"), scene(true)));
+        const QByteArray was = read(path("was.omablend"));
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        QVERIFY(write(path("ops.json"), "[{\"op\": \"set\", \"object\": 0, \"move\": [0, 1, 0]}]"));
+        QVERIFY(run({"edit", "was.omablend", "--ops", "ops.json", "--picture", "change.jpg"}, gpu).code == 1);
+        QCOMPARE(read(path("was.omablend")), was);
+
+        // A picture that can't be drawn doesn't undo the edit it is of.
+        const Result none = run({"edit", "was.omablend", "--ops", "ops.json", "--out", "now.omablend", "--picture", "none.png", "--json"},
+                                {{"QT_QUICK_BACKEND", "software"}});
+        QCOMPARE(none.code, 0);
+        QVERIFY(none.json()["pictureError"].toString().contains("GPU"));
+        QVERIFY(QFileInfo::exists(path("now.omablend")) && !QFileInfo::exists(path("none.png")));
+
+        const Result dry = run({"edit", "was.omablend", "--ops", "ops.json", "--dry-run", "--picture", "change.png", "--json"}, gpu);
+        QCOMPARE(dry.code, 0);
+        if (dry.json()["pictureError"].toString().contains("GPU"))
+            QSKIP("No GPU renderer here, so no picture is drawn.");
+        QCOMPARE(read(path("was.omablend")), was);
+        QCOMPARE(QImage(path("change.png")).width(), 768);
+        const Result diff = run({"diff", "was.omablend", "now.omablend", "--picture", "two.png", "--views", "front,camera"}, gpu);
+        QVERIFY2(diff.code == 0, diff.err.constData());
+        QCOMPARE(QImage(path("two.png")).size(), QSize(768, 2 * 384 + changeHeader));
+        QCOMPARE(run({"diff", "was.omablend", "now.omablend", "--views", "front"}, gpu).code, 1);
+        QCOMPARE(run({"diff", "was.omablend", "now.omablend", "--picture", "two.png", "--views", "side"}, gpu).code, 1);
     }
 };
 
