@@ -6,7 +6,8 @@ work can be trusted because it can be checked.
 
 Two rules decide the order. Foundations come before the features that stand
 on them, because sculpting, rigging or nodes built on today's mesh would be
-built twice. And every feature arrives in the command line, in `describe` and
+built twice. That a thing takes long is a reason to start it, not to leave it
+out. And every feature arrives in the command line, in `describe` and
 in the window together, or it isn't done.
 
 ## What stands in the way
@@ -77,8 +78,26 @@ is one text file written whole.
   longer tells better from worse. Scenes with characters, rooms, mechanisms
   and motion, scored against Blender driven by the same agent.
 
-## Unreal
+## Unreal and other engines
 
-Not yet. A game engine is another product. What serves both is a USD and glTF
-export that Unreal takes without repair, and, once meshes are shared and
-instanced, a walk through the scene in real time.
+In scope, after the foundations it stands on. First a USD and glTF export that
+Unreal takes without repair: materials, skins, animation, collision and
+levels of detail. Then a live link, so a change here shows in an open Unreal
+level, and a walk through the scene in real time in Omablend itself.
+
+## Drawing many objects
+
+A trial on a laptop's Intel UHD 620 in December 2026, the view turning, with
+a ball of 768 triangles. The screen holds it to 16 ms a frame at best:
+
+| | First picture | A frame | Memory |
+|---|---|---|---|
+| 10,000, each its own, as the window draws now | 2.3 s | 458 ms | 1,267 MB |
+| 10,000 drawn together, corners shared | 0.3 s | 24 ms | 129 MB |
+| 100,000 drawn together, corners shared | 0.4 s | 131 ms | 142 MB |
+| 100,000 drawn together, 48 triangles each | 0.4 s | 20 ms | 142 MB |
+
+So the window is to draw like objects together, leave out those out of view,
+and draw far ones with fewer triangles. Done when 10,000 chairs open in under
+a second and turn at 60 frames a second, and 100,000 at 30 or more, with
+selecting, dragging, wireframe, glass and shadows as they are now.
