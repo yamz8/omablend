@@ -373,10 +373,12 @@ white floor by darkening it: lower the light.
 
 `render` says how the picture came out on its second line, `Exposure: 0.3%
 blown out to white, 0.0% black, mean brightness 0.62 ...`, leaving out the
-background and what glows. More than 2% blown out is too bright, and it
-adds a sentence saying so: lower the strongest light that falls on the
-white parts (halving it is a good step). `--json` has the same under
-`exposure`: `blownOut`, `black`, `brightness`, `counted` (the share that
+background and what glows. More than 2% blown out is too bright. A mean under
+0.2, or a quarter black, with hardly anything brighter than 0.5 is too dark (a
+lit thing on black is fine). It adds a sentence saying so, with the exposure
+that would put it right when one would. `--json` has the same under
+`exposure`: `blownOut`, `black`, `brightness`, `highlight` (what a
+twentieth of the picture is brighter than), `counted` (the share that
 isn't background), `verdict` (`ok`, `too bright`, `too dark`), `advice`, `stops`
 (the exposure used) and, when it isn't ok, `recommendedStops`: the `exposure`
 that would put it right.

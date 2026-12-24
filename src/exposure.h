@@ -24,6 +24,9 @@ struct Exposure {
     // The mean brightness of the pixels counted, 0 (black) to 1 (white), as
     // the eye weighs the channels (Rec. 709) on the image's own values.
     double brightness = 0;
+    // How bright its brightest twentieth is at least, on the same scale: what
+    // tells a dark subject with light on it from one in the dark.
+    double highlight = 0;
     // The share of the picture counted: what isn't background.
     double counted = 0;
     bool glowLeftOut = false;
@@ -40,9 +43,12 @@ struct Exposure {
     // should be blow out 0.3% or less (specular highlights on shiny
     // objects); renders lit too strongly, 5% to 90%.
     static constexpr double tooBright = 0.02;
-    // More than this share black is too dark: a scene with dark materials
-    // under fair light still has almost no pixel at pure black.
+    // More than this share black, or a mean below dim, is too dark, unless
+    // something in it is lit as it should be: a bright ring on black velvet
+    // is no mistake, and a room whose brightest wall is a dark grey is.
     static constexpr double tooDark = 0.25;
+    static constexpr double dim = 0.2;
+    static constexpr double lit = 0.5;
 
     // "ok", "too bright" or "too dark".
     QString verdict() const;
@@ -51,6 +57,9 @@ struct Exposure {
     // The line render prints, after the one that says where it wrote.
     QString line() const;
     QJsonObject toJson() const;
+
+private:
+    bool isDark() const { return counted > 0 && highlight < lit && (black > tooDark || brightness < dim); }
 };
 
 // Measures image, leaving out pixels of the background (exactly the
