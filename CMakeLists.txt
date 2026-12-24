@@ -159,6 +159,12 @@ target_link_libraries(placing_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME placing_tests COMMAND placing_tests)
 set_tests_properties(placing_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# What hangs from what in a glTF file, and an STL's scale.
+add_executable(gltfnest_tests tests/gltfnest_tests.cpp)
+target_link_libraries(gltfnest_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME gltfnest_tests COMMAND gltfnest_tests)
+set_tests_properties(gltfnest_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # What is different between two scenes.
 add_executable(diff_tests tests/diff_tests.cpp)
 target_link_libraries(diff_tests PRIVATE omablend_core Qt6::Test)

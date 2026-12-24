@@ -542,10 +542,13 @@ You may write or edit the file directly. Then:
      colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
      `Ke`. Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
-   - `.glb` writes binary glTF 2.0 in one file: a node per object keeping its
-     position, rotation and scale (not baked), triangles with normals as
+   - `.glb` writes binary glTF 2.0 in one file: a node per object under its
+     parent's, with its position, rotation and scale (one with children has its
+     scale in its mesh, as a parent's scale doesn't stretch its children here,
+     and one whose size is animated or that is hidden for a while passes its
+     children on to the parent above), triangles with normals as
      each object's shading has them, and a material per distinct colour and
-     material, with its metallic, roughness and emissive factors (a glow over
+     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2), with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
      use their glTF extensions; glTF has none for subsurface yet, so it is
      kept in the material's `extras`, which only Omablend reads. A texture's
@@ -555,7 +558,8 @@ You may write or edit the file directly. Then:
      object that moves over the scene's range (by its own tracks or carried
      by a moving parent, a light or camera parent included) gets a
      translation, rotation and scale key per frame, in seconds from 0 at the
-     scene's fps; the nodes themselves hold the rest pose. Visibility,
+     scene's fps, measured from its parent, and none if it is only carried;
+     the nodes themselves hold the rest pose. Visibility,
      colour, material, light and camera settings aren't animated in glTF.
      `--json` then reports `animation` (`animatedObjects`, `frames`, `fps`).
      `.obj` and `.stl` hold the scene at rest.
@@ -595,7 +599,8 @@ You may write or edit the file directly. Then:
      the scene is all there.
    - `.stl` writes binary STL for printing: the whole scene as one solid,
      transforms baked in, turned Z up. One scene unit is one STL unit, which
-     slicers read as a millimetre, so scale the scene first if that matters.
+     slicers read as a millimetre: give `--scale 1000` for a scene in metres.
+     The result's `size` is how large it comes out.
 
 For a final picture, add `--traced`: light bounces between surfaces, glowing
 objects light what is near them, shadows soften with distance, metal reflects

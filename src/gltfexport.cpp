@@ -13,6 +13,7 @@
 
 #include "gltfanim.h"
 #include "gltflayers.h"
+#include "gltfnest.h"
 #include "likemeshes.h"
 #include "sceneimage.h"
 #include "textureexport.h"
@@ -347,9 +348,11 @@ QByteArray packGlb(const QJsonObject &root, QByteArray bin) {
 } // namespace
 
 QByteArray glbBytes(const QVector<SceneObject> &objects, GltfCounts *counts) {
-    const Gltf gltf = gltfOf(objects);
+    Gltf gltf = gltfOf(objects);
     if (counts)
         *counts = gltf.counts;
+    nameMaterials(&gltf.json);
+    nestNodes(&gltf.json, &gltf.bin, objects);
     return packGlb(gltf.json, gltf.bin);
 }
 
@@ -367,6 +370,12 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
         if (gltf.counts.animated > 0)
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
     }
+    QVector<int> nodeOf;
+    int nodes = 0;
+    for (const SceneObject &object : objects)
+        nodeOf << (object.isExported() ? nodes++ : -1);
+    nameMaterials(&gltf.json);
+    nestNodes(&gltf.json, &gltf.bin, objects, nodeOf);
     if (counts)
         *counts = gltf.counts;
     return packGlb(gltf.json, gltf.bin);

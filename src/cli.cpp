@@ -386,19 +386,29 @@ int check(const QStringList &arguments) {
 int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
-                    "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
+                    "materials in an .mtl file beside it; binary glTF (.glb), each object a node under its parent's; "
                     "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
                     "its images in a textures folder beside it or, as .usdz, all in one file; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Only USD has the lights and "
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. Only USD has the lights and "
                     "cameras, and none the environment. A .glb of an animated scene carries what moves, baked a key per frame over "
                     "the scene's range, and USD all its animation; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
+    command.parser.addOption({"scale", "Make an .stl this many times as large: 1000 for millimetres from a scene in metres (slicers read one unit as a millimetre)", "N"});
     command.json();
     command.parser.process(arguments);
     const QString output = command.argument(2);
     const QString format = QFileInfo(output).suffix().toLower();
+    float scale = 1;
+    if (command.parser.isSet("scale")) {
+        bool number = false;
+        scale = command.parser.value("scale").toFloat(&number);
+        if (!number || !(scale >= 1e-6f && scale <= 1e6f))
+            return fail("--scale takes a number from 0.000001 to 1000000, like 1000.");
+        if (format != "stl")
+            return fail("--scale is for .stl, which has no units; the other formats say theirs.");
+    }
     if (format != "obj" && format != "glb" && format != "usda" && format != "usdz" && format != "stl")
         return fail("Name an output file ending in .obj, .glb, .usda, .usdz or .stl.");
     Backend backend;
@@ -481,18 +491,27 @@ int exportScene(const QStringList &arguments) {
     }
     if (format != "obj") {
         const bool glb = format == "glb";
-        if (!(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
+        const QVector<SceneObject> printed = meshObjects(backend.storedObjects());
+        QString detail;
+        if (scale != 1 && !writeStl(printed, output, scale, &detail)) {
+            const QString why = "Could not export to " + output + ": " + detail;
+            if (command.parser.isSet("json"))
+                print({{"ok", false}, {"file", backend.filePath()}, {"error", why}});
+            return fail(why);
+        }
+        if (scale == 1 && !(glb ? backend.exportGltf(output) : backend.exportStl(output))) {
             if (command.parser.isSet("json"))
                 print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
             return fail(backend.error());
         }
         GltfCounts counts;
         int triangles = 0;
+        QVector3D size;
         if (glb) {
             sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
             triangles = counts.triangles;
         } else {
-            stlBytes(exported, &triangles);
+            stlBytes(printed, &triangles, scale, &size);
         }
         if (command.parser.isSet("json")) {
             QJsonObject result{{"ok", true},
@@ -509,7 +528,16 @@ int exportScene(const QStringList &arguments) {
                                                            {"frames", counts.frames},
                                                            {"fps", backend.timing().fps}});
             }
+            if (!glb) {
+                result.insert("scale", double(scale));
+                result.insert("size", QJsonArray{size.x(), size.y(), size.z()});
+            }
             print(noteEnvironment(result));
+        } else if (!glb) {
+            print(stdout, QString("Exported %1 to %2, %3 x %4 x %5 as slicers read it, in millimetres%6")
+                              .arg(objectCount(int(exported.size())), output)
+                              .arg(size.x(), 0, 'g', 4).arg(size.y(), 0, 'g', 4).arg(size.z(), 0, 'g', 4)
+                              .arg(scale == 1 ? " (--scale 1000 for a scene in metres)" : ""));
         } else if (glb && counts.animated > 0) {
             print(stdout, QString("Exported %1 to %2, %3 animated over %4 frames")
                               .arg(objectCount(int(exported.size())), output)
@@ -681,6 +709,8 @@ int render(const QStringList &arguments) {
                                          "<out.png|out.mp4>");
     command.json();
     command.parser.addOption({"size", "Render at this size rather than the scene's, like 640x360", "WxH"});
+    command.parser.addOption({"camera", "Render from this camera (its index or name) rather than the scene's", "ref"});
+    command.parser.addOption({"region", "Render this part of the picture alone, from 0 to 1, closely", "x,y,w,h"});
     command.parser.addOption({"frame", "Render this frame of the animation to the one PNG", "N"});
     command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of A-B", "A-B"});
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
@@ -709,11 +739,12 @@ int render(const QStringList &arguments) {
     if (one) {
         bool number = false;
         frame = command.parser.value("frame").toInt(&number);
-    command.parser.addOption({"camera", "Render from this camera (its index or name) rather than the scene's", "ref"});
-    command.parser.addOption({"region", "Render this part of the picture alone, from 0 to 1, closely", "x,y,w,h"});
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
     }
+    QRectF region = wholePicture;
+    if (command.parser.isSet("region") && !parseRegion(command.parser.value("region"), &region))
+        return fail(regionAdvice());
     const bool traced = command.parser.isSet("traced");
     PathTrace::Settings trace;
     for (const char *option : {"samples", "seconds", "no-denoise", "passes"})
@@ -742,9 +773,6 @@ int render(const QStringList &arguments) {
     const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
                                     .arg(Timing::minFrame)
                                     .arg(Timing::maxFrame);
-    QRectF region = wholePicture;
-    if (command.parser.isSet("region") && !parseRegion(command.parser.value("region"), &region))
-        return fail(regionAdvice());
     if (!rangeText.isEmpty() && !parseRange(rangeText, &first, &last))
         return fail(rangeAdvice);
     Backend backend;
@@ -772,6 +800,16 @@ int render(const QStringList &arguments) {
                               .arg(RenderSettings::minSize)
                               .arg(RenderSettings::maxSize));
         backend.setRenderSize(width, height);
+    }
+    if (command.parser.isSet("camera")) {
+        QString error;
+        const int row = resolveObject(backend.storedObjects(), command.parser.value("camera"), &error);
+        if (row < 0)
+            return refuse("--camera: " + error);
+        const SceneObject &object = backend.storedObjects()[row];
+        if (!object.isCamera())
+            return refuse(QString("--camera: \"%1\" is a %2, not a camera.").arg(object.name, object.kind));
+        backend.lookFrom(object.id);
     }
     // Everything that can be known without drawing is said before the
     // first frame is drawn, the GPU last: it is the one only drawing tells.
@@ -809,16 +847,6 @@ int render(const QStringList &arguments) {
     const auto drawTraced = [&](bool tell) {
         const QVector<SceneObject> objects = backend.objects();
         SceneObject eye;
-    if (command.parser.isSet("camera")) {
-        QString error;
-        const int row = resolveObject(backend.storedObjects(), command.parser.value("camera"), &error);
-        if (row < 0)
-            return refuse("--camera: " + error);
-        const SceneObject &object = backend.storedObjects()[row];
-        if (!object.isCamera())
-            return refuse(QString("--camera: \"%1\" is a %2, not a camera.").arg(object.name, object.kind));
-        backend.lookFrom(object.id);
-    }
         for (const SceneObject &object : objects)
             if (object.id == backend.activeCameraId())
                 eye = object;
@@ -842,6 +870,7 @@ int render(const QStringList &arguments) {
         OffscreenRenderer renderer(&backend);
         AnimationRender animation(&backend);
         animation.setKeepFrames(command.parser.isSet("keep-frames"));
+        animation.setPictureSize(pictureSize);
         const int total = last - first + 1;
         QStringList passesWritten;
         QObject::connect(&animation, &AnimationRender::frameRequested, &animation, [&](int at) {
@@ -870,7 +899,6 @@ int render(const QStringList &arguments) {
                                     detail);
                 return;
             }
-        animation.setPictureSize(pictureSize);
             animation.submitFrame(at, QVariant::fromValue(image));
             print(stderr, QString("Rendered frame %1 (%2 of %3)").arg(at).arg(at - first + 1).arg(total));
         });
@@ -923,6 +951,8 @@ int render(const QStringList &arguments) {
                 result.insert("passes", QJsonArray::fromStringList(passesWritten));
             if (!layersNote.isEmpty())
                 result.insert("warnings", QJsonArray{layersNote});
+            if (inPart)
+                result.insert("region", regionJson(region));
             print(result);
         } else if (video) {
             print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 at %7 fps%8")
@@ -951,8 +981,6 @@ int render(const QStringList &arguments) {
         if (!json && !layersNote.isEmpty())
             print(stdout, layersNote);
         return 0;
-            if (inPart)
-                result.insert("region", regionJson(region));
     }
 
     if (one)
@@ -1035,6 +1063,10 @@ int render(const QStringList &arguments) {
         }
         if (one)
             result.insert("frame", frame);
+        if (inPart) {
+            result.insert("region", regionJson(region));
+            result.insert("detail", times);
+        }
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
@@ -1063,10 +1095,6 @@ int render(const QStringList &arguments) {
         if (const QString advice = exposure.advice(); !advice.isEmpty())
             print(stdout, advice);
         if (!environmentNote.isEmpty())
-        if (inPart) {
-            result.insert("region", regionJson(region));
-            result.insert("detail", times);
-        }
             print(stdout, environmentNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);
