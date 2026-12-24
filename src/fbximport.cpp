@@ -1,0 +1,955 @@
+#include "fbximport.h"
+
+#include "attributes.h"
+#include "gltfimport.h"
+#include "importimages.h"
+#include "importparts.h"
+#include "lights.h"
+#include "meshedit.h"
+#include "texcoords.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QtMath>
+#include <algorithm>
+#include <limits>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+#include <ufbx.h>
+
+namespace {
+constexpr size_t maxNodes = 200 * 1000;
+constexpr uint32_t maxDepth = 5000;
+// Corners and vertices gone through in all, as a small file can place one mesh
+// any number of times.
+constexpr qint64 maxElements = 8 * maxGltfFaces;
+// The most of a mesh's texture coordinates looked through for the ones an
+// image names, for each piece of each mesh; tools write up to eight.
+constexpr size_t mostUvSets = 64;
+
+QString text(const ufbx_string &string) { return QString::fromUtf8(string.data, qsizetype(string.length)); }
+QString nameOf(const ufbx_string &string) { return text(string).trimmed(); }
+
+// A number of the file's, held to what it may be.
+double within(double value, double least, double most, double otherwise) {
+    return std::isfinite(value) ? std::clamp(value, least, most) : otherwise;
+}
+double unit(double value, double otherwise = 0) { return within(value, 0, 1, otherwise); }
+
+Place placeOf(const ufbx_matrix &matrix) {
+    Place place;
+    for (int c = 0; c < 3; ++c) {
+        const ufbx_vec3 &column = matrix.cols[c];
+        place.m[0][c] = column.x, place.m[1][c] = column.y, place.m[2][c] = column.z;
+    }
+    place.at[0] = matrix.cols[3].x, place.at[1] = matrix.cols[3].y, place.at[2] = matrix.cols[3].z;
+    return place;
+}
+
+// The same place with its shape that many times larger.
+Place enlarged(Place place, double times) {
+    for (auto &row : place.m)
+        for (double &part : row)
+            part *= times;
+    return place;
+}
+
+double volumeOf(const Place &p) {
+    return std::abs(p.m[0][0] * (p.m[1][1] * p.m[2][2] - p.m[1][2] * p.m[2][1])
+                    - p.m[0][1] * (p.m[1][0] * p.m[2][2] - p.m[1][2] * p.m[2][0])
+                    + p.m[0][2] * (p.m[1][0] * p.m[2][1] - p.m[1][1] * p.m[2][0]));
+}
+
+// An FBX camera looks along +X and a light shines along -Y, each with an up of
+// its own; Omablend's both look along -Z with Y up.
+// In a left-handed file the whole scene was mirrored along X, so a camera's
+// way is mirrored with it.
+Place cameraTurn(bool mirrored) {
+    Place turn;
+    const double x = mirrored ? 1 : -1;
+    const double m[3][3] = {{0, 0, x}, {0, 1, 0}, {1, 0, 0}};
+    std::copy(&m[0][0], &m[0][0] + 9, &turn.m[0][0]);
+    return turn;
+}
+Place lightTurn() {
+    Place turn;
+    const double m[3][3] = {{1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+    std::copy(&m[0][0], &m[0][0] + 9, &turn.m[0][0]);
+    return turn;
+}
+
+// Whether an image is a normal map: mostly the blue of a surface that faces
+// straight out. FBX has one slot that tools put both kinds of bumps into.
+bool looksLikeNormals(const QImage &pixels) {
+    const QImage small = pixels.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_RGB32);
+    qint64 red = 0, green = 0, blue = 0;
+    for (int y = 0; y < small.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(small.constScanLine(y));
+        for (int x = 0; x < small.width(); ++x)
+            red += qRed(line[x]), green += qGreen(line[x]), blue += qBlue(line[x]);
+    }
+    const double count = std::max(1, small.width() * small.height());
+    return blue / count > 180 && std::abs(red / count - 128) < 40 && std::abs(green / count - 128) < 40;
+}
+
+// Which of a mesh's texture coordinates an image lies by, and how it is moved
+// there.
+struct Laying {
+    QString set; // Empty for the first.
+    bool moved = false;
+    double m[2][3] = {{1, 0, 0}, {0, 1, 0}};
+    bool repeats[2] = {true, true};
+
+    bool isLike(const Laying &other) const {
+        return set == other.set && std::equal(&m[0][0], &m[0][0] + 6, &other.m[0][0]);
+    }
+    void lay(double *u, double *v) const {
+        if (!moved)
+            return;
+        const double x = *u, y = *v;
+        *u = m[0][0] * x + m[0][1] * y + m[0][2];
+        *v = m[1][0] * x + m[1][1] * y + m[1][2];
+    }
+};
+
+struct Surface {
+    QColor color;
+    SurfaceMaterial material;
+    Laying laying;
+    QString name;
+};
+
+// An image's bytes, and what it is called.
+struct Picture {
+    QByteArray bytes;
+    QString name;
+};
+
+struct Part {
+    const ufbx_material *material = nullptr;
+    PolyMesh mesh;
+};
+
+class Reader {
+public:
+    Reader(const QString &path, qint64 limit) : m_info(path), m_limit(limit) {}
+
+    bool read(const QString &path);
+    QVector<SceneObject> objects; // `parent` is a row of these, counted from 1.
+    int droppedFaces = 0;
+    ImageStore images;
+    SceneError error; // Without the file's name.
+    QStringList leftOut() const;
+
+private:
+    // How a picture is wanted, for the marks to be kept by.
+    enum Use { AsColor, AsNormal, AsRoughness, AsGloss };
+
+    bool refuse(const QString &why) {
+        error = {SceneError::ReadFailed, {why}};
+        return false;
+    }
+    bool tooLarge() {
+        error = {SceneError::ImportTooLarge, {QString::number(m_limit / (1024 * 1024))}};
+        return false;
+    }
+    bool tooManyFaces() {
+        return refuse(QString("it has more than %1 faces, more than Omablend imports.").arg(maxGltfFaces));
+    }
+    bool load(const QByteArray &file);
+    void settleUnit();
+    bool addNode(const ufbx_node *node, int above, int *row);
+    bool addMesh(const ufbx_node *node, int above);
+    bool readParts(const ufbx_node *node, const Place &inner, QVector<Part> *parts);
+    bool addObject(const SceneObject &object);
+    void addCamera(const ufbx_node *node, int above);
+    void addLight(const ufbx_node *node, int above);
+    const Surface &surface(const ufbx_material *material);
+    void readTextures(const ufbx_material *material, Surface *surface);
+    bool fileOf(const ufbx_texture *texture, QByteArray *out, QString *why);
+    // The picture a material's map has, or none, once the reason is noted.
+    Picture picture(const ufbx_texture *texture, Surface *surface, bool *laid);
+    QString markOf(const Picture &picture, Use use);
+    void gone(const QString &name, const QString &why) { noteTexture(&m_left.textures, name.left(60) + " (" + why + ")"); }
+
+    struct Freer {
+        void operator()(ufbx_scene *scene) const { ufbx_free_scene(scene); }
+    };
+    std::unique_ptr<ufbx_scene, Freer> m_scene;
+    QFileInfo m_info;
+    qint64 m_limit;
+    qint64 m_bytes = 0; // Read from files, in all.
+    qint64 m_elements = 0;
+    qint64 m_facesRead = 0;
+    qint64 m_facesPlaced = 0;
+    double m_inShapes = 1; // How much of the unit goes into the shapes.
+    // This hands out its entries, which adding another never moves.
+    std::unordered_map<const ufbx_material *, Surface> m_surfaces;
+    QHash<QString, QByteArray> m_files; // Images beside this file, by path.
+    QHash<QPair<const char *, int>, QString> m_marks;
+    QVector<QPair<int, double>> m_intensities; // A light's row, and its strength in the file.
+
+    struct {
+        QStringList textures;
+        QStringList maps;
+        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
+        bool colors = false, skins = false, morphs = false, animation = false, lines = false, curves = false,
+             orthographic = false, areas = false, levels = false, groups = false, subdivision = false;
+    } m_left;
+};
+
+bool Reader::load(const QByteArray &file) {
+    ufbx_load_opts options = {};
+    options.temp_allocator.memory_limit = size_t(maxFbxMemory);
+    options.result_allocator.memory_limit = size_t(maxFbxMemory);
+    options.file_format = UFBX_FILE_FORMAT_FBX;
+    options.ignore_animation = true;
+    options.load_external_files = false;
+    options.use_blender_pbr_material = true;
+    options.skip_skin_vertices = true;
+    options.skip_mesh_parts = true;
+    options.node_depth_limit = maxDepth;
+    // A bad number is told apart from a good one rather than made into one.
+    options.index_error_handling = UFBX_INDEX_ERROR_HANDLING_NO_INDEX;
+    options.target_axes = ufbx_axes_right_handed_y_up;
+    options.target_unit_meters = 1;
+    // A left-handed file is a mirror image, which no turning makes right.
+    options.handedness_conversion_axis = UFBX_MIRROR_AXIS_X;
+    ufbx_error failure = {};
+    m_scene.reset(ufbx_load_memory(file.constData(), size_t(file.size()), &options, &failure));
+    if (m_scene)
+        return true;
+    switch (failure.type) {
+    case UFBX_ERROR_EMPTY_FILE:
+    case UFBX_ERROR_UNRECOGNIZED_FILE_FORMAT: return refuse("it isn't an FBX file.");
+    case UFBX_ERROR_OUT_OF_MEMORY:
+    case UFBX_ERROR_MEMORY_LIMIT:
+    case UFBX_ERROR_ALLOCATION_LIMIT:
+        return refuse(QString("it takes more than %1 MB of memory to read.").arg(maxFbxMemory / (1024 * 1024)));
+    case UFBX_ERROR_NODE_DEPTH_LIMIT:
+        return refuse(QString("its nodes are more than %1 deep, more than Omablend imports.").arg(maxDepth));
+    case UFBX_ERROR_UNSUPPORTED_VERSION: return refuse("it is of a version of FBX Omablend doesn't read.");
+    default:
+        // Any few words read as the beginning of a text file.
+        return refuse(failure.type == UFBX_ERROR_TRUNCATED_FILE && file.startsWith("Kaydara FBX Binary")
+                          ? "it is cut short."
+                          : "it isn't an FBX file, or is a broken one.");
+    }
+}
+
+bool Reader::read(const QString &path) {
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return refuse(file.errorString());
+        if (file.size() > m_limit)
+            return tooLarge();
+        // One byte past the limit, as readObj() does, for a file still growing.
+        const QByteArray bytes = file.read(m_limit + 1);
+        m_bytes = bytes.size();
+        if (m_bytes > m_limit)
+            return tooLarge();
+        if (file.error() != QFileDevice::NoError)
+            return refuse(file.errorString());
+        if (!load(bytes))
+            return false;
+    }
+    if (m_scene->nodes.count > maxNodes)
+        return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
+    m_left.animation = m_scene->anim_curves.count > 0;
+    settleUnit();
+
+    // Parents before their children, and those in the file's order. above is
+    // the nearest object over a node, by its row from 1, and skipped whether
+    // there is a node between that isn't kept.
+    struct Waiting {
+        const ufbx_node *node;
+        int above;
+        bool skipped;
+    };
+    std::vector<Waiting> waiting{{m_scene->root_node, 0, false}};
+    while (!waiting.empty()) {
+        const Waiting next = waiting.back();
+        waiting.pop_back();
+        int row = 0;
+        if (!next.node->is_root && !addNode(next.node, next.above, &row))
+            return false;
+        if (row > 0 && next.skipped)
+            m_left.groups = true;
+        size_t children = next.node->children.count;
+        if (next.node->attrib_type == UFBX_ELEMENT_LOD_GROUP && children > 1) {
+            // The levels all stand in the same place, the finest first.
+            m_left.levels = true;
+            children = 1;
+        }
+        for (size_t i = children; i-- > 0;)
+            waiting.push_back({next.node->children.data[i], row > 0 ? row : next.above,
+                               row == 0 && (next.skipped || (!next.node->is_root && !next.node->bone))});
+    }
+    if (m_facesPlaced == 0) {
+        error = {SceneError::ImportNoFaces, {}};
+        return false;
+    }
+    balanceLights(&objects, m_intensities);
+    return true;
+}
+
+// Whether the file's unit goes into its shapes or stays in the scales of its
+// nodes, by the one in the middle of them.
+void Reader::settleUnit() {
+    const double size = m_scene->metadata.root_scale;
+    if (!(size > 0) || !std::isfinite(size) || std::abs(size - 1) < 1e-9)
+        return;
+    std::vector<double> scales;
+    for (const ufbx_node *node : m_scene->nodes)
+        if (const double volume = node->mesh ? volumeOf(placeOf(node->node_to_world)) : 0; volume > 0 && std::isfinite(volume))
+            scales.push_back(std::log(volume) / 3);
+    if (scales.empty())
+        return;
+    auto middle = scales.begin() + qsizetype(scales.size() / 2);
+    std::nth_element(scales.begin(), middle, scales.end());
+    if (std::abs(*middle - std::log(size)) < std::abs(*middle) - 1e-6)
+        m_inShapes = size;
+}
+
+bool Reader::addObject(const SceneObject &object) {
+    objects << object;
+    return objects.size() <= maxGltfObjects
+        || refuse(QString("it has more than %1 objects, more than Omablend imports.").arg(maxGltfObjects));
+}
+
+// Adds what a node has, and row is where the first of it went, from 1, or 0.
+bool Reader::addNode(const ufbx_node *node, int above, int *row) {
+    const qsizetype before = objects.size();
+    if (!placeOf(node->node_to_world).isWithinReach())
+        return refuse(QString("its node \"%1\" is too far away or too large.").arg(nameOf(node->name).left(60)));
+    if (node->mesh) {
+        if (!addMesh(node, above))
+            return false;
+    } else if (node->camera) {
+        addCamera(node, above);
+    } else if (node->light) {
+        addLight(node, above);
+    } else if (node->attrib) {
+        switch (node->attrib_type) {
+        case UFBX_ELEMENT_LINE_CURVE:
+        case UFBX_ELEMENT_NURBS_CURVE:
+        case UFBX_ELEMENT_NURBS_SURFACE:
+        case UFBX_ELEMENT_NURBS_TRIM_SURFACE:
+        case UFBX_ELEMENT_NURBS_TRIM_BOUNDARY:
+        case UFBX_ELEMENT_PROCEDURAL_GEOMETRY: m_left.curves = true; break;
+        case UFBX_ELEMENT_STEREO_CAMERA: m_left.orthographic = true; break;
+        default: break;
+        }
+    }
+    if (objects.size() > maxGltfObjects)
+        return refuse(QString("it has more than %1 objects, more than Omablend imports.").arg(maxGltfObjects));
+    *row = objects.size() > before ? int(before) + 1 : 0;
+    return true;
+}
+
+// A mesh's polygons, apart by their materials, each moved by inner, which is
+// what the file moves only the shape by.
+bool Reader::readParts(const ufbx_node *node, const Place &inner, QVector<Part> *parts) {
+    const ufbx_mesh *mesh = node->mesh;
+    const QString where = QString("its mesh \"%1\"").arg(nameOf(node->name).left(60));
+    // Counted before any of it is gone through: what is dropped takes time too.
+    m_facesRead += qint64(mesh->num_faces);
+    m_elements += qint64(mesh->num_indices) + qint64(mesh->num_vertices);
+    if (m_facesRead > maxGltfFaces || m_elements > maxElements)
+        return tooManyFaces();
+    if (mesh->num_vertices > size_t(std::numeric_limits<int>::max()) || mesh->vertex_indices.count < mesh->num_indices)
+        return refuse(where + " can't be read.");
+
+    // The faces of each material, in the order the materials are met. A node
+    // may give the mesh materials of its own, and one can be there twice.
+    std::vector<std::vector<uint32_t>> facesOf;
+    QHash<const ufbx_material *, int> partOf;
+    const ufbx_material_list &materials = node->materials.count > 0 ? node->materials : mesh->materials;
+    for (size_t f = 0; f < mesh->faces.count; ++f) {
+        if (mesh->faces.data[f].num_indices < 3) {
+            m_left.lines = true;
+            continue;
+        }
+        const uint32_t slot = f < mesh->face_material.count ? mesh->face_material.data[f] : 0;
+        const ufbx_material *material = slot < materials.count ? materials.data[slot] : nullptr;
+        auto at = partOf.constFind(material);
+        if (at == partOf.constEnd()) {
+            at = partOf.insert(material, int(facesOf.size()));
+            facesOf.emplace_back();
+            Part part;
+            part.material = material;
+            *parts << part;
+            if (parts->size() > maxGltfObjects)
+                return refuse(QString("it has more than %1 objects, more than Omablend imports.").arg(maxGltfObjects));
+        }
+        facesOf[size_t(*at)].push_back(uint32_t(f));
+    }
+
+    // Where each of the file's vertices is in the part being made, and the
+    // face it was last met in, so one that comes twice is seen.
+    std::vector<int> vertexAt(mesh->num_vertices, -1);
+    std::vector<uint32_t> metIn(mesh->num_vertices, UFBX_NO_INDEX);
+    for (int p = 0; p < parts->size(); ++p) {
+        Part &part = (*parts)[p];
+        const Surface &look = surface(part.material);
+        const ufbx_vertex_vec2 *uvs = mesh->vertex_uv.exists ? &mesh->vertex_uv : nullptr;
+        if (!look.laying.set.isEmpty())
+            for (size_t i = 0; i < std::min(mesh->uv_sets.count, mostUvSets); ++i)
+                if (const ufbx_uv_set &set = mesh->uv_sets.data[i]; set.vertex_uv.exists && text(set.name) == look.laying.set)
+                    uvs = &set.vertex_uv;
+        QVector<float> laid;
+        std::vector<uint32_t> used;
+        for (uint32_t f : facesOf[size_t(p)]) {
+            const ufbx_face face = mesh->faces.data[f];
+            if (face.index_begin > mesh->num_indices || face.num_indices > mesh->num_indices - face.index_begin)
+                return refuse(where + " can't be read.");
+            bool folded = false;
+            for (uint32_t i = 0; i < face.num_indices; ++i) {
+                const uint32_t vertex = mesh->vertex_indices.data[face.index_begin + i];
+                if (vertex >= mesh->num_vertices || vertex >= mesh->vertices.count)
+                    return refuse(where + " names a vertex it doesn't have.");
+                folded = folded || metIn[vertex] == f;
+                metIn[vertex] = f;
+            }
+            if (folded) {
+                ++droppedFaces;
+                continue;
+            }
+            QVector<int> corners;
+            corners.reserve(face.num_indices);
+            for (uint32_t i = 0; i < face.num_indices; ++i) {
+                const uint32_t corner = face.index_begin + i, vertex = mesh->vertex_indices.data[corner];
+                if (vertexAt[vertex] < 0) {
+                    const ufbx_vec3 &v = mesh->vertices.data[vertex];
+                    double moved[3];
+                    for (int r = 0; r < 3; ++r) {
+                        moved[r] = inner.m[r][0] * v.x + inner.m[r][1] * v.y + inner.m[r][2] * v.z + inner.at[r];
+                        if (!(std::abs(moved[r]) <= farthest))
+                            return refuse(where + " has a vertex that isn't three numbers, or is too far away.");
+                    }
+                    vertexAt[vertex] = int(part.mesh.vertices.size());
+                    // Adding zero makes -0 the same place as 0.
+                    part.mesh.vertices << QVector3D(float(moved[0]) + 0.0f, float(moved[1]) + 0.0f, float(moved[2]) + 0.0f);
+                    used.push_back(vertex);
+                }
+                corners << vertexAt[vertex];
+                if (!uvs)
+                    continue;
+                double u = 0, v = 0;
+                if (const uint32_t at = corner < uvs->indices.count ? uvs->indices.data[corner] : UFBX_NO_INDEX;
+                    at < uvs->values.count)
+                    u = uvs->values.data[at].x, v = uvs->values.data[at].y;
+                look.laying.lay(&u, &v);
+                const bool fine = std::abs(u) <= farthest && std::abs(v) <= farthest;
+                laid << (fine ? float(u) : 0) << (fine ? float(v) : 0);
+                const auto beyond = [](double at) { return at < -0.001 || at > 1.001; };
+                m_left.edges = m_left.edges || (!look.laying.repeats[0] && beyond(u)) || (!look.laying.repeats[1] && beyond(v));
+            }
+            part.mesh.faces << corners;
+        }
+        if (uvs && !part.mesh.isEmpty())
+            part.mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, laid};
+        for (uint32_t vertex : used)
+            vertexAt[vertex] = -1;
+    }
+    parts->removeIf([](const Part &part) { return part.mesh.isEmpty(); });
+    return true;
+}
+
+bool Reader::addMesh(const ufbx_node *node, int above) {
+    const ufbx_mesh *mesh = node->mesh;
+    m_left.skins = m_left.skins || mesh->skin_deformers.count > 0;
+    m_left.morphs = m_left.morphs || mesh->blend_deformers.count > 0 || mesh->cache_deformers.count > 0;
+    m_left.colors = m_left.colors || mesh->vertex_color.exists;
+    m_left.subdivision = m_left.subdivision || mesh->subdivision_display_mode == UFBX_SUBDIVISION_DISPLAY_SMOOTH;
+
+    const Place at = enlarged(placeOf(node->node_to_world), 1 / m_inShapes);
+    Place inner = enlarged(placeOf(node->geometry_to_node), m_inShapes);
+    for (double &part : inner.at)
+        part *= m_inShapes;
+    if (!at.isWithinReach() || !inner.isWithinReach())
+        return refuse(QString("its node \"%1\" is too far away or too large.").arg(nameOf(node->name).left(60)));
+    QVector<Part> parts;
+    if (!readParts(node, inner, &parts))
+        return false;
+
+    QString name = nameOf(node->name);
+    if (name.isEmpty())
+        name = nameOf(mesh->name);
+    if (name.isEmpty())
+        name = m_info.completeBaseName();
+    if (name.isEmpty())
+        name = QStringLiteral("Mesh");
+    // One the file mirrors only the shape by is inside out until it is wound
+    // the other way.
+    const Vector a{inner.m[0][0], inner.m[1][0], inner.m[2][0]}, b{inner.m[0][1], inner.m[1][1], inner.m[2][1]},
+        c{inner.m[0][2], inner.m[1][2], inner.m[2][2]};
+    const bool mirrored = (a[1] * b[2] - a[2] * b[1]) * c[0] + (a[2] * b[0] - a[0] * b[2]) * c[1] + (a[0] * b[1] - a[1] * b[0]) * c[2] < 0;
+
+    const ufbx_vec3 own = node->local_transform.scale;
+    QVector3D rotation, scale(1, 1, 1);
+    const bool whole = split(at, {own.x, own.y, own.z}, &rotation, &scale);
+    const int first = int(objects.size()) + 1;
+    for (int p = 0; p < parts.size(); ++p) {
+        const Part &part = parts[p];
+        m_facesPlaced += part.mesh.faces.size();
+        SceneObject object;
+        object.kind = importedKind;
+        object.name = name;
+        object.visible = node->visible;
+        object.parent = p == 0 ? above : first;
+        object.position = positionOf(at);
+        object.mesh = mirrored ? turnedOver(part.mesh) : part.mesh;
+        if (whole) {
+            object.rotation = rotation;
+            object.scale = scale;
+        } else {
+            object.mesh = baked(object.mesh, at);
+            for (const QVector3D &v : std::as_const(object.mesh.vertices))
+                if (!(std::abs(v.x()) <= farthest && std::abs(v.y()) <= farthest && std::abs(v.z()) <= farthest))
+                    return refuse(QString("its node \"%1\" is too far away or too large.").arg(name.left(60)));
+        }
+        if (part.material) {
+            const Surface &look = surface(part.material);
+            object.color = look.color;
+            object.material = look.material;
+            // As for a glTF: an image with nothing to say where it lies would
+            // be laid by the shape, which is nothing like what the file shows.
+            if (look.material.texture.isSet() && !ownTextureCoordinates(object.mesh)) {
+                object.material.texture = SceneTexture();
+                m_left.unlaid = true;
+            }
+        }
+        if (parts.size() > 1) {
+            const QString called = part.material ? nameOf(part.material->name) : QString();
+            object.name += " " + (called.isEmpty() ? QString::number(p + 1) : called);
+        }
+        if (!addObject(object))
+            return false;
+    }
+    return true;
+}
+
+void Reader::addCamera(const ufbx_node *node, int above) {
+    const ufbx_camera *camera = node->camera;
+    if (camera->projection_mode != UFBX_PROJECTION_MODE_PERSPECTIVE) {
+        m_left.orthographic = true;
+        return;
+    }
+    const Place place = placeOf(node->node_to_world) * cameraTurn(m_scene->metadata.mirror_axis != UFBX_MIRROR_AXIS_NONE);
+    SceneObject object;
+    object.kind = cameraKind;
+    object.name = nameOf(node->name);
+    if (object.name.isEmpty())
+        object.name = QStringLiteral("Camera");
+    object.visible = node->visible;
+    object.parent = above;
+    object.position = positionOf(place);
+    object.rotation = facing(place);
+    const double angle = within(camera->field_of_view_deg.y, minFieldOfView, maxFieldOfView, object.fieldOfView);
+    object.fieldOfView = float(std::round(angle * 1e4) / 1e4);
+    objects << object;
+}
+
+void Reader::addLight(const ufbx_node *node, int above) {
+    const ufbx_light *light = node->light;
+    QString kind;
+    switch (light->type) {
+    case UFBX_LIGHT_POINT: kind = "point"; break;
+    case UFBX_LIGHT_DIRECTIONAL: kind = "sun"; break;
+    case UFBX_LIGHT_SPOT: kind = "spot"; break;
+    default: m_left.areas = true; return;
+    }
+    const Place place = placeOf(node->node_to_world) * lightTurn();
+    SceneObject object;
+    object.kind = kind;
+    object.name = nameOf(node->name);
+    if (object.name.isEmpty())
+        object.name = kind.left(1).toUpper() + kind.mid(1);
+    object.visible = node->visible;
+    object.parent = above;
+    object.position = positionOf(place);
+    object.rotation = facing(place);
+    object.color = colorOf({unit(light->color.x, 1), unit(light->color.y, 1), unit(light->color.z, 1)});
+    if (kind == "spot") // Edge to edge in both.
+        object.spotAngle = float(std::round(within(light->outer_angle > 0 ? light->outer_angle : object.spotAngle, minSpotAngle, maxSpotAngle, object.spotAngle) * 1e4) / 1e4);
+    m_intensities << QPair<int, double>{int(objects.size()), light->cast_light ? within(light->intensity, 0, farthest, 0) : 0};
+    objects << object;
+}
+
+// The bytes of an image: in the file, or beside it. False with why, a clause.
+bool Reader::fileOf(const ufbx_texture *texture, QByteArray *out, QString *why) {
+    if (texture->content.size > 0) {
+        *out = QByteArray::fromRawData(static_cast<const char *>(texture->content.data), qsizetype(texture->content.size));
+        return true;
+    }
+    const auto plain = [](const ufbx_string &string) { return text(string).replace('\\', '/'); };
+    QString named = plain(texture->relative_filename);
+    if (named.isEmpty())
+        named = plain(texture->absolute_filename);
+    // Only one beside this file, or in a folder below it: a file from elsewhere
+    // may not name the user's other files, nor reach over the network.
+    const QString clean = QDir::cleanPath(named), last = clean.section('/', -1);
+    if (named.isEmpty() || named.contains(QChar(0)) || last.isEmpty() || last == "." || last == "..") {
+        *why = "it names no file";
+        return false;
+    }
+    const bool outside = clean.startsWith('/') || clean.section('/', 0, 0).contains(':') || clean.startsWith("../");
+    QStringList places;
+    if (!outside)
+        places << clean;
+    if (!last.contains(':'))
+        places << last << "textures/" + last << m_info.completeBaseName() + ".fbm/" + last;
+    for (const QString &place : std::as_const(places)) {
+        const QString path = m_info.absoluteDir().filePath(place);
+        if (const auto found = m_files.constFind(path); found != m_files.constEnd()) {
+            *out = *found;
+            return true;
+        }
+        const QFileInfo info(path);
+        // Something that isn't a plain file might never end.
+        if (!info.exists() || !info.isFile())
+            continue;
+        if (info.size() > m_limit - m_bytes) {
+            *why = "it is too large";
+            return false;
+        }
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            *why = "it can't be read";
+            return false;
+        }
+        *out = file.read(m_limit - m_bytes);
+        m_bytes += out->size();
+        m_files.insert(path, *out);
+        return true;
+    }
+    *why = outside ? "it isn't in this file's folder" : "it is missing";
+    return false;
+}
+
+Picture Reader::picture(const ufbx_texture *texture, Surface *surface, bool *laid) {
+    if (!texture)
+        return {};
+    if (texture->type != UFBX_TEXTURE_FILE) {
+        // Layers and shader graphs have pictures under them; the lowest is
+        // the nearest to what they show.
+        m_left.layers = true;
+        if (texture->file_textures.count == 0)
+            return {};
+        texture = texture->file_textures.data[0];
+    }
+    Picture out;
+    const QString path = text(texture->relative_filename.length ? texture->relative_filename : texture->absolute_filename).replace('\\', '/');
+    out.name = path.section('/', -1).trimmed();
+    if (out.name.isEmpty())
+        out.name = nameOf(texture->name);
+    if (out.name.isEmpty())
+        out.name = QString("%1-%2").arg(m_info.completeBaseName()).arg(texture->typed_id + 1);
+    QString why;
+    if (!fileOf(texture, &out.bytes, &why)) {
+        gone(out.name, why);
+        return {};
+    }
+    Laying laying;
+    laying.set = text(texture->uv_set);
+    if (texture->has_uv_transform) {
+        const ufbx_matrix &m = texture->uv_to_texture;
+        const double rows[2][3] = {{m.m00, m.m01, m.m03}, {m.m10, m.m11, m.m13}};
+        if (std::all_of(&rows[0][0], &rows[0][0] + 6, [](double part) { return std::abs(part) <= farthest; })) {
+            laying.moved = true;
+            std::copy(&rows[0][0], &rows[0][0] + 6, &laying.m[0][0]);
+        }
+    }
+    laying.repeats[0] = texture->wrap_u == UFBX_WRAP_REPEAT;
+    laying.repeats[1] = texture->wrap_v == UFBX_WRAP_REPEAT;
+    if (*laid && !laying.isLike(surface->laying)) {
+        m_left.layings = true;
+        return {};
+    }
+    if (!*laid)
+        surface->laying = laying;
+    *laid = true;
+    return out;
+}
+
+// The mark of a picture as it is used, or empty once the reason is noted. Kept
+// by where its bytes are, as many materials may have the same large one.
+QString Reader::markOf(const Picture &picture, Use use) {
+    const QPair<const char *, int> key(picture.bytes.constData(), use);
+    if (const auto found = m_marks.constFind(key); found != m_marks.constEnd())
+        return *found;
+    QString why, mark;
+    if (use == AsColor || use == AsNormal) {
+        mark = images.add(picture.name, picture.bytes, &why);
+    } else if (const QImage pixels = images.pixels(picture.bytes, &why); !pixels.isNull()) {
+        QImage grey = greyOf(pixels, 1);
+        if (use == AsGloss)
+            grey.invertPixels();
+        const bool said = use == AsRoughness && picture.name.contains("rough", Qt::CaseInsensitive);
+        mark = images.add(said ? picture.name : picture.name.section('.', 0, 0) + "-roughness", grey, &why);
+    }
+    if (mark.isEmpty())
+        gone(picture.name, why);
+    m_marks.insert(key, mark);
+    return mark;
+}
+
+// The material's images, as the texture Omablend has.
+void Reader::readTextures(const ufbx_material *material, Surface *surface) {
+    const auto has = [](const ufbx_material_map &map) {
+        return map.texture && map.texture_enabled && !map.feature_disabled ? map.texture : nullptr;
+    };
+    SceneTexture texture;
+    bool laid = false;
+    QString why;
+    QVector<const ufbx_texture *> known;
+
+    if (const ufbx_texture *from = has(material->pbr.base_color)) {
+        known << from;
+        if (const Picture image = picture(from, surface, &laid); !image.bytes.isEmpty())
+            texture.image = markOf(image, AsColor);
+    }
+
+    // A Phong's shininess has an image of its own scale, which no roughness is.
+    const bool shiny = material->shader_type == UFBX_SHADER_FBX_PHONG;
+    const bool gloss = material->features.roughness_as_glossiness.enabled;
+    const ufbx_texture *roughness = shiny ? nullptr : has(material->pbr.roughness);
+    if (!roughness && !shiny)
+        roughness = has(material->pbr.glossiness);
+    if (roughness) {
+        known << roughness;
+        const bool inverted = gloss || !has(material->pbr.roughness);
+        if (const Picture image = picture(roughness, surface, &laid); !image.bytes.isEmpty()) {
+            // Green, as an image of several things at once has it there, and a
+            // grey one everywhere.
+            const QImage pixels = images.pixels(image.bytes, &why);
+            const ChannelLook rough = pixels.isNull() ? ChannelLook() : lookAtChannel(pixels, 1);
+            if (pixels.isNull()) {
+                gone(image.name, why);
+            } else if (rough.even) {
+                surface->material.roughness = inverted ? 1 - rough.value : rough.value;
+            } else if (texture.roughness = markOf(image, inverted ? AsGloss : AsRoughness); !texture.roughness.isEmpty()) {
+                surface->material.roughness = 1;
+            }
+        }
+    }
+
+    if (const ufbx_texture *from = has(material->pbr.metalness)) {
+        known << from;
+        if (const Picture image = picture(from, surface, &laid); !image.bytes.isEmpty()) {
+            const QImage pixels = images.pixels(image.bytes, &why);
+            if (pixels.isNull()) {
+                gone(image.name, why);
+            } else {
+                const ChannelLook metal = lookAtChannel(pixels, 2);
+                surface->material.metallic = metal.value;
+                m_left.metal = m_left.metal || !metal.even;
+            }
+        }
+    }
+
+    const ufbx_texture *normals = has(material->pbr.normal_map);
+    if (!normals)
+        normals = has(material->fbx.normal_map);
+    const bool unsure = !normals;
+    if (unsure)
+        normals = has(material->fbx.bump);
+    if (normals) {
+        const bool before = laid;
+        const Laying kept = surface->laying;
+        Picture image = picture(normals, surface, &laid);
+        QImage pixels;
+        if (!image.bytes.isEmpty() && unsure) {
+            pixels = images.pixels(image.bytes, &why);
+            if (pixels.isNull())
+                gone(image.name, why);
+            if (pixels.isNull() || !looksLikeNormals(pixels)) {
+                // A height map: what it would have laid lies by nothing now.
+                if (pixels.isNull())
+                    known << normals;
+                image = {};
+                laid = before;
+                surface->laying = kept;
+            }
+        }
+        if (!image.bytes.isEmpty()) {
+            const ufbx_material_map &factor = material->fbx.bump_factor;
+            const double strength = factor.has_value ? within(factor.value_real, 0, 100, 1) : 1;
+            if (std::abs(strength - 1) < 0.01) {
+                texture.normal = markOf(image, AsNormal);
+            } else if (strength > 0) {
+                // There is no strength to set here, so it is put into the map.
+                if (pixels.isNull())
+                    pixels = images.pixels(image.bytes, &why);
+                if (!pixels.isNull())
+                    texture.normal = images.add(image.name.section('.', 0, 0) + "-normal", strengthened(pixels, strength), &why);
+                if (texture.normal.isEmpty())
+                    gone(image.name, why);
+            }
+        }
+        if (!unsure || !image.bytes.isEmpty())
+            known << normals;
+    }
+
+    // An image of what shows through is most often the colour's own.
+    for (const ufbx_texture *clear : {has(material->pbr.opacity), has(material->fbx.transparency_color), has(material->fbx.transparency_factor)})
+        if (clear) {
+            known << clear;
+            m_left.cutouts = true;
+        }
+    for (const ufbx_material_texture &other : material->textures)
+        if (!known.contains(other.texture))
+            if (const QString kind = text(other.material_prop).section('|', -1).left(40); !m_left.maps.contains(kind) && m_left.maps.size() < 12)
+                m_left.maps << kind;
+
+    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty())) {
+        texture.image = images.white();
+    } else if (!texture.image.isEmpty()) {
+        // An image takes the colour's place; it isn't tinted by it.
+        const int alpha = surface->color.alpha();
+        surface->color = Qt::white;
+        surface->color.setAlpha(alpha);
+    }
+    if (!texture.image.isEmpty())
+        surface->material.texture = texture;
+}
+
+const Surface &Reader::surface(const ufbx_material *material) {
+    if (auto found = m_surfaces.find(material); found != m_surfaces.end())
+        return found->second;
+    Surface out;
+    if (material) {
+        const ufbx_material_pbr_maps &pbr = material->pbr;
+        const auto rgb = [](const ufbx_material_map &map, double most) {
+            return Vector{within(map.value_vec3.x, 0, most, 0), within(map.value_vec3.y, 0, most, 0), within(map.value_vec3.z, 0, most, 0)};
+        };
+        Vector color{0.8, 0.8, 0.8};
+        if (pbr.base_color.has_value) {
+            color = rgb(pbr.base_color, 1);
+            const double factor = pbr.base_factor.has_value ? unit(pbr.base_factor.value_real, 1) : 1;
+            for (double &part : color)
+                part *= factor;
+        }
+
+        // Before physical materials there was a colour of what shows through,
+        // and a factor it is multiplied by.
+        const bool old = material->shader_type == UFBX_SHADER_FBX_LAMBERT || material->shader_type == UFBX_SHADER_FBX_PHONG
+            || material->shader_type == UFBX_SHADER_UNKNOWN;
+        double opacity = 1;
+        if (!old) {
+            if (pbr.opacity.has_value) {
+                const Vector solid = rgb(pbr.opacity, 1);
+                opacity = pbr.opacity.value_components == 1 ? solid[0] : (solid[0] + solid[1] + solid[2]) / 3;
+            }
+        } else if (const ufbx_prop *solid = ufbx_find_prop(&material->props, "Opacity")) {
+            opacity = unit(solid->value_real, 1);
+        } else if (material->fbx.transparency_color.has_value) {
+            const Vector clear = rgb(material->fbx.transparency_color, 1);
+            const double factor = material->fbx.transparency_factor.has_value ? unit(material->fbx.transparency_factor.value_real) : 1;
+            opacity = 1 - (clear[0] + clear[1] + clear[2]) / 3 * factor;
+        }
+        // Several tools write the factor the wrong way round, and nobody makes
+        // a surface that can't be seen at all on purpose.
+        if (opacity <= 0 || pbr.opacity.texture || material->fbx.transparency_color.texture)
+            opacity = 1;
+
+        if (pbr.roughness.has_value) {
+            const double roughness = unit(pbr.roughness.value_real, SurfaceMaterial::defaultRoughness);
+            out.material.roughness = float(material->features.roughness_as_glossiness.enabled ? 1 - roughness : roughness);
+        } else if (pbr.glossiness.has_value) {
+            out.material.roughness = float(1 - unit(pbr.glossiness.value_real, 1 - SurfaceMaterial::defaultRoughness));
+        }
+        if (pbr.metalness.has_value)
+            out.material.metallic = float(unit(pbr.metalness.value_real));
+        if (!old && material->shader_type != UFBX_SHADER_BLENDER_PHONG) {
+            if (pbr.transmission_factor.has_value && material->features.transmission.enabled)
+                out.material.transmission = float(unit(pbr.transmission_factor.value_real));
+            if (pbr.specular_ior.has_value)
+                out.material.ior = float(within(pbr.specular_ior.value_real, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, SurfaceMaterial::defaultIor));
+        }
+
+        // With an image that says where it glows, the factor alone would light
+        // up the whole model.
+        if (pbr.emission_color.has_value && !pbr.emission_color.texture && !pbr.emission_factor.texture) {
+            Vector glow = rgb(pbr.emission_color, SurfaceMaterial::maxEmission);
+            const double factor = pbr.emission_factor.has_value ? within(pbr.emission_factor.value_real, 0, SurfaceMaterial::maxEmission, 0) : 1;
+            for (double &part : glow)
+                part = std::min(part * factor, double(SurfaceMaterial::maxEmission));
+            takeGlow(glow, &color, &out.material);
+        }
+        out.color = colorOf(color, opacity);
+        readTextures(material, &out);
+    }
+    return m_surfaces.emplace(material, out).first->second;
+}
+
+QStringList Reader::leftOut() const {
+    QStringList out;
+    if (m_left.lines)
+        out << "Points and lines were left out.";
+    if (m_left.curves)
+        out << "Curves and NURBS surfaces were left out; turn them into meshes before exporting to bring them in.";
+    if (!m_left.textures.isEmpty())
+        out << unreadTextures(m_left.textures);
+    if (!m_left.maps.isEmpty())
+        out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
+    if (m_left.layers)
+        out << "Images laid over others were left out; the lowest is there alone.";
+    if (m_left.metal)
+        out << "Images of which parts are metal were left out; each surface is as most of its image is.";
+    if (m_left.cutouts)
+        out << "See-through parts of images are drawn solid.";
+    if (m_left.layings)
+        out << "Images laid differently from their surface's first one were left out.";
+    if (m_left.unlaid)
+        out << "Textures of meshes without texture coordinates were left out.";
+    if (m_left.edges)
+        out << "Images that shouldn't repeat do, where a surface reaches past their edge.";
+    if (m_left.colors)
+        out << "Vertex colours were left out.";
+    if (m_left.subdivision)
+        out << "Subdivision was left out; shapes are as they are without it.";
+    if (m_left.skins)
+        out << "Bones and skins were left out; skinned meshes stand unbent.";
+    if (m_left.morphs)
+        out << "Blend shapes were left out; shapes are as they are without them.";
+    if (m_left.animation)
+        out << "Animation was left out; everything stands where the file has it at rest.";
+    if (m_left.levels)
+        out << "Only the first level of detail was brought in.";
+    if (m_left.groups)
+        out << "Empty nodes that held others were left out; what they held is where it was.";
+    if (m_left.orthographic)
+        out << "Orthographic and stereo cameras were left out.";
+    if (m_left.areas)
+        out << "Area and volume lights were left out.";
+    if (!m_intensities.isEmpty())
+        out << "Lights were given Omablend's own strengths, in the file's proportions.";
+    return out;
+}
+} // namespace
+
+bool isFbxPath(const QString &path) { return path.endsWith(".fbx", Qt::CaseInsensitive); }
+
+ObjImport readFbx(const QString &path, qint64 limit) {
+    ObjImport result;
+    const QString name = QFileInfo(path).fileName();
+    result.file = name.isEmpty() ? path : name;
+    Reader reader(path, limit);
+    if (reader.read(path)) {
+        result.objects = reader.objects;
+        result.droppedFaces = reader.droppedFaces;
+        result.images = reader.images.images;
+        result.leftOut = reader.leftOut();
+    } else {
+        result.error = {reader.error.kind, QStringList{result.file} + reader.error.args};
+    }
+    return result;
+}

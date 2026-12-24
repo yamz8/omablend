@@ -1,0 +1,211 @@
+#include "importparts.h"
+
+#include <QHash>
+#include <QtMath>
+#include <algorithm>
+
+#include "attributes.h"
+#include "lights.h"
+
+namespace {
+double dot(const Vector &a, const Vector &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+Vector cross(const Vector &a, const Vector &b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+Vector scaled(const Vector &v, double by) { return {v[0] * by, v[1] * by, v[2] * by}; }
+
+// A unit vector square to this unit one.
+Vector squareTo(const Vector &v) {
+    const Vector axis = std::abs(v[0]) < 0.6 ? Vector{1, 0, 0} : Vector{0, 1, 0};
+    const Vector out = cross(v, axis);
+    return scaled(out, 1 / std::sqrt(dot(out, out)));
+}
+
+// The angles, in degrees about Z, then X, then Y, as Node.eulerRotation and
+// QQuaternion::fromEulerAngles() take them, that turn the axes onto these.
+// Worked out from the matrix in doubles, as a quaternion of floats loses
+// hundredths of a degree near a pitch of 90, which "straight down" is.
+QVector3D anglesOf(const Vector axes[3]) {
+    const double pitch = std::atan2(-axes[2][1], std::hypot(axes[0][1], axes[1][1]));
+    double yaw, roll = 0;
+    if (std::hypot(axes[0][1], axes[1][1]) > 1e-6) {
+        yaw = std::atan2(axes[2][0], axes[2][2]);
+        roll = std::atan2(axes[0][1], axes[1][1]);
+    } else {
+        // Straight up or down, a yaw and a roll are the same turn.
+        yaw = std::atan2(-axes[0][2], axes[0][0]);
+    }
+    // The file's floats leave 45 degrees as 45.0000032: a thousandth of a
+    // degree but for that noise is put on it, and anything else kept.
+    auto tidy = [](double radians) {
+        const double degrees = qRadiansToDegrees(radians), snapped = std::round(degrees * 1000) / 1000;
+        const double kept = std::abs(degrees - snapped) < 2e-5 ? snapped : degrees;
+        return float(kept <= -180 ? 180 : kept) + 0.0f;
+    };
+    return {tidy(pitch), tidy(yaw), tidy(roll)};
+}
+
+// The same for a scale: 0.99999994 is 1.
+float tidyScale(double scale) {
+    const double snapped = std::round(scale * 1e4) / 1e4;
+    return float(std::abs(scale - snapped) <= 1e-6 * std::abs(snapped) ? snapped : scale) + 0.0f;
+}
+
+double encoded(double c) {
+    c = std::clamp(c, 0.0, 1.0);
+    return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055;
+}
+
+constexpr int mostNamed = 200;
+} // namespace
+
+bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale) {
+    Vector axes[3];
+    double lengths[3], longest = 0;
+    for (int c = 0; c < 3; ++c) {
+        axes[c] = {place.m[0][c], place.m[1][c], place.m[2][c]};
+        lengths[c] = std::sqrt(dot(axes[c], axes[c]));
+        longest = std::max(longest, lengths[c]);
+    }
+    QVector<int> flat;
+    for (int c = 0; c < 3; ++c) {
+        if (lengths[c] <= longest * 1e-12) {
+            lengths[c] = 0;
+            flat << c;
+        } else {
+            axes[c] = scaled(axes[c], 1 / lengths[c]);
+        }
+    }
+    // An axis scaled away has no direction left; any that is square to the
+    // others will do.
+    if (flat.size() == 3) {
+        axes[0] = {1, 0, 0}, axes[1] = {0, 1, 0}, axes[2] = {0, 0, 1};
+    } else if (flat.size() == 2) {
+        const int kept = 3 - flat[0] - flat[1];
+        axes[(kept + 1) % 3] = squareTo(axes[kept]);
+        axes[(kept + 2) % 3] = cross(axes[kept], axes[(kept + 1) % 3]);
+    } else if (flat.size() == 1) {
+        const int c = flat.first();
+        if (std::abs(dot(axes[(c + 1) % 3], axes[(c + 2) % 3])) > 1e-4)
+            return false;
+        axes[c] = cross(axes[(c + 1) % 3], axes[(c + 2) % 3]);
+    }
+    for (int c = 0; c < 3; ++c)
+        if (std::abs(dot(axes[c], axes[(c + 1) % 3])) > 1e-4)
+            return false;
+    double turned[3];
+    for (int c = 0; c < 3; ++c) {
+        turned[c] = signs[c] < 0 ? -1 : 1;
+        axes[c] = scaled(axes[c], turned[c]);
+    }
+    if (dot(cross(axes[0], axes[1]), axes[2]) < 0) {
+        axes[0] = scaled(axes[0], -1);
+        turned[0] = -turned[0];
+    }
+    *rotation = anglesOf(axes);
+    *scale = {tidyScale(lengths[0] * turned[0]), tidyScale(lengths[1] * turned[1]), tidyScale(lengths[2] * turned[2])};
+    return true;
+}
+
+QVector3D facing(const Place &place) {
+    Vector back{place.m[0][2], place.m[1][2], place.m[2][2]}, up{place.m[0][1], place.m[1][1], place.m[2][1]};
+    const double length = std::sqrt(dot(back, back));
+    if (!(length > 0))
+        return {};
+    back = scaled(back, 1 / length);
+    const double along = dot(up, back), whole = std::sqrt(dot(up, up));
+    for (int i = 0; i < 3; ++i)
+        up[i] -= along * back[i];
+    const double left = std::sqrt(dot(up, up));
+    up = left > whole * 1e-6 ? scaled(up, 1 / left) : squareTo(back);
+    const Vector axes[3] = {cross(up, back), up, back};
+    return anglesOf(axes);
+}
+
+QVector3D positionOf(const Place &place) {
+    auto tidy = [](double v) {
+        const double snapped = std::round(v * 1e4) / 1e4;
+        return float(std::abs(v - snapped) <= 1e-7 * std::max(1.0, std::abs(v)) ? snapped : v) + 0.0f;
+    };
+    return {tidy(place.at[0]), tidy(place.at[1]), tidy(place.at[2])};
+}
+
+PolyMesh baked(PolyMesh mesh, const Place &place) {
+    for (QVector3D &v : mesh.vertices) {
+        const double x = v.x(), y = v.y(), z = v.z();
+        v = QVector3D(float(place.m[0][0] * x + place.m[0][1] * y + place.m[0][2] * z),
+                      float(place.m[1][0] * x + place.m[1][1] * y + place.m[1][2] * z),
+                      float(place.m[2][0] * x + place.m[2][1] * y + place.m[2][2] * z));
+    }
+    // One that mirrors turns every face inside out; wound the other way
+    // they face out again.
+    const Vector a{place.m[0][0], place.m[1][0], place.m[2][0]}, b{place.m[0][1], place.m[1][1], place.m[2][1]},
+        c{place.m[0][2], place.m[1][2], place.m[2][2]};
+    return dot(cross(a, b), c) < 0 ? turnedOver(mesh) : mesh;
+}
+
+QColor colorOf(const Vector &linear, double alpha) {
+    return QColor(qRound(encoded(linear[0]) * 255), qRound(encoded(linear[1]) * 255), qRound(encoded(linear[2]) * 255),
+                  qRound(std::clamp(alpha, 0.0, 1.0) * 255));
+}
+
+// An object glows in its own colour. A glow of the colour's own hue is so many
+// times it; another hue takes the colour over when it is the brighter of the
+// two, as for a lamp that is black but for its glow.
+void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material) {
+    const double brightest = *std::max_element(glow.cbegin(), glow.cend());
+    if (!(brightest > 0))
+        return;
+    const double own = *std::max_element(color->cbegin(), color->cend());
+    const double times = own > 0 ? brightest / own : 0;
+    bool sameHue = own > 0;
+    for (size_t i = 0; i < 3; ++i)
+        sameHue = sameHue && std::abs(glow[i] - times * (*color)[i]) <= 0.01 * brightest;
+    if (sameHue || brightest < own) {
+        material->emission = float(std::min(times, double(SurfaceMaterial::maxEmission)));
+    } else {
+        *color = scaled(glow, 1 / brightest);
+        material->emission = float(brightest);
+    }
+}
+
+QImage strengthened(const QImage &normals, double strength) {
+    QImage image = normals.convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < image.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const auto part = [](int value) { return value / 127.5 - 1; };
+            Vector n{part(qRed(line[x])) * strength, part(qGreen(line[x])) * strength, part(qBlue(line[x]))};
+            const double length = std::sqrt(dot(n, n));
+            n = length > 0 ? scaled(n, 1 / length) : Vector{0, 0, 1};
+            const auto held = [](double value) { return qRound((value + 1) * 127.5); };
+            line[x] = qRgb(held(n[0]), held(n[1]), held(n[2]));
+        }
+    }
+    return image;
+}
+
+void balanceLights(QVector<SceneObject> *objects, const QVector<QPair<int, double>> &intensities) {
+    QHash<QString, double> brightest;
+    for (const auto &[row, intensity] : intensities) {
+        double &most = brightest[objects->at(row).kind];
+        most = std::max(most, intensity);
+    }
+    for (const auto &[row, intensity] : intensities) {
+        SceneObject &light = (*objects)[row];
+        const double most = brightest.value(light.kind);
+        light.strength = most > 0 ? float(initialStrength(light.kind) * intensity / most) : 0;
+    }
+}
+
+void noteTexture(QStringList *textures, const QString &said) {
+    if (textures->size() < mostNamed && !textures->contains(said))
+        *textures << said;
+}
+
+QString unreadTextures(const QStringList &textures) {
+    const qsizetype more = textures.size() - 5;
+    return QString("Textures that can't be read were left out: %1.")
+        .arg(textures.mid(0, 5).join(", ")
+             + (more > 0 ? QString(" and %1%2 more").arg(more).arg(textures.size() < mostNamed ? "" : " or") : QString()));
+}

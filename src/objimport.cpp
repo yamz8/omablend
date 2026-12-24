@@ -2,6 +2,7 @@
 
 #include "texcoords.h"
 
+#include "fbximport.h"
 #include "gltfimport.h"
 
 #include <QDir>
@@ -393,6 +394,8 @@ ObjImport readModel(const QString &path) {
         result.leftOut = leftOut;
         return result;
     }
+    if (isFbxPath(path))
+        return readFbx(path);
     result = readObj(path);
     const bool named = QFileInfo(path).suffix().compare("obj", Qt::CaseInsensitive) == 0;
     if (!named && !result.ok() && result.error.kind != SceneError::ReadFailed)

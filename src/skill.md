@@ -5,8 +5,8 @@ description: |
   (.omablend files) from the command line. Use for ANY request to make or
   change a 3D scene, model or animation, to inspect, validate, or convert an
   .omablend scene, to turn one into Wavefront OBJ, glTF (.glb) or STL for
-  another 3D tool or a 3D printer, to turn a glTF or OBJ into a scene, to work
-  on the scene a person has open in the Omablend window, or to render
+  another 3D tool or a 3D printer, to turn a glTF, FBX or OBJ into a scene, to
+  work on the scene a person has open in the Omablend window, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an
   MP4 video.
 ---
@@ -631,6 +631,16 @@ never over another file; keep the folder with the scene. `leftOut` in the JSON
 as skins, animation, or an image of which parts are metal, which becomes one
 `metallic` value: read it before saying the model is all there.
 
+`omablend import model.fbx model.omablend --json` does the same for an FBX,
+text or binary. It comes in Y up and in metres, whatever the file is in, with
+its polygons, and each object parented to the nearest one above it in the
+file; empty nodes aren't kept, and what they held stands where it was. Images
+are taken out of the file, or found beside it, in `textures` or in the
+`.fbm` folder there; one that can't be is named in `leftOut`. Animation,
+bones, skins and blend shapes are left out. Many tools leave each object
+turned by -90 about X and its shape lying down: go by `describe`'s bounds, not
+by an object's own axes.
+
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
 named after it, centred on its own middle, coloured by its material's `Kd`
@@ -770,9 +780,9 @@ degrees):
   where it parts, mark edges first with an `attribute` named `seam`, a `flag`
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
-- `import`: `file` (.glb, .gltf or .obj, relative to the scene's folder),
+- `import`: `file` (.glb, .gltf, .fbx or .obj, relative to the scene's folder),
   `position`, `rotation`, `scale` (one number), `name`, `parent`, `collection`. The result's
-  `leftOut` says what didn't come in (skins, animation). A glTF's images go
+  `leftOut` says what didn't come in (skins, animation). A glTF's or FBX's images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: `object(s)`. Children go to their parent.
 - `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count` (to
@@ -980,7 +990,7 @@ two or three, show the picture, and take what the person chooses.
   `--picture out.png` saves the window as they see it.
 - They can call you from the window: `/` there sends a request to their
   Omarchy agent with the scene and what is selected.
-- `omablend import model.glb scene.omablend` turns a glTF or OBJ into a new
+- `omablend import model.glb scene.omablend` turns a glTF, FBX or OBJ into a new
   scene; the `import` operation adds one to a scene that is there.
 - Every command takes `--json`, exits 0 on success and 1 on failure, and writes
   errors to stderr. `omablend help <command>` lists a command's options.

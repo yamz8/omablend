@@ -1033,6 +1033,7 @@ public:
     // Forgets the words, so that its mesh can be edited.
     Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
+    // A parent among them is one's place in the list, from 1; 0 is none.
     void addObjects(QVector<SceneObject> objects);
     // Edit mode: shows the edited object with this shape and selection, as a
     // drag that commitTransform() makes a step of and cancelTransform() puts

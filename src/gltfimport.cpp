@@ -3,6 +3,7 @@
 #include "attributes.h"
 #include "gltflayers.h"
 #include "importimages.h"
+#include "importparts.h"
 #include "texcoords.h"
 
 #include <QColor>
@@ -34,8 +35,6 @@ constexpr qint64 maxPrimitives = 200 * 1000;
 // Corners and sparse values read in all. Pieces of a small file can be named
 // over and over, so what is read is counted, not only what the file weighs.
 constexpr qint64 maxElements = 8 * maxGltfFaces;
-// Further out than anything is, as readObj() has it.
-constexpr double farthest = 1e30;
 
 // glTF's numbers for the types of an accessor's parts.
 enum Component { Byte = 5120, UnsignedByte = 5121, Short = 5122, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126 };
@@ -78,180 +77,6 @@ template <size_t N> bool readNumbers(const QJsonValue &value, std::array<double,
     return true;
 }
 
-// A place in the world: a 3 x 3 matrix and where it moves the origin, in
-// doubles, so a long chain of parents adds no noise of its own.
-struct Place {
-    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    double at[3] = {0, 0, 0};
-
-    Place operator*(const Place &child) const {
-        Place out;
-        for (int r = 0; r < 3; ++r) {
-            out.at[r] = at[r];
-            for (int c = 0; c < 3; ++c) {
-                out.m[r][c] = m[r][0] * child.m[0][c] + m[r][1] * child.m[1][c] + m[r][2] * child.m[2][c];
-                out.at[r] += m[r][c] * child.at[c];
-            }
-        }
-        return out;
-    }
-    bool isWithinReach() const {
-        for (int r = 0; r < 3; ++r) {
-            if (!(std::abs(at[r]) <= farthest))
-                return false;
-            for (double part : m[r])
-                if (!(std::abs(part) <= farthest))
-                    return false;
-        }
-        return true;
-    }
-};
-
-using Vector = std::array<double, 3>;
-double dot(const Vector &a, const Vector &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-Vector cross(const Vector &a, const Vector &b) {
-    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-}
-Vector scaled(const Vector &v, double by) { return {v[0] * by, v[1] * by, v[2] * by}; }
-
-// A unit vector square to this unit one.
-Vector squareTo(const Vector &v) {
-    const Vector axis = std::abs(v[0]) < 0.6 ? Vector{1, 0, 0} : Vector{0, 1, 0};
-    const Vector out = cross(v, axis);
-    return scaled(out, 1 / std::sqrt(dot(out, out)));
-}
-
-// The angles, in degrees about Z, then X, then Y, as Node.eulerRotation and
-// QQuaternion::fromEulerAngles() take them, that turn the axes onto these.
-// Worked out from the matrix in doubles, as a quaternion of floats loses
-// hundredths of a degree near a pitch of 90, which "straight down" is.
-QVector3D anglesOf(const Vector axes[3]) {
-    const double pitch = std::atan2(-axes[2][1], std::hypot(axes[0][1], axes[1][1]));
-    double yaw, roll = 0;
-    if (std::hypot(axes[0][1], axes[1][1]) > 1e-6) {
-        yaw = std::atan2(axes[2][0], axes[2][2]);
-        roll = std::atan2(axes[0][1], axes[1][1]);
-    } else {
-        // Straight up or down, a yaw and a roll are the same turn.
-        yaw = std::atan2(-axes[0][2], axes[0][0]);
-    }
-    // The file's floats leave 45 degrees as 45.0000032: a thousandth of a
-    // degree but for that noise is put on it, and anything else kept.
-    auto tidy = [](double radians) {
-        const double degrees = qRadiansToDegrees(radians), snapped = std::round(degrees * 1000) / 1000;
-        const double kept = std::abs(degrees - snapped) < 2e-5 ? snapped : degrees;
-        return float(kept <= -180 ? 180 : kept) + 0.0f;
-    };
-    return {tidy(pitch), tidy(yaw), tidy(roll)};
-}
-
-// The same for a scale: 0.99999994 is 1.
-float tidyScale(double scale) {
-    const double snapped = std::round(scale * 1e4) / 1e4;
-    return float(std::abs(scale - snapped) <= 1e-6 * std::abs(snapped) ? snapped : scale) + 0.0f;
-}
-
-// Splits a place into a turning and a scale, or returns false when its axes
-// aren't square to each other, which is a shear. A mirroring place needs a
-// scale below zero, and signs says which of the node's own were.
-bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale) {
-    Vector axes[3];
-    double lengths[3], longest = 0;
-    for (int c = 0; c < 3; ++c) {
-        axes[c] = {place.m[0][c], place.m[1][c], place.m[2][c]};
-        lengths[c] = std::sqrt(dot(axes[c], axes[c]));
-        longest = std::max(longest, lengths[c]);
-    }
-    QVector<int> flat;
-    for (int c = 0; c < 3; ++c) {
-        if (lengths[c] <= longest * 1e-12) {
-            lengths[c] = 0;
-            flat << c;
-        } else {
-            axes[c] = scaled(axes[c], 1 / lengths[c]);
-        }
-    }
-    // An axis scaled away has no direction left; any that is square to the
-    // others will do.
-    if (flat.size() == 3) {
-        axes[0] = {1, 0, 0}, axes[1] = {0, 1, 0}, axes[2] = {0, 0, 1};
-    } else if (flat.size() == 2) {
-        const int kept = 3 - flat[0] - flat[1];
-        axes[(kept + 1) % 3] = squareTo(axes[kept]);
-        axes[(kept + 2) % 3] = cross(axes[kept], axes[(kept + 1) % 3]);
-    } else if (flat.size() == 1) {
-        const int c = flat.first();
-        if (std::abs(dot(axes[(c + 1) % 3], axes[(c + 2) % 3])) > 1e-4)
-            return false;
-        axes[c] = cross(axes[(c + 1) % 3], axes[(c + 2) % 3]);
-    }
-    for (int c = 0; c < 3; ++c)
-        if (std::abs(dot(axes[c], axes[(c + 1) % 3])) > 1e-4)
-            return false;
-    double turned[3];
-    for (int c = 0; c < 3; ++c) {
-        turned[c] = signs[c] < 0 ? -1 : 1;
-        axes[c] = scaled(axes[c], turned[c]);
-    }
-    if (dot(cross(axes[0], axes[1]), axes[2]) < 0) {
-        axes[0] = scaled(axes[0], -1);
-        turned[0] = -turned[0];
-    }
-    *rotation = anglesOf(axes);
-    *scale = {tidyScale(lengths[0] * turned[0]), tidyScale(lengths[1] * turned[1]), tidyScale(lengths[2] * turned[2])};
-    return true;
-}
-
-// Which way a light or a camera faces: along its place's -Z with its Y up,
-// whatever stretches or mirrors it.
-QVector3D facing(const Place &place) {
-    Vector back{place.m[0][2], place.m[1][2], place.m[2][2]}, up{place.m[0][1], place.m[1][1], place.m[2][1]};
-    const double length = std::sqrt(dot(back, back));
-    if (!(length > 0))
-        return {};
-    back = scaled(back, 1 / length);
-    const double along = dot(up, back), whole = std::sqrt(dot(up, up));
-    for (int i = 0; i < 3; ++i)
-        up[i] -= along * back[i];
-    const double left = std::sqrt(dot(up, up));
-    up = left > whole * 1e-6 ? scaled(up, 1 / left) : squareTo(back);
-    const Vector axes[3] = {cross(up, back), up, back};
-    return anglesOf(axes);
-}
-
-QVector3D positionOf(const Place &place) {
-    auto tidy = [](double v) {
-        const double snapped = std::round(v * 1e4) / 1e4;
-        return float(std::abs(v - snapped) <= 1e-7 * std::max(1.0, std::abs(v)) ? snapped : v) + 0.0f;
-    };
-    return {tidy(place.at[0]), tidy(place.at[1]), tidy(place.at[2])};
-}
-
-// The shape as the place's matrix leaves it, for one a scale can't hold.
-PolyMesh baked(PolyMesh mesh, const Place &place) {
-    for (QVector3D &v : mesh.vertices) {
-        const double x = v.x(), y = v.y(), z = v.z();
-        v = QVector3D(float(place.m[0][0] * x + place.m[0][1] * y + place.m[0][2] * z),
-                      float(place.m[1][0] * x + place.m[1][1] * y + place.m[1][2] * z),
-                      float(place.m[2][0] * x + place.m[2][1] * y + place.m[2][2] * z));
-    }
-    // One that mirrors turns every face inside out; wound the other way
-    // they face out again.
-    const Vector a{place.m[0][0], place.m[1][0], place.m[2][0]}, b{place.m[0][1], place.m[1][1], place.m[2][1]},
-        c{place.m[0][2], place.m[1][2], place.m[2][2]};
-    return dot(cross(a, b), c) < 0 ? turnedOver(mesh) : mesh;
-}
-
-// glTF's colours are linear, and the scene's sRGB.
-double encoded(double c) {
-    c = std::clamp(c, 0.0, 1.0);
-    return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055;
-}
-QColor colorOf(const Vector &linear, double alpha = 1) {
-    return QColor(qRound(encoded(linear[0]) * 255), qRound(encoded(linear[1]) * 255), qRound(encoded(linear[2]) * 255),
-                  qRound(std::clamp(alpha, 0.0, 1.0) * 255));
-}
-
 // Corners at the same place are one vertex. Compared as they are in the
 // file: a vertex split for its normals is written with the same bytes.
 struct Spot {
@@ -287,9 +112,6 @@ struct Accessor {
                                             : little<quint32>(element);
     }
 };
-
-// The most unreadable textures kept to tell of.
-constexpr int mostNamed = 200;
 
 // Which of a mesh's texture coordinates a material's images lie by, and how
 // KHR_texture_transform moves them there.
@@ -385,7 +207,6 @@ private:
     bool addMesh(int node, const QString &where);
     bool addCamera(const QJsonObject &camera, const QString &name, const Place &place);
     void addLight(const QJsonObject &light, const QString &name, const Place &place);
-    void balanceLights();
 
     QFileInfo m_info;
     qint64 m_limit;
@@ -534,7 +355,7 @@ bool Reader::read(const QString &path) {
         error = {SceneError::ImportNoFaces, {}};
         return false;
     }
-    balanceLights();
+    balanceLights(&objects, m_intensities);
     return true;
 }
 
@@ -1038,8 +859,7 @@ QByteArray Reader::textureBytes(const QJsonObject &info, Laying *laying, QString
     };
     const auto gone = [&](const QString &which, const QString &why) {
         const QString said = which + " (" + why + ")";
-        if (m_left.textures.size() < mostNamed && !m_left.textures.contains(said))
-            m_left.textures << said;
+        noteTexture(&m_left.textures, said);
         return QByteArray();
     };
     const int texture = index(info.value("index"), m_textures);
@@ -1115,8 +935,7 @@ void Reader::readTextures(const QJsonObject &material, Surface *surface) {
     // An image can turn out to be none only when it is looked into.
     const auto gone = [&](const QString &name, const QString &why) {
         const QString said = name.left(60) + " (" + why + ")";
-        if (m_left.textures.size() < mostNamed && !m_left.textures.contains(said))
-            m_left.textures << said;
+        noteTexture(&m_left.textures, said);
     };
 
     QString name, why;
@@ -1166,21 +985,9 @@ void Reader::readTextures(const QJsonObject &material, Surface *surface) {
         const double strength = material.value("normalTexture").toObject().value("scale").toDouble(1);
         if (std::abs(strength - 1) < 0.01 || !(std::abs(strength) <= 100)) {
             texture.normal = images.add(name, bytes, &why);
-        } else if (QImage image = images.pixels(bytes, &why); !image.isNull()) {
+        } else if (const QImage image = images.pixels(bytes, &why); !image.isNull()) {
             // There is no strength to set here, so it is put into the map.
-            image = image.convertToFormat(QImage::Format_RGB32);
-            for (int y = 0; y < image.height(); ++y) {
-                QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
-                for (int x = 0; x < image.width(); ++x) {
-                    const auto part = [](int value) { return value / 127.5 - 1; };
-                    Vector n{part(qRed(line[x])) * strength, part(qGreen(line[x])) * strength, part(qBlue(line[x]))};
-                    const double length = std::sqrt(dot(n, n));
-                    n = length > 0 ? scaled(n, 1 / length) : Vector{0, 0, 1};
-                    const auto held = [](double value) { return qRound((value + 1) * 127.5); };
-                    line[x] = qRgb(held(n[0]), held(n[1]), held(n[2]));
-                }
-            }
-            texture.normal = images.add(name.section('.', 0, 0) + "-normal", image, &why);
+            texture.normal = images.add(name.section('.', 0, 0) + "-normal", strengthened(image, strength), &why);
         }
         if (texture.normal.isEmpty())
             gone(name, why);
@@ -1225,11 +1032,8 @@ const Surface &Reader::surface(int index) {
                                             double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
         out.material.layers = gltfLayers(entry);
 
-        // An object glows in its own colour. A glow of the colour's own hue
-        // is so many times it; another hue takes the colour over when it is
-        // the brighter of the two, as for a lamp that is black but for its
-        // glow. With an image that says where it glows, the factor alone
-        // would light up the whole model.
+        // With an image that says where it glows, the factor alone would
+        // light up the whole model.
         Vector glow{0, 0, 0};
         if (!readNumbers(entry.value("emissiveFactor"), &glow) || entry.contains("emissiveTexture"))
             glow = {0, 0, 0};
@@ -1237,20 +1041,7 @@ const Surface &Reader::surface(int index) {
                                     .value("emissiveStrength").toDouble(1);
         for (double &g : glow)
             g = std::clamp(g * strength, 0.0, double(SurfaceMaterial::maxEmission));
-        const double brightest = *std::max_element(glow.cbegin(), glow.cend());
-        if (brightest > 0) {
-            const double own = *std::max_element(color.cbegin(), color.cend());
-            const double times = own > 0 ? brightest / own : 0;
-            bool sameHue = own > 0;
-            for (int i = 0; i < 3; ++i)
-                sameHue = sameHue && std::abs(glow[i] - times * color[i]) <= 0.01 * brightest;
-            if (sameHue || brightest < own) {
-                out.material.emission = float(std::min(times, double(SurfaceMaterial::maxEmission)));
-            } else {
-                color = scaled(glow, 1 / brightest);
-                out.material.emission = float(brightest);
-            }
-        }
+        takeGlow(glow, &color, &out.material);
         out.color = colorOf(color, opacity);
 
         readTextures(entry, &out);
@@ -1493,19 +1284,6 @@ void Reader::addLight(const QJsonObject &light, const QString &name, const Place
     objects << object;
 }
 
-void Reader::balanceLights() {
-    QHash<QString, double> brightest;
-    for (const auto &[row, intensity] : std::as_const(m_intensities)) {
-        double &most = brightest[objects[row].kind];
-        most = std::max(most, intensity);
-    }
-    for (const auto &[row, intensity] : std::as_const(m_intensities)) {
-        SceneObject &light = objects[row];
-        const double most = brightest.value(light.kind);
-        light.strength = most > 0 ? float(initialStrength(light.kind) * intensity / most) : 0;
-    }
-}
-
 QStringList Reader::leftOut() const {
     QStringList out;
     if (m_left.compressed)
@@ -1513,9 +1291,7 @@ QStringList Reader::leftOut() const {
     if (m_left.lines)
         out << "Points and lines were left out.";
     if (!m_left.textures.isEmpty())
-        out << QString("Textures that can't be read were left out: %1.")
-                   .arg(m_left.textures.mid(0, 5).join(", ")
-                        + (m_left.textures.size() > 5 ? QString(" and %1%2 more").arg(m_left.textures.size() - 5).arg(m_left.textures.size() < mostNamed ? "" : " or") : QString()));
+        out << unreadTextures(m_left.textures);
     if (!m_left.maps.isEmpty())
         out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
     if (m_left.metal)

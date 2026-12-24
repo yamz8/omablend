@@ -137,10 +137,12 @@ void Backend::addObjects(QVector<SceneObject> objects) {
         return;
     finishDrag();
     const Snapshot before = snapshot();
-    // Each is an object of its own: what is added is never linked.
+    // A parent is one of those added, by its place among them; what is added
+    // is never linked to what was here.
+    const int first = m_nextId;
     for (SceneObject &object : objects) {
         object.id = m_nextId++;
-        object.parent = 0;
+        object.parent = object.parent > 0 && object.parent <= objects.size() ? first + object.parent - 1 : 0;
     }
     insert(count(), objects);
     emit countChanged();
