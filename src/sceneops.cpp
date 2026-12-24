@@ -109,10 +109,11 @@ QVector3D tidy(const QVector3D &v) { return {tidy(v.x()), tidy(v.y()), tidy(v.z(
 
 // The turn that points -Z from `from` towards `to`, with no roll: a pitch
 // about X, then a heading about Y, as QQuaternion::fromEulerAngles() turns.
-QVector3D lookRotation(const QVector3D &from, const QVector3D &to) {
+// Straight up or down every heading faces it, and it is the one given.
+QVector3D lookRotation(const QVector3D &from, const QVector3D &to, float heading) {
     const QVector3D d = (to - from).normalized();
     const double pitch = qRadiansToDegrees(std::atan2(double(d.y()), std::hypot(double(d.x()), double(d.z()))));
-    const double yaw = std::hypot(double(d.x()), double(d.z())) < 1e-9 ? 0.0
+    const double yaw = std::hypot(double(d.x()), double(d.z())) < 1e-6 ? double(heading)
                                                                        : qRadiansToDegrees(std::atan2(double(-d.x()), double(-d.z())));
     return tidy(QVector3D(float(pitch), float(yaw), 0));
 }
@@ -316,7 +317,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                     *error = QString("%1 is at the point it is to look at, so it has no way to face").arg(nameOf(run.object(id)));
                     return false;
                 }
-                place.rotation = lookRotation(place.position, point);
+                place.rotation = lookRotation(place.position, point, hasFrame ? base.rotation.y() : 0);
             }
             if (op.contains("restOn") || onFloor) {
                 SceneObject placed = run.object(id);
@@ -363,6 +364,12 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                     backend.setRestValue(place.id, "rotation", place.rotation);
                 if (scales)
                     backend.setRestValue(place.id, "scale", place.scale);
+            } else if (op.contains("lookAt")) {
+                // The one turn that is worked out here rather than given, and
+                // its keys must not take the long way round to it.
+                backend.aim(place.id, movesPosition ? place.position : run.shownObject(place.id).position, place.rotation);
+                if (scales)
+                    backend.setTransform(place.id, run.shownObject(place.id).position, run.shownObject(place.id).rotation, place.scale);
             } else {
                 const SceneObject shown = run.shownObject(place.id);
                 backend.setTransform(place.id, movesPosition ? place.position : shown.position,
@@ -463,7 +470,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         backend.setCastsShadow(list, op.value("shadows").toBool());
     if (op.contains("name"))
         backend.rename(ids.first(), op.value("name").toString().trimmed());
-    if (op.contains("active"))
+    // At a frame it was a key, set above.
+    if (op.contains("active") && !hasFrame)
         backend.setActiveCamera(ids.first());
     if (op.contains("collection"))
         backend.setCollection(list, group);
@@ -647,6 +655,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyRule(run, op, outcome, error);
     if (name == "collection")
         return applyCollection(run, op, outcome, error);
+    if (name == "retime")
+        return applyRetime(run, op, outcome, error);
     QVector<int> ids;
     if (!run.targets(op, &ids, error))
         return false;

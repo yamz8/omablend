@@ -264,6 +264,8 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
 
 bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
+bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+
 bool applyClear(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);

@@ -77,6 +77,26 @@ QVector<Pose> shownPoses(const QVector<SceneObject> &objects, double frame) {
     return posesAt(animatedNodes(objects), frame);
 }
 
+QVector<QPair<int, int>> cameraCuts(const QVector<SceneObject> &objects) {
+    QVector<QPair<int, int>> cuts;
+    for (int row = 0; row < objects.size(); ++row)
+        if (const Track *track = trackFor(objects[row].tracks, Channel::Active))
+            for (const Key &key : track->keys)
+                cuts << QPair<int, int>(key.frame, row);
+    std::sort(cuts.begin(), cuts.end());
+    // Of two at once the first in the list is the one that counts.
+    cuts.erase(std::unique(cuts.begin(), cuts.end(), [](const auto &a, const auto &b) { return a.first == b.first; }), cuts.end());
+    return cuts;
+}
+
+int cameraAt(const QVector<SceneObject> &objects, double frame) {
+    int camera = -1;
+    for (const auto &[at, row] : cameraCuts(objects))
+        if (at <= frame)
+            camera = row;
+    return camera;
+}
+
 QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame) {
     QVector<SceneObject> shown = objects;
     if (isAnimated(objects)) {
@@ -85,6 +105,10 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
         for (qsizetype row = 0; row < shown.size(); ++row)
             if (animated[row])
                 setPose(&shown[row], poses[row]);
+        if (const int camera = cameraAt(objects, frame); camera >= 0)
+            for (qsizetype row = 0; row < shown.size(); ++row)
+                if (std::as_const(shown)[row].activeCamera != (row == camera))
+                    shown[row].activeCamera = row == camera;
     }
     if (hasCuts(objects))
         settleCuts(&shown);
@@ -151,4 +175,72 @@ QVector3D nearestTurn(const QVector3D &angles, const QVector3D &reference) {
         result[i] = float(angles[i] + 360.0 * turns);
     }
     return result;
+}
+
+namespace {
+
+// The three angles that say the same turn another way.
+QVector3D otherWay(const QVector3D &angles) { return {180 - angles.x(), angles.y() + 180, angles.z() + 180}; }
+
+double apart(const QVector3D &a, const QVector3D &b) {
+    double sum = 0;
+    for (int i = 0; i < 3; ++i)
+        sum += std::abs(double(a[i]) - b[i]);
+    return sum;
+}
+
+} // namespace
+
+QVector3D nearestSameTurn(const QVector3D &angles, const QVector3D &reference) {
+    const QVector3D one = nearestTurn(angles, reference), other = nearestTurn(otherWay(angles), reference);
+    // The other way is only taken when it is clearly nearer, so rounding
+    // never swaps the numbers a person sees.
+    return apart(other, reference) < apart(one, reference) - 1e-2 ? other : one;
+}
+
+QVector3D turnAmongKeys(const Track &track, int frame, const QVector3D &angles) {
+    Track others = track;
+    others.keys.removeIf([frame](const Key &key) { return key.frame == frame; });
+    QVector3D between;
+    if (!valueAt(others, frame, &between))
+        return angles;
+    const Key *before = nullptr, *after = nullptr;
+    for (const Key &key : std::as_const(others.keys))
+        if (key.frame < frame)
+            before = &key;
+        else if (!after)
+            after = &key;
+    if (!before || !after)
+        return nearestSameTurn(angles, before ? before->value : after->value);
+
+    // Each angle on its own: of those a whole turn apart, the one that makes
+    // the way through it shortest. Any angle between the two keys is as short
+    // as another; then it is the one nearest what is shown there now, and at
+    // last the one nearest the key before.
+    constexpr double same = 1e-2;
+    double length = 0;
+    const auto settled = [&](const QVector3D &way, double *total) {
+        QVector3D result;
+        *total = 0;
+        for (int i = 0; i < 3; ++i) {
+            const double from = before->value[i], to = after->value[i];
+            double best = 0, cost = -1;
+            for (const double near : {double(between[i]), from, to}) {
+                const double angle = way[i] + 360.0 * std::round((near - way[i]) / 360.0);
+                const double sum = std::abs(angle - from) + std::abs(to - angle);
+                const double nearer = std::abs(angle - between[i]) - std::abs(best - between[i]);
+                if (cost < 0 || sum < cost - same
+                    || (sum < cost + same && (nearer < -same || (nearer < same && std::abs(angle - from) < std::abs(best - from))))) {
+                    best = angle;
+                    cost = sum;
+                }
+            }
+            result[i] = float(best);
+            *total += cost;
+        }
+        return result;
+    };
+    double otherLength = 0;
+    const QVector3D one = settled(angles, &length), other = settled(otherWay(angles), &otherLength);
+    return otherLength < length - same ? other : one;
 }

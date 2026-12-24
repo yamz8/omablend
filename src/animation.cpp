@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
+
+#include "lights.h"
 
 namespace {
 
@@ -16,6 +19,7 @@ const ChannelEntry channelNames[] = {
     {Channel::Color, "color"},       {Channel::Metallic, "metallic"}, {Channel::Roughness, "roughness"},
     {Channel::Emission, "emission"}, {Channel::Strength, "strength"}, {Channel::FieldOfView, "fov"},
     {Channel::Focus, "focus"},       {Channel::Blur, "blur"},         {Channel::Visible, "visible"},
+    {Channel::Active, "active"},
 };
 
 struct EaseEntry {
@@ -23,7 +27,10 @@ struct EaseEntry {
     const char *name;
 };
 
-const EaseEntry easeNames[] = {{Ease::Constant, "constant"}, {Ease::Linear, "linear"}, {Ease::Smooth, "smooth"}};
+const EaseEntry easeEntries[] = {
+    {Ease::Constant, "constant"}, {Ease::Linear, "linear"},   {Ease::Smooth, "smooth"},       {Ease::Through, "through"},
+    {Ease::EaseIn, "easeIn"},     {Ease::EaseOut, "easeOut"}, {Ease::Overshoot, "overshoot"}, {Ease::Bounce, "bounce"},
+};
 
 bool finite(const QVector3D &v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); }
 
@@ -32,6 +39,8 @@ bool finite(const QVector3D &v) { return std::isfinite(v.x()) && std::isfinite(v
 QVector3D normalized(Channel channel, const QVector3D &value) {
     if (channel == Channel::Visible)
         return {value.x() >= 0.5f ? 1.0f : 0.0f, 0, 0};
+    if (channel == Channel::Active)
+        return {1, 0, 0};
     if (channelSize(channel) == 1)
         return {value.x(), 0, 0};
     return value;
@@ -91,6 +100,106 @@ Track *trackToWrite(QVector<Track> *tracks, Channel channel) {
 // Smoothstep: zero slope at both ends and never outside 0..1 for t in 0..1.
 double smooth(double t) { return t * t * (3 - 2 * t); }
 
+// How far past the key Overshoot goes: this makes it a tenth of the way.
+constexpr double overshootBy = 1.70158;
+
+double overshoot(double t) {
+    const double left = t - 1;
+    return 1 + (overshootBy + 1) * left * left * left + overshootBy * left * left;
+}
+
+// A fall and three bounces, each a parabola: they meet at 1, which is the key.
+double bounce(double t) {
+    constexpr double steep = 7.5625, spans = 2.75;
+    if (t < 1 / spans)
+        return steep * t * t;
+    const auto arc = [&](double middle, double low) {
+        const double off = t - middle / spans;
+        return steep * off * off + low;
+    };
+    return t < 2 / spans ? arc(1.5, 0.75) : t < 2.5 / spans ? arc(2.25, 0.9375) : arc(2.625, 0.984375);
+}
+
+// The share of the way gone at a share of the time, for every ease that has
+// a shape of its own.
+double shareAt(Ease ease, double t) {
+    switch (ease) {
+    case Ease::Constant: return 0;
+    case Ease::Linear: return t;
+    case Ease::Smooth:
+    case Ease::Through: return smooth(t);
+    case Ease::EaseIn: return t * t;
+    case Ease::EaseOut: return t * (2 - t);
+    case Ease::Overshoot: return overshoot(t);
+    case Ease::Bounce: return bounce(t);
+    }
+    return t;
+}
+
+// How fast such an ease starts and ends, 1 being as fast as Linear.
+double startSpeed(Ease ease) { return ease == Ease::Linear ? 1 : ease == Ease::EaseOut ? 2 : ease == Ease::Overshoot ? overshootBy + 3 : 0; }
+double endSpeed(Ease ease) { return ease == Ease::Linear ? 1 : ease == Ease::EaseIn ? 2 : 0; }
+
+// How much one number of the value changes per frame from a key to the next.
+double slope(const QVector<Key> &keys, qsizetype from, int part) {
+    const Key &a = keys[from], &b = keys[from + 1];
+    return (double(b.value[part]) - a.value[part]) / (double(b.frame) - a.frame);
+}
+
+// How fast one number of the value passes a key, per frame, for the Through
+// on one side of it: before says which.
+double speedThrough(const QVector<Key> &keys, qsizetype at, int part, bool before) {
+    if (at == 0 || at == keys.size() - 1)
+        return 0;
+    const double in = slope(keys, at - 1, part), out = slope(keys, at, part);
+    // Where it stands still or turns round, it stops.
+    if (in * out <= 0)
+        return 0;
+    const Ease other = keys[before ? at : at - 1].ease;
+    if (other == Ease::Through) {
+        // Fritsch and Butland's mean of the two slopes, nearer the one of the
+        // shorter side. It is never over three times the lesser, which is
+        // what keeps a cubic from passing its ends.
+        const double first = double(keys[at].frame) - keys[at - 1].frame, second = double(keys[at + 1].frame) - keys[at].frame;
+        const double a = 2 * second + first, b = second + 2 * first;
+        return (a + b) / (a / in + b / out);
+    }
+    // Another ease goes its own way, and this one takes up its speed, as far
+    // as it can without passing its ends.
+    const double own = before ? in : out;
+    const double speed = before ? startSpeed(other) * out : endSpeed(other) * in;
+    return std::abs(speed) > 3 * std::abs(own) ? 3 * own : speed;
+}
+
+// One number of the value a share of the way from a key to the next, for
+// Through: the cubic with those speeds at its ends.
+double through(const QVector<Key> &keys, qsizetype from, int part, double t) {
+    const double a = keys[from].value[part], b = keys[from + 1].value[part];
+    const double frames = double(keys[from + 1].frame) - keys[from].frame;
+    const double start = speedThrough(keys, from, part, false) * frames, end = speedThrough(keys, from + 1, part, true) * frames;
+    const double left = 1 - t;
+    return a + (b - a) * smooth(t) + start * t * left * left - end * t * t * left;
+}
+
+// What Overshoot may not pass, for one number of a channel's value between
+// two keys: the channel's own range, and for a scale nothing, as past it the
+// shape is inside out.
+std::pair<double, double> reachOf(Channel channel, double from, double to) {
+    constexpr double most = std::numeric_limits<float>::max();
+    switch (channel) {
+    case Channel::Color:
+    case Channel::Metallic:
+    case Channel::Roughness: return {0, 1};
+    case Channel::Emission:
+    case Channel::Strength: return {0, maxStrength};
+    case Channel::FieldOfView: return {minFieldOfView, maxFieldOfView};
+    case Channel::Focus: return {0.05, 10000};
+    case Channel::Blur: return {0, 10};
+    case Channel::Scale: return {from >= 0 && to >= 0 ? 0 : -most, from <= 0 && to <= 0 ? 0 : most};
+    default: return {-most, most};
+    }
+}
+
 // Copies, or moves, every key at `from` to `to`.
 bool transferKeys(QVector<Track> *tracks, int from, int to, bool move) {
     if (from == to || !frameInRange(to))
@@ -135,19 +244,26 @@ bool channelFromName(const QString &name, Channel *channel) {
 }
 
 QString easeName(Ease ease) {
-    for (const EaseEntry &entry : easeNames)
+    for (const EaseEntry &entry : easeEntries)
         if (entry.ease == ease)
             return entry.name;
     return {};
 }
 
 bool easeFromName(const QString &name, Ease *ease) {
-    for (const EaseEntry &entry : easeNames)
+    for (const EaseEntry &entry : easeEntries)
         if (name == QLatin1String(entry.name)) {
             *ease = entry.ease;
             return true;
         }
     return false;
+}
+
+QStringList easeNames() {
+    QStringList names;
+    for (const EaseEntry &entry : easeEntries)
+        names << entry.name;
+    return names;
 }
 
 int channelSize(Channel channel) {
@@ -180,6 +296,7 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera) {
     case Channel::FieldOfView:
     case Channel::Focus:
     case Channel::Blur:
+    case Channel::Active:
         return isCamera;
     }
     return false;
@@ -208,14 +325,21 @@ bool valueAt(const Track &track, double frame, QVector3D *value) {
         *value = a.value;
         return true;
     }
-    const double s = a.ease == Ease::Smooth ? smooth(t) : t;
+    const double s = shareAt(a.ease, t);
     QVector3D result;
     for (int i = 0; i < 3; ++i) {
         const double from = a.value[i], to = b.value[i];
         // Worked in double and kept between the two keys, so rounding can
-        // never carry the value past either of them.
-        const double v = from + (to - from) * s;
-        result[i] = float(std::clamp(v, std::min(from, to), std::max(from, to)));
+        // never carry the value past either of them; only an overshoot is
+        // meant to, as far as the channel goes.
+        const double v = a.ease == Ease::Through ? through(keys, &a - keys.constData(), i, t) : from + (to - from) * s;
+        double low = std::min(from, to), high = std::max(from, to);
+        if (a.ease == Ease::Overshoot && from != to) {
+            const auto [least, most] = reachOf(track.channel, from, to);
+            low = std::min(low, least);
+            high = std::max(high, most);
+        }
+        result[i] = float(std::clamp(v, low, high));
     }
     *value = result;
     return true;
@@ -261,6 +385,8 @@ QVector3D channelValue(const Pose &pose, Channel channel) {
         return {pose.blur, 0, 0};
     case Channel::Visible:
         return {pose.visible ? 1.0f : 0.0f, 0, 0};
+    case Channel::Active:
+        return {1, 0, 0};
     }
     return {};
 }
@@ -308,6 +434,8 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value) {
     case Channel::Visible:
         pose->visible = value.x() >= 0.5f;
         break;
+    case Channel::Active:
+        break;
     }
 }
 
@@ -333,6 +461,10 @@ bool removeKey(QVector<Track> *tracks, Channel channel, int frame) {
     (*tracks)[found].keys.removeAt(at);
     dropEmptyTracks(tracks);
     return true;
+}
+
+bool dropTrack(QVector<Track> *tracks, Channel channel) {
+    return tracks->removeIf([channel](const Track &track) { return track.channel == channel; }) > 0;
 }
 
 bool removeKeysAt(QVector<Track> *tracks, int frame) {
@@ -362,6 +494,17 @@ bool setEase(QVector<Track> *tracks, int frame, Ease ease) {
         }
     }
     return changed;
+}
+
+Ease easeFor(const QVector<Track> &tracks, Channel channel, int frame) {
+    const Track *track = trackFor(tracks, channel);
+    if (!track || track->keys.isEmpty())
+        return Ease::Smooth;
+    const auto at = keyAtOrAfter(track->keys, frame);
+    if (at != track->keys.cend() && at->frame == frame)
+        return at->ease;
+    const Key &beside = at == track->keys.cbegin() ? *at : *(at - 1);
+    return beside.ease == Ease::Through ? Ease::Through : Ease::Smooth;
 }
 
 bool hasKey(const QVector<Track> &tracks, Channel channel, int frame) {

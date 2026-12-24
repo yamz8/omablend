@@ -618,6 +618,10 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             keys += int(track.keys.size());
     }
 
+    QJsonArray cuts;
+    for (const auto &[frame, row] : cameraCuts(stored))
+        cuts << QJsonObject{{"frame", frame}, {"camera", QJsonObject{{"index", row}, {"name", stored[row].name}}}};
+
     // What an agent would want pointed out.
     QJsonArray warnings;
     for (const QString &unknown : options.unknownFields)
@@ -814,6 +818,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                   {"last", timing.last},
                                   {"fps", timing.fps},
                                   {"animatedObjects", animatedObjects},
-                                  {"keys", keys}}},
+                                  {"keys", keys},
+                                  {"cuts", cuts}}},
         {"warnings", warnings}};
 }

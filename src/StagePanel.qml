@@ -230,6 +230,11 @@ ColumnLayout {
                                               : qsTr("Another camera renders. Ctrl+0 makes this one the camera.")
             color: stage.selected.activeCamera ? theme.accent : stage.muted
         }
+        // A key here is a cut to this camera at this frame.
+        KeyMarker {
+            channel: "active"
+            keyHome: stage.keyHome
+        }
         Button {
             objectName: "makeActiveButton"
             visible: !stage.selected.activeCamera
@@ -238,7 +243,7 @@ ColumnLayout {
             text: qsTr("Use")
             onClicked: {
                 stage.keyHome.forceActiveFocus()
-                backend.setActiveCamera(backend.selectedId)
+                backend.useCamera(backend.selectedId)
             }
         }
     }

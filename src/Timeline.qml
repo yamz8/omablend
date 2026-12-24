@@ -23,8 +23,8 @@ Item {
     property var keys: []
     property var otherKeys: []
     property var selectedKeys: []
-    // The selected keys' ease when they share one ("constant", "linear",
-    // "smooth"), lighting its button; "" when they differ or none is chosen.
+    // The selected keys' ease when they share one ("smooth", "through" and so
+    // on), lighting its button; "" when they differ or none is chosen.
     property string ease: ""
     // Where the keyboard goes when a field or a button is done with it.
     property Item keyHome
@@ -38,6 +38,7 @@ Item {
     signal keysMoveRequested(int delta, bool copy)
     signal keysDeleteRequested()
     signal easeRequested(string ease)
+    signal retimeRequested()
 
     implicitHeight: 72
     // The built-in `enabled` turns every control and the ruler off; this
@@ -183,6 +184,41 @@ Item {
                     g.moveTo(cx - 6, cy + 4)
                     g.bezierCurveTo(cx - 1, cy + 4, cx + 1, cy - 4, cx + 6, cy - 4)
                     g.stroke()
+                } else if (button.glyph === "through") {
+                    // Past a key on the way, without stopping at it.
+                    g.moveTo(cx - 6, cy + 5)
+                    g.bezierCurveTo(cx - 3, cy + 4, cx - 3, cy + 1, cx, cy)
+                    g.bezierCurveTo(cx + 3, cy - 1, cx + 3, cy - 4, cx + 6, cy - 5)
+                    g.stroke()
+                    g.beginPath()
+                    g.arc(cx, cy, 2, 0, Math.PI * 2)
+                    g.fill()
+                } else if (button.glyph === "easeIn") {
+                    g.moveTo(cx - 6, cy + 4)
+                    g.quadraticCurveTo(cx + 2, cy + 4, cx + 6, cy - 4)
+                    g.stroke()
+                } else if (button.glyph === "easeOut") {
+                    g.moveTo(cx - 6, cy + 4)
+                    g.quadraticCurveTo(cx - 2, cy - 4, cx + 6, cy - 4)
+                    g.stroke()
+                } else if (button.glyph === "overshoot") {
+                    g.moveTo(cx - 6, cy + 5)
+                    g.bezierCurveTo(cx - 2, cy - 9, cx + 1, cy - 6, cx + 6, cy - 2)
+                    g.stroke()
+                } else if (button.glyph === "bounce") {
+                    g.moveTo(cx - 6, cy + 5)
+                    g.quadraticCurveTo(cx - 3, cy + 4, cx - 2, cy - 4)
+                    g.quadraticCurveTo(cx + 0.5, cy + 3, cx + 3, cy - 4)
+                    g.quadraticCurveTo(cx + 4.5, cy - 1, cx + 6, cy - 4)
+                    g.stroke()
+                } else if (button.glyph === "retime") {
+                    // Two frames with the time between them pulled out.
+                    g.moveTo(cx - 6, cy - 5); g.lineTo(cx - 6, cy + 5)
+                    g.moveTo(cx + 6, cy - 5); g.lineTo(cx + 6, cy + 5)
+                    g.moveTo(cx - 3.5, cy); g.lineTo(cx + 3.5, cy)
+                    g.moveTo(cx - 1.5, cy - 2); g.lineTo(cx - 3.5, cy); g.lineTo(cx - 1.5, cy + 2)
+                    g.moveTo(cx + 1.5, cy - 2); g.lineTo(cx + 3.5, cy); g.lineTo(cx + 1.5, cy + 2)
+                    g.stroke()
                 } else if (button.glyph === "delete") {
                     // A key's diamond, struck through.
                     g.moveTo(cx, cy - 5); g.lineTo(cx + 5, cy); g.lineTo(cx, cy + 5); g.lineTo(cx - 5, cy)
@@ -297,7 +333,7 @@ Item {
 
         GridLayout {
             Layout.alignment: Qt.AlignVCenter
-            columns: 4
+            columns: 8
             rowSpacing: 4
             columnSpacing: 4
 
@@ -316,19 +352,38 @@ Item {
             }
             NumberField {
                 objectName: "timelineFrame"
-                Layout.columnSpan: 2
+                Layout.columnSpan: 4
                 Layout.fillWidth: true
                 value: timeline.frame
                 minimum: timeline.first
                 maximum: Math.max(timeline.first, timeline.last)
                 onCommitted: number => timeline.frameRequested(number)
             }
+            IconButton {
+                objectName: "timelineRetime"
+                glyph: "retime"
+                tip: qsTr("Retime")
+                onClicked: timeline.retimeRequested()
+            }
+            IconButton {
+                objectName: "timelineDeleteKeys"
+                glyph: "delete"
+                tip: qsTr("Delete the selected keys")
+                enabled: timeline.hasSelectedKeys
+                onClicked: timeline.keysDeleteRequested()
+            }
 
+            // How the selected keys go on to the next.
             Repeater {
                 model: [
                     { ease: "constant", tip: qsTr("Constant") },
                     { ease: "linear", tip: qsTr("Linear") },
-                    { ease: "smooth", tip: qsTr("Smooth") }
+                    { ease: "smooth", tip: qsTr("Smooth") },
+                    { ease: "through", tip: qsTr("Through, without stopping at the key") },
+                    { ease: "easeIn", tip: qsTr("Slow start") },
+                    { ease: "easeOut", tip: qsTr("Slow end") },
+                    { ease: "overshoot", tip: qsTr("Overshoot") },
+                    { ease: "bounce", tip: qsTr("Bounce") }
                 ]
                 delegate: IconButton {
                     required property var modelData
@@ -339,13 +394,6 @@ Item {
                     on: timeline.hasSelectedKeys && timeline.ease === modelData.ease
                     onClicked: timeline.easeRequested(modelData.ease)
                 }
-            }
-            IconButton {
-                objectName: "timelineDeleteKeys"
-                glyph: "delete"
-                tip: qsTr("Delete the selected keys")
-                enabled: timeline.hasSelectedKeys
-                onClicked: timeline.keysDeleteRequested()
             }
         }
 

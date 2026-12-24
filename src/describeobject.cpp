@@ -89,11 +89,19 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
 
 QJsonArray tracksJson(const QVector<Track> &tracks) {
     QJsonArray list;
-    for (const Track &track : tracks)
+    for (const Track &track : tracks) {
+        // How it goes between the keys, each ease once; the last key's is about
+        // nothing, unless there is no other.
+        QStringList eases;
+        for (qsizetype i = 0; i < std::max(qsizetype(1), track.keys.size() - 1); ++i)
+            if (const QString ease = easeName(track.keys[i].ease); !eases.contains(ease))
+                eases << ease;
         list << QJsonObject{{"channel", channelName(track.channel)},
                             {"keys", int(track.keys.size())},
                             {"first", track.keys.first().frame},
-                            {"last", track.keys.last().frame}};
+                            {"last", track.keys.last().frame},
+                            {"eases", QJsonArray::fromStringList(eases)}};
+    }
     return list;
 }
 
