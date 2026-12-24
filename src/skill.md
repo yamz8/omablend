@@ -73,9 +73,11 @@ for a visible object.
 An object may be parented to another with `"parent": 0`, the parent's place
 in `objects` counting from 0 (names needn't be unique); it may come before
 its parent in the list. Its `position`, `rotation` and `scale` are still its
-own place in the scene, not relative to the parent: the link only makes
-moving the parent in the window carry its children. Exports ignore links, as
-every object is already where it is. A parent that isn't in the list, an
+own place in the scene, not relative to the parent. Moving, turning or scaling
+the parent, in the window or with `set`, writes its children's new places too:
+scaling it makes them as much larger and spreads them about its position. To
+change a parent and leave them as they are, give `set` `"alone": true`. Written
+straight into the file a parent's new place carries nothing. A parent that isn't in the list, an
 object its own parent, or parents that loop back make the file fail to
 check. Leave it out for an object with no parent.
 
@@ -735,8 +737,9 @@ accepted.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
-`"objects": [...]` takes several, and `{"collection": "Kitchen"}` in that
-list is every object in a collection and in those in it. Later operations can name what earlier
+`"objects": [...]` takes several, and `{"collection": "Kitchen"}`, in that list
+or in place of an object, is every object in a collection and in those in it;
+`restOn`, `lookAt` and `focus` take one as well, and use the box round it all. Later operations can name what earlier
 ones added.
 
 Build a table from nothing:
@@ -773,11 +776,15 @@ degrees):
 - Placing, on `add` or `set`: `lookAt` (a point or an object; turns it so -Z
   faces there, to aim cameras and lights), `restOn` (an object; moves it
   along Y so its bottom touches that object's top), `onFloor: true` (its
-  bottom touches y = 0). Bounds include modifiers.
+  bottom touches y = 0). Bounds include modifiers, and the bottom is that of
+  the object and its visible children together.
 - Shapes no primitive has, each a new object that takes `add`'s fields too
   (name, position, color, modifiers, onFloor, ...):
   - `lathe`: `profile` [[radius, height], ...] turned about Y; `segments`,
-    `degrees`. Vases, bowls, mugs (draw the inside of the wall too), wheels.
+    `degrees`. Vases, wheels, knobs. An end of the profile off the axis is
+    closed with a flat disc, which the result's `closed` tells of. For an open
+    shell (a lampshade, a tube, a bowl) give `thickness`: the ends stay open and
+    the wall is that thick, inward from the profile.
   - `extrude`: `outline` [[x, y], ...] made `depth` thick along Z, with
     `holes` [[[x, y], ...], ...]. Walls with windows, brackets, gears.
   - `sweep`: `path` [[x, y, z], ...] with a `radius`, or a `profile`
@@ -843,7 +850,8 @@ degrees):
   to `textures/` beside the scene when the edit is saved.
 - `remove`: `object(s)`. Children go to their parent.
 - `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count` (to
-  10,000), `name`. Keys and modifiers are copied; children are not. With
+  10,000), `name` (more copies are numbered on from it: `Leaf 2` goes on with
+  `Leaf 3`). Keys and modifiers are copied; children are not. With
   `"linked": true` the copies share the object's mesh and material: use it for
   many of one thing (chairs, bolts, trees), so one operation changes them all.
 - `link`: `object(s)`, `to` and `share` (`both`, `mesh` or `material`) has

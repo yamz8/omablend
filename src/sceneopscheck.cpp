@@ -223,8 +223,18 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     };
     switch (field.type) {
     case Type::Ref:
+        if (isCollectionRef(value)) {
+            if (takesCollection(name))
+                return true;
+            *why = QString("%1 is one object, and a collection is many: name the one").arg(name);
+            return false;
+        }
         return isRef(value) || fail("an object's index (a whole number from 0) or its name (a string)");
     case Type::RefOrNull:
+        if (isCollectionRef(value)) {
+            *why = QString("%1 is one object, and a collection is many: name the one").arg(name);
+            return false;
+        }
         return value.isNull() || isRef(value) || fail("an object's index or name, or null for none");
     case Type::Group:
         return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name");
@@ -350,14 +360,14 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::Mesh:
         return parseMesh(value, nullptr, why);
     case Type::Target:
-        return vec3(value) || isRef(value) || fail("a point [x, y, z], or an object's index or name");
+        return vec3(value) || isRef(value) || isCollectionRef(value) || fail("a point [x, y, z], an object's index or name, or {\"collection\": name}");
     case Type::Focus:
         // A number is a distance here, never an index: an object by its
         // index is given as {"object": 3}.
         if (value.isDouble())
             return (isFinite(value) && value.toDouble() >= field.min && value.toDouble() <= field.max)
                 || fail("a distance " + rangeText(field));
-        return vec3(value) || value.isString()
+        return vec3(value) || value.isString() || isCollectionRef(value)
             || (value.isObject() && value.toObject().size() == 1 && isRef(value.toObject().value("object")))
             || fail("a distance, a point [x, y, z], an object's name, or {\"object\": index or name}");
     case Type::Modifiers: {

@@ -159,6 +159,8 @@ int editCommand(const QStringList &arguments) {
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }
+            if (one.contains("closed"))
+                print(stdout, "  " + one.value("closed").toString());
         if (result.contains("keptOld"))
             print(stdout, "The scene as it was, for an older Omablend: " + result.value("keptOld").toString());
         for (const QJsonValue &warning : result.value("warnings").toArray())

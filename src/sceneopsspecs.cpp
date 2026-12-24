@@ -57,8 +57,8 @@ QVector<Field> lookFields() {
         {"blur", Type::Number, 0, maxBlur,
          "camera: the lens's width in scene units, 0 off (default); 0.5 blurs a product shot's background at 5 units, 1 strongly"},
         {"lookAt", Type::Target, 0, 0, "turn to face a point or an object's centre (-Z forward, no roll)"},
-        {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom touches the top of this object"},
-        {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom touches y = 0"},
+        {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom, its children's too, touches the top of this object"},
+        {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom, its children's too, touches y = 0"},
     };
     // The layers sit with the rest of the material, after what glass has.
     qsizetype at = 1 + std::distance(fields.cbegin(), std::find_if(fields.cbegin(), fields.cend(), [](const Field &f) { return f.name == "ior"; }));
@@ -101,8 +101,9 @@ const QVector<OpSpec> &specs() {
                     own << field;
             return own;
         };
-        ops << OpSpec{"lathe", "Add a solid made by turning a profile about the Y axis: vases, bottles, bowls, knobs, wheels.",
-                      making({{"profile", Type::Points2, 2, 0, "required: [radius, height] from one end to the other; radius 0 is on the axis"},
+        ops << OpSpec{"lathe", "Add a solid, or with thickness an open shell, made by turning a profile about the Y axis: vases, bowls, shades, knobs.",
+                      making({{"profile", Type::Points2, 2, 0, "required: [radius, height] from one end to the other; radius 0 is on the axis; an end off the axis is closed with a flat disc, unless thickness is given"},
+                              {"thickness", Type::Number, 0.00001, 10000, "leave the ends open and make a wall this thick, inward from the profile"},
                               {"segments", Type::Whole, 3, maxLatheSegments, "around; default 32"},
                               {"degrees", Type::Number, 1, 360, "default 360, all the way round"}}),
                       "{\"op\": \"lathe\", \"name\": \"Vase\", \"profile\": [[0, 0], [0.3, 0], [0.45, 0.4], [0.2, 0.9], [0.26, 1]], \"color\": \"#3a6ea5\"}"};
@@ -246,6 +247,7 @@ const QVector<OpSpec> &specs() {
             {"move", Type::Vec3, 0, 0, "add to position"},
             {"rotate", Type::Vec3, 0, 0, "add to rotation, degrees"},
             {"scaleBy", Type::Scale, 0, 0, "multiply scale"},
+            {"alone", Type::True, 0, 0, "leave its children where and as large as they are; without it they are carried, and scaled about its position"},
         };
         set += lookFields();
         set += {
@@ -260,7 +262,7 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"remove\", \"object\": \"Cube\"}"};
         ops << OpSpec{"duplicate", "Copy objects (not their children), keys and modifiers included.",
                       {objectField(), objectsField(),
-                       {"name", Type::Text, 0, 0, "the copy's; more copies are numbered after it"},
+                       {"name", Type::Text, 0, 0, "the first copy's; the rest are numbered on: \"Leaf\" goes on with \"Leaf 2\", \"Leaf 5\" with \"Leaf 6\"; without it they go on from the object's own"},
                        {"offset", Type::Vec3, 0, 0, "copy i is moved i × offset, keys too; default [0, 0, 0]"},
                        {"count", Type::Whole, 1, maxCopies, "how many copies, default 1"},
                        {"linked", Type::Bool, 0, 0, "true: the copies share the object's mesh and material, so changing either on one changes it on all; default false"}},
@@ -299,9 +301,9 @@ const QVector<OpSpec> &specs() {
                        {"max", Type::Number, -1e6, 1e6, "and the most"},
                        {"within", Type::Number, 0, 1e6, "how far off still counts, default 0.005"},
                        {"at", Type::Vec3, 0, 0, "for place: where; default where it is"},
+                       {"what", Type::Text, 0, 0, "for accept: floats, sunk, short, pokes, overlaps, warnings or all (default)"},
                        {"must", Type::Bool, 0, 0, "true has an edit that breaks it refused"},
                        {"note", Type::Text, 0, 0, "why it is there"},
-                       {"what", Type::Text, 0, 0, "for accept: floats, sunk, short, pokes, overlaps, warnings or all (default)"},
                        {"remove", Type::Text, 0, 0, "the \"#id\" of the rule to remove, alone"}},
                       "{\"op\": \"rule\", \"rule\": \"restsOn\", \"object\": \"Cup\", \"with\": \"Tray\", \"must\": true}"};
         ops << OpSpec{"modifier",
@@ -404,7 +406,7 @@ QString rangeText(const Field &field) { return QString("%1 to %2").arg(number(fi
 // What a type accepts, as the reference and the errors say it.
 QString typeText(const Field &field) {
     switch (field.type) {
-    case Type::Ref: return "index or name";
+    case Type::Ref: return takesCollection(field.name) ? "index, name or {\"collection\": name}" : "index or name";
     case Type::Refs: return "[index or name or {\"collection\": name}, ...]";
     case Type::RefOrNull: return "index or name, or null";
     case Type::Group: return "a collection's name";
@@ -422,8 +424,8 @@ QString typeText(const Field &field) {
     case Type::Channel: return channelNames().join("|");
     case Type::Ease: return "constant|linear|smooth";
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
-    case Type::Target: return "[x, y, z] or index or name";
-    case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, or {\"object\": index or name}";
+    case Type::Target: return "[x, y, z], index, name or {\"collection\": name}";
+    case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, {\"object\": index or name} or {\"collection\": name}";
     case Type::Modifiers: return "[modifier, ...]";
     case Type::Keys: return "[{\"frame\", \"value\", \"ease\"}, ...]";
     case Type::Value: return "the channel's value";
@@ -486,8 +488,18 @@ const QVector<QPair<QString, QString>> &clashes() {
     return pairs;
 }
 
+bool isCollectionRef(const QJsonValue &value) {
+    const QJsonObject object = value.toObject();
+    return object.size() == 1 && object.value("collection").isString() && !object.value("collection").toString().trimmed().isEmpty();
+}
+
+bool takesCollection(const QString &field) { return field == "object" || field == "restOn"; }
+
 // The op with the long names of fields put as the file spells them.
 bool normalise(QJsonObject *op, QString *why) {
+    // A rule has a field of its own for a collection.
+    if (op->value("op").toString() == "rule" && isCollectionRef(op->value("object")) && !op->contains("collection"))
+        op->insert("collection", op->take("object").toObject().value("collection"));
     for (auto it = aliases().cbegin(); it != aliases().cend(); ++it) {
         if (!op->contains(it.key()))
             continue;
