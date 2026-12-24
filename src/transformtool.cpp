@@ -164,8 +164,10 @@ int TransformTool::pickElement(const QPointF &pixel, bool toggle) {
 bool TransformTool::isChosen(const QPointF &pixel) const {
     const SceneObject *object = m_backend && m_camera ? m_backend->editObject() : nullptr;
     const Curve *curve = object ? m_backend->editCurve() : nullptr;
+    if (!curve)
+        return false;
     const QSet<int> &chosen = m_backend->elements().vertices;
-    return curve && chosen.contains(pickCurveControl(*object, *curve, chosen, *m_camera, pixel));
+    return chosen.contains(pickCurveControl(*object, *curve, chosen, *m_camera, pixel));
 }
 
 bool TransformTool::addCurvePoint(const QPointF &pixel) {
