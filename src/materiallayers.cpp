@@ -17,10 +17,10 @@ const QVector<LayerNumber> &layerNumbers() {
     static const QVector<LayerNumber> list{
         {"clearcoat", &MaterialLayers::clearcoat, 0, 1, "mesh; a layer of clear varnish on top, as on car paint, default 0"},
         {"clearcoatRoughness", &MaterialLayers::clearcoatRoughness, 0, 1, "mesh; the varnish's own, default 0"},
-        {"sheen", &MaterialLayers::sheen, 0, 1, "mesh; the soft light on the edges of cloth, default 0; shown by --traced only"},
+        {"sheen", &MaterialLayers::sheen, 0, 1, "mesh; the soft light on the edges of cloth, default 0; shown only when traced"},
         {"sheenRoughness", &MaterialLayers::sheenRoughness, 0, 1, "mesh; 0.2 satin to 1 felt, default 0.5"},
         {"subsurface", &MaterialLayers::subsurface, 0, 1,
-         "mesh; how much of its colour is light that went in and wandered, as in skin and wax, default 0; shown by --traced only"},
+         "mesh; how much of its colour is light that went in and wandered, as in skin and wax, default 0; shown only when traced"},
         {"subsurfaceRadius", &MaterialLayers::subsurfaceRadius, 0, MaterialLayers::maxSubsurfaceRadius,
          "mesh; how far light goes in there between turns, in scene units, default 0.1"},
     };

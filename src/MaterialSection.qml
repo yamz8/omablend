@@ -277,7 +277,7 @@ ColumnLayout {
         visible: sheenRow.value > 0 || subsurfaceRow.value > 0
         horizontalAlignment: Text.AlignLeft
         wrapMode: Text.Wrap
-        text: qsTr("Sheen and subsurface show in traced renders only.")
+        text: qsTr("Sheen and subsurface show only when traced.")
         font.pixelSize: 11
         color: section.muted
     }

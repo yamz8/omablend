@@ -51,8 +51,11 @@ It does:
 - Traced renders, `omablend render --traced`: light bounces, glowing objects
   light the room, shadows soften, metal reflects the scene and glass bends
   what is behind it. They need no GPU and no display. Sheen and light under
-  the surface show only here: the window's renderer has neither, though it
-  does have the clear coat.
+  the surface show only here and in the traced view: the material preview has
+  neither, though it does have the clear coat.
+- A traced view in the window, which clears up while nothing changes: soft at
+  first, readable in a second or two, and as a traced render after minutes. It
+  runs at the lowest priority on at most four threads, and not while you drag.
 - Render passes, `--traced --passes`: the light, albedo, normals, position,
   depth, and which object and material each pixel shows, in one OpenEXR file
   that Blender and compositing tools read.
@@ -65,9 +68,9 @@ It does:
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do bevels as modifiers, skeletal animation or sculpting, and traced
-renders are made from the command line, not yet in the window. Where it is
-going is in [docs/roadmap.md](docs/roadmap.md).
+It doesn't do bevels as modifiers, skeletal animation or sculpting, and
+traced renders are saved from the command line only. Where it is going is in
+[docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 
@@ -268,7 +271,7 @@ edit mode, which holds the frame still.
 | `Alt+1` `3` `7` | The same, in edit mode too |
 | `Home` | Show the whole scene |
 | `.` | Frame the selection |
-| `Z` / `Shift+Z` | Next / previous view: solid, wireframe, material preview |
+| `Z` / `Shift+Z` | Next / previous view: solid, wireframe, material preview, traced |
 | Middle drag, Alt+drag | Orbit |
 | Shift+middle drag | Pan |
 | Wheel | Zoom |

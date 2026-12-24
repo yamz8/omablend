@@ -120,8 +120,8 @@ default:
   colour goes of that: `"#ff5938"` for skin, where red goes farthest. The mesh
   must be closed; an open one, as a plane, has no inside and looks plain.
 
-**Sheen and subsurface show only with `render --traced`**: the window, `look`
-and the plain render draw the surface without them (`render --json` says so
+**Sheen and subsurface show only with `render --traced`** and in the window's
+traced view: its material preview, `look` and the plain render draw the surface without them (`render --json` says so
 in `warnings`). The clear coat shows in all but `look`'s plain views. Clear
 glass (`transmission` 1) shows none of the three. None can be keyed.
 

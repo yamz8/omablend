@@ -1,24 +1,35 @@
 #include "pathtrace.h"
+#include "pathsession.h"
 
 #ifndef OMABLEND_EMBREE
 
 namespace PathTrace {
 bool available() { return false; }
 bool canDenoise() { return false; }
-Result render(const QVector<SceneObject> &, const SceneObject &, const Environment &, const Settings &,
-              const std::function<bool(int, int)> &) {
+Result render(const SceneCopy &, const Eye &, const Settings &, const std::function<bool(int, int)> &) {
     Result result;
     result.problem = "This Omablend was built without Embree, which traced renders need.";
     return result;
 }
+Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
+              const Settings &settings, const std::function<bool(int, int)> &progress) {
+    return render(SceneCopy::of(shown, environment), Eye::of(camera, shown), settings, progress);
+}
+struct Session::Inside {};
+Session::Session(int) {}
+Session::~Session() = default;
+bool Session::setScene(const SceneCopy &, const Stopped &) { return false; }
+void Session::look(const Eye &, const QSize &, const QColor &) {}
+bool Session::add(int, const Stopped &) { return false; }
+int Session::samples() const { return 0; }
+QImage Session::picture(bool, const Stopped &) const { return {}; }
+void Session::rest() {}
+QString Session::problem() const { return "This Omablend was built without Embree, which traced renders need."; }
 } // namespace PathTrace
 
 #else
 
 #include <embree4/rtcore.h>
-#ifdef OMABLEND_OIDN
-#include <OpenImageDenoise/oidn.h>
-#endif
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -36,6 +47,7 @@ Result render(const QVector<SceneObject> &, const SceneObject &, const Environme
 #include "depthoffield.h"
 #include "envprobe.h"
 #include "likemeshes.h"
+#include "pathclean.h"
 #include "pathlayers.h"
 #include "pathparts.h"
 #include "picking.h"
@@ -121,6 +133,7 @@ struct Body {
     // Its place in the list of what is shown, and its material's number,
     // from 1, for the passes.
     int row = -1, material = 0;
+    qsizetype from = 0; // Its place in the copy of the scene.
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
@@ -441,20 +454,105 @@ struct Sheen {
 };
 
 struct EmbreeScene {
-    RTCDevice device = nullptr;
-    RTCScene scene = nullptr;
-    EmbreeScene() : device(rtcNewDevice(nullptr)) {
-        if (device)
-            scene = rtcNewScene(device);
-    }
+    RTCDevice device;
+    RTCScene scene;
+    // Shares the device, which outlives this for as long as a tree is of it.
+    explicit EmbreeScene(RTCDevice shared) : device(shared), scene(shared ? rtcNewScene(shared) : nullptr) {}
     ~EmbreeScene() {
         if (scene)
             rtcReleaseScene(scene);
-        if (device)
-            rtcReleaseDevice(device);
     }
     EmbreeScene(const EmbreeScene &) = delete;
     EmbreeScene &operator=(const EmbreeScene &) = delete;
+};
+std::shared_ptr<RTCDeviceTy> newDevice(const char *config) {
+    return {rtcNewDevice(config), [](RTCDevice device) {
+                if (device)
+                    rtcReleaseDevice(device);
+            }};
+}
+
+using Stopped = std::function<bool()>;
+// Whether stopped says to stop, where there may be nobody to ask.
+bool isStopped(const Stopped &stopped) { return stopped && stopped(); }
+
+// Makes a scene's tree. False when it was stopped, and the scene is then no
+// good for anything.
+bool commit(RTCDevice device, RTCScene scene, const Stopped &stopped) {
+    rtcSetSceneFlags(scene, RTC_SCENE_FLAG_ROBUST);
+    if (stopped)
+        rtcSetSceneProgressMonitorFunction(
+            scene, [](void *asked, double) { return !(*static_cast<const Stopped *>(asked))(); }, const_cast<Stopped *>(&stopped));
+    rtcCommitScene(scene);
+    rtcSetSceneProgressMonitorFunction(scene, nullptr, nullptr);
+    return rtcGetDeviceError(device) != RTC_ERROR_CANCELLED && !isStopped(stopped);
+}
+
+// The light from all around a scene, worked out once for as long as its
+// environment stays the same.
+struct Around {
+    Surroundings table;
+    Panorama panorama;
+    std::function<QVector3D(const QVector3D &)> sharp;
+    float strength = 1;
+    std::optional<Lamp> sun; // That of a sky, or the studio's key light.
+
+    Around(const Environment &environment, bool sceneLit) {
+        const float turn = float(environment.rotation) * pi / 180;
+        strength = float(environment.strength);
+        const QQuaternion turned = QQuaternion::fromEulerAngles(0, float(environment.rotation), 0);
+        const auto addSun = [&](const QVector3D &toward, V3 light) {
+            Lamp added;
+            added.sun = true;
+            added.light = light;
+            added.toward = unit(from(turned.rotatedVector(toward)));
+            if (largest(light) > 0)
+                sun = added;
+        };
+        QString error;
+        if (environment.isImage()) {
+            panorama = PanoramaFile::read(environment.image, &error);
+            if (!panorama.isNull()) {
+                sharp = [this](const QVector3D &way) { return panorama.radiance(way); };
+                table.make(sharp, strength, turn);
+                return;
+            }
+        }
+        if (environment.isSky()) {
+            const auto sky = std::make_shared<SkyModel::Sky>(environment.sunHeight);
+            sharp = [sky](const QVector3D &way) { return sky->radiance(way, true); };
+            table.make([sky](const QVector3D &way) { return sky->radiance(way, false); }, strength, turn);
+            addSun(SkyModel::sunDirection(environment.sunHeight),
+                   linear(SkyModel::sunColor(environment.sunHeight)) * float(SkyModel::sunBrightness(environment.sunHeight) * strength));
+            return;
+        }
+        // The studio, dimmer beside the scene's own lights, with its key light
+        // when it has none: StudioEnvironment.qml and StudioLight.qml.
+        sharp = [](const QVector3D &way) { return StudioProbe::radiance(way); };
+        const float key = strength;
+        strength *= sceneLit ? 0.35f : 0.55f;
+        table.make(sharp, strength, turn);
+        if (!sceneLit)
+            addSun(SkyModel::sunDirection(studioKeyHeight), V3{1, 1, 1} * (studioKeyStrength * key));
+    }
+    Around(const Around &) = delete;
+    Around &operator=(const Around &) = delete;
+
+private:
+    // StudioLight.qml's preview key: its height and brightness.
+    static constexpr double studioKeyHeight = 50;
+    static constexpr float studioKeyStrength = 0.9f;
+};
+
+// What one scene leaves for the next, where one follows another (see
+// pathsession.h): the shapes, each with its tree, and the light around.
+struct Kept {
+    std::shared_ptr<RTCDeviceTy> device;
+    LikeMeshes like;
+    std::vector<std::shared_ptr<Form>> forms;
+    Environment environment;
+    bool sceneLit = false;
+    std::shared_ptr<const Around> around;
 };
 
 struct Pixel {
@@ -468,28 +566,30 @@ struct Pixel {
 
 class Tracer {
 public:
-    Tracer(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
-           const Settings &settings)
-        : m_settings(settings) {
+    // With kept, every shape is held once with a tree of its own, those of
+    // the scene before are taken from there, and this one's put in their
+    // place. A ray then takes a little longer to find what it meets.
+    Tracer(const SceneCopy &scene, const Settings &settings, Kept *kept = nullptr)
+        : m_settings(settings), m_device(kept ? kept->device : newDevice(nullptr)), m_embree(m_device.get()), m_live(kept) {
         if (!m_embree.device || !m_embree.scene) {
             problem = "Embree could not start.";
             return;
         }
-        countCopies(shown);
-        bool sceneLit = false;
-        for (qsizetype row = 0; row < shown.size(); ++row) {
-            const SceneObject &object = shown[row];
-            if (!object.visible)
-                continue;
-            if (object.isLight()) {
-                addLamp(object);
-                sceneLit = true;
-            } else if (object.hasMesh()) {
-                addBody(object, int(row));
-            }
+        countCopies(scene, kept);
+        for (const SceneCopy::Lamp &lamp : scene.lamps)
+            addLamp(lamp);
+        for (qsizetype i = 0; i < scene.bodies.size() && !stopped; ++i) {
+            stopped = isStopped(settings.stopped);
+            if (!stopped)
+                addBody(scene.bodies[i], i);
         }
-        rtcSetSceneFlags(m_embree.scene, RTC_SCENE_FLAG_ROBUST);
-        rtcCommitScene(m_embree.scene);
+        // What was finished is of use even to one that comes after a stop.
+        if (kept)
+            kept->like = m_like, kept->forms = m_forms;
+        if (stopped || !commit(m_embree.device, m_embree.scene, settings.stopped)) {
+            stopped = true;
+            return;
+        }
         RTCBounds bounds;
         rtcGetSceneBounds(m_embree.scene, &bounds);
         const V3 across = V3{bounds.upper_x, bounds.upper_y, bounds.upper_z} - V3{bounds.lower_x, bounds.lower_y, bounds.lower_z};
@@ -498,11 +598,28 @@ public:
         const float total = m_glowPicker.total;
         for (Body &body : m_bodies)
             body.glowDensity = total > 0 ? luminance(body.glow) / total : 0;
-        surround(environment, sceneLit);
-        aim(shown, camera);
+        const bool sceneLit = !scene.lamps.isEmpty();
+        if (kept && kept->around && kept->sceneLit == sceneLit && kept->environment == scene.environment)
+            m_around = kept->around;
+        else
+            m_around = std::make_shared<const Around>(scene.environment, sceneLit);
+        if (kept)
+            kept->around = m_around, kept->environment = scene.environment, kept->sceneLit = sceneLit;
+        if (m_around->sun)
+            m_lamps.push_back(*m_around->sun);
+        m_visible = scene.environment.visible;
+    }
+
+    // Where the picture is taken from, before any path is traced.
+    void look(const Eye &eye, const QSize &size, const QColor &background, bool transparent) {
+        m_settings.size = size, m_settings.background = background, m_settings.transparent = transparent;
+        m_background = transparent ? V3{} : linear(background);
+        m_backdropShown = m_visible && !transparent;
+        aim(eye);
     }
 
     QString problem;
+    bool stopped = false; // Before it was finished: it can't be used.
 
     // One more path through the pixel.
     void trace(int x, int y, int sample, Pixel *pixel) const {
@@ -539,10 +656,10 @@ public:
     }
 
     // Who the numbers are. Materials are numbered as the list first has them.
-    void nameAll(const QVector<SceneObject> &shown, RenderPasses *passes) {
+    void nameAll(const SceneCopy &scene, RenderPasses *passes) {
         QHash<QString, int> materials;
         for (Body &body : m_bodies) {
-            const SceneObject &object = shown[body.row];
+            const SceneCopy::Body &object = scene.bodies[body.from];
             // One that says nothing of sharing has its own.
             const QString key = object.materialId.isEmpty() ? QString("row %1").arg(body.row) : object.materialId;
             if (!materials.contains(key)) {
@@ -555,7 +672,7 @@ public:
     }
 
 private:
-    void addLamp(const SceneObject &object) {
+    void addLamp(const SceneCopy::Lamp &object) {
         Lamp lamp;
         const QQuaternion turn = QQuaternion::fromEulerAngles(object.rotation);
         lamp.sun = object.kind == "sun";
@@ -572,38 +689,27 @@ private:
             m_lamps.push_back(lamp);
     }
 
-    static TextureMapping mappingOf(const SceneObject &object) {
-        const SceneTexture &texture = object.material.texture;
-        TextureMapping mapping;
-        mapping.kind = object.kind;
-        mapping.scale = object.scale;
-        mapping.size = texture.tileSize();
-        mapping.rotation = texture.rotation;
-        mapping.upright = texture.upright();
-        return mapping;
-    }
-    int likeOf(const SceneObject &object, const PolyMesh &mesh) {
-        return m_like.numberOf(mesh, drawnShading(object),
-                               object.material.texture.isSet() ? std::optional(mappingOf(object)) : std::nullopt);
-    }
+    int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object.mesh, object.shading, object.mapping); }
 
     // How many objects have each mesh, to know which is worth holding once.
-    void countCopies(const QVector<SceneObject> &shown) {
-        for (const SceneObject &object : shown) {
-            if (!object.visible || !object.hasMesh())
-                continue;
-            const size_t like = size_t(likeOf(object, evaluatedMesh(object)));
+    void countCopies(const SceneCopy &scene, const Kept *kept) {
+        for (const SceneCopy::Body &object : scene.bodies) {
+            const size_t like = size_t(likeOf(object));
             m_users.resize(std::max(m_users.size(), like + 1));
             ++m_users[like];
         }
         m_forms.resize(m_users.size());
+        if (kept)
+            for (const SceneCopy::Body &object : scene.bodies)
+                if (const int before = kept->like.find(object.mesh, object.shading, object.mapping); before >= 0)
+                    m_forms[size_t(likeOf(object))] = kept->forms[size_t(before)];
     }
 
     // The mesh's triangles, moved to where place puts them, or where they
     // are in the object with none; null when it has none.
-    std::shared_ptr<Form> formOf(const SceneObject &object, const PolyMesh &mesh, const QMatrix4x4 *place, const Body &body) {
-        const Mesh triangles = object.material.texture.isSet() ? triangulateTextured(mesh, drawnShading(object), mappingOf(object))
-                                                               : triangulate(mesh, drawnShading(object));
+    std::shared_ptr<Form> formOf(const SceneCopy::Body &object, const QMatrix4x4 *place, const Body &body) {
+        const Mesh triangles = object.mapping ? triangulateTextured(object.mesh, object.shading, *object.mapping)
+                                              : triangulate(object.mesh, object.shading);
         if (triangles.indices.isEmpty())
             return nullptr;
         auto form = std::make_shared<Form>();
@@ -645,12 +751,10 @@ private:
         return geometry;
     }
 
-    void addBody(const SceneObject &object, int row) {
-        const PolyMesh mesh = evaluatedMesh(object);
-        if (mesh.isEmpty())
-            return;
+    void addBody(const SceneCopy::Body &object, qsizetype at) {
+        const PolyMesh &mesh = object.mesh;
         const SceneTexture &texture = object.material.texture;
-        const QMatrix4x4 place = objectTransform(object);
+        const QMatrix4x4 &place = object.place;
         const QMatrix3x3 upright = place.normalMatrix();
         Body body;
         body.copy = true;
@@ -663,11 +767,11 @@ private:
         // copies past the first adding a hundred thousand corners. One that
         // is flattened to nothing can't be turned back, and is held whole.
         constexpr qsizetype manyCorners = 100000;
-        const size_t like = size_t(likeOf(object, mesh));
+        const size_t like = size_t(likeOf(object));
         const float size = std::abs(dot(cross(body.way[0], body.way[1]), body.way[2]));
         const float full = length(body.way[0]) * length(body.way[1]) * length(body.way[2]);
-        const bool once = (m_users[like] - 1) * mesh.vertices.size() >= manyCorners && full > 0 && size > 1e-6f * full;
-        std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, mesh, once ? nullptr : &place, body);
+        const bool once = (m_live || (m_users[like] - 1) * mesh.vertices.size() >= manyCorners) && full > 0 && size > 1e-6f * full;
+        std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, once ? nullptr : &place, body);
         if (!form)
             return;
         RTCGeometry geometry = nullptr;
@@ -679,8 +783,10 @@ private:
                 form->tree = rtcNewScene(m_embree.device);
                 rtcAttachGeometry(form->tree, triangles);
                 rtcReleaseGeometry(triangles);
-                rtcSetSceneFlags(form->tree, RTC_SCENE_FLAG_ROBUST);
-                rtcCommitScene(form->tree);
+                if (!commit(m_embree.device, form->tree, m_settings.stopped)) {
+                    stopped = true;
+                    return;
+                }
                 m_forms[like] = form;
             }
             geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE);
@@ -692,7 +798,8 @@ private:
             return;
         }
         body.copy = once;
-        body.row = row;
+        body.row = object.row;
+        body.from = at;
         body.color = linear(object.color);
         body.glow = body.color * object.material.emission;
         body.metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
@@ -752,50 +859,8 @@ private:
         m_bodies.push_back(std::move(body));
     }
 
-    void surround(const Environment &environment, bool sceneLit) {
-        const float turn = float(environment.rotation) * pi / 180, strength = float(environment.strength);
-        const QQuaternion turned = QQuaternion::fromEulerAngles(0, float(environment.rotation), 0);
-        const V3 back = m_settings.transparent ? V3{} : linear(m_settings.background);
-        m_background = back;
-        m_backdropShown = environment.visible && !m_settings.transparent;
-        const auto addSun = [&](const QVector3D &toward, V3 light) {
-            Lamp sun;
-            sun.sun = true;
-            sun.light = light;
-            sun.toward = unit(from(turned.rotatedVector(toward)));
-            if (largest(light) > 0)
-                m_lamps.push_back(sun);
-        };
-        QString error;
-        if (environment.isImage()) {
-            m_panorama = PanoramaFile::read(environment.image, &error);
-            if (!m_panorama.isNull()) {
-                m_sharp = [this](const QVector3D &way) { return m_panorama.radiance(way); };
-                m_around.make(m_sharp, strength, turn);
-                m_backdropStrength = strength;
-                return;
-            }
-        }
-        if (environment.isSky()) {
-            const auto sky = std::make_shared<SkyModel::Sky>(environment.sunHeight);
-            m_sharp = [sky](const QVector3D &way) { return sky->radiance(way, true); };
-            m_around.make([sky](const QVector3D &way) { return sky->radiance(way, false); }, strength, turn);
-            m_backdropStrength = strength;
-            addSun(SkyModel::sunDirection(environment.sunHeight),
-                   linear(SkyModel::sunColor(environment.sunHeight)) * float(SkyModel::sunBrightness(environment.sunHeight) * strength));
-            return;
-        }
-        // The studio, dimmer beside the scene's own lights, with its key light
-        // when it has none: StudioEnvironment.qml and StudioLight.qml.
-        m_sharp = [](const QVector3D &way) { return StudioProbe::radiance(way); };
-        m_backdropStrength = (sceneLit ? 0.35f : 0.55f) * strength;
-        m_around.make(m_sharp, m_backdropStrength, turn);
-        if (!sceneLit)
-            addSun(SkyModel::sunDirection(studioKeyHeight), V3{1, 1, 1} * (studioKeyStrength * strength));
-    }
-
-    void aim(const QVector<SceneObject> &shown, const SceneObject &camera) {
-        const QQuaternion turn = QQuaternion::fromEulerAngles(camera.rotation);
+    void aim(const Eye &camera) {
+        const QQuaternion turn = camera.rotation;
         m_eye = from(camera.position);
         m_right = from(turn.rotatedVector({1, 0, 0}));
         m_up = from(turn.rotatedVector({0, 1, 0}));
@@ -803,7 +868,11 @@ private:
         m_halfHeight = std::tan(camera.fieldOfView * pi / 360);
         m_halfWidth = m_halfHeight * m_settings.size.width() / m_settings.size.height();
         m_lensRadius = camera.blur / 2;
-        m_focus = m_lensRadius > 0 ? float(focusOf(shown, camera)) : 1;
+        m_focus = camera.focus;
+        if (m_lensRadius > 0 && m_focus <= 0) {
+            const Hit middle = meet(m_eye, m_ahead);
+            m_focus = middle.body >= 0 ? std::max(float(minFocus), middle.distance) : 5;
+        }
     }
 
     // Far enough off a surface not to meet it again, and no farther than the
@@ -1024,15 +1093,15 @@ private:
             const size_t which = std::min(size_t(sampler.next().x * count), count - 1);
             sum += lampLight(m_lamps[which], hit, frame, surface, v, throughGlass, sampler.next()) * float(count);
         }
-        if (!m_around.dark()) {
+        if (!m_around->table.dark()) {
             const Sampler::Pair cell = sampler.next(), inside = sampler.next();
-            const V3 way = m_around.pick(cell, inside);
-            const float chance = m_around.density(way);
+            const V3 way = m_around->table.pick(cell, inside);
+            const float chance = m_around->table.density(way);
             float density = 0;
             if (chance > 0 && hit.opensTo(way)) {
                 // Its own statement: the density must be known before it is weighed.
                 const V3 sent = surface.value(v, frame.in(way), &density);
-                const V3 light = sent * m_around.at(way) * (trust(chance, density) / chance);
+                const V3 light = sent * m_around->table.at(way) * (trust(chance, density) / chance);
                 if (largest(light) > 0)
                     sum += light * clear(leaving(hit, way), way, infinite, throughGlass);
             }
@@ -1067,7 +1136,7 @@ private:
 
     // Light that a path met by chance, once it left the scene.
     V3 beyond(V3 way, float density) const {
-        V3 sum = m_around.dark() ? V3{} : m_around.at(way) * byChance(density, m_around.density(way));
+        V3 sum = m_around->table.dark() ? V3{} : m_around->table.at(way) * byChance(density, m_around->table.density(way));
         // Bent through glass, a sun is so small it would only leave specks.
         if (density >= 0)
             for (const Lamp &lamp : m_lamps)
@@ -1169,7 +1238,7 @@ private:
                 if (step > 0) {
                     add(beyond(way, density), false);
                 } else if (m_backdropShown) {
-                    add(from(m_sharp(m_around.own(way))) * m_backdropStrength, true);
+                    add(from(m_around->sharp(m_around->table.own(way))) * m_around->strength, true);
                     pixel->alpha += 1;
                     pixel->glow += 1;
                 }
@@ -1309,12 +1378,10 @@ public:
     }
 
 private:
-    // StudioLight.qml's preview key: its height and brightness.
-    static constexpr double studioKeyHeight = 50;
-    static constexpr float studioKeyStrength = 0.9f;
-
     Settings m_settings;
+    std::shared_ptr<RTCDeviceTy> m_device;
     EmbreeScene m_embree;
+    bool m_live = false;
     std::vector<Body> m_bodies;
     LikeMeshes m_like;
     std::vector<int> m_users;
@@ -1322,11 +1389,8 @@ private:
     std::vector<Lamp> m_lamps;
     std::vector<GlowTriangle> m_glows;
     Picker m_glowPicker;
-    Surroundings m_around;
-    Panorama m_panorama;
-    std::function<QVector3D(const QVector3D &)> m_sharp;
-    float m_backdropStrength = 1;
-    bool m_backdropShown = false;
+    std::shared_ptr<const Around> m_around;
+    bool m_visible = false, m_backdropShown = false;
     V3 m_background;
     bool m_glass = false;
     float m_lampRadius = 0.05f;
@@ -1341,52 +1405,148 @@ float shown(float light) {
     return light <= knee ? std::max(0.0f, light) : knee + (1 - knee) * (1 - std::exp((knee - light) / (1 - knee)));
 }
 
-bool denoise(std::vector<V3> &light, std::vector<V3> &albedo, std::vector<V3> &normal, const QSize &size) {
-#ifdef OMABLEND_OIDN
-    static_assert(sizeof(V3) == 3 * sizeof(float));
-    OIDNDevice device = oidnNewDevice(OIDN_DEVICE_TYPE_CPU);
-    if (!device)
-        return false;
-    oidnCommitDevice(device);
-    OIDNFilter filter = oidnNewFilter(device, "RT");
-    std::vector<V3> clean(light.size());
-    const size_t w = size_t(size.width()), h = size_t(size.height());
-    const auto image = [&](const char *name, std::vector<V3> &pixels) {
-        oidnSetSharedFilterImage(filter, name, pixels.data(), OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-    };
-    image("color", light);
-    image("albedo", albedo);
-    image("normal", normal);
-    image("output", clean);
-    oidnSetFilterBool(filter, "hdr", true);
-    oidnCommitFilter(filter);
-    oidnExecuteFilter(filter);
-    const char *message = nullptr;
-    const bool ok = oidnGetDeviceError(device, &message) == OIDN_ERROR_NONE;
-    oidnReleaseFilter(filter);
-    oidnReleaseDevice(device);
-    if (ok)
-        light.swap(clean);
-    return ok;
-#else
-    Q_UNUSED(light) Q_UNUSED(albedo) Q_UNUSED(normal) Q_UNUSED(size)
-    return false;
-#endif
+// Does work(y) for every row, on so many threads.
+template <typename Work>
+void inRows(int rows, int threads, const Work &work) {
+    std::atomic<int> row{0};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < threads; ++t)
+        workers.emplace_back([&] {
+            for (int y; (y = row++) < rows;)
+                work(y);
+        });
+    for (std::thread &worker : workers)
+        worker.join();
+}
+
+// The paths of a picture so far.
+class Canvas {
+public:
+    Canvas() = default;
+    explicit Canvas(const QSize &size) : m_size(size), m_pixels(size_t(size.width()) * size_t(size.height())) {}
+    const std::vector<Pixel> &pixels() const { return m_pixels; }
+    int done() const { return m_done; }
+
+    // Adds a pass of so many paths a pixel, in short runs of pixels. A thread
+    // that has begun a run ends it, so a stop comes after one at most, and
+    // the runs after the last begun are all there is left to do: the next
+    // call does those, whatever number it asks for. False when stopped.
+    bool add(const Tracer &tracer, int paths, int threads, const Stopped &stopped) {
+        if (m_next == 0)
+            m_pass = paths;
+        const size_t run = size_t(std::max(1, runPaths / m_pass)), runs = (m_pixels.size() + run - 1) / run;
+        std::atomic<size_t> next{m_next};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < threads; ++t)
+            workers.emplace_back([&] {
+                while (!isStopped(stopped)) {
+                    const size_t mine = next++;
+                    if (mine >= runs)
+                        return;
+                    for (size_t i = mine * run; i < std::min(m_pixels.size(), (mine + 1) * run); ++i)
+                        for (int s = m_done; s < m_done + m_pass; ++s)
+                            tracer.trace(int(i % size_t(m_size.width())), int(i / size_t(m_size.width())), s, &m_pixels[i]);
+                }
+            });
+        for (std::thread &worker : workers)
+            worker.join();
+        m_next = next;
+        if (m_next < runs)
+            return false;
+        m_next = 0;
+        m_done += m_pass;
+        return true;
+    }
+
+private:
+    // As many as take well under a millisecond, but in the heaviest scenes.
+    static constexpr int runPaths = 64;
+    QSize m_size;
+    std::vector<Pixel> m_pixels;
+    int m_done = 0, m_pass = 0;
+    size_t m_next = 0; // The first run of the pass that isn't done.
+};
+
+// The light a canvas has, for each pixel, and what the cleaner goes by.
+struct Light {
+    std::vector<V3> light, albedo, normal;
+    double noise = 0; // As Result has it.
+    explicit Light(const Canvas &canvas) {
+        const std::vector<Pixel> &pixels = canvas.pixels();
+        const int done = canvas.done();
+        light.resize(pixels.size()), albedo.resize(pixels.size()), normal.resize(pixels.size());
+        qint64 counted = 0;
+        const float share = 1.0f / done;
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            const Pixel &pixel = pixels[i];
+            light[i] = pixel.light * share, albedo[i] = pixel.albedo * share, normal[i] = pixel.normal * share;
+            if (pixel.alpha > 0 && done > 1) {
+                const double mean = std::min(1.0f, luminance(light[i]));
+                noise += std::sqrt(std::max(0.0, pixel.squares / done - mean * mean) / (done - 1));
+                ++counted;
+            }
+        }
+        noise = counted ? noise / counted : 0;
+    }
+};
+
+// The light as a picture, and where plain is given, that with what glows and
+// the visible environment replaced by the background.
+QImage develop(const Canvas &canvas, const Light &light, const Settings &settings, int threads, QImage *plain) {
+    const int w = settings.size.width(), h = settings.size.height();
+    const float share = 1.0f / canvas.done();
+    const V3 background = linear(settings.background);
+    QImage image(w, h, QImage::Format_RGBA8888);
+    if (plain)
+        *plain = QImage(w, h, QImage::Format_RGBA8888);
+    // Taken here, as asking for a line to write isn't for several threads.
+    uchar *const outs = image.bits(), *const bares = plain ? plain->bits() : nullptr;
+    const qsizetype line = image.bytesPerLine();
+    const QColor back = settings.background;
+    const auto byte = [](float c) { return uchar(std::clamp(c, 0.0f, 1.0f) * 255 + 0.5f); };
+    const uchar clear[4] = {uchar(back.red()), uchar(back.green()), uchar(back.blue()), uchar(settings.transparent ? 0 : 255)};
+    inRows(h, threads, [&](int y) {
+        uchar *out = outs + y * line, *bare = bares ? bares + y * line : nullptr;
+        for (int x = 0; x < w; ++x, out += 4) {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            const Pixel &pixel = canvas.pixels()[i];
+            const float alpha = std::min(1.0f, pixel.alpha * share);
+            if (alpha <= 0) {
+                std::copy(clear, clear + 4, out);
+            } else {
+                const V3 straight = light.light[i] * (1 / alpha);
+                V3 seen{shown(straight.x), shown(straight.y), shown(straight.z)};
+                if (!settings.transparent)
+                    seen = mix(background, seen, alpha);
+                out[0] = byte(toSrgb(seen.x)), out[1] = byte(toSrgb(seen.y)), out[2] = byte(toSrgb(seen.z));
+                out[3] = settings.transparent ? byte(alpha) : 255;
+            }
+            if (bare) {
+                if (pixel.glow > 0)
+                    std::copy(clear, clear + 4, bare + 4 * x);
+                else
+                    std::copy(out, out + 4, bare + 4 * x);
+            }
+        }
+    });
+    return image;
+}
+
+int threadsFor(const Settings &settings) {
+    return settings.threads > 0 ? settings.threads : int(std::max(1u, std::thread::hardware_concurrency()));
 }
 
 } // namespace
 
 bool available() { return true; }
-bool canDenoise() {
-#ifdef OMABLEND_OIDN
-    return true;
-#else
-    return false;
-#endif
+bool canDenoise() { return Cleaner::available(); }
+
+Result render(const QVector<SceneObject> &shown, const SceneObject &camera, const Environment &environment,
+              const Settings &settings, const std::function<bool(int, int)> &progress) {
+    return render(SceneCopy::of(shown, environment), Eye::of(camera, shown), settings, progress);
 }
 
-Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camera, const Environment &environment,
-              const Settings &settings, const std::function<bool(int, int)> &progress) {
+Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, const std::function<bool(int, int)> &progress) {
     Result result;
     QElapsedTimer timer;
     timer.start();
@@ -1395,19 +1555,19 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         result.problem = "A traced render needs a size and at least one sample.";
         return result;
     }
-    Tracer tracer(shownObjects, camera, environment, settings);
-    if (!tracer.problem.isEmpty()) {
+    Tracer tracer(scene, settings);
+    if (!tracer.problem.isEmpty() || tracer.stopped) {
         result.problem = tracer.problem;
         return result;
     }
+    tracer.look(eye, settings.size, settings.background, settings.transparent);
     albedoTable(); // Made before the threads all want it.
     if (tracer.hasSheen())
         sheenTable();
-    const size_t count = size_t(w) * size_t(h);
-    std::vector<Pixel> pixels(count);
-    const int threads = std::max(1u, std::thread::hardware_concurrency());
-    int done = 0;
-    while (done < settings.samples) {
+    const int threads = threadsFor(settings);
+    Canvas canvas(settings.size);
+    while (canvas.done() < settings.samples) {
+        const int done = canvas.done();
         if (progress && !progress(done, settings.samples))
             return result;
         // One path first, then more at a time, so a time limit is kept to
@@ -1419,101 +1579,99 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
                 break;
             pass = std::clamp(int(left / each), 1, pass);
         }
-        std::atomic<int> row{0};
-        std::vector<std::thread> workers;
-        for (int t = 0; t < threads; ++t)
-            workers.emplace_back([&] {
-                for (int y; (y = row++) < h;)
-                    for (int x = 0; x < w; ++x)
-                        for (int s = done; s < done + pass; ++s)
-                            tracer.trace(x, y, s, &pixels[size_t(y) * size_t(w) + size_t(x)]);
-            });
-        for (std::thread &worker : workers)
-            worker.join();
-        done += pass;
+        if (!canvas.add(tracer, pass, threads, settings.stopped))
+            return result;
     }
 
-    std::vector<V3> light(count), albedo(count), normal(count);
-    double noise = 0;
-    qint64 counted = 0;
-    const float share = 1.0f / done;
-    for (size_t i = 0; i < count; ++i) {
-        const Pixel &pixel = pixels[i];
-        light[i] = pixel.light * share, albedo[i] = pixel.albedo * share, normal[i] = pixel.normal * share;
-        if (pixel.alpha > 0 && done > 1) {
-            const double mean = std::min(1.0f, luminance(light[i]));
-            noise += std::sqrt(std::max(0.0, pixel.squares / done - mean * mean) / (done - 1));
-            ++counted;
-        }
-    }
-    result.noise = counted ? noise / counted : 0;
-    result.denoised = settings.denoise && denoise(light, albedo, normal, settings.size);
+    Light light(canvas);
+    result.noise = light.noise;
+    if (settings.denoise)
+        result.denoised = Cleaner().clean(light.light, light.albedo, light.normal, settings.size, false, settings.stopped);
 
     if (settings.passes) {
         RenderPasses &passes = result.passes;
         passes.size = settings.size;
-        tracer.nameAll(shownObjects, &passes);
-        const qsizetype all = qsizetype(count);
+        tracer.nameAll(scene, &passes);
+        const float share = 1.0f / canvas.done();
+        const qsizetype all = qsizetype(canvas.pixels().size());
         passes.light.resize(all * 4), passes.albedo.resize(all * 3), passes.normal.resize(all * 3), passes.position.resize(all * 3);
         passes.depth.fill(RenderPasses::nothing, all);
         passes.object.resize(all), passes.material.resize(all);
         const auto set = [](QVector<float> &values, qsizetype at, V3 value) {
             values[at] = value.x, values[at + 1] = value.y, values[at + 2] = value.z;
         };
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) {
-                const qsizetype i = qsizetype(y) * w + x;
-                const Pixel &pixel = pixels[size_t(i)];
-                set(passes.light, i * 4, light[size_t(i)]);
-                passes.light[i * 4 + 3] = std::min(1.0f, pixel.alpha * share);
-                set(passes.albedo, i * 3, pixel.own * share);
-                set(passes.normal, i * 3, pixel.normal * share);
-            }
-        std::atomic<int> row{0};
-        std::vector<std::thread> workers;
-        for (int t = 0; t < threads; ++t)
-            workers.emplace_back([&] {
-                for (int y; (y = row++) < h;)
-                    for (int x = 0; x < w; ++x)
-                        tracer.name(x, y, &passes);
-            });
-        for (std::thread &worker : workers)
-            worker.join();
+        for (qsizetype i = 0; i < all; ++i) {
+            const Pixel &pixel = canvas.pixels()[size_t(i)];
+            set(passes.light, i * 4, light.light[size_t(i)]);
+            passes.light[i * 4 + 3] = std::min(1.0f, pixel.alpha * share);
+            set(passes.albedo, i * 3, pixel.own * share);
+            set(passes.normal, i * 3, pixel.normal * share);
+        }
+        inRows(h, threads, [&](int y) {
+            for (int x = 0; x < w; ++x)
+                tracer.name(x, y, &passes);
+        });
         passes.count();
     }
 
-    result.image = QImage(w, h, QImage::Format_RGBA8888);
-    const QColor back = settings.background;
-    QImage plain(w, h, QImage::Format_RGBA8888);
-    const auto byte = [](float c) { return uchar(std::clamp(c, 0.0f, 1.0f) * 255 + 0.5f); };
-    for (int y = 0; y < h; ++y) {
-        uchar *out = result.image.scanLine(y), *bare = plain.scanLine(y);
-        for (int x = 0; x < w; ++x, out += 4, bare += 4) {
-            const size_t i = size_t(y) * size_t(w) + size_t(x);
-            const float alpha = std::min(1.0f, pixels[i].alpha * share);
-            const uchar clear[4] = {uchar(back.red()), uchar(back.green()), uchar(back.blue()), uchar(settings.transparent ? 0 : 255)};
-            if (alpha <= 0) {
-                std::copy(clear, clear + 4, out);
-                std::copy(clear, clear + 4, bare);
-                continue;
-            }
-            const V3 straight = light[i] * (1 / alpha);
-            V3 seen{shown(straight.x), shown(straight.y), shown(straight.z)};
-            if (!settings.transparent)
-                seen = mix(tracer.background(), seen, alpha);
-            out[0] = byte(toSrgb(seen.x)), out[1] = byte(toSrgb(seen.y)), out[2] = byte(toSrgb(seen.z));
-            out[3] = settings.transparent ? byte(alpha) : 255;
-            if (pixels[i].glow > 0)
-                std::copy(clear, clear + 4, bare);
-            else
-                std::copy(out, out + 4, bare);
-        }
-    }
-    result.withoutGlow = plain;
-    result.samples = done;
+    result.image = develop(canvas, light, settings, threads, &result.withoutGlow);
+    result.samples = canvas.done();
     result.seconds = timer.elapsed() / 1000.0;
     return result;
 }
+
+struct Session::Inside {
+    explicit Inside(int threads) : cleaner(threads) {
+        settings.threads = threads;
+        kept.device = newDevice(("threads=" + std::to_string(threads)).c_str());
+    }
+    Settings settings;
+    Kept kept;
+    std::unique_ptr<Tracer> tracer;
+    Canvas canvas;
+    Cleaner cleaner;
+    QString problem;
+};
+
+Session::Session(int threads) : m(std::make_unique<Inside>(threads)) {}
+Session::~Session() = default;
+
+bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) {
+    // The one before goes first, so that only what both need is held twice.
+    m->tracer.reset();
+    m->problem.clear();
+    m->settings.stopped = stopped;
+    auto tracer = std::make_unique<Tracer>(scene, m->settings, &m->kept);
+    m->settings.stopped = {};
+    m->problem = tracer->problem;
+    if (tracer->stopped || !m->problem.isEmpty())
+        return false;
+    albedoTable();
+    if (tracer->hasSheen())
+        sheenTable();
+    m->tracer = std::move(tracer);
+    return true;
+}
+
+void Session::look(const Eye &eye, const QSize &size, const QColor &background) {
+    m->settings.size = size, m->settings.background = background, m->settings.transparent = background.alpha() < 255;
+    m->tracer->look(eye, size, background, m->settings.transparent);
+    m->canvas = Canvas(size);
+}
+
+bool Session::add(int paths, const Stopped &stopped) { return m->canvas.add(*m->tracer, paths, m->settings.threads, stopped); }
+int Session::samples() const { return m->canvas.done(); }
+
+QImage Session::picture(bool quick, const Stopped &stopped) const {
+    Light light(m->canvas);
+    m->cleaner.clean(light.light, light.albedo, light.normal, m->settings.size, quick, stopped);
+    if (isStopped(stopped))
+        return {};
+    return develop(m->canvas, light, m->settings, m->settings.threads, nullptr).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+}
+
+void Session::rest() { m->cleaner.rest(); }
+QString Session::problem() const { return m->problem; }
 
 } // namespace PathTrace
 
