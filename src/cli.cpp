@@ -58,7 +58,7 @@ QString usage() {
            "  diff <before> [<after>]      Say what is different between two versions of a scene\n"
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
-           "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
+           "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
@@ -385,18 +385,19 @@ int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
+                    "USD as text (.usda), each object under its parent, with its polygons, attributes and plain material; "
                     "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights, cameras and the "
                     "environment are left out. A .glb of an animated scene carries its animation too, each moving object baked a key per "
                     "frame over the scene's range; the other formats hold the scene at rest.");
     command.scene();
-    command.parser.addPositionalArgument("output", "File ending in .obj, .glb or .stl", "<out>");
+    command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda or .stl", "<out>");
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
     command.json();
     command.parser.process(arguments);
     const QString output = command.argument(2);
     const QString format = QFileInfo(output).suffix().toLower();
-    if (format != "obj" && format != "glb" && format != "stl")
-        return fail("Name an output file ending in .obj, .glb or .stl.");
+    if (format != "obj" && format != "glb" && format != "usda" && format != "stl")
+        return fail("Name an output file ending in .obj, .glb, .usda or .stl.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -423,7 +424,8 @@ int exportScene(const QStringList &arguments) {
     // default studio is named, so nobody expects it in the file.
     const QString environment = backend.environment().kind == "studio" ? QString() : backend.environment().kind;
     // An image that can't be read is drawn without here, and exported without.
-    const QStringList missing = format == "stl" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
+    // A .usda takes none along, and says so itself.
+    const QStringList missing = format == "stl" || format == "usda" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
     for (const QString &image : missing)
         print(stderr, image + ", so it is left out.");
     const auto noteEnvironment = [&](QJsonObject result) {
@@ -438,6 +440,30 @@ int exportScene(const QStringList &arguments) {
             print(stdout, QString("The scene's %1 environment is left out: the file carries objects and materials only.")
                               .arg(environment));
     };
+    if (format == "usda") {
+        if (!backend.exportUsd(output)) {
+            if (command.parser.isSet("json"))
+                print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
+            return fail(backend.error());
+        }
+        for (const QString &leftOut : backend.leftOut())
+            print(stderr, leftOut);
+        if (command.parser.isSet("json")) {
+            const ObjCounts counts = countObj(exported);
+            print(noteEnvironment({{"ok", true},
+                                   {"format", format},
+                                   {format, QFileInfo(output).absoluteFilePath()},
+                                   {"objects", int(exported.size())},
+                                   {"vertices", counts.vertices},
+                                   {"faces", counts.faces},
+                                   {"triangles", counts.triangles},
+                                   {"leftOut", QJsonArray::fromStringList(backend.leftOut())}}));
+        } else {
+            print(stdout, QString("Exported %1 to %2").arg(objectCount(int(exported.size())), output));
+            sayEnvironment();
+        }
+        return 0;
+    }
     if (format != "obj") {
         const bool glb = format == "glb";
         if (!(glb ? backend.exportGltf(output) : backend.exportStl(output))) {

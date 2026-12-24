@@ -513,6 +513,8 @@ QString Backend::notice() const {
     case FileNotice::Reloaded: return tr("The file changed and was loaded again. Ctrl+Z goes back.");
     case FileNotice::KeptOld: return tr("Saved in the new format. The scene as it was is kept as %1.").arg(m_noticeFile);
     case FileNotice::LeftOut: return tr("%1 has things Omablend doesn't hold, which were left out.").arg(m_noticeFile);
+    case FileNotice::NotCarried:
+        return tr("%1 doesn't hold all that is in the scene. omablend export says what it lacks.").arg(m_noticeFile);
     case FileNotice::EditedLive:
         return tr("%n changes made from the command line. Ctrl+Z takes them back.", "", m_fileNoticeCount);
     }

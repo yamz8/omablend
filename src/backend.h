@@ -495,7 +495,8 @@ public:
     // Faces the last OBJ import left out because they fold back on
     // themselves; 0 when it left none, or before any import.
     int droppedFaces() const { return m_droppedFaces; }
-    // What else the last import couldn't bring in, a sentence each.
+    // What else the last import couldn't bring in, or the last USD export
+    // couldn't take along, a sentence each.
     QStringList leftOut() const { return m_leftOut; }
 
     // Objects. Each call that changes the scene is one undo step. add() names
@@ -795,6 +796,8 @@ public:
     // stlexport.h. Like exportObj, never over the scene's own file.
     Q_INVOKABLE bool exportGltf(const QString &path);
     Q_INVOKABLE bool exportStl(const QString &path);
+    // USD as text, .usda; see usdexport.h. leftOut() says what isn't in it.
+    Q_INVOKABLE bool exportUsd(const QString &path);
     // Adds the objects of a Wavefront OBJ file to the scene, as one undo
     // step, and selects the last; see objimport.h. A file it refuses
     // changes nothing. It reads the file before returning, so the window
@@ -810,6 +813,7 @@ public:
     Q_INVOKABLE void chooseExportObj();
     Q_INVOKABLE void chooseExportGltf();
     Q_INVOKABLE void chooseExportStl();
+    Q_INVOKABLE void chooseExportUsd();
     Q_INVOKABLE void chooseImportObj();
 
     // Lights and cameras.
@@ -1144,8 +1148,9 @@ private:
     // What the last parenting key did, for `notice`.
     enum class ParentNotice { None, Parented, Cleared, NeedsTwo, Loop };
     void setParentNotice(ParentNotice kind, int count = 0, const QString &name = {});
-    // What another program did to the scene, for `notice`.
-    enum class FileNotice { None, Reloaded, EditedLive, LeftOut, KeptOld };
+    // What another program did to the scene, or a file couldn't hold, for
+    // `notice`.
+    enum class FileNotice { None, Reloaded, EditedLive, LeftOut, NotCarried, KeptOld };
     void setFileNotice(FileNotice kind, int operations = 0);
     void startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
                     const Collections &collections, const Rules &rules, const QJsonObject &extra, const QString &path);
@@ -1279,7 +1284,8 @@ private:
     QString m_imageFolder;
     std::shared_ptr<HeldImages> m_held;
     QList<int> m_textureIds;
-    // What an "export" through the dialog writes: "obj", "glb" or "stl".
+    // What an "export" through the dialog writes: "obj", "glb", "stl"
+    // or "usda".
     QString m_exportFormat = QStringLiteral("obj");
     bool m_importing = false;
     // The notice: faces an import dropped, and the file's name.

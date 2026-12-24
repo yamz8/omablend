@@ -65,7 +65,8 @@ is one text file written whole.
   knife, bridge, geometry nodes, sculpting, remeshing.
 - **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.
-- **Exchange:** textures from and to glTF, and FBX import (here), USD, skins
+- **Exchange:** textures from and to glTF, FBX import, and USD export of shapes
+  and plain materials (here); its textures, lights, cameras and keys, skins
   from glTF and FBX, `.blend` through an installed Blender.
 
 ## 3. What Blender with an agent bolted on can't do well

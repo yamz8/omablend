@@ -191,6 +191,10 @@ void PortalFilePicker::exportStl(const QString &suggestedPath) {
     exportAs(suggestedPath, QStringLiteral("STL"), QStringLiteral("*.stl"), tr("Export STL"));
 }
 
+void PortalFilePicker::exportUsd(const QString &suggestedPath) {
+    exportAs(suggestedPath, QStringLiteral("USD"), QStringLiteral("*.usda"), tr("Export USD"));
+}
+
 void PortalFilePicker::exportAs(const QString &suggestedPath, const QString &kind, const QString &pattern,
                                 const QString &title) {
     const QFileInfo target(suggestedPath);
