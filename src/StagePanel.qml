@@ -149,11 +149,9 @@ ColumnLayout {
             }
         }
     }
-    Switch {
+    PanelSwitch {
         objectName: "panelDiscSwitch"
-        Layout.fillWidth: true
         visible: stage.selected.kind === "area"
-        padding: 0
         text: qsTr("Round")
         checked: stage.selected.panelDisc === true
         onToggled: {
@@ -161,11 +159,9 @@ ColumnLayout {
             backend.setPanelDisc(backend.selectedIds, checked)
         }
     }
-    Switch {
+    PanelSwitch {
         objectName: "shadowSwitch"
-        Layout.fillWidth: true
         visible: stage.light
-        padding: 0
         text: qsTr("Casts shadows")
         checked: stage.light && stage.selected.castsShadow === true
         // The keyboard goes back to the viewport, so a key after a click
@@ -405,10 +401,8 @@ ColumnLayout {
                 }
             }
         }
-        Switch {
+        PanelSwitch {
             objectName: "transparentSwitch"
-            Layout.fillWidth: true
-            padding: 0
             text: qsTr("Transparent")
             checked: backend.renderTransparent
             onToggled: {
@@ -424,7 +418,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 spacing: 4
-                Caption { text: qsTr("Exposure (stops)") }
+                Caption { text: qsTr("Exposure (stops)"); Layout.fillWidth: true; elide: Text.ElideRight }
                 PropertyField {
                     objectName: "exposureField"
                     Layout.fillWidth: true
@@ -441,7 +435,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 spacing: 4
-                Caption { text: qsTr("White balance (K)") }
+                Caption { text: qsTr("White balance (K)"); Layout.fillWidth: true; elide: Text.ElideRight }
                 PropertyField {
                     objectName: "whiteBalanceField"
                     Layout.fillWidth: true
@@ -455,10 +449,8 @@ ColumnLayout {
                 }
             }
         }
-        Switch {
+        PanelSwitch {
             objectName: "filmicSwitch"
-            Layout.fillWidth: true
-            padding: 0
             text: qsTr("Soft highlights (filmic)")
             checked: backend.pictureView.filmic === true
             onToggled: {

@@ -41,10 +41,10 @@ ColumnLayout {
     readonly property var fits: [
         { value: "keep", name: qsTr("Tiles, in proportion") },
         { value: "stretch", name: qsTr("Square tiles") },
-        { value: "face", name: qsTr("Once, on the broad side") },
-        { value: "front", name: qsTr("Once, on the front") },
-        { value: "top", name: qsTr("Once, on the top") },
-        { value: "side", name: qsTr("Once, on the side") }
+        { value: "face", name: qsTr("Once, broad side") },
+        { value: "front", name: qsTr("Once, front") },
+        { value: "top", name: qsTr("Once, top") },
+        { value: "side", name: qsTr("Once, side") }
     ]
 
     function fileName(path) {

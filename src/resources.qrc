@@ -30,6 +30,7 @@
         <file alias="ObjectList.qml">ObjectList.qml</file>
         <file alias="GroupedObjects.qml">GroupedObjects.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
+        <file alias="PanelSwitch.qml">PanelSwitch.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
         <file alias="PropertyPanel.qml">PropertyPanel.qml</file>
         <file alias="RenderAnimation.qml">RenderAnimation.qml</file>
