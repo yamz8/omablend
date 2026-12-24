@@ -68,6 +68,9 @@ Q3D.PrincipledMaterial {
     baseColorMap: colorImage.ok ? colorMap : null
     // What glows with an image glows as the image is, a screen its picture.
     emissiveMap: colorImage.ok && emission > 0 ? colorMap : null
+    // Does nothing on an opaque material but tell the glow's pass, which
+    // can't see the image, that there is one (see emission.augment).
+    alphaCutoff: emissiveMap ? 0.25 : 0.5
     normalMap: normalImage.ok ? normalTexture : null
     roughnessMap: roughnessImage.ok ? roughnessTexture : null
     roughnessChannel: Q3D.Material.R
