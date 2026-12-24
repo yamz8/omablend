@@ -856,6 +856,15 @@ QVector<LegendLine> legendLines(const QVector<LookMark> &marks, int room) {
     return lines;
 }
 
+QFont lookFont(int pixels, bool bold) {
+    QFont font;
+    font.setStyleHint(QFont::SansSerif);
+    font.setFamilies({"DejaVu Sans", "Noto Sans", "Liberation Sans"});
+    font.setPixelSize(pixels);
+    font.setBold(bold);
+    return font;
+}
+
 namespace {
 // The sheet's colours: a plain dark ground, faint grid lines, and the
 // viewport's axis colours (its default theme's red, green and blue).
@@ -871,18 +880,9 @@ QColor axisColor(const QString &axis) {
     return axis.endsWith('X') ? xColor : axis.endsWith('Y') ? yColor : zColor;
 }
 
-QFont sheetFont(int pixels, bool bold = false) {
-    QFont font;
-    font.setStyleHint(QFont::SansSerif);
-    font.setFamilies({"DejaVu Sans", "Noto Sans", "Liberation Sans"});
-    font.setPixelSize(pixels);
-    font.setBold(bold);
-    return font;
-}
-
 // A crowded tile's labels, and its tags, which are the index alone.
-QFont crowdedFont() { return sheetFont(11, true); }
-QFont tagFont() { return sheetFont(10, true); }
+QFont crowdedFont() { return lookFont(11, true); }
+QFont tagFont() { return lookFont(10, true); }
 
 // The world coordinate on the axis a view direction runs along, of a point
 // `along` units that way from the origin.
@@ -901,7 +901,7 @@ void drawOrthographicGrid(QPainter &painter, const LookView &view, const QPointF
     const int every = pixels >= 34 ? 1 : pixels >= 17 ? 2 : 5;
     painter.save();
     painter.setClipRect(area);
-    painter.setFont(sheetFont(10));
+    painter.setFont(lookFont(10));
     const QPointF origin = projectToTile(view, {0, 0, 0}) + offset;
     const auto lines = [&](bool vertical) {
         const double from = vertical ? area.left() : area.top(), to = vertical ? area.right() : area.bottom();
@@ -936,7 +936,7 @@ void drawOrthographicGrid(QPainter &painter, const LookView &view, const QPointF
     // Each axis named at its positive end, where the line through the
     // origin along it leaves the picture: "+X" at the left in a view from
     // the back.
-    painter.setFont(sheetFont(11, true));
+    painter.setFont(lookFont(11, true));
     const QString across = axisName(right), tall = axisName(up);
     const QString acrossName = QString("+") + across.back(), tallName = QString("+") + tall.back();
     if (origin.y() > area.top() && origin.y() < area.bottom()) {
@@ -1021,7 +1021,7 @@ void drawAxisTriad(QPainter &painter, const LookView &view, const QPointF &offse
     std::sort(arms.begin(), arms.end(), [](const Arm &a, const Arm &b) { return a.local.z() < b.local.z(); });
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setFont(sheetFont(11, true));
+    painter.setFont(lookFont(11, true));
     for (const Arm &arm : arms) {
         const QPointF tip = centre + QPointF(arm.local.x(), -arm.local.y()) * 20;
         painter.setPen(QPen(arm.color, 2));
@@ -1053,9 +1053,6 @@ void drawMarker(QPainter &painter, const QPointF &at, const LookMark &mark) {
 }
 } // namespace
 
-namespace {
-// Where an object is drawn in a view: the rectangle its box's corners land
-// in, or an empty one when part of it is behind a perspective eye.
 QRectF drawnRect(const LookView &view, const LookBox &box, const QPointF &offset) {
     if (box.empty)
         return {};
@@ -1075,6 +1072,7 @@ QRectF drawnRect(const LookView &view, const LookBox &box, const QPointF &offset
     return QRectF(QPointF(left, top), QPointF(right, bottom));
 }
 
+namespace {
 // The legend, in a slot the tiles leave free: every object by index, name
 // and kind, in its colour, hidden ones said so; then the frame and scale.
 // With more objects than lines, legendLines() instead.
@@ -1093,20 +1091,20 @@ void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet, bo
         }
     if (leftOut)
         notes.prepend("not all labelled: --object <index> looks closer");
-    QFont font = sheetFont(12);
+    QFont font = lookFont(12);
     double line = QFontMetricsF(font).height() + 3;
     const QRectF body = QRectF(slot).adjusted(10, sheet.layout.caption + 6, -10, -6 - notes.size() * line);
     int perColumn = qMax(1, int(body.height() / line));
     int columns = sheet.marks.size() > perColumn ? 2 : 1;
     const bool grouped = sheet.marks.size() > perColumn * columns;
-    painter.setFont(sheetFont(13, true));
+    painter.setFont(lookFont(13, true));
     painter.drawText(strip.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter,
                      grouped ? QString("%1 objects · index name").arg(sheet.marks.size())
                              : QString("objects · index name (kind)"));
     QVector<LegendLine> lines;
     if (grouped) {
         // Smaller, as there is more to say.
-        font = sheetFont(11);
+        font = lookFont(11);
         const double small = QFontMetricsF(font).height() + 1;
         perColumn = qMax(1, int(body.height() / small));
         lines = legendLines(sheet.marks, perColumn * 2);
@@ -1138,7 +1136,7 @@ void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet, bo
         painter.drawText(QRectF(at.x() + 15, at.y(), wide, line), Qt::AlignLeft | Qt::AlignVCenter,
                          metrics.elidedText(text, Qt::ElideRight, wide));
     }
-    const QFont noteFont = sheetFont(12);
+    const QFont noteFont = lookFont(12);
     const double noteLine = QFontMetricsF(noteFont).height() + 3;
     painter.setFont(noteFont);
     painter.setPen(textColor);
@@ -1462,7 +1460,7 @@ void drawCrowdedLabels(QPainter &painter, const LookSheet &sheet, const QVector<
 } // namespace
 
 bool crowdedTile(const LookSheet &sheet, int view) {
-    const QFontMetricsF metrics(sheetFont(12, true));
+    const QFontMetricsF metrics(lookFont(12, true));
     const LookView &tile = sheet.views[view];
     double covered = 0;
     for (const auto &[m, at] : marksInView(sheet, tile)) {
@@ -1478,7 +1476,7 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
     QImage image(layout.sheet, QImage::Format_ARGB32_Premultiplied);
     image.fill(letterboxColor);
     QPainter painter(&image);
-    const QFont labelFont = sheetFont(12, true);
+    const QFont labelFont = lookFont(12, true);
     const QFontMetricsF labelMetrics(labelFont);
     // What the ground grid of a perspective view is laid around.
     LookBox all;
@@ -1635,7 +1633,7 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
         const QRect strip(tile.topLeft(), QSize(tile.width(), layout.caption));
         painter.fillRect(strip, captionColor);
         painter.setPen(textColor);
-        painter.setFont(sheetFont(13, true));
+        painter.setFont(lookFont(13, true));
         const QString caption = lookCaption(view, sheet.gridSpacing);
         painter.drawText(strip.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter,
                          QFontMetricsF(painter.font()).elidedText(caption, Qt::ElideRight, strip.width() - 16));

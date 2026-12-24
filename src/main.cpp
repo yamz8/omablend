@@ -34,7 +34,7 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
     // Offscreen, Qt Quick picks its software renderer, on which Qt Quick 3D
     // draws nothing; a render asks for the GPU unless told otherwise.
-    if (!arguments.isEmpty() && (arguments.first() == "render" || arguments.first() == "look") && !qEnvironmentVariableIsSet("QT_QUICK_BACKEND"))
+    if (!arguments.isEmpty() && (arguments.first() == "render" || arguments.first() == "look" || arguments.contains("--picture")) && !qEnvironmentVariableIsSet("QT_QUICK_BACKEND"))
         qputenv("QT_QUICK_BACKEND", "rhi");
 
     QGuiApplication app(argc, argv);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QFont>
 #include <QImage>
 #include <QMatrix4x4>
 #include <QPointF>
@@ -106,6 +107,12 @@ LookView cameraView(const QVector3D &position, const QVector3D &rotation, double
 // Where a scene point lands in the tile's drawing area, in pixels; inFront
 // is false for a point behind a perspective eye.
 QPointF projectToTile(const LookView &view, const QVector3D &point, bool *inFront = nullptr);
+// Where a box is drawn in a view: the rectangle its corners land in, moved by
+// offset, or a null one when it is empty or part of it is behind a
+// perspective eye.
+QRectF drawnRect(const LookView &view, const LookBox &box, const QPointF &offset);
+// The sheet's lettering.
+QFont lookFont(int pixels, bool bold = false);
 // The scene units a pixel spans in an orthographic view; 0 in perspective,
 // where it changes with the distance.
 double unitsPerPixel(const LookView &view);

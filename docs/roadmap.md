@@ -73,8 +73,8 @@ is one text file written whole.
   high": saved with the scene and checked after every change, whoever made it.
   Here; next, rules that hold through an animation, and mending a broken one.
 - **Changes you can read.** "Moved 3, recoloured 1, broke 1 contact", with
-  before and after pictures, for every edit. Here so far: the words, from
-  `edit` and `diff`; not the pictures, and not in the window.
+  before and after pictures, for every edit. Here so far: the words and
+  the pictures, from `edit` and `diff`; not in the window.
 - **Branches.** Several agents try variants at once; the person compares them
   side by side and takes parts of each.
 - **Checking its own work.** Pictures from unseen sides, exact contact and

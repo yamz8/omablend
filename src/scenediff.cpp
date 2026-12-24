@@ -352,7 +352,15 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after) {
                 kept << one;
         return kept;
     };
-    const QJsonArray brokenRules = newlyBroken(rulesA, rulesB), newRules = without(rulesB, rulesA), goneRules = without(rulesA, rulesB);
+    QJsonArray brokenRules = newlyBroken(rulesA, rulesB);
+    // One broken by taking away what it is about still names it.
+    for (qsizetype i = 0; i < brokenRules.size(); ++i)
+        for (const QJsonValue &was : rulesA)
+            if (QJsonObject now = brokenRules[i].toObject(); now.value("id") == was.toObject().value("id") && now.value("rule") == was.toObject().value("rule")) {
+                now.insert("says", was.toObject().value("says"));
+                brokenRules[i] = now;
+            }
+    const QJsonArray newRules = without(rulesB, rulesA), goneRules = without(rulesA, rulesB);
     QJsonArray keptAgain;
     for (const QJsonValue &one : newlyBroken(rulesB, rulesA))
         for (const QJsonValue &now : rulesB)
