@@ -1,6 +1,9 @@
 #include "usdexport.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QHash>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QtMath>
@@ -17,7 +20,10 @@
 #include "meshedit.h"
 #include "scenefiletext.h"
 #include "shownscene.h"
+#include "sceneimage.h"
 #include "texcoords.h"
+#include "textureexport.h"
+#include "usdzfile.h"
 
 namespace {
 // USD's colours are linear, and the scene's are sRGB as picked.
@@ -111,7 +117,8 @@ QString listed(const QStringList &names) {
 
 class Writer {
 public:
-    Writer(const SceneSink &sink, const QVector<SceneObject> &objects) : m_objects(objects), m_out(sink) {}
+    Writer(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdImagePlacer &place)
+        : m_objects(objects), m_place(place), m_out(sink) {}
     bool write();
     QStringList leftOut() const;
 
@@ -122,40 +129,56 @@ private:
         QVector<int> children;
         QByteArray name;
         int shape = -1; // Its mesh's number in m_shapes.
-        QByteArray material;
+        int material = -1; // Its place in m_materials.
+    };
+    // What the file calls a material's images, empty for none.
+    struct Maps {
+        QString color, normal, roughness;
+        bool any() const { return !color.isEmpty() || !normal.isEmpty() || !roughness.isEmpty(); }
+    };
+    struct Material {
+        int row; // The first that has it.
+        QByteArray name;
+        Maps maps;
     };
     struct Shape {
         PolyMesh mesh;
         Shading shading;
+        std::optional<TextureMapping> mapping; // For a texture, if it has one.
         int users = 0;
         QByteArray name; // Of the class, when it has several users.
     };
 
     void arrange();
     void nameShapes();
+    QString imageNamed(const QString &path);
+    std::optional<TextureMapping> mappingOf(const SceneObject &object, const PolyMesh &mesh, const Maps &maps) const;
     void line(int depth, QByteArrayView text);
     void open(int depth, QByteArrayView prim, const QList<QByteArray> &metadata = {});
     void vector(const QVector3D &v);
     template <typename Entry>
     void list(int depth, QByteArrayView name, qsizetype count, const Entry &entry, const QList<QByteArray> &metadata = {});
 
-    void material(int depth, const SceneObject &object, const QByteArray &name);
+    void material(int depth, const Material &material);
+    void image(int depth, const QByteArray &material, const char *name, const QString &file, const char *space, const QVector3D &scale,
+               const char *output);
     void startObject(int depth, int row);
     void value(int depth, QByteArrayView field, const QVector3D &value);
     void surface(int depth, int row);
     void shape(int depth, const Shape &shape);
     void normals(int depth, const Shape &shape);
+    void coordinates(int depth, const Shape &shape);
     void attribute(int depth, const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken);
     void creases(int depth, const PolyMesh &mesh, const Attribute &attribute);
 
     const QVector<SceneObject> &m_objects;
+    const UsdImagePlacer &m_place;
     scenefile::TextOut m_out;
     QVector<Node> m_nodes;
     QVector<int> m_roots;
     QVector<Shape> m_shapes;
-    // By a material's id, its name and the first row that has it.
-    QHash<QString, QByteArray> m_materials;
-    QVector<QPair<int, QByteArray>> m_materialRows;
+    QVector<Material> m_materials;
+    QHash<QString, QString> m_images; // By the scene's name for each, the file's.
     // Where each row is once written, which is what its children are placed by,
     // so that what rounding took never adds up.
     QVector<Place> m_places;
@@ -236,6 +259,7 @@ void Writer::arrange() {
                 m_nodes[at].written = true;
 
     QSet<QString> taken{QStringLiteral("Materials")}, materials;
+    QHash<QString, int> byId;
     for (int row = 0; row < m_objects.size(); ++row) {
         Node &node = m_nodes[row];
         if (!node.written)
@@ -247,13 +271,43 @@ void Writer::arrange() {
         if (!object.isExported())
             continue;
         const QString id = object.materialId.isEmpty() ? QStringLiteral("of %1").arg(row) : object.materialId;
-        auto found = m_materials.constFind(id);
-        if (found == m_materials.constEnd()) {
-            found = m_materials.insert(id, freeOf(QStringLiteral("Material_") + plainName(id, QStringLiteral("0")), &materials));
-            m_materialRows.append({row, *found});
+        auto found = byId.constFind(id);
+        if (found == byId.constEnd()) {
+            found = byId.insert(id, int(m_materials.size()));
+            Material made{row, freeOf(QStringLiteral("Material_") + plainName(id, QStringLiteral("0")), &materials), {}};
+            if (const SceneTexture &texture = object.material.texture; texture.isSet())
+                made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap())};
+            m_materials << made;
         }
         node.material = *found;
     }
+}
+
+QString Writer::imageNamed(const QString &path) {
+    if (path.isEmpty())
+        return {};
+    auto found = m_images.constFind(path);
+    if (found == m_images.constEnd())
+        found = m_images.insert(path, m_place ? m_place(path) : QString());
+    return *found;
+}
+
+// How the object's texture lies, or nothing when the mesh's own coordinates,
+// if it has them, are as they should be: then it is still one with every
+// other object that has the mesh.
+std::optional<TextureMapping> Writer::mappingOf(const SceneObject &object, const PolyMesh &mesh, const Maps &maps) const {
+    if (!maps.any())
+        return std::nullopt;
+    TextureMapping mapping = textureMapping(object.kind, object.scale, object.material.texture);
+    if (ownTextureCoordinates(mesh)) {
+        if (mapping.size == 1 && mapping.rotation == 0)
+            return std::nullopt;
+        // These don't matter to it.
+        mapping.kind.clear();
+        mapping.scale = {1, 1, 1};
+        mapping.upright = false;
+    }
+    return mapping;
 }
 
 void Writer::nameShapes() {
@@ -266,9 +320,10 @@ void Writer::nameShapes() {
         const PolyMesh mesh = evaluatedMesh(object);
         if (mesh.isEmpty())
             continue;
-        const int number = like.numberOf(mesh, drawnShading(object), std::nullopt);
+        const auto mapping = mappingOf(object, mesh, m_materials[m_nodes[row].material].maps);
+        const int number = like.numberOf(mesh, drawnShading(object), mapping);
         if (number == m_shapes.size()) {
-            m_shapes << Shape{mesh, drawnShading(object), 0, {}};
+            m_shapes << Shape{mesh, drawnShading(object), mapping, 0, {}};
             firsts << row;
         }
         ++m_shapes[number].users;
@@ -298,10 +353,10 @@ bool Writer::write() {
     }
     m_out.add('\n');
     open(0, "def Xform \"Scene\"");
-    if (!m_materialRows.isEmpty()) {
+    if (!m_materials.isEmpty()) {
         open(1, "def Scope \"Materials\"");
-        for (const auto &[row, name] : std::as_const(m_materialRows))
-            material(2, m_objects[row], name);
+        for (const Material &one : std::as_const(m_materials))
+            material(2, one);
         line(1, "}");
     }
     // Rows still to write, last first, and between them the ends of those
@@ -330,7 +385,10 @@ bool Writer::write() {
     return m_out.finish();
 }
 
-void Writer::material(int depth, const SceneObject &object, const QByteArray &name) {
+void Writer::material(int depth, const Material &material) {
+    const SceneObject &object = m_objects[material.row];
+    const QByteArray &name = material.name;
+    const Maps &maps = material.maps;
     const SurfaceMaterial &surface = object.material;
     const QVector3D color = linear(object.color);
     const auto numeric = [&](QByteArrayView field, float number) {
@@ -360,11 +418,22 @@ void Writer::material(int depth, const SceneObject &object, const QByteArray &na
     open(depth + 1, "def Shader \"Surface\"");
     ++depth;
     line(depth + 1, "uniform token info:id = \"UsdPreviewSurface\"");
-    value(depth + 1, "color3f inputs:diffuseColor", color);
+    const auto from = [&](const QByteArray &input, const QByteArray &output) {
+        line(depth + 1, input + ".connect = </Scene/Materials/" + name + '/' + output + '>');
+    };
+    if (maps.color.isEmpty())
+        value(depth + 1, "color3f inputs:diffuseColor", color);
+    else
+        from("color3f inputs:diffuseColor", "Color.outputs:rgb");
     if (surface.emission > 0)
         value(depth + 1, "color3f inputs:emissiveColor", color * surface.emission);
     numeric("float inputs:metallic", surface.metallic);
-    numeric("float inputs:roughness", surface.roughness);
+    if (maps.roughness.isEmpty())
+        numeric("float inputs:roughness", surface.roughness);
+    else
+        from("float inputs:roughness", "Roughness.outputs:r");
+    if (!maps.normal.isEmpty())
+        from("normal3f inputs:normal", "Normal.outputs:rgb");
     if (surface.ior != SurfaceMaterial::defaultIor)
         numeric("float inputs:ior", surface.ior);
     if (const float opacity = float(object.color.alphaF()) * (1 - surface.transmission); opacity < 1)
@@ -375,7 +444,44 @@ void Writer::material(int depth, const SceneObject &object, const QByteArray &na
     }
     line(depth + 1, "token outputs:surface");
     line(depth, "}");
+    if (maps.any()) {
+        open(depth, "def Shader \"Coordinates\"");
+        line(depth + 1, "uniform token info:id = \"UsdPrimvarReader_float2\"");
+        line(depth + 1, "string inputs:varname = \"st\"");
+        line(depth + 1, "float2 outputs:result");
+        line(depth, "}");
+    }
+    // An image's numbers are multiplied by the material's own.
+    if (!maps.color.isEmpty())
+        image(depth, name, "Color", maps.color, "sRGB", color, "float3 outputs:rgb");
+    if (!maps.normal.isEmpty())
+        image(depth, name, "Normal", maps.normal, "raw", {2, 2, 2}, "float3 outputs:rgb");
+    if (!maps.roughness.isEmpty())
+        image(depth, name, "Roughness", maps.roughness, "raw", QVector3D(1, 1, 1) * surface.roughness, "float outputs:r");
     line(depth - 1, "}");
+}
+
+void Writer::image(int depth, const QByteArray &material, const char *name, const QString &file, const char *space, const QVector3D &scale,
+                   const char *output) {
+    open(depth, QByteArray("def Shader \"") + name + '"');
+    line(depth + 1, "uniform token info:id = \"UsdUVTexture\"");
+    line(depth + 1, "asset inputs:file = @" + file.toUtf8() + '@');
+    line(depth + 1, QByteArray("token inputs:sourceColorSpace = \"") + space + '"');
+    line(depth + 1, "float2 inputs:st.connect = </Scene/Materials/" + material + "/Coordinates.outputs:result>");
+    line(depth + 1, "token inputs:wrapS = \"repeat\"");
+    line(depth + 1, "token inputs:wrapT = \"repeat\"");
+    m_out.spaces(4 * depth + 4);
+    m_out.add("float4 inputs:scale = (");
+    for (int i = 0; i < 3; ++i) {
+        m_out.number(scale[i]);
+        m_out.add(", ");
+    }
+    m_out.add("1)\n");
+    // A normal map's 0 to 1 stands for -1 to 1.
+    if (qstrcmp(name, "Normal") == 0)
+        line(depth + 1, "float4 inputs:bias = (-1, -1, -1, 0)");
+    line(depth + 1, output);
+    line(depth, "}");
 }
 
 void Writer::startObject(int depth, int row) {
@@ -416,7 +522,7 @@ void Writer::surface(int depth, int row) {
         metadata << "prepend references = </Meshes/" + mesh.name + '>';
     m_out.add('\n');
     open(depth, "def Mesh \"" + node.name + '"', metadata);
-    line(depth + 1, "rel material:binding = </Scene/Materials/" + node.material + '>');
+    line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node.material].name + '>');
     if (!m_objects[row].visible || m_objects[row].withheld)
         line(depth + 1, "token visibility = \"invisible\"");
     if (!node.children.isEmpty()) {
@@ -454,10 +560,14 @@ void Writer::shape(int depth, const Shape &shape) {
     m_out.add("]\n");
     list(depth, "point3f[] points", mesh.vertices.size(), [&](qsizetype i) { vector(mesh.vertices[i]); });
     normals(depth, shape);
+    if (shape.mapping)
+        coordinates(depth, shape);
 
     // Its own texture coordinates come first, so nothing else is called st.
     QSet<QString> taken{QStringLiteral("st"), QStringLiteral("normals"), QStringLiteral("displayColor"), QStringLiteral("displayOpacity")};
     for (const Attribute &one : mesh.attributes) {
+        if (shape.mapping && &one == ownTextureCoordinates(mesh))
+            continue; // Laid already, as its texture has them.
         if (one.values.size() != countOn(mesh, one.on) * one.width())
             m_unfit << one.name;
         else if (one.on != AttributeOn::Edge)
@@ -508,6 +618,22 @@ void Writer::normals(int depth, const Shape &shape) {
                 ++face, corner = 0;
         }, {"interpolation = \"faceVarying\""});
     }
+}
+
+// Where the texture's images lie, a corner at a time, V up them as in USD.
+void Writer::coordinates(int depth, const Shape &shape) {
+    const QVector<QVector<QVector2D>> corners = textureCoordinates(shape.mesh, *shape.mapping);
+    qsizetype face = 0, corner = 0;
+    list(depth, "texCoord2f[] primvars:st", shape.mesh.faces.cornerCount(), [&](qsizetype) {
+        const QVector2D &at = corners[face][corner];
+        m_out.add('(');
+        m_out.number(at.x());
+        m_out.add(", ");
+        m_out.number(at.y());
+        m_out.add(')');
+        if (++corner == corners[face].size())
+            ++face, corner = 0;
+    }, {"interpolation = \"faceVarying\""});
 }
 
 void Writer::attribute(int depth, const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken) {
@@ -571,7 +697,7 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList textured, sheens, subsurfaces, moving, lights, cameras;
+    QStringList sheens, subsurfaces, moving, lights, cameras;
     const QVector<bool> animated = animatedRows(m_objects);
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
@@ -581,8 +707,6 @@ QStringList Writer::leftOut() const {
             cameras << object.name;
         if (!object.isExported())
             continue;
-        if (object.material.texture.isSet())
-            textured << object.name;
         if (object.material.layers.sheen > 0)
             sheens << object.name;
         if (object.material.layers.subsurface > 0)
@@ -598,7 +722,12 @@ QStringList Writer::leftOut() const {
     say(lights, QStringLiteral("Lights are left out: %1."));
     say(cameras, QStringLiteral("Cameras are left out: %1."));
     say(moving, QStringLiteral("Animation is left out; at rest in the file: %1."));
-    say(textured, QStringLiteral("Textures are left out; in their plain colour: %1."));
+    QStringList unread;
+    for (auto image = m_images.cbegin(); image != m_images.cend(); ++image)
+        if (image->isEmpty())
+            unread << QFileInfo(image.key()).fileName();
+    unread.sort();
+    say(unread, QStringLiteral("Images that can't be read are left out: %1."));
     say(sheens, QStringLiteral("USD's surface has no sheen; kept as custom properties, which other programs don't draw: %1."));
     say(subsurfaces, QStringLiteral("USD's surface has no subsurface; kept as custom properties, which other programs don't draw: %1."));
     say(m_edgeAttributes, QStringLiteral("USD has no place for values on edges but creases; attributes left out: %1."));
@@ -607,20 +736,101 @@ QStringList Writer::leftOut() const {
 }
 } // namespace
 
-bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, QStringList *leftOut) {
-    Writer writer(sink, objects);
+bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdImagePlacer &place, QStringList *leftOut) {
+    Writer writer(sink, objects, place);
     const bool taken = writer.write();
     if (leftOut)
         *leftOut = writer.leftOut();
     return taken;
 }
 
-bool writeUsda(const QVector<SceneObject> &objects, const QString &path, QString *detail, QStringList *leftOut) {
+namespace {
+// The name an image goes by in the file: letters that stand for nothing else
+// in a USD path or a zip, and the ending its bytes call for.
+QString imageName(const QString &path, const QString &mime) {
+    static const QRegularExpression odd(QStringLiteral("[^A-Za-z0-9_-]+"));
+    // "builtin:wood/normal" is builtin-wood-normal.png.
+    const QString base = sceneimage::isBuiltin(path) ? QString(path).replace(u':', u'-').replace(u'/', u'-') : QFileInfo(path).completeBaseName();
+    const QString plain = QString(base).replace(odd, QStringLiteral("_")).left(100);
+    QString ending = mime == u"image/jpeg" ? QStringLiteral(".jpg") : QStringLiteral(".png");
+    if (ending == u".jpg" && path.endsWith(QLatin1String(".jpeg")))
+        ending = QStringLiteral(".jpeg");
+    return (plain.isEmpty() ? QStringLiteral("image") : plain) + ending;
+}
+
+bool sendBeside(QSaveFile *file, const QVector<SceneObject> &objects, QString *why, QStringList *leftOut) {
+    const QDir beside(QFileInfo(file->fileName()).absolutePath());
+    const QString folder = beside.filePath(QStringLiteral("textures"));
+    QSet<QString> taken;
+    const UsdImagePlacer place = [&](const QString &image) -> QString {
+        QString mime;
+        const QByteArray bytes = embeddedImage(image, &mime);
+        if (bytes.isEmpty())
+            return {};
+        QString detail;
+        if (!beside.mkpath(folder))
+            detail = QStringLiteral("can't make the folder %1").arg(folder);
+        const QString name = detail.isEmpty() ? placeBytes(imageName(image, mime), bytes, folder, &taken, &detail) : QString();
+        if (!name.isEmpty())
+            return QStringLiteral("./textures/") + name;
+        // The image is fine, so the file isn't written without it.
+        *why = detail;
+        return {};
+    };
+    const SceneSink sink = [&](QByteArrayView piece) { return why->isEmpty() && file->write(piece.data(), piece.size()) == piece.size(); };
+    return sendUsda(sink, objects, place, leftOut) && why->isEmpty();
+}
+
+bool sendPacked(QSaveFile *file, const QVector<SceneObject> &objects, QString *why, QStringList *leftOut) {
+    UsdzFile pack(file);
+    // The scene goes first, so the images are named for it and follow it, one
+    // in memory at a time.
+    struct Image {
+        QString path;
+        QByteArray name;
+    };
+    QVector<Image> images;
+    QSet<QString> taken;
+    const UsdImagePlacer place = [&](const QString &image) -> QString {
+        QString mime;
+        if (embeddedImage(image, &mime).isEmpty())
+            return {};
+        const QString name = imageName(image, mime);
+        const QFileInfo parts(name);
+        QString free = name;
+        for (int n = 2; taken.contains(free.toLower()); ++n)
+            free = QStringLiteral("%1-%2.%3").arg(parts.completeBaseName()).arg(n).arg(parts.suffix());
+        taken << free.toLower();
+        images << Image{image, "textures/" + free.toLatin1()};
+        return QStringLiteral("./textures/") + free;
+    };
+    const auto failed = [&] {
+        *why = pack.error();
+        return false;
+    };
+    if (!pack.begin("scene.usda") || !sendUsda([&](QByteArrayView piece) { return pack.write(piece); }, objects, place, leftOut) || !pack.end())
+        return failed();
+    for (const Image &image : std::as_const(images)) {
+        QString mime;
+        const QByteArray bytes = embeddedImage(image.path, &mime);
+        if (bytes.isEmpty()) {
+            *why = QStringLiteral("can't read the image %1 any more").arg(image.path);
+            return false;
+        }
+        if (!pack.begin(image.name) || !pack.write(bytes) || !pack.end())
+            return failed();
+    }
+    return pack.finish() || failed();
+}
+} // namespace
+
+bool writeUsd(const QVector<SceneObject> &objects, const QString &path, QString *detail, QStringList *leftOut) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
-    const SceneSink sink = [&](QByteArrayView piece) { return file.write(piece.data(), piece.size()) == piece.size(); };
-    if (!file.open(QIODevice::WriteOnly) || !sendUsda(sink, objects, leftOut) || !file.commit()) {
-        *detail = file.errorString();
+    const auto send = path.endsWith(QLatin1String(".usdz"), Qt::CaseInsensitive) ? sendPacked : sendBeside;
+    QString why;
+    if (!file.open(QIODevice::WriteOnly) || !send(&file, objects, &why, leftOut) || !file.commit()) {
+        *detail = why.isEmpty() ? file.errorString() : why;
         return false;
     }
     return true;

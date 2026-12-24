@@ -446,8 +446,22 @@ private slots:
         QVERIFY(whole.err.isEmpty());
         QVERIFY(whole.out.contains("Exported 2 objects to out/scene.usda"));
 
+        // Its images go along, beside it or in it, and one that is missing is
+        // said once.
+        QVERIFY(write(path("wood.omablend"), QByteArray(scene).replace("\"kind\": \"cube\"", "\"kind\": \"cube\", \"texture\": {\"image\": \"builtin:checker\", \"normal\": \"gone.png\"}")));
+        for (const QString &format : {QString("usda"), QString("usdz")}) {
+            const Result wood = run({"export", "wood.omablend", "wooden/wood." + format, "--json"});
+            QCOMPARE(wood.code, 0);
+            QCOMPARE(canonical(wood.json().value(format).toString()), canonical(path("wooden/wood." + format)));
+            QCOMPARE(wood.json().value("missingImages").toArray().size(), 1);
+            QCOMPARE(wood.err.trimmed(), QString("Images that can't be read are left out: \"gone.png\"."));
+            QCOMPARE(QFileInfo::exists(path("wooden/textures/builtin-checker.png")), format == "usda");
+            QVERIFY(read(path("wooden/wood." + format)).contains("textures/builtin-checker.png"));
+            QDir(path("wooden")).removeRecursively();
+        }
+
         // Over the scene itself, never, whatever it is called.
-        for (const QString &name : {QString("model.glb"), QString("model.stl"), QString("model.usda")}) {
+        for (const QString &name : {QString("model.glb"), QString("model.stl"), QString("model.usda"), QString("model.usdz")}) {
             QVERIFY(write(path(name), scene));
             const Result over = run({"export", name, name, "--json"});
             QCOMPARE(over.code, 1);

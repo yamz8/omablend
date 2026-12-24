@@ -58,7 +58,7 @@ QString usage() {
            "  diff <before> [<after>]      Say what is different between two versions of a scene\n"
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
-           "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda or .stl\n"
+           "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
@@ -386,19 +386,20 @@ int exportScene(const QStringList &arguments) {
     Command command("export",
                     "Export a scene in the format its output file's extension names: Wavefront OBJ (.obj), with its "
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node with its transform; "
-                    "USD as text (.usda), each object under its parent, with its polygons, attributes and plain material; "
+                    "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
+                    "its images in a textures folder beside it or, as .usdz, all in one file; "
                     "or binary STL (.stl), the whole scene as one solid, turned Z up for printing. Lights, cameras and the "
                     "environment are left out. A .glb of an animated scene carries its animation too, each moving object baked a key per "
                     "frame over the scene's range; the other formats hold the scene at rest.");
     command.scene();
-    command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda or .stl", "<out>");
+    command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
     command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
     command.json();
     command.parser.process(arguments);
     const QString output = command.argument(2);
     const QString format = QFileInfo(output).suffix().toLower();
-    if (format != "obj" && format != "glb" && format != "usda" && format != "stl")
-        return fail("Name an output file ending in .obj, .glb, .usda or .stl.");
+    if (format != "obj" && format != "glb" && format != "usda" && format != "usdz" && format != "stl")
+        return fail("Name an output file ending in .obj, .glb, .usda, .usdz or .stl.");
     Backend backend;
     if (!command.load(backend))
         return 1;
@@ -425,9 +426,10 @@ int exportScene(const QStringList &arguments) {
     // default studio is named, so nobody expects it in the file.
     const QString environment = backend.environment().kind == "studio" ? QString() : backend.environment().kind;
     // An image that can't be read is drawn without here, and exported without.
-    // A .usda takes none along, and says so itself.
-    const QStringList missing = format == "stl" || format == "usda" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
-    for (const QString &image : missing)
+    // USD says so itself, among what else it lacks.
+    const bool usd = format == "usda" || format == "usdz";
+    const QStringList missing = format == "stl" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
+    for (const QString &image : usd ? QStringList() : missing)
         print(stderr, image + ", so it is left out.");
     const auto noteEnvironment = [&](QJsonObject result) {
         if (!environment.isEmpty())
@@ -441,7 +443,7 @@ int exportScene(const QStringList &arguments) {
             print(stdout, QString("The scene's %1 environment is left out: the file carries objects and materials only.")
                               .arg(environment));
     };
-    if (format == "usda") {
+    if (usd) {
         if (!backend.exportUsd(output)) {
             if (command.parser.isSet("json"))
                 print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});

@@ -7,7 +7,7 @@
 #include "texture.h"
 #include "texcoords.h"
 
-// What the glTF and OBJ exports need of a texture's images.
+// What the glTF, USD and OBJ exports need of a texture's images.
 
 // How an object's texture is mapped: what the window draws with, at the
 // object's own scale (see texcoords.h).
@@ -31,3 +31,5 @@ QByteArray gltfRoughnessImage(const QString &path);
 // written as a PNG named for it ("builtin-wood.png"). taken holds the names
 // written so far in this export.
 QString placeImage(const QString &path, const QString &folder, QSet<QString> *taken, QString *detail);
+// The same for an image's bytes and the name they would like.
+QString placeBytes(const QString &name, const QByteArray &bytes, const QString &folder, QSet<QString> *taken, QString *detail);

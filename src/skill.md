@@ -4,7 +4,7 @@ description: |
   Build, change, check, export, import and render Omablend 3D scenes
   (.omablend files) from the command line. Use for ANY request to make or
   change a 3D scene, model or animation, to inspect, validate, or convert an
-  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb), USD (.usda) or STL for
+  .omablend scene, to turn one into Wavefront OBJ, glTF (.glb), USD (.usda, .usdz) or STL for
   another 3D tool or a 3D printer, to turn a glTF, FBX or OBJ into a scene, to
   work on the scene a person has open in the Omablend window, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an
@@ -211,7 +211,7 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
   V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
   laid by its shape, as above; remove it to go back to that. glTF and OBJ
   bring it in and take it out. Omablend draws by no other attribute yet:
-  the rest are kept for you to read, and go along in a `.usda`, where a
+  the rest are kept for you to read, and go along in a USD file, where a
   `number` on edges named `crease`, 0 to 1, is USD's own crease.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
   `max`; the values themselves are in the file.
@@ -431,7 +431,7 @@ preview (Z) shows the same light as the render.
 The first render with a new sky height or image prepares its light, about
 0.1 seconds more (0.15 for a large panorama); it is kept in the user's cache folder
 (`~/.cache/omablend/environment`, at most 64 MB), so later renders take no
-longer than with the studio. Exports (.glb, .obj, .usda, .stl) leave the
+longer than with the studio. Exports (.glb, .obj, .usda, .usdz, .stl) leave the
 environment out and say so.
 
 #### Depth of field
@@ -582,7 +582,12 @@ You may write or edit the file directly. Then:
      opacity. A hidden object is there, invisible, and doesn't hide its
      children. An object with children has its scale on its mesh, not on its
      `Xform`, as a parent's scale doesn't stretch its children here.
-     Not in it yet: textures, lights, cameras and keyframes. `leftOut` in
+     A texture's images go in `textures` beside the file, builtins as PNGs, and
+     a different file there of the same name is never written over; move the
+     two together. Its size and rotation are in `st`, so other programs lay it
+     as the window does.
+   - `.usdz` is the same USD with its images in one file, to send to someone.
+     Not in USD yet: lights, cameras and keyframes. `leftOut` in
      `--json` (and stderr) has a sentence for each kind of thing left out, and
      for sheen and subsurface, which are kept as custom properties that other
      programs don't draw: read it before saying the scene is all there.
@@ -651,8 +656,8 @@ output folder that can't be written; then, as for one image, a machine with
 no GPU. A run that fails leaves none of its files behind (a killed one
 may leave its frames).
 
-An image that can't be read is left out of a `.glb` or an `.obj`: stderr says
-which, and `--json` lists them as `missingImages`.
+An image that can't be read is left out of an export: stderr says which, and
+`--json` lists them as `missingImages`.
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
 glTF into a new scene: an object for each mesh (one for each material, where a

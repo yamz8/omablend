@@ -4,7 +4,9 @@
 // where they are installed, OpenUSD's usdchecker looks at the same files, and
 // Blender opens one and is asked what it got.
 
+#include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,7 +25,10 @@
 #include "backend.h"
 #include "cuts.h"
 #include "meshedit.h"
+#include "sceneimage.h"
 #include "sceneindex.h"
+#include "texcoords.h"
+#include "textureexport.h"
 #include "usdexport.h"
 
 namespace {
@@ -150,7 +155,7 @@ QString text(const QString &quoted) {
 }
 int width(const QString &type) {
     const QString one = type.chopped(2);
-    return one == "float2" || one == "texCoord2f" ? 2 : one == "float3" || one == "normal3f" || one == "point3f" ? 3 : one == "color4f" ? 4 : 1;
+    return one == "float2" || one == "texCoord2f" ? 2 : one == "float3" || one == "color3f" || one == "normal3f" || one == "point3f" ? 3 : one == "color4f" ? 4 : 1;
 }
 
 // A mesh with what it refers to under what it says itself.
@@ -176,6 +181,17 @@ QStringList problemsOf(const Stage &stage) {
         for (const QString &said : prim->metadata)
             if (said.startsWith("prepend references = ") && (!stage.at(target(said)) || stage.at(target(said))->type != prim->type))
                 wrong("refers to nothing");
+        for (auto field = prim->fields.cbegin(); field != prim->fields.cend(); ++field) {
+            if (!field.key().endsWith(".connect"))
+                continue;
+            const QString output = target(field->value);
+            const Prim *from = stage.at(output.section('.', 0, 0));
+            const Field given = from ? from->fields.value(output.section('.', 1)) : Field();
+            if (given.type.isEmpty())
+                wrong(field.key() + " leads nowhere");
+            else if (width(given.type + "[]") != width(field->type + "[]"))
+                wrong(field.key() + " gets what doesn't fit it");
+        }
         if (prim->type == "Material" && !stage.at(target(prim->fields.value("outputs:surface.connect").value).section('.', 0, 0)))
             wrong("no surface");
         if (prim->type != "Mesh")
@@ -185,6 +201,8 @@ QStringList problemsOf(const Stage &stage) {
             const Prim *material = stage.at(target(fields.value("material:binding").value));
             if (!material || material->type != "Material" || !material->path.startsWith("/Scene/"))
                 wrong("no material");
+            else if (material->child("Coordinates") && !fields.contains("primvars:st"))
+                wrong("images with nothing to lie by");
         }
         const QVector<double> counts = numbers(fields.value("faceVertexCounts").value), corners = numbers(fields.value("faceVertexIndices").value),
                               points = numbers(fields.value("points").value), extent = numbers(fields.value("extent").value);
@@ -365,6 +383,59 @@ QVector<SceneObject> everything() {
     return numbered(objects);
 }
 
+QByteArray contents(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// A .usdz taken apart, or what is wrong with it: read both by the list at its
+// end and by what stands before each file, as USD itself does.
+QString unpacked(const QByteArray &zip, QList<QPair<QString, QByteArray>> *files) {
+    files->clear();
+    const auto number = [&](qsizetype at, int bytes) {
+        qint64 value = 0;
+        for (int i = 0; i < bytes; ++i)
+            value |= qint64(uchar(at + i < zip.size() ? zip[at + i] : 0)) << (8 * i);
+        return value;
+    };
+    const qsizetype end = zip.size() - 22;
+    if (end < 0 || zip.mid(end, 4) != QByteArray("PK\5\6", 4) || number(end + 20, 2))
+        return "no end, or something after it";
+    const qint64 count = number(end + 10, 2), listed = number(end + 16, 4);
+    if (listed + number(end + 12, 4) != end)
+        return "the list isn't where it says";
+    qsizetype at = 0, entry = listed;
+    for (int i = 0; i < count; ++i) {
+        if (zip.mid(at, 4) != QByteArray("PK\3\4", 4) || zip.mid(entry, 4) != QByteArray("PK\1\2", 4))
+            return "a file that doesn't begin";
+        if (number(entry + 42, 4) != at)
+            return "a file isn't where the list has it";
+        // From the flags to the length of the name they are the same.
+        if (zip.mid(at + 6, 22) != zip.mid(entry + 8, 22))
+            return "the list says other things than the file";
+        if (number(at + 6, 2) || number(at + 8, 2) || number(at + 18, 4) != number(at + 22, 4))
+            return "flags, or something compressed";
+        const qint64 size = number(at + 18, 4), named = number(at + 26, 2), extra = number(at + 28, 2);
+        const QByteArray name = zip.mid(at + 30, named), data = zip.mid(at + 30 + named + extra, size);
+        if (extra && number(at + 32 + named, 2) + 4 != extra)
+            return "an extra field that is as long as it doesn't say";
+        if ((at + 30 + named + extra) % 64)
+            return name + " doesn't start at a multiple of 64";
+        quint32 sum = ~0u;
+        for (const char c : data) {
+            sum ^= uchar(c);
+            for (int bit = 0; bit < 8; ++bit)
+                sum = sum & 1 ? 0xedb88320u ^ (sum >> 1) : sum >> 1;
+        }
+        if (~sum != quint32(number(at + 14, 4)) || data.size() != size)
+            return name + " isn't what its checksum says";
+        *files << qMakePair(QString::fromLatin1(name), data);
+        at += 30 + named + extra + size;
+        entry += 46 + named;
+    }
+    return at == listed && entry == end ? QString() : QString("something between");
+}
+
 const Prim *primOf(const Stage &stage, const SceneObject &object, const QString &type = "Xform") {
     for (const Prim *prim : stage.prims) {
         const Prim *holds = type == "Xform" ? prim : prim->parent;
@@ -382,34 +453,84 @@ class UsdExportTests : public QObject {
     int m_files = 0;
     QString m_lastPath;
 
-    // Writes the scene, and has it looked at by the reader here and by
-    // usdchecker, if there is one. Null, with why, if either minds.
-    std::unique_ptr<Stage> written(const QVector<SceneObject> &objects, QStringList *leftOut = nullptr) {
-        m_lastPath = m_dir.filePath(QStringLiteral("%1.usda").arg(++m_files));
-        QString detail;
-        if (!writeUsda(objects, m_lastPath, &detail, leftOut)) {
-            qWarning().noquote() << detail;
-            return nullptr;
-        }
-        QFile file(m_lastPath);
-        if (!file.open(QIODevice::ReadOnly))
-            return nullptr;
-        auto stage = readUsda(file.readAll());
-        const QStringList problems = problemsOf(*stage);
+    bool checked(const QString &path) {
+        const QString checker = QStandardPaths::findExecutable("usdchecker");
+        if (checker.isEmpty())
+            return true;
+        QProcess check;
+        check.setProcessChannelMode(QProcess::MergedChannels);
+        check.start(checker, {"--strict", path});
+        if (check.waitForFinished(60000) && check.exitStatus() == QProcess::NormalExit && check.exitCode() == 0)
+            return true;
+        qWarning().noquote() << check.readAll();
+        return false;
+    }
+    std::unique_ptr<Stage> looked(const QByteArray &layer, const std::function<bool(const QString &)> &has) {
+        auto stage = readUsda(layer);
+        QStringList problems = problemsOf(*stage);
+        for (const Prim *prim : stage->prims)
+            if (const QString file = prim->fields.value("inputs:file").value; !file.isEmpty() && !has(file.mid(1).chopped(1)))
+                problems << prim->path + " names no file: " + file;
         if (!problems.isEmpty()) {
             qWarning().noquote() << problems.mid(0, 20).join('\n');
             return nullptr;
         }
-        if (const QString checker = QStandardPaths::findExecutable("usdchecker"); !checker.isEmpty()) {
-            QProcess check;
-            check.setProcessChannelMode(QProcess::MergedChannels);
-            check.start(checker, {"--strict", m_lastPath});
-            if (!check.waitForFinished(60000) || check.exitStatus() != QProcess::NormalExit || check.exitCode() != 0) {
-                qWarning().noquote() << check.readAll();
-                return nullptr;
-            }
-        }
         return stage;
+    }
+
+    // Writes the scene, and has it looked at by the reader here and by
+    // usdchecker, if there is one. Null, with why, if either minds.
+    std::unique_ptr<Stage> written(const QVector<SceneObject> &objects, QStringList *leftOut = nullptr) {
+        // A folder each, so the images of one aren't found by another.
+        const QString folder = m_dir.filePath(QString::number(++m_files));
+        m_lastPath = folder + "/scene.usda";
+        QString detail;
+        if (!QDir().mkpath(folder) || !writeUsd(objects, m_lastPath, &detail, leftOut)) {
+            qWarning().noquote() << detail;
+            return nullptr;
+        }
+        auto stage = looked(contents(m_lastPath), [&](const QString &file) { return QFileInfo(folder + '/' + file).isFile(); });
+        return stage && checked(m_lastPath) ? std::move(stage) : nullptr;
+    }
+    // The same in one file, by its files' names and what is in them.
+    std::unique_ptr<Stage> packed(const QVector<SceneObject> &objects, QList<QPair<QString, QByteArray>> *files, QStringList *leftOut = nullptr) {
+        m_lastPath = m_dir.filePath(QStringLiteral("%1.usdz").arg(++m_files));
+        QString detail;
+        if (!writeUsd(objects, m_lastPath, &detail, leftOut)) {
+            qWarning().noquote() << detail;
+            return nullptr;
+        }
+        const QString wrong = unpacked(contents(m_lastPath), files);
+        if (!wrong.isEmpty() || files->isEmpty() || files->first().first != "scene.usda") {
+            qWarning().noquote() << "not a .usdz:" << wrong;
+            return nullptr;
+        }
+        auto stage = looked(files->first().second, [&](const QString &file) {
+            return std::any_of(files->cbegin(), files->cend(), [&](const auto &one) { return "./" + one.first == file; });
+        });
+        return stage && checked(m_lastPath) ? std::move(stage) : nullptr;
+    }
+
+    // What Blender says of the file last written; empty, with why, if it
+    // can't read it.
+    QJsonObject blenderSays() {
+        const QString answer = m_dir.filePath("blender.json");
+        QProcess run;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("HOME", m_dir.path());
+        run.setProcessEnvironment(environment);
+        run.setProcessChannelMode(QProcess::MergedChannels);
+        run.start("blender", {"--background", "--factory-startup", "--python-exit-code", "1", "--python", QFINDTESTDATA("usd_blender.py"), "--",
+                            m_lastPath, answer});
+        const bool ended = run.waitForFinished(120000);
+        QFile file(answer);
+        if (!ended || run.exitCode() != 0 || !file.open(QIODevice::ReadOnly)) {
+            qWarning().noquote() << run.readAll();
+            return {};
+        }
+        const QJsonObject said = QJsonDocument::fromJson(file.readAll()).object();
+        file.remove();
+        return said;
     }
 
 private slots:
@@ -707,14 +828,11 @@ private slots:
         QVERIFY(written(numbered({objectOf("Plain", "cube")}), &leftOut));
         QCOMPARE(leftOut, QStringList());
 
-        for (int row : {6, 7, 8, 9, 10})
-            objects[row].material.texture.image = "builtin:wood";
         objects[3].tracks << Track{Channel::Position, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
         QVERIFY(written(objects, &leftOut));
         // The shade moves with the lamp it hangs from.
         QCOMPARE(leftOut, QStringList({"Lights are left out: \"Lamp\".", "Cameras are left out: \"Eye\".",
                                        "Animation is left out; at rest in the file: \"Shade\".",
-                                       "Textures are left out; in their plain colour: \"In the mirror\", \"4 legs\", \"4 legs\" and 2 more.",
                                        "USD's surface has no sheen; kept as custom properties, which other programs don't draw: \"Cup\".",
                                        "USD's surface has no subsurface; kept as custom properties, which other programs don't draw: \"Spoon\".",
                                        "USD has no place for values on edges but creases; attributes left out: \"wear\"."}));
@@ -728,6 +846,180 @@ private slots:
         QCOMPARE(stage->all("Material").size(), 1);
         QCOMPARE(stage->all("Xform").size(), 3);
         QVERIFY(apart(worldOf(primOf(*stage, objects[1], "Mesh")), modelOf(objects[1])) < 3e-6f);
+    }
+
+    // Images: each file's own bytes, whatever it is called.
+    QString image(const QString &name, const QColor &color, const char *format = "PNG") {
+        const QString path = m_dir.filePath(name);
+        QImage made(8, 4, QImage::Format_RGB32);
+        made.fill(color);
+        made.setPixelColor(0, 0, Qt::white);
+        return QDir().mkpath(QFileInfo(path).path()) && made.save(path, format) ? path : QString();
+    }
+    // Every way a texture can lie: a builtin with its maps, a mesh with its
+    // own coordinates as they are and turned, one mesh at two scales, images
+    // of every kind and one that isn't there.
+    QVector<SceneObject> textured() {
+        QVector<SceneObject> objects{objectOf("Wood", "cube", {0, 0, 0}, {}, {2, 0.5f, 1}), objectOf("Turned", "cylinder", {3, 0, 0}),
+                                     objectOf("Own", "mesh", {6, 0, 0}),                    objectOf("Own turned", "mesh", {9, 0, 0}),
+                                     objectOf("Small", "cube", {12, 0, 0}),                 objectOf("Large", "cube", {15, 0, 0}, {}, {3, 3, 3}),
+                                     objectOf("Large too", "cube", {20, 0, 0}, {}, {3, 3, 3}), objectOf("Lost", "sphere", {25, 0, 0}),
+                                     objectOf("Plain", "mesh", {30, 0, 0})};
+        const auto texture = [&](int row) -> SceneTexture & { return objects[row].material.texture; };
+        texture(0).image = "builtin:wood";
+        texture(1).image = "builtin:brick", texture(1).rotation = 30, texture(1).size = 0.7f;
+        texture(2).image = image("a/oak one.png", Qt::red);
+        texture(3).image = image("b/oak one.png", Qt::blue), texture(3).size = 2, texture(3).rotation = 90;
+        texture(3).normal = image("b/bump.jpg", QColor(128, 128, 255), "JPG");
+        for (int row : {4, 5, 6})
+            texture(row).image = image("b/\u6728 @(1).bmp", Qt::green, "BMP");
+        texture(7).image = m_dir.filePath("gone.png");
+        texture(7).roughness = image("b/rough.png", Qt::gray);
+        objects[2].mesh = marked();
+        objects[3].mesh = objects[8].mesh = objects[2].mesh;
+        objects[5].mesh = objects[6].mesh = objects[4].mesh;
+        objects[0].color = QColor("#ff8000");
+        objects[0].material.roughness = 0.4f;
+        return numbered(objects);
+    }
+
+    void texturesLieAsTheWindowHasThem() {
+        const QVector<SceneObject> objects = textured();
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QCOMPARE(leftOut, QStringList({"Images that can't be read are left out: \"gone.png\".",
+                                       "USD has no place for values on edges but creases; attributes left out: \"wear\"."}));
+        for (const SceneObject &object : objects) {
+            const auto fields = meshFields(*stage, *primOf(*stage, object, "Mesh"));
+            const Field st = fields.value("primvars:st");
+            QCOMPARE(st.type, QString("texCoord2f[]"));
+            QCOMPARE(st.metadata.last(), QString("interpolation = \"faceVarying\""));
+            TextureMapping mapping = textureMapping(object.kind, object.scale, object.material.texture);
+            if (!object.material.texture.isSet())
+                mapping.size = 1, mapping.rotation = 0;
+            const QVector<double> values = numbers(st.value);
+            qsizetype at = 0;
+            for (const auto &face : textureCoordinates(evaluatedMesh(object), mapping))
+                for (const QVector2D &corner : face) {
+                    QCOMPARE(float(values[at++]), corner.x());
+                    QCOMPARE(float(values[at++]), corner.y());
+                }
+            QCOMPARE(at, values.size());
+        }
+        // Those that lie alike share their mesh, a large one and a small one
+        // don't, and one's own coordinates as they are do with one untextured.
+        const auto shares = [&](int row) { return primOf(*stage, objects[row], "Mesh")->metadata.value(1); };
+        QVERIFY(!shares(5).isEmpty() && shares(5) == shares(6) && shares(4).isEmpty());
+        QVERIFY(!shares(2).isEmpty() && shares(2) == shares(8) && shares(3).isEmpty());
+
+        const auto node = [&](int row, const QString &name) {
+            return stage->at(target(primOf(*stage, objects[row], "Mesh")->fields.value("material:binding").value))->child(name);
+        };
+        const Prim *surface = node(0, "Surface"), *color = node(0, "Color"), *normal = node(0, "Normal"), *rough = node(0, "Roughness");
+        QVERIFY(surface && color && normal && rough);
+        QVERIFY(!surface->fields.contains("inputs:diffuseColor") && !surface->fields.contains("inputs:roughness"));
+        QCOMPARE(target(surface->fields.value("inputs:diffuseColor.connect").value), color->path + ".outputs:rgb");
+        QCOMPARE(target(surface->fields.value("inputs:roughness.connect").value), rough->path + ".outputs:r");
+        QCOMPARE(target(surface->fields.value("inputs:normal.connect").value), normal->path + ".outputs:rgb");
+        QCOMPARE(color->fields.value("inputs:file").value, QString("@./textures/builtin-wood.png@"));
+        QCOMPARE(color->fields.value("inputs:sourceColorSpace").value, QString("\"sRGB\""));
+        const QVector<double> scale = numbers(color->fields.value("inputs:scale").value);
+        QVERIFY(scale[0] == 1 && std::abs(scale[1] - 0.2158605) < 1e-5 && scale[2] == 0 && scale[3] == 1);
+        QCOMPARE(numbers(rough->fields.value("inputs:scale").value).first(), 0.4);
+        QCOMPARE(rough->fields.value("inputs:sourceColorSpace").value, QString("\"raw\""));
+        QCOMPARE(normal->fields.value("inputs:sourceColorSpace").value, QString("\"raw\""));
+        QCOMPARE(numbers(normal->fields.value("inputs:scale").value), QVector<double>({2, 2, 2, 1}));
+        QCOMPARE(numbers(normal->fields.value("inputs:bias").value), QVector<double>({-1, -1, -1, 0}));
+        for (const Prim *one : {color, normal, rough})
+            for (const char *way : {"inputs:wrapS", "inputs:wrapT"})
+                QCOMPARE(one->fields.value(way).value, QString("\"repeat\""));
+        // Without its colour image it keeps its other maps.
+        QVERIFY(!node(7, "Color") && node(7, "Roughness") && node(7, "Surface")->fields.contains("inputs:diffuseColor"));
+        QVERIFY(!node(8, "Coordinates"));
+
+        // The images are the ones named, their bytes as they were.
+        const QDir folder(QFileInfo(m_lastPath).path() + "/textures");
+        QCOMPARE(folder.entryList(QDir::Files).size(), 11);
+        QCOMPARE(contents(folder.filePath("oak_one.png")), contents(objects[2].material.texture.image));
+        QCOMPARE(contents(folder.filePath("oak_one-2.png")), contents(objects[3].material.texture.image));
+        QCOMPARE(contents(folder.filePath("bump.jpg")), contents(objects[3].material.texture.normal));
+        QCOMPARE(node(3, "Color")->fields.value("inputs:file").value, QString("@./textures/oak_one-2.png@"));
+        const QImage green(folder.filePath("_1_.png"));
+        QCOMPARE(green.pixelColor(4, 2), QColor(Qt::green));
+        QCOMPARE(QImage(folder.filePath("builtin-wood.png")).convertToFormat(QImage::Format_RGBA8888), sceneimage::load("builtin:wood"));
+    }
+
+    void imagesAreNeverWrittenOver() {
+        const QString folder = m_dir.filePath("mine");
+        QVERIFY(QDir().mkpath(folder + "/textures"));
+        QFile mine(folder + "/textures/oak_one.png");
+        QVERIFY(mine.open(QIODevice::WriteOnly) && mine.write("my own") == 6);
+        mine.close();
+        SceneObject wood = objectOf("Wood", "cube");
+        wood.material.texture.image = image("a/oak one.png", Qt::red);
+        const auto names = [&] { return QDir(folder + "/textures").entryList(QDir::Files); };
+        QString detail;
+        // Twice, and the second finds what the first wrote.
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(writeUsd(numbered({wood}), folder + "/a.usda", &detail));
+            QCOMPARE(contents(mine.fileName()), QByteArray("my own"));
+            QCOMPARE(names(), QStringList({"oak_one-2.png", "oak_one.png"}));
+            QVERIFY(contents(folder + "/a.usda").contains("@./textures/oak_one-2.png@"));
+        }
+        // One that has changed is another image, and the old file keeps its own.
+        const QByteArray before = contents(folder + "/textures/oak_one-2.png");
+        wood.material.texture.image = image("a/oak one.png", Qt::yellow);
+        QVERIFY(writeUsd(numbered({wood}), folder + "/b.usda", &detail));
+        QCOMPARE(contents(folder + "/textures/oak_one-2.png"), before);
+        QVERIFY(contents(folder + "/b.usda").contains("@./textures/oak_one-3.png@"));
+
+        // Where there is no room for the folder nothing is written, and why is
+        // said.
+        const QString full = m_dir.filePath("full");
+        QVERIFY(QDir().mkpath(full));
+        QFile inTheWay(full + "/textures");
+        QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+        QVERIFY(!writeUsd(numbered({wood}), full + "/a.usda", &detail));
+        QVERIFY2(detail.contains("textures"), qPrintable(detail));
+        QVERIFY(!QFileInfo::exists(full + "/a.usda"));
+        // One without images makes no folder.
+        const QString plain = m_dir.filePath("plain");
+        QVERIFY(QDir().mkpath(plain));
+        QVERIFY(writeUsd(numbered({objectOf("Plain", "cube")}), plain + "/a.usda", &detail));
+        QCOMPARE(QDir(plain).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList("a.usda"));
+    }
+
+    void aUsdzHoldsItAll() {
+        const QVector<SceneObject> objects = textured();
+        QVERIFY(written(objects));
+        const QByteArray beside = contents(m_lastPath);
+        QList<QPair<QString, QByteArray>> files;
+        QStringList leftOut;
+        QVERIFY(packed(objects, &files, &leftOut));
+        QVERIFY(leftOut.first().contains("gone.png"));
+        QCOMPARE(files.first().second, beside);
+        QCOMPARE(files.size(), 12);
+        for (const auto &[name, data] : files.mid(1)) {
+            QVERIFY2(name.startsWith("textures/"), qPrintable(name));
+            QCOMPARE(data, contents(m_dir.filePath(QString::number(m_files - 1)) + '/' + name));
+        }
+        // Nothing is left beside it, and the same scene is the same file.
+        const QByteArray first = contents(m_lastPath);
+        QVERIFY(packed(objects, &files));
+        QCOMPARE(contents(m_lastPath), first);
+        // Whatever the lengths of what is in it, all of it lies even.
+        for (int length = 1; length < 70; length += 5) {
+            QString detail;
+            SceneObject one = objectOf(QString(length, 'n'), "cube");
+            one.material.texture.image = "builtin:checker";
+            const QString path = m_dir.filePath("even.USDZ");
+            QVERIFY(writeUsd(numbered({one}), path, &detail));
+            QCOMPARE(unpacked(contents(path), &files), QString());
+            QCOMPARE(files.size(), 2);
+        }
+        QVERIFY(packed({}, &files));
+        QCOMPARE(files.size(), 1);
     }
 
     void aChainOfParentsCanBeLong() {
@@ -745,7 +1037,7 @@ private slots:
         // Told to stop, it says so.
         QVERIFY(!sendUsda([](QByteArrayView) { return false; }, objects));
         QString detail;
-        QVERIFY(!writeUsda(objects, m_dir.filePath("nowhere/a.usda"), &detail));
+        QVERIFY(!writeUsd(objects, m_dir.filePath("nowhere/a.usda"), &detail));
         QVERIFY(!detail.isEmpty());
         // Twice the same.
         QByteArray first, second;
@@ -769,23 +1061,11 @@ private slots:
     }
 
     void blenderReadsWhatWasWritten() {
-        const QString blender = QStandardPaths::findExecutable("blender");
-        if (blender.isEmpty())
+        if (QStandardPaths::findExecutable("blender").isEmpty())
             QSKIP("Blender isn't installed");
         const QVector<SceneObject> objects = everything();
         QVERIFY(written(objects));
-        const QString answer = m_dir.filePath("blender.json");
-        QProcess run;
-        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-        environment.insert("HOME", m_dir.path());
-        run.setProcessEnvironment(environment);
-        run.setProcessChannelMode(QProcess::MergedChannels);
-        run.start(blender, {"--background", "--factory-startup", "--python-exit-code", "1", "--python", QFINDTESTDATA("usd_blender.py"), "--",
-                            m_lastPath, answer});
-        QVERIFY(run.waitForFinished(120000));
-        QFile file(answer);
-        QVERIFY2(run.exitCode() == 0 && file.open(QIODevice::ReadOnly), run.readAll().constData());
-        const QJsonObject said = QJsonDocument::fromJson(file.readAll()).object();
+        const QJsonObject said = blenderSays();
         const QJsonObject meshes = said.value("meshes").toObject();
 
         // Blender is Z up.
@@ -876,6 +1156,47 @@ private slots:
         for (const QJsonValue &one : said.value("seen").toArray())
             shown << one.toString();
         QCOMPARE(shown, seen);
+    }
+
+    void blenderFindsTheImages() {
+        if (QStandardPaths::findExecutable("blender").isEmpty())
+            QSKIP("Blender isn't installed");
+        const QVector<SceneObject> objects = textured();
+        QList<QPair<QString, QByteArray>> files;
+        for (bool one : {false, true}) {
+            const auto stage = one ? packed(objects, &files) : written(objects);
+            QVERIFY(stage);
+            const QJsonObject meshes = blenderSays().value("meshes").toObject();
+            QCOMPARE(meshes.size(), objects.size());
+            for (const SceneObject &object : objects) {
+                const QJsonObject got = meshes.value(object.key).toObject();
+                const QJsonObject images = got.value("material").toObject().value("images").toObject();
+                const Prim *material = stage->at(target(primOf(*stage, object, "Mesh")->fields.value("material:binding").value));
+                int count = 0;
+                for (const auto &[input, name] : {qMakePair("Base Color", "Color"), qMakePair("Roughness", "Roughness"), qMakePair("Normal", "Normal")}) {
+                    const Prim *node = material->child(name);
+                    if (!node)
+                        continue;
+                    ++count;
+                    const QJsonObject image = images.value(input).toObject();
+                    QCOMPARE(image.value("file").toString(), node->fields.value("inputs:file").value.section('/', -1).chopped(1));
+                    QVERIFY(image.value("size")[0].toInt() > 0);
+                    QCOMPARE(image.value("space").toString(), QString(name == QString("Color") ? "sRGB" : "Non-Color"));
+                    QCOMPARE(image.value("by").toString(), QString("st"));
+                    QVERIFY(image.value("repeats").toBool());
+                    const QVector<double> scale = numbers(node->fields.value("inputs:scale").value);
+                    for (int part = 0; part < 3 && name != QString("Normal"); ++part)
+                        QVERIFY(std::abs(image.value("scale")[part].toDouble() - scale[part]) < 1e-5);
+                }
+                QCOMPARE(images.size(), count);
+                // Where they lie on it.
+                const QVector<double> st = numbers(meshFields(*stage, *primOf(*stage, object, "Mesh")).value("primvars:st").value);
+                const QJsonArray read = got.value("attributes").toObject().value("st").toObject().value("values").toArray();
+                QCOMPARE(read.size() * 2, st.size());
+                for (qsizetype i = 0; i < st.size(); ++i)
+                    QVERIFY(std::abs(read[i / 2][i % 2].toDouble(qQNaN()) - st[i]) < 1e-5);
+            }
+        }
     }
 };
 

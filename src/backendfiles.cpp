@@ -86,7 +86,7 @@ bool Backend::exportUsd(const QString &path) {
     }
     QString detail;
     QStringList leftOut;
-    if (!writeUsda(m_objects, path, &detail, &leftOut)) {
+    if (!writeUsd(m_objects, path, &detail, &leftOut)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -194,6 +194,8 @@ void Backend::chooseExportStl() { m_exportFormat = "stl", choose("export"); }
 
 void Backend::chooseExportUsd() { m_exportFormat = "usda", choose("export"); }
 
+void Backend::chooseExportUsdz() { m_exportFormat = "usdz", choose("export"); }
+
 void Backend::chooseTextureImage(const QString &field) {
     m_textureField = field;
     m_textureIds = selectedIds();
@@ -242,8 +244,8 @@ void Backend::choose(const QString &action) {
         m_picker->exportGltf(QDir(dialogFolder()).filePath(base + ".glb"));
     else if (m_exportFormat == "stl")
         m_picker->exportStl(QDir(dialogFolder()).filePath(base + ".stl"));
-    else if (m_exportFormat == "usda")
-        m_picker->exportUsd(QDir(dialogFolder()).filePath(base + ".usda"));
+    else if (m_exportFormat.startsWith("usd"))
+        m_picker->exportUsd(QDir(dialogFolder()).filePath(base + '.' + m_exportFormat));
     else
         m_picker->exportObj(QDir(dialogFolder()).filePath(base + ".obj"));
 }
@@ -281,7 +283,7 @@ void Backend::chosen(const QUrl &url) {
         ok = exportGltf(path);
     else if (m_exportFormat == "stl")
         ok = exportStl(path);
-    else if (m_exportFormat == "usda")
+    else if (m_exportFormat.startsWith("usd"))
         ok = exportUsd(path);
     else
         ok = exportObj(path);

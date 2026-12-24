@@ -67,7 +67,7 @@ public:
     void importModel(const QString &folder) override { asked << "import", suggested << folder; }
     void exportGltf(const QString &path) override { asked << "glb", suggested << path; }
     void exportStl(const QString &path) override { asked << "stl", suggested << path; }
-    void exportUsd(const QString &path) override { asked << "usda", suggested << path; }
+    void exportUsd(const QString &path) override { asked << QFileInfo(path).suffix(), suggested << path; }
 
     void choose(const QString &path) { emit chosen(QUrl::fromLocalFile(path)); }
     void dismiss() { emit canceled(); }
@@ -1335,7 +1335,7 @@ private slots:
         QVERIFY(parseGlb(read(w.path("room.glb"))).problem.isEmpty());
         QVERIFY(w.menuGone());
 
-        // A digit: STL, the third. Up from the first wraps to the last, USD.
+        // A digit: STL, the third. Up from the first wraps to the last, USDZ.
         w.key(Qt::Key_E, Qt::ControlModifier);
         w.key(Qt::Key_3);
         QCOMPARE(w.picker.asked.last(), QString("stl"));
@@ -1345,8 +1345,10 @@ private slots:
         w.key(Qt::Key_E, Qt::ControlModifier);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Return);
-        QCOMPARE(w.picker.asked.last(), QString("usda"));
-        w.picker.dismiss();
+        QCOMPARE(w.picker.asked.last(), QString("usdz"));
+        QCOMPARE(w.picker.suggested.last(), w.path("room.usdz"));
+        w.picker.choose(w.path("room.usdz"));
+        QVERIFY(read(w.path("room.usdz")).startsWith("PK"));
         QVERIFY(w.menuGone());
 
         // A click picks one as well.

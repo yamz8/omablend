@@ -57,8 +57,8 @@ It does:
   depth, and which object and material each pixel shows, in one OpenEXR file
   that Blender and compositing tools read.
 - glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
-  glTF (`.glb`), USD (`.usda`) and STL. A glTF or FBX brings its textures, and a
-  glTF takes them along; a USD file holds shapes, parents, attributes and plain
+  glTF (`.glb`), USD (`.usda`, `.usdz`) and STL. A glTF or FBX brings its textures, and an
+  export takes them along; a USD file holds shapes, parents, attributes and
   materials so far.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
@@ -357,7 +357,7 @@ back. The font, size, thickness and spacing are in the panel under the words.
 | `Ctrl+N` | New scene |
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
-| `Ctrl+E` | Export as OBJ, glTF, STL, or USD |
+| `Ctrl+E` | Export as OBJ, glTF, STL, USD, or USDZ |
 | `Ctrl+I` | Import a glTF, FBX or OBJ |
 | `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |
@@ -371,7 +371,7 @@ omablend check scene.omablend --json           # validate and list the objects
 omablend edit scene.omablend --ops ops.json    # change it by a JSON list of operations, all or none
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
-omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb, .usda or .stl
+omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb, .usda, .usdz or .stl
 omablend import model.glb model.omablend       # a glTF, FBX or OBJ as a new scene
 omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
@@ -414,8 +414,9 @@ An export to `.usda` keeps each object under its parent with its polygons as
 they are, writes a mesh that several objects share once, and takes along
 attributes, creases, colours and the clear coat. Its paths come from the
 objects' lasting ids, so exporting again after a change leaves the others'
-where they were. Textures, lights, cameras and keyframes aren't in it yet:
-`export` names what it leaves out on stderr, and as `leftOut` in `--json`.
+where they were. A texture's images go into a folder `textures` beside it, and
+never over another file there; a `.usdz` is the same with the images inside.
+Lights, cameras and keyframes aren't in it yet: `export` names what it leaves out on stderr, and as `leftOut` in `--json`.
 
 Importing a glTF or an FBX brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so

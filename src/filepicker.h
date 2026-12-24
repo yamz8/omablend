@@ -23,7 +23,7 @@ public:
     virtual void importModel(const QString &folder) = 0;
     virtual void exportGltf(const QString &suggestedPath) = 0;
     virtual void exportStl(const QString &suggestedPath) = 0;
-    // USD as text. A picker that can't ask answers that there is no dialog.
+    // USD, a .usda or a .usdz as the path suggested ends. A picker that can't ask answers that there is no dialog.
     virtual void exportUsd(const QString &suggestedPath) {
         Q_UNUSED(suggestedPath);
         emit failed(QString());
