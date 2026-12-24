@@ -1183,6 +1183,8 @@ int Backend::add(const QString &kind, const QVector3D &position) {
         Text text;
         text.string = tr("Text");
         object.mesh = textMesh(text);
+        // A primitive's place is its middle, half a unit up; text stands on its own.
+        object.position.setY(object.position.y() - 0.5f);
     }
     if (staged) {
         initialPlacement(kind, position, &object.position, &object.rotation);

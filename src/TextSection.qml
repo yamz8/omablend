@@ -193,8 +193,8 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: 6
-        Value { field: "lineSpacing"; title: qsTr("Line spacing") }
-        Value { field: "letterSpacing"; title: qsTr("Letter spacing"); step: 0.01 }
+        Value { field: "lineSpacing"; title: qsTr("Line gap") }
+        Value { field: "letterSpacing"; title: qsTr("Letter gap"); step: 0.01 }
         Value { field: "width"; title: qsTr("Longest line") }
     }
     PanelButton {

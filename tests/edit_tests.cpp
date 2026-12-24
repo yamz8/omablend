@@ -1763,6 +1763,8 @@ private slots:
         QTRY_COMPARE(w.backend.count(), 1);
         const auto text = [&] { return w.backend.storedObjects()[0].mesh.text; };
         QVERIFY(text());
+        // It stands on the ground.
+        QCOMPARE(w.backend.storedObjects()[0].position.y(), 0.0f);
         // It is there to be typed over, and shows what is typed at once.
         QQuickItem *words = w.item("textWords");
         QTRY_VERIFY(words->hasActiveFocus());
