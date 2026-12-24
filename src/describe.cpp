@@ -385,6 +385,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("sharesMeshWith", others);
         if (const int others = materialUsers.value(object.materialId) - 1; others > 0)
             entry.insert("sharesMaterialWith", others);
+        if (object.mesh.curve)
+            entry.insert("curve", curveReport(*object.mesh.curve));
         if (object.hasMesh() && !object.mesh.attributes.isEmpty())
             entry.insert("attributes", attributesReport(object.mesh));
         if (shape.parts.size() > describeMaxParts)
@@ -394,15 +396,19 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (!stored[row].tracks.isEmpty())
             entry.insert("tracks", tracksJson(stored[row].tracks));
         if (shape.mesh) {
-            entry.insert("material",
-                         QJsonObject{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
-                                     {"metallic", typed(object.material.metallic)},
-                                     {"roughness", typed(object.material.roughness)},
-                                     {"emission", typed(object.material.emission)},
-                                     {"transmission", typed(object.material.transmission)},
-                                     {"ior", typed(object.material.ior)},
-                                     {"shading", shadingName(object.material.shading)},
-                                     {"texture", textureReport(object.material.texture, QFileInfo(file).absolutePath())}});
+            QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
+                                 {"metallic", typed(object.material.metallic)},
+                                 {"roughness", typed(object.material.roughness)},
+                                 {"emission", typed(object.material.emission)},
+                                 {"transmission", typed(object.material.transmission)},
+                                 {"ior", typed(object.material.ior)},
+                                 {"shading", shadingName(object.material.shading)},
+                                 {"texture", textureReport(object.material.texture, QFileInfo(file).absolutePath())}};
+            // The layers only where it has them, as most surfaces don't.
+            const QJsonObject layers = layersToJson(object.material.layers);
+            for (auto it = layers.begin(); it != layers.end(); ++it)
+                material.insert(it.key(), it.value());
+            entry.insert("material", material);
         } else {
             entry.insert("material", QJsonValue::Null);
         }
@@ -718,6 +724,12 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                 QString("%1 is %2 across, under a hundredth of the scene's typical object (%3).")
                                     .arg(refPlain(stored, row)).arg(clean(big)).arg(clean(median)),
                                 QJsonArray{ref(stored, row)});
+        if (stored[row].mesh.curve)
+            if (const QString folds = curveFolds(*stored[row].mesh.curve); !folds.isEmpty())
+                warnings << warning("curve-folds",
+                                    QString("%1's curve folds into itself: %2. Make it thinner there, or ease the bend.")
+                                        .arg(refPlain(stored, row), folds),
+                                    QJsonArray{ref(stored, row)});
         if (!cutBy(stored[row]).isEmpty()) {
             const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
             for (qsizetype i = 0; i < troubles.size(); ++i) {

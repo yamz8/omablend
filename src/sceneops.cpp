@@ -11,6 +11,7 @@
 #include <optional>
 #include <utility>
 
+#include "curveops.h"
 #include "agentcommands.h"
 #include "backend.h"
 #include "builtinimages.h"
@@ -51,10 +52,11 @@ namespace {
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
     static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> layers(layerFields().cbegin(), layerFields().cend());
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
-    if (meshOnly.contains(field) && !object.hasMesh())
+    if ((meshOnly.contains(field) || layers.contains(field)) && !object.hasMesh())
         wants = "objects with a mesh";
     else if (lightOnly.contains(field) && !object.isLight())
         wants = "lights";
@@ -389,10 +391,16 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             const double value = op.value(field).toDouble();
             channel(field, field, {float(value), 0, 0}, [&] { backend.setMaterial({id}, field, value); });
         }
-        // Glass has no channel to key.
+        // Glass and the layers have no channel to key.
         for (const QString field : {"transmission", "ior"})
             if (op.contains(field))
                 backend.setMaterial({id}, field, op.value(field).toDouble());
+        for (const LayerNumber &layer : layerNumbers())
+            if (op.contains(layer.name))
+                backend.setMaterial({id}, layer.name, op.value(layer.name).toDouble());
+        for (const LayerColor &layer : layerColors())
+            if (QColor read; color(op.value(layer.name), &read))
+                backend.setMaterialColor({id}, layer.name, read);
         const double strength = op.value("strength").toDouble();
         channel("strength", "strength", {float(strength), 0, 0}, [&] { backend.setStrength({id}, strength); });
         const float lit = brightnessStrength.value(id);
@@ -474,7 +482,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     const QString kind = makesShape(made) ? importedKind : op.value("kind").toString();
     int id = -1;
     if (makesShape(made)) {
-        const std::optional<PolyMesh> mesh = shapeFrom(op, error);
+        const std::optional<PolyMesh> mesh = made == "curve" ? curveFrom(op, error) : shapeFrom(op, error);
         if (!mesh)
             return false;
         id = backend.addMesh(*mesh);
@@ -499,7 +507,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     for (const char *field : {"op", "kind", "mesh", "modifiers"})
         fields.remove(field);
     if (makesShape(made))
-        for (const char *field : {"profile", "segments", "degrees", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales"})
+        for (const char *field : {"profile", "segments", "degrees", "outline", "holes", "depth", "path", "radius", "closed", "twist", "scales", "points", "sides", "steps"})
             fields.remove(field);
     for (const char *field : {"restOn", "onFloor"})
         if (fields.contains(field))
@@ -566,6 +574,32 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     return true;
 }
 
+// Tells which of the objects were curves before an operation and are plain
+// meshes after it, as they can't be bent any more.
+class CurveWatch {
+public:
+    CurveWatch(const Run &run, const QVector<int> &ids, Outcome *outcome) : m_run(run), m_outcome(outcome) {
+        for (int id : ids)
+            if (run.object(id).mesh.curve)
+                m_curves << id;
+    }
+    ~CurveWatch() {
+        QJsonArray plain;
+        for (int id : std::as_const(m_curves))
+            if (m_run.rowOf(id) >= 0 && !m_run.object(id).mesh.curve)
+                plain << m_run.object(id).name;
+        if (!plain.isEmpty())
+            m_outcome->extra.insert("noLongerCurve", plain);
+    }
+    CurveWatch(const CurveWatch &) = delete;
+    CurveWatch &operator=(const CurveWatch &) = delete;
+
+private:
+    const Run &m_run;
+    Outcome *m_outcome;
+    QVector<int> m_curves;
+};
+
 bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const QString name = op.value("op").toString();
@@ -608,7 +642,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         outcome->ids = ids;
         return applySet(run, ids, op, error);
     }
-    if (name == "bevel" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {
+    const CurveWatch watch(run, ids, outcome);
+    if (name == "bevel" || name == "editCurve" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
@@ -636,7 +671,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             for (int id : std::as_const(ids)) {
                 const SceneObject object = run.object(id);
                 if (std::exchange(done[object.meshId], QJsonObject{{"done", true}}).isEmpty()
-                    && !(name == "attribute" ? changeAttribute : changeShape)(backend, object, op, error))
+                    && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : changeShape)(backend, object, op, error))
                     return false;
             }
             return true;
@@ -737,7 +772,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
     static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap"};
-    static const QStringList looks{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
+    static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
     // A key is the object's own, whatever material it has.

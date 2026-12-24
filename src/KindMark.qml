@@ -51,6 +51,18 @@ Canvas {
         } else if (kind === "plane") {
             g.moveTo(w * .3, h * .3); g.lineTo(w * .95, h * .3); g.lineTo(w * .7, h * .7); g.lineTo(w * .05, h * .7)
             g.closePath()
+        } else if (kind === "curve") {
+            // A bend each way, with a point at either end.
+            g.fillStyle = color
+            g.arc(w * .14, h * .8, w * .1, 0, Math.PI * 2)
+            g.moveTo(w * .96, h * .2)
+            g.arc(w * .86, h * .2, w * .1, 0, Math.PI * 2)
+            g.fill()
+            g.stroke()
+            g.beginPath()
+            g.fillStyle = "transparent"
+            g.moveTo(w * .14, h * .8)
+            g.bezierCurveTo(w * .3, h * -.1, w * .7, h * 1.1, w * .86, h * .2)
         } else if (kind === "collection") {
             // A folder with its tab.
             g.moveTo(w * .08, h * .82); g.lineTo(w * .08, h * .2); g.lineTo(w * .4, h * .2); g.lineTo(w * .5, h * .34)

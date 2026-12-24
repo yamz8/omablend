@@ -109,6 +109,19 @@ ShapeResult extrudeProfile(const QVector<QPointF> &outline, const QVector<QVecto
 ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &path, bool closed = false,
                   float twist = 0, const QVector<float> &scales = {});
 
+// The same with more said of it: a turn of its own at each point, in degrees,
+// besides the twist. With `folds` given, a path too tight for its profile, or
+// one that doubles back, is drawn all the same and folds gets where it folds
+// into itself, as something being shaped by hand has to be seen throughout; a
+// size of 0 where there may be none is then next to nothing instead.
+struct SweepOptions {
+    bool closed = false;
+    float twist = 0;
+    QVector<float> scales, tilts;
+    QString *folds = nullptr;
+};
+ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &path, const SweepOptions &options);
+
 // Flat regions with holes, for faces, which can't have any. A region is
 // numbered points, named here only by number: loops[0] is its outline,
 // counter-clockwise, and the rest its holes, clockwise; two loops may touch

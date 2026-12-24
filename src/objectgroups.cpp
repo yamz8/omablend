@@ -48,12 +48,13 @@ void InstanceTable::put(const std::vector<Entry> &entries) {
 
 bool ObjectLook::operator==(const ObjectLook &other) const {
     return metallic == other.metallic && roughness == other.roughness && emission == other.emission && ior == other.ior
+        && clearcoat == other.clearcoat && clearcoatRoughness == other.clearcoatRoughness
         && glow == other.glow && shading == other.shading && kind == other.kind && scale == other.scale && texture == other.texture
         && mesh == other.mesh;
 }
 
 size_t ObjectLook::hash() const {
-    size_t hash = qHashMulti(0, metallic, roughness, emission, ior, glow.rgba64().operator quint64(), shading, kind, mesh.vertices.size(), mesh.faces.size());
+    size_t hash = qHashMulti(0, metallic, roughness, emission, ior, clearcoat, clearcoatRoughness, glow.rgba64().operator quint64(), shading, kind, mesh.vertices.size(), mesh.faces.size());
     // Enough of the mesh to tell most apart; whole ones are compared after.
     const qsizetype size = mesh.vertices.size(), step = std::max<qsizetype>(1, size / 16);
     for (qsizetype i = 0; i < size; i += step) {
@@ -301,6 +302,8 @@ void ObjectGroups::read(int row, bool added) {
     look.roughness = value(row, "itemRoughness").toFloat();
     look.emission = value(row, "itemEmission").toFloat();
     look.ior = value(row, "itemIor").toFloat();
+    look.clearcoat = value(row, "itemClearcoat").toFloat();
+    look.clearcoatRoughness = value(row, "itemClearcoatRoughness").toFloat();
     if (look.emission > 0)
         look.glow = item.color;
     // Glass is drawn after what is behind it, each on its own. A scale that

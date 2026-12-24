@@ -53,6 +53,9 @@ bool withField(SurfaceMaterial material, const QString &field, const QVariant &v
     if (field == "shading") {
         if (!shadingFromName(value.toString(), &material.shading))
             return false;
+    } else if (layerFields().contains(field)) {
+        if (!setLayer(&material.layers, field, value))
+            return false;
     } else {
         bool ok = false;
         const double number = value.toDouble(&ok);
@@ -79,6 +82,10 @@ bool withField(SurfaceMaterial material, const QString &field, const QVariant &v
 
 void Backend::setMaterial(const QList<int> &ids, const QString &field, double value) {
     applyMaterial(ids, field, value, false);
+}
+
+void Backend::setMaterialColor(const QList<int> &ids, const QString &field, const QColor &color) {
+    applyMaterial(ids, field, color, false);
 }
 
 void Backend::setShading(const QList<int> &ids, const QString &shading) { applyMaterial(ids, "shading", shading, false); }

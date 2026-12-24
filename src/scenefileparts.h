@@ -26,12 +26,12 @@ QString colorName(const QColor &color);
 // The fields each part of the file has. Anything else in it is kept aside.
 inline const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections", "rules"};
 
-inline const QStringList objectFields{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
+inline const QStringList objectFields = QStringList{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
-                               "texture",   "modifiers", "parent",  "collection", "tracks",   "light",   "camera"};
+                               "texture",   "modifiers", "parent",  "collection", "tracks",   "light",   "camera"} + layerFields();
 
-inline const QStringList materialFields{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
+inline const QStringList materialFields = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
 
 inline const QStringList lightFields{"strength", "angle", "shadows"};
 

@@ -21,7 +21,9 @@ ColumnLayout {
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
     // A slider is being dragged. The window's single keys wait meanwhile,
     // as they do for a field, and Escape takes the drag back.
-    readonly property bool dragging: metallicRow.pressed || roughnessRow.pressed || emissionRow.pressed || transmissionRow.pressed
+    readonly property bool dragging: rows.some(row => row.pressed)
+    readonly property var rows: [metallicRow, roughnessRow, emissionRow, transmissionRow, clearcoatRow, clearcoatRoughnessRow,
+        sheenRow, sheenRoughnessRow, subsurfaceRow, subsurfaceRadiusRow]
 
     visible: selected.id !== undefined
     spacing: 6
@@ -30,7 +32,7 @@ ColumnLayout {
         sequence: "Escape"
         enabled: section.dragging
         onActivated: {
-            for (const row of [metallicRow, roughnessRow, emissionRow, transmissionRow])
+            for (const row of section.rows)
                 row.cancel()
         }
     }
@@ -69,6 +71,8 @@ ColumnLayout {
         // "metallic", "roughness" or "emission": the key in section.selected.
         property string field
         property string title
+        // It belongs to the row above, and is set in under it.
+        property bool detail: false
         // The slider's end. The field takes more where the value may go
         // further, as emission does.
         property real to: 1
@@ -86,7 +90,8 @@ ColumnLayout {
         spacing: 6
 
         Label {
-            Layout.preferredWidth: 76
+            Layout.preferredWidth: row.detail ? 66 : 76
+            Layout.leftMargin: row.detail ? 10 : 0
             text: row.title
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -159,6 +164,46 @@ ColumnLayout {
         }
     }
 
+    // One of the material's own colours, as a swatch and a field for its hex.
+    component LayerColorRow: RowLayout {
+        id: colorRow
+
+        property string field
+        readonly property color value: section.selected[field] !== undefined ? section.selected[field] : "white"
+
+        Layout.fillWidth: true
+        spacing: 6
+
+        Label {
+            Layout.preferredWidth: 66
+            Layout.leftMargin: 10
+            text: qsTr("Color")
+            elide: Text.ElideRight
+            font.pixelSize: 12
+        }
+        Rectangle {
+            Layout.preferredWidth: 24
+            Layout.preferredHeight: 24
+            radius: Math.min(4, theme.radius)
+            color: colorRow.value
+            border.width: 1
+            border.color: theme.colors.selection
+        }
+        PropertyField {
+            id: hex
+            objectName: colorRow.field + "Field"
+            Layout.fillWidth: true
+            keyHome: section.keyHome
+            shown: String(colorRow.value)
+            // A hex colour with or without its #; anything else is ignored.
+            onCommit: (id, text) => {
+                const typed = text.trim().replace(/^#/, "")
+                if (/^([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(typed))
+                    backend.setMaterialColor(hex.editIds, colorRow.field, "#" + typed)
+            }
+        }
+    }
+
     MaterialRow {
         id: metallicRow
         field: "metallic"
@@ -179,6 +224,62 @@ ColumnLayout {
         id: transmissionRow
         field: "transmission"
         title: qsTr("Glass")
+    }
+    // The layers (materiallayers.h), each with its settings under it once it
+    // has any.
+    MaterialRow {
+        id: clearcoatRow
+        field: "clearcoat"
+        title: qsTr("Clear coat")
+    }
+    MaterialRow {
+        id: clearcoatRoughnessRow
+        field: "clearcoatRoughness"
+        title: qsTr("Roughness")
+        detail: true
+        visible: clearcoatRow.value > 0
+    }
+    MaterialRow {
+        id: sheenRow
+        field: "sheen"
+        title: qsTr("Sheen")
+    }
+    MaterialRow {
+        id: sheenRoughnessRow
+        field: "sheenRoughness"
+        title: qsTr("Roughness")
+        detail: true
+        visible: sheenRow.value > 0
+    }
+    LayerColorRow {
+        field: "sheenColor"
+        visible: sheenRow.value > 0
+    }
+    MaterialRow {
+        id: subsurfaceRow
+        field: "subsurface"
+        title: qsTr("Subsurface")
+    }
+    MaterialRow {
+        id: subsurfaceRadiusRow
+        field: "subsurfaceRadius"
+        title: qsTr("Reach")
+        detail: true
+        visible: subsurfaceRow.value > 0
+    }
+    LayerColorRow {
+        field: "subsurfaceColor"
+        visible: subsurfaceRow.value > 0
+    }
+    Label {
+        objectName: "tracedOnly"
+        Layout.fillWidth: true
+        visible: sheenRow.value > 0 || subsurfaceRow.value > 0
+        horizontalAlignment: Text.AlignLeft
+        wrapMode: Text.Wrap
+        text: qsTr("Sheen and subsurface show in traced renders only.")
+        font.pixelSize: 11
+        color: section.muted
     }
 
     RowLayout {

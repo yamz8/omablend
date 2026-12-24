@@ -79,7 +79,8 @@ Item {
     readonly property string typed: tool.typed
     readonly property real shapeAmount: tool.amount
     readonly property int shapePieces: tool.pieces
-    // A shaping tool found nothing it could work on: "inset", "bevel" or "cut".
+    // A shaping tool found nothing it could work on: "inset", "bevel" or "cut",
+    // or, for a curve, "extend" or "remove".
     signal refused(string mode)
     // Qt Quick 3D draws only on a scene graph built on Qt's RHI. On the
     // software renderer it draws nothing, and the window says why. Unknown,
@@ -101,7 +102,14 @@ Item {
         if (!tool.shape(mode, hover.point.position, hover.hovered))
             refused(mode)
     }
-    function extrude() { tool.extrude(hover.point.position, hover.hovered) }
+    function extrude() {
+        if (!tool.extrude(hover.point.position, hover.hovered) && curved)
+            refused("extend")
+    }
+    function remove() {
+        if (!backend.deleteElements() && curved && backend.hasElements)
+            refused("remove")
+    }
     readonly property color editedColor: backend.selected.color !== undefined ? backend.selected.color : "#b8bcc4"
     readonly property bool darkObject: 0.299 * editedColor.r + 0.587 * editedColor.g + 0.114 * editedColor.b < 0.4
 
@@ -275,26 +283,35 @@ Item {
     // Escape belong to a transform while one is under way, and the window's
     // Escape and Delete are off in edit mode.
     readonly property bool editKeys: free && backend.editing
-    Shortcut { sequence: "1"; enabled: viewport.editKeys; onActivated: backend.setElementMode("vertex") }
-    Shortcut { sequence: "2"; enabled: viewport.editKeys; onActivated: backend.setElementMode("edge") }
-    Shortcut { sequence: "3"; enabled: viewport.editKeys; onActivated: backend.setElementMode("face") }
+    // A curve has points and handles to work on, and no faces or edges.
+    readonly property bool curved: backend.curve.points !== undefined
+    readonly property bool meshKeys: editKeys && !curved
+    readonly property bool curveKeys: editKeys && curved
+    Shortcut { sequence: "1"; enabled: viewport.meshKeys; onActivated: backend.setElementMode("vertex") }
+    Shortcut { sequence: "2"; enabled: viewport.meshKeys; onActivated: backend.setElementMode("edge") }
+    Shortcut { sequence: "3"; enabled: viewport.meshKeys; onActivated: backend.setElementMode("face") }
     Shortcut { sequence: "A"; enabled: viewport.editKeys; onActivated: backend.selectAllElements() }
     Shortcut { sequence: "Alt+A"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
     Shortcut { sequence: "Escape"; enabled: viewport.editKeys; onActivated: backend.clearElements() }
     Shortcut { sequence: "E"; enabled: viewport.editKeys; onActivated: viewport.extrude() }
-    Shortcut { sequence: "I"; enabled: viewport.editKeys; onActivated: viewport.shape("inset") }
-    Shortcut { sequence: "Ctrl+B"; enabled: viewport.editKeys; onActivated: viewport.shape("bevel") }
-    Shortcut { sequence: "Ctrl+R"; enabled: viewport.editKeys; onActivated: viewport.shape("cut") }
+    Shortcut { sequence: "I"; enabled: viewport.meshKeys; onActivated: viewport.shape("inset") }
+    Shortcut { sequence: "Ctrl+B"; enabled: viewport.meshKeys; onActivated: viewport.shape("bevel") }
+    Shortcut { sequence: "Ctrl+R"; enabled: viewport.meshKeys; onActivated: viewport.shape("cut") }
+    // On the keys Blender has them, but C, which closes a curve there with Alt.
+    Shortcut { sequence: "V"; enabled: viewport.curveKeys; onActivated: backend.toggleCurveCorners() }
+    Shortcut { sequence: "C"; enabled: viewport.curveKeys; onActivated: backend.toggleCurveClosed() }
+    Shortcut { sequence: "Alt+S"; enabled: viewport.curveKeys; onActivated: viewport.begin("size") }
+    Shortcut { sequence: "Ctrl+T"; enabled: viewport.curveKeys; onActivated: viewport.begin("tilt") }
     // More or fewer of a bevel's segments or a cut's loops, as the wheel does.
     readonly property bool counts: keysEnabled && (tool.mode === "bevel" || tool.mode === "cut")
     Shortcut { sequence: "Up"; enabled: viewport.counts; onActivated: tool.adjust(1) }
     Shortcut { sequence: "Down"; enabled: viewport.counts; onActivated: tool.adjust(-1) }
     Shortcut { sequence: "W"; enabled: viewport.editKeys; onActivated: backend.subdivideElements() }
-    Shortcut { sequence: "M"; enabled: viewport.editKeys; onActivated: backend.toggleSeams() }
-    Shortcut { sequence: "U"; enabled: viewport.editKeys; onActivated: backend.unwrap() }
-    Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
-    Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
-    Shortcut { sequence: "Backspace"; enabled: viewport.editKeys; onActivated: backend.deleteElements() }
+    Shortcut { sequence: "M"; enabled: viewport.meshKeys; onActivated: backend.toggleSeams() }
+    Shortcut { sequence: "U"; enabled: viewport.meshKeys; onActivated: backend.unwrap() }
+    Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: viewport.remove() }
+    Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: viewport.remove() }
+    Shortcut { sequence: "Backspace"; enabled: viewport.editKeys; onActivated: viewport.remove() }
 
     ObjectGroups {
         id: groups
@@ -424,6 +441,8 @@ Item {
                 required property real itemEmission
                 required property real itemTransmission
                 required property real itemIor
+                required property real itemClearcoat
+                required property real itemClearcoatRoughness
                 required property string itemShading
                 required property var itemTexture
 
@@ -467,6 +486,8 @@ Item {
                     emission: itemEmission
                     transmission: itemTransmission
                     ior: itemIor
+                    clearcoat: itemClearcoat
+                    clearcoatRoughness: itemClearcoatRoughness
                     texture: itemTexture
                 }
 
@@ -591,7 +612,9 @@ Item {
                     : seams ? theme.colors.red
                     : viewport.wireframeColor
                 readonly property real vertexSize: chosen ? 7 : 5
-                readonly property real lift: chosen ? 0.003 : seams ? 0.0025 : 0.002
+                // A curve's points are inside what is made of it, so they are
+                // brought well out in front.
+                readonly property real lift: viewport.curved ? (chosen ? 0.51 : 0.5) : chosen ? 0.003 : seams ? 0.0025 : 0.002
                 visible: backend.editing
                 castsShadows: false
                 geometry: EditOverlayGeometry {
@@ -698,7 +721,8 @@ Item {
     // left drag from empty space selects what a box takes in, Shift adding
     // it; a click on nothing clears the selection. Alt+left drag or middle
     // drag orbits; Shift pans either. In edit mode a click picks the mesh's
-    // elements, Shift adding instead. While a transform is on, the pointer
+    // elements, Shift adding instead; a curve's points and handles are dragged
+    // too, and Ctrl+click adds a point. While a transform is on, the pointer
     // drives it with no button held, a left click confirms it, and a right
     // click cancels it.
     MouseArea {
@@ -718,6 +742,9 @@ Item {
         property point boxFrom
         property point boxTo
         property bool boxExtend: false
+        // Whether the point held has begun to move. Once it has, and Escape put
+        // it back, it stays there until the button is pressed again.
+        property bool pointDragged: false
         readonly property bool boxDragged: Math.abs(boxTo.x - boxFrom.x) > 3 || Math.abs(boxTo.y - boxFrom.y) > 3
 
         HoverHandler { id: hover }
@@ -739,7 +766,19 @@ Item {
                 // Shift adding or removing one; other objects stay put.
                 const at = Qt.point(event.x, event.y)
                 const shift = (event.modifiers & Qt.ShiftModifier) !== 0
-                if (backend.editing) {
+                if (viewport.curved && backend.editing) {
+                    // A point or a handle is dragged with the button held.
+                    // Ctrl puts another point under the pointer.
+                    if ((event.modifiers & Qt.ControlModifier) !== 0)
+                        tool.addCurvePoint(at)
+                    else if (shift || !tool.isChosen(at))
+                        tool.pickElement(at, shift)
+                    if (!shift && tool.isChosen(at)) {
+                        gesture = "point"
+                        boxFrom = at
+                        pointDragged = false
+                    }
+                } else if (backend.editing) {
                     tool.pickElement(at, shift)
                 } else if (tool.objectAt(at) >= 0) {
                     tool.pick(at, shift)
@@ -759,7 +798,13 @@ Item {
                 orbit.pan(event.x - last.x, event.y - last.y)
             else if (gesture === "box")
                 boxTo = Qt.point(event.x, event.y)
-            else if (tool.mode !== "")
+            else if (gesture === "point" && !pointDragged) {
+                if (Math.abs(event.x - boxFrom.x) <= 3 && Math.abs(event.y - boxFrom.y) <= 3)
+                    return // A click, so far.
+                pointDragged = true
+                tool.begin("grab", boxFrom)
+            }
+            if (tool.mode !== "")
                 tool.move(Qt.point(event.x, event.y), (event.modifiers & Qt.ControlModifier) !== 0)
             last = Qt.point(event.x, event.y)
         }
@@ -771,9 +816,19 @@ Item {
                 else if (!boxExtend)
                     backend.select(-1)
             }
+            if (gesture === "point" && event.button === Qt.LeftButton) {
+                if (pointDragged)
+                    tool.confirm()
+                else
+                    tool.pickElement(boxFrom, false) // Of several, the one clicked.
+            }
             gesture = ""
         }
-        onCanceled: gesture = ""
+        onCanceled: {
+            if (gesture === "point")
+                tool.cancel()
+            gesture = ""
+        }
         onWheel: (event) => {
             if (tool.mode === "")
                 orbit.zoom(event.angleDelta.y / 120)

@@ -101,6 +101,7 @@ QString resolveCollection(const Collections &collections, const QString &referen
 //       "parts": [ {"min": [..], "max": [..], "size": [..], "center": [..]} ],
 //       "material": {"color": "#b8bcc4", "metallic": 0, "roughness": 0.6, "emission": 0,
 //                    "transmission": 0, "ior": 1.5, "shading": "auto", "texture": null},
+//                    (and "clearcoat", "sheen", "subsurface" and their like where they are set)
 //       "sharesMeshWith": 3, "sharesMaterialWith": 3, (how many others; only when some do)
 //       "modifiers": [...as check writes them...],
 //       "animated": false, "keyFrames": [],

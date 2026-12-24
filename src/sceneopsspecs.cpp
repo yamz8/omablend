@@ -2,8 +2,10 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <algorithm>
 #include <utility>
 
+#include "curve.h"
 #include "attributes.h"
 #include "backend.h"
 #include "builtinimages.h"
@@ -29,7 +31,7 @@ Field objectsField() { return {"objects", Type::Refs, 0, 0, "several objects, in
 
 // The fields of an object's look, shared by add and set.
 QVector<Field> lookFields() {
-    return {
+    QVector<Field> fields{
         {"color", Type::Color, 0, 0, "a mesh's or a light's colour"},
         {"metallic", Type::Number, 0, 1, "mesh; default 0"},
         {"roughness", Type::Number, 0, 1, "mesh; default 0.6"},
@@ -57,6 +59,13 @@ QVector<Field> lookFields() {
         {"restOn", Type::Ref, 0, 0, "mesh: move along Y so its bottom touches the top of this object"},
         {"onFloor", Type::True, 0, 0, "mesh: move along Y so its bottom touches y = 0"},
     };
+    // The layers sit with the rest of the material, after what glass has.
+    qsizetype at = 1 + std::distance(fields.cbegin(), std::find_if(fields.cbegin(), fields.cend(), [](const Field &f) { return f.name == "ior"; }));
+    for (const LayerNumber &number : layerNumbers())
+        fields.insert(at++, {number.name, Type::Number, number.low, number.high, number.help});
+    for (const LayerColor &color : layerColors())
+        fields.insert(at++, {color.name, Type::Color, 0, 0, color.help});
+    return fields;
 }
 
 } // namespace
@@ -111,6 +120,35 @@ const QVector<OpSpec> &specs() {
                               {"twist", Type::Number, -36000, 36000, "degrees over the whole path"},
                               {"scales", Type::Sizes, 0, 0, "the section's size: [throughout], [start, end], or one a point"}}),
                       "{\"op\": \"sweep\", \"name\": \"Pipe\", \"radius\": 0.05, \"path\": [[0, 0, 0], [0, 1, 0], [1, 1, 0]]}"};
+        ops << OpSpec{"curve", "Add a curve with a thickness that stays a curve: pipes, cables, rails, handles to bend again later.",
+                      making({{"points", Type::CurvePoints, 0, 0,
+                               "required: what it goes through, smoothly; {\"at\": [x, y, z], \"corner\": true} bends sharply, "
+                               "\"in\" and \"out\" are handles from the point, \"size\" and \"tilt\" change the section there"},
+                              {"radius", Type::Number, Curve::minRadius, Curve::maxRadius, "a round section; default 0.1"},
+                              {"profile", Type::Points2, 3, 0, "instead: the section's outline, [x, y] across the path"},
+                              {"closed", Type::Bool, 0, 0, "join the end to the start; default false"},
+                              {"sides", Type::Whole, Curve::minSides, Curve::maxSides, "round a radius; default 16"},
+                              {"steps", Type::Whole, 1, Curve::maxSteps, "pieces each bend is drawn with; default 12"}}),
+                      "{\"op\": \"curve\", \"name\": \"Cable\", \"radius\": 0.02, \"points\": [[0, 0, 0], [0.5, 0.3, 0], [1, 0, 0.2]]}"};
+        ops << OpSpec{"editCurve", "Reshape a curve: all its points, its section, or one point.",
+                      {objectField(), objectsField(),
+                       {"point", Type::Index, 0, 0, "the point to change, counting from 0; -1 is the last"},
+                       {"insertAfter", Type::Index, 0, 0, "add a point halfway to the next, the path unchanged; or, with at, there"},
+                       {"remove", Type::True, 0, 0, "take the point away"},
+                       {"at", Type::Vec3, 0, 0, "where the point goes, in the object's own space"},
+                       {"corner", Type::Bool, 0, 0, "bend sharply there"},
+                       {"smooth", Type::True, 0, 0, "go smoothly through it, in place of a corner or handles"},
+                       {"in", Type::Vec3, 0, 0, "the handle before the point, measured from it"},
+                       {"out", Type::Vec3, 0, 0, "the handle after it"},
+                       {"size", Type::Number, 0, CurvePoint::maxSize, "how large the section is there; default 1"},
+                       {"tilt", Type::Number, -36000, 36000, "how far it is turned there, in degrees"},
+                       {"points", Type::CurvePoints, 0, 0, "all the points instead, as curve takes them"},
+                       {"radius", Type::Number, Curve::minRadius, Curve::maxRadius, "a round section"},
+                       {"profile", Type::Points2, 3, 0, "a section of its own"},
+                       {"closed", Type::Bool, 0, 0, "join the end to the start, or not"},
+                       {"sides", Type::Whole, Curve::minSides, Curve::maxSides, "round a radius"},
+                       {"steps", Type::Whole, 1, Curve::maxSteps, "pieces each bend is drawn with"}},
+                      "{\"op\": \"editCurve\", \"object\": \"Cable\", \"point\": 1, \"at\": [0.5, 0.6, 0]}"};
         ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX or OBJ file holds.",
                       {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
                        {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
@@ -368,6 +406,7 @@ QString typeText(const Field &field) {
     case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
     case Type::Points2: return "[[x, y], ...]";
     case Type::Points3: return "[[x, y, z], ...]";
+    case Type::CurvePoints: return "[[x, y, z] or {\"at\", \"corner\", \"in\", \"out\", \"size\", \"tilt\"}, ...]";
     case Type::Outlines: return "[[[x, y], ...], ...]";
     case Type::Sizes: return "[number, ...]";
     case Type::Faces: return sideNames().join("|") + " or [face, ...]";
@@ -431,7 +470,7 @@ bool normalise(QJsonObject *op, QString *why) {
     return true;
 }
 
-bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep"; }
+bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve"; }
 
 bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && !makesShape(op); }
 

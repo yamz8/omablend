@@ -1,6 +1,7 @@
 #include "gltfimport.h"
 
 #include "attributes.h"
+#include "gltflayers.h"
 #include "importimages.h"
 #include "importparts.h"
 #include "texcoords.h"
@@ -1029,6 +1030,7 @@ const Surface &Reader::surface(int index) {
             extensions.value("KHR_materials_transmission").toObject().value("transmissionFactor").toDouble(0), 0.0, 1.0));
         out.material.ior = float(std::clamp(extensions.value("KHR_materials_ior").toObject().value("ior").toDouble(SurfaceMaterial::defaultIor),
                                             double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
+        out.material.layers = gltfLayers(entry);
 
         // With an image that says where it glows, the factor alone would
         // light up the whole model.

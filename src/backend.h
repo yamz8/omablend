@@ -23,6 +23,7 @@
 #include "animation.h"
 #include "lights.h"
 #include "meshedit.h"
+#include "materiallayers.h"
 #include "meshes.h"
 #include "modifiers.h"
 #include "sceneindex.h"
@@ -48,6 +49,8 @@ struct SurfaceMaterial {
     float transmission = 0;
     float ior = defaultIor;
     Shading shading = Shading::Auto;
+    // A clear coat, a sheen and light under the skin (see materiallayers.h).
+    MaterialLayers layers;
     // An image on the surface (see texture.h); unset for none.
     SceneTexture texture;
 
@@ -55,7 +58,7 @@ struct SurfaceMaterial {
     bool operator==(const SurfaceMaterial &other) const {
         return metallic == other.metallic && roughness == other.roughness && emission == other.emission
             && transmission == other.transmission && ior == other.ior && shading == other.shading
-            && texture == other.texture;
+            && layers == other.layers && texture == other.texture;
     }
     bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
 };
@@ -243,6 +246,8 @@ struct SceneError {
 };
 
 // Where one object is put by a transform being dragged out.
+struct Curve;
+
 struct ObjectPlacement {
     int id = -1;
     QVector3D position, rotation, scale;
@@ -271,6 +276,7 @@ class Backend : public QAbstractListModel {
     // nothing selected. It notifies when the selection
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
+    Q_PROPERTY(QVariantMap curve READ curve NOTIFY curveChanged)
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
     // empty when the selection holds no mesh (only lights and cameras).
@@ -401,7 +407,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole, OutlinedRole };
+                ParentRole, ParentNameRole, TextureRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -460,12 +466,16 @@ public:
 
     bool editing() const { return m_editing; }
     QString elementMode() const;
-    ElementMode elementModeValue() const { return m_elementMode; }
+    // A curve's controls are chosen as vertices are.
+    ElementMode elementModeValue() const { return editCurve() ? VertexMode : m_elementMode; }
     QVariantMap editCounts() const;
     bool hasElements() const { return !m_elements.isEmpty(); }
     // The object in edit mode, or -1, and its mesh, or null.
     int editId() const { return m_editing ? m_selectedId : -1; }
     const SceneObject *editObject() const;
+    // The curve in edit mode, or null when it is a mesh, or nothing. What is
+    // chosen of it are controls (see curve.h), in elements().vertices.
+    const Curve *editCurve() const;
     const ElementSelection &elements() const { return m_elements; }
     // What the selection covers, whatever the element mode: the vertices
     // that a move moves, the edges drawn as selected, the faces tinted.
@@ -555,7 +565,10 @@ public:
     // or "emission"; metallic and roughness are held to 0 to 1 and emission
     // to 0 and up, and anything that isn't a number changes nothing.
     // shading is "auto", "flat" or "smooth".
+    // The fields of materiallayers.h go the same way, each number held to its
+    // own range, and the colours among them through setMaterialColor().
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
+    Q_INVOKABLE void setMaterialColor(const QList<int> &ids, const QString &field, const QColor &color);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
     // Textures (see texture.h), one undo step each and none when nothing
     // changes. setTexture() gives each listed mesh the texture as a file's
@@ -977,6 +990,31 @@ public:
     int addMesh(const PolyMesh &mesh);
     // Gives an object another shape, as one step.
     bool setMesh(int id, const PolyMesh &mesh);
+    // Makes the object's mesh from a curve (see curve.h), which it keeps, in one
+    // step; false when the curve makes none.
+    bool setCurve(int id, const Curve &curve);
+    // A curve being dragged out, as previewMesh() for a mesh; one that makes
+    // no shape is passed over.
+    void previewCurve(int id, const Curve &curve);
+    // The active object's curve for the window: its radius, sides, steps,
+    // closed, own (a section of its own), points, length and folds, and in edit
+    // mode how many points are chosen, and their size, tilt and corner. Empty
+    // for anything else.
+    QVariantMap curve() const;
+    // One step each, and false with none when there is nothing to do. A field
+    // is "radius", "sides", "steps" or, for the chosen points, "size" or
+    // "tilt".
+    Q_INVOKABLE bool setCurveValue(int id, const QString &field, double value);
+    Q_INVOKABLE bool toggleCurveClosed();
+    // The chosen points into corners, or smooth when all are corners already.
+    Q_INVOKABLE bool toggleCurveCorners();
+    // Puts a point on the piece after the one numbered, so far along it, or
+    // after the last (or before the first, when that is the one chosen) at a
+    // place of its own, and chooses it.
+    bool splitCurve(int point, float along);
+    bool extendCurve(const QVector3D &at);
+    // Forgets the curve, so that its mesh can be edited.
+    Q_INVOKABLE bool curveToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
     void addObjects(QVector<SceneObject> objects);
@@ -1006,6 +1044,7 @@ signals:
     void countChanged();
     void selectionChanged();
     void selectedChanged();
+    void curveChanged();
     void undoChanged();
     void dirtyChanged();
     void fileChanged();
@@ -1118,6 +1157,11 @@ private:
     void replaceAll(const QVector<SceneObject> &objects);
     void updateDirty(bool saved = false);
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
+    bool setEditedCurve(const Curve &curve, QSet<int> controls);
+    QSet<int> chosenPoints() const;
+    bool deleteCurvePoints();
+    bool splitChosenPieces();
+    bool extrudeCurve();
     void checkElements();
     void trimElements();
     void leaveEditIfGone();

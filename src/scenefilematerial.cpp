@@ -28,6 +28,9 @@ QJsonObject materialToJson(const QColor &color, const SurfaceMaterial &material)
         json.insert("transmission", shortest(material.transmission));
     if (material.ior != plain.ior)
         json.insert("ior", shortest(material.ior));
+    const QJsonObject layers = layersToJson(material.layers);
+    for (auto it = layers.begin(); it != layers.end(); ++it)
+        json.insert(it.key(), it.value());
     if (material.shading != plain.shading)
         json.insert("shading", shadingName(material.shading));
     if (material.texture.isSet())
@@ -65,6 +68,8 @@ bool materialFromJson(const QJsonObject &entry, QColor *color, SurfaceMaterial *
             return bad(range.field);
         *range.out = float(number);
     }
+    if (QString layer; !layersFromJson(entry, &material->layers, &layer))
+        return bad(layer);
     if (entry.contains("shading")
         && (!entry.value("shading").isString() || !shadingFromName(entry.value("shading").toString(), &material->shading)))
         return bad("shading");

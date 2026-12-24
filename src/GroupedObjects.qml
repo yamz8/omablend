@@ -29,6 +29,8 @@ Q3D.Node {
                 roughness: group.modelData.roughness
                 emission: grouped.glowOff ? 0 : group.modelData.emission
                 ior: group.modelData.ior
+                clearcoat: group.modelData.clearcoat
+                clearcoatRoughness: group.modelData.clearcoatRoughness
                 texture: group.modelData.texture
             }
             Q3D.Model {

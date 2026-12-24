@@ -57,6 +57,8 @@ QString colorName(const QColor &color) {
 namespace {
 
 QJsonObject meshToJson(const PolyMesh &mesh) {
+    if (mesh.curve)
+        return {{"curve", curveToJson(*mesh.curve)}};
     QJsonArray vertices, faces;
     for (const QVector3D &vertex : mesh.vertices)
         vertices << toArray(vertex);
@@ -80,6 +82,15 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         return false;
     };
     const QJsonObject object = value.toObject();
+    if (object.contains("curve")) {
+        if (object.size() > 1)
+            return fail("a curve makes its own mesh, so it stands alone, with no vertices or faces");
+        Curve curve;
+        if (!curveFromJson(object.value("curve"), &curve, why))
+            return false;
+        *mesh = curveMesh(curve);
+        return true;
+    }
     if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
         return fail("it needs vertices and faces, each a list");
     PolyMesh read;
@@ -457,6 +468,9 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             if (entry.contains("mesh"))
                 return bad("mesh");
             for (const char *field : {"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"})
+                if (entry.contains(field))
+                    return bad(field);
+            for (const QString &field : layerFields())
                 if (entry.contains(field))
                     return bad(field);
             object.scale = {1, 1, 1};
