@@ -1,0 +1,57 @@
+{
+  "name": "Along a curve",
+  "about": "Copies of the object that wears it, evenly along a curve: lamps on a road, beads on a string, sleepers under rails.",
+  "inputs": {
+    "curve": {
+      "object": true,
+      "about": "the curve they follow"
+    },
+    "every": {
+      "value": 1,
+      "least": 0.001,
+      "most": 10000,
+      "about": "how far apart, at most"
+    },
+    "size": {
+      "value": 1,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "of each"
+    },
+    "turn": {
+      "value": 0,
+      "least": -360,
+      "most": 360,
+      "about": "turns each round its own Y"
+    },
+    "twist": {
+      "value": 0,
+      "least": -36000,
+      "most": 36000,
+      "about": "turns each this much more than the last"
+    }
+  },
+  "nodes": {
+    "line": {
+      "node": "curve",
+      "input": "curve"
+    },
+    "spots": {
+      "node": "spread",
+      "along": "line",
+      "every": "every"
+    },
+    "row": {
+      "node": "copy",
+      "of": "base",
+      "on": "spots",
+      "size": "size",
+      "turn": [
+        0,
+        "turn + index * twist",
+        0
+      ]
+    }
+  },
+  "result": "row"
+}

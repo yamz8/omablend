@@ -9,6 +9,7 @@
 
 namespace {
 bool isCut(const Modifier &modifier) { return modifier.type == Modifier::Boolean; }
+bool usesOthers(const Modifier &modifier) { return !modifier.uses().isEmpty(); }
 
 // The place of `piece` in `object`'s own space, false when the object is
 // scaled to nothing. Worked out in doubles and put on a grid of a millionth of
@@ -53,15 +54,16 @@ bool placeWithin(const SceneObject &object, const SceneObject &piece, QMatrix4x4
 
 bool hasCuts(const QVector<SceneObject> &objects) {
     return std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) {
-        return std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), isCut);
+        return std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), usesOthers);
     });
 }
 
 QVector<QString> cutBy(const SceneObject &object) {
     QVector<QString> keys;
     for (const Modifier &modifier : object.modifiers)
-        if (isCut(modifier) && !keys.contains(modifier.with))
-            keys << modifier.with;
+        for (const QString &key : modifier.uses())
+            if (!keys.contains(key))
+                keys << key;
     return keys;
 }
 
@@ -71,15 +73,15 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
     const QVector<SceneObject> &list = std::as_const(*objects);
     QVector<int> cut;
     QHash<QString, int> rows;
-    QHash<QString, bool> tools; // By lasting id, whether it is seen as well.
+    QHash<QString, bool> tools; // By lasting id, whether it is seen.
     for (int row = 0; row < list.size(); ++row) {
         bool cuts = false;
         for (const Modifier &modifier : list[row].modifiers) {
-            if (!isCut(modifier))
-                continue;
-            cuts = true;
-            const auto known = tools.constFind(modifier.with);
-            tools.insert(modifier.with, modifier.keep && (known == tools.constEnd() || *known));
+            for (const QString &key : modifier.uses()) {
+                cuts = true;
+                const auto known = tools.constFind(key);
+                tools.insert(key, (modifier.keep || !isCut(modifier)) && (known == tools.constEnd() || *known));
+            }
         }
         if (cuts)
             cut << row;
@@ -114,11 +116,14 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
     const std::function<void(int)> settle = [&](int row) {
         state[row] = Under;
         QVector<ModifierPiece> pieces;
-        for (const Modifier &modifier : list[row].modifiers) {
-            if (!isCut(modifier) || !modifier.enabled
-                || std::any_of(pieces.cbegin(), pieces.cend(), [&](const ModifierPiece &one) { return one.key == modifier.with; }))
-                continue;
-            const int other = rows.value(modifier.with, -1);
+        QVector<QString> named;
+        for (const Modifier &modifier : list[row].modifiers)
+            if (modifier.enabled)
+                for (const QString &key : modifier.uses())
+                    if (!named.contains(key))
+                        named << key;
+        for (const QString &key : std::as_const(named)) {
+            const int other = rows.value(key, -1);
             if (other < 0 || other == row || !list[other].hasMesh())
                 continue;
             if (!cutBy(list[other]).isEmpty()) {
@@ -128,11 +133,13 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
                     settle(other);
             }
             ModifierPiece piece;
-            piece.key = modifier.with;
+            piece.key = key;
             piece.name = list[other].name;
             if (!placeWithin(list[row], list[other], &piece.into))
                 continue;
             piece.mesh = evaluatedMesh(list[other]);
+            // A recipe can follow the curve itself, whatever is done to its mesh.
+            piece.mesh.curve = list[other].mesh.curve;
             pieces << piece;
         }
         state[row] = Done;
@@ -189,11 +196,15 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects) {
     QHash<QString, QVector<QString>> uses = usesOf(*objects);
     for (int row = 0; row < objects->size(); ++row) {
         const SceneObject &object = std::as_const(*objects)[row];
+        const auto lost = [&](const QString &key) { return !solids.contains(key) || leadsBack(uses, object.key, key); };
         QVector<Modifier> kept;
-        for (const Modifier &modifier : object.modifiers)
-            if (!isCut(modifier) || (solids.contains(modifier.with) && !leadsBack(uses, object.key, modifier.with)))
-                kept << modifier;
-        if (kept.size() == object.modifiers.size())
+        for (Modifier modifier : object.modifiers) {
+            if (isCut(modifier) && lost(modifier.with))
+                continue;
+            modifier.objects.removeIf([&](const auto &entry) { return lost(entry.value()); });
+            kept << modifier;
+        }
+        if (kept == object.modifiers)
             continue;
         (*objects)[row].modifiers = kept;
         uses.insert(std::as_const(*objects)[row].key, cutBy(std::as_const(*objects)[row]));

@@ -28,7 +28,7 @@ QVariantMap Backend::shadowFit() const {
         QVariantMap lamps;
         for (auto it = fit.lamps.cbegin(); it != fit.lamps.cend(); ++it)
             lamps.insert(QString::number(it.key()), it.value());
-        m_shadowFit = {{"scale", fit.scale}, {"sun", fit.sun}, {"lamps", lamps}};
+        m_shadowFit = {{"scale", fit.scale}, {"sun", fit.sun}, {"sunMargin", fit.sunMargin}, {"lamps", lamps}};
         m_shadowFitValid = true;
     }
     return m_shadowFit;

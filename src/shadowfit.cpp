@@ -2,6 +2,7 @@
 
 #include <QMatrix4x4>
 #include <algorithm>
+#include <cmath>
 
 #include "backend.h"
 #include "modifiers.h"
@@ -11,6 +12,10 @@ double shadowShare(double reach) {
     if (!(reach > 0) || reach >= 4)
         return 1;
     return reach >= 1 ? reach * reach / 16 : reach / 16;
+}
+
+double shadowMargin(double reach) {
+    return std::isfinite(reach) ? std::clamp(reach / 30, 1.0, 8.0) : 1;
 }
 
 namespace {
@@ -75,7 +80,9 @@ ShadowFit fitShadows(const QVector<SceneObject> &shown, MeshBoxes *boxes) {
     if (middles.isEmpty())
         return fit;
     const QVector3D size = high - low;
-    fit.sun = shadowShare(std::max({size.x(), size.y(), size.z()}));
+    const double reach = std::max({size.x(), size.y(), size.z()});
+    fit.sun = shadowShare(reach);
+    fit.sunMargin = shadowMargin(reach);
     double least = 1;
     for (const SceneObject &object : shown) {
         if (!object.visible || !object.isLight() || object.kind == "sun")

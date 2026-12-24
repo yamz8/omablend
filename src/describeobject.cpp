@@ -58,6 +58,7 @@ QJsonArray attributesReport(const PolyMesh &mesh) {
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
     const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
+    const QStringList said = recipeTroubles(object);
     for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
         const Modifier &modifier = object.modifiers[i];
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
@@ -79,6 +80,24 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             entry.insert("keep", modifier.keep);
             if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
                 entry.insert("trouble", trouble);
+            break;
+        }
+        case Modifier::Recipe: {
+            entry.insert("recipe", modifier.recipe->name);
+            // Every input, as what it isn't given is what it can be given.
+            QJsonObject inputs;
+            for (const RecipeInput &input : modifier.recipe->inputs) {
+                if (input.kind == RecipeInput::Number) {
+                    inputs.insert(input.name, input.fitted(modifier.numbers.value(input.name, input.value)));
+                } else {
+                    const int with = rowWith(stored, modifier.objects.value(input.name));
+                    inputs.insert(input.name, with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
+                }
+            }
+            entry.insert("inputs", inputs);
+            entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
+            if (!said.value(i).isEmpty())
+                entry.insert("trouble", said[i]);
             break;
         }
         }

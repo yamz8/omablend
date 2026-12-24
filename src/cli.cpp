@@ -41,7 +41,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "render", "session", "skill", "variant", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -64,6 +64,7 @@ QString usage() {
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
+           "  recipe [<name>|<file>]       Shapes made from numbers: the ones there are, the nodes, or one of them whole\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
@@ -101,6 +102,17 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("with", modifier.with);
             entry.insert("keep", modifier.keep);
             break;
+        case Modifier::Recipe: {
+            entry.insert("recipe", modifier.recipe->name);
+            QJsonObject inputs;
+            for (auto it = modifier.numbers.cbegin(); it != modifier.numbers.cend(); ++it)
+                inputs.insert(it.key(), it.value());
+            for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
+                inputs.insert(it.key(), it.value());
+            entry.insert("inputs", inputs);
+            entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
+            break;
+        }
         }
         list << entry;
     }
@@ -132,6 +144,9 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Boolean:
             part = QString("%1 with #%2").arg(booleanName(modifier.how), modifier.with);
+            break;
+        case Modifier::Recipe:
+            part = QString("recipe \"%1\"").arg(modifier.recipe->name);
             break;
         }
         if (!modifier.enabled)
@@ -1178,6 +1193,8 @@ int runCli(const QStringList &arguments) {
         return sessionCommand(arguments);
     if (command == "skill")
         return skill(arguments);
+    if (command == "recipe")
+        return recipeCommand(arguments);
     if (command == "variant")
         return variantCommand(arguments);
     if (command == "help")

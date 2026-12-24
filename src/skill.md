@@ -272,6 +272,52 @@ Four legs of a table from one: a leg at `[1.1, 0.48, 0.6]` scaled
 then `{"type": "array", "count": 2, "offset": [0, 0, -1.2]}` stands at
 x = ±1.1, z = ±0.6.
 
+### Recipes: shapes made from numbers
+
+A `recipe` modifier makes the object's shape from a few numbers, and can be
+changed at any time: 14 steps instead of 12, a longer fence, other books.
+Reach for one whenever a thing repeats, follows a path, is strewn about, or
+the person may want to change its measures later. Prefer it to many objects or
+to a mesh worked out in a script.
+
+```json
+[{"op": "add", "kind": "cube", "name": "Stairs", "modifiers": [
+   {"type": "recipe", "recipe": "builtin:stairs", "inputs": {"steps": 14, "width": 1.2}}]},
+ {"op": "modifier", "object": "Stairs", "index": 0, "inputs": {"rail": 0}}]
+```
+
+- `omablend recipe` lists those Omablend comes with and their inputs: stairs,
+  spiral stairs, fences, a bookcase, books, bricks, a curtain, cushions, a
+  window, gears and knurls, copies in a circle, marks round a
+  dial, things scattered over a surface or set along a curve.
+  `omablend recipe stairs` prints one whole, to start your own from.
+- `omablend recipe --nodes` lists every node, field and function. Read it
+  before writing a recipe. `omablend recipe mine.json` checks yours.
+- Every number can be a formula: `"index * run"`,
+  `"if(index % 5, 0.01, 0.02)"`, `"0.8 + 0.2 * random(index)"`.
+- The object's own mesh is `base` in the recipe; one that doesn't use it makes
+  its shape from nothing, so any kind will do. Leave the object's scale at 1,
+  or everything the recipe makes is scaled by it.
+- An input can be another object, given by name or index: the ground stones
+  lie on, the curve a fence follows. Move or reshape that one, and the shape
+  follows. It stays visible; hide it with `"visible": false` if it is only a
+  guide.
+- One object has one material. To give parts of a recipe their own, have two
+  objects wear it with the same inputs and set `shows` to another node on
+  each: `"shows": "case"` and `"shows": "books"`.
+- A recipe written whole in an operation belongs to the scene by its name.
+  Another object wears it by that name, and the `recipe` operation changes it
+  for all of them at once.
+- One that can't be made leaves the object's mesh as it was, and says why in
+  the result's `trouble` and in `describe`.
+
+In the file each recipe is written once, in `"recipes"`, by name:
+
+```json
+"recipes": {"Posts": {"inputs": {"count": 5}, "nodes": {...}, "result": "posts"}},
+"objects": [{..., "modifiers": [{"type": "recipe", "recipe": "Posts", "inputs": {"count": 9}}]}]
+```
+
 ### Lights, cameras and the render
 
 Objects of kind `sun`, `point` and `spot` are lights and `camera` is a
@@ -938,11 +984,14 @@ degrees):
   the scene; when it is refused, change the edit. Remove a rule, or take one
   that must hold away, only when the person wants it gone.
 - `modifier`: add one with `type` and its fields (mirror `axes`; array
-  `count`, `offset`; subdivision `levels`; boolean `with`, `how`, `keep`);
+  `count`, `offset`; subdivision `levels`; boolean `with`, `how`, `keep`;
+  recipe `recipe`, `inputs`, `shows`);
   change one with `index` (-1 is the last) and any of those or `enabled`; or
   `index` with `"remove": true` or `"apply": true`. A boolean that does
   nothing is told in the result's `trouble`. Applying one removes the object
   it cut by, told in `removedWithIt`, unless that is kept or used elsewhere.
+- `recipe`: `recipe`, the whole of one, takes the place of the recipe of that
+  name on every object that wears it, each keeping its own inputs.
 - `key`: `object(s)`, `channel`, then `frame` (plus `value` and `ease`) or
   `keys`: [{"frame", "value", "ease"}, ...]. A key without a value keeps what
   the object shows there. This is the only operation that starts animation.

@@ -1,0 +1,79 @@
+{
+  "name": "Books",
+  "about": "A row of books standing on y = 0 along X, each of its own size, some leaning.",
+  "inputs": {
+    "count": {
+      "value": 14,
+      "least": 1,
+      "most": 2000,
+      "about": "how many",
+      "whole": true
+    },
+    "height": {
+      "value": 0.24,
+      "least": 0.01,
+      "most": 10,
+      "about": "of the tallest"
+    },
+    "depth": {
+      "value": 0.17,
+      "least": 0.01,
+      "most": 10,
+      "about": "from spine to edge"
+    },
+    "thickness": {
+      "value": 0.035,
+      "least": 0.002,
+      "most": 5,
+      "about": "of the thickest"
+    },
+    "uneven": {
+      "value": 0.35,
+      "least": 0,
+      "most": 0.9,
+      "about": "how much they differ"
+    },
+    "seed": {
+      "value": 0,
+      "least": 0,
+      "most": 1000000.0,
+      "about": "another number gives other books",
+      "whole": true
+    }
+  },
+  "nodes": {
+    "book": {
+      "node": "cube",
+      "at": [
+        0,
+        0.5,
+        0
+      ]
+    },
+    "row": {
+      "node": "places",
+      "count": "count",
+      "at": [
+        "(index - (count - 1) / 2) * thickness",
+        0,
+        0
+      ]
+    },
+    "books": {
+      "node": "copy",
+      "of": "book",
+      "on": "row",
+      "size": [
+        "thickness * (1 - uneven * random(index, seed, 1)) * 0.98",
+        "height * (1 - uneven * 0.6 * random(index, seed, 2))",
+        "depth * (1 - uneven * 0.3 * random(index, seed, 3))"
+      ],
+      "move": [
+        0,
+        0,
+        "0.01 * random(index, seed, 4)"
+      ]
+    }
+  },
+  "result": "books"
+}

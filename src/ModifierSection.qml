@@ -4,11 +4,11 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The active object's modifiers in the properties panel, for an object with
-// a mesh: a way to add a mirror, an array, a subdivision or a boolean, then a card for
+// a mesh: a way to add a mirror, an array, a subdivision, a boolean or a recipe, then a card for
 // each, first to last, with a switch to turn it off and on, Apply (bake it,
 // and those before it, into the mesh) and Remove, and its settings: a
 // mirror's axes, an array's count and offset, a subdivision's levels, what a
-// boolean does and with which object. Every
+// boolean does and with which object, a recipe's inputs. Every
 // change is one undo step. Numbers are
 // typed in the user's locale and commit on Return or on leaving the field,
 // Up and Down nudging them first, Escape putting them back. Tab reaches
@@ -130,6 +130,27 @@ ColumnLayout {
             enabled: backend.selectedCount > 1
             onActivated: backend.cutSelected("difference")
         }
+        PanelButton {
+            objectName: "addRecipe"
+            text: qsTr("+ Recipe")
+            onActivated: recipeMenu.popup(this, 0, height)
+            Menu {
+                id: recipeMenu
+                objectName: "recipeMenu"
+                onClosed: section.keyHome.forceActiveFocus()
+                Repeater {
+                    model: backend.builtinRecipes
+                    delegate: MenuItem {
+                        required property var modelData
+                        objectName: "recipe_" + modelData.key
+                        implicitHeight: 28
+                        font.pixelSize: 12
+                        text: modelData.name
+                        onTriggered: backend.addBuiltinRecipe(section.selected.id, modelData.key)
+                    }
+                }
+            }
+        }
     }
 
     Repeater {
@@ -143,6 +164,7 @@ ColumnLayout {
             readonly property bool array: modifier.type === "array"
             readonly property bool subdivision: modifier.type === "subdivision"
             readonly property bool combines: modifier.type === "boolean"
+            readonly property bool recipe: modifier.type === "recipe"
             readonly property string trouble: modifier.trouble !== undefined ? modifier.trouble : ""
             objectName: "modifier" + index
             Layout.fillWidth: true
@@ -175,7 +197,7 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         Layout.leftMargin: 2
-                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : qsTr("Subdivision")
+                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : card.recipe ? card.modifier.recipe : qsTr("Subdivision")
                         elide: Text.ElideRight
                         font.pixelSize: 13
                         font.bold: true
@@ -326,6 +348,70 @@ ColumnLayout {
                         text: qsTr("Shown")
                         on: card.modifier.keep === true
                         onActivated: backend.setBooleanKeep(section.selected.id, card.index, !on)
+                    }
+                }
+                // A recipe's inputs, by name: a number, or the object it is
+                // made with, which is the other one selected.
+                Repeater {
+                    model: card.recipe && card.modifier.inputs !== undefined ? card.modifier.inputs.length : 0
+                    delegate: RowLayout {
+                        id: inputRow
+                        required property int index
+                        readonly property var input: card.modifier.inputs !== undefined && card.modifier.inputs[index] !== undefined
+                            ? card.modifier.inputs[index] : ({})
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Label {
+                            Layout.fillWidth: true
+                            text: inputRow.input.name !== undefined ? inputRow.input.name.replace(/_/g, " ") : ""
+                            elide: Text.ElideRight
+                            font.pixelSize: 12
+                            HoverHandler { id: inputHover }
+                            ToolTip.visible: inputHover.hovered && inputRow.input.about !== undefined && inputRow.input.about !== ""
+                            ToolTip.text: inputRow.input.about !== undefined ? inputRow.input.about : ""
+                            ToolTip.delay: 500
+                        }
+                        PropertyField {
+                            objectName: "modifier" + card.index + "Input_" + inputRow.input.name
+                            Layout.preferredWidth: 84
+                            visible: inputRow.input.object !== true
+                            keyHome: section.keyHome
+                            horizontalAlignment: TextInput.AlignRight
+                            readonly property int decimals: inputRow.input.whole === true ? 0 : 3
+                            shown: inputRow.input.value !== undefined ? section.format(inputRow.input.value, decimals, translator.language) : ""
+                            onCommit: (id, text) => {
+                                const value = section.parse(text)
+                                if (!isNaN(value))
+                                    backend.setRecipeNumber(id, card.index, inputRow.input.name, value)
+                            }
+                            // By one, or by a tenth of what it is.
+                            function nudge(by) {
+                                const typed = section.parse(text)
+                                const from = isNaN(typed) ? inputRow.input.value : typed
+                                const step = inputRow.input.whole ? 1 : Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(from), 0.01)))) / 10
+                                text = section.format(Math.max(inputRow.input.least, Math.min(inputRow.input.most, from + by * step)),
+                                                      decimals, translator.language)
+                            }
+                            Keys.onUpPressed: nudge(1)
+                            Keys.onDownPressed: nudge(-1)
+                        }
+                        PanelButton {
+                            objectName: "modifier" + card.index + "Input_" + inputRow.input.name + "Object"
+                            Layout.preferredWidth: 120
+                            visible: inputRow.input.object === true
+                            text: inputRow.input.withName ? inputRow.input.withName : qsTr("Use selected")
+                            Accessible.name: inputRow.input.withName ? qsTr("Select %1").arg(text) : text
+                            enabled: inputRow.input.withId >= 0 || backend.selectedCount > 1
+                            // Selects what it has, and with another object
+                            // selected takes that one.
+                            onActivated: {
+                                section.keyHome.forceActiveFocus()
+                                if (backend.selectedCount > 1)
+                                    backend.useSelectedInRecipe(card.index, inputRow.input.name)
+                                else
+                                    backend.select(inputRow.input.withId)
+                            }
+                        }
                     }
                 }
                 Label {

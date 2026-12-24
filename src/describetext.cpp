@@ -213,6 +213,15 @@ QString describeText(const QJsonObject &d) {
                     if (mod.contains("trouble"))
                         text += " (does nothing: " + mod.value("trouble").toString() + ")";
                 }
+                else if (text == "recipe") {
+                    QStringList given;
+                    const QJsonObject inputs = mod.value("inputs").toObject();
+                    for (auto it = inputs.begin(); it != inputs.end(); ++it)
+                        given << it.key() + ' ' + (it.value().isDouble() ? QString::number(it.value().toDouble()) : it.value().isNull() ? QString("none") : refText(it.value()));
+                    text += QString(" \"%1\" (%2)").arg(mod.value("recipe").toString(), given.join(", "));
+                    if (mod.contains("trouble"))
+                        text += " (does nothing: " + mod.value("trouble").toString() + ")";
+                }
                 else if (text == "mirror") {
                     const QJsonArray axes = mod.value("axes").toArray();
                     for (int a = 0; a < 3; ++a)

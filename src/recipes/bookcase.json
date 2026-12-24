@@ -1,0 +1,170 @@
+{
+  "name": "Bookcase",
+  "about": "A bookcase with books on its shelves, its back toward -Z. Show \"case\" or \"books\" alone to give each a material of its own.",
+  "inputs": {
+    "width": {
+      "value": 0.9,
+      "least": 0.1,
+      "most": 50,
+      "about": "outside, along X"
+    },
+    "height": {
+      "value": 1.9,
+      "least": 0.1,
+      "most": 50,
+      "about": "outside"
+    },
+    "depth": {
+      "value": 0.3,
+      "least": 0.05,
+      "most": 10,
+      "about": "outside, along Z"
+    },
+    "shelves": {
+      "value": 5,
+      "least": 1,
+      "most": 50,
+      "about": "how many spaces, one above the other",
+      "whole": true
+    },
+    "board": {
+      "value": 0.022,
+      "least": 0.002,
+      "most": 0.5,
+      "about": "how thick the boards are"
+    },
+    "full": {
+      "value": 0.75,
+      "least": 0,
+      "most": 1,
+      "about": "how much of it has books"
+    },
+    "seed": {
+      "value": 0,
+      "least": 0,
+      "most": 1000000.0,
+      "about": "another number gives other books",
+      "whole": true
+    }
+  },
+  "nodes": {
+    "inside": {
+      "node": "number",
+      "value": "width - 2 * board"
+    },
+    "space": {
+      "node": "number",
+      "value": "(height - board) / shelves"
+    },
+    "side": {
+      "node": "cube",
+      "size": [
+        "board",
+        "height",
+        "depth"
+      ],
+      "at": [
+        "(width - board) / 2",
+        "height / 2",
+        0
+      ]
+    },
+    "sides": {
+      "node": "mirror",
+      "of": "side",
+      "axis": "x"
+    },
+    "back": {
+      "node": "cube",
+      "size": [
+        "inside",
+        "height",
+        "board / 2"
+      ],
+      "at": [
+        0,
+        "height / 2",
+        "board / 4 - depth / 2"
+      ]
+    },
+    "shelf": {
+      "node": "cube",
+      "size": [
+        "inside",
+        "board",
+        "depth - board / 2"
+      ],
+      "at": [
+        0,
+        "board / 2",
+        "board / 4"
+      ]
+    },
+    "levels": {
+      "node": "places",
+      "count": "shelves + 1",
+      "at": [
+        0,
+        "index * space",
+        0
+      ]
+    },
+    "boards": {
+      "node": "copy",
+      "of": "shelf",
+      "on": "levels"
+    },
+    "case": {
+      "node": "join",
+      "of": [
+        "sides",
+        "back",
+        "boards"
+      ]
+    },
+    "across": {
+      "node": "number",
+      "value": "max(1, floor(inside / 0.034))"
+    },
+    "spots": {
+      "node": "places",
+      "count": "across * shelves",
+      "at": [
+        "(index % across + 0.5) * inside / across - inside / 2",
+        "floor(index / across) * space + board",
+        "board / 2"
+      ]
+    },
+    "filled": {
+      "node": "keep",
+      "of": "spots",
+      "where": "noise(index % across / 6, floor(index / across) * 7.3 + seed) * 0.5 + 0.5 < full"
+    },
+    "book": {
+      "node": "cube",
+      "at": [
+        0,
+        0.5,
+        0
+      ]
+    },
+    "books": {
+      "node": "copy",
+      "of": "book",
+      "on": "filled",
+      "size": [
+        "inside / across * (0.6 + 0.38 * random(x, y, seed))",
+        "(space - board) * (0.62 + 0.3 * random(x, y, seed + 0.5))",
+        "depth * (0.6 + 0.15 * random(y, x, seed))"
+      ]
+    },
+    "bookcase": {
+      "node": "join",
+      "of": [
+        "case",
+        "books"
+      ]
+    }
+  },
+  "result": "bookcase"
+}

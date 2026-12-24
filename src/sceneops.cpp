@@ -575,9 +575,9 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
         const QVector<Modifier> modifiers = run.object(copy).modifiers;
-        // Most are cut by nothing, and looking for thousands of copies among
+        // Most are made with no other object, and looking for thousands of copies among
         // as many rounds takes minutes.
-        if (std::none_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.type == Modifier::Boolean; }))
+        if (std::none_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return !one.uses().isEmpty(); }))
             continue;
         for (const QHash<QString, QString> &made : std::as_const(copies)) {
             if (std::find(made.cbegin(), made.cend(), run.object(copy).key) == made.cend())
@@ -585,6 +585,10 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
             for (int i = 0; i < modifiers.size(); ++i)
                 if (const QString key = made.value(modifiers[i].with); modifiers[i].type == Modifier::Boolean && !key.isEmpty())
                     backend.setBooleanWith(copy, i, backend.withKey(key));
+            for (int i = 0; i < modifiers.size(); ++i)
+                for (auto it = modifiers[i].objects.cbegin(); it != modifiers[i].objects.cend(); ++it)
+                    if (const QString key = made.value(it.value()); !key.isEmpty())
+                        backend.setRecipeObject(copy, i, it.key(), backend.withKey(key));
         }
     }
     return true;
@@ -655,6 +659,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "scene")
         return applyScene(run, op, outcome, error);
+    if (name == "recipe")
+        return applyRecipeOp(run, op, outcome, error);
     if (name == "rule")
         return applyRule(run, op, outcome, error);
     if (name == "collection")

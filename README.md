@@ -39,6 +39,9 @@ It does:
   after every change, yours or an agent's.
 - Mirror, Array, Subdivision and Boolean modifiers, which repeat, smooth, cut
   or join a mesh without changing it: move a window and its hole goes along.
+- Recipes: stairs, fences, bookshelves, brick walls, things scattered over the
+  ground or set along a curve, each made from a few numbers you can change at
+  any time, and new ones from nodes and formulas that you or an agent write.
 - Materials: colour, metallic, roughness, emission, glass, a clear coat, the
   sheen of cloth, light under the surface as in skin and wax, and flat, smooth
   or automatic shading.
@@ -166,7 +169,7 @@ changes before your eyes.
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array, a
-Subdivision or a Boolean to the active object, and shows each as a card,
+Subdivision, a Boolean or a Recipe to the active object, and shows each as a card,
 applied first to last. They change what is drawn, picked, rendered and exported, not the
 object's own mesh, which edit mode goes on editing: an edit shows in every
 copy at once.
@@ -188,6 +191,11 @@ copy at once.
   and the cut follows as you drag. They go along with the object they shape,
   and are neither rendered nor exported unless Shown is on. A cut that can't
   be made says why on its card.
+- **Recipe** makes the shape from numbers: 14 steps instead of 12, a longer
+  fence. Pick one from the menu and its numbers are on the card. Some follow
+  another object, such as the curve a fence runs along: select that one too
+  and press its button. `omablend recipe` lists those there are, and
+  `omablend recipe --nodes` what to write your own from.
 
 The switch on a card turns a modifier off and on; Apply bakes it, with any
 before it, into the mesh; Remove drops it. Each is a step to undo. Arrays
@@ -387,6 +395,7 @@ omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.
 omablend render scene.omablend shot.mp4        # the animation as an H.264 MP4 (ffmpeg)
 omablend render scene.omablend out.png --traced --passes   # and out.exr: depth, normals, ids ...
 omablend pixel out.exr 320,180                 # which object is at a pixel, and where in the scene
+omablend recipe                                # shapes made from numbers; --nodes: what they are written from
 omablend skill install                         # the skill for coding agents
 ```
 
