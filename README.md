@@ -141,6 +141,12 @@ side, and `omablend variant take room.omablend cosy` brings one back, or with
 each side alone changed is kept, and where both changed one thing it asks.
 `omablend variant --help` has the rest.
 
+In the window `V` shows the scene and its variants side by side, all seen from
+one eye that a drag in any of them turns. `←` and `→` choose one, `↑`, `↓` and
+`Space` leave out what you don't want of it, and `Return` takes it as one step,
+which `B` then shows before and after. A variant an agent is still working on
+changes before your eyes.
+
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array or a
@@ -216,6 +222,7 @@ edit mode, which holds the frame still.
 | `Alt+H` | Show every object |
 | `M` | Put the selection in a collection |
 | `K` | Have the scene keep something as it is |
+| `V` | Compare the scene's variants and take from them |
 | `B` | See the scene as it was before an agent's change, or after |
 | `Shift+B` | Dismiss an agent's change |
 | `Ctrl+P` | Parent the selection to the active object |

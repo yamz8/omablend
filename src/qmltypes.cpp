@@ -12,6 +12,7 @@
 #include "studioprobe.h"
 #include "meshgeometry.h"
 #include "transformtool.h"
+#include "variantboard.h"
 #include "viewportgeometry.h"
 
 void registerQmlTypes() {
@@ -33,5 +34,6 @@ void registerQmlTypes() {
     qmlRegisterType<OrbitCamera>("Omablend", 1, 0, "OrbitCamera");
     qmlRegisterType<TransformTool>("Omablend", 1, 0, "TransformTool");
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
+    qmlRegisterType<VariantBoard>("Omablend", 1, 0, "VariantBoard");
     qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");
 }

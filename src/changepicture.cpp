@@ -128,6 +128,37 @@ QVector<ChangeMark> changeMarks(const QJsonObject &diff, const QVector<SceneObje
     return marks;
 }
 
+QVariantList changeItems(const QJsonObject &diff, const QVector<SceneObject> &before, const QVector<SceneObject> &after, int most) {
+    const char *kinds[] = {"added", "removed", "changed"};
+    QJsonObject first;
+    int room = most;
+    for (const char *kind : kinds) {
+        const QJsonArray all = diff.value(QLatin1String(kind)).toArray();
+        QJsonArray some;
+        for (qsizetype i = 0; i < all.size() && room > 0; ++i, --room)
+            some << all[i];
+        first.insert(QLatin1String(kind), some);
+    }
+    const auto boxOf = [](const LookBox &box) {
+        return box.empty ? QVariant() : QVariant(QVariantMap{{"center", box.center()}, {"size", box.size()}});
+    };
+    const QVector<ChangeMark> marks = changeMarks(first, before, after);
+    QVariantList items;
+    for (const char *kind : kinds)
+        for (const QJsonValue &value : first.value(QLatin1String(kind)).toArray()) {
+            const ChangeMark &mark = marks[items.size()];
+            items << QVariantMap{{"key", value.toObject().value("id").toString()},
+                                 {"name", mark.name},
+                                 {"how", QLatin1String(kind)},
+                                 {"deeds", value.toObject().value("how").toArray().toVariantList()},
+                                 {"moved", !mark.before.empty && !mark.after.empty
+                                               && (mark.before.min - mark.after.min).length() + (mark.before.max - mark.after.max).length() > 1e-4f},
+                                 {"old", boxOf(mark.before)},
+                                 {"now", boxOf(mark.after)}};
+        }
+    return items;
+}
+
 LookBox changeBounds(const QVector<ChangeMark> &marks, const LookBox &scenes) {
     LookBox box;
     for (const ChangeMark &mark : marks) {

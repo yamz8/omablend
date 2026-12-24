@@ -20,35 +20,7 @@ Rectangle {
     readonly property int count: shown ? change.added + change.removed + change.changed : 0
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
-    // The same in the pictures of a change; see changepicture.cpp.
-    function colorOf(how) { return how === "added" ? "#9ece6a" : how === "removed" ? "#f7768e" : "#e0af68" }
-    function deed(name) {
-        switch (name) {
-        case "moved": return qsTr("moved")
-        case "turned": return qsTr("turned")
-        case "scaled": return qsTr("scaled")
-        case "reshaped": return qsTr("reshaped")
-        case "renamed": return qsTr("renamed")
-        case "recoloured": return qsTr("recoloured")
-        case "changed the material of": case "changed the texture of": return qsTr("material")
-        case "showed": return qsTr("shown")
-        case "hid": return qsTr("hidden")
-        case "changed the light of": return qsTr("light")
-        case "changed the lens of": return qsTr("lens")
-        case "relinked": return qsTr("new parent")
-        case "regrouped": return qsTr("new collection")
-        case "changed the modifiers of": return qsTr("modifiers")
-        case "changed the animation of": return qsTr("animation")
-        }
-        return qsTr("changed")
-    }
-    function deeds(item) {
-        if (item.how === "added")
-            return qsTr("added")
-        if (item.how === "removed")
-            return qsTr("removed")
-        return item.deeds.map(deed).filter((d, i, all) => all.indexOf(d) === i).join(", ")
-    }
+    ChangeWords { id: words }
     readonly property string others: {
         if (!shown)
             return ""
@@ -111,7 +83,7 @@ Rectangle {
                     width: 8
                     height: 8
                     radius: 2
-                    color: card.colorOf(row.modelData.how)
+                    color: words.colorOf(row.modelData.how)
                 }
                 Label {
                     id: name
@@ -132,7 +104,7 @@ Rectangle {
                     elide: Text.ElideRight
                     font.pixelSize: 12
                     color: card.muted
-                    text: card.deeds(row.modelData)
+                    text: words.deeds(row.modelData)
                 }
                 MouseArea {
                     anchors.fill: parent

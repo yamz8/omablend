@@ -206,6 +206,19 @@ bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &
     return true;
 }
 
+bool takeInWindow(const OpenVariant &variant, Backend *window, const TakeOptions &options, QJsonObject *result) {
+    Backend copy;
+    copy.keepNoHistory();
+    copy.startFrom(*window);
+    if (!takeVariant(variant, &copy, options, result))
+        return false;
+    const bool clean = !window->dirty() && !window->changedOnDisk();
+    window->takeFrom(copy, 1);
+    rememberTaken(variant);
+    result->insert("saved", clean && window->save());
+    return true;
+}
+
 void rememberTaken(const OpenVariant &variant) {
     // Without it a later take may ask about what this one did; no more is lost.
     QString error;

@@ -861,6 +861,9 @@ omablend variant drop room.omablend cosy                   # to the trash
 - `variant update` brings the scene's later changes into the variant.
 - With the scene open in a window, taking is one step there, shown like any edit.
 
+The person can compare them live and choose with `V` in the window, also while
+you are still working on them.
+
 Offer variants when a request can be read several ways ("make it cosier"): make
 two or three, show the picture, and take what the person chooses.
 

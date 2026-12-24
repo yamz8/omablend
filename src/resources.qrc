@@ -21,6 +21,8 @@
         <file alias="TextureSection.qml">TextureSection.qml</file>
         <file alias="RuleList.qml">RuleList.qml</file>
         <file alias="ChangeCard.qml">ChangeCard.qml</file>
+        <file alias="ChangeWords.qml">ChangeWords.qml</file>
+        <file alias="VariantsView.qml">VariantsView.qml</file>
         <file alias="ObjectList.qml">ObjectList.qml</file>
         <file alias="GroupedObjects.qml">GroupedObjects.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
