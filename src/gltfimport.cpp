@@ -287,6 +287,9 @@ struct Accessor {
     }
 };
 
+// The most unreadable textures kept to tell of.
+constexpr int mostNamed = 200;
+
 // Which of a mesh's texture coordinates a material's images lie by, and how
 // KHR_texture_transform moves them there.
 struct Laying {
@@ -407,7 +410,9 @@ private:
     QVector<QPair<int, double>> m_intensities; // A light's row, and its strength in the file.
 
     struct {
-        QStringList textures; // Those that couldn't be read, and why.
+        // Those that couldn't be read, and why: only so many, as a file may
+        // name any number and each is looked for among the rest.
+        QStringList textures;
         QStringList maps;     // Kinds of image a surface here has none of.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
         bool colors = false, skins = false, morphs = false, animation = false, compressed = false,
@@ -1032,7 +1037,7 @@ QByteArray Reader::textureBytes(const QJsonObject &info, Laying *laying, QString
     };
     const auto gone = [&](const QString &which, const QString &why) {
         const QString said = which + " (" + why + ")";
-        if (!m_left.textures.contains(said))
+        if (m_left.textures.size() < mostNamed && !m_left.textures.contains(said))
             m_left.textures << said;
         return QByteArray();
     };
@@ -1109,7 +1114,7 @@ void Reader::readTextures(const QJsonObject &material, Surface *surface) {
     // An image can turn out to be none only when it is looked into.
     const auto gone = [&](const QString &name, const QString &why) {
         const QString said = name.left(60) + " (" + why + ")";
-        if (!m_left.textures.contains(said))
+        if (m_left.textures.size() < mostNamed && !m_left.textures.contains(said))
             m_left.textures << said;
     };
 
@@ -1508,7 +1513,7 @@ QStringList Reader::leftOut() const {
     if (!m_left.textures.isEmpty())
         out << QString("Textures that can't be read were left out: %1.")
                    .arg(m_left.textures.mid(0, 5).join(", ")
-                        + (m_left.textures.size() > 5 ? QString(" and %1 more").arg(m_left.textures.size() - 5) : QString()));
+                        + (m_left.textures.size() > 5 ? QString(" and %1%2 more").arg(m_left.textures.size() - 5).arg(m_left.textures.size() < mostNamed ? "" : " or") : QString()));
     if (!m_left.maps.isEmpty())
         out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
     if (m_left.metal)
