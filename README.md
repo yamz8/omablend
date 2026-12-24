@@ -22,6 +22,9 @@ It does:
 - Curves with a thickness, for pipes, cables, rails and frames: drag their
   points and handles at any time, make them thicker or twist them at a point,
   and cut with them.
+- Text made solid, for signs, titles and labels, which stays words that can be
+  changed: in any installed font, or in one that comes with Omablend and so
+  looks the same on every computer.
 - Exact amounts typed into any of them: `G` `X` `2` moves two units along X.
 - Solids cut out of, joined into or intersected with one another.
 - An agent beside you: `/` asks your Omarchy agent to change the scene, and
@@ -336,6 +339,12 @@ edit mode, which holds the frame still.
 `G`, `R`, `S`, `A` and the clicks work as on a mesh. "Make a mesh of it" in the
 panel gives it vertices, edges and faces to edit instead.
 
+### Editing text
+
+`Space`, then `T`, adds one, ready to be typed over, and `Tab` goes back to its
+words. `Return` starts a line, `Ctrl+Return` is done and `Esc` takes the typing
+back. The font, size, thickness and spacing are in the panel under the words.
+
 ### Scene
 
 | Key | Action |
@@ -406,6 +415,17 @@ out, and the import says so.
 ## Building and testing
 
 Omablend is C++ with Qt 6 (Quick, Quick Controls, Quick 3D) and CMake.
+
+Built with:
+
+- [Qt 6](https://www.qt.io): the window, and Qt Quick 3D for the 3D view.
+- [Embree](https://www.embree.org) and
+  [Open Image Denoise](https://www.openimagedenoise.org), for traced renders.
+  Without them Omablend builds all the same, and says so when asked for one.
+- [ffmpeg](https://ffmpeg.org), a program of its own, for videos.
+- [ufbx](https://github.com/ufbx/ufbx), in `third_party/ufbx`, to read FBX.
+- [Liberation Sans](https://github.com/liberationfonts), in `src/fonts`, the
+  font text has when it names none.
 
 ```sh
 bin/build                                 # into build/

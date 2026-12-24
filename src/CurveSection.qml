@@ -77,47 +77,6 @@ ColumnLayout {
         }
     }
 
-    // Reached by Tab alone, as the modifiers' are: a click leaves the
-    // keyboard with the viewport.
-    component PanelButton: Button {
-        id: button
-        readonly property bool holdsKeys: true
-        property bool on: false
-        signal activated()
-        focusPolicy: Qt.TabFocus
-        implicitHeight: 26
-        leftPadding: 8
-        rightPadding: 8
-        topPadding: 0
-        bottomPadding: 0
-        topInset: 0
-        bottomInset: 0
-        font.pixelSize: 12
-        contentItem: Label {
-            text: button.text
-            font: button.font
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            color: button.on ? theme.accentForeground : theme.foreground
-        }
-        background: Rectangle {
-            radius: Math.min(4, theme.radius)
-            color: button.on ? theme.accent
-                : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, button.down ? 0.14 : 0.06)
-            border.width: 1
-            border.color: button.activeFocus ? theme.accent : theme.colors.selection
-        }
-        onClicked: {
-            if (!activeFocus)
-                section.keyHome.forceActiveFocus()
-            activated()
-        }
-        Keys.onReturnPressed: clicked()
-        Keys.onEnterPressed: clicked()
-        Keys.onEscapePressed: section.keyHome.forceActiveFocus()
-    }
-
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
@@ -177,6 +136,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 6
         PanelButton {
+            keyHome: section.keyHome
             objectName: "curveCorner"
             visible: section.chosen > 0
             text: qsTr("Corner")
@@ -184,12 +144,14 @@ ColumnLayout {
             onActivated: backend.toggleCurveCorners()
         }
         PanelButton {
+            keyHome: section.keyHome
             objectName: "curveClosed"
             text: qsTr("Closed")
             on: section.curve.closed === true
             onActivated: backend.toggleCurveClosed()
         }
         PanelButton {
+            keyHome: section.keyHome
             objectName: "curveToMesh"
             text: qsTr("Make a mesh of it")
             onActivated: backend.curveToMesh(backend.selectedId)

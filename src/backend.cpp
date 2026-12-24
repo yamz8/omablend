@@ -10,6 +10,7 @@
 
 #include "backendparts.h"
 #include "curve.h"
+#include "text.h"
 #include "cuts.h"
 #include "filepicker.h"
 #include "heldimages.h"
@@ -1157,7 +1158,7 @@ void Backend::clearError() {
 
 int Backend::add(const QString &kind, const QVector3D &position) {
     const bool staged = isLightKind(kind) || isCameraKind(kind);
-    if (!meshKinds().contains(kind) && !staged && kind != "curve")
+    if (!meshKinds().contains(kind) && !staged && kind != "curve" && kind != "text")
         return -1;
     finishDrag();
     const Snapshot before = snapshot();
@@ -1176,6 +1177,14 @@ int Backend::add(const QString &kind, const QVector3D &position) {
             curve.points.last().at = at;
         }
         object.mesh = curveMesh(curve);
+    }
+    if (kind == "text") {
+        object.kind = importedKind;
+        Text text;
+        text.string = tr("Text");
+        object.mesh = textMesh(text);
+        // A primitive's place is its middle, half a unit up; text stands on its own.
+        object.position.setY(object.position.y() - 0.5f);
     }
     if (staged) {
         initialPlacement(kind, position, &object.position, &object.rotation);

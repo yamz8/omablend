@@ -171,6 +171,14 @@ QString describeText(const QJsonObject &d) {
                                curve.contains("radius") ? "radius " + num(curve.value("radius").toDouble())
                                                         : QString("a section of %1 corners").arg(curve.value("profileCorners").toInt()));
         }
+        if (o.contains("text")) {
+            const QJsonObject text = o.value("text").toObject();
+            const QString words = text.value("string").toString().simplified();
+            detail << QString("text \"%1\", size %2, %3 deep%4")
+                          .arg(words.size() > 60 ? words.left(59) + QChar(0x2026) : words, num(text.value("size").toDouble()),
+                               num(text.value("depth").toDouble()),
+                               text.contains("font") ? ", in " + text.value("font").toString() : QString());
+        }
         const QJsonArray attributes = o.value("attributes").toArray();
         if (o.contains("onlyShapes")) {
             QStringList names;
