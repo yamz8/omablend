@@ -74,7 +74,7 @@ Popup {
                 { keys: "Delete", action: qsTr("Remove the selection") },
                 { keys: "↓", action: qsTr("Select the next object") },
                 { keys: "↑", action: qsTr("Select the previous object") },
-                { keys: "Tab", action: qsTr("Edit the active object's mesh") },
+                { keys: "Tab", action: qsTr("Edit the active object's mesh or curve") },
                 { keys: "F2", action: qsTr("Rename the active object") },
                 { keys: qsTr("Click"), action: qsTr("Select an object") },
                 { keys: qsTr("Shift+click"), action: qsTr("Add or remove an object") },
@@ -178,6 +178,19 @@ Popup {
                 { keys: "M", action: qsTr("Mark the selected edges as seams, or unmark them") },
                 { keys: "U", action: qsTr("Unwrap the mesh for its texture") },
                 { keys: qsTr("X, Delete"), action: qsTr("Delete the selection") }
+            ]
+        },
+        {
+            title: qsTr("Editing a curve"),
+            keys: [
+                { keys: qsTr("Drag"), action: qsTr("Move a point or a handle") },
+                { keys: qsTr("Ctrl+click"), action: qsTr("Add a point on the curve, or after its end") },
+                { keys: "E", action: qsTr("Extend the selected end") },
+                { keys: "W", action: qsTr("Add points between the selected ones") },
+                { keys: "V", action: qsTr("Make a corner, or smooth again") },
+                { keys: "C", action: qsTr("Join the ends, or part them") },
+                { keys: "Alt+S", action: qsTr("Change the thickness at the selected points") },
+                { keys: "Ctrl+T", action: qsTr("Twist the curve at the selected points") }
             ]
         },
         {

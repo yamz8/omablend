@@ -19,6 +19,9 @@ It does:
   polygon mesh.
 - Edit mode on vertices, edges and faces: move, rotate, scale, extrude,
   inset, bevel, loop cut, subdivide, delete.
+- Curves with a thickness, for pipes, cables, rails and frames: drag their
+  points and handles at any time, make them thicker or twist them at a point,
+  and cut with them.
 - Exact amounts typed into any of them: `G` `X` `2` moves two units along X.
 - Solids cut out of, joined into or intersected with one another.
 - An agent beside you: `/` asks your Omarchy agent to change the scene, and
@@ -51,10 +54,9 @@ It does:
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do bevels as modifiers, skeletal animation, curve
-editing or sculpting, and traced renders are made from the command line,
-not yet in the window. Where it is going is in
-[docs/roadmap.md](docs/roadmap.md).
+It doesn't do bevels as modifiers, skeletal animation or sculpting, and traced
+renders are made from the command line, not yet in the window. Where it is
+going is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 
@@ -310,6 +312,25 @@ edit mode, which holds the frame still.
 | `Ctrl+R` | Cut a loop across the edge under the pointer (`↑` `↓`, the wheel or a number say how many) |
 | `W` | Subdivide the selected faces |
 | `X`, `Delete` | Delete the selection |
+
+### Editing a curve
+
+`Space`, then `C`, adds one, and `Tab` edits its points.
+
+| Key | Action |
+| --- | --- |
+| Drag | Move a point or a handle |
+| `Ctrl`+click | Add a point on the curve, or after its end |
+| `E` | Extend the selected end |
+| `W` | Add points between the selected ones |
+| `V` | Make a corner, or smooth again |
+| `C` | Join the ends, or part them |
+| `Alt+S` | Change the thickness at the selected points |
+| `Ctrl+T` | Twist the curve at the selected points |
+| `X`, `Delete` | Delete the selected points, or make a selected handle's point smooth |
+
+`G`, `R`, `S`, `A` and the clicks work as on a mesh. "Make a mesh of it" in the
+panel gives it vertices, edges and faces to edit instead.
 
 ### Scene
 

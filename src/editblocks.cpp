@@ -113,7 +113,8 @@ bool EditBlocks::wantedFor(const PolyMesh &mesh, bool vertices) {
 // anew when it has other faces.
 void EditBlocks::follow() {
     const SceneObject *object = m_backend ? m_backend->editObject() : nullptr;
-    const PolyMesh mesh = object ? object->mesh : PolyMesh();
+    // A curve shows its points instead.
+    const PolyMesh mesh = object && !object->mesh.curve ? object->mesh : PolyMesh();
     const bool same = !m_blocks.isEmpty() && mesh.vertices.size() == m_mesh.vertices.size() && mesh.faces == m_mesh.faces;
     if (!object || !wantedFor(mesh, m_backend->elementModeValue() == Backend::VertexMode)) {
         if (!m_blocks.isEmpty()) {

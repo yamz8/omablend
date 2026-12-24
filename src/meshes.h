@@ -8,8 +8,10 @@
 #include <QVector>
 
 #include <array>
+#include <memory>
 
 #include "attribute.h"
+#include "curve.h"
 #include "facelist.h"
 
 // An object's own shape: welded vertices and polygon faces. Each face lists
@@ -23,9 +25,15 @@ struct PolyMesh {
     FaceList faces;
     // Named values kept with it (see attributes.h).
     QVector<Attribute> attributes;
+    // The curve it was made from (see curve.h), or none. What changes the
+    // mesh in any other way than by its curve makes it a plain one.
+    std::shared_ptr<const Curve> curve;
 
     bool isEmpty() const { return faces.isEmpty(); }
-    bool operator==(const PolyMesh &other) const { return vertices == other.vertices && faces == other.faces && attributes == other.attributes; }
+    bool operator==(const PolyMesh &other) const {
+        return vertices == other.vertices && faces == other.faces && attributes == other.attributes
+            && (curve == other.curve || (curve && other.curve && *curve == *other.curve));
+    }
     bool operator!=(const PolyMesh &other) const { return !(*this == other); }
 };
 Q_DECLARE_METATYPE(PolyMesh)

@@ -57,6 +57,8 @@ QString colorName(const QColor &color) {
 namespace {
 
 QJsonObject meshToJson(const PolyMesh &mesh) {
+    if (mesh.curve)
+        return {{"curve", curveToJson(*mesh.curve)}};
     QJsonArray vertices, faces;
     for (const QVector3D &vertex : mesh.vertices)
         vertices << toArray(vertex);
@@ -80,6 +82,15 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         return false;
     };
     const QJsonObject object = value.toObject();
+    if (object.contains("curve")) {
+        if (object.size() > 1)
+            return fail("a curve makes its own mesh, so it stands alone, with no vertices or faces");
+        Curve curve;
+        if (!curveFromJson(object.value("curve"), &curve, why))
+            return false;
+        *mesh = curveMesh(curve);
+        return true;
+    }
     if (!value.isObject() || !object.value("vertices").isArray() || !object.value("faces").isArray())
         return fail("it needs vertices and faces, each a list");
     PolyMesh read;

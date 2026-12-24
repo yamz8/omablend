@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "agentcommands.h"
+#include "curve.h"
 #include "describe.h"
 #include "shadowfit.h"
 #include "shownscene.h"
@@ -52,7 +53,10 @@ struct Changes {
 };
 
 QJsonObject meshSize(const SceneObject &object) {
-    return {{"vertices", int(object.mesh.vertices.size())}, {"faces", int(object.mesh.faces.size())}};
+    QJsonObject size{{"vertices", int(object.mesh.vertices.size())}, {"faces", int(object.mesh.faces.size())}};
+    if (object.mesh.curve)
+        size.insert("curvePoints", int(object.mesh.curve->points.size()));
+    return size;
 }
 
 QJsonValue orNull(const QString &text) { return text.isEmpty() ? QJsonValue() : QJsonValue(text); }

@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "backend.h"
+#include "curve.h"
 #include "picking.h"
 
 namespace {
@@ -144,6 +145,12 @@ int TransformTool::pickElement(const QPointF &pixel, bool toggle) {
     if (!object)
         return -1;
     int index = -1;
+    if (const Curve *curve = m_backend->editCurve()) {
+        index = pickCurveControl(*object, *curve, m_backend->elements().vertices, *m_camera, pixel);
+        if (index >= 0 || !toggle)
+            m_backend->selectElement(index, toggle);
+        return index;
+    }
     switch (m_backend->elementModeValue()) {
     case Backend::VertexMode: index = pickVertex(*object, *m_camera, pixel); break;
     case Backend::EdgeMode: index = pickEdge(*object, *m_camera, pixel); break;
@@ -152,6 +159,33 @@ int TransformTool::pickElement(const QPointF &pixel, bool toggle) {
     if (index >= 0 || !toggle)
         m_backend->selectElement(index, toggle);
     return index;
+}
+
+bool TransformTool::isChosen(const QPointF &pixel) const {
+    const SceneObject *object = m_backend && m_camera ? m_backend->editObject() : nullptr;
+    const Curve *curve = object ? m_backend->editCurve() : nullptr;
+    if (!curve)
+        return false;
+    const QSet<int> &chosen = m_backend->elements().vertices;
+    return chosen.contains(pickCurveControl(*object, *curve, chosen, *m_camera, pixel));
+}
+
+bool TransformTool::addCurvePoint(const QPointF &pixel) {
+    const SceneObject *object = m_backend && m_camera && m_mode.isEmpty() ? m_backend->editObject() : nullptr;
+    const Curve *curve = object ? m_backend->editCurve() : nullptr;
+    if (!curve)
+        return false;
+    float along = 0;
+    if (const int piece = pickCurvePiece(*object, *curve, *m_camera, pixel, &along); piece >= 0)
+        return m_backend->splitCurve(piece, along);
+    bool invertible = false;
+    const QMatrix4x4 placement = objectTransform(*object), back = placement.inverted(&invertible);
+    if (!invertible || curve->closed)
+        return false;
+    const bool before = m_backend->elements().vertices == QSet<int>{0};
+    const QVector3D end = placement.map((before ? curve->points.first() : curve->points.last()).at);
+    const auto at = hitPlane(m_camera->ray(pixel), end, m_camera->forward());
+    return at && m_backend->extendCurve(back.map(*at));
 }
 
 // Fits these objects in the view, or the empty scene's middle.
@@ -209,9 +243,11 @@ void TransformTool::frameSelected() {
     if (const SceneObject *object = m_backend->editObject(); object && m_backend->hasElements()) {
         const QMatrix4x4 placement = objectTransform(*object);
         const QSet<int> vertices = m_backend->coveredVertices();
-        QVector3D low = placement.map(object->mesh.vertices[*vertices.cbegin()]), high = low;
+        const Curve *curve = m_backend->editCurve();
+        const QVector<QVector3D> places = curve ? curveControls(*curve) : object->mesh.vertices;
+        QVector3D low = placement.map(places[*vertices.cbegin()]), high = low;
         for (int v : vertices) {
-            const QVector3D p = placement.map(object->mesh.vertices[v]);
+            const QVector3D p = placement.map(places[v]);
             low = QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z()));
             high = QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z()));
         }
@@ -232,9 +268,13 @@ void TransformTool::frameSelected() {
 }
 
 bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool pointerKnown) {
-    if (mode != "grab" && mode != "rotate" && mode != "scale")
+    const bool ofSection = mode == "size" || mode == "tilt";
+    if (mode != "grab" && mode != "rotate" && mode != "scale" && !ofSection)
         return false;
     if (!m_backend || !m_camera)
+        return false;
+    // Only a curve's points have a section to turn or make thicker.
+    if (ofSection && (!m_backend->editCurve() || m_backend->curve().value("chosen").toInt() == 0))
         return false;
     const int id = m_backend->selectedId();
     const SceneObject *object = findObject(m_backend, id);
@@ -259,10 +299,7 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
 
     if (!m_mode.isEmpty() && edit == m_edit && (edit ? id == m_id : ids == transformedIds())) {
         // Switching mode starts over from where the objects were.
-        if (m_edit)
-            m_backend->previewMesh(m_id, m_startMesh);
-        else
-            m_backend->previewTransforms(m_starts);
+        showStart();
     } else {
         if (!m_mode.isEmpty())
             cancel();
@@ -274,9 +311,10 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
             m_vertices = QVector<int>(vertices.cbegin(), vertices.cend());
             std::sort(m_vertices.begin(), m_vertices.end());
             m_placement = objectTransform(*object);
+            const QVector<QVector3D> places = m_startMesh.curve ? curveControls(*m_startMesh.curve) : m_startMesh.vertices;
             QVector3D sum;
             for (int v : std::as_const(m_vertices))
-                sum += m_placement.map(m_startMesh.vertices[v]);
+                sum += m_placement.map(places[v]);
             m_startPosition = sum / float(m_vertices.size());
         } else {
             // The objects turn and scale about the middle of their
@@ -325,7 +363,7 @@ void TransformTool::move(const QPointF &pointer, bool snap) {
 }
 
 void TransformTool::toggleAxis(const QString &axis) {
-    if (m_mode.isEmpty() || shaping() || (axis != "x" && axis != "y" && axis != "z"))
+    if (m_mode.isEmpty() || shaping() || m_mode == "size" || m_mode == "tilt" || (axis != "x" && axis != "y" && axis != "z"))
         return;
     m_axis = m_axis == axis ? QString() : axis;
     if (m_axis.isEmpty() && m_mode == "grab" && !m_typed.isEmpty())
@@ -354,7 +392,7 @@ void TransformTool::type(const QString &key) {
     QString typed = m_typed;
     if (key == "back")
         typed.chop(1);
-    else if (key == "-" && m_mode != "scale" && !shaping())
+    else if (key == "-" && m_mode != "scale" && m_mode != "size" && !shaping())
         typed = typed.startsWith('-') ? typed.mid(1) : '-' + typed;
     else if ((key == "." || key == ",") && !typed.contains('.') && m_mode != "cut")
         typed += '.';
@@ -371,10 +409,7 @@ void TransformTool::type(const QString &key) {
         apply();
     } else if (m_backend) {
         // Nothing says how far: back to where it began.
-        if (m_edit)
-            m_backend->previewMesh(m_id, m_startMesh);
-        else
-            m_backend->previewTransforms(m_starts);
+        showStart();
     }
 }
 
@@ -446,10 +481,14 @@ void TransformTool::apply() {
         if (!delta.isNull())
             for (ObjectPlacement &placement : placements)
                 placement.position += delta;
-    } else if (m_mode == "rotate") {
+    } else if (m_mode == "rotate" || m_mode == "tilt") {
         float degrees = typed.value_or(float(m_turned));
         if (m_snap && !typed)
             degrees = roundTo(degrees, angleStep);
+        if (m_mode == "tilt") {
+            applyToSection(1, degrees);
+            return;
+        }
         // Turning the pointer counterclockwise around the object turns the
         // object counterclockwise as seen from here, about whichever way the
         // axis points.
@@ -491,7 +530,7 @@ void TransformTool::apply() {
                 }
             }
         }
-    } else if (m_mode == "scale") {
+    } else if (m_mode == "scale" || m_mode == "size") {
         // The pointer's distance from the object's center on screen,
         // against where it began. A pointer that began right on the center
         // would divide by nothing, so distances count from a few pixels out.
@@ -503,6 +542,10 @@ void TransformTool::apply() {
             factor = *typed > 0 || m_edit ? *typed : 1;
         else if (m_snap)
             factor = qMax(scaleStep, roundTo(factor, scaleStep));
+        if (m_mode == "size") {
+            applyToSection(factor, 0);
+            return;
+        }
         if (m_edit) {
             applyToMesh({}, {}, factor);
             return;
@@ -527,13 +570,39 @@ void TransformTool::apply() {
     m_backend->previewTransforms(placements);
 }
 
+// Puts what is dragged back where it began, the drag still open.
+void TransformTool::showStart() {
+    if (!m_edit)
+        m_backend->previewTransforms(m_starts);
+    else if (m_startMesh.curve)
+        m_backend->previewCurve(m_id, *m_startMesh.curve);
+    else
+        m_backend->previewMesh(m_id, m_startMesh);
+}
+
+// A curve's section at the chosen points, so many times as thick as it was
+// and turned so much further.
+void TransformTool::applyToSection(float factor, float degrees) {
+    if (!m_startMesh.curve)
+        return;
+    Curve curve = *m_startMesh.curve;
+    for (int control : std::as_const(m_vertices)) {
+        if (control % 3 != PointPart)
+            continue;
+        CurvePoint &point = curve.points[control / 3];
+        point.size = std::clamp(point.size * factor, 0.0f, CurvePoint::maxSize);
+        point.tilt = std::clamp(point.tilt + degrees, -CurvePoint::maxTilt, CurvePoint::maxTilt);
+    }
+    m_backend->previewCurve(m_id, curve);
+}
+
 // Moves the selected vertices in the scene, about the centre they began at,
 // and back into the object's own space. Scaling with an axis locked
 // stretches along that axis only. Nothing moved leaves the mesh exactly as
 // it was, so a transform confirmed without moving makes no step.
 void TransformTool::applyToMesh(const QVector3D &delta, const QQuaternion &turn, float factor) {
     if (delta.isNull() && turn.isIdentity() && factor == 1) {
-        m_backend->previewMesh(m_id, m_startMesh);
+        showStart();
         return;
     }
     bool invertible = false;
@@ -542,14 +611,21 @@ void TransformTool::applyToMesh(const QVector3D &delta, const QQuaternion &turn,
     if (!invertible)
         return;
     const QVector3D axis = axisVector();
-    PolyMesh mesh = m_startMesh;
-    for (int v : std::as_const(m_vertices)) {
-        QVector3D offset = m_placement.map(m_startMesh.vertices[v]) - m_startPosition;
+    const auto moved = [&](const QVector3D &from) {
+        QVector3D offset = m_placement.map(from) - m_startPosition;
         if (factor != 1)
             offset = axis.isNull() ? offset * factor : offset + axis * ((factor - 1) * QVector3D::dotProduct(offset, axis));
         offset = turn.rotatedVector(offset);
-        mesh.vertices[v] = back.map(m_startPosition + offset + delta);
+        return back.map(m_startPosition + offset + delta);
+    };
+    if (m_startMesh.curve) {
+        const QSet<int> chosen(m_vertices.cbegin(), m_vertices.cend());
+        m_backend->previewCurve(m_id, withControlsMoved(*m_startMesh.curve, chosen, moved, delta.isNull()));
+        return;
     }
+    PolyMesh mesh = m_startMesh;
+    for (int v : std::as_const(m_vertices))
+        mesh.vertices[v] = moved(m_startMesh.vertices[v]);
     m_backend->previewMesh(m_id, mesh);
 }
 
@@ -585,7 +661,7 @@ bool TransformTool::shape(const QString &mode, const QPointF &pointer, bool poin
     if (!m_backend || !m_camera || !m_mode.isEmpty() || !m_backend->editing())
         return false;
     const SceneObject *object = findObject(m_backend, m_backend->editId());
-    if (!object)
+    if (!object || m_backend->editCurve())
         return false;
     m_shapeFaces = mode == "inset" ? m_backend->coveredFaces() : QSet<int>();
     m_shapeEdges = mode == "inset" ? QSet<MeshEdge>() : m_backend->coveredEdges();
@@ -724,7 +800,10 @@ void TransformTool::cancel() {
     if (!m_backend)
         return;
     if (edit && findObject(m_backend, id)) {
-        m_backend->previewMesh(id, startMesh);
+        if (startMesh.curve)
+            m_backend->previewCurve(id, *startMesh.curve);
+        else
+            m_backend->previewMesh(id, startMesh);
         m_backend->cancelTransform(id);
     } else if (!edit) {
         m_backend->previewTransforms(starts);

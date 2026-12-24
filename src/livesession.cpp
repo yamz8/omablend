@@ -15,6 +15,7 @@
 
 #include "agentcommands.h"
 #include "backend.h"
+#include "curve.h"
 #include "orbitcamera.h"
 #include "scenelock.h"
 #include "variants.h"
@@ -279,7 +280,18 @@ QJsonObject LiveSession::state() const {
                       {"busy", !holder().isEmpty()}};
     if (const QString with = holder(); !with.isEmpty())
         state.insert("busyWith", with);
-    if (m_backend->editing()) {
+    if (m_backend->editCurve()) {
+        // Which of its points, as editCurve numbers them.
+        QJsonArray points, handles;
+        for (const QJsonValue &value : sorted(m_backend->elements().vertices.values())) {
+            const int control = value.toInt();
+            if (control % 3 == PointPart)
+                points << control / 3;
+            else
+                handles << QJsonObject{{"point", control / 3}, {"handle", control % 3 == InPart ? "in" : "out"}};
+        }
+        state.insert("editing", QJsonObject{{"elements", "curve"}, {"points", points}, {"handles", handles}});
+    } else if (m_backend->editing()) {
         // Which elements, by their numbers in the object's mesh: what "this
         // face" means when the person says it.
         const ElementSelection &elements = m_backend->elements();

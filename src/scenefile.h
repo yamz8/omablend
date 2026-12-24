@@ -31,6 +31,10 @@
 // imported from another tool has the kind "mesh", which has no primitive,
 // so it must carry its mesh.
 //
+// An object made from a curve has {"curve": {...}} for its mesh: the points
+// and the section it is made from, described in curve.h, and no vertices, as
+// they are made again from those. It needed no new version either.
+//
 // An object can also say "visible": false, for one hidden in the viewport.
 // Without it an object is visible, which is how files from before it open,
 // so it needed no new version, and only hidden objects write it.
