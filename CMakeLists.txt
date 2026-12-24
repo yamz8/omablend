@@ -69,6 +69,13 @@ target_link_libraries(environment_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME environment_tests COMMAND environment_tests)
 set_tests_properties(environment_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Curves: the path through their points, the mesh made along it, and both
+# through the file and edits.
+add_executable(curve_tests tests/curve_tests.cpp)
+target_link_libraries(curve_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME curve_tests COMMAND curve_tests)
+set_tests_properties(curve_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Edit mode: the mesh operations, and the window driven in edit mode.
 add_executable(edit_tests tests/edit_tests.cpp src/resources.qrc)
 target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)
@@ -135,6 +142,15 @@ add_executable(gltfimport_tests tests/gltfimport_tests.cpp)
 target_link_libraries(gltfimport_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME gltfimport_tests COMMAND gltfimport_tests)
 set_tests_properties(gltfimport_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# The images an imported model brings: out of a glTF in every way one can
+# hold them, held until the scene is saved, and put beside it then.
+add_executable(importimages_tests tests/importimages_tests.cpp)
+target_link_libraries(importimages_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(importimages_tests omablend)
+add_test(NAME importimages_tests COMMAND importimages_tests)
+set_tests_properties(importimages_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # Image textures: the field, image paths, texture coordinates, builtins,
 # edit and describe, and the exports.

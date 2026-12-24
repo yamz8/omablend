@@ -14,7 +14,11 @@
 // its triangles. Each distinct colour and material together is one glTF
 // material, with its metallic and roughness factors and its emission; a
 // glow stronger than 1 uses KHR_materials_emissive_strength, glass the
-// transmission extension, and a clear coat or a sheen theirs (gltflayers.h). glTF is Y up
+// transmission extension, and a clear coat or a sheen theirs (gltflayers.h). A
+// texture's images are embedded, each once and under its own name, with the
+// coordinates they are drawn by: the colour image and the normal map as they
+// are, the roughness map in green, as glTF wants it. One that can't be read is
+// left out (missingImages() names it). glTF is Y up
 // and in metres, as the scene is, so nothing is converted.
 
 struct GltfCounts {

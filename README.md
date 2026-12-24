@@ -19,6 +19,9 @@ It does:
   polygon mesh.
 - Edit mode on vertices, edges and faces: move, rotate, scale, extrude,
   inset, bevel, loop cut, subdivide, delete.
+- Curves with a thickness, for pipes, cables, rails and frames: drag their
+  points and handles at any time, make them thicker or twist them at a point,
+  and cut with them.
 - Exact amounts typed into any of them: `G` `X` `2` moves two units along X.
 - Solids cut out of, joined into or intersected with one another.
 - An agent beside you: `/` asks your Omarchy agent to change the scene, and
@@ -48,16 +51,15 @@ It does:
   the surface show only here: the window's renderer has neither, though it
   does have the clear coat.
 - glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
-  glTF (`.glb`) and STL.
+  glTF (`.glb`) and STL. A glTF brings its textures, and takes them along.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do bevels as modifiers, skeletal animation, curve
-editing or sculpting, and traced renders are made from the command line,
-not yet in the window. Imported models leave their textures behind. Where it
-is going is in [docs/roadmap.md](docs/roadmap.md).
+It doesn't do bevels as modifiers, skeletal animation or sculpting, and traced
+renders are made from the command line, not yet in the window. Where it is
+going is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 
@@ -314,6 +316,25 @@ edit mode, which holds the frame still.
 | `W` | Subdivide the selected faces |
 | `X`, `Delete` | Delete the selection |
 
+### Editing a curve
+
+`Space`, then `C`, adds one, and `Tab` edits its points.
+
+| Key | Action |
+| --- | --- |
+| Drag | Move a point or a handle |
+| `Ctrl`+click | Add a point on the curve, or after its end |
+| `E` | Extend the selected end |
+| `W` | Add points between the selected ones |
+| `V` | Make a corner, or smooth again |
+| `C` | Join the ends, or part them |
+| `Alt+S` | Change the thickness at the selected points |
+| `Ctrl+T` | Twist the curve at the selected points |
+| `X`, `Delete` | Delete the selected points, or make a selected handle's point smooth |
+
+`G`, `R`, `S`, `A` and the clicks work as on a mesh. "Make a mesh of it" in the
+panel gives it vertices, edges and faces to edit instead.
+
 ### Scene
 
 | Key | Action |
@@ -372,6 +393,12 @@ the output, or an MP4 at the scene's frame rate when the output ends in
 laid over its background colour, since MP4 has no alpha. Progress goes to
 stderr, and `--json` lists every file written. An export to `.glb` carries
 the animation too, every moving object baked a key per frame.
+
+Importing a glTF brings each material's colour, normal and roughness images.
+They go into a folder `textures` beside the scene, which names them there, so
+the two can be moved together. In a window whose scene isn't saved yet they
+wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
+undone first leaves nothing behind.
 
 ## Building and testing
 

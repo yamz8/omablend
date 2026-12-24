@@ -138,6 +138,8 @@ int editCommand(const QStringList &arguments) {
             if (const QJsonArray gone = one.value("removedWithIt").toArray(); !gone.isEmpty())
                 line += "  and removed " + QVariant(gone.toVariantList()).toStringList().join(", ") + ", which only made it";
             print(stdout, line);
+            for (const QJsonValue &name : one.value("noLongerCurve").toArray())
+                print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer a curve");
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }

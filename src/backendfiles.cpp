@@ -12,6 +12,8 @@
 #include "backend.h"
 #include "cuts.h"
 #include "filepicker.h"
+#include "heldimages.h"
+#include "importimages.h"
 #include "meshes.h"
 #include "objexport.h"
 #include "objimport.h"
@@ -90,7 +92,7 @@ bool Backend::exportWith(const QString &path, SceneWriter write) {
     return true;
 }
 
-bool Backend::importModel(const QString &path) { return applyImport(readModel(path)); }
+bool Backend::importModel(const QString &path) { return applyImport(readModelWithImages(path, m_held.get())); }
 
 // Reads the file on a thread of its own, so a large one doesn't stop the
 // window, and adds what it read once it is done.
@@ -99,7 +101,7 @@ void Backend::startImport(const QString &path) {
     m_importing = true;
     emit importingChanged();
     auto result = std::make_shared<ObjImport>();
-    QThread *thread = QThread::create([path, result] { *result = readModel(path); });
+    QThread *thread = QThread::create([path, result, held = m_held] { *result = readModelWithImages(path, held.get()); });
     // Closing the window quits the event loop; the app stays up, windowless,
     // until the thread is done, rather than ending with it still running.
     auto locker = std::make_shared<QEventLoopLocker>();

@@ -61,12 +61,12 @@ is one text file written whole.
   tracing in the viewport, shared and several materials per object, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   passes, a GPU tracer.
-- **Shape:** UV unwrapping and live booleans (here), bevel, solidify, curves,
-  text, knife, bridge, geometry nodes, sculpting, remeshing.
-- **Motion:** curve editing, bones, skinning, inverse kinematics, shape keys,
+- **Shape:** UV unwrapping, live booleans and curves (here), bevel, solidify, text,
+  knife, bridge, geometry nodes, sculpting, remeshing.
+- **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.
-- **Exchange:** USD, FBX (ufbx), textures and skins from glTF, `.blend` through
-  an installed Blender.
+- **Exchange:** textures from and to glTF (here), USD, FBX (ufbx), skins from
+  glTF, `.blend` through an installed Blender.
 
 ## 3. What Blender with an agent bolted on can't do well
 

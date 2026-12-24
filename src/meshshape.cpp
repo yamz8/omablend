@@ -1392,6 +1392,22 @@ ShapeResult extrudeProfile(const QVector<QPointF> &outline, const QVector<QVecto
 
 ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &path, bool closed, float twist,
                   const QVector<float> &scales) {
+    SweepOptions options;
+    options.closed = closed;
+    options.twist = twist;
+    options.scales = scales;
+    return sweep(profile, path, options);
+}
+
+ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &path, const SweepOptions &options) {
+    const bool closed = options.closed;
+    const float twist = options.twist;
+    const QVector<float> &scales = options.scales, &tilts = options.tilts;
+    const auto folds = [&](const QString &where) {
+        if (options.folds && options.folds->isEmpty())
+            *options.folds = where;
+        return options.folds != nullptr;
+    };
     if (!allFinite(profile))
         return failed("The profile has a point that isn't two numbers.");
     if (!std::isfinite(twist))
@@ -1411,7 +1427,10 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
         outline = reversed(outline);
     if (closed && std::abs(std::remainder(double(twist), 360.0)) > 1e-3)
         return failed("A closed path can only twist by whole turns, a multiple of 360 degrees, or its ends wouldn't meet.");
-    const bool perPoint = scales.size() > 2;
+    // One for each point is that even when there are only two points.
+    const bool perPoint = scales.size() > 2 || (!scales.isEmpty() && tilts.size() == scales.size());
+    if (!tilts.isEmpty() && tilts.size() != path.size())
+        return failed("A path needs a tilt for each of its points, or none.");
     if (perPoint && scales.size() != path.size())
         return failed(QString("The path has %1 points and %2 scales: give none, one, two (start and end) or one each.")
                           .arg(path.size())
@@ -1428,6 +1447,7 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
         double along = 0; // How far from the start.
         double scale = 1;
         int point = 0;    // Its number in the path given, for messages.
+        double tilt = 0;
     };
     double extent = 0;
     for (const QVector3D &p : path)
@@ -1436,7 +1456,7 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
     for (int i = 0; i < path.size(); ++i) {
         const Vec at(path[i]);
         if (stops.isEmpty() || length(at - stops.last().at) > 1e-6 * extent)
-            stops << Stop{at, 0, perPoint ? double(scales[i]) : 1, i + 1};
+            stops << Stop{at, 0, perPoint ? double(scales[i]) : 1, i + 1, tilts.isEmpty() ? 0 : double(tilts[i])};
     }
     if (closed && stops.size() > 1 && length(stops.first().at - stops.last().at) <= 1e-6 * extent)
         stops.removeLast();
@@ -1477,7 +1497,8 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
                 const double t = double(p) / pieces, along = (b.along - a.along) * t;
                 if (along <= from || along >= to)
                     continue;
-                cut << Stop{a.at + (b.at - a.at) * t, a.along + (b.along - a.along) * t, a.scale + (b.scale - a.scale) * t, a.point};
+                cut << Stop{a.at + (b.at - a.at) * t, a.along + (b.along - a.along) * t, a.scale + (b.scale - a.scale) * t, a.point,
+                            a.tilt + (b.tilt - a.tilt) * t};
             }
             cut << b;
         }
@@ -1485,8 +1506,11 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
     }
     const int parts = int(stops.size() - 1);
     for (int i = 0; i <= parts; ++i)
-        if (stops[i].scale == 0 && (closed || (i > 0 && i < parts)))
-            return failed(QString("The scale is 0 at point %1: only the ends of an open path can come to a point.").arg(stops[i].point));
+        if (stops[i].scale == 0 && (closed || (i > 0 && i < parts))) {
+            if (!options.folds)
+                return failed(QString("The scale is 0 at point %1: only the ends of an open path can come to a point.").arg(stops[i].point));
+            stops[i].scale = 1e-3;
+        }
 
     QVector<Vec> ways, right, up;
     for (int i = 0; i < parts; ++i)
@@ -1501,11 +1525,15 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
     const auto carried = [](const Vec &v, const Vec &from, const Vec &to) {
         const Vec axis = cross(from, to);
         const double cosine = dot(from, to);
+        // Straight back: any way round is as good, and v is square to both.
+        if (cosine < -0.9999)
+            return v;
         return v * cosine + cross(axis, v) + axis * (dot(axis, v) / (1 + cosine));
     };
     for (int i = 0; i < parts; ++i) {
         const Vec &from = ways[i], &to = ways[(i + 1) % parts];
-        if ((closed || i + 1 < parts) && dot(from, to) < -0.94)
+        if ((closed || i + 1 < parts) && dot(from, to) < -0.94
+            && !folds(QString("it doubles back on itself")))
             return failed(QString("The path doubles back on itself at point %1.").arg(stops[i + 1].point));
         if (i + 1 < parts) {
             up << unit(carried(up[i], from, to));
@@ -1530,10 +1558,11 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
         const int part = std::min(i, parts - 1);
         const Vec before = i > 0 ? ways[i - 1] : closed ? ways[parts - 1] : ways[0];
         const Vec after = i < parts ? ways[i] : closed ? ways[0] : ways[parts - 1];
-        const Vec square = unit(before + after);
+        // One that doubles back has no plane halfway that isn't far out.
+        const Vec square = dot(before, after) < -0.94 ? before : unit(before + after);
         const bool again = closed && i == parts;
         const Vec &way = ways[again ? 0 : part], &x = right[again ? 0 : part], &y = up[again ? 0 : part];
-        const double angle = again ? 0 : (twist * Pi / 180 + turned) * stops[i].along / whole;
+        const double angle = (again ? 0 : (twist * Pi / 180 + turned) * stops[i].along / whole) + stops[i].tilt * Pi / 180;
         QVector<Vec> ring;
         for (int p : std::as_const(outline)) {
             const QPointF point = grid.point(p) * stops[i].scale;
@@ -1557,7 +1586,8 @@ ShapeResult sweep(const QVector<QPointF> &profile, const QVector<QVector3D> &pat
     }
     for (int i = 0; i < parts; ++i) {
         for (int p = 0; p < count; ++p) {
-            if (dot(places[i + 1][p] - places[i][p], ways[i]) <= 0)
+            if (dot(places[i + 1][p] - places[i][p], ways[i]) <= 0
+                && !folds(QString("it bends too tightly for how thick it is")))
                 return failed(QString("The path bends too tightly near point %1 for a profile this wide: "
                                       "ease the bend, space its points out, or make the profile smaller.")
                                   .arg(stops[i].point));

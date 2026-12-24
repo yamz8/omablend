@@ -182,6 +182,10 @@ coordinates; OBJ writes `vt`, `map_Kd` and copies the images beside the
 
 ### Attributes
 
+A curve stands where the mesh would, `"mesh": {"curve": {"points": [[0, 0, 0],
+[1, 1, 0]], "radius": 0.05}}`, with the fields the `curve` operation takes;
+its vertices and faces are made from it and never written.
+
 A mesh may keep named values, in the file under its `mesh` as `attributes`:
 
 ```json
@@ -549,7 +553,8 @@ You may write or edit the file directly. Then:
      material, with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
      use their glTF extensions; glTF has none for subsurface yet, so it is
-     kept in the material's `extras`, which only Omablend reads. Y up, metres,
+     kept in the material's `extras`, which only Omablend reads. A texture's
+     images are embedded, with the coordinates they are drawn by. Y up, metres,
      as the scene is.
      An animated scene's file also carries one animation, "Animation": each
      object that moves over the scene's range (by its own tracks or carried
@@ -609,7 +614,20 @@ output folder that can't be written; then, as for one image, a machine with
 no GPU. A run that fails leaves none of its files behind (a killed one
 may leave its frames).
 
-To bring a model in: `omablend import model.obj model.omablend --json` reads a
+An image that can't be read is left out of a `.glb` or an `.obj`: stderr says
+which, and `--json` lists them as `missingImages`.
+
+To bring a model in: `omablend import model.glb model.omablend --json` reads a
+glTF into a new scene: an object for each mesh (one for each material, where a
+mesh has several), its perspective cameras and its lights. Its materials bring
+their colour, normal and roughness images as the object's `texture`, laid by
+the mesh's own `uv`. The images are written to `textures/` beside the scene,
+never over another file; keep the folder with the scene. `leftOut` in the JSON
+(and stderr) has a sentence for each thing that didn't come in as it was, such
+as skins, animation, or an image of which parts are metal, which becomes one
+`metallic` value: read it before saying the model is all there.
+
+`omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
 named after it, centred on its own middle, coloured by its material's `Kd`
 when the `.mtl` is beside it, with its texture coordinates as the `uv`
@@ -694,6 +712,21 @@ degrees):
   - `sweep`: `path` [[x, y, z], ...] with a `radius`, or a `profile`
     [[x, y], ...] across it; `closed`, `twist`, `scales`. Pipes, handles,
     cables, frames.
+- `curve`: like `sweep`, but it stays a curve that can be bent again: prefer it
+  for pipes, cables, rails, hoses, handles and stems. `points` are gone
+  through smoothly; `{"at": [x, y, z], "corner": true}` bends sharply, `"in"`
+  and `"out"` are handles measured from the point, `"size"` and `"tilt"`
+  change the section there. `radius` (0.1) or `profile`, `closed`, `sides`,
+  `steps`.
+- `editCurve`: `object(s)` and what to change: the section (`radius`,
+  `profile`, `closed`, ...), all the `points`, or one: `point` (0 is the
+  first, -1 the last) with `at`, `corner`, `smooth`, `in`, `out`, `size`,
+  `tilt` or `"remove": true`; `insertAfter` adds one halfway to the next
+  without changing the path. Points are in the object's own space. What
+  changes its faces or corners (bevel, inset, unwrap, attribute, applying a
+  modifier) makes it a plain mesh, told in `noLongerCurve`; use modifiers to
+  keep it a curve. `describe` gives its points and length, and warns when it
+  bends too tightly for its thickness.
 - `boolean`: `object`, `with` [objects], `how` (difference, the default;
   union; intersection). The others are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the
@@ -725,7 +758,8 @@ degrees):
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: `file` (.glb, .gltf or .obj, relative to the scene's folder),
   `position`, `rotation`, `scale` (one number), `name`, `parent`, `collection`. The result's
-  `leftOut` says what didn't come in (textures, skins, animation).
+  `leftOut` says what didn't come in (skins, animation). A glTF's images go
+  to `textures/` beside the scene when the edit is saved.
 - `remove`: `object(s)`. Children go to their parent.
 - `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count` (to
   10,000), `name`. Keys and modifiers are copied; children are not. With
@@ -922,7 +956,8 @@ two or three, show the picture, and take what the person chooses.
   a render of theirs holds the scene, `edit` waits up to 30 seconds for it to
   end; if it gives up, the error says whether anything was changed.
 - `omablend session scene.omablend` says what they have selected (in edit
-  mode, which vertices, edges and faces), the frame and where they are looking
+  mode, which vertices, edges and faces, or which points of a curve, numbered
+  as `editCurve` has them), the frame and where they are looking
   from: what "this" and "here" mean. With no scene it lists every open window.
   `busyWith` is there while a "drag", a "dialog" or a "render" of theirs holds
   the scene still.

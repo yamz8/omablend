@@ -69,5 +69,11 @@ QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera 
 // meshEdges() order, a face), or -1.
 constexpr double elementTolerance = 12;
 int pickVertex(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel);
+// The control of a curve in edit mode within reach of a pixel, of those on show
+// (see curve.h), or -1. The surface never hides one.
+int pickCurveControl(const SceneObject &object, const Curve &curve, const QSet<int> &chosen, const OrbitCamera &camera, const QPointF &pixel);
+// The piece of its path, by the point it starts from, within reach of a pixel,
+// and how far along the piece it is, or -1.
+int pickCurvePiece(const SceneObject &object, const Curve &curve, const OrbitCamera &camera, const QPointF &pixel, float *along);
 int pickEdge(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel);
 int pickFace(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel);

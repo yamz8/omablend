@@ -16,6 +16,7 @@
 #include <QVector3D>
 #include <QVector>
 #include <functional>
+#include <memory>
 
 #include "collections.h"
 #include "rules.h"
@@ -245,6 +246,8 @@ struct SceneError {
 };
 
 // Where one object is put by a transform being dragged out.
+struct Curve;
+
 struct ObjectPlacement {
     int id = -1;
     QVector3D position, rotation, scale;
@@ -252,6 +255,7 @@ struct ObjectPlacement {
 
 class FilePicker;
 struct ObjImport;
+class HeldImages;
 
 // The scene: a list model of its objects for QML (`model: backend`), the
 // selection, undo, and the file it is saved in. Everything QML shows is a
@@ -272,6 +276,7 @@ class Backend : public QAbstractListModel {
     // nothing selected. It notifies when the selection
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
+    Q_PROPERTY(QVariantMap curve READ curve NOTIFY curveChanged)
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
     // empty when the selection holds no mesh (only lights and cameras).
@@ -461,12 +466,16 @@ public:
 
     bool editing() const { return m_editing; }
     QString elementMode() const;
-    ElementMode elementModeValue() const { return m_elementMode; }
+    // A curve's controls are chosen as vertices are.
+    ElementMode elementModeValue() const { return editCurve() ? VertexMode : m_elementMode; }
     QVariantMap editCounts() const;
     bool hasElements() const { return !m_elements.isEmpty(); }
     // The object in edit mode, or -1, and its mesh, or null.
     int editId() const { return m_editing ? m_selectedId : -1; }
     const SceneObject *editObject() const;
+    // The curve in edit mode, or null when it is a mesh, or nothing. What is
+    // chosen of it are controls (see curve.h), in elements().vertices.
+    const Curve *editCurve() const;
     const ElementSelection &elements() const { return m_elements; }
     // What the selection covers, whatever the element mode: the vertices
     // that a move moves, the edges drawn as selected, the faces tinted.
@@ -581,6 +590,10 @@ public:
     // none is), as `edit --new` sets the new file's.
     QString imageFolder() const;
     void setImageFolder(const QString &folder) { m_imageFolder = folder; }
+    // Where the images of imported models are until a save puts them beside
+    // the scene (see heldimages.h). A Backend started from another shares its,
+    // as what the one imported goes over to the other.
+    HeldImages &heldImages() const { return *m_held; }
     // Modifiers (see modifiers.h), on an object with a mesh only. Each call
     // is one undo step, and none when it changes nothing or names no such
     // object or modifier (or one of another type). addModifier() adds one
@@ -714,9 +727,10 @@ public:
     bool saveLocked(const QString &path);
     // The scene from a file's bytes, as open() reads them, path being where
     // they belong; and the bytes save() would write to a file in folder
-    // (image paths absolute when it is empty).
+    // (image paths absolute when it is empty), with the images in moved, by
+    // path, somewhere else than here (see HeldImages::settle()).
     bool openData(const QByteArray &data, const QString &path);
-    QByteArray sceneData(const QString &folder) const;
+    QByteArray sceneData(const QString &folder, const QHash<QString, QString> &moved = {}) const;
     // Work brought back after a crash (see recovery.h): opens path, if it is
     // still there, and takes the scene in data over it as one step, not
     // saved. disk is the hash of the file the work was based on, so a save
@@ -976,6 +990,31 @@ public:
     int addMesh(const PolyMesh &mesh);
     // Gives an object another shape, as one step.
     bool setMesh(int id, const PolyMesh &mesh);
+    // Makes the object's mesh from a curve (see curve.h), which it keeps, in one
+    // step; false when the curve makes none.
+    bool setCurve(int id, const Curve &curve);
+    // A curve being dragged out, as previewMesh() for a mesh; one that makes
+    // no shape is passed over.
+    void previewCurve(int id, const Curve &curve);
+    // The active object's curve for the window: its radius, sides, steps,
+    // closed, own (a section of its own), points, length and folds, and in edit
+    // mode how many points are chosen, and their size, tilt and corner. Empty
+    // for anything else.
+    QVariantMap curve() const;
+    // One step each, and false with none when there is nothing to do. A field
+    // is "radius", "sides", "steps" or, for the chosen points, "size" or
+    // "tilt".
+    Q_INVOKABLE bool setCurveValue(int id, const QString &field, double value);
+    Q_INVOKABLE bool toggleCurveClosed();
+    // The chosen points into corners, or smooth when all are corners already.
+    Q_INVOKABLE bool toggleCurveCorners();
+    // Puts a point on the piece after the one numbered, so far along it, or
+    // after the last (or before the first, when that is the one chosen) at a
+    // place of its own, and chooses it.
+    bool splitCurve(int point, float along);
+    bool extendCurve(const QVector3D &at);
+    // Forgets the curve, so that its mesh can be edited.
+    Q_INVOKABLE bool curveToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     void addObjects(QVector<SceneObject> objects);
     // Edit mode: shows the edited object with this shape and selection, as a
@@ -1004,6 +1043,7 @@ signals:
     void countChanged();
     void selectionChanged();
     void selectedChanged();
+    void curveChanged();
     void undoChanged();
     void dirtyChanged();
     void fileChanged();
@@ -1090,6 +1130,7 @@ private:
     void keepIds(QVector<SceneObject> *objects) const;
     bool writeTo(const QString &path, bool overwrite);
     void markSaved();
+    void followImages(const QHash<QString, QString> &moved);
     void watchFile();
     void checkDisk();
     void setDiskConflict(bool conflict);
@@ -1115,6 +1156,11 @@ private:
     void replaceAll(const QVector<SceneObject> &objects);
     void updateDirty(bool saved = false);
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
+    bool setEditedCurve(const Curve &curve, QSet<int> controls);
+    QSet<int> chosenPoints() const;
+    bool deleteCurvePoints();
+    bool splitChosenPieces();
+    bool extrudeCurve();
     void checkElements();
     void trimElements();
     void leaveEditIfGone();
@@ -1202,6 +1248,7 @@ private:
     // selected.
     QString m_textureField;
     QString m_imageFolder;
+    std::shared_ptr<HeldImages> m_held;
     QList<int> m_textureIds;
     // What an "export" through the dialog writes: "obj", "glb" or "stl".
     QString m_exportFormat = QStringLiteral("obj");
