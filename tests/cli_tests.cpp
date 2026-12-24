@@ -746,7 +746,7 @@ private slots:
         QVERIFY(write(path("moving.omablend"), animatedScene()));
         QVERIFY(write(path("blindmoving.omablend"), animatedScene(false)));
         const Result help = run({"help", "render"});
-        for (const char *option : {"--frame <N>", "--frames <A-B>", "--video", "--keep-frames", "shot-0001.png"})
+        for (const char *option : {"--frame <N>", "--frames <FRAMES>", "--video", "--keep-frames", "shot-0001.png"})
             QVERIFY2(help.out.contains(option), option);
         QVERIFY(run({"help"}).out.contains("render <scene> <out.mp4>"));
 

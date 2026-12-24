@@ -470,8 +470,11 @@ private slots:
         s.click("timelineEase-constant");
         s.click("timelineEase-linear");
         s.click("timelineEase-smooth");
+        for (const char *ease : {"through", "easeIn", "easeOut", "overshoot", "bounce"})
+            s.click(QString("timelineEase-%1").arg(ease));
         s.click("timelineDeleteKeys");
-        QCOMPARE(s.log(), (QStringList{"ease constant", "ease linear", "ease smooth", "delete"}));
+        QCOMPARE(s.log(), (QStringList{"ease constant", "ease linear", "ease smooth", "ease through", "ease easeIn", "ease easeOut",
+                                       "ease overshoot", "ease bounce", "delete"}));
         QVERIFY(s.clean());
     }
 
