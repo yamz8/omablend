@@ -41,10 +41,6 @@ void Backend::setCollections(const Collections &collections) {
 }
 
 QVariantList Backend::collectionList() const {
-    QHash<QString, int> objects;
-    for (const SceneObject &object : std::as_const(m_objects))
-        if (!object.collection.isEmpty())
-            ++objects[object.collection];
     const QSet<QString> hidden = hiddenCollections(m_collections);
     QVariantList list;
     const auto add = [&](const auto &self, const QString &parent, int depth) -> void {
@@ -58,7 +54,7 @@ QVariantList Backend::collectionList() const {
         for (const Collection &collection : std::as_const(here)) {
             list << QVariantMap{{"key", collection.key},          {"name", collection.name},
                                 {"depth", depth},                 {"visible", collection.visible},
-                                {"shown", !hidden.contains(collection.key)}, {"objects", objects.value(collection.key)}};
+                                {"shown", !hidden.contains(collection.key)}};
             self(self, collection.key, depth + 1);
         }
     };
@@ -120,7 +116,7 @@ void Backend::removeCollection(const QString &key, bool objects) {
     const QSet<QString> tree = objects ? collectionTree(m_collections, key) : QSet<QString>{key};
     const QString up = m_collections[row].parent;
     const QList<int> inside = objects ? collectionObjects(key) : QList<int>();
-    Snapshot target = before;
+    Snapshot target = whole();
     target.collections.removeIf([&](const Collection &collection) { return tree.contains(collection.key); });
     for (Collection &collection : target.collections)
         if (tree.contains(collection.parent)) {
@@ -153,7 +149,7 @@ void Backend::setCollection(const QList<int> &ids, const QString &key) {
         return;
     finishDrag();
     const Snapshot before = snapshot();
-    Snapshot target = before;
+    Snapshot target = whole();
     bool any = false;
     for (int id : ids)
         if (const int row = rowOf(id); row >= 0 && std::as_const(target.objects)[row].collection != key) {
@@ -164,7 +160,6 @@ void Backend::setCollection(const QList<int> &ids, const QString &key) {
         return;
     restore(target);
     record(before);
-    emit collectionsChanged();
 }
 
 QList<int> Backend::collectionObjects(const QString &key) const {
@@ -200,7 +195,7 @@ QString Backend::collectSelected(const QString &name) {
     for (int id : ids)
         if (m_objects[rowOf(id)].collection != parent)
             parent.clear();
-    Snapshot target = before;
+    Snapshot target = whole();
     Collection made;
     made.key = freshId();
     made.parent = parent;

@@ -59,6 +59,7 @@ int lookCommand(const QStringList &arguments) {
     parser.addOption({"frame", "Show this frame of the animation (the one it opens on by default)", "N"});
     parser.addOption({"views", "Which views, in order: front, back, right, left, top, bottom, persp, camera", "list"});
     parser.addOption({"object", "Frame the views on this object (index or name), others still drawn; repeatable", "ref"});
+    parser.addOption({"collection", "Frame the views on what is in this collection, by name; repeatable", "name"});
     parser.addOption({"size", QString("Each tile's size, caption included, like 512x512 (default %1x%1)").arg(defaultTile),
                       "WxH"});
     parser.addOption({"no-labels", "Leave out the objects' labels"});
@@ -122,6 +123,18 @@ int lookCommand(const QStringList &arguments) {
             return fail("--object " + reference + ": " + error);
         if (!focus.contains(row))
             focus << row;
+    }
+    for (const QString &reference : parser.values("collection")) {
+        QString error;
+        const QString key = resolveCollection(backend.collections(), reference, &error);
+        if (key.isEmpty())
+            return fail("--collection: " + error + ".");
+        const QList<int> inside = backend.collectionObjects(key);
+        if (inside.isEmpty())
+            return fail(QString("The collection \"%1\" is empty.").arg(reference));
+        for (int id : inside)
+            if (const int row = backend.rowOf(id); !focus.contains(row))
+                focus << row;
     }
     int cameraRow = -1;
     for (int row = 0; row < objects.size(); ++row)

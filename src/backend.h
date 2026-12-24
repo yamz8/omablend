@@ -109,6 +109,10 @@ struct SceneObject {
     // object whatever `visible` says. Worked out by withhold(), never saved,
     // and no part of its content; shownScene() makes `visible` of the two.
     bool withheld = false;
+    // False for one an export is told to leave out (Backend::exportOnly());
+    // no part of its content either.
+    bool wanted = true;
+    bool isExported() const { return hasMesh() && wanted; }
     // The modifiers on its mesh, first to last (see modifiers.h); only an
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
@@ -701,6 +705,8 @@ public:
     void takeFrom(const Backend &other, int operations);
     // Whether a transform or a slider is being dragged out.
     bool dragging() const { return !m_dragIds.isEmpty(); }
+    // Has the exports hold only these. What moves them still does.
+    void exportOnly(const QSet<int> &ids);
     Q_INVOKABLE bool exportObj(const QString &path);
     // glTF as one binary .glb, and binary STL; see gltfexport.h and
     // stlexport.h. Like exportObj, never over the scene's own file.
@@ -810,8 +816,8 @@ public:
     // Collections (see collections.h), each named by its lasting id; the
     // empty id is none, the scene itself. Every change is one step.
     const Collections &collections() const { return m_collections; }
-    // For the views: {key, name, depth, visible (its own), shown, objects,
-    // active}, each after the one it is in, those in one by name.
+    // For the views: {key, name, depth, visible (its own), shown}, each
+    // after the one it is in, those in one by name.
     QVariantList collectionList() const;
     // The new one's id, or empty if the parent isn't there.
     Q_INVOKABLE QString addCollection(const QString &name = {}, const QString &parent = {});
@@ -1181,6 +1187,8 @@ private:
     QVector<SceneObject> m_announced;
     bool m_announcedValid = false;
     bool m_announcing = false;
+    // Whether the shown objects are just those last told of.
+    mutable bool m_announcedAll = false;
 
     // The keys as last told of, to notify only on a change.
     QVector<QVector<Track>> m_seenTracks;

@@ -359,47 +359,10 @@ const QHash<QString, QString> &aliases() {
     return map;
 }
 
-// The edit distance, case aside, for "did you mean".
-int distance(const QString &a, const QString &b) {
-    const QString x = a.toLower(), y = b.toLower();
-    QVector<int> row(y.size() + 1);
-    for (int j = 0; j <= y.size(); ++j)
-        row[j] = j;
-    for (int i = 1; i <= x.size(); ++i) {
-        int diagonal = row[0];
-        row[0] = i;
-        for (int j = 1; j <= y.size(); ++j) {
-            const int up = row[j];
-            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (x[i - 1] == y[j - 1] ? 0 : 1)});
-            diagonal = up;
-        }
-    }
-    return row[y.size()];
-}
-
-// The candidate nearest to what was typed, when it is near enough to be a
-// slip; empty otherwise.
-QString nearest(const QString &typed, const QStringList &candidates) {
-    QString best;
-    int bestDistance = 0;
-    for (const QString &candidate : candidates) {
-        const int d = distance(typed, candidate);
-        if (best.isEmpty() || d < bestDistance)
-            best = candidate, bestDistance = d;
-    }
-    const bool contained = !best.isEmpty() && (best.contains(typed, Qt::CaseInsensitive) || typed.contains(best, Qt::CaseInsensitive));
-    return bestDistance <= std::max<int>(2, int(typed.size()) / 3) || contained ? best : QString();
-}
-
 QString quoted(const QString &text) { return "\"" + text + "\""; }
 
 // "a mirror", "an array".
 QString withArticle(const QString &word) { return (QString("aeiou").contains(word.left(1)) ? "an " : "a ") + word; }
-
-QString didYouMean(const QString &typed, const QStringList &candidates) {
-    const QString best = nearest(typed, candidates);
-    return best.isEmpty() ? QString() : QString(" Did you mean %1?").arg(quoted(best));
-}
 
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
 QStringList channelNames() {
@@ -1301,47 +1264,20 @@ struct Run {
         return -1;
     }
 
-    // The collection a name, a path or "#id" means; empty if it means none,
-    // with why in error, or, when there is just none so named, nothing.
     QString resolveGroup(const QString &reference, const QString &field, QString *error) const {
-        const Collections &all = backend.collections();
-        const QString text = reference.trimmed();
-        if (text.startsWith('#') && collectionRow(all, text.mid(1)) >= 0)
-            return text.mid(1);
-        const auto parts = [](const QString &path) {
-            QStringList names = path.split('/');
-            for (QString &name : names)
-                name = name.trimmed();
-            return names;
-        };
-        // A whole path first, as "Kitchen" may be at the top and in another.
-        const QStringList wanted = parts(text);
-        QStringList keys, paths;
-        for (const Collection &collection : all) {
-            const QString path = collectionPath(all, collection.key);
-            if (collection.name == text || parts(path) == wanted)
-                keys << collection.key, paths << path;
-        }
-        if (keys.size() == 1)
-            return keys.first();
-        for (qsizetype i = 0; i < keys.size(); ++i)
-            if (parts(paths[i]) == wanted && std::count(paths.cbegin(), paths.cend(), paths[i]) == 1)
-                return keys[i];
-        if (keys.size() > 1)
-            *error = QString("%1: %2 collections are named %3; say which by its path: %4").arg(field).arg(keys.size()).arg(quoted(text), paths.join(", "));
-        return {};
+        QString why;
+        const QString key = findCollection(backend.collections(), reference, &why);
+        if (!why.isEmpty())
+            *error = field + ": " + why;
+        return key;
     }
     // The same, where there has to be one.
     QString needGroup(const QString &reference, const QString &field, QString *error) const {
-        const QString key = resolveGroup(reference, field, error);
-        if (!key.isEmpty() || !error->isEmpty())
-            return key;
-        QStringList names;
-        for (const Collection &collection : backend.collections())
-            names << collection.name;
-        *error = QString("%1: there is no collection %2.%3 %4").arg(field, quoted(reference), didYouMean(reference, names),
-                     names.isEmpty() ? QString("The scene has none; the operation \"collection\" makes one") : "The scene has " + names.mid(0, 20).join(", "));
-        return {};
+        QString why;
+        const QString key = resolveCollection(backend.collections(), reference, &why);
+        if (key.isEmpty())
+            *error = field + ": " + why;
+        return key;
     }
 
     // The ids that "object" or "objects" name, each once, in the order given.

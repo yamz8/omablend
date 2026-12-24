@@ -614,6 +614,7 @@ const QVector<SceneObject> &Backend::objects() const {
         m_shownIsStored = !m_anyWithheld && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
         m_shown = m_shownIsStored ? QVector<SceneObject>() : shownScene(stored, m_frame);
         m_shownValid = true;
+        m_announcedAll = false;
     }
     return m_shownIsStored ? stored : m_shown;
 }
@@ -675,7 +676,24 @@ void Backend::tell(int row) {
 void Backend::tellPlaced(QVector<int> rows) {
     if (rows.isEmpty())
         return;
-    m_shownValid = false;
+    // With objects hidden by their collection the shown list is one of its
+    // own. Where nothing is animated only these rows of it moved, and to
+    // make it all again at every step of a drag is slow in a large scene.
+    const bool patched = m_shownValid && !m_shownIsStored && m_announcedValid && !m_pendingDrag && !known().animated()
+        && m_shown.size() == m_objects.size() && m_announced.size() == m_objects.size();
+    if (patched)
+        for (int row : std::as_const(rows))
+            for (QVector<SceneObject> *list : {&m_shown, &m_announced}) {
+                SceneObject &object = (*list)[row];
+                const SceneObject &stored = m_objects.at(row);
+                object.position = stored.position;
+                object.rotation = stored.rotation;
+                object.scale = stored.scale;
+            }
+    else
+        m_shownValid = false;
+    // Set, the views hear of it and the list is left as it is.
+    const bool announcing = std::exchange(m_announcing, m_announcing || patched);
     std::sort(rows.begin(), rows.end());
     bool active = false, edited = false;
     for (qsizetype i = 0, j = 0; i < rows.size(); i = j + 1) {
@@ -683,6 +701,7 @@ void Backend::tellPlaced(QVector<int> rows) {
             ++j;
         emit dataChanged(index(rows[i]), index(rows[j]), {PositionRole, RotationRole, ScaleRole});
     }
+    m_announcing = announcing;
     for (int row : std::as_const(rows)) {
         active |= m_objects.at(row).id == m_selectedId;
         edited |= m_objects.at(row).id == editId();
@@ -941,10 +960,12 @@ void Backend::restore(const Snapshot &target) {
         runs += back && (!row || present.contains(target.objects[row - 1].id));
     }
     bool inOrder = runs <= manyRuns;
+    bool regrouped = false;
     for (int row = 0; row < target.objects.size() && inOrder; ++row) {
         const SceneObject &object = target.objects[row];
         if (row < count() && m_objects[row].id == object.id) {
             if (!(m_objects[row] == object)) {
+                regrouped |= m_objects[row].collection != object.collection;
                 m_objects[row] = object;
                 changed(row);
             }
@@ -965,6 +986,8 @@ void Backend::restore(const Snapshot &target) {
     restoreRender(target.render);
     restoreTiming(target.timing);
     restoreCollections(target.collections);
+    if (regrouped)
+        emit collectionsChanged();
 
     // Selection isn't undone, but it follows what the step touched: objects
     // that come back are selected, as they were when they went; otherwise
@@ -1652,8 +1675,19 @@ void Backend::showAll() {
     for (int row = 0; row < count(); ++row)
         if (!shown[row].visible)
             rows << row;
+    // Those a collection hides too, all as one step.
+    const qsizetype steps = m_undo.size();
+    if (Collections all = m_collections; m_anyWithheld) {
+        for (Collection &collection : all)
+            collection.visible = true;
+        setCollections(all);
+        rows.removeIf([&](int row) { return objects()[row].visible; });
+    }
+    const bool shownAny = m_undo.size() > steps;
     if (!rows.isEmpty())
         setVisibility(rows, true);
+    if (shownAny && m_undo.size() > steps + 1)
+        m_undo.removeLast();
 }
 
 void Backend::setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
@@ -1996,6 +2030,12 @@ void Backend::redo() {
     restore(target);
     emit undoChanged();
     updateDirty();
+}
+
+void Backend::exportOnly(const QSet<int> &ids) {
+    for (SceneObject &object : m_objects)
+        object.wanted = ids.contains(object.id);
+    m_shownValid = false;
 }
 
 bool Backend::exportObj(const QString &path) {
@@ -2642,7 +2682,7 @@ bool sameScene(const QVector<SceneObject> &a, const QVector<SceneObject> &b) {
 QVector<SceneObject> meshObjects(const QVector<SceneObject> &objects) {
     QVector<SceneObject> meshes;
     for (const SceneObject &object : objects)
-        if (object.hasMesh())
+        if (object.isExported())
             meshes << object;
     return meshes;
 }
@@ -3035,6 +3075,8 @@ void Backend::syncShown() {
     const QVector<SceneObject> &shown = objects();
     if (!m_announcedValid && m_shownIsStored)
         return;
+    if (m_announcedValid && m_announcedAll)
+        return;
     const QVector<SceneObject> &told = m_announcedValid ? m_announced : m_objects;
     // Rows that came or went were told of as they did; the rest are matched
     // by id, which is quick when nothing moved.
@@ -3056,6 +3098,7 @@ void Backend::syncShown() {
     const bool animatedNow = !m_shownIsStored;
     m_announced = animatedNow ? now : QVector<SceneObject>();
     m_announcedValid = animatedNow;
+    m_announcedAll = true;
     if (rows.isEmpty())
         return;
     bool active = false;

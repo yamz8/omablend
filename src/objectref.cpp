@@ -1,6 +1,7 @@
 #include "agentcommands.h"
 
 #include <QStringList>
+#include <algorithm>
 #include <cmath>
 
 #include "backend.h"
@@ -67,4 +68,88 @@ int resolveObject(const QVector<SceneObject> &objects, const QString &reference,
     if (digits)
         return byPlace(objects, reference.toDouble(), error);
     return byName(objects, reference, error);
+}
+
+namespace {
+// The edit distance, case aside, for "did you mean".
+int distance(const QString &a, const QString &b) {
+    const QString x = a.toLower(), y = b.toLower();
+    QVector<int> row(y.size() + 1);
+    for (int j = 0; j <= y.size(); ++j)
+        row[j] = j;
+    for (int i = 1; i <= x.size(); ++i) {
+        int diagonal = row[0];
+        row[0] = i;
+        for (int j = 1; j <= y.size(); ++j) {
+            const int up = row[j];
+            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (x[i - 1] == y[j - 1] ? 0 : 1)});
+            diagonal = up;
+        }
+    }
+    return row[y.size()];
+}
+
+// The candidate nearest to what was typed, when it is near enough to be a
+// slip; empty otherwise.
+QString nearest(const QString &typed, const QStringList &candidates) {
+    QString best;
+    int bestDistance = 0;
+    for (const QString &candidate : candidates) {
+        const int d = distance(typed, candidate);
+        if (best.isEmpty() || d < bestDistance)
+            best = candidate, bestDistance = d;
+    }
+    const bool contained = !best.isEmpty() && (best.contains(typed, Qt::CaseInsensitive) || typed.contains(best, Qt::CaseInsensitive));
+    return bestDistance <= std::max<int>(2, int(typed.size()) / 3) || contained ? best : QString();
+}
+} // namespace
+
+QString didYouMean(const QString &typed, const QStringList &candidates) {
+    const QString best = nearest(typed, candidates);
+    return best.isEmpty() ? QString() : QString(" Did you mean \"%1\"?").arg(best);
+}
+
+QString findCollection(const Collections &collections, const QString &reference, QString *error) {
+    error->clear();
+    const QString text = reference.trimmed();
+    if (text.startsWith('#') && collectionRow(collections, text.mid(1)) >= 0)
+        return text.mid(1);
+    const auto parts = [](const QString &path) {
+        QStringList names = path.split('/');
+        for (QString &name : names)
+            name = name.trimmed();
+        return names;
+    };
+    const QStringList wanted = parts(text);
+    QStringList keys, paths;
+    for (const Collection &collection : collections) {
+        const QString path = collectionPath(collections, collection.key);
+        if (collection.name == text || parts(path) == wanted) {
+            keys << collection.key;
+            paths << path;
+        }
+    }
+    if (keys.size() == 1)
+        return keys.first();
+    // One at the top is named by its name alone, whatever others have it.
+    for (qsizetype i = 0; i < keys.size(); ++i)
+        if (parts(paths[i]) == wanted && paths.count(paths[i]) == 1)
+            return keys[i];
+    if (keys.size() > 1)
+        *error = QString("%1 collections are named \"%2\"; say which by its path: %3").arg(keys.size()).arg(text, paths.join(", "));
+    return {};
+}
+
+QString resolveCollection(const Collections &collections, const QString &reference, QString *error) {
+    const QString key = findCollection(collections, reference, error);
+    if (!key.isEmpty() || !error->isEmpty())
+        return key;
+    QStringList names;
+    for (const Collection &collection : collections)
+        names << collection.name;
+    *error = QString("there is no collection \"%1\".%2 %3")
+                 .arg(reference, didYouMean(reference, names),
+                      names.isEmpty() ? QString("The scene has none; the operation \"collection\" makes one")
+                                      : "The scene has " + names.mid(0, 20).join(", "));
+    return {};
 }

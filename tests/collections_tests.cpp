@@ -1,5 +1,6 @@
 // Collections: that they are kept, undone, hidden and named as they should be.
 
+#include <QAbstractItemModelTester>
 #include <QJsonDocument>
 #include <QRandomGenerator>
 #include <QSignalSpy>
@@ -8,6 +9,8 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "gltfexport.h"
+#include "objecttree.h"
 #include "scenefile.h"
 #include "sceneops.h"
 #include "shownscene.h"
@@ -201,8 +204,18 @@ private slots:
         QVERIFY(sceneToJson(read, {}, {}, {}, {}, all).contains("\"colour\": \"red\""));
     }
 
+    void operations_data() {
+        QTest::addColumn<bool>("history");
+        QTest::newRow("as the window") << true;
+        // `omablend edit` keeps no steps to undo.
+        QTest::newRow("as the command") << false;
+    }
+
     void operations() {
+        QFETCH(bool, history);
         Backend backend;
+        if (!history)
+            backend.keepNoHistory();
         QJsonArray results;
         QCOMPARE(run(backend, "[{'op': 'collection', 'name': 'House'}, {'op': 'collection', 'name': 'Kitchen', 'in': 'House'},"
                               "{'op': 'add', 'kind': 'cube', 'name': 'Table', 'collection': 'Kitchen'},"
@@ -246,6 +259,32 @@ private slots:
         QCOMPARE(backend.collections().size(), 2);
     }
 
+    // One collection is exported alone, still moved by what is outside it.
+    void oneIsExportedAlone() {
+        Backend backend;
+        const int cart = backend.add("cube"), box = backend.add("cube");
+        backend.add("sphere");
+        backend.setParent({box}, cart);
+        backend.setTiming({1, 10, 24});
+        backend.setKeyAt(cart, "position", 1, {0, 0, 0});
+        backend.setKeyAt(cart, "position", 10, {5, 0, 0});
+        backend.setCollection({box}, backend.addCollection("Load"));
+        QTemporaryDir dir;
+        QCOMPARE(meshObjects(backend.storedObjects()).size(), 3);
+        backend.exportOnly({box});
+        QCOMPARE(meshObjects(backend.storedObjects()).size(), 1);
+        GltfCounts counts;
+        const QByteArray glb = sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
+        QCOMPARE(counts.animated, 1);
+        QCOMPARE(counts.frames, 10);
+        const int length = int(uchar(glb[12]) | uchar(glb[13]) << 8 | uchar(glb[14]) << 16);
+        const QJsonObject json = QJsonDocument::fromJson(glb.mid(20, length)).object();
+        QCOMPARE(json.value("nodes").toArray().size(), 1);
+        QCOMPARE(json.value("nodes").toArray()[0].toObject().value("name").toString(), backend.get(box).value("name").toString());
+        QVERIFY(backend.exportStl(dir.filePath("a.stl")));
+        QCOMPARE(QFileInfo(dir.filePath("a.stl")).size(), 84 + 12 * 50);
+    }
+
     void copiesStayInIt() {
         Backend backend;
         const int cube = backend.add("cube");
@@ -260,6 +299,96 @@ private slots:
         QCOMPARE(backend.selectedIds().size(), 2);
         backend.undo();
         QCOMPARE(backend.collections().size(), 1);
+    }
+
+    void theListHasFolders() {
+        Backend backend;
+        ObjectTree tree;
+        tree.setScene(&backend);
+        const auto rows = [&] {
+            QStringList names;
+            for (int row = 0; row < tree.rowCount(); ++row)
+                names << QString(tree.data(tree.index(row), ObjectTree::DepthRole).toInt(), ' ')
+                        + tree.data(tree.index(row), Backend::NameRole).toString();
+            return names;
+        };
+        const int a = backend.add("cube"), b = backend.add("sphere"), c = backend.add("cone");
+        QCOMPARE(rows(), (QStringList{"Cube", "Sphere", "Cone"}));
+        const QString house = backend.addCollection("House"), room = backend.addCollection("Attic", house);
+        backend.setCollection({c}, room);
+        backend.setCollection({b}, house);
+        QCOMPARE(rows(), (QStringList{"House", " Attic", "  Cone", " Sphere", "Cube"}));
+        QCOMPARE(tree.data(tree.index(0), ObjectTree::CountRole).toInt(), 2);
+        backend.select(c);
+        QCOMPARE(tree.activeRow(), 2);
+        tree.step(1);
+        QCOMPARE(backend.selectedId(), b);
+        tree.step(1);
+        tree.step(1);
+        QCOMPARE(backend.selectedId(), c);
+        // Closed, the folder stands for what is in it.
+        tree.toggle(house);
+        QCOMPARE(rows(), (QStringList{"House", "Cube"}));
+        QCOMPARE(tree.activeRow(), 0);
+        QCOMPARE(tree.reveal(room), 1);
+        QCOMPARE(rows().size(), 5);
+        backend.setCollectionVisible(house, false);
+        QVERIFY(tree.data(tree.index(1), ObjectTree::WithheldRole).toBool());
+        QVERIFY(!tree.data(tree.index(0), ObjectTree::WithheldRole).toBool());
+        // Everything shown again is one step.
+        backend.setVisible(a, false);
+        backend.showAll();
+        QVERIFY(at(backend, a).visible && at(backend, b).visible && at(backend, c).visible);
+        backend.undo();
+        QVERIFY(!at(backend, a).visible && !at(backend, b).visible);
+        backend.redo();
+        QVERIFY(at(backend, a).visible && at(backend, b).visible);
+        for (int i = 0; i < 20 && backend.canUndo(); ++i)
+            backend.undo();
+        QCOMPARE(tree.rowCount(), 0);
+    }
+
+    // The list's rows, kept as the scene changes, are those a new list has.
+    void theListKeepsUp() {
+        QRandomGenerator random(9);
+        Backend backend;
+        ObjectTree tree;
+        tree.setScene(&backend);
+        QAbstractItemModelTester tester(&tree, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QStringList closed;
+        for (int step = 0; step < 500; ++step) {
+            const auto any = [&] { return backend.count() ? backend.objects()[random.bounded(backend.count())].id : -1; };
+            const auto group = [&] {
+                const int row = random.bounded(int(backend.collections().size()) + 1);
+                return row < backend.collections().size() ? backend.collections()[row].key : QString();
+            };
+            switch (random.bounded(13)) {
+            case 0: case 1: case 2: backend.add("cube"); break;
+            case 3: backend.addCollection("C", group()); break;
+            case 4: case 5: backend.setCollection({any(), any()}, group()); break;
+            case 6: backend.moveCollection(group(), group()); break;
+            case 7: backend.removeCollection(group(), random.bounded(3) == 0); break;
+            case 8: backend.undo(); break;
+            case 9: backend.redo(); break;
+            case 10: backend.remove(any()); break;
+            case 11: backend.select(any()); break;
+            case 12:
+                if (const QString key = group(); !key.isEmpty()) {
+                    tree.toggle(key);
+                    if (!closed.removeOne(key))
+                        closed << key;
+                }
+            }
+            ObjectTree fresh;
+            fresh.setScene(&backend);
+            for (const QString &key : std::as_const(closed))
+                fresh.toggle(key);
+            QCOMPARE(tree.rowCount(), fresh.rowCount());
+            QCOMPARE(tree.activeRow(), fresh.activeRow());
+            for (int row = 0; row < tree.rowCount(); ++row)
+                for (const int role : tree.roleNames().keys())
+                    QCOMPARE(tree.data(tree.index(row), role), fresh.data(fresh.index(row), role));
+        }
     }
 
     // Steps at random: undone one by one they go back through what was, and
@@ -277,8 +406,19 @@ private slots:
                 return row < backend.collections().size() ? backend.collections()[row].key : QString();
             };
             const QPair<QVector<SceneObject>, Collections> before{backend.storedObjects(), backend.collections()};
-            const int kind = random.bounded(10);
+            const int kind = random.bounded(11);
             switch (kind) {
+            case 10:
+                // A drag in steps, which the shown list follows.
+                if (const int id = any(); id >= 0) {
+                    const float x = float(random.bounded(100)) + 1;
+                    for (int i = 1; i <= 3; ++i) {
+                        backend.previewTransform(id, {x * i, 0, 0}, {}, {1, 1, 1});
+                        QCOMPARE(at(backend, id).position, backend.storedObjects()[backend.rowOf(id)].position);
+                    }
+                    backend.commitTransforms();
+                }
+                break;
             case 0: case 1: backend.add(random.bounded(2) ? "cube" : "point"); break;
             case 2: backend.addCollection("C", group()); break;
             case 3: case 4: backend.setCollection({any(), any(), any()}, group()); break;
@@ -296,6 +436,7 @@ private slots:
             for (const SceneObject &object : backend.storedObjects()) {
                 const bool shown = object.visible && !hidden.contains(object.collection);
                 QCOMPARE(at(backend, object.id).visible, shown);
+                QCOMPARE(at(backend, object.id).position, object.position);
                 QVERIFY(object.collection.isEmpty() || collectionRow(backend.collections(), object.collection) >= 0);
                 QVERIFY(shown || !backend.selectedIds().contains(object.id) || step < 0);
                 lights += shown && object.isLight();

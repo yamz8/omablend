@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include "collections.h"
+
 struct SceneObject;
 
 // The commands an agent builds a scene with, beside check, export and
@@ -36,6 +38,16 @@ int resolveObject(const QVector<SceneObject> &objects, const QJsonValue &referen
 // The same for a reference typed as a command-line option: all digits is a
 // place, anything else a name.
 int resolveObject(const QVector<SceneObject> &objects, const QString &reference, QString *error);
+
+// " Did you mean "Leg"?" when one of these is near what was typed, or empty.
+QString didYouMean(const QString &typed, const QStringList &candidates);
+
+// A collection is named by its name, by its path ("House / Kitchen") where
+// several have the name, or by "#id". resolveCollection() returns its id, or
+// an empty one with *error set. findCollection() leaves *error empty when
+// there is just none of the name, for an operation that then makes it.
+QString findCollection(const Collections &collections, const QString &reference, QString *error);
+QString resolveCollection(const Collections &collections, const QString &reference, QString *error);
 
 // ## omablend edit <scene> [--ops <file.json> | -] [--out <other.omablend>] [--new] [--dry-run] [--json]
 //
