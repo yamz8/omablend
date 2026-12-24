@@ -581,8 +581,14 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         QStringList leftOut;
         if (!importInto(backend, op, &outcome->ids, &leftOut, error))
             return false;
-        if (parent >= 0)
-            backend.setParent(QList<int>(outcome->ids.cbegin(), outcome->ids.cend()), parent);
+        if (parent >= 0) {
+            // Those the file has under another of its own stay there.
+            QList<int> tops;
+            for (int id : std::as_const(outcome->ids))
+                if (backend.parentOf(id) < 0)
+                    tops << id;
+            backend.setParent(tops, parent);
+        }
         if (!group.isEmpty())
             backend.setCollection(QList<int>(outcome->ids.cbegin(), outcome->ids.cend()), group);
         if (!leftOut.isEmpty())

@@ -59,7 +59,7 @@ QString usage() {
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
-           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf) or OBJ file into a scene\n"
+           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
@@ -500,13 +500,14 @@ int exportScene(const QStringList &arguments) {
 
 int importModel(const QStringList &arguments) {
     Command command("import",
-                    "Turn a glTF (.glb, .gltf) or a Wavefront OBJ into a new scene. From glTF come each node's mesh, "
+                    "Turn a glTF (.glb, .gltf), an FBX or a Wavefront OBJ into a new scene. From glTF and FBX come each node's mesh, "
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
-                    "skins and animation are left out, and it says so. The images are written into a folder \"textures\" "
+                    "skins and animation are left out, and it says so. An FBX also brings which object each is parented to, "
+                    "and is turned to Y up and measured in metres. The images are written into a folder \"textures\" "
                     "beside the scene. From an OBJ, each o or g group becomes an object, coloured by its "
                     "material's Kd when the .mtl is beside it, with its texture coordinates. Normals, lines and "
                     "curves are left out.");
-    command.parser.addPositionalArgument("input", "A .glb, .gltf or .obj file", "<in>");
+    command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
     command.parser.addOption({"force", "Replace the output file if it exists"});
@@ -519,7 +520,7 @@ int importModel(const QStringList &arguments) {
         return fail(message);
     };
     if (input.isEmpty())
-        return fail("Name a .glb, .gltf or .obj file to import.");
+        return fail("Name a .glb, .gltf, .fbx or .obj file to import.");
     if (QFileInfo(output).suffix() != "omablend")
         return fail("Name an output scene ending in .omablend.");
     // A scene is someone's work: replaced only when asked to.

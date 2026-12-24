@@ -111,13 +111,13 @@ const QVector<OpSpec> &specs() {
                               {"twist", Type::Number, -36000, 36000, "degrees over the whole path"},
                               {"scales", Type::Sizes, 0, 0, "the section's size: [throughout], [start, end], or one a point"}}),
                       "{\"op\": \"sweep\", \"name\": \"Pipe\", \"radius\": 0.05, \"path\": [[0, 0, 0], [0, 1, 0], [1, 1, 0]]}"};
-        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf) or OBJ file holds.",
+        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX or OBJ file holds.",
                       {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
                        {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
                        {"position", Type::Vec3, 0, 0, "where the file's origin goes, default [0, 0, 0]"},
                        {"rotation", Type::Vec3, 0, 0, "degrees, about the file's origin"},
                        {"scale", Type::Number, 0.000001, 1000000, "default 1; a file in millimetres is 0.001"},
-                       {"parent", Type::Ref, 0, 0, "link all of them to a parent"},
+                       {"parent", Type::Ref, 0, 0, "link all of them to a parent; those the file has under one of its own stay there"},
                        {"collection", Type::Group, 0, 0, "the collection they go in"}},
                       "{\"op\": \"import\", \"file\": \"chair.glb\", \"position\": [1, 0, 0]}"};
         ops << OpSpec{"bevel", "Cut edges back, flat or rounded; a little of it makes hard shapes look real.",

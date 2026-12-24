@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(omablend LANGUAGES CXX)
+project(omablend LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,20 @@ add_library(omablend_core STATIC ${omablend_sources})
 target_include_directories(omablend_core PUBLIC src)
 target_link_libraries(omablend_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Quick3D Qt6::DBus)
+
+# ufbx reads FBX files (see third_party/ufbx/VERSION.txt). It is another's
+# code, kept as it came, so it is built without this app's warnings, and
+# without the parts of it that aren't used: it opens no files of its own.
+add_library(ufbx STATIC third_party/ufbx/ufbx.c)
+target_include_directories(ufbx SYSTEM PUBLIC third_party/ufbx)
+target_compile_definitions(ufbx PRIVATE UFBX_NO_STDIO UFBX_NO_SUBDIVISION UFBX_NO_TESSELLATION
+  UFBX_NO_GEOMETRY_CACHE UFBX_NO_SCENE_EVALUATION UFBX_NO_SKINNING_EVALUATION UFBX_NO_ANIMATION_BAKING
+  UFBX_NO_TRIANGULATION UFBX_NO_INDEX_GENERATION UFBX_NO_FORMAT_OBJ UFBX_NO_ERROR_STACK)
+set_target_properties(ufbx PROPERTIES AUTOMOC OFF AUTORCC OFF)
+if(UNIX)
+  target_link_libraries(ufbx PRIVATE m)
+endif()
+target_link_libraries(omablend_core PRIVATE ufbx)
 
 # Qt's headers are most of what each file takes to compile. Read once, a build
 # from nothing is much shorter; what a file includes still has to be right, as
@@ -135,6 +149,15 @@ add_executable(gltfimport_tests tests/gltfimport_tests.cpp)
 target_link_libraries(gltfimport_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME gltfimport_tests COMMAND gltfimport_tests)
 set_tests_properties(gltfimport_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# FBX import: files as the exporters write them, made by the test itself, and
+# broken ones.
+add_executable(fbximport_tests tests/fbximport_tests.cpp)
+target_link_libraries(fbximport_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(fbximport_tests omablend)
+add_test(NAME fbximport_tests COMMAND fbximport_tests)
+set_tests_properties(fbximport_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # The images an imported model brings: out of a glTF in every way one can
 # hold them, held until the scene is saved, and put beside it then.
