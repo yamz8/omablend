@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "agentcommands.h"
+#include "heldimages.h"
 #include "scenelock.h"
 
 namespace {
@@ -26,8 +27,16 @@ bool writeScene(const Backend &scene, const QString &path, QString *error) {
     const QString folder = QFileInfo(path).absolutePath();
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
+    // Images only held so far go beside the scene itself: a window's own are
+    // gone once it closes.
+    QString why;
+    const QHash<QString, QString> moved = scene.heldImages().settle(scene.storedObjects(), path, &why);
+    if (!why.isEmpty()) {
+        *error = QString("Could not write %1: %2.").arg(path, why);
+        return false;
+    }
     const auto written = [&] {
-        const QByteArray data = scene.sceneData(folder);
+        const QByteArray data = scene.sceneData(folder, moved);
         return file.write(data) == data.size() && file.commit();
     };
     if (QDir().mkpath(folder) && file.open(QIODevice::WriteOnly) && written())

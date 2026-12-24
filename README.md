@@ -48,16 +48,15 @@ It does:
   light the room, shadows soften, metal reflects the scene and glass bends
   what is behind it. They need no GPU and no display.
 - glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
-  glTF (`.glb`) and STL.
+  glTF (`.glb`) and STL. A glTF brings its textures, and takes them along.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do bevels as modifiers, skeletal animation or
-sculpting, and traced renders are made from the command line,
-not yet in the window. Imported models leave their textures behind. Where it
-is going is in [docs/roadmap.md](docs/roadmap.md).
+It doesn't do bevels as modifiers, skeletal animation or sculpting, and traced
+renders are made from the command line, not yet in the window. Where it is
+going is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 
@@ -391,6 +390,12 @@ the output, or an MP4 at the scene's frame rate when the output ends in
 laid over its background colour, since MP4 has no alpha. Progress goes to
 stderr, and `--json` lists every file written. An export to `.glb` carries
 the animation too, every moving object baked a key per frame.
+
+Importing a glTF brings each material's colour, normal and roughness images.
+They go into a folder `textures` beside the scene, which names them there, so
+the two can be moved together. In a window whose scene isn't saved yet they
+wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
+undone first leaves nothing behind.
 
 ## Building and testing
 

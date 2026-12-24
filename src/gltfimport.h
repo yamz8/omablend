@@ -25,6 +25,18 @@
 // nothing here: the brightest of a kind gets the strength a new one starts
 // with, and the others theirs in proportion.
 //
+// A material's colour image, normal map and metallic-roughness image become
+// the object's texture, wherever they are: in the .glb, in a data URI, or in
+// a file beside this one. The images come out as bytes in ObjImport::images,
+// for placeImages() to write (see importimages.h). The green of a
+// metallic-roughness image becomes a grey roughness map, or a plain roughness
+// if it is the same all over. Omablend has no map of what is metal, so the
+// blue gives one value, that of most of the image. KHR_texture_transform and
+// a second set of texture coordinates are worked into the mesh's own "uv",
+// and a normal map's strength into its image. An image that is broken,
+// missing, too large, or somewhere it may not be is left out and said to be,
+// as the shape is still worth having.
+//
 // A skinned mesh stands where its first joint holds it, unbent.
 //
 // Refused, with nothing read: a file that can't be read or isn't glTF 2, one
@@ -33,8 +45,8 @@
 // buffer given as a URL, an absolute path or one outside the file's folder,
 // and a file with no faces at all.
 
-// The file and the buffers beside it. More than an OBJ may be, as most of a
-// large .glb is images, which are never looked at.
+// The file with the buffers and images beside it. More than an OBJ may be, as
+// most of a large .glb is images.
 constexpr qint64 maxGltfBytes = 256ll * 1024 * 1024;
 // What maxObjBytes keeps an OBJ to, said outright, as one mesh in a glTF file
 // can be placed any number of times: the faces of all the objects together.

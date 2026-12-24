@@ -143,6 +143,15 @@ target_link_libraries(gltfimport_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME gltfimport_tests COMMAND gltfimport_tests)
 set_tests_properties(gltfimport_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# The images an imported model brings: out of a glTF in every way one can
+# hold them, held until the scene is saved, and put beside it then.
+add_executable(importimages_tests tests/importimages_tests.cpp)
+target_link_libraries(importimages_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(importimages_tests omablend)
+add_test(NAME importimages_tests COMMAND importimages_tests)
+set_tests_properties(importimages_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # Image textures: the field, image paths, texture coordinates, builtins,
 # edit and describe, and the exports.
 add_executable(texture_tests tests/texture_tests.cpp)

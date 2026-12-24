@@ -185,4 +185,15 @@ QImage load(const QString &path, Status *status) {
     return read.image;
 }
 
+void copied(const QString &from, const QString &to) {
+    const QFileInfo info(to);
+    QMutexLocker locker(&cacheLock());
+    const auto found = cache().constFind(from);
+    if (found == cache().constEnd() || found->size != info.size())
+        return;
+    Cached same = *found;
+    same.modified = info.lastModified();
+    cache().insert(to, same);
+}
+
 } // namespace sceneimage

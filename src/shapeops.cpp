@@ -9,6 +9,8 @@
 
 #include "attributejson.h"
 #include "attributes.h"
+#include "heldimages.h"
+#include "importimages.h"
 #include "modelling.h"
 #include "objimport.h"
 #include "picking.h"
@@ -323,7 +325,7 @@ bool combineObjects(Backend &backend, const SceneObject &object, const QVector<S
 bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStringList *leftOut, QString *error) {
     const QString file = op.value("file").toString();
     const QString path = QDir::cleanPath(QDir(backend.imageFolder()).absoluteFilePath(file));
-    ObjImport model = readModel(path);
+    ObjImport model = readModelWithImages(path, &backend.heldImages());
     if (!model.ok()) {
         // The Backend has the sentence for every way reading can fail.
         Backend speaker;

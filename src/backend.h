@@ -16,6 +16,7 @@
 #include <QVector3D>
 #include <QVector>
 #include <functional>
+#include <memory>
 
 #include "collections.h"
 #include "rules.h"
@@ -251,6 +252,7 @@ struct ObjectPlacement {
 
 class FilePicker;
 struct ObjImport;
+class HeldImages;
 
 // The scene: a list model of its objects for QML (`model: backend`), the
 // selection, undo, and the file it is saved in. Everything QML shows is a
@@ -582,6 +584,10 @@ public:
     // none is), as `edit --new` sets the new file's.
     QString imageFolder() const;
     void setImageFolder(const QString &folder) { m_imageFolder = folder; }
+    // Where the images of imported models are until a save puts them beside
+    // the scene (see heldimages.h). A Backend started from another shares its,
+    // as what the one imported goes over to the other.
+    HeldImages &heldImages() const { return *m_held; }
     // Modifiers (see modifiers.h), on an object with a mesh only. Each call
     // is one undo step, and none when it changes nothing or names no such
     // object or modifier (or one of another type). addModifier() adds one
@@ -715,9 +721,10 @@ public:
     bool saveLocked(const QString &path);
     // The scene from a file's bytes, as open() reads them, path being where
     // they belong; and the bytes save() would write to a file in folder
-    // (image paths absolute when it is empty).
+    // (image paths absolute when it is empty), with the images in moved, by
+    // path, somewhere else than here (see HeldImages::settle()).
     bool openData(const QByteArray &data, const QString &path);
-    QByteArray sceneData(const QString &folder) const;
+    QByteArray sceneData(const QString &folder, const QHash<QString, QString> &moved = {}) const;
     // Work brought back after a crash (see recovery.h): opens path, if it is
     // still there, and takes the scene in data over it as one step, not
     // saved. disk is the hash of the file the work was based on, so a save
@@ -1117,6 +1124,7 @@ private:
     void keepIds(QVector<SceneObject> *objects) const;
     bool writeTo(const QString &path, bool overwrite);
     void markSaved();
+    void followImages(const QHash<QString, QString> &moved);
     void watchFile();
     void checkDisk();
     void setDiskConflict(bool conflict);
@@ -1234,6 +1242,7 @@ private:
     // selected.
     QString m_textureField;
     QString m_imageFolder;
+    std::shared_ptr<HeldImages> m_held;
     QList<int> m_textureIds;
     // What an "export" through the dialog writes: "obj", "glb" or "stl".
     QString m_exportFormat = QStringLiteral("obj");

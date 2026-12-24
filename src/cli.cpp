@@ -417,9 +417,15 @@ int exportScene(const QStringList &arguments) {
     // The environment has no place in these formats; one that isn't the
     // default studio is named, so nobody expects it in the file.
     const QString environment = backend.environment().kind == "studio" ? QString() : backend.environment().kind;
+    // An image that can't be read is drawn without here, and exported without.
+    const QStringList missing = format == "stl" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
+    for (const QString &image : missing)
+        print(stderr, image + ", so it is left out.");
     const auto noteEnvironment = [&](QJsonObject result) {
         if (!environment.isEmpty())
             result.insert("environmentLeftOut", environment);
+        if (!missing.isEmpty())
+            result.insert("missingImages", QJsonArray::fromStringList(missing));
         return result;
     };
     const auto sayEnvironment = [&] {
@@ -495,10 +501,11 @@ int exportScene(const QStringList &arguments) {
 int importModel(const QStringList &arguments) {
     Command command("import",
                     "Turn a glTF (.glb, .gltf) or a Wavefront OBJ into a new scene. From glTF come each node's mesh, "
-                    "the plain colours and factors of its materials, and its lights and perspective cameras; textures, "
-                    "skins and animation are left out, and it says so. From an OBJ, each o or g group becomes an object, coloured by its "
-                    "material's Kd when the .mtl is beside it. Texture coordinates, normals, lines and curves are "
-                    "left out.");
+                    "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
+                    "skins and animation are left out, and it says so. The images are written into a folder \"textures\" "
+                    "beside the scene. From an OBJ, each o or g group becomes an object, coloured by its "
+                    "material's Kd when the .mtl is beside it, with its texture coordinates. Normals, lines and "
+                    "curves are left out.");
     command.parser.addPositionalArgument("input", "A .glb, .gltf or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
@@ -537,6 +544,7 @@ int importModel(const QStringList &arguments) {
         QJsonArray objects;
         for (const SceneObject &object : backend.objects()) {
             objects << QJsonObject{{"name", object.name},
+                                   {"texture", textureReport(object.material.texture, QFileInfo(backend.filePath()).absolutePath())},
                                    {"position", toJson(object.position)},
                                    {"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb
                                                                                            : QColor::HexArgb)},
