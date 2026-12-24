@@ -3,7 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRegularExpression>
+#include <QUuid>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -15,6 +15,7 @@
 #include "meshedit.h"
 #include "meshes.h"
 #include "scenefileparts.h"
+#include "scenefiletext.h"
 
 using namespace scenefile;
 
@@ -55,26 +56,6 @@ QString colorName(const QColor &color) {
 } // namespace scenefile
 
 namespace {
-
-QJsonObject meshToJson(const PolyMesh &mesh) {
-    if (mesh.curve)
-        return {{"curve", curveToJson(*mesh.curve)}};
-    if (mesh.text)
-        return {{"text", textToJson(*mesh.text)}};
-    QJsonArray vertices, faces;
-    for (const QVector3D &vertex : mesh.vertices)
-        vertices << toArray(vertex);
-    for (const Face face : mesh.faces) {
-        QJsonArray corners;
-        for (int corner : face)
-            corners << corner;
-        faces << corners;
-    }
-    QJsonObject object{{"vertices", vertices}, {"faces", faces}};
-    if (!mesh.attributes.isEmpty())
-        object.insert("attributes", attributesToJson(mesh));
-    return object;
-}
 
 // A mesh as the file has it, or false, with why in English, for one that
 // isn't whole. Vertices no face uses are dropped, as a mesh has none.
@@ -135,29 +116,6 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
     return true;
 }
 
-// Indented JSON puts every number on a line of its own. A list of numbers
-// (a position, a vertex, a face) reads better on one, and makes a mesh a
-// few lines per face rather than a few dozen.
-QByteArray tidy(const QByteArray &json) {
-    // A list opens with a line break, which a string can't hold unescaped,
-    // so a name that looks like a list is never touched.
-    static const QRegularExpression numbers(QStringLiteral(
-        "\\[\\n\\s*((?:-?[0-9][-+0-9.eE]*|true|false)(?:,\\s*(?:-?[0-9][-+0-9.eE]*|true|false))*)?\\s*\\]"));
-    static const QRegularExpression space(QStringLiteral(",\\s*"));
-    const QString text = QString::fromUtf8(json);
-    QString out;
-    out.reserve(text.size());
-    qsizetype from = 0;
-    for (auto it = numbers.globalMatch(text); it.hasNext();) {
-        const QRegularExpressionMatch match = it.next();
-        out += QStringView(text).mid(from, match.capturedStart() - from);
-        out += '[' + match.captured(1).replace(space, ", ") + ']';
-        from = match.capturedEnd();
-    }
-    out += QStringView(text).mid(from);
-    return out.toUtf8();
-}
-
 // The scene's "meshes" as it is written: each mesh once, however many
 // objects have one like it.
 class MeshTable {
@@ -168,6 +126,21 @@ public:
                 ++m_users[object.meshId];
     }
     QJsonObject json;
+
+    // The scene's JSON written out, with the meshes where they belong in it.
+    void write(const QJsonObject &root, TextOut *out) const {
+        const QByteArray text = QJsonDocument(root).toJson(QJsonDocument::Indented);
+        const QByteArray mark = '"' + m_mark.toUtf8();
+        qsizetype from = 0;
+        for (qsizetype at; !m_marked.isEmpty() && (at = text.indexOf(mark, from)) >= 0;) {
+            writeTidy(QByteArrayView(text).sliced(from, at - from), out);
+            const qsizetype number = at + mark.size(), end = text.indexOf('"', number);
+            const auto &[mesh, indent] = m_marked[QByteArrayView(text).sliced(number, end - number).toLongLong()];
+            writeMesh(mesh, indent, out);
+            from = end + 1;
+        }
+        writeTidy(QByteArrayView(text).sliced(from), out);
+    }
 
     // What the object's "mesh" is: undefined to leave it out.
     QJsonValue of(const SceneObject &object) {
@@ -184,7 +157,7 @@ public:
         // Objects with no ids, which only the app's own code makes, hold
         // their meshes themselves.
         if (object.meshId.isEmpty())
-            return meshToJson(object.mesh);
+            return marked(object.mesh, 12);
         if (json.contains(object.meshId))
             return object.meshId;
         // One nobody shares may still be just like one written already, as
@@ -192,12 +165,22 @@ public:
         const QString like = written(object.mesh);
         if (!like.isEmpty() && !shared)
             return QJsonObject{{"copyOf", like}};
-        json.insert(object.meshId, meshToJson(object.mesh));
+        json.insert(object.meshId, marked(object.mesh, 8));
         m_written[hash(object.mesh)] << QPair<QString, PolyMesh>{object.meshId, object.mesh};
         return object.meshId;
     }
 
 private:
+    // What stands in the JSON for the mesh until it is written: a string no
+    // scene can hold, as it is made up anew each time.
+    QJsonValue marked(const PolyMesh &mesh, int indent) {
+        if (mesh.curve)
+            return QJsonObject{{"curve", curveToJson(*mesh.curve)}};
+        if (mesh.text)
+            return QJsonObject{{"text", textToJson(*mesh.text)}};
+        m_marked << QPair<PolyMesh, int>{mesh, indent};
+        return m_mark + QString::number(m_marked.size() - 1);
+    }
     // Meshes that share their points hash once: copies nearly always do.
     size_t hash(const PolyMesh &mesh) {
         const auto found = m_hashes.constFind(mesh.vertices.constData());
@@ -213,6 +196,8 @@ private:
                 return id;
         return {};
     }
+    const QString m_mark = QUuid::createUuid().toString() + ' ';
+    QVector<QPair<PolyMesh, int>> m_marked; // Each with how far in it stands.
     QHash<QString, int> m_users;
     QHash<const QVector3D *, size_t> m_hashes;
     QHash<size_t, QVector<QPair<QString, PolyMesh>>> m_written;
@@ -222,7 +207,7 @@ private:
 // and shared by every object that has it.
 class ReadMeshes {
 public:
-    explicit ReadMeshes(const QJsonObject &table) : m_table(table) {}
+    ReadMeshes(const QJsonObject &table, const QHash<QString, PolyMesh> &taken) : m_table(table), m_read(taken) {}
     bool find(const QString &id, PolyMesh *mesh, QString *why) {
         if (const auto found = m_read.constFind(id); found != m_read.constEnd()) {
             *mesh = *found;
@@ -256,6 +241,17 @@ private:
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
                        const QString &folder, const QJsonObject &extra, const Collections &collections, const Rules &rules) {
+    QByteArray json;
+    const SceneSink sink = [&](QByteArrayView piece) {
+        json += piece;
+        return true;
+    };
+    sendSceneJson(sink, objects, render, timing, folder, extra, collections, rules);
+    return json;
+}
+
+bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
+                   const QString &folder, const QJsonObject &extra, const Collections &collections, const Rules &rules) {
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
     MeshTable meshes(objects);
@@ -327,13 +323,17 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
     if (!rules.isEmpty())
         root.insert("rules", rulesToJson(rules));
     addUnknown(&root, extra, rootParts);
-    return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    TextOut out(sink);
+    meshes.write(root, &out);
+    return out.finish();
 }
 
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render,
                    Timing *timing, QJsonObject *extra, int *fileVersion, Collections *collections, Rules *rules) {
+    // The meshes first, straight from the text, and the rest as JSON.
+    const TakenMeshes taken = takeMeshes(data);
     QJsonParseError parse;
-    const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
+    const QJsonDocument document = QJsonDocument::fromJson(taken.rest, &parse);
     if (parse.error != QJsonParseError::NoError) {
         *error = {SceneError::NotJson, {parse.errorString()}};
         return false;
@@ -403,7 +403,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             *error = {SceneError::NotAScene, {}};
             return false;
         }
-    ReadMeshes meshes(root.value("meshes").toObject());
+    ReadMeshes meshes(root.value("meshes").toObject(), taken.table);
     const QJsonObject materials = root.value("materials").toObject();
     QSet<QString> keys;
     QHash<int, QString> parentKeys;
@@ -494,6 +494,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad(entry.contains("light") ? "light" : "camera");
         } else if (version.toDouble() < 2 || !entry.contains("mesh")) {
             object.mesh = makePrimitive(object.kind);
+        } else if (const auto own = taken.objects.constFind(i); own != taken.objects.constEnd()) {
+            object.mesh = *own;
         } else if (const QJsonValue mesh = entry.value("mesh"); mesh.isString() || mesh.toObject().contains("copyOf")) {
             // The scene's mesh with this id: the same one as the others
             // that name it, or its own that is like it for now.
