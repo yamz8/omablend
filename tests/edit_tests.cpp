@@ -25,6 +25,8 @@
 #include "attributes.h"
 #include "editblocks.h"
 #include "backend.h"
+#include "curve.h"
+#include "picking.h"
 #include "livesurface.h"
 #include "meshedit.h"
 #include "meshes.h"
@@ -1747,6 +1749,141 @@ private slots:
         QVERIFY(titles.contains("Edit mode"));
         QTest::keyClick(w.window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+        QVERIFY(w.clean());
+    }
+
+    // A curve in the window: its points and handles under the mouse, and its
+    // keys.
+    void aCurveIsBentWithTheMouse() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        // From the menu, on a key of its own.
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_VERIFY(w.popup("addMenu")->property("opened").toBool());
+        QTest::keyClick(w.window, Qt::Key_C);
+        QTRY_COMPARE(w.backend.count(), 1);
+        QTRY_VERIFY(!w.popup("addMenu")->property("visible").toBool());
+        const int id = w.backend.selectedId();
+        const auto curve = [&]() -> const Curve & { return *w.backend.storedObjects()[0].mesh.curve; };
+        const auto placed = [&](int control) {
+            return w.at(objectTransform(w.backend.storedObjects()[0]).map(curveControls(curve())[control]));
+        };
+        const auto chosen = [&] { return w.backend.elements().vertices; };
+        const auto drag = [&](const QPoint &from, const QPoint &by) {
+            QTest::mousePress(w.window, Qt::LeftButton, {}, from);
+            QTest::mouseMove(w.window, from + by / 2);
+            QTest::mouseMove(w.window, from + by);
+            QTest::mouseRelease(w.window, Qt::LeftButton, {}, from + by);
+        };
+        // Whether one step back is this.
+        const auto stepFrom = [&](const Curve &old) {
+            w.backend.undo();
+            const bool same = curve() == old;
+            w.backend.redo();
+            return same;
+        };
+        QTest::keyClick(w.window, '.'); // Near enough to hit the handles.
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QCOMPARE(w.status(), QString("Edit mode: curve"));
+        QVERIFY(w.item("curveSection")->isVisible());
+        QVERIFY(!w.item("editInfo")->isVisible());
+
+        // A point is dragged in one go, as one step.
+        const Curve start = curve();
+        const QPoint from = placed(3), by(24, -30);
+        const QVector3D was = curve().points[1].at;
+        drag(from, by);
+        QCOMPARE(chosen(), QSet<int>{3});
+        QVERIFY(curve().points[1].at != was);
+        QVERIFY((placed(3) - from - by).manhattanLength() <= 2);
+        QCOMPARE(w.tool()->mode(), QString());
+        QVERIFY(stepFrom(start));
+        // Its handles are on show now, and go the same way.
+        const Curve second = curve();
+        const QPoint handle = placed(3 + OutPart);
+        drag(handle, {10, 25});
+        QCOMPARE(chosen(), QSet<int>{3 + OutPart});
+        QCOMPARE(curve().points[1].handles, CurvePoint::Free);
+        QVERIFY((placed(3 + OutPart) - handle - QPoint(10, 25)).manhattanLength() <= 2);
+        QVERIFY(stepFrom(second));
+        const Curve third = curve();
+        // Escape puts it back, and it stays there with the button held.
+        QTest::mousePress(w.window, Qt::LeftButton, {}, placed(0));
+        QTest::mouseMove(w.window, placed(0) + QPoint(20, 20));
+        QVERIFY(!(curve() == third));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(curve(), third);
+        QTest::mouseMove(w.window, placed(0) + QPoint(40, 20));
+        QCOMPARE(curve(), third);
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, placed(0) + QPoint(40, 20));
+        QCOMPARE(curve(), third);
+        // A click is no drag, and one on nothing chooses nothing.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, placed(6));
+        QCOMPARE(chosen(), QSet<int>{6});
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ShiftModifier, placed(3));
+        QCOMPARE(chosen(), (QSet<int>{3, 6}));
+        QCOMPARE(curve(), third);
+        // Two of them together.
+        const QPoint other = placed(6);
+        drag(placed(3), {0, 20});
+        QCOMPARE(chosen(), (QSet<int>{3, 6}));
+        QVERIFY((placed(6) - other - QPoint(0, 20)).manhattanLength() <= 3);
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, placed(6));
+        QCOMPARE(chosen(), QSet<int>{6}); // The one clicked, of the two.
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, QPoint(20, 20));
+        QVERIFY(chosen().isEmpty());
+
+        // Ctrl+click: on the path, and past its end.
+        const CurvePath path = curvePath(curve());
+        const QPoint on = w.at(objectTransform(w.backend.storedObjects()[0]).map(path.places[6]));
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ControlModifier, on);
+        QCOMPARE(curve().points.size(), 5);
+        QCOMPARE(chosen(), QSet<int>{3});
+        QVERIFY((placed(3) - on).manhattanLength() <= 4);
+        const QPoint past = placed(12) + QPoint(40, 40);
+        QTest::mouseClick(w.window, Qt::LeftButton, Qt::ControlModifier, past);
+        QCOMPARE(curve().points.size(), 6);
+        QVERIFY((placed(15) - past).manhattanLength() <= 3);
+
+        // E draws the end further, and Escape takes the point away again.
+        QTest::mouseMove(w.window, past);
+        QTest::keyClick(w.window, Qt::Key_E);
+        QCOMPARE(w.tool()->mode(), QString("grab"));
+        QTest::mouseMove(w.window, past + QPoint(20, -40));
+        QCOMPARE(curve().points.size(), 7);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(curve().points.size(), 6);
+        QCOMPARE(chosen(), QSet<int>{15});
+
+        // How thick and how turned, typed.
+        QTest::keyClick(w.window, Qt::Key_S, Qt::AltModifier);
+        QCOMPARE(w.tool()->mode(), QString("size"));
+        QTest::keyClick(w.window, Qt::Key_3);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(curve().points[5].size, 3.0f);
+        QTest::keyClick(w.window, Qt::Key_T, Qt::ControlModifier);
+        QTest::keyClick(w.window, Qt::Key_4);
+        QTest::keyClick(w.window, Qt::Key_5);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(curve().points[5].tilt, 45.0f);
+        QTest::keyClick(w.window, Qt::Key_V);
+        QCOMPARE(curve().points[5].handles, CurvePoint::Corner);
+        QTest::keyClick(w.window, Qt::Key_C);
+        QVERIFY(curve().closed);
+        QTest::keyClick(w.window, Qt::Key_E); // It has no end to extend.
+        QCOMPARE(w.tool()->mode(), QString());
+        QTRY_VERIFY(w.item("statusNotice")->property("text").toString().contains("open curve"));
+        QTest::keyClick(w.window, Qt::Key_X);
+        QCOMPARE(curve().points.size(), 5);
+        // A mesh's own keys do nothing to it.
+        const PolyMesh mesh = w.backend.storedObjects()[0].mesh;
+        for (Qt::Key key : {Qt::Key_1, Qt::Key_2, Qt::Key_3, Qt::Key_I, Qt::Key_M, Qt::Key_U})
+            QTest::keyClick(w.window, key);
+        QCOMPARE(w.backend.storedObjects()[0].mesh, mesh);
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QVERIFY(!w.backend.editing());
+        QCOMPARE(w.backend.selectedId(), id);
+        QVERIFY(w.backend.storedObjects()[0].mesh.curve != nullptr);
         QVERIFY(w.clean());
     }
 };

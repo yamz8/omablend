@@ -17,7 +17,7 @@ using namespace backendparts;
 // Edit mode.
 
 QString Backend::elementMode() const {
-    switch (m_elementMode) {
+    switch (elementModeValue()) {
     case VertexMode: return "vertex";
     case EdgeMode: return "edge";
     case FaceMode: return "face";
@@ -42,6 +42,8 @@ QSet<int> Backend::coveredVertices() const {
     const SceneObject *object = editedStored();
     if (!object)
         return {};
+    if (object->mesh.curve)
+        return m_elements.vertices;
     switch (m_elementMode) {
     case VertexMode: return m_elements.vertices;
     case EdgeMode: return verticesOf(m_elements.edges);
@@ -52,7 +54,7 @@ QSet<int> Backend::coveredVertices() const {
 
 QSet<MeshEdge> Backend::coveredEdges() const {
     const SceneObject *object = editedStored();
-    if (!object)
+    if (!object || object->mesh.curve)
         return {};
     switch (m_elementMode) {
     case VertexMode: return edgesWithin(object->mesh, m_elements.vertices);
@@ -64,7 +66,7 @@ QSet<MeshEdge> Backend::coveredEdges() const {
 
 QSet<int> Backend::coveredFaces() const {
     const SceneObject *object = editedStored();
-    if (!object)
+    if (!object || object->mesh.curve)
         return {};
     switch (m_elementMode) {
     case VertexMode: return facesWithin(object->mesh, m_elements.vertices);
@@ -76,7 +78,7 @@ QSet<int> Backend::coveredFaces() const {
 
 QVariantMap Backend::editCounts() const {
     const SceneObject *object = editedStored();
-    if (!object)
+    if (!object || object->mesh.curve)
         return {};
     return {{"vertices", int(object->mesh.vertices.size())},
             {"edges", int(meshEdges(object->mesh).size())},
@@ -97,7 +99,15 @@ void Backend::trimElements() {
     const SceneObject *object = editedStored();
     if (!object) {
         m_elements = {};
+    } else if (object->mesh.curve) {
+        const Curve &curve = *object->mesh.curve;
+        m_elements.edges.clear();
+        m_elements.faces.clear();
+        m_elements.vertices.removeIf([&](int control) { return !hasCurveControl(curve, control); });
     } else {
+        // What was chosen of a curve that is a mesh now goes with it.
+        if (m_elementMode != VertexMode)
+            m_elements.vertices.clear();
         const int vertices = int(object->mesh.vertices.size()), faces = int(object->mesh.faces.size());
         m_elements.vertices.removeIf([&](int v) { return v >= vertices; });
         m_elements.faces.removeIf([&](int f) { return f >= faces; });
@@ -141,7 +151,7 @@ void Backend::setEditing(bool editing) {
 
 void Backend::setElementMode(const QString &mode) {
     const ElementMode to = mode == "edge" ? EdgeMode : mode == "face" ? FaceMode : mode == "vertex" ? VertexMode : m_elementMode;
-    if (to == m_elementMode)
+    if (to == m_elementMode || editCurve())
         return;
     // What was selected carries over as what it covers: faces become their
     // edges and vertices, and vertices the edges and faces they close.
@@ -160,7 +170,7 @@ void Backend::setElementMode(const QString &mode) {
 
 void Backend::setElements(const ElementSelection &elements) {
     m_elements = {};
-    if (m_elementMode == VertexMode)
+    if (elementModeValue() == VertexMode)
         m_elements.vertices = elements.vertices;
     else if (m_elementMode == EdgeMode)
         m_elements.edges = elements.edges;
@@ -188,7 +198,11 @@ void Backend::selectElement(int index, bool toggle) {
         }
         return;
     }
-    if (m_elementMode == VertexMode && index < object->mesh.vertices.size()) {
+    if (object->mesh.curve) {
+        if (!hasCurveControl(*object->mesh.curve, index))
+            return;
+        flip(m_elements.vertices, index);
+    } else if (m_elementMode == VertexMode && index < object->mesh.vertices.size()) {
         flip(m_elements.vertices, index);
     } else if (m_elementMode == FaceMode && index < object->mesh.faces.size()) {
         flip(m_elements.faces, index);
@@ -208,7 +222,10 @@ void Backend::selectAllElements() {
     if (!object)
         return;
     ElementSelection all;
-    if (m_elementMode == VertexMode) {
+    if (object->mesh.curve) {
+        for (int point = 0; point < object->mesh.curve->points.size(); ++point)
+            all.vertices.insert(3 * point);
+    } else if (m_elementMode == VertexMode) {
         for (int v = 0; v < object->mesh.vertices.size(); ++v)
             all.vertices.insert(v);
     } else if (m_elementMode == EdgeMode) {
@@ -236,6 +253,7 @@ void Backend::setEditedMesh(const PolyMesh &mesh, const ElementSelection &elemen
     finishDrag();
     const Snapshot before = snapshot();
     m_objects[row].mesh = mesh;
+    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
     m_elements = elements;
     changed(row);
     record(before);
@@ -245,6 +263,8 @@ bool Backend::deleteElements() {
     const SceneObject *object = editedStored();
     if (!object || m_elements.isEmpty())
         return false;
+    if (object->mesh.curve)
+        return deleteCurvePoints();
     PolyMesh mesh;
     if (m_elementMode == VertexMode)
         mesh = deleteVertices(object->mesh, m_elements.vertices);
@@ -262,6 +282,8 @@ bool Backend::deleteElements() {
 
 bool Backend::subdivideElements() {
     const SceneObject *object = editedStored();
+    if (object && object->mesh.curve)
+        return splitChosenPieces();
     const QSet<int> faces = coveredFaces();
     if (!object || faces.isEmpty())
         return false;
@@ -300,7 +322,7 @@ bool Backend::toggleSeams() {
 
 bool Backend::unwrap() {
     const SceneObject *object = editedStored();
-    if (!object)
+    if (!object || object->mesh.curve)
         return false;
     const Unwrapped result = unwrappedAtScale(*object);
     if (!result.ok() || result.mesh == object->mesh)
@@ -313,6 +335,11 @@ bool Backend::extrude(QVector3D *normal) {
     const SceneObject *object = editedStored();
     if (!object)
         return false;
+    if (object->mesh.curve) {
+        if (normal)
+            *normal = {}; // It goes wherever the pointer does.
+        return extrudeCurve();
+    }
     Extrusion extrusion;
     const QSet<int> faces = coveredFaces();
     if (!faces.isEmpty()) {
@@ -335,6 +362,7 @@ bool Backend::extrude(QVector3D *normal) {
         elements.faces = extrusion.faces;
     const int row = rowOf(id);
     m_objects[row].mesh = extrusion.mesh;
+    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
     m_elements = elements;
     changed(row);
     updateDirty();
@@ -351,6 +379,7 @@ void Backend::previewMesh(int id, const PolyMesh &mesh) {
     if (m_objects[row].mesh == mesh)
         return;
     m_objects[row].mesh = mesh;
+    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
     changed(row);
     updateDirty();
 }
@@ -362,6 +391,7 @@ bool Backend::setMesh(int id, const PolyMesh &mesh) {
     finishDrag();
     const Snapshot before = snapshot();
     m_objects[row].mesh = withoutUnusedVertices(mesh);
+    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
     changed(row);
     record(before);
     return true;
@@ -373,6 +403,7 @@ void Backend::previewShape(const PolyMesh &mesh, const QSet<int> &faces, const Q
         return;
     beginDrag({id});
     m_objects[row].mesh = mesh;
+    m_objects[row].mesh.curve = nullptr; // Changed by hand, it is no curve.
     m_elements = {};
     if (m_elementMode == FaceMode)
         m_elements.faces = faces;

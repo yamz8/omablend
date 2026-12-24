@@ -51,6 +51,7 @@ enum class Type {
     Texture,      // A texture field as the file has it, or null for none.
     Points2,      // [[x, y], ...], at least min of them.
     Points3,      // [[x, y, z], ...], at least min of them.
+    CurvePoints,  // A curve's points, as curve.h has them.
     Outlines,     // A list of those, for holes.
     Sizes,        // [number, ...], none below 0.
     Faces,        // A side's name, or a list of face numbers.

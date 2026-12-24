@@ -74,7 +74,7 @@ Popup {
                 { keys: "Delete", action: qsTr("Remove the selection") },
                 { keys: "↓", action: qsTr("Select the next object") },
                 { keys: "↑", action: qsTr("Select the previous object") },
-                { keys: "Tab", action: qsTr("Edit the active object's mesh") },
+                { keys: "Tab", action: qsTr("Edit the active object's mesh or curve") },
                 { keys: "F2", action: qsTr("Rename the active object") },
                 { keys: qsTr("Click"), action: qsTr("Select an object") },
                 { keys: qsTr("Shift+click"), action: qsTr("Add or remove an object") },
@@ -181,6 +181,19 @@ Popup {
             ]
         },
         {
+            title: qsTr("Editing a curve"),
+            keys: [
+                { keys: qsTr("Drag"), action: qsTr("Move a point or a handle") },
+                { keys: qsTr("Ctrl+click"), action: qsTr("Add a point on the curve, or after its end") },
+                { keys: "E", action: qsTr("Extend the selected end") },
+                { keys: "W", action: qsTr("Add points between the selected ones") },
+                { keys: "V", action: qsTr("Make a corner, or smooth again") },
+                { keys: "C", action: qsTr("Join the ends, or part them") },
+                { keys: "Alt+S", action: qsTr("Change the thickness at the selected points") },
+                { keys: "Ctrl+T", action: qsTr("Twist the curve at the selected points") }
+            ]
+        },
+        {
             title: qsTr("Scene"),
             keys: [
                 { keys: "Ctrl+Z", action: qsTr("Undo") },
@@ -190,7 +203,7 @@ Popup {
                 { keys: "Ctrl+S", action: qsTr("Save") },
                 { keys: "Ctrl+Shift+S", action: qsTr("Save as") },
                 { keys: "Ctrl+E", action: qsTr("Export as OBJ, glTF, or STL") },
-                { keys: "Ctrl+I", action: qsTr("Import a glTF or OBJ") },
+                { keys: "Ctrl+I", action: qsTr("Import a glTF, FBX or OBJ") },
                 { keys: "/", action: qsTr("Ask your agent to change the scene") },
                 { keys: "?", action: qsTr("Show or hide the shortcuts") },
                 { keys: "Q", action: qsTr("Quit") }

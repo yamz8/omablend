@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "curveops.h"
 #include "agentcommands.h"
 #include "attributejson.h"
 #include "attributes.h"
@@ -259,6 +260,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return isPoints2(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y]").arg(int(field.min)));
     case Type::Points3:
         return isPoints3(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y, z]").arg(int(field.min)));
+    case Type::CurvePoints: {
+        QString problem;
+        return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
+    }
     case Type::Outlines: {
         const QJsonArray list = value.toArray();
         return (value.isArray() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isPoints2(one, 3); }))
@@ -595,7 +600,7 @@ bool checkShape(QJsonObject *op, QString *why) {
         }
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
-             {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"import", "file"},
+             {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"import", "file"},
              {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
              {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
@@ -605,6 +610,26 @@ bool checkShape(QJsonObject *op, QString *why) {
     if (name == "sweep" && !op->contains("radius") && !op->contains("profile")) {
         *why = "sweep needs a section: \"radius\" for a round one, or \"profile\", its outline as [[x, y], ...]";
         return false;
+    }
+    if (name == "editCurve") {
+        const bool onePoint = op->contains("point") || op->contains("insertAfter");
+        bool changes = op->contains("insertAfter");
+        for (auto it = op->begin(); it != op->end(); ++it) {
+            const bool ofPoint = QStringList{"at", "corner", "smooth", "in", "out", "size", "tilt", "remove"}.contains(it.key());
+            if (ofPoint && !onePoint) {
+                *why = QString("%1 is for one point: name it with point, its number counting from 0").arg(quoted(it.key()));
+                return false;
+            }
+            changes |= ofPoint || (it.key() != "op" && it.key() != "object" && it.key() != "objects" && it.key() != "point");
+        }
+        if (!changes) {
+            *why = "editCurve changes nothing: give points, closed, radius, sides, steps or profile, or a point and what to change of it";
+            return false;
+        }
+        if ((op->contains("point") && op->contains("insertAfter")) || (onePoint && op->contains("points"))) {
+            *why = "editCurve takes one of points (all of them), point and insertAfter";
+            return false;
+        }
     }
     if (name == "set") {
         bool changes = false, channels = false;

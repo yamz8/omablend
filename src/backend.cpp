@@ -9,8 +9,10 @@
 #include <utility>
 
 #include "backendparts.h"
+#include "curve.h"
 #include "cuts.h"
 #include "filepicker.h"
+#include "heldimages.h"
 #include "meshes.h"
 #include "picking.h"
 #include "sceneimage.h"
@@ -280,7 +282,8 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
 
 Backend::Backend(QObject *parent) : Backend(nullptr, parent) {}
 
-Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(parent), m_picker(picker) {
+Backend::Backend(FilePicker *picker, QObject *parent)
+    : QAbstractListModel(parent), m_picker(picker), m_held(std::make_shared<HeldImages>()) {
     // The shown objects are made again after any change to the list, from
     // whichever path it came. Connected first, so whatever else hears of a
     // change reads the scene as it now is.
@@ -353,6 +356,8 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QAbstractListModel(paren
     // The material the panel shows follows the selection, and any change to
     // a selected object, whichever path it came from.
     connect(this, &Backend::selectionChanged, this, &Backend::selectedMaterialChanged);
+    for (auto signal : {&Backend::selectionChanged, &Backend::selectedChanged, &Backend::elementsChanged})
+        connect(this, signal, this, &Backend::curveChanged);
     connect(this, &QAbstractItemModel::modelReset, this, &Backend::selectedMaterialChanged);
     connect(this, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &top, const QModelIndex &bottom) {
         if (m_many && m_materialStale)
@@ -454,7 +459,7 @@ QString Backend::error() const {
     case SceneError::CutLoop: return tr("%1 is itself shaped by %2, so it can't shape it in turn.").arg(arg(0), arg(1));
     case SceneError::ManyCuts: return tr("%1 can have %2 modifiers at most.").arg(arg(0), arg(1));
     case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
-    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf) and OBJ.").arg(arg(0));
+    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.").arg(arg(0));
     case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));
@@ -1152,7 +1157,7 @@ void Backend::clearError() {
 
 int Backend::add(const QString &kind, const QVector3D &position) {
     const bool staged = isLightKind(kind) || isCameraKind(kind);
-    if (!meshKinds().contains(kind) && !staged)
+    if (!meshKinds().contains(kind) && !staged && kind != "curve")
         return -1;
     finishDrag();
     const Snapshot before = snapshot();
@@ -1162,6 +1167,16 @@ int Backend::add(const QString &kind, const QVector3D &position) {
     object.position = position;
     object.name = freshName(kind);
     object.mesh = makePrimitive(kind);
+    if (kind == "curve") {
+        // A bend each way, standing on the ground where a primitive would.
+        object.kind = importedKind;
+        Curve curve;
+        for (const QVector3D &at : {QVector3D(-0.9f, -0.45f, 0), QVector3D(-0.3f, 0.35f, 0), QVector3D(0.3f, -0.15f, 0), QVector3D(0.9f, 0.45f, 0)}) {
+            curve.points << CurvePoint();
+            curve.points.last().at = at;
+        }
+        object.mesh = curveMesh(curve);
+    }
     if (staged) {
         initialPlacement(kind, position, &object.position, &object.rotation);
         object.color = Qt::white;

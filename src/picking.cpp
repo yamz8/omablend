@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 
+#include "curve.h"
 #include "meshedit.h"
 #include "parallel.h"
 
@@ -348,6 +349,56 @@ int pickVertex(const SceneObject &object, const OrbitCamera &camera, const QPoin
         if (unhidden(candidate.point, mesh, transform, camera))
             return candidate.vertex;
     return -1;
+}
+
+int pickCurveControl(const SceneObject &object, const Curve &curve, const QSet<int> &chosen, const OrbitCamera &camera, const QPointF &pixel) {
+    const QMatrix4x4 transform = objectTransform(object);
+    const QVector<QVector3D> places = curveControls(curve);
+    double nearest = elementTolerance;
+    int found = -1;
+    for (int control : shownCurveControls(curve, chosen)) {
+        bool inFront = false;
+        const double distance = QLineF(camera.project(transform.map(places[control]), &inFront), pixel).length();
+        // The first of two in one place, so a point before its own handles.
+        if (inFront && (distance < nearest || (found < 0 && distance <= nearest))) {
+            nearest = distance;
+            found = control;
+        }
+    }
+    return found;
+}
+
+int pickCurvePiece(const SceneObject &object, const Curve &curve, const OrbitCamera &camera, const QPointF &pixel, float *along) {
+    const QMatrix4x4 transform = objectTransform(object);
+    CurvePath path = curvePath(curve);
+    if (curve.closed && !path.places.isEmpty()) {
+        path.places << path.places.first();
+        path.from << int(curve.points.size());
+    }
+    double nearest = elementTolerance;
+    int found = -1;
+    qsizetype start = 0; // Where the piece begins in the path.
+    for (qsizetype i = 0; i + 1 < path.places.size(); ++i) {
+        if (path.from[i] != path.from[start])
+            start = i;
+        bool aSeen = false, bSeen = false;
+        const QPointF a = camera.project(transform.map(path.places[i]), &aSeen), b = camera.project(transform.map(path.places[i + 1]), &bSeen);
+        if (!aSeen || !bSeen)
+            continue;
+        const QPointF line = b - a;
+        const double length = QPointF::dotProduct(line, line);
+        const double t = length > 0 ? std::clamp(QPointF::dotProduct(pixel - a, line) / length, 0.0, 1.0) : 0;
+        const double distance = QLineF(a + line * t, pixel).length();
+        if (distance > nearest)
+            continue;
+        nearest = distance;
+        found = path.from[i];
+        qsizetype steps = 1;
+        while (start + steps < path.from.size() && path.from[start + steps] == path.from[start])
+            ++steps;
+        *along = float((double(i - start) + t) / double(steps));
+    }
+    return found;
 }
 
 int pickEdge(const SceneObject &object, const OrbitCamera &camera, const QPointF &pixel) {

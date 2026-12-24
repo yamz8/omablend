@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include "backend.h"
+#include "curve.h"
 
 namespace {
 // Enough to name; past that the agent asks `omablend session` itself.
@@ -23,7 +24,11 @@ QString agentPrompt(const Backend &backend, const QString &request) {
         const int more = int(selected.size()) - maxNamed;
         about = "I have selected: " + selected.mid(0, maxNamed).join(", ") + (more > 0 ? QString(" and %1 more").arg(more) : QString()) + '.';
     }
-    if (backend.editing()) {
+    if (const Curve *curve = backend.editCurve()) {
+        about += QString(" I am editing the points of its curve, %1 of %2 selected.")
+                     .arg(backend.curve().value("chosen").toInt())
+                     .arg(curve->points.size());
+    } else if (backend.editing()) {
         const ElementSelection &elements = backend.elements();
         about += QString(" I am editing its mesh, with %1 vertices, %2 edges and %3 faces selected.")
                      .arg(elements.vertices.size())

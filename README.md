@@ -19,6 +19,9 @@ It does:
   polygon mesh.
 - Edit mode on vertices, edges and faces: move, rotate, scale, extrude,
   inset, bevel, loop cut, subdivide, delete.
+- Curves with a thickness, for pipes, cables, rails and frames: drag their
+  points and handles at any time, make them thicker or twist them at a point,
+  and cut with them.
 - Exact amounts typed into any of them: `G` `X` `2` moves two units along X.
 - Solids cut out of, joined into or intersected with one another.
 - An agent beside you: `/` asks your Omarchy agent to change the scene, and
@@ -50,17 +53,17 @@ It does:
 - Render passes, `--traced --passes`: the light, albedo, normals, position,
   depth, and which object and material each pixel shows, in one OpenEXR file
   that Blender and compositing tools read.
-- glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
-  glTF (`.glb`) and STL.
+- glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
+  glTF (`.glb`) and STL. A glTF or FBX brings its textures, and a glTF
+  takes them along.
 - Work not saved is kept through a crash, and a scene changed by another
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
 
-It doesn't do bevels as modifiers, skeletal animation, curve
-editing or sculpting, and traced renders are made from the command line,
-not yet in the window. Imported models leave their textures behind. Where it
-is going is in [docs/roadmap.md](docs/roadmap.md).
+It doesn't do bevels as modifiers, skeletal animation or sculpting, and traced
+renders are made from the command line, not yet in the window. Where it is
+going is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
 
@@ -317,6 +320,25 @@ edit mode, which holds the frame still.
 | `W` | Subdivide the selected faces |
 | `X`, `Delete` | Delete the selection |
 
+### Editing a curve
+
+`Space`, then `C`, adds one, and `Tab` edits its points.
+
+| Key | Action |
+| --- | --- |
+| Drag | Move a point or a handle |
+| `Ctrl`+click | Add a point on the curve, or after its end |
+| `E` | Extend the selected end |
+| `W` | Add points between the selected ones |
+| `V` | Make a corner, or smooth again |
+| `C` | Join the ends, or part them |
+| `Alt+S` | Change the thickness at the selected points |
+| `Ctrl+T` | Twist the curve at the selected points |
+| `X`, `Delete` | Delete the selected points, or make a selected handle's point smooth |
+
+`G`, `R`, `S`, `A` and the clicks work as on a mesh. "Make a mesh of it" in the
+panel gives it vertices, edges and faces to edit instead.
+
 ### Scene
 
 | Key | Action |
@@ -326,7 +348,7 @@ edit mode, which holds the frame still.
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` | Export as OBJ, glTF, or STL |
-| `Ctrl+I` | Import a glTF or OBJ |
+| `Ctrl+I` | Import a glTF, FBX or OBJ |
 | `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
@@ -340,7 +362,7 @@ omablend edit scene.omablend --ops ops.json    # change it by a JSON list of ope
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb or .stl
-omablend import model.glb model.omablend       # a glTF or OBJ as a new scene
+omablend import model.glb model.omablend       # a glTF, FBX or OBJ as a new scene
 omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
@@ -378,6 +400,14 @@ laid over its background colour, since MP4 has no alpha. Progress goes to
 stderr, and `--json` lists every file written. An export to `.glb` carries
 the animation too, every moving object baked a key per frame.
 
+Importing a glTF or an FBX brings each material's colour, normal and roughness images.
+They go into a folder `textures` beside the scene, which names them there, so
+the two can be moved together. In a window whose scene isn't saved yet they
+wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
+undone first leaves nothing behind. An FBX comes in Y up and in metres, with
+its objects parented as they were; its animation, bones and skins are left
+out, and the import says so.
+
 ## Building and testing
 
 Omablend is C++ with Qt 6 (Quick, Quick Controls, Quick 3D) and CMake.
@@ -398,9 +428,12 @@ they check the scene, the window and its keys rather than pixels.
   desktop), so `DISPLAY` must be set, and it fails rather than write a blank
   picture.
 - A render is at most 4096 pixels on a side.
-- An OBJ import is at most 64 MiB.
+- An OBJ import is at most 64 MiB, and a glTF or FBX 256 MiB with its images
+  and a million faces.
 - Translations are English and Danish.
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). FBX files are read by
+[ufbx](https://github.com/ufbx/ufbx), whose own licence is in
+[third_party/ufbx](third_party/ufbx/LICENSE).

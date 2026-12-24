@@ -30,7 +30,8 @@ class TransformTool : public QObject {
     Q_PROPERTY(OrbitCamera *camera READ camera WRITE setCamera NOTIFY cameraChanged)
     // The Backend, typed loosely so QML can hand over its context property.
     Q_PROPERTY(QObject *scene READ scene WRITE setScene NOTIFY sceneChanged)
-    // "", "grab", "rotate" or "scale", and "", "x", "y", "z", or "normal"
+    // "", "grab", "rotate" or "scale", or for a curve's points "size", how
+    // thick it is there, or "tilt"; and "", "x", "y", "z", or "normal"
     // for the way extruded faces face.
     Q_PROPERTY(QString mode READ mode NOTIFY modeChanged)
     Q_PROPERTY(QString axis READ axis NOTIFY modeChanged)
@@ -89,6 +90,12 @@ public:
     // with toggle, adds or removes it. A click on nothing clears the
     // selection unless toggling. Returns the element's number or -1.
     Q_INVOKABLE int pickElement(const QPointF &pixel, bool toggle = false);
+    // Whether the curve's control under the pixel is chosen already.
+    Q_INVOKABLE bool isChosen(const QPointF &pixel) const;
+    // Edit mode, on a curve: puts a point on the path where it runs under the
+    // pixel, or after its end where nothing does, as far from the eye as that
+    // end is, and chooses it. False when there is no curve, or no such place.
+    Q_INVOKABLE bool addCurvePoint(const QPointF &pixel);
     // Edit mode: extrudes the selection and starts moving it, locked along
     // the way the faces face (free for edges), all one step. Returns false,
     // with nothing done, when there is nothing to extrude.
@@ -141,6 +148,8 @@ private:
     void setTyped(const QString &typed);
     void finish();
     void sceneChangedUnderneath();
+    void showStart();
+    void applyToSection(float factor, float degrees);
     void applyToMesh(const QVector3D &delta, const QQuaternion &turn, float factor);
     QList<int> transformedIds() const;
 

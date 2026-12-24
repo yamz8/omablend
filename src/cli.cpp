@@ -59,7 +59,7 @@ QString usage() {
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb or .stl\n"
-           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf) or OBJ file into a scene\n"
+           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
@@ -423,9 +423,15 @@ int exportScene(const QStringList &arguments) {
     // The environment has no place in these formats; one that isn't the
     // default studio is named, so nobody expects it in the file.
     const QString environment = backend.environment().kind == "studio" ? QString() : backend.environment().kind;
+    // An image that can't be read is drawn without here, and exported without.
+    const QStringList missing = format == "stl" ? QStringList() : missingImages(exported, QFileInfo(backend.filePath()).absolutePath());
+    for (const QString &image : missing)
+        print(stderr, image + ", so it is left out.");
     const auto noteEnvironment = [&](QJsonObject result) {
         if (!environment.isEmpty())
             result.insert("environmentLeftOut", environment);
+        if (!missing.isEmpty())
+            result.insert("missingImages", QJsonArray::fromStringList(missing));
         return result;
     };
     const auto sayEnvironment = [&] {
@@ -500,12 +506,14 @@ int exportScene(const QStringList &arguments) {
 
 int importModel(const QStringList &arguments) {
     Command command("import",
-                    "Turn a glTF (.glb, .gltf) or a Wavefront OBJ into a new scene. From glTF come each node's mesh, "
-                    "the plain colours and factors of its materials, and its lights and perspective cameras; textures, "
-                    "skins and animation are left out, and it says so. From an OBJ, each o or g group becomes an object, coloured by its "
-                    "material's Kd when the .mtl is beside it. Texture coordinates, normals, lines and curves are "
-                    "left out.");
-    command.parser.addPositionalArgument("input", "A .glb, .gltf or .obj file", "<in>");
+                    "Turn a glTF (.glb, .gltf), an FBX or a Wavefront OBJ into a new scene. From glTF and FBX come each node's mesh, "
+                    "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
+                    "skins and animation are left out, and it says so. An FBX also brings which object each is parented to, "
+                    "and is turned to Y up and measured in metres. The images are written into a folder \"textures\" "
+                    "beside the scene. From an OBJ, each o or g group becomes an object, coloured by its "
+                    "material's Kd when the .mtl is beside it, with its texture coordinates. Normals, lines and "
+                    "curves are left out.");
+    command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
     command.parser.addOption({"force", "Replace the output file if it exists"});
@@ -518,7 +526,7 @@ int importModel(const QStringList &arguments) {
         return fail(message);
     };
     if (input.isEmpty())
-        return fail("Name a .glb, .gltf or .obj file to import.");
+        return fail("Name a .glb, .gltf, .fbx or .obj file to import.");
     if (QFileInfo(output).suffix() != "omablend")
         return fail("Name an output scene ending in .omablend.");
     // A scene is someone's work: replaced only when asked to.
@@ -543,6 +551,7 @@ int importModel(const QStringList &arguments) {
         QJsonArray objects;
         for (const SceneObject &object : backend.objects()) {
             objects << QJsonObject{{"name", object.name},
+                                   {"texture", textureReport(object.material.texture, QFileInfo(backend.filePath()).absolutePath())},
                                    {"position", toJson(object.position)},
                                    {"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb
                                                                                            : QColor::HexArgb)},

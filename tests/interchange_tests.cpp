@@ -1264,6 +1264,31 @@ private slots:
         QVERIFY(backend.error().isEmpty());
     }
 
+    // The images a model brings are written on that thread as well, and are
+    // beside the scene once it is saved.
+    void theDialogBringsImages() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("scene"));
+        Backend made;
+        const int cube = made.add("cube");
+        QVERIFY(made.setTextureField({cube}, "image", "builtin:checker"));
+        QVERIFY(made.exportGltf(dir.filePath("box.glb")));
+
+        FakePicker picker;
+        Backend backend(&picker);
+        QSignalSpy finished(&backend, &Backend::finished);
+        backend.chooseImportObj();
+        picker.choose(dir.filePath("box.glb"));
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.last(), (QVariantList{"import", true}));
+        const QString held = backend.storedObjects()[0].material.texture.image;
+        QVERIFY2(QFileInfo::exists(held), qPrintable(held));
+        QVERIFY(backend.saveAs(dir.filePath("scene/box.omablend")));
+        QCOMPARE(backend.storedObjects()[0].material.texture.image, dir.filePath("scene/textures/builtin-checker.png"));
+        QVERIFY(QFileInfo::exists(dir.filePath("scene/textures/builtin-checker.png")));
+        QVERIFY(!backend.dirty());
+    }
+
     void theImportErrorFollowsTheLanguage() {
         QTemporaryDir dir;
         const QString language = dir.filePath("language");

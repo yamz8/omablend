@@ -401,6 +401,8 @@ ApplicationWindow {
                         focus: true
                         onRefused: mode => win.say(mode === "inset" ? qsTr("Select faces with an edge around them to inset")
                             : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
+                            : mode === "extend" ? qsTr("Select an end of an open curve to extend it")
+                            : mode === "remove" ? qsTr("A curve needs at least two points, or three when it is closed")
                             : qsTr("Point at an edge between four-sided faces to cut across it"))
                         // Nor while any dialog is out (a save, an open or
                         // import, an export, a render): a save or an export

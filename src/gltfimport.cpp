@@ -2,6 +2,8 @@
 
 #include "attributes.h"
 #include "gltflayers.h"
+#include "importimages.h"
+#include "importparts.h"
 #include "texcoords.h"
 
 #include <QColor>
@@ -33,8 +35,6 @@ constexpr qint64 maxPrimitives = 200 * 1000;
 // Corners and sparse values read in all. Pieces of a small file can be named
 // over and over, so what is read is counted, not only what the file weighs.
 constexpr qint64 maxElements = 8 * maxGltfFaces;
-// Further out than anything is, as readObj() has it.
-constexpr double farthest = 1e30;
 
 // glTF's numbers for the types of an accessor's parts.
 enum Component { Byte = 5120, UnsignedByte = 5121, Short = 5122, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126 };
@@ -77,180 +77,6 @@ template <size_t N> bool readNumbers(const QJsonValue &value, std::array<double,
     return true;
 }
 
-// A place in the world: a 3 x 3 matrix and where it moves the origin, in
-// doubles, so a long chain of parents adds no noise of its own.
-struct Place {
-    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    double at[3] = {0, 0, 0};
-
-    Place operator*(const Place &child) const {
-        Place out;
-        for (int r = 0; r < 3; ++r) {
-            out.at[r] = at[r];
-            for (int c = 0; c < 3; ++c) {
-                out.m[r][c] = m[r][0] * child.m[0][c] + m[r][1] * child.m[1][c] + m[r][2] * child.m[2][c];
-                out.at[r] += m[r][c] * child.at[c];
-            }
-        }
-        return out;
-    }
-    bool isWithinReach() const {
-        for (int r = 0; r < 3; ++r) {
-            if (!(std::abs(at[r]) <= farthest))
-                return false;
-            for (double part : m[r])
-                if (!(std::abs(part) <= farthest))
-                    return false;
-        }
-        return true;
-    }
-};
-
-using Vector = std::array<double, 3>;
-double dot(const Vector &a, const Vector &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-Vector cross(const Vector &a, const Vector &b) {
-    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-}
-Vector scaled(const Vector &v, double by) { return {v[0] * by, v[1] * by, v[2] * by}; }
-
-// A unit vector square to this unit one.
-Vector squareTo(const Vector &v) {
-    const Vector axis = std::abs(v[0]) < 0.6 ? Vector{1, 0, 0} : Vector{0, 1, 0};
-    const Vector out = cross(v, axis);
-    return scaled(out, 1 / std::sqrt(dot(out, out)));
-}
-
-// The angles, in degrees about Z, then X, then Y, as Node.eulerRotation and
-// QQuaternion::fromEulerAngles() take them, that turn the axes onto these.
-// Worked out from the matrix in doubles, as a quaternion of floats loses
-// hundredths of a degree near a pitch of 90, which "straight down" is.
-QVector3D anglesOf(const Vector axes[3]) {
-    const double pitch = std::atan2(-axes[2][1], std::hypot(axes[0][1], axes[1][1]));
-    double yaw, roll = 0;
-    if (std::hypot(axes[0][1], axes[1][1]) > 1e-6) {
-        yaw = std::atan2(axes[2][0], axes[2][2]);
-        roll = std::atan2(axes[0][1], axes[1][1]);
-    } else {
-        // Straight up or down, a yaw and a roll are the same turn.
-        yaw = std::atan2(-axes[0][2], axes[0][0]);
-    }
-    // The file's floats leave 45 degrees as 45.0000032: a thousandth of a
-    // degree but for that noise is put on it, and anything else kept.
-    auto tidy = [](double radians) {
-        const double degrees = qRadiansToDegrees(radians), snapped = std::round(degrees * 1000) / 1000;
-        const double kept = std::abs(degrees - snapped) < 2e-5 ? snapped : degrees;
-        return float(kept <= -180 ? 180 : kept) + 0.0f;
-    };
-    return {tidy(pitch), tidy(yaw), tidy(roll)};
-}
-
-// The same for a scale: 0.99999994 is 1.
-float tidyScale(double scale) {
-    const double snapped = std::round(scale * 1e4) / 1e4;
-    return float(std::abs(scale - snapped) <= 1e-6 * std::abs(snapped) ? snapped : scale) + 0.0f;
-}
-
-// Splits a place into a turning and a scale, or returns false when its axes
-// aren't square to each other, which is a shear. A mirroring place needs a
-// scale below zero, and signs says which of the node's own were.
-bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale) {
-    Vector axes[3];
-    double lengths[3], longest = 0;
-    for (int c = 0; c < 3; ++c) {
-        axes[c] = {place.m[0][c], place.m[1][c], place.m[2][c]};
-        lengths[c] = std::sqrt(dot(axes[c], axes[c]));
-        longest = std::max(longest, lengths[c]);
-    }
-    QVector<int> flat;
-    for (int c = 0; c < 3; ++c) {
-        if (lengths[c] <= longest * 1e-12) {
-            lengths[c] = 0;
-            flat << c;
-        } else {
-            axes[c] = scaled(axes[c], 1 / lengths[c]);
-        }
-    }
-    // An axis scaled away has no direction left; any that is square to the
-    // others will do.
-    if (flat.size() == 3) {
-        axes[0] = {1, 0, 0}, axes[1] = {0, 1, 0}, axes[2] = {0, 0, 1};
-    } else if (flat.size() == 2) {
-        const int kept = 3 - flat[0] - flat[1];
-        axes[(kept + 1) % 3] = squareTo(axes[kept]);
-        axes[(kept + 2) % 3] = cross(axes[kept], axes[(kept + 1) % 3]);
-    } else if (flat.size() == 1) {
-        const int c = flat.first();
-        if (std::abs(dot(axes[(c + 1) % 3], axes[(c + 2) % 3])) > 1e-4)
-            return false;
-        axes[c] = cross(axes[(c + 1) % 3], axes[(c + 2) % 3]);
-    }
-    for (int c = 0; c < 3; ++c)
-        if (std::abs(dot(axes[c], axes[(c + 1) % 3])) > 1e-4)
-            return false;
-    double turned[3];
-    for (int c = 0; c < 3; ++c) {
-        turned[c] = signs[c] < 0 ? -1 : 1;
-        axes[c] = scaled(axes[c], turned[c]);
-    }
-    if (dot(cross(axes[0], axes[1]), axes[2]) < 0) {
-        axes[0] = scaled(axes[0], -1);
-        turned[0] = -turned[0];
-    }
-    *rotation = anglesOf(axes);
-    *scale = {tidyScale(lengths[0] * turned[0]), tidyScale(lengths[1] * turned[1]), tidyScale(lengths[2] * turned[2])};
-    return true;
-}
-
-// Which way a light or a camera faces: along its place's -Z with its Y up,
-// whatever stretches or mirrors it.
-QVector3D facing(const Place &place) {
-    Vector back{place.m[0][2], place.m[1][2], place.m[2][2]}, up{place.m[0][1], place.m[1][1], place.m[2][1]};
-    const double length = std::sqrt(dot(back, back));
-    if (!(length > 0))
-        return {};
-    back = scaled(back, 1 / length);
-    const double along = dot(up, back), whole = std::sqrt(dot(up, up));
-    for (int i = 0; i < 3; ++i)
-        up[i] -= along * back[i];
-    const double left = std::sqrt(dot(up, up));
-    up = left > whole * 1e-6 ? scaled(up, 1 / left) : squareTo(back);
-    const Vector axes[3] = {cross(up, back), up, back};
-    return anglesOf(axes);
-}
-
-QVector3D positionOf(const Place &place) {
-    auto tidy = [](double v) {
-        const double snapped = std::round(v * 1e4) / 1e4;
-        return float(std::abs(v - snapped) <= 1e-7 * std::max(1.0, std::abs(v)) ? snapped : v) + 0.0f;
-    };
-    return {tidy(place.at[0]), tidy(place.at[1]), tidy(place.at[2])};
-}
-
-// The shape as the place's matrix leaves it, for one a scale can't hold.
-PolyMesh baked(PolyMesh mesh, const Place &place) {
-    for (QVector3D &v : mesh.vertices) {
-        const double x = v.x(), y = v.y(), z = v.z();
-        v = QVector3D(float(place.m[0][0] * x + place.m[0][1] * y + place.m[0][2] * z),
-                      float(place.m[1][0] * x + place.m[1][1] * y + place.m[1][2] * z),
-                      float(place.m[2][0] * x + place.m[2][1] * y + place.m[2][2] * z));
-    }
-    // One that mirrors turns every face inside out; wound the other way
-    // they face out again.
-    const Vector a{place.m[0][0], place.m[1][0], place.m[2][0]}, b{place.m[0][1], place.m[1][1], place.m[2][1]},
-        c{place.m[0][2], place.m[1][2], place.m[2][2]};
-    return dot(cross(a, b), c) < 0 ? turnedOver(mesh) : mesh;
-}
-
-// glTF's colours are linear, and the scene's sRGB.
-double encoded(double c) {
-    c = std::clamp(c, 0.0, 1.0);
-    return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055;
-}
-QColor colorOf(const Vector &linear, double alpha = 1) {
-    return QColor(qRound(encoded(linear[0]) * 255), qRound(encoded(linear[1]) * 255), qRound(encoded(linear[2]) * 255),
-                  qRound(std::clamp(alpha, 0.0, 1.0) * 255));
-}
-
 // Corners at the same place are one vertex. Compared as they are in the
 // file: a vertex split for its normals is written with the same bytes.
 struct Spot {
@@ -287,8 +113,32 @@ struct Accessor {
     }
 };
 
+// Which of a mesh's texture coordinates a material's images lie by, and how
+// KHR_texture_transform moves them there.
+struct Laying {
+    int set = 0;
+    double offset[2] = {0, 0};
+    double scale[2] = {1, 1};
+    double rotation = 0; // Radians.
+    bool repeats[2] = {true, true};
+
+    bool isLike(const Laying &other) const {
+        return set == other.set && offset[0] == other.offset[0] && offset[1] == other.offset[1]
+            && scale[0] == other.scale[0] && scale[1] == other.scale[1] && rotation == other.rotation;
+    }
+    // Both run down the image, as glTF has them. The turning is the one of
+    // the extension's own example and of every viewer; its GLSL, read by the
+    // letter, turns the other way.
+    void lay(double *u, double *v) const {
+        const double x = *u * scale[0], y = *v * scale[1], c = std::cos(rotation), s = std::sin(rotation);
+        *u = offset[0] + c * x + s * y;
+        *v = offset[1] - s * x + c * y;
+    }
+};
+
 struct Surface {
     QColor color;
+    Laying laying;
     SurfaceMaterial material;
     QString name;
     bool given = false;
@@ -311,6 +161,7 @@ public:
     bool read(const QString &path);
     QVector<SceneObject> objects;
     int droppedFaces = 0;
+    ImageStore images;
     SceneError error; // Without the file's name.
     QStringList leftOut() const;
 
@@ -336,13 +187,18 @@ private:
     bool whole(const QJsonObject &from, const char *key, qint64 max, qint64 *out, const QString &where, qint64 otherwise = -1);
     // One that names an element of a list, or -1 when it is left out.
     bool place(const QJsonObject &from, const char *key, const QJsonArray &list, int *out, const QString &where);
+    static bool dataUri(const QString &uri, QByteArray *out);
+    QString besideFile(const QString &uri, QString *path) const;
     bool buffer(int index, QByteArray *out);
     bool view(int index, qint64 offset, qint64 count, qint64 size, const char **data, qint64 *stride);
     bool accessor(int index, const char *type, const Accessor **out);
     bool isCompressed(int accessor) const;
     bool readPrimitive(const QJsonObject &primitive, const QString &where, QVector<std::array<quint32, 3>> *triangles,
                        const Accessor **positions);
-    const Accessor *textureCoordinatesOf(const QJsonObject &primitive);
+    const Accessor *textureCoordinatesOf(const QJsonObject &primitive, int set);
+    bool imageBytes(int index, QByteArray *out, QString *why);
+    QByteArray textureBytes(const QJsonObject &info, Laying *laying, QString *name);
+    void readTextures(const QJsonObject &material, Surface *surface);
     bool readMesh(int index, const QVector<Part> **out);
     const Surface &surface(int index);
     bool local(const QJsonObject &node, const QString &where, Place *place, Vector *signs);
@@ -351,7 +207,6 @@ private:
     bool addMesh(int node, const QString &where);
     bool addCamera(const QJsonObject &camera, const QString &name, const Place &place);
     void addLight(const QJsonObject &light, const QString &name, const Place &place);
-    void balanceLights();
 
     QFileInfo m_info;
     qint64 m_limit;
@@ -364,8 +219,10 @@ private:
     QByteArray m_bin;
     bool m_hasBin = false;
 
-    QJsonArray m_accessors, m_views, m_buffers, m_meshes, m_materials, m_nodes, m_skins, m_cameras, m_lights;
+    QJsonArray m_accessors, m_views, m_buffers, m_meshes, m_materials, m_nodes, m_skins, m_cameras, m_lights,
+        m_textures, m_images, m_samplers;
     QHash<int, QByteArray> m_bufferData;
+    QHash<int, QByteArray> m_imageFiles; // Images from files beside this one.
     // These hand out their entries, which adding another never moves.
     std::unordered_map<int, Accessor> m_accessorData;
     std::unordered_map<int, QVector<Part>> m_meshData;
@@ -375,7 +232,12 @@ private:
     QVector<QPair<int, double>> m_intensities; // A light's row, and its strength in the file.
 
     struct {
-        bool textures = false, colors = false, skins = false, morphs = false, animation = false, compressed = false,
+        // Those that couldn't be read, and why: only so many, as a file may
+        // name any number and each is looked for among the rest.
+        QStringList textures;
+        QStringList maps;     // Kinds of image a surface here has none of.
+        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
+        bool colors = false, skins = false, morphs = false, animation = false, compressed = false,
              lines = false, orthographic = false;
         QStringList extensions;
     } m_left;
@@ -423,6 +285,9 @@ bool Reader::read(const QString &path) {
     m_nodes = root.value("nodes").toArray();
     m_skins = root.value("skins").toArray();
     m_cameras = root.value("cameras").toArray();
+    m_textures = root.value("textures").toArray();
+    m_images = root.value("images").toArray();
+    m_samplers = root.value("samplers").toArray();
     m_lights = root.value("extensions").toObject().value("KHR_lights_punctual").toObject().value("lights").toArray();
     m_left.animation = !root.value("animations").toArray().isEmpty();
     // An extension the file can't do without that isn't one of those read
@@ -490,7 +355,7 @@ bool Reader::read(const QString &path) {
         error = {SceneError::ImportNoFaces, {}};
         return false;
     }
-    balanceLights();
+    balanceLights(&objects, m_intensities);
     return true;
 }
 
@@ -562,6 +427,37 @@ bool Reader::place(const QJsonObject &from, const char *key, const QJsonArray &l
     return true;
 }
 
+bool Reader::dataUri(const QString &uri, QByteArray *out) {
+    const qsizetype comma = uri.indexOf(',');
+    if (comma < 0)
+        return false;
+    const QByteArray text = QStringView(uri).mid(comma + 1).toLatin1();
+    if (!uri.left(comma).endsWith(";base64", Qt::CaseInsensitive)) {
+        *out = QByteArray::fromPercentEncoding(text);
+        return true;
+    }
+    const auto decoded = QByteArray::fromBase64Encoding(text, QByteArray::AbortOnBase64DecodingErrors);
+    if (decoded)
+        *out = *decoded;
+    return bool(decoded);
+}
+
+// Where the file a URI names is, or what is wrong with it. Only one beside
+// this file, or in a folder below it: a file from elsewhere may not reach
+// over the network, nor name the user's other files. A colon in the first
+// part makes it a URL.
+QString Reader::besideFile(const QString &uri, QString *path) const {
+    const QString name = QUrl::fromPercentEncoding(uri.toUtf8());
+    const auto isUrl = [](const QString &text) { return text.section('/', 0, 0).contains(':') || text.startsWith("//"); };
+    if (isUrl(uri) || isUrl(name))
+        return "is a URL; Omablend reads only files beside this one";
+    const QString clean = QDir::cleanPath(name);
+    if (name.isEmpty() || name.contains(QChar(0)) || QDir::isAbsolutePath(name) || clean == ".." || clean.startsWith("../"))
+        return "isn't in this file's folder";
+    *path = m_info.absoluteDir().filePath(clean);
+    return {};
+}
+
 bool Reader::buffer(int index, QByteArray *out) {
     if (auto found = m_bufferData.constFind(index); found != m_bufferData.constEnd()) {
         *out = *found;
@@ -579,31 +475,14 @@ bool Reader::buffer(int index, QByteArray *out) {
         // Its chunk may be padded by a few bytes; it is still not copied.
         data = m_bin.size() > length ? QByteArray::fromRawData(m_bin.constData(), length) : m_bin;
     } else if (const QString uri = entry.value("uri").toString(); uri.startsWith("data:", Qt::CaseInsensitive)) {
-        const qsizetype comma = uri.indexOf(',');
-        if (comma < 0)
+        if (!dataUri(uri, &data))
             return refuse(where + " can't be read.");
-        const QByteArray text = QStringView(uri).mid(comma + 1).toLatin1();
-        if (uri.left(comma).endsWith(";base64", Qt::CaseInsensitive)) {
-            const auto decoded = QByteArray::fromBase64Encoding(text, QByteArray::AbortOnBase64DecodingErrors);
-            if (!decoded)
-                return refuse(where + " can't be read.");
-            data = *decoded;
-        } else {
-            data = QByteArray::fromPercentEncoding(text);
-        }
     } else {
-        // Only a file beside this one, or in a folder below it: a file from
-        // elsewhere may not reach over the network, nor name the user's
-        // other files. A colon in the first part makes it a URL.
-        const QString name = QUrl::fromPercentEncoding(uri.toUtf8());
-        const auto isUrl = [](const QString &text) { return text.section('/', 0, 0).contains(':') || text.startsWith("//"); };
-        if (isUrl(uri) || isUrl(name))
-            return refuse(where + " is a URL; Omablend reads only files beside this one.");
-        const QString clean = QDir::cleanPath(name);
-        if (name.isEmpty() || name.contains(QChar(0)) || QDir::isAbsolutePath(name) || clean == ".." || clean.startsWith("../"))
-            return refuse(where + " isn't in this file's folder.");
-        const QFileInfo info(m_info.absoluteDir().filePath(clean));
-        const QString shown = clean.left(120);
+        QString path;
+        if (const QString why = besideFile(uri, &path); !why.isEmpty())
+            return refuse(where + ' ' + why + '.');
+        const QFileInfo info(path);
+        const QString shown = m_info.absoluteDir().relativeFilePath(path).left(120);
         // Something that isn't a plain file might never end, or never begin.
         if (!info.exists() || !info.isFile())
             return refuse(QString("its buffer file %1 is missing.").arg(shown));
@@ -809,13 +688,14 @@ bool Reader::readPrimitive(const QJsonObject &primitive, const QString &where, Q
     return true;
 }
 
-// A primitive's first texture coordinates, or null when it has none. Ones
-// that can't be read are gone without: the shape is still worth having.
-const Accessor *Reader::textureCoordinatesOf(const QJsonObject &primitive) {
+// One set of a primitive's texture coordinates, or null when it has none.
+// Ones that can't be read are gone without: the shape is still worth having.
+const Accessor *Reader::textureCoordinatesOf(const QJsonObject &primitive, int set) {
     const SceneError before = error;
     const Accessor *uvs = nullptr;
     int at = -1;
-    if (!place(primitive.value("attributes").toObject(), "TEXCOORD_0", m_accessors, &at, "its texture coordinates")
+    const QByteArray name = "TEXCOORD_" + QByteArray::number(set);
+    if (!place(primitive.value("attributes").toObject(), name.constData(), m_accessors, &at, "its texture coordinates")
         || (at >= 0 && !isCompressed(at) && !accessor(at, "VEC2", &uvs))) {
         error = before;
         return nullptr;
@@ -861,7 +741,8 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
         const Accessor *positions = nullptr;
         if (!readPrimitive(primitives[p].toObject(), where, &triangles, &positions))
             return false;
-        const Accessor *uvs = positions ? textureCoordinatesOf(primitives[p].toObject()) : nullptr;
+        const Laying laying = surface(materials[p]).laying;
+        const Accessor *uvs = positions ? textureCoordinatesOf(primitives[p].toObject(), laying.set) : nullptr;
         if (uvs && uvs->count < positions->count)
             uvs = nullptr;
         part.hasUv = part.hasUv || uvs;
@@ -893,9 +774,13 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
             part.mesh.faces << face;
             for (quint32 corner : triangle) {
                 // glTF's V runs down the image, and ours up it.
-                const double u = uvs ? uvs->part(corner, 0) : 0, v = uvs ? 1 - uvs->part(corner, 1) : 0;
+                double u = uvs ? uvs->part(corner, 0) : 0, v = uvs ? uvs->part(corner, 1) : 0;
+                if (uvs)
+                    laying.lay(&u, &v);
                 const bool fine = std::abs(u) <= farthest && std::abs(v) <= farthest;
-                part.uv << (fine ? float(u) : 0) << (fine ? float(v) : 0);
+                part.uv << (fine && uvs ? float(u) : 0) << (fine && uvs ? float(1 - v) : 0);
+                const auto beyond = [](double at) { return at < -0.001 || at > 1.001; };
+                m_left.edges = m_left.edges || (!laying.repeats[0] && beyond(u)) || (!laying.repeats[1] && beyond(v));
             }
         }
         part.material = materials[p];
@@ -906,6 +791,212 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
         finish();
     *out = &m_meshData.emplace(index, parts).first->second;
     return true;
+}
+
+// The bytes of an image, wherever the file keeps them, or false with why, a
+// clause.
+bool Reader::imageBytes(int index, QByteArray *out, QString *why) {
+    const QJsonObject entry = m_images[index].toObject();
+    if (entry.contains("uri")) {
+        const QString uri = entry.value("uri").toString();
+        if (uri.startsWith("data:", Qt::CaseInsensitive)) {
+            *why = "it can't be read";
+            return dataUri(uri, out);
+        }
+        if (const auto found = m_imageFiles.constFind(index); found != m_imageFiles.constEnd()) {
+            *out = *found;
+            return true;
+        }
+        QString path;
+        if (const QString wrong = besideFile(uri, &path); !wrong.isEmpty()) {
+            *why = "it " + wrong;
+            return false;
+        }
+        const QFileInfo info(path);
+        QFile file(path);
+        // As for a buffer: something that isn't a plain file might never end.
+        if (!info.exists() || !info.isFile()) {
+            *why = "it is missing";
+            return false;
+        }
+        if (info.size() > m_limit - m_bytes) {
+            *why = "it is too large";
+            return false;
+        }
+        if (!file.open(QIODevice::ReadOnly)) {
+            *why = "it can't be read";
+            return false;
+        }
+        *out = file.read(m_limit - m_bytes);
+        m_bytes += out->size();
+        m_imageFiles.insert(index, *out);
+        return true;
+    }
+    // A piece of a buffer. What is wrong with it is the image's trouble, and
+    // not the shape's.
+    const SceneError before = error;
+    int at = -1;
+    qint64 length = 0, stride = 0;
+    const char *data = nullptr;
+    const bool found = place(entry, "bufferView", m_views, &at, "it") && at >= 0
+        && whole(m_views[at].toObject(), "byteLength", maxGltfBytes, &length, "it") && length > 0
+        && view(at, 0, 1, length, &data, &stride);
+    error = before;
+    if (!found) {
+        *why = "it isn't in the file";
+        return false;
+    }
+    *out = QByteArray::fromRawData(data, length);
+    return true;
+}
+
+// The image a material names and how it lies, or no bytes, once the reason is
+// noted for leftOut(), when it can't be had.
+QByteArray Reader::textureBytes(const QJsonObject &info, Laying *laying, QString *name) {
+    const auto index = [](const QJsonValue &value, const QJsonArray &list) {
+        const double at = value.toDouble(-1);
+        return at >= 0 && at < double(list.size()) && at == std::floor(at) ? int(at) : -1;
+    };
+    const auto gone = [&](const QString &which, const QString &why) {
+        const QString said = which + " (" + why + ")";
+        noteTexture(&m_left.textures, said);
+        return QByteArray();
+    };
+    const int texture = index(info.value("index"), m_textures);
+    if (texture < 0)
+        return gone("one the file names", "it isn't in the file");
+    const QJsonObject entry = m_textures[texture].toObject(), others = entry.value("extensions").toObject();
+    // A WebP is there beside a plain image for those that can't read it, or
+    // alone.
+    int image = index(entry.value("source"), m_images);
+    if (image < 0)
+        image = index(others.value("EXT_texture_webp").toObject().value("source"), m_images);
+    if (image < 0)
+        return gone(QString("texture %1").arg(texture),
+                    others.contains("KHR_texture_basisu") ? "it is a KTX2, which Omablend doesn't read" : "it has no image");
+
+    const QJsonObject source = m_images[image].toObject();
+    const QString uri = source.value("uri").toString();
+    *name = source.value("name").toString().trimmed();
+    if (name->isEmpty() && !uri.startsWith("data:", Qt::CaseInsensitive))
+        *name = QUrl::fromPercentEncoding(uri.toUtf8()).section('/', -1);
+    const QString shown = name->isEmpty() ? QString("image %1").arg(image) : name->left(60);
+    if (name->isEmpty())
+        *name = QString("%1-%2").arg(m_info.completeBaseName()).arg(image + 1);
+    QByteArray bytes;
+    QString why;
+    if (!imageBytes(image, &bytes, &why))
+        return gone(shown, why);
+
+    *laying = Laying();
+    laying->set = std::clamp(info.value("texCoord").toInt(0), 0, 99);
+    if (const QJsonObject moved = info.value("extensions").toObject().value("KHR_texture_transform").toObject(); !moved.isEmpty()) {
+        std::array<double, 2> pair;
+        if (readNumbers(moved.value("offset"), &pair))
+            laying->offset[0] = pair[0], laying->offset[1] = pair[1];
+        if (readNumbers(moved.value("scale"), &pair))
+            laying->scale[0] = pair[0], laying->scale[1] = pair[1];
+        if (const double turn = moved.value("rotation").toDouble(0); std::abs(turn) <= 1e6)
+            laying->rotation = turn;
+        laying->set = std::clamp(moved.value("texCoord").toInt(laying->set), 0, 99);
+    }
+    if (const int sampler = index(entry.value("sampler"), m_samplers); sampler >= 0) {
+        constexpr int repeat = 10497;
+        laying->repeats[0] = m_samplers[sampler].toObject().value("wrapS").toInt(repeat) == repeat;
+        laying->repeats[1] = m_samplers[sampler].toObject().value("wrapT").toInt(repeat) == repeat;
+    }
+    return bytes;
+}
+
+// The material's images, as the texture Omablend has: a colour image, a
+// normal map and a grey roughness map, all lying alike.
+void Reader::readTextures(const QJsonObject &material, Surface *surface) {
+    const QJsonObject pbr = material.value("pbrMetallicRoughness").toObject();
+    SceneTexture texture;
+    bool laid = false;
+    // An image's bytes, once it is known that it lies as the others do.
+    const auto bytesOf = [&](const QJsonObject &from, const char *key, QString *name) {
+        const QJsonValue info = from.value(QLatin1StringView(key));
+        if (!info.isObject())
+            return QByteArray();
+        Laying laying;
+        const QByteArray bytes = textureBytes(info.toObject(), &laying, name);
+        if (bytes.isEmpty())
+            return bytes;
+        if (laid && !laying.isLike(surface->laying)) {
+            m_left.layings = true;
+            return QByteArray();
+        }
+        if (!laid)
+            surface->laying = laying;
+        laid = true;
+        return bytes;
+    };
+    // An image can turn out to be none only when it is looked into.
+    const auto gone = [&](const QString &name, const QString &why) {
+        const QString said = name.left(60) + " (" + why + ")";
+        noteTexture(&m_left.textures, said);
+    };
+
+    QString name, why;
+    if (const QByteArray bytes = bytesOf(pbr, "baseColorTexture", &name); !bytes.isEmpty()) {
+        texture.image = images.add(name, bytes, &why);
+        if (texture.image.isEmpty()) {
+            gone(name, why);
+        } else if (const QString alpha = material.value("alphaMode").toString(); alpha == "BLEND" || alpha == "MASK") {
+            // Omablend draws an image solid. Leaves cut out of a square are
+            // squares here, which is worth saying.
+            const QImage pixels = images.pixels(bytes, &why);
+            bool clear = false;
+            if (pixels.hasAlphaChannel()) {
+                const QImage image = pixels.convertToFormat(QImage::Format_ARGB32);
+                for (int y = 0; y < image.height() && !clear; ++y) {
+                    const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                    clear = std::any_of(line, line + image.width(), [](QRgb pixel) { return qAlpha(pixel) < 250; });
+                }
+            }
+            m_left.cutouts = m_left.cutouts || clear;
+        }
+    }
+
+    if (const QByteArray bytes = bytesOf(pbr, "metallicRoughnessTexture", &name); !bytes.isEmpty()) {
+        const QImage pixels = images.pixels(bytes, &why);
+        if (pixels.isNull()) {
+            gone(name, why);
+        } else {
+            // Green is how rough it is, and blue how much of a metal, both
+            // multiplied with the factors.
+            const auto factor = [&](const char *key) { return std::clamp(pbr.value(QLatin1StringView(key)).toDouble(1), 0.0, 1.0); };
+            const double metallic = factor("metallicFactor"), roughness = factor("roughnessFactor");
+            const ChannelLook metal = lookAtChannel(pixels, 2), rough = lookAtChannel(pixels, 1);
+            surface->material.metallic = float(metallic * metal.value);
+            m_left.metal = m_left.metal || (metallic > 0 && !metal.even);
+            surface->material.roughness = float(roughness * (rough.even ? rough.value : 1));
+            if (!rough.even && roughness > 0) {
+                const QString own = name.contains("rough", Qt::CaseInsensitive) ? name : name.section('.', 0, 0) + "-roughness";
+                texture.roughness = images.add(own, greyOf(pixels, 1), &why);
+                if (texture.roughness.isEmpty())
+                    gone(name, why);
+            }
+        }
+    }
+
+    if (const QByteArray bytes = bytesOf(material, "normalTexture", &name); !bytes.isEmpty()) {
+        const double strength = material.value("normalTexture").toObject().value("scale").toDouble(1);
+        if (std::abs(strength - 1) < 0.01 || !(std::abs(strength) <= 100)) {
+            texture.normal = images.add(name, bytes, &why);
+        } else if (const QImage image = images.pixels(bytes, &why); !image.isNull()) {
+            // There is no strength to set here, so it is put into the map.
+            texture.normal = images.add(name.section('.', 0, 0) + "-normal", strengthened(image, strength), &why);
+        }
+        if (texture.normal.isEmpty())
+            gone(name, why);
+    }
+
+    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty()))
+        texture.image = images.white();
+    if (!texture.image.isEmpty())
+        surface->material.texture = texture;
 }
 
 const Surface &Reader::surface(int index) {
@@ -925,9 +1016,9 @@ const Surface &Reader::surface(int index) {
         const double opacity = alpha == "BLEND" || alpha == "MASK" ? base[3] : 1;
 
         // glTF's own defaults are all metal and all rough, which is what a
-        // file with an image for them writes, the image saying where. With
-        // no image a factor of 1 says nothing, so the surface is Omablend's
-        // plain one there rather than a chrome model.
+        // file with an image for them writes, the image saying where. If that
+        // image can't be read a factor of 1 says nothing, so the surface is
+        // Omablend's plain one there rather than a chrome model.
         const bool mapped = pbr.contains("metallicRoughnessTexture");
         const double metallic = std::clamp(pbr.value("metallicFactor").toDouble(1), 0.0, 1.0);
         const double roughness = std::clamp(pbr.value("roughnessFactor").toDouble(1), 0.0, 1.0);
@@ -941,11 +1032,8 @@ const Surface &Reader::surface(int index) {
                                             double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
         out.material.layers = gltfLayers(entry);
 
-        // An object glows in its own colour. A glow of the colour's own hue
-        // is so many times it; another hue takes the colour over when it is
-        // the brighter of the two, as for a lamp that is black but for its
-        // glow. With an image that says where it glows, the factor alone
-        // would light up the whole model.
+        // With an image that says where it glows, the factor alone would
+        // light up the whole model.
         Vector glow{0, 0, 0};
         if (!readNumbers(entry.value("emissiveFactor"), &glow) || entry.contains("emissiveTexture"))
             glow = {0, 0, 0};
@@ -953,29 +1041,20 @@ const Surface &Reader::surface(int index) {
                                     .value("emissiveStrength").toDouble(1);
         for (double &g : glow)
             g = std::clamp(g * strength, 0.0, double(SurfaceMaterial::maxEmission));
-        const double brightest = *std::max_element(glow.cbegin(), glow.cend());
-        if (brightest > 0) {
-            const double own = *std::max_element(color.cbegin(), color.cend());
-            const double times = own > 0 ? brightest / own : 0;
-            bool sameHue = own > 0;
-            for (int i = 0; i < 3; ++i)
-                sameHue = sameHue && std::abs(glow[i] - times * color[i]) <= 0.01 * brightest;
-            if (sameHue || brightest < own) {
-                out.material.emission = float(std::min(times, double(SurfaceMaterial::maxEmission)));
-            } else {
-                color = scaled(glow, 1 / brightest);
-                out.material.emission = float(brightest);
-            }
-        }
+        takeGlow(glow, &color, &out.material);
         out.color = colorOf(color, opacity);
 
-        auto hasTexture = [](const QJsonObject &object) {
-            const QStringList keys = object.keys();
-            return std::any_of(keys.cbegin(), keys.cend(), [](const QString &key) { return key.endsWith("Texture"); });
+        readTextures(entry, &out);
+        const auto otherMaps = [&](const QJsonObject &object) {
+            static const QStringList held{"baseColorTexture", "normalTexture", "metallicRoughnessTexture"};
+            for (const QString &key : object.keys())
+                if (key.endsWith("Texture") && !held.contains(key))
+                    if (const QString kind = key.chopped(7).left(40); !m_left.maps.contains(kind) && m_left.maps.size() < 12)
+                        m_left.maps << kind;
         };
-        m_left.textures = m_left.textures || hasTexture(entry) || hasTexture(pbr);
+        otherMaps(entry);
         for (const QJsonValue &extension : extensions)
-            m_left.textures = m_left.textures || hasTexture(extension.toObject());
+            otherMaps(extension.toObject());
     }
     return m_surfaces.emplace(index, out).first->second;
 }
@@ -1144,6 +1223,12 @@ bool Reader::addMesh(int index, const QString &where) {
         if (look.given) {
             object.color = look.color;
             object.material = look.material;
+            // With nothing to say where it lies, an image would be laid by
+            // the shape, which is nothing like what the file shows.
+            if (look.material.texture.isSet() && !ownTextureCoordinates(object.mesh)) {
+                object.material.texture = SceneTexture();
+                m_left.unlaid = true;
+            }
         }
         if (parts->size() > 1)
             object.name += " " + (look.name.isEmpty() ? QString::number(p + 1) : look.name);
@@ -1199,27 +1284,26 @@ void Reader::addLight(const QJsonObject &light, const QString &name, const Place
     objects << object;
 }
 
-void Reader::balanceLights() {
-    QHash<QString, double> brightest;
-    for (const auto &[row, intensity] : std::as_const(m_intensities)) {
-        double &most = brightest[objects[row].kind];
-        most = std::max(most, intensity);
-    }
-    for (const auto &[row, intensity] : std::as_const(m_intensities)) {
-        SceneObject &light = objects[row];
-        const double most = brightest.value(light.kind);
-        light.strength = most > 0 ? float(initialStrength(light.kind) * intensity / most) : 0;
-    }
-}
-
 QStringList Reader::leftOut() const {
     QStringList out;
     if (m_left.compressed)
         out << "Meshes compressed with Draco or meshopt were left out; export the file without compression to bring them in.";
     if (m_left.lines)
         out << "Points and lines were left out.";
-    if (m_left.textures)
-        out << "Textures were left out; surfaces have their plain colour.";
+    if (!m_left.textures.isEmpty())
+        out << unreadTextures(m_left.textures);
+    if (!m_left.maps.isEmpty())
+        out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
+    if (m_left.metal)
+        out << "Images of which parts are metal were left out; each surface is as most of its image is.";
+    if (m_left.cutouts)
+        out << "See-through parts of images are drawn solid.";
+    if (m_left.layings)
+        out << "Images laid differently from their surface's first one were left out.";
+    if (m_left.unlaid)
+        out << "Textures of meshes without texture coordinates were left out.";
+    if (m_left.edges)
+        out << "Images that shouldn't repeat do, where a surface reaches past their edge.";
     if (m_left.colors)
         out << "Vertex colours were left out.";
     if (m_left.skins)
@@ -1254,6 +1338,7 @@ bool readGltf(const QString &path, ObjImport *result, SceneError *error, QString
     if (ok) {
         result->objects = reader.objects;
         result->droppedFaces = reader.droppedFaces;
+        result->images = reader.images.images;
         if (leftOut)
             *leftOut = reader.leftOut();
     } else {

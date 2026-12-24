@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "backend.h"
+#include "importimages.h"
 
 // Wavefront OBJ import: what Omablend can hold of a file another tool wrote.
 //
@@ -38,8 +39,11 @@
 constexpr qint64 maxObjBytes = 64ll * 1024 * 1024;
 
 struct ObjImport {
-    QVector<SceneObject> objects; // Ids left at 0 for the scene to give.
+    // Ids left at 0 for the scene to give, and a parent is the place of one of
+    // these in the list, counted from 1.
+    QVector<SceneObject> objects;
     int droppedFaces = 0;         // Faces that folded back on themselves.
+    QVector<ImportedImage> images; // What its textures name by mark, until placeImages().
     QStringList leftOut;          // What else didn't come in, a sentence each, in English.
     QString file;                 // The file's name, for saying so.
     SceneError error;             // The file's name first, then the details.
@@ -49,7 +53,7 @@ struct ObjImport {
 // Reads the file. Touches nothing but the file and its .mtl, so it may run
 // on any thread.
 ObjImport readObj(const QString &path, qint64 limit = maxObjBytes);
-// Any file Omablend imports, by its name: glTF (see gltfimport.h), or else
-// OBJ. One named as something else that turns out not to be an OBJ is refused
+// Any file Omablend imports, by its name: glTF (see gltfimport.h), FBX (see
+// fbximport.h), or else OBJ. One named as something else that turns out not to be an OBJ is refused
 // as a format Omablend doesn't read.
 ObjImport readModel(const QString &path);

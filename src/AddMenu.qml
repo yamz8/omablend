@@ -5,7 +5,7 @@ import QtQuick.Layouts
 
 // The menu Space opens: the kinds of object there are, the primitives and
 // then, in a group of their own, the lights and the camera, chosen with Up,
-// Down and Return, a digit (the tenth is 0), or a click. It opens where the
+// Down and Return, a digit (the tenth is 0) or the curve's C, or a click. It opens where the
 // pointer is, or in the middle of the window.
 Popup {
     id: menu
@@ -13,7 +13,16 @@ Popup {
     property bool rightToLeft: false
     property int current: 0
     // Every kind in the order offered: the primitives, then the rest.
-    readonly property var allKinds: backend.kinds.concat(backend.lightAndCameraKinds)
+    readonly property var allKinds: backend.kinds.concat(["curve"], backend.lightAndCameraKinds)
+    // The curve, after the primitives, is on C, so that the lights and the
+    // camera keep their digits.
+    readonly property int curveAt: backend.kinds.length
+    function keyOf(number) { return number === curveAt ? "C" : String((number > curveAt ? number : number + 1) % 10) }
+    // A digit's kind, 0 being the tenth.
+    function chooseDigit(digit) {
+        const number = (digit + 9) % 10
+        choose(number >= curveAt ? number + 1 : number)
+    }
 
     // The chosen kind, for the window to add.
     signal chosen(string kind)
@@ -67,6 +76,7 @@ Popup {
             cone: qsTr("Cone"),
             torus: qsTr("Torus"),
             plane: qsTr("Plane"),
+            curve: qsTr("Curve"),
             sun: qsTr("Sun"),
             point: qsTr("Point light"),
             spot: qsTr("Spot light"),
@@ -82,16 +92,17 @@ Popup {
     Shortcut { sequence: "Return"; enabled: menu.active; onActivated: menu.choose(menu.current) }
     Shortcut { sequence: "Enter"; enabled: menu.active; onActivated: menu.choose(menu.current) }
     Shortcut { sequence: "Space"; enabled: menu.active; onActivated: menu.choose(menu.current) }
-    Shortcut { sequence: "1"; enabled: menu.active; onActivated: menu.choose(0) }
-    Shortcut { sequence: "2"; enabled: menu.active; onActivated: menu.choose(1) }
-    Shortcut { sequence: "3"; enabled: menu.active; onActivated: menu.choose(2) }
-    Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.choose(3) }
-    Shortcut { sequence: "5"; enabled: menu.active; onActivated: menu.choose(4) }
-    Shortcut { sequence: "6"; enabled: menu.active; onActivated: menu.choose(5) }
-    Shortcut { sequence: "7"; enabled: menu.active; onActivated: menu.choose(6) }
-    Shortcut { sequence: "8"; enabled: menu.active; onActivated: menu.choose(7) }
-    Shortcut { sequence: "9"; enabled: menu.active; onActivated: menu.choose(8) }
-    Shortcut { sequence: "0"; enabled: menu.active; onActivated: menu.choose(9) }
+    Shortcut { sequence: "1"; enabled: menu.active; onActivated: menu.chooseDigit(1) }
+    Shortcut { sequence: "2"; enabled: menu.active; onActivated: menu.chooseDigit(2) }
+    Shortcut { sequence: "3"; enabled: menu.active; onActivated: menu.chooseDigit(3) }
+    Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.chooseDigit(4) }
+    Shortcut { sequence: "5"; enabled: menu.active; onActivated: menu.chooseDigit(5) }
+    Shortcut { sequence: "6"; enabled: menu.active; onActivated: menu.chooseDigit(6) }
+    Shortcut { sequence: "7"; enabled: menu.active; onActivated: menu.chooseDigit(7) }
+    Shortcut { sequence: "8"; enabled: menu.active; onActivated: menu.chooseDigit(8) }
+    Shortcut { sequence: "9"; enabled: menu.active; onActivated: menu.chooseDigit(9) }
+    Shortcut { sequence: "0"; enabled: menu.active; onActivated: menu.chooseDigit(0) }
+    Shortcut { sequence: "C"; enabled: menu.active; onActivated: menu.choose(menu.curveAt) }
 
     ColumnLayout {
         spacing: 2
@@ -113,7 +124,7 @@ Popup {
         }
 
         Repeater {
-            model: backend.kinds
+            model: backend.kinds.concat(["curve"])
             delegate: Entry {}
         }
 
@@ -137,7 +148,7 @@ Popup {
         }
         Repeater {
             model: backend.lightAndCameraKinds
-            delegate: Entry { offset: backend.kinds.length }
+            delegate: Entry { offset: menu.curveAt + 1 }
         }
     }
 
@@ -164,7 +175,7 @@ Popup {
             anchors.rightMargin: 14
             spacing: 10
             Label {
-                text: (entry.number + 1) % 10
+                text: menu.keyOf(entry.number)
                 font.pixelSize: 12
                 color: entry.current ? theme.accentForeground : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
             }

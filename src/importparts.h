@@ -1,0 +1,80 @@
+#pragma once
+
+#include <QColor>
+#include <QImage>
+#include <QPair>
+#include <QStringList>
+#include <QVector3D>
+#include <QVector>
+#include <array>
+#include <cmath>
+
+#include "backend.h"
+
+// What reading a scene another tool wrote takes, whichever format it is in:
+// places worked out of a tree of matrices, and colours, glows and lights as
+// Omablend has them. Shared by gltfimport.cpp and fbximport.cpp.
+
+// Further out than anything is, as readObj() has it.
+constexpr double farthest = 1e30;
+
+using Vector = std::array<double, 3>;
+
+// A place in the world: a 3 x 3 matrix and where it moves the origin, in
+// doubles, so a long chain of parents adds no noise of its own.
+struct Place {
+    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    double at[3] = {0, 0, 0};
+
+    Place operator*(const Place &child) const {
+        Place out;
+        for (int r = 0; r < 3; ++r) {
+            out.at[r] = at[r];
+            for (int c = 0; c < 3; ++c) {
+                out.m[r][c] = m[r][0] * child.m[0][c] + m[r][1] * child.m[1][c] + m[r][2] * child.m[2][c];
+                out.at[r] += m[r][c] * child.at[c];
+            }
+        }
+        return out;
+    }
+    bool isWithinReach() const {
+        for (int r = 0; r < 3; ++r) {
+            if (!(std::abs(at[r]) <= farthest))
+                return false;
+            for (double part : m[r])
+                if (!(std::abs(part) <= farthest))
+                    return false;
+        }
+        return true;
+    }
+};
+
+// Splits a place into a turning and a scale, or returns false when its axes
+// aren't square to each other, which is a shear. A mirroring place needs a
+// scale below zero, and signs says which of the node's own were.
+bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale);
+// Which way a light or a camera faces: along its place's -Z with its Y up,
+// whatever stretches or mirrors it.
+QVector3D facing(const Place &place);
+QVector3D positionOf(const Place &place);
+// The shape as the place's matrix leaves it, for one a scale can't hold.
+PolyMesh baked(PolyMesh mesh, const Place &place);
+
+// A linear colour as the scene's sRGB.
+QColor colorOf(const Vector &linear, double alpha = 1);
+// Gives a surface the glow of a file, a linear colour that may be brighter
+// than 1, and the colour that goes with it.
+void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);
+// A normal map with its strength worked into it.
+QImage strengthened(const QImage &normals, double strength);
+// Gives the lights of these rows Omablend's own strengths, as other tools'
+// units mean nothing here: the brightest of a kind gets the one a new light
+// starts with, and the others theirs in the proportions of the file.
+void balanceLights(QVector<SceneObject> *objects, const QVector<QPair<int, double>> &intensities);
+
+// Adds what is wrong with a texture to a list for unreadTextures(), once, and
+// only up to a number: a file may name any, and each is looked for among the
+// rest.
+void noteTexture(QStringList *textures, const QString &said);
+// The sentence for leftOut on those.
+QString unreadTextures(const QStringList &textures);

@@ -57,7 +57,14 @@ Item {
             objectName: "editInfo"
             Layout.fillWidth: true
             Layout.bottomMargin: 6
-            visible: backend.editing
+            visible: backend.editing && !curveSection.isCurve
+        }
+        CurveSection {
+            id: curveSection
+            objectName: "curveSection"
+            Layout.fillWidth: true
+            Layout.bottomMargin: 6
+            keyHome: panel.keyHome
         }
 
         ColumnLayout {
