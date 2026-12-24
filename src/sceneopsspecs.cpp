@@ -44,11 +44,14 @@ QVector<Field> lookFields() {
          "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"}; "
          "null removes it"},
         {"visible", Type::Bool, 0, 0, "default true"},
-        {"strength", Type::Number, 0, maxStrength, "light; sun default 1, point and spot 4"},
+        {"strength", Type::Number, 0, maxStrength, "light; sun default 1, the others 4"},
         {"brightness", Type::Number, 0, 20,
          "light, instead of strength: the light it gives where it looks (1 turns a white surface facing it white); "
-         "a point or spot needs lookAt in the same operation"},
+         "any but a sun needs lookAt in the same operation"},
         {"angle", Type::Number, minSpotAngle, maxSpotAngle, "spot light's cone in degrees, default 45"},
+        {"shape", Type::LightShape, 0, 0, "area light: what it shines from, default rectangle"},
+        {"width", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light, in scene units (a disc's from edge to edge), default 1; larger is softer, not brighter"},
+        {"height", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light that is a rectangle, default 1"},
         {"shadows", Type::Bool, 0, 0, "light; default true"},
         {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
         {"active", Type::True, 0, 0, "camera: the one renders come from"},
@@ -436,6 +439,7 @@ QString typeText(const Field &field) {
     case Type::ModifierType: return modifierNames().join("|");
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
+    case Type::LightShape: return "rectangle|disc";
     case Type::PictureViewName: return "filmic|standard";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
     case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"} or null";

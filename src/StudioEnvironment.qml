@@ -76,6 +76,7 @@ Helpers.ExtendedSceneEnvironment {
     // off: it works from the finished picture, so it can't tell an
     // emissive object from a brightly lit one (see EmissionGlow.qml).
     property Q3D.Effect glow
+    property Q3D.Effect behind: null
     property Q3D.Effect develop: DevelopEffect {
         picture: environment.picture
         offset: environment.exposureOffset

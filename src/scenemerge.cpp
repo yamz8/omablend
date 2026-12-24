@@ -140,6 +140,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.visible = merger.pick(b.visible, m.visible, t.visible, "visible");
     o.strength = merger.pick(b.strength, m.strength, t.strength, "strength");
     o.spotAngle = merger.pick(b.spotAngle, m.spotAngle, t.spotAngle, "angle");
+    o.panel = merger.pick(b.panel, m.panel, t.panel, "light");
     o.castsShadow = merger.pick(b.castsShadow, m.castsShadow, t.castsShadow, "shadows");
     o.fieldOfView = merger.pick(b.fieldOfView, m.fieldOfView, t.fieldOfView, "fov");
     o.focus = merger.pick(b.focus, m.focus, t.focus, "focus");

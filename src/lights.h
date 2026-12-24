@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include "environment.h"
+#include "lightpanel.h"
 #include "pictureview.h"
 
 // Lights and cameras: scene objects with a place and a direction but no
@@ -21,8 +22,12 @@
 // point and spot lights at 4: at 10, a lamp hung a unit and a half over a
 // table washed it out to white beside one sun. A spot's angle is its cone,
 // edge to edge.
+//
+// An area light shines from a surface (see lightpanel.h). Far away it gives
+// 5 x strength / d², as much as a point light of its strength 3.2 units off;
+// nearer, and near its edge, what so wide a surface gives.
 
-// "sun", "point", "spot", in the order the app offers them.
+// "sun", "point", "spot", "area", in the order the app offers them.
 QStringList lightKinds();
 inline const QString cameraKind = QStringLiteral("camera");
 // The lights, then the camera: the add menu's second group.
@@ -94,4 +99,8 @@ constexpr double gizmoPixels = 32;
 // one of its lines.
 constexpr double gizmoCenterTolerance = 12;
 constexpr double gizmoLineTolerance = 6;
-QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect);
+// An area light's is its own surface, in scene units, so it is as large as
+// what it shines from.
+QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel = {});
+// The scene units one of the gizmo's is, where that many go to a pixel.
+double gizmoScale(const QString &kind, double unitsPerPixel);

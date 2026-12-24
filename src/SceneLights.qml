@@ -48,6 +48,9 @@ Q3D.Node {
             required property real itemStrength
             required property real itemSpotAngle
             required property bool itemCastsShadow
+            required property real itemPanelWidth
+            required property real itemPanelHeight
+            required property bool itemPanelDisc
 
             readonly property bool shadowed: lights.shadows && itemCastsShadow
             readonly property int quality: lights.fine ? Q3D.Light.ShadowMapQualityVeryHigh : Q3D.Light.ShadowMapQualityHigh
@@ -60,8 +63,10 @@ Q3D.Node {
             eulerRotation: itemRotation
 
             Q3D.Loader3D {
-                active: light.itemVisible && (light.itemKind === "sun" || light.itemKind === "point" || light.itemKind === "spot")
-                sourceComponent: light.itemKind === "sun" ? sun : light.itemKind === "spot" ? spot : point
+                active: light.itemVisible && (light.itemKind === "sun" || light.itemKind === "point" || light.itemKind === "spot"
+                                               || light.itemKind === "area")
+                sourceComponent: light.itemKind === "sun" ? sun : light.itemKind === "spot" ? spot
+                               : light.itemKind === "area" ? panel : point
             }
 
             // Shadows are tuned to a scene a few units across: Qt Quick

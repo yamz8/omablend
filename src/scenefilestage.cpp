@@ -23,6 +23,14 @@ void writeStaging(const SceneObject &object, QJsonObject *entry) {
             light.insert("strength", shortest(object.strength));
         if (object.kind == "spot" && object.spotAngle != fresh.spotAngle)
             light.insert("angle", shortest(object.spotAngle));
+        if (object.kind == "area") {
+            if (object.panel.disc)
+                light.insert("shape", panelShapeName(true));
+            if (object.panel.width != fresh.panel.width)
+                light.insert("width", shortest(object.panel.width));
+            if (!object.panel.disc && object.panel.height != fresh.panel.height)
+                light.insert("height", shortest(object.panel.height));
+        }
         if (!object.castsShadow)
             light.insert("shadows", false);
         if (!light.isEmpty())
@@ -80,6 +88,14 @@ bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) 
             return false;
         if (settings.contains("angle")
             && (object->kind != "spot" || !numberIn(settings.value("angle"), minSpotAngle, maxSpotAngle, &object->spotAngle)))
+            return false;
+        for (const char *key : {"width", "height", "shape"})
+            if (settings.contains(key) && object->kind != "area")
+                return false;
+        LightPanel &panel = object->panel;
+        if ((settings.contains("width") && !numberIn(settings.value("width"), LightPanel::minSize, LightPanel::maxSize, &panel.width))
+            || (settings.contains("height") && !numberIn(settings.value("height"), LightPanel::minSize, LightPanel::maxSize, &panel.height))
+            || (settings.contains("shape") && !panelShapeFrom(settings.value("shape").toString(), &panel.disc)))
             return false;
         if (settings.contains("shadows") && !settings.value("shadows").isBool())
             return false;

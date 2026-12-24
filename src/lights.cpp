@@ -4,13 +4,14 @@
 
 #include <cmath>
 
-QStringList lightKinds() { return {"sun", "point", "spot"}; }
+QStringList lightKinds() { return {"sun", "point", "spot", "area"}; }
 
 QStringList lightAndCameraKinds() { return lightKinds() << cameraKind; }
 
 // Asked of every object after every change, so it makes no list to look in.
 bool isLightKind(const QString &kind) {
-    return kind == QLatin1String("sun") || kind == QLatin1String("point") || kind == QLatin1String("spot");
+    return kind == QLatin1String("sun") || kind == QLatin1String("point") || kind == QLatin1String("spot")
+        || kind == QLatin1String("area");
 }
 
 bool isCameraKind(const QString &kind) { return kind == cameraKind; }
@@ -26,7 +27,7 @@ void initialPlacement(const QString &kind, const QVector3D &dropPoint, QVector3D
         *rotation = {-50, 20, 0};
     } else if (kind == "point") {
         *position = ground + QVector3D(0, 2.5f, 0);
-    } else if (kind == "spot") {
+    } else if (kind == "spot" || kind == "area") {
         *position = ground + QVector3D(0, 3, 0);
         *rotation = {-90, 0, 0};
     } else if (kind == cameraKind) {
@@ -41,7 +42,9 @@ void initialPlacement(const QString &kind, const QVector3D &dropPoint, QVector3D
 // it is made.
 float initialStrength(const QString &kind) { return kind == "point" || kind == "spot" ? 4 : fileStrength(kind); }
 
-float fileStrength(const QString &kind) { return kind == "sun" ? 1 : 10; }
+float fileStrength(const QString &kind) { return kind == "sun" ? 1 : kind == "area" ? 4 : 10; }
+
+double gizmoScale(const QString &kind, double unitsPerPixel) { return kind == "area" ? 1 : unitsPerPixel * gizmoPixels; }
 
 namespace {
 
@@ -72,7 +75,7 @@ void rays(QVector<QVector3D> &lines, float from, float to) {
 
 } // namespace
 
-QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect) {
+QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel) {
     QVector<QVector3D> lines;
     if (kind == "point") {
         ball(lines, 0.35f);
@@ -91,6 +94,17 @@ QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldO
         circle(lines, base, {1, 0, 0}, {0, 1, 0}, radius, 32);
         for (const QVector3D &side : {QVector3D(1, 0, 0), QVector3D(-1, 0, 0), QVector3D(0, 1, 0), QVector3D(0, -1, 0)})
             lines << QVector3D() << base + side * radius;
+    } else if (kind == "area") {
+        // Its outline, and the way it shines.
+        const QVector3D x(panel.width / 2, 0, 0), y(0, panel.tall() / 2, 0);
+        if (panel.disc) {
+            circle(lines, {}, x, y, 1, 48);
+        } else {
+            const QVector3D corners[4] = {-x - y, x - y, x + y, y - x};
+            for (int i = 0; i < 4; ++i)
+                lines << corners[i] << corners[(i + 1) % 4];
+        }
+        lines << QVector3D() << QVector3D(0, 0, -std::max(panel.width, panel.tall()) / 2);
     } else if (kind == cameraKind) {
         // A pyramid from the eye to the frame, as wide as the render, no
         // more than two units across; a triangle on top marks which way

@@ -35,6 +35,7 @@ struct SceneCopy {
         QVector3D position, rotation;
         float strength = 1, spotAngle = 45;
         bool castsShadow = true;
+        LightPanel panel;
     };
     QVector<Body> bodies;
     QVector<Lamp> lamps;

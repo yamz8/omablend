@@ -126,6 +126,34 @@ void Backend::setSpotAngle(const QList<int> &ids, double degrees) {
     });
 }
 
+namespace {
+// Puts one of an area light's measures into it, and says if that changes it.
+bool putSize(SceneObject *object, float LightPanel::*side, double value) {
+    const float size = qBound(LightPanel::minSize, float(value), LightPanel::maxSize);
+    if (object->kind != "area" || object->panel.*side == size)
+        return false;
+    object->panel.*side = size;
+    return true;
+}
+} // namespace
+
+void Backend::setPanelWidth(const QList<int> &ids, double width) {
+    editObjects(ids, width, [](SceneObject &object, const SceneObject &, double value, int) { return putSize(&object, &LightPanel::width, value); });
+}
+
+void Backend::setPanelHeight(const QList<int> &ids, double height) {
+    editObjects(ids, height, [](SceneObject &object, const SceneObject &, double value, int) { return putSize(&object, &LightPanel::height, value); });
+}
+
+void Backend::setPanelDisc(const QList<int> &ids, bool disc) {
+    editObjects(ids, disc ? 1 : 0, [](SceneObject &object, const SceneObject &, double value, int) {
+        if (object.kind != "area" || object.panel.disc == (value != 0))
+            return false;
+        object.panel.disc = value != 0;
+        return true;
+    });
+}
+
 void Backend::setCastsShadow(const QList<int> &ids, bool casts) {
     editObjects(ids, casts ? 1 : 0, [](SceneObject &object, const SceneObject &, double value, int) {
         if (!object.isLight() || object.castsShadow == (value != 0))

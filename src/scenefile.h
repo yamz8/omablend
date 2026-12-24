@@ -69,8 +69,8 @@
 // rotation out of range, makes the file fail to open; an image that is
 // missing or can't be read doesn't, as the scene draws without it.
 //
-// Lights and cameras are objects too, of kind "sun", "point", "spot" or
-// "camera", with no mesh, a scale of [1, 1, 1], and their colour the
+// Lights and cameras are objects too, of kind "sun", "point", "spot", "area"
+// or "camera", with no mesh, a scale of [1, 1, 1], and their colour the
 // light's. A light may say how it shines, and a camera how wide it sees and
 // whether it is the one renders come from; each field may be left out for
 // its default, and only what differs from it is written:
@@ -80,7 +80,8 @@
 //   {"name": "Camera", "kind": "camera", ...,
 //    "camera": {"fov": 50, "active": true}}
 //
-// "angle" is a spot's alone. At most one camera is active; with none, the
+// "angle" is a spot's alone, and "width", "height" and "shape" ("rectangle",
+// or "disc", as wide as its width) an area light's (see lightpanel.h). At most one camera is active; with none, the
 // first is. A camera may also have depth of field (see depthoffield.h):
 // "focus", the distance along its view that is sharp (0.05 to 10000), and
 // "blur", the lens's width in scene units (0, off, to 10), each written

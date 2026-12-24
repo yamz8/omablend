@@ -106,6 +106,10 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.field(b.visible ? "showed" : "hid", "visible", a.visible, b.visible);
     c.number("changed the light of", "strength", a.strength, b.strength);
     c.number("changed the light of", "angle", a.spotAngle, b.spotAngle);
+    c.number("changed the light of", "width", a.panel.width, b.panel.width);
+    c.number("changed the light of", "height", a.panel.height, b.panel.height);
+    if (a.panel.disc != b.panel.disc)
+        c.field("changed the light of", "shape", panelShapeName(a.panel.disc), panelShapeName(b.panel.disc));
     c.flag("changed the light of", "shadows", a.castsShadow, b.castsShadow);
     c.number("changed the lens of", "fov", a.fieldOfView, b.fieldOfView);
     c.number("changed the lens of", "focus", a.focus, b.focus);

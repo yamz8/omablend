@@ -91,7 +91,7 @@ Popup {
             one(qsTr("As far from %1 as now").arg(name), "gap", other, active, "")
         } else if (ids.length === 1) {
             title = qsTr("Keep %1").arg(backend.selected.name)
-            const staged = ["sun", "point", "spot", "camera"].includes(backend.selected.kind)
+            const staged = ["sun", "point", "spot", "area", "camera"].includes(backend.selected.kind)
             one(qsTr("Where it is"), "place", active, -1, "")
             if (!staged) {
                 one(qsTr("On the floor"), "onFloor", active, -1, "")

@@ -14,6 +14,7 @@ ColumnLayout {
     property Item keyHome
     readonly property var selected: backend.selected
     readonly property bool light: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot"
+                                  || selected.kind === "area"
     readonly property bool camera: selected.kind === "camera"
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
@@ -103,6 +104,61 @@ ColumnLayout {
                         backend.setSpotAngle(angleField.editIds, number)
                 }
             }
+        }
+    }
+    // An area light: what it shines from.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: stage.selected.kind === "area"
+        spacing: 8
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            Caption { text: stage.selected.panelDisc === true ? qsTr("Diameter") : qsTr("Width") }
+            PropertyField {
+                id: panelWidthField
+                objectName: "panelWidthField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.light ? stage.format(stage.selected.panelWidth, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setPanelWidth(panelWidthField.editIds, number)
+                }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            visible: stage.selected.panelDisc !== true
+            Caption { text: qsTr("Height") }
+            PropertyField {
+                id: panelHeightField
+                objectName: "panelHeightField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.light ? stage.format(stage.selected.panelHeight, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setPanelHeight(panelHeightField.editIds, number)
+                }
+            }
+        }
+    }
+    Switch {
+        objectName: "panelDiscSwitch"
+        Layout.fillWidth: true
+        visible: stage.selected.kind === "area"
+        padding: 0
+        text: qsTr("Round")
+        checked: stage.selected.panelDisc === true
+        onToggled: {
+            stage.keyHome.forceActiveFocus()
+            backend.setPanelDisc(backend.selectedIds, checked)
         }
     }
     Switch {

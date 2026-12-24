@@ -498,7 +498,7 @@ Item {
                 required property string itemShading
                 required property var itemTexture
 
-                readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+                readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                                                 && itemKind !== "camera"
 
                 // One that only cuts or joins another shows as its edges.

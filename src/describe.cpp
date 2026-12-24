@@ -36,6 +36,15 @@ double clean(double value) {
 } // namespace describing
 
 namespace {
+// What an area light shines from.
+void addPanel(const SceneObject &object, QJsonObject *light) {
+    if (object.kind != "area")
+        return;
+    light->insert("shape", panelShapeName(object.panel.disc));
+    light->insert("width", double(object.panel.width));
+    light->insert("height", double(object.panel.tall()));
+}
+
 
 QJsonArray vec(const QVector3D &v) { return {clean(v.x()), clean(v.y()), clean(v.z())}; }
 
@@ -482,6 +491,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                 light.insert("direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1})));
             if (object.kind == "spot")
                 light.insert("angle", typed(object.spotAngle));
+            addPanel(object, &light);
             entry.insert("light", light);
         } else if (object.isCamera()) {
             QJsonObject camera{{"fieldOfView", typed(object.fieldOfView)},
@@ -608,6 +618,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             light.insert("direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1})));
         if (object.kind == "spot")
             light.insert("angle", typed(object.spotAngle));
+        addPanel(object, &light);
         lights << light;
     }
 

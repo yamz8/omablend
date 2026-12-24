@@ -98,6 +98,7 @@ struct SceneObject {
     // scene; a hidden camera still renders, its gizmo only is hidden.
     float strength = 1;
     float spotAngle = 45;    // A spot's cone, edge to edge, in degrees.
+    LightPanel panel;        // What an area light shines from.
     bool castsShadow = true;
     float fieldOfView = 50;  // Vertical, in degrees.
     // A camera's depth of field (see depthoffield.h): the distance along its
@@ -163,7 +164,7 @@ struct SceneObject {
     bool sameContent(const SceneObject &other) const {
         return parent == other.parent && collection == other.collection && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
-            && material == other.material && strength == other.strength && spotAngle == other.spotAngle
+            && material == other.material && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && extra == other.extra;
@@ -419,7 +420,7 @@ public:
 
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
-                StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
+                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
                 ParentRole, ParentNameRole, TextureRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
@@ -847,6 +848,10 @@ public:
     // nothing changes. A light's colour is set with setColors().
     Q_INVOKABLE void setStrength(const QList<int> &ids, double strength);
     Q_INVOKABLE void setSpotAngle(const QList<int> &ids, double degrees);
+    // What area lights shine from (see lightpanel.h).
+    Q_INVOKABLE void setPanelWidth(const QList<int> &ids, double width);
+    Q_INVOKABLE void setPanelHeight(const QList<int> &ids, double height);
+    Q_INVOKABLE void setPanelDisc(const QList<int> &ids, bool disc);
     Q_INVOKABLE void setCastsShadow(const QList<int> &ids, bool casts);
     Q_INVOKABLE void setFieldOfView(const QList<int> &ids, double degrees);
     // A camera's depth of field (see depthoffield.h and backendlens.cpp),

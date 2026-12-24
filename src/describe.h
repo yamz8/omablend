@@ -8,6 +8,7 @@
 #include "collections.h"
 #include "animation.h"
 #include "environment.h"
+#include "pictureview.h"
 
 struct SceneObject;
 

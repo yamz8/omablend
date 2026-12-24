@@ -282,10 +282,10 @@ x = ±1.1, z = ±0.6.
 
 ### Lights, cameras and the render
 
-Objects of kind `sun`, `point` and `spot` are lights and `camera` is a
+Objects of kind `sun`, `point`, `spot` and `area` are lights and `camera` is a
 camera. They have a position and rotation but no mesh (don't give them one)
 and no scale (it is read as 1). A light's `color` is the colour it shines; a
-sun shines along its local -Z, as does a spot, so a spot pointing straight
+sun shines along its local -Z, as do a spot and an area light, so a spot pointing straight
 down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too.
 
 ```json
@@ -293,16 +293,21 @@ down has rotation `[-90, 0, 0]`. A camera looks along its local -Z too.
  "scale": [1, 1, 1], "color": "#fff4e0", "light": {"strength": 0.5}},
 {"name": "Lamp", "kind": "spot", "position": [2, 3, 1], "rotation": [-90, 0, 0],
  "scale": [1, 1, 1], "color": "#ffffff", "light": {"strength": 0.4, "angle": 50, "shadows": false}},
+{"name": "Softbox", "kind": "area", "position": [-2, 2.5, 2], "rotation": [-35, -45, 0],
+ "scale": [1, 1, 1], "color": "#ffffff", "light": {"strength": 1.5, "width": 1.2, "height": 1.8}},
 {"name": "Camera", "kind": "camera", "position": [4, 3, 6], "rotation": [-20, 33, 0],
  "scale": [1, 1, 1], "color": "#ffffff", "camera": {"fov": 40, "active": true}}
 ```
 
 Every field of `light` and `camera` is optional:
 
-- `light.strength`, 0 to 1000 (default 1 for a sun, 10 for a point or spot
+- `light.strength`, 0 to 1000 (default 1 for a sun, 4 for an area light, 10 for a point or spot
   light; `edit` adds point and spot lights at 4). What it gives is under
   "Lighting that works the first time" below: much less than you may guess.
 - `light.angle`: a spot's cone, edge to edge, 1 to 170 degrees (default 45).
+- `light.width`, `light.height`, `light.shape`: what an area light shines
+  from, in scene units (default 1 by 1), and `rectangle` (default) or `disc`,
+  whose `width` is its diameter. See "Softboxes" below.
 - `light.shadows`: whether it casts shadows (default true). They suit the
   scene's size: a lamp 10 cm tall in a scene built in metres casts one too.
 - `camera.fov`: its vertical field of view, 5 to 150 degrees (default 50).
@@ -332,6 +337,8 @@ on a surface adds up from every light that reaches it:
 - a point or spot light gives 0.95 × strength / (1 + d² / 10), with d the
   distance to the surface (so strength 10 at 4 units gives 3.7, far too
   much);
+- an area light gives 5 × strength / d² from well away, as much as a point
+  light of its strength 3.2 units off, and levels off nearer than its own size;
 - each times the cosine of the angle it strikes at (full when the surface
   faces the light);
 - and the studio image adds about 0.3 wherever the scene has lights.
@@ -357,7 +364,7 @@ included; if anything lighter is in view, use the first column. A spot makes
 a good key and rim, a point light a good fill; in a room, a sun through the
 window can be the key and a lamp the third light. A light near a wall or
 floor lights that surface most: give it a brightness for the nearest
-surface, not for what it is aimed at beyond. As strengths, for a point or spot light at d units from what it
+surface, not for what it is aimed at beyond. `brightness` works for an area light too, whatever its size. As strengths, for a point or spot light at d units from what it
 lights (a sun's strength is the brightness: 0.5, 0.15, 0.3):
 
 | d    | 2    | 3    | 4    | 5    | 6    | 8    | 10   |
@@ -370,6 +377,19 @@ lights (a sun's strength is the brightness: 0.5, 0.15, 0.3):
 spot) can be the key with no fill or rim. A light behind the subject also
 lands on the floor the camera sees, so aim it at the subject. Don't fix a
 white floor by darkening it: lower the light.
+
+**Softboxes.** An `area` light is a flat panel that shines from its front,
+evenly: what lights products, portraits and most interiors. The larger it is
+beside its distance the softer its shadows; its size doesn't change how much
+light it gives in all. A softbox 1.2 by 1.8 at 2 units from a bottle, one pale
+strip (0.3 by 1.8) behind it for the edge, is a product shot:
+`{"op": "add", "kind": "area", "name": "Softbox", "position": [-2, 2, 1.5],
+"width": 1.2, "height": 1.8, "lookAt": "Bottle", "brightness": 0.6}`. A window's
+daylight is one as large as the window, just inside it, pointing in. Glossy
+things show it as a bright panel; the camera doesn't see it itself, nor does it
+cast a shadow. `--traced` draws all that as it is. The window and the plain
+render light by it from its middle, a little softened, and show no panel in
+what shines, so judge a softbox by a traced draft.
 
 `render` says how the picture came out on its second line, `Exposure: 0.3%
 blown out to white, 0.0% black, mean brightness 0.62 ...`, leaving out the
@@ -632,7 +652,8 @@ You may write or edit the file directly. Then:
      as the window does.
      Lights and cameras go along (`lights` and `cameras` in `--json` count
      them): a sun as bright as here, and a lamp as bright as here some 3.2 units
-     from it. USD's lamps fade by the square of the distance, faster than ours:
+     from it. An area light is a `RectLight` or `DiskLight`, the same at any
+     distance. USD's lamps fade by the square of the distance, faster than ours:
      1.75 times as bright at 2 units, 5.5 times at 1, down to half as bright
      far off, so in a scene of small things turn them down there.
      `userProperties:omablend:strength` holds the strength as it was.

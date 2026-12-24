@@ -407,6 +407,9 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ShadingRole: return shadingName(drawnShading(m_objects[index.row()]));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
+    case PanelWidthRole: return object.panel.width;
+    case PanelHeightRole: return object.panel.tall();
+    case PanelDiscRole: return object.panel.disc;
     case CastsShadowRole: return object.castsShadow;
     case FieldOfViewRole: return object.fieldOfView;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
@@ -429,6 +432,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {TransmissionRole, "itemTransmission"}, {IorRole, "itemIor"},
             {ClearcoatRole, "itemClearcoat"}, {ClearcoatRoughnessRole, "itemClearcoatRoughness"},
             {ShadingRole, "itemShading"},
+            {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
             {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"},
@@ -580,6 +584,9 @@ QVariantMap Backend::toMap(int row) const {
                     {"visible", object.inWindow()},
                     {"strength", object.strength},
                     {"spotAngle", object.spotAngle},
+                    {"panelWidth", object.panel.width},
+                    {"panelHeight", object.panel.height},
+                    {"panelDisc", object.panel.disc},
                     {"castsShadow", object.castsShadow},
                     {"fieldOfView", object.fieldOfView},
                     {"focus", object.focus},
@@ -803,11 +810,12 @@ void Backend::notifyChildren(int id) {
     }
 }
 
-// "Cube", then "Cube 2": the first number no object of the kind has. A point
-// or spot light says it is a light.
+// "Cube", then "Cube 2": the first number no object of the kind has. Every
+// light but the sun says it is a light.
 QString Backend::freshName(const QString &kind) const {
     return uniqueName(kind == "point" ? QStringLiteral("Point light")
                       : kind == "spot" ? QStringLiteral("Spot light")
+                      : kind == "area" ? QStringLiteral("Area light")
                                        : kind.left(1).toUpper() + kind.mid(1));
 }
 

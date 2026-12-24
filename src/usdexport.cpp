@@ -732,22 +732,30 @@ float Writer::lampRadius() const {
 
 void Writer::light(int depth, int row) {
     const SceneObject &object = m_objects[row];
-    const bool sun = object.kind == u"sun", spot = object.kind == u"spot";
+    const bool sun = object.kind == u"sun", spot = object.kind == u"spot", panel = object.kind == u"area";
     QByteArray schemas;
     if (spot)
         schemas = "\"ShapingAPI\"";
     if (!object.castsShadow)
         schemas += QByteArray(schemas.isEmpty() ? "" : ", ") + "\"ShadowAPI\"";
     m_out.add('\n');
-    open(depth, QByteArray(sun ? "def DistantLight \"" : "def SphereLight \"") + m_nodes[row].name + '"',
+    open(depth, QByteArray(sun     ? "def DistantLight \""
+                                : !panel ? "def SphereLight \""
+                                : object.panel.disc ? "def DiskLight \""
+                                                    : "def RectLight \"") + m_nodes[row].name + '"',
          schemas.isEmpty() ? QList<QByteArray>() : QList<QByteArray>{"prepend apiSchemas = [" + schemas + ']'});
     varying(depth + 1, "color3f inputs:color", row, [](const Pose &pose) { return linear(pose.color); });
     // See usdexport.h for where these come from.
-    const float share = float(sun ? M_PI : 4 * M_PI * lampReach2 / (1 + lampReach2 / LightLevel::fadeDistance2));
+    const float share = float(sun ? M_PI : panel ? 5 * M_PI : 4 * M_PI * lampReach2 / (1 + lampReach2 / LightLevel::fadeDistance2));
     varying(depth + 1, "float inputs:intensity", row, [&](const Pose &pose) { return pose.strength * share; });
     line(depth + 1, "bool inputs:normalize = 1");
     if (sun) {
         line(depth + 1, "float inputs:angle = 1"); // As wide as the traced render's.
+    } else if (panel && object.panel.disc) {
+        value(depth + 1, "float inputs:radius", object.panel.width / 2);
+    } else if (panel) {
+        value(depth + 1, "float inputs:height", object.panel.height);
+        value(depth + 1, "float inputs:width", object.panel.width);
     } else {
         if (m_lampRadius == 0)
             m_lampRadius = lampRadius();
@@ -980,7 +988,7 @@ QStringList Writer::leftOut() const {
         rows.insert(m_objects[row].key, row);
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
-        if (isWritten(object) && object.isLight() && object.kind != u"sun")
+        if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
         if (!object.isExported())
             continue;

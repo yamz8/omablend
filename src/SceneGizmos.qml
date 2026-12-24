@@ -6,7 +6,8 @@ import Omablend
 // lights.h): a wire ball with rays for a point light, the same with the
 // way it shines for a sun, a cone for a spot, and a frustum as wide as the
 // render for a camera. Each keeps its size on screen, as picking expects,
-// in the theme's foreground, and the selected ones in the accent as their
+// in the theme's foreground (an area light is drawn as its own surface,
+// as large as it is), and the selected ones in the accent as their
 // selection boxes are: the active one full, the others toned toward the
 // background. The camera being looked through isn't drawn: it is the eye.
 Q3D.Node {
@@ -20,10 +21,12 @@ Q3D.Node {
 
     // The camera's arguments are only there so a binding that calls this
     // follows the view as it moves.
-    function size(point, position, fieldOfView, viewHeight) {
+    function size(kind, point, position, fieldOfView, viewHeight) {
         void position
         void fieldOfView
         void viewHeight
+        if (kind === "area")
+            return Qt.vector3d(1, 1, 1) // Its own surface, as it is.
         const s = camera.unitsPerPixel(point) * 32 // gizmoPixels in lights.h
         return Qt.vector3d(s, s, s)
     }
@@ -39,19 +42,26 @@ Q3D.Node {
             required property bool itemActive
             required property bool itemActiveCamera
             required property real itemSpotAngle
+            required property real itemPanelWidth
+            required property real itemPanelHeight
+            required property bool itemPanelDisc
             required property real itemFieldOfView
 
             readonly property bool staged: itemKind === "sun" || itemKind === "point" || itemKind === "spot"
+                                           || itemKind === "area"
                                            || itemKind === "camera"
             visible: staged && itemVisible && !(itemActiveCamera && gizmos.camera.lookingThrough)
             position: itemPosition
             eulerRotation: itemRotation
-            scale: gizmos.size(itemPosition, gizmos.camera.position, gizmos.camera.fieldOfView, gizmos.camera.viewHeight)
+            scale: gizmos.size(itemKind, itemPosition, gizmos.camera.position, gizmos.camera.fieldOfView, gizmos.camera.viewHeight)
             castsShadows: false
             receivesShadows: false
             geometry: GizmoGeometry {
                 kind: staged ? itemKind : ""
                 spotAngle: itemSpotAngle
+                panelWidth: itemPanelWidth
+                panelHeight: itemPanelHeight
+                panelDisc: itemPanelDisc
                 fieldOfView: itemFieldOfView
                 aspect: gizmos.aspect
             }

@@ -49,6 +49,7 @@ enum class Type {
     ModifierType,
     Axes,         // [bool, bool, bool]
     Index,        // A whole number, counting from the end when negative.
+    LightShape,      // "rectangle" or "disc" (see lightpanel.h).
     PictureViewName, // "filmic" or "standard" (see pictureview.h).
     Environment,  // The scene's environment as the file has it, or null.
     Texture,      // A texture field as the file has it, or null for none.

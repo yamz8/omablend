@@ -52,6 +52,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "pathparts.h"
 #include "picking.h"
 #include "exposure.h"
+#include "lightlevel.h"
 #include "sceneimage.h"
 #include "studioprobe.h"
 #include "texcoords.h"
@@ -175,6 +176,11 @@ struct Lamp {
     bool sun = false, spot = false, shadow = true;
     V3 light; // The light a surface facing it gets, at no distance.
     V3 place, toward; // toward: the way to a sun, or the way a spot points.
+    // An area light: from its middle to its side and to its top, and how large
+    // it is. Its light is then how bright it is to look at.
+    bool panel = false, disc = false;
+    V3 across, upward;
+    float area = 0;
     float cosInner = -1, cosOuter = -1;
 };
 
@@ -719,6 +725,16 @@ private:
         // SceneLights.qml has it.
         lamp.cosOuter = std::cos(object.spotAngle * pi / 360);
         lamp.cosInner = std::cos(object.spotAngle * 0.75f * pi / 360);
+        if (object.kind == "area") {
+            const float wide = object.panel.width / 2, high = object.panel.tall() / 2;
+            lamp.panel = true;
+            lamp.disc = object.panel.disc;
+            lamp.across = from(turn.rotatedVector({1, 0, 0})) * wide;
+            lamp.upward = from(turn.rotatedVector({0, 1, 0})) * high;
+            lamp.area = object.panel.area();
+            lamp.light = lamp.light * float(LightLevel::panelBrightness(object.panel));
+            m_panels = true;
+        }
         if (largest(lamp.light) > 0)
             m_lamps.push_back(lamp);
     }
@@ -1125,10 +1141,98 @@ private:
         return {};
     }
 
+    // The first thing this way that isn't glass.
+    Hit throughGlass(V3 origin, V3 way, V3 *carried) const {
+        Hit hit;
+        for (int i = 0; i < 16; ++i) {
+            const Hit past = hit;
+            hit = meet(origin, way, i ? &past : nullptr);
+            if (hit.body < 0 || hit.transmission < 0.5f)
+                break;
+            *carried *= tint(hit);
+            origin = hit.point;
+        }
+        return hit;
+    }
+
+    // Adds the light that comes along here from matte surfaces and from all
+    // around: what the environment sent, and what lamps and glowing things did.
+    void followMatte(V3 origin, V3 way, Sampler &sampler, double *around, double *bounced) const {
+        V3 carried{1, 1, 1};
+        for (int bounce = 0; bounce < 5; ++bounce) {
+            const Hit hit = throughGlass(origin, way, &carried);
+            if (hit.body < 0) {
+                *around += luminance(carried * m_around->table.at(way));
+                return;
+            }
+            *bounced += luminance(carried * hit.glow);
+            carried *= hit.color;
+            const Frame frame(hit.normal);
+            if (!m_lamps.empty()) {
+                const size_t which = std::min(size_t(sampler.next().x * m_lamps.size()), m_lamps.size() - 1);
+                *bounced += luminance(carried * lampLight(m_lamps[which], hit, frame, WayOut{}, {0, 0, 1}, true, sampler.next())) * double(m_lamps.size());
+            }
+            way = frame.out(onHemisphere(sampler.next()));
+            if (!hit.opensTo(way))
+                return;
+            origin = leaving(hit, way);
+        }
+    }
+
+    // Light straight from an area light, from one point of it by chance. It
+    // is found by chance as well (see panelsAlong()), and the two share it.
+    template <typename Kind>
+    V3 panelLight(const Lamp &lamp, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass, Sampler::Pair u) const {
+        float x = 2 * u.x - 1, y = 2 * u.y - 1;
+        if (lamp.disc) {
+            const float r = std::sqrt(u.x), a = 2 * pi * u.y;
+            x = r * std::cos(a), y = r * std::sin(a);
+        }
+        const V3 target = lamp.place + lamp.across * x + lamp.upward * y - hit.start;
+        const float d2 = dot(target, target), distance = std::sqrt(d2);
+        if (distance <= 0)
+            return {};
+        const V3 way = target * (1 / distance);
+        const float leaning = -dot(way, lamp.toward);
+        if (leaning <= 1e-4f || !hit.opensTo(way))
+            return {};
+        float density = 0;
+        const float chance = d2 / (leaning * lamp.area);
+        const V3 sent = surface.value(v, frame.in(way), &density);
+        const V3 result = sent * lamp.light * (trust(chance, density) / chance);
+        if (largest(result) <= 0 || !lamp.shadow)
+            return result;
+        return result * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
+    }
+
+    // The area lights a path meets before it has gone so far. They are only
+    // light, so it goes on through them; one with no shadow shines through
+    // what is in front of it too, as direct() has it.
+    V3 panelsAlong(V3 origin, V3 way, float distance, float travelled, float density) const {
+        V3 sum;
+        for (const Lamp &lamp : m_lamps) {
+            const float leaning = lamp.panel ? -dot(way, lamp.toward) : 0;
+            if (leaning <= 1e-4f)
+                continue;
+            const float ahead = dot(origin - lamp.place, lamp.toward) / leaning;
+            if (ahead <= 0 || (lamp.shadow && ahead >= distance))
+                continue;
+            const V3 at = origin + way * ahead - lamp.place;
+            const float x = dot(at, lamp.across) / dot(lamp.across, lamp.across), y = dot(at, lamp.upward) / dot(lamp.upward, lamp.upward);
+            if (lamp.disc ? x * x + y * y > 1 : std::max(std::abs(x), std::abs(y)) > 1)
+                continue;
+            const float far = travelled + ahead;
+            sum += lamp.light * byChance(density, far * far / (leaning * lamp.area));
+        }
+        return sum;
+    }
+
     // Light straight from one lamp.
     template <typename Kind>
     V3 lampLight(const Lamp &lamp, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass,
                  Sampler::Pair u) const {
+        if (lamp.panel)
+            return panelLight(lamp, hit, frame, surface, v, throughGlass, u);
         V3 way;
         float distance = infinite, weight = 1;
         V3 light = lamp.light;
@@ -1304,7 +1408,7 @@ private:
         // same surface, so the light found the two ways is the same light.
         bool throughGlass = false;
         // Nothing but glass so far: the eye still sees along this path.
-        bool seeing = true;
+        bool seeing = true, bent = false;
         Hit hit;
         bool passing = false;
         int scattered = 0;
@@ -1321,6 +1425,10 @@ private:
                 if (std::isfinite(most))
                     sum += most > limit ? part * (limit / most) : part;
             };
+            // The eye doesn't see an area light itself, not through a window
+            // either; what shines or bends shows it.
+            if (m_panels && (!seeing || bent))
+                add(panelsAlong(origin, way, hit.body < 0 ? infinite : hit.distance, travelled, density), false);
             if (hit.body < 0) {
                 if (step > 0) {
                     add(beyond(way, density), false);
@@ -1378,6 +1486,7 @@ private:
                 } else {
                     V3 next = way;
                     if (!thin) {
+                        bent = true;
                         const float t = std::sqrt(std::max(0.0f, 1 - bend * bend * (1 - vh * vh)));
                         const V3 l = v * -bend + h * (bend * vh - t);
                         if (l.z >= 0)
@@ -1482,6 +1591,7 @@ private:
     V3 m_background;
     bool m_glass = false;
     float m_lampRadius = 0.05f;
+    bool m_panels = false; // Whether there are area lights.
     // What the picture's exposure multiplies light by, and how much brighter
     // or darker than usual the light is that it can show.
     float m_gain = 1, m_most = 1;

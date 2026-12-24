@@ -129,6 +129,7 @@ Popup {
         {
             title: qsTr("Lights and camera"),
             keys: [
+                { keys: qsTr("Space, A"), action: qsTr("Add an area light, a softbox") },
                 { keys: qsTr("Space, 7 8 9 0"), action: qsTr("Add a sun, point light, spot light, or camera") },
                 { keys: "0", action: qsTr("Look through the camera, or back") },
                 { keys: "Ctrl+Alt+0", action: qsTr("Put the camera at this view") },

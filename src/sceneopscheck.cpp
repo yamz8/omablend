@@ -417,6 +417,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         }
         return true;
     }
+    case Type::LightShape: {
+        bool disc = false;
+        return panelShapeFrom(value.toString(), &disc) || fail("rectangle or disc");
+    }
     case Type::PictureViewName: {
         bool filmic = false;
         return viewFromName(value.toString(), &filmic) || fail("filmic or standard");

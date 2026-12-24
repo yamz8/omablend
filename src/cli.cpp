@@ -241,6 +241,11 @@ int check(const QStringList &arguments) {
                 QJsonObject light{{"strength", object.strength}, {"shadows", object.castsShadow}};
                 if (object.kind == "spot")
                     light.insert("angle", object.spotAngle);
+                if (object.kind == "area") {
+                    light.insert("shape", panelShapeName(object.panel.disc));
+                    light.insert("width", object.panel.width);
+                    light.insert("height", object.panel.tall());
+                }
                 entry.insert("light", light);
             } else if (object.isCamera()) {
                 entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
@@ -324,6 +329,8 @@ int check(const QStringList &arguments) {
             line += QString("  %1  strength %2").arg(object.color.name()).arg(object.strength);
             if (object.kind == "spot")
                 line += QString("  cone %1").arg(object.spotAngle);
+            if (object.kind == "area")
+                line += QString("  %1 %2 by %3").arg(panelShapeName(object.panel.disc)).arg(object.panel.width).arg(object.panel.tall());
             line += object.castsShadow ? "  shadows" : "  no shadows";
         } else if (object.isCamera()) {
             line += QString("  field of view %1").arg(object.fieldOfView);
@@ -1026,10 +1033,6 @@ int render(const QStringList &arguments) {
         exposure.better = traced                                  ? tracedResult.bestExposure
                           : exposure.verdict() == "too bright"    ? exposureThatSuits(renderer)
                                                                   : bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), trace.view, withoutGlow), trace.view);
-    const QStringList lights = (backend.sceneLit() ? QStringList{"scene"} : QStringList())
-                         + (environment.isStudio() || !imageProblem.isEmpty()
-                                ? (backend.sceneLit() ? QStringList() : QStringList{"studio"})
-                                : QStringList{environment.kind});
     const QString environmentNote = imageProblem.isEmpty()
                                       ? QString()
                                       : QString("Environment: the image %1 is %2, so the studio lit the scene in its place.")
