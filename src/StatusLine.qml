@@ -50,6 +50,10 @@ Rectangle {
         if (mode === "scale")
             return axis === "" ? qsTr("Scaling evenly") : axis === "normal" ? qsTr("Scaling along the normal")
                  : qsTr("Scaling along %1").arg(along)
+        if (mode === "size")
+            return qsTr("Changing the thickness")
+        if (mode === "tilt")
+            return qsTr("Twisting")
         const wide = shapeAmount.toLocaleString(Qt.locale(), "f", 3)
         if (mode === "inset")
             return qsTr("Insetting by %1").arg(typed || wide)
@@ -65,9 +69,12 @@ Rectangle {
         : mode === "bevel" ? qsTr("Type an exact amount · ↑ ↓ change the segments · Return confirms · Escape cancels")
         : qsTr("Type how many, or ↑ ↓ · Move to slide · Return confirms · Escape cancels")
 
+    readonly property bool curved: backend.curve.points !== undefined
     readonly property string modeText: {
         if (!backend.editing)
             return qsTr("Object mode")
+        if (curved)
+            return qsTr("Edit mode: curve")
         if (backend.elementMode === "edge")
             return qsTr("Edit mode: edges")
         if (backend.elementMode === "face")
@@ -140,8 +147,8 @@ Rectangle {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             visible: status.mode !== ""
-            text: status.transformText + (status.typed === "" || status.shaping ? "" : ": " + status.typed + (status.mode === "rotate" ? "°" : status.mode === "scale" ? "×" : ""))
-                + "  ·  " + (status.shaping ? status.shapeHint : qsTr("X, Y or Z locks an axis · Type an exact amount · Ctrl snaps · Return confirms · Escape cancels"))
+            text: status.transformText + (status.typed === "" || status.shaping ? "" : ": " + status.typed + (status.mode === "rotate" || status.mode === "tilt" ? "°" : status.mode === "scale" || status.mode === "size" ? "×" : ""))
+                + "  ·  " + (status.shaping ? status.shapeHint : status.mode === "size" || status.mode === "tilt" ? qsTr("Type an exact amount · Return confirms · Escape cancels") : qsTr("X, Y or Z locks an axis · Type an exact amount · Ctrl snaps · Return confirms · Escape cancels"))
             elide: Text.ElideRight
             font.pixelSize: 12
             color: theme.accent
@@ -172,7 +179,8 @@ Rectangle {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText === "" && backend.editing
-            text: qsTr("1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done")
+            text: status.curved ? qsTr("Drag points and handles · Ctrl+click adds a point · E extend · W split · V corner · C close · Tab done")
+                : qsTr("1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done")
             elide: Text.ElideRight
             font.pixelSize: 12
             color: status.muted

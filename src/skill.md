@@ -918,7 +918,8 @@ two or three, show the picture, and take what the person chooses.
   a render of theirs holds the scene, `edit` waits up to 30 seconds for it to
   end; if it gives up, the error says whether anything was changed.
 - `omablend session scene.omablend` says what they have selected (in edit
-  mode, which vertices, edges and faces), the frame and where they are looking
+  mode, which vertices, edges and faces, or which points of a curve, numbered
+  as `editCurve` has them), the frame and where they are looking
   from: what "this" and "here" mean. With no scene it lists every open window.
   `busyWith` is there while a "drag", a "dialog" or a "render" of theirs holds
   the scene still.

@@ -144,7 +144,9 @@ private:
 // pieces is compact: its edges are plain lines over the mesh's own vertices, a
 // pixel wide, which take a tenth of the memory, and its vertices are left to
 // "wirePoints" and "chosenPoints", which are empty otherwise. "wire" itself is
-// then empty too, and EditBlocks draws it. Everything is in the mesh's
+// then empty too, and EditBlocks draws it. Of a curve, "wire" is its path, its
+// points and the ends of the handles on show, and "chosen" the lines to those
+// and what is chosen; see curve.h. Everything is in the mesh's
 // own space and says nothing of the view, so turning the view or moving the
 // object rebuilds nothing: editoverlay.vert gives each piece its width on
 // screen, from toScene and perPixel.
@@ -177,6 +179,9 @@ signals:
 private:
     void rebuild();
     void place();
+    void drawCurve(const Curve &curve);
+    void putPieces(const QVector<QVector3D> &places, const QVector<MeshEdge> &edges, const QVector<int> &squares, QByteArray *corners,
+                   QByteArray *indices) const;
 
     QPointer<Backend> m_backend;
     QString m_part = "wire";

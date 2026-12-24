@@ -14,6 +14,8 @@ namespace {
 // A smooth point's handles are this share of the way to its neighbours, which
 // draws points set round a circle as nearly a circle as can be.
 constexpr float smoothShare = 1 / 2.5614f;
+// The largest number a scene file takes for a place.
+constexpr float farthest = 1e6f;
 
 qsizetype pieceCount(const Curve &curve) { return curve.closed ? curve.points.size() : curve.points.size() - 1; }
 
@@ -77,7 +79,7 @@ bool readVector(const QJsonValue &value, QVector3D *out) {
     if (list.size() != 3)
         return false;
     for (int i = 0; i < 3; ++i)
-        if (!readNumber(list[i], -1e6, 1e6, &at[i]))
+        if (!readNumber(list[i], -farthest, farthest, &at[i]))
             return false;
     *out = {at[0], at[1], at[2]};
     return true;
@@ -164,7 +166,7 @@ PolyMesh curveMesh(const Curve &curve) {
     return mesh;
 }
 
-Curve withPointAfter(const Curve &curve, int point) {
+Curve withPointAfter(const Curve &curve, int point, float along) {
     if (point < 0 || point >= pieceCount(curve))
         return curve;
     const QVector<CurveHandles> handles = curveHandles(curve);
@@ -172,16 +174,18 @@ Curve withPointAfter(const Curve &curve, int point) {
     Curve more = curve;
     CurvePoint &a = more.points[point], &b = more.points[next];
     const QVector3D p = a.at, q = p + handles[point].out, s = b.at, r = s + handles[next].in;
-    // De Casteljau's halving gives the two halves of the very same path. The
+    // De Casteljau's way of parting it gives two pieces of the very same path. The
     // ends are held as they were drawn, as what a smooth one comes to would
     // change with its new neighbour.
-    const QVector3D pq = (p + q) / 2, qr = (q + r) / 2, rs = (r + s) / 2, left = (pq + qr) / 2, right = (qr + rs) / 2;
+    const float t = std::clamp(along, 0.0f, 1.0f);
+    const auto part = [t](const auto &from, const auto &to) { return from + (to - from) * t; };
+    const QVector3D pq = part(p, q), qr = part(q, r), rs = part(r, s), left = part(pq, qr), right = part(qr, rs);
     CurvePoint middle;
-    middle.at = (left + right) / 2;
-    middle.size = (a.size + b.size) / 2;
-    middle.tilt = (a.tilt + b.tilt) / 2;
+    middle.at = part(left, right);
+    middle.size = part(a.size, b.size);
+    middle.tilt = part(a.tilt, b.tilt);
     if (isStraight(s - p, q - p, r - s)) {
-        middle.at = (p + s) / 2;
+        middle.at = part(p, s);
         middle.handles = CurvePoint::Corner;
         const auto hold = [&](CurvePoint &end, int number) {
             if (end.handles == CurvePoint::Smooth) {
@@ -191,11 +195,11 @@ Curve withPointAfter(const Curve &curve, int point) {
             }
         };
         hold(a, point), hold(b, next);
-        // Halved with the piece, or they would reach past the new point.
+        // Shortened with the piece, or they would reach past the new point.
         if (a.handles == CurvePoint::Free)
-            a.out = a.out / 2;
+            a.out = a.out * t;
         if (b.handles == CurvePoint::Free)
-            b.in = b.in / 2;
+            b.in = b.in * (1 - t);
     } else {
         middle.handles = CurvePoint::Free;
         middle.in = left - middle.at;
@@ -205,6 +209,82 @@ Curve withPointAfter(const Curve &curve, int point) {
     }
     more.points.insert(point + 1, middle);
     return more;
+}
+
+QVector<QVector3D> curveControls(const Curve &curve) {
+    const QVector<CurveHandles> handles = curveHandles(curve);
+    QVector<QVector3D> places;
+    places.reserve(curve.points.size() * 3);
+    for (qsizetype i = 0; i < curve.points.size(); ++i) {
+        const QVector3D at = curve.points[i].at;
+        places << at << at + handles[i].in << at + handles[i].out;
+    }
+    return places;
+}
+
+bool hasCurveControl(const Curve &curve, int control) {
+    const int count = int(curve.points.size());
+    if (control < 0 || control >= 3 * count)
+        return false;
+    return curve.closed || !(control == InPart || control == 3 * (count - 1) + OutPart);
+}
+
+QVector<int> shownCurveControls(const Curve &curve, const QSet<int> &chosen) {
+    QVector<int> shown;
+    for (int point = 0; point < curve.points.size(); ++point) {
+        const int first = 3 * point;
+        shown << first;
+        if (chosen.contains(first) || chosen.contains(first + InPart) || chosen.contains(first + OutPart))
+            for (int control : {first + InPart, first + OutPart})
+                if (hasCurveControl(curve, control))
+                    shown << control;
+    }
+    return shown;
+}
+
+Curve withControlsMoved(const Curve &curve, const QSet<int> &chosen, const std::function<QVector3D(const QVector3D &)> &move,
+                        bool bends) {
+    const QVector<CurveHandles> handles = curveHandles(curve);
+    // No farther than a scene file can say.
+    const auto placed = [&](const QVector3D &from) {
+        QVector3D to = move(from);
+        for (int axis = 0; axis < 3; ++axis)
+            to[axis] = std::clamp(to[axis], -farthest, farthest);
+        return to;
+    };
+    Curve moved = curve;
+    for (int i = 0; i < moved.points.size(); ++i) {
+        CurvePoint &point = moved.points[i];
+        const QVector3D from = point.at, in = handles[i].in, out = handles[i].out;
+        if (chosen.contains(3 * i)) {
+            point.at = placed(from);
+            if (bends && chosen.size() == 1 && point.handles == CurvePoint::Smooth)
+                point.handles = CurvePoint::Free;
+            if (point.handles == CurvePoint::Free) {
+                point.in = placed(from + in) - point.at;
+                point.out = placed(from + out) - point.at;
+            }
+            continue;
+        }
+        const bool movesIn = chosen.contains(3 * i + InPart), movesOut = chosen.contains(3 * i + OutPart);
+        if (!movesIn && !movesOut)
+            continue;
+        // A corner's are never in line, or it could not be bent at all where
+        // it stands on a straight stretch.
+        const float slack = 1e-3f * in.length() * out.length();
+        const bool inLine = point.handles != CurvePoint::Corner && QVector3D::crossProduct(in, out).length() <= slack
+            && QVector3D::dotProduct(in, out) < 0;
+        point.handles = CurvePoint::Free;
+        point.in = movesIn ? placed(from + in) - from : in;
+        point.out = movesOut ? placed(from + out) - from : out;
+        if (inLine && movesIn != movesOut) {
+            const QVector3D way = movesIn ? point.in : point.out;
+            QVector3D &other = movesIn ? point.out : point.in;
+            if (const float length = way.length(); length > 1e-9f)
+                other = way * (-other.length() / length);
+        }
+    }
+    return moved;
 }
 
 QJsonObject curveToJson(const Curve &curve) {

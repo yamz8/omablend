@@ -1,5 +1,7 @@
 #include "viewportgeometry.h"
 
+#include "curve.h"
+
 #include "attributes.h"
 #include "unwrap.h"
 
@@ -216,6 +218,9 @@ void MeshWireGeometry::setMesh(const QVariant &value) {
     emit meshChanged();
 }
 
+// A piece's corner: this end, the other end, which corner and nothing.
+static constexpr int pieceStride = 8 * sizeof(float);
+
 EditOverlayGeometry::EditOverlayGeometry(QQuick3DObject *parent) : QQuick3DGeometry(parent) { rebuild(); }
 
 QObject *EditOverlayGeometry::scene() const { return m_backend; }
@@ -259,9 +264,102 @@ void EditOverlayGeometry::place() {
     emit changed();
 }
 
+// The lines and squares a part is made of, for editoverlay.vert.
+void EditOverlayGeometry::putPieces(const QVector<QVector3D> &places, const QVector<MeshEdge> &edges, const QVector<int> &squares,
+                                    QByteArray *corners, QByteArray *indices) const {
+    // Four corners a piece: this end, the other end and which corner.
+    const qsizetype edgeCount = edges.size(), pieces = edgeCount + squares.size();
+    corners->resize(pieces * 4 * pieceStride);
+    indices->resize(pieces * 6 * qsizetype(sizeof(quint32)));
+    auto *floats = reinterpret_cast<float *>(corners->data());
+    auto *order = reinterpret_cast<quint32 *>(indices->data());
+    // Read by several threads at once, so through what never detaches.
+    const MeshEdge *edgeAt = edges.constData();
+    const int *squareAt = squares.constData();
+    inRuns(pieces, 20000, [&](qsizetype begin, qsizetype end, int) {
+        float *out = floats + begin * 32;
+        quint32 *index = order + begin * 6;
+        const auto corner = [&](const QVector3D &here, const QVector3D &there, float which) {
+            *out++ = here.x(), *out++ = here.y(), *out++ = here.z();
+            *out++ = there.x(), *out++ = there.y(), *out++ = there.z();
+            *out++ = which, *out++ = 0;
+        };
+        for (qsizetype i = begin; i < end; ++i) {
+            if (i < edgeCount) {
+                // The far end sees the edge run the other way, so its
+                // sides are the other way round.
+                const QVector3D &a = places[edgeAt[i].a], &b = places[edgeAt[i].b];
+                corner(a, b, 0), corner(a, b, 1), corner(b, a, 0), corner(b, a, 1);
+            } else {
+                const QVector3D &p = places[squareAt[i - edgeCount]];
+                corner(p, p, 2), corner(p, p, 3), corner(p, p, 4), corner(p, p, 5);
+            }
+            const quint32 first = quint32(i * 4);
+            for (quint32 step : {0, 1, 2, 0, 2, 3})
+                *index++ = first + step;
+        }
+    });
+}
+
+void EditOverlayGeometry::drawCurve(const Curve &curve) {
+    const QSet<int> elements = m_backend->elements().vertices;
+    QVector<QVector3D> places = curveControls(curve);
+    QVector<MeshEdge> edges;
+    QVector<int> squares;
+    const bool chosen = m_part == "chosen";
+    if (chosen || m_part == "wire") {
+        for (int control : shownCurveControls(curve, elements)) {
+            // A point's handles go where it goes, so they are chosen with it.
+            const int point = control / 3 * 3;
+            if (chosen && control != point)
+                edges << MeshEdge{point, control};
+            if (!chosen || elements.contains(control) || elements.contains(point))
+                squares << control;
+        }
+    }
+    if (m_part == "wire") {
+        const int first = int(places.size());
+        places += curvePath(curve).places;
+        for (int i = first; i + 1 < places.size(); ++i)
+            edges << MeshEdge{i, i + 1};
+        if (curve.closed)
+            edges << MeshEdge{int(places.size()) - 1, first};
+    }
+    QByteArray corners, indices;
+    putPieces(places, edges, squares, &corners, &indices);
+    // A mesh drawn after this is another thing altogether.
+    m_empty = true;
+    m_compact = false;
+    if (corners == vertexData() && indices == indexData())
+        return;
+    m_triangles = int(indices.size() / qsizetype(3 * sizeof(quint32)));
+    QVector3D low = places.value(0), high = low;
+    for (const QVector3D &p : std::as_const(places))
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = std::min(low[axis], p[axis]);
+            high[axis] = std::max(high[axis], p[axis]);
+        }
+    clear();
+    setVertexData(corners);
+    setIndexData(indices);
+    setStride(pieceStride);
+    setBounds(low, high);
+    setPrimitiveType(PrimitiveType::Triangles);
+    addAttribute(Attribute::PositionSemantic, 0, Attribute::F32Type);
+    addAttribute(Attribute::NormalSemantic, 3 * sizeof(float), Attribute::F32Type);
+    addAttribute(Attribute::TexCoord0Semantic, 6 * sizeof(float), Attribute::F32Type);
+    addAttribute(Attribute::IndexSemantic, 0, Attribute::U32Type);
+    update();
+    emit changed();
+}
+
 void EditOverlayGeometry::rebuild() {
     place();
     const SceneObject *object = m_backend ? m_backend->editObject() : nullptr;
+    if (object && object->mesh.curve) {
+        drawCurve(*object->mesh.curve);
+        return;
+    }
     const PolyMesh mesh = object ? object->mesh : PolyMesh();
     const int mode = object ? int(m_backend->elementModeValue()) : -1;
     const bool vertexMode = object && m_backend->elementModeValue() == Backend::VertexMode;
@@ -369,38 +467,8 @@ void EditOverlayGeometry::rebuild() {
             indices = points ? QByteArray(reinterpret_cast<const char *>(squares.constData()), squares.size() * qsizetype(sizeof(int)))
                              : QByteArray(reinterpret_cast<const char *>(edges.constData()), edgeCount * qsizetype(sizeof(MeshEdge)));
         } else if (!points) {
-            // Four corners a piece: this end, the other end and which corner.
-            stride = 8 * sizeof(float);
-            corners.resize(pieces * 4 * stride);
-            indices.resize(pieces * 6 * qsizetype(sizeof(quint32)));
-            auto *floats = reinterpret_cast<float *>(corners.data());
-            auto *order = reinterpret_cast<quint32 *>(indices.data());
-            // Read by several threads at once, so through what never detaches.
-            const MeshEdge *edgeAt = edges.constData();
-            const int *squareAt = squares.constData();
-            inRuns(pieces, 20000, [&](qsizetype begin, qsizetype end, int) {
-                float *out = floats + begin * 32;
-                quint32 *index = order + begin * 6;
-                const auto corner = [&](const QVector3D &here, const QVector3D &there, float which) {
-                    *out++ = here.x(), *out++ = here.y(), *out++ = here.z();
-                    *out++ = there.x(), *out++ = there.y(), *out++ = there.z();
-                    *out++ = which, *out++ = 0;
-                };
-                for (qsizetype i = begin; i < end; ++i) {
-                    if (i < edgeCount) {
-                        // The far end sees the edge run the other way, so its
-                        // sides are the other way round.
-                        const QVector3D &a = mesh.vertices[edgeAt[i].a], &b = mesh.vertices[edgeAt[i].b];
-                        corner(a, b, 0), corner(a, b, 1), corner(b, a, 0), corner(b, a, 1);
-                    } else {
-                        const QVector3D &p = mesh.vertices[squareAt[i - edgeCount]];
-                        corner(p, p, 2), corner(p, p, 3), corner(p, p, 4), corner(p, p, 5);
-                    }
-                    const quint32 first = quint32(i * 4);
-                    for (quint32 step : {0, 1, 2, 0, 2, 3})
-                        *index++ = first + step;
-                }
-            });
+            stride = pieceStride;
+            putPieces(mesh.vertices, edges, squares, &corners, &indices);
         }
     }
 

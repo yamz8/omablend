@@ -5,6 +5,8 @@
 #include <QString>
 #include <QVector>
 #include <QVector3D>
+#include <QSet>
+#include <functional>
 
 struct PolyMesh;
 
@@ -36,6 +38,7 @@ struct PolyMesh;
 struct CurvePoint {
     enum Handles { Smooth, Corner, Free };
     static constexpr float maxSize = 1000;
+    static constexpr float maxTilt = 36000; // Either way.
 
     QVector3D at;
     Handles handles = Smooth;
@@ -93,9 +96,28 @@ QString curveFolds(const Curve &curve);
 // The curve's mesh, keeping the curve; empty when curveProblem() says why.
 PolyMesh curveMesh(const Curve &curve);
 
-// The same curve with a point more in the middle of the piece after the one
-// numbered, the path left just as it was.
-Curve withPointAfter(const Curve &curve, int point);
+// The same curve with a point more on the piece after the one numbered, in its
+// middle or so far along it, from 0 to 1, the path left just as it was.
+Curve withPointAfter(const Curve &curve, int point, float along = 0.5f);
+
+// What edit mode shows of a curve and lets a person move, its controls: each
+// point and its two handles, numbered 3 * point + the part, the point itself
+// being part 0.
+enum CurvePart { PointPart, InPart, OutPart };
+// Where each is, in the object's own space.
+QVector<QVector3D> curveControls(const Curve &curve);
+// Whether there is such a control: an open curve's ends each have one handle,
+// as there is no path on the other side.
+bool hasCurveControl(const Curve &curve, int control);
+// Those on show, in order: every point, and the handles of a point that is
+// chosen, or has one that is.
+QVector<int> shownCurveControls(const Curve &curve, const QSet<int> &chosen);
+// The curve with the chosen controls moved. A point takes its handles along,
+// and a handle moved makes its point's its own, the other one staying in line
+// where it was in line. bends says that this turns or stretches rather than
+// moves, which for one smooth point alone does so to its handles.
+Curve withControlsMoved(const Curve &curve, const QSet<int> &chosen, const std::function<QVector3D(const QVector3D &)> &move,
+                        bool bends = false);
 
 QJsonObject curveToJson(const Curve &curve);
 // Reads it, or false with why: a sentence naming what is wrong.

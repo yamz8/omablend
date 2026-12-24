@@ -270,6 +270,142 @@ private slots:
         QVERIFY(!isCurve());
     }
 
+    // Splitting it anywhere along a piece draws the same path.
+    void aPointAnywhereLeavesThePathAlone() {
+        Curve curve = through({{0, 0, 0}, {1, 1, 0}, {2, 0, 1}, {3, 0, 0}});
+        curve.points[2].handles = CurvePoint::Corner;
+        for (int piece = 0; piece < 3; ++piece)
+            for (float along : {0.1f, 0.5f, 0.85f}) {
+                const Curve more = withPointAfter(curve, piece, along);
+                QCOMPARE(more.points.size(), 5);
+                for (const QVector3D &at : curvePath(more).places)
+                    QVERIFY2(away(at, curve) < 0.01f, qPrintable(QString("piece %1 at %2: %3").arg(piece).arg(along).arg(away(at, curve))));
+            }
+    }
+
+    void controlsAreMoved() {
+        const Curve curve = through({{0, 0, 0}, {1, 1, 0}, {2, 0, 0}});
+        const auto up = [](const QVector3D &from) { return from + QVector3D(0, 0, 1); };
+        // An end has no handle on its far side.
+        QVERIFY(!hasCurveControl(curve, InPart) && hasCurveControl(curve, OutPart));
+        QVERIFY(hasCurveControl(curve, 6 + InPart) && !hasCurveControl(curve, 6 + OutPart) && !hasCurveControl(curve, 9));
+        QCOMPARE(shownCurveControls(curve, {}), (QVector<int>{0, 3, 6}));
+        QCOMPARE(shownCurveControls(curve, {3 + InPart}), (QVector<int>{0, 3, 4, 5, 6}));
+
+        // A point moved is as smooth as it was.
+        Curve moved = withControlsMoved(curve, {3}, up);
+        QCOMPARE(moved.points[1].at, QVector3D(1, 1, 1));
+        QCOMPARE(moved.points[1].handles, CurvePoint::Smooth);
+        QCOMPARE(moved.points[0], curve.points[0]);
+
+        // A handle moved keeps the other in line with it, and as long.
+        const CurveHandles before = curveHandles(curve)[1];
+        moved = withControlsMoved(curve, {3 + OutPart}, up);
+        const CurvePoint &point = moved.points[1];
+        QCOMPARE(point.handles, CurvePoint::Free);
+        QCOMPARE(point.at, curve.points[1].at);
+        QVERIFY((point.out - before.out - QVector3D(0, 0, 1)).length() < 1e-5f);
+        QVERIFY(QVector3D::crossProduct(point.in, point.out).length() < 1e-5f && QVector3D::dotProduct(point.in, point.out) < 0);
+        QVERIFY(std::abs(point.in.length() - before.in.length()) < 1e-5f);
+
+        // One of a corner moves alone.
+        Curve sharp = curve;
+        sharp.points[1].handles = CurvePoint::Corner;
+        moved = withControlsMoved(sharp, {3 + OutPart}, up);
+        QCOMPARE(moved.points[1].in, curveHandles(sharp)[1].in);
+
+        // Turning one smooth point alone turns the path there.
+        moved = withControlsMoved(curve, {3}, [](const QVector3D &p) { return QVector3D(1, 1, 0) + QVector3D(-(p.y() - 1), p.x() - 1, p.z()); }, true);
+        QCOMPARE(moved.points[1].at, curve.points[1].at);
+        QVERIFY(QVector3D::crossProduct(moved.points[1].out, QVector3D(0, 1, 0)).length() < 1e-5f);
+
+        // However far, a file can still say where.
+        moved = withControlsMoved(curve, {3}, [](const QVector3D &) { return QVector3D(1e20f, 0, 0); });
+        Curve read;
+        QString why;
+        QVERIFY2(curveFromJson(curveToJson(moved), &read, &why), qPrintable(why));
+    }
+
+    void editModeWorksOnThePoints() {
+        Backend scene;
+        const int id = scene.add("curve", {0, 0.5f, 0});
+        const auto curve = [&]() -> const Curve & { return *scene.storedObjects()[0].mesh.curve; };
+        const auto chosen = [&] { return scene.elements().vertices; };
+        QCOMPARE(scene.storedObjects()[0].name, QString("Curve"));
+        QCOMPARE(scene.curve().value("points").toInt(), 4);
+        // In face mode, which a curve has none of.
+        scene.setElementMode("face");
+        scene.setEditing(true);
+        QCOMPARE(scene.elementMode(), QString("vertex"));
+        QVERIFY(scene.coveredFaces().isEmpty() && scene.coveredEdges().isEmpty() && scene.editCounts().isEmpty());
+        for (const char *none : {"unwrap", "toggleSeams", "deleteElements", "subdivideElements", "toggleCurveCorners"}) {
+            bool done = true;
+            QVERIFY(QMetaObject::invokeMethod(&scene, none, Q_RETURN_ARG(bool, done)));
+            QVERIFY2(!done, none);
+        }
+        scene.selectAllElements();
+        QCOMPARE(chosen(), (QSet<int>{0, 3, 6, 9}));
+        scene.selectElement(1); // The first point's handle to nowhere.
+        QCOMPARE(chosen(), (QSet<int>{0, 3, 6, 9}));
+
+        // Between each two, then between the middle two of those.
+        QVERIFY(scene.subdivideElements());
+        QCOMPARE(curve().points.size(), 7);
+        QCOMPARE(chosen(), (QSet<int>{3, 9, 15}));
+        scene.undo();
+        QCOMPARE(curve().points.size(), 4);
+        scene.selectElement(9);
+        QVERIFY(scene.subdivideElements()); // The last: before it.
+        QCOMPARE(chosen(), (QSet<int>{9}));
+        QCOMPARE(curve().points.size(), 5);
+        scene.undo();
+
+        scene.selectElement(3);
+        QVERIFY(scene.toggleCurveCorners());
+        QCOMPARE(curve().points[1].handles, CurvePoint::Corner);
+        QVERIFY(scene.curve().value("corner").toBool());
+        QVERIFY(scene.toggleCurveCorners());
+        QCOMPARE(curve().points[1].handles, CurvePoint::Smooth);
+
+        QVERIFY(scene.setCurveValue(id, "size", 2.5));
+        QVERIFY(scene.setCurveValue(id, "tilt", -30));
+        QCOMPARE(curve().points[1].size, 2.5f);
+        QCOMPARE(curve().points[1].tilt, -30.0f);
+        QCOMPARE(curve().points[0].size, 1.0f);
+        QVERIFY(scene.setCurveValue(id, "sides", 1)); // At least three.
+        QCOMPARE(curve().sides, 3);
+        QVERIFY(!scene.setCurveValue(id, "radius", qQNaN()) && !scene.setCurveValue(id, "colour", 1));
+
+        QVERIFY(scene.deleteElements());
+        QCOMPARE(curve().points.size(), 3);
+        QVERIFY(scene.toggleCurveClosed() && curve().closed);
+        QVERIFY(!scene.extendCurve({0, 0, 0})); // It has no end.
+        scene.selectElement(0);
+        QVERIFY(!scene.deleteElements()); // Two points close nothing.
+        QCOMPARE(curve().points.size(), 3);
+        QVERIFY(scene.toggleCurveClosed());
+        QVERIFY(scene.extendCurve({-3, 0, 0})); // Before the first, which is chosen.
+        QCOMPARE(curve().points[0].at, QVector3D(-3, 0, 0));
+        QCOMPARE(chosen(), QSet<int>{0});
+
+        // Another shape for the same object: what is chosen of one is
+        // nothing of the other.
+        QVERIFY(scene.curveToMesh(id));
+        QVERIFY(scene.curve().isEmpty() && !scene.hasElements());
+        QCOMPARE(scene.elementMode(), QString("face"));
+        QVERIFY(scene.editCounts().value("faces").toInt() > 10);
+        scene.selectAllElements();
+        scene.undo();
+        QCOMPARE(scene.curve().value("points").toInt(), 4);
+        QCOMPARE(chosen(), QSet<int>{0});
+        scene.redo();
+        QVERIFY(scene.curve().isEmpty() && chosen().isEmpty() && scene.elements().edges.isEmpty());
+        // Every step can be taken back.
+        while (scene.canUndo())
+            scene.undo();
+        QCOMPARE(scene.count(), 0);
+    }
+
     void agentsMakeAndBendOne() {
         Backend scene;
         const auto edit = [&](const QString &text, QJsonArray *results = nullptr) {
