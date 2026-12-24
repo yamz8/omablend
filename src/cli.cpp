@@ -230,6 +230,9 @@ int check(const QStringList &arguments) {
                     entry.insert("transmission", toJson(object.material.transmission));
                     entry.insert("ior", toJson(object.material.ior));
                 }
+                const QJsonObject layers = layersToJson(object.material.layers);
+                for (auto it = layers.begin(); it != layers.end(); ++it)
+                    entry.insert(it.key(), it.value());
                 entry.insert("shading", shadingName(object.material.shading));
                 if (object.material.texture.isSet())
                     entry.insert("texture", textureReport(object.material.texture, QFileInfo(backend.filePath()).absolutePath()));
@@ -348,6 +351,8 @@ int check(const QStringList &arguments) {
                             .arg(shadingName(material.shading));
             if (material.transmission > 0)
                 line += QString("  transmission %1  ior %2").arg(material.transmission).arg(material.ior);
+            if (const QString layers = layersText(material.layers); !layers.isEmpty())
+                line += "  " + layers;
             if (material.texture.isSet())
                 line += "  " + textureText(textureReport(material.texture, QFileInfo(backend.filePath()).absolutePath()));
         }
@@ -725,6 +730,7 @@ int render(const QStringList &arguments) {
     trace.size = QSize(backend.renderWidth(), backend.renderHeight());
     trace.background = backend.renderBackground();
     trace.transparent = backend.renderTransparent();
+    const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
     // The scene as it shows now, traced.
     const auto drawTraced = [&](bool tell) {
         const QVector<SceneObject> objects = backend.objects();
@@ -813,6 +819,8 @@ int render(const QStringList &arguments) {
                 result.insert("mp4", QFileInfo(output).absoluteFilePath());
             else
                 result.insert("pattern", QFileInfo(output).absoluteFilePath());
+            if (!layersNote.isEmpty())
+                result.insert("warnings", QJsonArray{layersNote});
             print(result);
         } else if (video) {
             print(stdout, QString("Rendered frames %1-%2 from %3 at %4x%5 to %6 at %7 fps%8")
@@ -836,6 +844,8 @@ int render(const QStringList &arguments) {
                               .arg(size.height())
                               .arg(framePath(output, first), framePath(output, last)));
         }
+        if (!json && !layersNote.isEmpty())
+            print(stdout, layersNote);
         return 0;
     }
 
@@ -912,8 +922,12 @@ int render(const QStringList &arguments) {
             result.insert("frame", frame);
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
-        if (!environmentNote.isEmpty())
-            result.insert("warnings", QJsonArray{environmentNote});
+        QJsonArray warnings;
+        for (const QString &note : {environmentNote, layersNote})
+            if (!note.isEmpty())
+                warnings << note;
+        if (!warnings.isEmpty())
+            result.insert("warnings", warnings);
         print(result);
     } else {
         print(stdout, QString("Rendered %1 from %2 at %3x%4%5")
@@ -932,6 +946,8 @@ int render(const QStringList &arguments) {
             print(stdout, advice);
         if (!environmentNote.isEmpty())
             print(stdout, environmentNote);
+        if (!layersNote.isEmpty())
+            print(stdout, layersNote);
     }
     return 0;
 }

@@ -73,7 +73,7 @@ struct ObjectLook {
     // How the texture lies depends on these; not set without one.
     QString kind;
     QVector3D scale{1, 1, 1};
-    float metallic = 0, roughness = 0.5f, emission = 0, ior = 1.5f;
+    float metallic = 0, roughness = 0.5f, emission = 0, ior = 1.5f, clearcoat = 0, clearcoatRoughness = 0;
     // The colour of what glows, which a list of instances can't give.
     QColor glow;
     bool operator==(const ObjectLook &other) const;
@@ -91,6 +91,8 @@ class ObjectGroup : public QObject {
     Q_PROPERTY(double roughness READ roughness NOTIFY lookChanged)
     Q_PROPERTY(double emission READ emission NOTIFY lookChanged)
     Q_PROPERTY(double ior READ ior NOTIFY lookChanged)
+    Q_PROPERTY(double clearcoat READ clearcoat NOTIFY lookChanged)
+    Q_PROPERTY(double clearcoatRoughness READ clearcoatRoughness NOTIFY lookChanged)
     // The material's colour, which each instance's own is multiplied with.
     Q_PROPERTY(QColor color READ color NOTIFY lookChanged)
     // The copies drawn in full, and those far enough for fewer triangles.
@@ -129,6 +131,8 @@ public:
     double roughness() const { return m_look.roughness; }
     double emission() const { return m_look.emission; }
     double ior() const { return m_look.ior; }
+    double clearcoat() const { return m_look.clearcoat; }
+    double clearcoatRoughness() const { return m_look.clearcoatRoughness; }
     QColor color() const { return m_look.emission > 0 ? m_look.glow : QColor(Qt::white); }
     InstanceTable *near() const { return m_tables[0]; }
     InstanceTable *middle() const { return m_tables[1]; }

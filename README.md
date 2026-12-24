@@ -33,8 +33,9 @@ It does:
   after every change, yours or an agent's.
 - Mirror, Array, Subdivision and Boolean modifiers, which repeat, smooth, cut
   or join a mesh without changing it: move a window and its hole goes along.
-- Materials: colour, metallic, roughness, emission, and flat, smooth or
-  automatic shading.
+- Materials: colour, metallic, roughness, emission, glass, a clear coat, the
+  sheen of cloth, light under the surface as in skin and wax, and flat, smooth
+  or automatic shading.
 - Solid, wireframe and material preview views.
 - Scenes of many thousands of objects: like ones are drawn together, and far
   ones with fewer triangles.
@@ -43,7 +44,9 @@ It does:
   occlusion and a glow around emissive objects.
 - Traced renders, `omablend render --traced`: light bounces, glowing objects
   light the room, shadows soften, metal reflects the scene and glass bends
-  what is behind it. They need no GPU and no display.
+  what is behind it. They need no GPU and no display. Sheen and light under
+  the surface show only here: the window's renderer has neither, though it
+  does have the clear coat.
 - glTF (`.glb`, `.gltf`) and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`) and STL.
 - Work not saved is kept through a crash, and a scene changed by another

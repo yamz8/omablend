@@ -396,6 +396,8 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case EmissionRole: return object.material.emission;
     case TransmissionRole: return object.material.transmission;
     case IorRole: return object.material.ior;
+    case ClearcoatRole: return object.material.layers.clearcoat;
+    case ClearcoatRoughnessRole: return object.material.layers.clearcoatRoughness;
     case ShadingRole: return shadingName(drawnShading(m_objects[index.row()]));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
@@ -419,6 +421,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ActiveRole, "itemActive"}, {VisibleRole, "itemVisible"},
             {MetallicRole, "itemMetallic"}, {RoughnessRole, "itemRoughness"}, {EmissionRole, "itemEmission"},
             {TransmissionRole, "itemTransmission"}, {IorRole, "itemIor"},
+            {ClearcoatRole, "itemClearcoat"}, {ClearcoatRoughnessRole, "itemClearcoatRoughness"},
             {ShadingRole, "itemShading"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
@@ -585,6 +588,10 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("emission", object.material.emission);
         map.insert("transmission", object.material.transmission);
         map.insert("ior", object.material.ior);
+        for (const LayerNumber &number : layerNumbers())
+            map.insert(number.name, object.material.layers.*number.value);
+        for (const LayerColor &color : layerColors())
+            map.insert(color.name, object.material.layers.*color.value);
         map.insert("shading", shadingName(object.material.shading));
         map.insert("texture", textureStatus(object.material.texture));
         QVariantList modifiers;

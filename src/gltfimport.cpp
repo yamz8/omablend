@@ -1,6 +1,7 @@
 #include "gltfimport.h"
 
 #include "attributes.h"
+#include "gltflayers.h"
 #include "texcoords.h"
 
 #include <QColor>
@@ -938,6 +939,7 @@ const Surface &Reader::surface(int index) {
             extensions.value("KHR_materials_transmission").toObject().value("transmissionFactor").toDouble(0), 0.0, 1.0));
         out.material.ior = float(std::clamp(extensions.value("KHR_materials_ior").toObject().value("ior").toDouble(SurfaceMaterial::defaultIor),
                                             double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
+        out.material.layers = gltfLayers(entry);
 
         // An object glows in its own colour. A glow of the colour's own hue
         // is so many times it; another hue takes the colour over when it is

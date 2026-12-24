@@ -86,6 +86,11 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     c.number("changed the material of", "emission", m.emission, n.emission);
     c.number("changed the material of", "transmission", m.transmission, n.transmission);
     c.number("changed the material of", "ior", m.ior, n.ior);
+    for (const LayerNumber &layer : layerNumbers())
+        c.number("changed the material of", layer.name, m.layers.*layer.value, n.layers.*layer.value);
+    for (const LayerColor &layer : layerColors())
+        if (m.layers.*layer.value != n.layers.*layer.value)
+            c.field("changed the material of", layer.name, (m.layers.*layer.value).name(), (n.layers.*layer.value).name());
     if (m.shading != n.shading)
         c.field("changed the material of", "shading", shadingName(m.shading), shadingName(n.shading));
     // Whatever else a material holds, as its texture.

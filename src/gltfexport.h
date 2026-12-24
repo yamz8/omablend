@@ -13,7 +13,8 @@
 // viewport draws with (smooth or flat as the object's shading chooses), and
 // its triangles. Each distinct colour and material together is one glTF
 // material, with its metallic and roughness factors and its emission; a
-// glow stronger than 1 uses KHR_materials_emissive_strength. glTF is Y up
+// glow stronger than 1 uses KHR_materials_emissive_strength, glass the
+// transmission extension, and a clear coat or a sheen theirs (gltflayers.h). glTF is Y up
 // and in metres, as the scene is, so nothing is converted.
 
 struct GltfCounts {

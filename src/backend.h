@@ -22,6 +22,7 @@
 #include "animation.h"
 #include "lights.h"
 #include "meshedit.h"
+#include "materiallayers.h"
 #include "meshes.h"
 #include "modifiers.h"
 #include "sceneindex.h"
@@ -47,6 +48,8 @@ struct SurfaceMaterial {
     float transmission = 0;
     float ior = defaultIor;
     Shading shading = Shading::Auto;
+    // A clear coat, a sheen and light under the skin (see materiallayers.h).
+    MaterialLayers layers;
     // An image on the surface (see texture.h); unset for none.
     SceneTexture texture;
 
@@ -54,7 +57,7 @@ struct SurfaceMaterial {
     bool operator==(const SurfaceMaterial &other) const {
         return metallic == other.metallic && roughness == other.roughness && emission == other.emission
             && transmission == other.transmission && ior == other.ior && shading == other.shading
-            && texture == other.texture;
+            && layers == other.layers && texture == other.texture;
     }
     bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
 };
@@ -399,7 +402,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole, OutlinedRole };
+                ParentRole, ParentNameRole, TextureRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -553,7 +556,10 @@ public:
     // or "emission"; metallic and roughness are held to 0 to 1 and emission
     // to 0 and up, and anything that isn't a number changes nothing.
     // shading is "auto", "flat" or "smooth".
+    // The fields of materiallayers.h go the same way, each number held to its
+    // own range, and the colours among them through setMaterialColor().
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
+    Q_INVOKABLE void setMaterialColor(const QList<int> &ids, const QString &field, const QColor &color);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
     // Textures (see texture.h), one undo step each and none when nothing
     // changes. setTexture() gives each listed mesh the texture as a file's

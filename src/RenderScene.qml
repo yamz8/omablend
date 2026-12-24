@@ -156,6 +156,8 @@ Q3D.View3D {
             required property real itemEmission
             required property real itemTransmission
             required property real itemIor
+            required property real itemClearcoat
+            required property real itemClearcoatRoughness
             required property string itemShading
             required property var itemTexture
 
@@ -182,6 +184,8 @@ Q3D.View3D {
                 emission: view.glowOff ? 0 : itemEmission
                 transmission: itemTransmission
                 ior: itemIor
+                clearcoat: itemClearcoat
+                clearcoatRoughness: itemClearcoatRoughness
                 texture: itemTexture
             }
         }
