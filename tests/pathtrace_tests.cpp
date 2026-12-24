@@ -157,6 +157,69 @@ private slots:
         QVERIFY2(light > 0.8f * straight && light < straight, qPrintable(QString::number(light)));
     }
 
+    // A ball of eight sides and five rings, shaded smooth unless told not to.
+    static QByteArray coarseBall(const QByteArray &rest = "'shading': 'smooth'") {
+        return "{'op': 'lathe', 'name': 'Ball', 'segments': 8, 'color': '#ffffff', 'roughness': 1, "
+               "'profile': [[0, -1], [0.588, -0.809], [0.951, -0.309], [0.951, 0.309], [0.588, 0.809], [0, 1]], " + rest + "}";
+    }
+
+    // Lit from the side, a coarse ball's shade falls as a round one's does,
+    // with no step where one triangle ends and the next begins.
+    void shadeFallsSmoothlyOverACoarseBall_data() {
+        QTest::addColumn<int>("row");
+        for (const int row : {14, 20, 24, 30, 35})
+            QTest::newRow(qPrintable(QString::number(row))) << row;
+    }
+    void shadeFallsSmoothlyOverACoarseBall() {
+        QFETCH(int, row);
+        Backend backend;
+        QVERIFY(apply(backend, "[" + coarseBall() + ", {'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [0, -70, 0], 'strength': 0.6}, " + eye + "]"));
+        const QImage image = draw(backend, grey(0), 256).image;
+        // From the lit side to the dark one, over the ball and not its rim.
+        const auto at = [&](int x) { return linear(qGreen(image.pixel(x, row))); };
+        const int half = int(std::sqrt(20.0 * 20 - (row - 24) * (row - 24))) - 3;
+        for (int x = 32 - half + 6; x < 32 + half; ++x)
+            QVERIFY2(at(x + 1) < at(x) + 0.015f && at(x + 1) > at(x) - 0.06f,
+                     qPrintable(QString("%1 to %2 at %3").arg(at(x)).arg(at(x + 1)).arg(x)));
+        QVERIFY(at(32 - half + 6) > 0.3f);
+        QCOMPARE(at(32 + half), 0.0f);
+    }
+
+    // Shaded flat, every side is one tone, and one turned away gets nothing.
+    void aFlatFaceKeepsItsOneTone() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + coarseBall("'shading': 'flat', 'rotation': [0, 22.5, 0]")
+                                   + ", {'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [0, -91, 0], 'strength': 0.6}, " + eye + "]"));
+        const QImage image = draw(backend, grey(0)).image;
+        for (int x = 28; x < 36; ++x)
+            QCOMPARE(qGreen(image.pixel(x, 24)), 0);
+    }
+
+    // The round surface a coarse ball stands for reaches through a wall that
+    // is this close to it, and the light beyond the wall mustn't come in.
+    void noLightLeaksThroughAWallTheBallTouches() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + coarseBall("'shading': 'smooth', 'rotation': [0, 22.5, 0]")
+                                   + ", {'op': 'add', 'kind': 'cube', 'name': 'Room', 'position': [-1.091, 0, 0], 'scale': [4, 4, 4], 'color': '#ffffff'},"
+                                     "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [0, 90, 0], 'strength': 5},"
+                                     "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.9, 0, 1.6], 'rotation': [0, 3, 0], 'fov': 50}]"));
+        const QImage image = draw(backend, grey(4), 256).image;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                QCOMPARE(image.pixel(x, y) & 0xffffff, 0u);
+    }
+
+    // A sheet has nothing between its lit side and its dark one.
+    void noLightLeaksThroughARoundedSheet() {
+        Backend backend;
+        QVERIFY(apply(backend, QByteArray("[{'op': 'lathe', 'name': 'Tube', 'segments': 8, 'shading': 'smooth', 'color': '#ffffff',"
+                                          "'profile': [[1, -3], [1, 3]]},"
+                                          "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [0, 180, 0], 'strength': 5}, ") + eye + "]"));
+        const QImage image = draw(backend, grey(0), 256).image;
+        for (int x = 20; x < 44; ++x)
+            QCOMPARE(image.pixel(x, 24) & 0xffffff, 0u);
+    }
+
     void theBackgroundStaysExact() {
         Backend backend;
         QVERIFY(apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Cube'}, ") + eye + "]"));

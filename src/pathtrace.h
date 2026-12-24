@@ -9,6 +9,7 @@
 
 #include "backend.h"
 #include "environment.h"
+#include "renderpasses.h"
 
 // The traced render: the scene drawn by following light rather than by
 // rasterising it, so light bounces from one surface to the next, a glowing
@@ -23,6 +24,9 @@
 // next, so a traced picture is a little brighter than the window's where
 // surfaces face one another, and has no made-up ambient light where nothing
 // reaches.
+//
+// A mesh shaded smooth is lit as the round thing it stands for, so shade falls
+// softly over a coarse one rather than in steps from triangle to triangle.
 //
 // Rays are traced by Embree and the grain left over is cleaned by Open Image
 // Denoise, the libraries Blender's own renderer uses. Both are found when
@@ -40,6 +44,8 @@ struct Settings {
     bool denoise = true;
     QColor background = "#404040";
     bool transparent = false;
+    // Whether to say what each pixel shows too (see renderpasses.h).
+    bool passes = false;
 };
 
 constexpr int maxSamples = 65536;
@@ -57,6 +63,8 @@ struct Result {
     // share of full white, over the pixels that aren't background.
     double noise = 0;
     bool denoised = false;
+    // Empty unless they were asked for.
+    RenderPasses passes;
     QString problem;
 };
 

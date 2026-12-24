@@ -25,7 +25,7 @@ Measured in December 2026 on a four-core laptop, next to Blender 5.3:
 | Opening 10,000 chairs in the window | 0.8 s (was 10.6 s) | not measured |
 | Turning the view, 10,000 chairs | 16 ms a frame, 18 with all in view (was 338) | not measured |
 | Turning the view, 100,000 chairs | 18 ms a frame, 21 with all in view | not measured |
-| Moving one object, 1M faces, and saving | 8.2 s | 0.6 s |
+| Moving one object, 1M faces, and saving | 1.9 s, the whole run (was 8.2 s) | 0.6 s |
 | Moving 10,000 objects in one batch | 0.9 s, the whole run (was 47 s) | 1.9 s, the whole run |
 | Faces a modifier may make | 250,000 | no such limit |
 
@@ -57,10 +57,10 @@ is one text file written whole.
 
 ## 2. What people do in Blender
 
-- **Looks:** traced renders, glass, clear coat, sheen and skin are here; next,
+- **Looks:** traced renders and their passes, glass, clear coat, sheen and skin are here; next,
   tracing in the viewport, shared and several materials per object, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
-  passes, a GPU tracer.
+  id mattes with soft edges (Cryptomatte), a GPU tracer.
 - **Shape:** UV unwrapping, live booleans, curves and text (here), bevel, solidify,
   knife, bridge, geometry nodes, sculpting, remeshing.
 - **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,

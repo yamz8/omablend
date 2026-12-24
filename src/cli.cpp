@@ -38,7 +38,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "render", "session", "skill", "variant", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -60,6 +60,7 @@ QString usage() {
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
+           "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
@@ -652,7 +653,11 @@ int render(const QStringList &arguments) {
                     "light what is near them, shadows soften and metal reflects the scene. It needs no GPU and no "
                     "display, only time: --samples says how many paths each pixel takes (128 unless given; four "
                     "times as many halve the grain) and --seconds stops a picture there with what it has. The "
-                    "grain left is cleaned away unless --no-denoise.");
+                    "grain left is cleaned away unless --no-denoise. --passes writes what each pixel shows as well, to "
+                    "an OpenEXR file beside the picture (shot.exr for shot.png, shot-0001.exr for each frame): the light "
+                    "before it is fitted to a picture (R G B A), albedo, normal, position, depth, and the objectId "
+                    "and materialId, which --json lists by name with where each is in the picture. "
+                    "omablend pixel shot.exr 320,180 says what is at a pixel.");
     command.scene();
     command.parser.addPositionalArgument("output", "The image to write, ending in .png, or the video, ending in .mp4",
                                          "<out.png|out.mp4>");
@@ -666,6 +671,7 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"samples", "Paths per pixel of a traced render (128 unless given)", "N"});
     command.parser.addOption({"seconds", "Stop each traced picture after about this long", "S"});
     command.parser.addOption({"no-denoise", "Leave a traced render's grain as it is"});
+    command.parser.addOption({"passes", "Write a traced render's depth, normals, colours and ids beside it, as .exr"});
     command.parser.process(withFramesValue(arguments));
     const QString output = command.argument(2);
     const bool json = command.parser.isSet("json");
@@ -690,7 +696,7 @@ int render(const QStringList &arguments) {
     }
     const bool traced = command.parser.isSet("traced");
     PathTrace::Settings trace;
-    for (const char *option : {"samples", "seconds", "no-denoise"})
+    for (const char *option : {"samples", "seconds", "no-denoise", "passes"})
         if (!traced && command.parser.isSet(option))
             return fail(QString("--%1 is for a traced render; add --traced.").arg(option));
     if (command.parser.isSet("samples")) {
@@ -709,6 +715,8 @@ int render(const QStringList &arguments) {
             trace.samples = PathTrace::maxSamples;
     }
     trace.denoise = !command.parser.isSet("no-denoise");
+    trace.passes = command.parser.isSet("passes");
+    const QString passesPath = RenderPasses::pathBeside(output);
     const QString rangeText = command.parser.value("frames");
     int first = 0, last = 0;
     const QString rangeAdvice = QString("--frames takes a range like 1-48, frames %1 to %2, the first not after the last.")
@@ -792,6 +800,7 @@ int render(const QStringList &arguments) {
         AnimationRender animation(&backend);
         animation.setKeepFrames(command.parser.isSet("keep-frames"));
         const int total = last - first + 1;
+        QStringList passesWritten;
         QObject::connect(&animation, &AnimationRender::frameRequested, &animation, [&](int at) {
             SceneError::Kind problem = SceneError::None;
             QString detail;
@@ -800,6 +809,15 @@ int render(const QStringList &arguments) {
                 const PathTrace::Result result = drawTraced(false);
                 image = result.image;
                 detail = result.problem;
+                const QString beside = framePath(passesPath, at);
+                if (trace.passes && !image.isNull()) {
+                    if (ExrFile::write(beside, result.passes.toImage(), &detail)) {
+                        passesWritten << QFileInfo(beside).absoluteFilePath();
+                    } else {
+                        detail = "Could not write " + beside + ": " + detail;
+                        image = QImage();
+                    }
+                }
             } else {
                 image = renderer.render(&problem, &detail);
             }
@@ -829,6 +847,9 @@ int render(const QStringList &arguments) {
         }
         loop.exec();
         if (!ok) {
+            // The run's own pictures are gone by now, and these go with them.
+            for (const QString &path : std::as_const(passesWritten))
+                QFile::remove(path);
             switch (animation.problem()) {
             case AnimationRender::NeedsGpu: return refuse(gpuMessage(animation.problemDetail()));
             case AnimationRender::RenderFailed:
@@ -836,7 +857,7 @@ int render(const QStringList &arguments) {
             default: return refuse(animation.error());
             }
         }
-        const QStringList written = animation.writtenFiles();
+        const QStringList written = animation.writtenFiles() + passesWritten;
         const QSize size(backend.renderWidth(), backend.renderHeight());
         if (json) {
             QJsonObject result{{"ok", true},
@@ -854,6 +875,8 @@ int render(const QStringList &arguments) {
                 result.insert("mp4", QFileInfo(output).absoluteFilePath());
             else
                 result.insert("pattern", QFileInfo(output).absoluteFilePath());
+            if (trace.passes)
+                result.insert("passes", QJsonArray::fromStringList(passesWritten));
             if (!layersNote.isEmpty())
                 result.insert("warnings", QJsonArray{layersNote});
             print(result);
@@ -879,6 +902,8 @@ int render(const QStringList &arguments) {
                               .arg(size.height())
                               .arg(framePath(output, first), framePath(output, last)));
         }
+        if (!json && trace.passes)
+            print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
         if (!json && !layersNote.isEmpty())
             print(stdout, layersNote);
         return 0;
@@ -913,6 +938,8 @@ int render(const QStringList &arguments) {
     }
     if (!backend.saveRender(image, output))
         return refuse(backend.error());
+    if (trace.passes && !ExrFile::write(passesPath, tracedResult.passes.toImage(), &detail))
+        return refuse("Could not write " + passesPath + ": " + detail);
     // What glows is meant to be bright: where the scene has any, the frame
     // is drawn once more with no emission (a frame of drawing, the window
     // kept), so the exposure can leave it out.
@@ -953,6 +980,13 @@ int render(const QStringList &arguments) {
                                                 {"seconds", std::round(tracedResult.seconds * 10) / 10},
                                                 {"noise", std::round(tracedResult.noise * 10000) / 10000},
                                                 {"denoised", tracedResult.denoised}});
+        if (trace.passes) {
+            const QString exr = QFileInfo(passesPath).absoluteFilePath();
+            QJsonObject passes = tracedResult.passes.toJson();
+            passes.insert("exr", exr);
+            result.insert("passes", passes);
+            result.insert("written", QJsonArray{QFileInfo(output).absoluteFilePath(), exr});
+        }
         if (one)
             result.insert("frame", frame);
         if (environment != Environment())
@@ -976,6 +1010,9 @@ int render(const QStringList &arguments) {
                               .arg(tracedResult.seconds, 0, 'f', 1)
                               .arg(tracedResult.noise * 100, 0, 'f', 2)
                               .arg(tracedResult.denoised ? " before it was cleaned" : ""));
+        if (trace.passes)
+            print(stdout, QString("Passes: %1, with %2 in view; omablend pixel %1 X,Y says what is at a pixel")
+                              .arg(passesPath, objectCount(int(tracedResult.passes.objects.size()))));
         print(stdout, exposure.line());
         if (const QString advice = exposure.advice(); !advice.isEmpty())
             print(stdout, advice);
@@ -1065,6 +1102,8 @@ int runCli(const QStringList &arguments) {
         return exportScene(arguments);
     if (command == "import")
         return importModel(arguments);
+    if (command == "pixel")
+        return pixelCommand(arguments);
     if (command == "render")
         return render(arguments);
     if (command == "session")
