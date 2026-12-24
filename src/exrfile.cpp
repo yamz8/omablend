@@ -104,7 +104,7 @@ quint16 halfBits(float value) {
 }
 float fromHalf(quint16 bits) {
     qfloat16 half;
-    std::memcpy(&half, &bits, sizeof bits);
+    std::memcpy(static_cast<void *>(&half), &bits, sizeof bits);
     return float(half);
 }
 
