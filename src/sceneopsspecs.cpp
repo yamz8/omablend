@@ -519,15 +519,100 @@ bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op
 
 } // namespace sceneops
 
+namespace {
+// Whether two fields are the same one, said the same way.
+bool sameField(const Field &a, const Field &b) {
+    return a.name == b.name && a.type == b.type && a.min == b.min && a.max == b.max && a.help == b.help;
+}
+
+// What an operation's fields come to when nothing is said twice: its own, and
+// which of those another says already it takes as well.
+struct OwnFields {
+    QVector<Field> own;
+    QString also;
+};
+OwnFields ownFields(const OpSpec &spec) {
+    OwnFields fields;
+    QVector<Field> left;
+    bool one = false, several = false;
+    for (const Field &field : spec.fields) {
+        if (sameField(field, objectField()))
+            one = true;
+        else if (sameField(field, objectsField()))
+            several = true;
+        else
+            left << field;
+    }
+    QStringList also;
+    if (one)
+        also << (several ? "object or objects" : "object");
+    // Those of add's that are the same here, once there are too many to say
+    // again.
+    const OpSpec *add = specFor("add");
+    const auto shared = [&](const Field &field) {
+        const Field *same = fieldOf(*add, field.name);
+        return same && sameField(*same, field);
+    };
+    constexpr int many = 10;
+    if (spec.name != "add" && std::count_if(left.cbegin(), left.cend(), shared) >= many) {
+        QStringList without;
+        for (const Field &field : add->fields)
+            if (const Field *here = fieldOf(spec, field.name); !here)
+                without << field.name;
+        also << "every field of add" + (without.isEmpty() ? QString() : " but " + without.join(", "));
+        left.removeIf(shared);
+    }
+    fields.own = left;
+    fields.also = also.join("; ");
+    return fields;
+}
+
+// One operation: what it does, its fields and an example.
+QStringList opLines(const OpSpec &spec) {
+    QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
+    const OwnFields fields = ownFields(spec);
+    for (const Field &field : fields.own) {
+        QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
+        if (!field.help.isEmpty())
+            line += "; " + field.help;
+        lines << line;
+    }
+    if (!fields.also.isEmpty())
+        lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
+    return lines << "  e.g. " + spec.example;
+}
+
+// What the notes at the end are asked for as.
+const QString notesPart = "notes";
+} // namespace
+
 QString opsSummary() {
     QStringList lines;
     for (const OpSpec &spec : specs()) {
+        const OwnFields fields = ownFields(spec);
         QStringList names;
-        for (const Field &field : spec.fields)
+        for (const Field &field : fields.own)
             names << field.name;
+        if (!fields.also.isEmpty())
+            names << (names.isEmpty() ? "" : "+ ") + fields.also;
         lines << QString("  %1  %2").arg(spec.name, -14).arg(names.join(" "));
     }
     return lines.join("\n");
+}
+
+QString opsReference(const QStringList &parts, QString *error) {
+    QStringList names{notesPart};
+    for (const OpSpec &spec : specs())
+        names << spec.name;
+    QStringList said;
+    for (const QString &part : parts) {
+        if (!names.contains(part)) {
+            *error = QString("There is no operation %1.%2 --ops-help takes %3.").arg(quoted(part), didYouMean(part, names), names.join(", "));
+            return {};
+        }
+        said << (part == notesPart ? opsNotes() : opLines(*specFor(part)).join("\n"));
+    }
+    return said.join("\n\n");
 }
 
 QString opsReference() {
@@ -539,17 +624,19 @@ QString opsReference() {
         "A channel with keys needs \"frame\" (sets a key there) or \"rest\": true (the value under the keys);",
         "only \"key\" starts keys.",
         "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
+        "",
+        "Said once for all that take them:",
+        "  object      " + typeText(objectField()) + "; " + objectField().help,
+        "  objects     " + typeText(objectsField()) + "; several, instead of object",
+        "One part at a time: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
         ""};
-    for (const OpSpec &spec : specs()) {
-        lines << QString("%1: %2").arg(spec.name, spec.summary);
-        for (const Field &field : spec.fields) {
-            QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
-            if (!field.help.isEmpty())
-                line += "; " + field.help;
-            lines << line;
-        }
-        lines << "  e.g. " + spec.example << "";
-    }
+    for (const OpSpec &spec : specs())
+        lines << opLines(spec) << "";
+    return lines.join("\n") + "\n" + opsNotes();
+}
+
+QString opsNotes() {
+    QStringList lines;
     lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
           << "emission, strength 0 to 1000; fov 5 to 150; visible true or false. Channels by kind: position, rotation,"
           << "visible on all; scale, color, metallic, roughness, emission on meshes; color, strength on lights; fov on cameras."

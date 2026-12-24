@@ -137,6 +137,19 @@ private slots:
         const QString thick = run(backend, "[{'op': 'lathe', 'profile': [[0.3, 0], [0.2, 0.4]], 'thickness': 0.5}]");
         QVERIFY2(thick.contains("thick"), qPrintable(thick));
     }
+
+    // The whole reference says a common field once; a part has all of its own.
+    void theReferenceComesInParts() {
+        const QString whole = opsReference();
+        QVERIFY2(whole.size() < 32000, qPrintable(QString::number(whole.size())));
+        QString error;
+        const QString lathe = opsReference({"lathe"}, &error);
+        QCOMPARE(error, QString());
+        QVERIFY(lathe.contains("profile") && lathe.contains("thickness") && lathe.contains("color"));
+        QVERIFY(!lathe.contains("restitution") && lathe.size() < whole.size() / 3);
+        opsReference({"lathee"}, &error);
+        QVERIFY2(error.contains("lathee"), qPrintable(error));
+    }
 };
 
 QTEST_GUILESS_MAIN(PlacingTests)
