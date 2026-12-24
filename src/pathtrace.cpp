@@ -23,6 +23,7 @@ void Session::look(const Eye &, const QSize &, const QColor &) {}
 bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
 QImage Session::picture(bool, const Stopped &) const { return {}; }
+void Session::rest() {}
 QString Session::problem() const { return "This Omablend was built without Embree, which traced renders need."; }
 } // namespace PathTrace
 
@@ -1669,6 +1670,7 @@ QImage Session::picture(bool quick, const Stopped &stopped) const {
     return develop(m->canvas, light, m->settings, m->settings.threads, nullptr).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
 }
 
+void Session::rest() { m->cleaner.rest(); }
 QString Session::problem() const { return m->problem; }
 
 } // namespace PathTrace

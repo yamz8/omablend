@@ -147,6 +147,8 @@ void LiveTrace::Shared::work(const Tell &tell) {
             while (!stale() && !progress->done())
                 if (progress->next(stale))
                     show();
+            if (progress->done())
+                progress->session.rest();
         }
         lock.lock();
         changed.wait(lock, stale);

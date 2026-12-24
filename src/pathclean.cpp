@@ -83,9 +83,18 @@ bool Cleaner::clean(std::vector<V3> &light, const std::vector<V3> &albedo, const
     return true;
 }
 
+void Cleaner::rest() {
+    if (m->filter)
+        oidnReleaseFilter(m->filter);
+    m->filter = nullptr;
+    for (std::vector<V3> *pixels : {&m->light, &m->albedo, &m->normal, &m->clean})
+        std::vector<V3>().swap(*pixels);
+}
+
 #else
 
 struct Cleaner::Inside {};
+void Cleaner::rest() {}
 Cleaner::Cleaner(int) {}
 bool Cleaner::available() { return false; }
 bool Cleaner::clean(std::vector<V3> &, const std::vector<V3> &, const std::vector<V3> &, const QSize &, bool, const std::function<bool()> &) {

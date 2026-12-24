@@ -206,6 +206,8 @@ private slots:
         QCOMPARE(often.picture(false, {}), once.picture(false, {}));
         QVERIFY(often.picture(false, [] { return true; }).isNull());
         QCOMPARE(often.picture(true, {}).size(), QSize(60, 45));
+        often.rest();
+        QCOMPARE(often.picture(false, {}), once.picture(false, {}));
     }
 
     // A shape is held in its own space here and in the scene's in a render, so

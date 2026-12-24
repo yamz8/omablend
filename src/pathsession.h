@@ -41,6 +41,9 @@ public:
     // The picture so far, cleaned, as Format_RGBA8888_Premultiplied; quick
     // for one that is soon replaced. Null when it was stopped.
     QImage picture(bool quick, const Stopped &stopped) const;
+    // Lets go of what only making a picture needs, when no more are to come
+    // for a while. The next one makes it again.
+    void rest();
     QString problem() const;
 
 private:
