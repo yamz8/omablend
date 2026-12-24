@@ -19,10 +19,16 @@
 // 720° turn two turns, which keys only at the scene's own keys would lose
 // to the quaternion's shorter way round.
 //
-// glTF's core has no way to animate visibility, a material or a light's or
-// camera's settings, so the Visible, Color, Metallic, Roughness, Emission,
-// Strength and FieldOfView channels are not exported: the file shows them as
-// the objects have them at rest.
+// glTF's core has no way to animate visibility, but it can make a thing no
+// size at all, which every player shows as nothing. So a mesh with keys on
+// Visible that is hidden in the range has a scale of 0 while it is, and its
+// scale steps from frame to frame rather than running evenly, as nothing is
+// between seen and unseen. The file has no hierarchy, so that shrinks nothing
+// else. It is of no use to a light, whose size is nothing to it.
+//
+// Nor can it animate a material or a light's or camera's settings: those
+// channels are not exported, and the file shows them as the objects have them
+// at rest (gltfLeftOut() in gltfstage.h says so).
 
 // One entry per exported node, in node order.
 struct AnimatedNode {
@@ -53,7 +59,7 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame);
 // the file has no node for (it still carries its children, but gets no
 // channels); empty means node i is nodes[i]; any other size adds nothing.
 // A node whose pose never differs from its rest pose
-// over the range gets no channels, and when none moves nothing at all is
+// over the range, and that is never hidden in it, gets no channels, and when none moves nothing at all is
 // added. Returns how many nodes were animated.
 int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNode> &nodes,
                     const QVector<int> &nodeIndex, const Timing &timing);

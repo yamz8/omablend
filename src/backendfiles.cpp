@@ -65,11 +65,16 @@ bool Backend::exportGltf(const QString &path) {
         return false;
     }
     QString detail;
-    if (!writeSceneGlb(m_objects, m_timing, path, &detail)) {
+    QStringList leftOut;
+    if (!writeSceneGlb(m_objects, m_timing, float(m_render.width) / float(m_render.height), path, &detail, &leftOut)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
     clearError();
+    setNotice(0, name);
+    m_leftOut = leftOut;
+    if (!m_leftOut.isEmpty())
+        setFileNotice(FileNotice::NotCarried);
     return true;
 }
 
@@ -164,9 +169,12 @@ void Backend::addObjects(QVector<SceneObject> objects) {
     // A parent is one of those added, by its place among them; what is added
     // is never linked to what was here.
     const int first = m_nextId;
+    const bool hasCamera = std::any_of(m_objects.cbegin(), m_objects.cend(), [](const SceneObject &object) { return object.isCamera(); });
     for (SceneObject &object : objects) {
         object.id = m_nextId++;
         object.parent = object.parent > 0 && object.parent <= objects.size() ? first + object.parent - 1 : 0;
+        // The scene goes on looking through its own camera, if it has one.
+        object.activeCamera = object.activeCamera && !hasCamera;
     }
     insert(count(), objects);
     emit countChanged();
