@@ -937,12 +937,15 @@ private slots:
         QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
         if (qEnvironmentVariableIsSet("DISPLAY"))
             gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
-        write(path("far.omablend"), R"({"format": "omablend", "version": 3, "objects": [
-            {"kind": "plane", "name": "Floor", "color": "#8fc46a", "scale": [14, 1, 10]},
-            {"kind": "cube", "name": "Box", "position": [0, 0.25, 0], "scale": [0.5, 0.5, 0.5]},
-            {"kind": "camera", "name": "Camera", "position": [0, 1.2, 4.5], "rotation": [-10, 0, 0], "camera": {"fov": 33}},
-            {"kind": "sun", "name": "Sun", "position": [6, 8, 3], "rotation": [-48, 62, 0], "light": {"strength": 0.72}},
-            {"kind": "plane", "name": "Backdrop", "position": [0, 2, -30], "rotation": [90, 0, 0], "scale": [60, 1, 30]}]})");
+        write(path("far.omablend"), QByteArray(
+                  "{'format': 'omablend', 'version': 3, 'objects': [ "
+                  "{'kind': 'plane', 'name': 'Floor', 'color': '#8fc46a', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [14, 1, 10]}, "
+                  "{'kind': 'cube', 'name': 'Box', 'color': '#808080', 'position': [0, 0.25, 0], 'rotation': [0, 0, 0], 'scale': [0.5, 0.5, 0.5]}, "
+                  "{'kind': 'camera', 'name': 'Camera', 'position': [0, 1.2, 4.5], 'rotation': [-10, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 33}}, "
+                  "{'kind': 'sun', 'name': 'Sun', 'position': [6, 8, 3], 'rotation': [-48, 62, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 0.72}}, "
+                  "{'kind': 'plane', 'name': 'Backdrop', 'position': [0, 2, -30], 'color': '#a9d3f2', 'rotation': [90, 0, 0], 'scale': [60, 1, 30]}]}").replace('\'', '"'));
+        const Result checked = run({"check", "far.omablend"}, gpu);
+        QVERIFY2(checked.code == 0, checked.err.constData());
         if (run({"render", "far.omablend", "far.png", "--size", "640x360"}, gpu).code != 0)
             QSKIP("No GPU renderer here, so shadows aren't checked.");
         const QImage picture(path("far.png"));

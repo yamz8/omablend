@@ -5,7 +5,7 @@
     "teeth": {
       "value": 24,
       "least": 3,
-      "most": 2000,
+      "most": 128,
       "whole": true,
       "about": "how many"
     },

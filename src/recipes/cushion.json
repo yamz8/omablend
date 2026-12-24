@@ -23,7 +23,7 @@
     "pinch": {
       "value": 0.08,
       "least": 0,
-      "most": 0.5,
+      "most": 0.3,
       "about": "how much its sides draw in between the corners"
     },
     "rim": {
@@ -48,7 +48,7 @@
       "value": 0.004,
       "least": 0,
       "most": 1,
-      "about": "the radius of the cord round the edge; 0 for none"
+      "about": "the radius of the cord round the edge, no thicker than suits its size; 0 for none"
     },
     "seed": {
       "value": 0,
@@ -80,9 +80,9 @@
       "node": "shift",
       "of": "square",
       "by": [
-        "x * width / 2 * (1 - pinch * (1 - z * z)) - x",
+        "x * width / 2 * (1 - pinch_x * (1 - z * z)) - x",
         "y * (rim / 2 + max(height - rim, 0) / 2 * (max(1 - x * x, 0) * max(1 - z * z, 0)) ^ full * (1 + creases * noise(x * 2.5 + seed * 7, y * 3, z * 2.5))) - y",
-        "z * depth / 2 * (1 - pinch * (1 - x * x)) - z"
+        "z * depth / 2 * (1 - pinch_z * (1 - x * x)) - z"
       ]
     },
     "edge": {
@@ -90,9 +90,9 @@
       "count": 64,
       "closed": true,
       "at": [
-        "clamp(abs((index / total * 4) % 4 - 2) * 2 - 2, -1, 1) * width / 2 * (1 - pinch * (1 - (clamp(abs((index / total * 4 + 3) % 4 - 2) * 2 - 2, -1, 1)) ^ 2))",
+        "clamp(abs((index / total * 4) % 4 - 2) * 2 - 2, -1, 1) * width / 2 * (1 - pinch_x * (1 - (clamp(abs((index / total * 4 + 3) % 4 - 2) * 2 - 2, -1, 1)) ^ 2))",
         0,
-        "clamp(abs((index / total * 4 + 3) % 4 - 2) * 2 - 2, -1, 1) * depth / 2 * (1 - pinch * (1 - (clamp(abs((index / total * 4) % 4 - 2) * 2 - 2, -1, 1)) ^ 2))"
+        "clamp(abs((index / total * 4 + 3) % 4 - 2) * 2 - 2, -1, 1) * depth / 2 * (1 - pinch_z * (1 - (clamp(abs((index / total * 4) % 4 - 2) * 2 - 2, -1, 1)) ^ 2))"
       ]
     },
     "cover": {
@@ -111,13 +111,21 @@
     "line": {
       "node": "sweep",
       "along": "edge",
-      "radius": "max(cord, 0.00001)",
+      "radius": "clamp(cord, 0.00001, min(width, depth) / 30)",
       "sides": 8
     },
     "piping": {
       "node": "choose",
       "when": "cord > 0",
       "of": "line"
+    },
+    "pinch_x": {
+      "node": "number",
+      "value": "min(pinch, 0.3 * depth / width)"
+    },
+    "pinch_z": {
+      "node": "number",
+      "value": "min(pinch, 0.3 * width / depth)"
     }
   },
   "result": "cushion"
