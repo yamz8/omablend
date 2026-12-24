@@ -10,9 +10,12 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <numeric>
 #include <sys/stat.h>
 
 namespace {
@@ -113,17 +116,32 @@ void SequenceWriter::setActive(bool active) {
 }
 
 bool SequenceWriter::begin(const QString &pattern, int first, int last) {
-    // A new run forgets the last one's files: they are its result now.
+    QList<int> frames;
+    if (first >= 0 && last >= first) {
+        frames.resize(last - first + 1);
+        std::iota(frames.begin(), frames.end(), first);
+    } else if (!pattern.isEmpty()) {
+        forget(pattern, {});
+        return fail(QString("Frames %1 to %2 are not a range.").arg(first).arg(last));
+    }
+    return begin(pattern, frames);
+}
+
+// A new run forgets the last one's files: they are its result now.
+void SequenceWriter::forget(const QString &pattern, const QList<int> &frames) {
     m_written.clear();
     m_order.clear();
     m_error.clear();
     m_pattern = pattern;
-    m_first = first;
-    m_last = last;
+    m_frames = frames;
+}
+
+bool SequenceWriter::begin(const QString &pattern, const QList<int> &frames) {
+    forget(pattern, frames);
     if (pattern.isEmpty())
         return fail(QString("No file name for the frames."));
-    if (first < 0 || last < first)
-        return fail(QString("Frames %1 to %2 are not a range.").arg(first).arg(last));
+    if (frames.isEmpty() || frames.first() < 0 || std::adjacent_find(frames.begin(), frames.end(), std::greater_equal<int>()) != frames.end())
+        return fail(QString("The frames to write are not in order."));
     const QString folder = QFileInfo(pattern).absolutePath();
     if (!QDir().mkpath(folder))
         return fail(QString("Couldn't make the folder %1.").arg(folder));
@@ -138,8 +156,8 @@ bool SequenceWriter::begin(const QString &pattern, int first, int last) {
 bool SequenceWriter::addFrame(int frame, const QImage &image) {
     if (!m_active)
         return fail(QString("No sequence is being written."));
-    if (frame < m_first || frame > m_last)
-        return fail(QString("Frame %1 is outside %2 to %3.").arg(frame).arg(m_first).arg(m_last));
+    if (!std::binary_search(m_frames.cbegin(), m_frames.cend(), frame))
+        return fail(QString("Frame %1 is outside %2 to %3.").arg(frame).arg(first()).arg(last()));
     if (image.isNull())
         return fail(QString("Frame %1 has no image.").arg(frame));
     const QString path = framePath(m_pattern, frame);
@@ -165,7 +183,7 @@ bool SequenceWriter::addFrame(int frame, const QImage &image) {
 bool SequenceWriter::finish() {
     if (!m_active)
         return fail(QString("No sequence is being written."));
-    for (int frame = m_first; frame <= m_last; ++frame)
+    for (int frame : std::as_const(m_frames))
         if (!m_written.contains(frame))
             return fail(QString("Frame %1 was never written.").arg(frame));
     setActive(false);

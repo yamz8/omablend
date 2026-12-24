@@ -64,6 +64,8 @@ public:
     // false, with errorString() set and failed() emitted, when the range is
     // backwards or negative or the folder can't be made or written to.
     Q_INVOKABLE bool begin(const QString &pattern, int first, int last);
+    // The same for some frames only, each once and in order.
+    bool begin(const QString &pattern, const QList<int> &frames);
     // Saves the frame. Returns false, with errorString() set and failed()
     // emitted, when no run is active, the frame is outside the range, the
     // image is null, or the file can't be written; the run then ends, and
@@ -80,11 +82,11 @@ public:
 
     bool active() const { return m_active; }
     int written() const { return int(m_written.size()); }
-    int total() const { return m_active || !m_pattern.isEmpty() ? m_last - m_first + 1 : 0; }
+    int total() const { return m_active || !m_pattern.isEmpty() ? int(m_frames.size()) : 0; }
     QString errorString() const { return m_error; }
     QString pattern() const { return m_pattern; }
-    int first() const { return m_first; }
-    int last() const { return m_last; }
+    int first() const { return m_frames.value(0); }
+    int last() const { return m_frames.isEmpty() ? -1 : m_frames.last(); }
     // The files this run has written, in the order it wrote them.
     QStringList writtenPaths() const { return m_order; }
 
@@ -96,11 +98,11 @@ signals:
 
 private:
     bool fail(const QString &reason);
+    void forget(const QString &pattern, const QList<int> &frames);
     void setActive(bool active);
 
     QString m_pattern;
-    int m_first = 0;
-    int m_last = -1;
+    QList<int> m_frames;
     bool m_active = false;
     QString m_error;
     QSet<int> m_written;
