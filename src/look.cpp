@@ -4,10 +4,14 @@
 #include <QHash>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSet>
+#include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numeric>
+#include <set>
 
 #include "backend.h"
 #include "modifiers.h"
@@ -454,6 +458,71 @@ QVector<bool> behindOthers(const QVector<SceneObject> &objects, const QVector<Lo
 }
 
 namespace {
+// Boxes in a tree, each branch in the box of all below it, so a question
+// about where something is goes to the few near it.
+class BoxTree {
+public:
+    // Empty boxes are left out.
+    explicit BoxTree(const QVector<LookBox> &boxes) : m_boxes(boxes) {
+        for (int i = 0; i < boxes.size(); ++i)
+            if (!boxes[i].empty)
+                m_order << i;
+        if (!m_order.isEmpty())
+            build(0, int(m_order.size()));
+    }
+    // Whether `is` holds of any box, asked only of those that `meets` holds
+    // of, as it must of any box around one.
+    template <typename Meets, typename Is>
+    bool any(const Meets &meets, const Is &is) const {
+        if (m_nodes.isEmpty())
+            return false;
+        QVarLengthArray<int, 64> open{0};
+        while (!open.isEmpty()) {
+            const Node &node = m_nodes[open.last()];
+            open.removeLast();
+            if (!meets(node.box))
+                continue;
+            if (node.second < 0) {
+                for (int i = node.from; i < node.to; ++i)
+                    if (meets(m_boxes[m_order[i]]) && is(m_order[i]))
+                        return true;
+            } else {
+                open << node.second << int(&node - m_nodes.constData()) + 1;
+            }
+        }
+        return false;
+    }
+
+private:
+    // Its first branch follows it; a leaf has no second.
+    struct Node {
+        LookBox box;
+        int from = 0, to = 0, second = -1;
+    };
+    void build(int from, int to) {
+        const int me = int(m_nodes.size());
+        LookBox box, middles;
+        for (int i = from; i < to; ++i) {
+            box.add(m_boxes[m_order[i]]);
+            middles.add(m_boxes[m_order[i]].center());
+        }
+        m_nodes << Node{box, from, to, -1};
+        if (to - from <= 4)
+            return;
+        const QVector3D size = middles.size();
+        const int axis = size.x() >= size.y() && size.x() >= size.z() ? 0 : size.y() >= size.z() ? 1 : 2;
+        const int half = (from + to) / 2;
+        std::nth_element(m_order.begin() + from, m_order.begin() + half, m_order.begin() + to,
+                         [&](int a, int b) { return m_boxes[a].center()[axis] < m_boxes[b].center()[axis]; });
+        build(from, half);
+        m_nodes[me].second = int(m_nodes.size());
+        build(half, to);
+    }
+    QVector<LookBox> m_boxes;
+    QVector<int> m_order;
+    QVector<Node> m_nodes;
+};
+
 // Whether the ray is in the box anywhere before `limit` along it: most
 // objects are nowhere near a ray, and this turns them away far quicker than
 // asking their meshes.
@@ -479,6 +548,11 @@ bool meetsBox(const Ray &ray, const LookBox &box, float limit) {
 } // namespace
 
 QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookMark> &marks, const LookView &view) {
+    QVector<LookBox> boxes;
+    boxes.reserve(solids.size());
+    for (const LookSolid &solid : solids)
+        boxes << solid.box;
+    const BoxTree tree(boxes);
     QHash<int, int> solidOf;
     for (int i = 0; i < solids.size(); ++i)
         solidOf.insert(solids[i].row, i);
@@ -501,10 +575,10 @@ QVector<bool> behindOthers(const QVector<LookSolid> &solids, const QVector<LookM
         const float own = self < 0 ? -1 : rayHitsMesh(ray, solids[self].mesh, solids[self].transform);
         const float limit = own >= 0 ? own : reach;
         const float before = limit - 1e-4f * qMax(1.0f, limit);
-        behind << std::any_of(solids.cbegin(), solids.cend(), [&](const LookSolid &solid) {
-            if (solid.row == mark.index || solid.box.empty || !meetsBox(ray, solid.box, before))
+        behind << tree.any([&](const LookBox &box) { return meetsBox(ray, box, before); }, [&](int i) {
+            if (solids[i].row == mark.index)
                 return false;
-            const float t = rayHitsMesh(ray, solid.mesh, solid.transform);
+            const float t = rayHitsMesh(ray, solids[i].mesh, solids[i].transform);
             return t >= 0 && t < before;
         });
     }
@@ -622,18 +696,55 @@ QStringList nameWords(const QString &name) {
     return words;
 }
 
+// Where a mark is, for telling whether it touches another: a light's is a
+// point.
+LookBox touchBox(const LookMark &mark) {
+    LookBox box = mark.box;
+    if (box.empty)
+        box.add(mark.at);
+    return box;
+}
+
 // Whether two objects touch or go into each other, give or take a hair.
 bool touching(const LookMark &a, const LookMark &b) {
-    LookBox one = a.box, other = b.box;
-    if (one.empty)
-        one.add(a.at);
-    if (other.empty)
-        other.add(b.at);
+    const LookBox one = touchBox(a), other = touchBox(b);
     const float slack = 1e-3f + 0.02f * qMin(one.radius(), other.radius());
     for (int axis = 0; axis < 3; ++axis)
         if (one.min[axis] > other.max[axis] + slack || other.min[axis] > one.max[axis] + slack)
             return false;
     return true;
+}
+
+// Calls `found` with each two of these marks that touch, the earlier first.
+void eachTouching(const QVector<LookMark> &marks, const QVector<int> &among, const std::function<void(int, int)> &found) {
+    if (among.size() < 2)
+        return;
+    // Each box with its own slack around it, which is no less than any two
+    // are given.
+    QVector<LookBox> boxes;
+    for (int i : among) {
+        LookBox box = touchBox(marks[i]);
+        const float slack = 2e-3f + 0.021f * box.radius();
+        box.min -= QVector3D(slack, slack, slack);
+        box.max += QVector3D(slack, slack, slack);
+        boxes << box;
+    }
+    const BoxTree tree(boxes);
+    for (int a = 0; a < among.size(); ++a) {
+        const LookBox &mine = boxes[a];
+        tree.any(
+            [&](const LookBox &box) {
+                for (int axis = 0; axis < 3; ++axis)
+                    if (mine.min[axis] > box.max[axis] || box.min[axis] > mine.max[axis])
+                        return false;
+                return true;
+            },
+            [&](int b) {
+                if (b > a && touching(marks[among[a]], marks[among[b]]))
+                    found(among[a], among[b]);
+                return false;
+            });
+    }
 }
 } // namespace
 
@@ -641,7 +752,8 @@ QVector<LookGroup> lookGroups(const QVector<LookMark> &marks, const QVector<int>
     const int count = int(marks.size());
     QVector<LookGroup> groups;
     QVector<bool> taken(count, false);
-    const auto alone = [&](int i) { return !marks[i].visible || apart.contains(marks[i].index); };
+    const QSet<int> set(apart.cbegin(), apart.cend());
+    const auto alone = [&](int i) { return !marks[i].visible || set.contains(marks[i].index); };
 
     // Parents with all below them, from the top down: one that is too much
     // of the scene stands alone and those below it are tried in turn.
@@ -704,17 +816,18 @@ QVector<LookGroup> lookGroups(const QVector<LookMark> &marks, const QVector<int>
         if (free(i) && telling(i))
             alike[bases[i]] << i;
     for (const QVector<int> &same : std::as_const(alike))
-        for (int a = 0; a < same.size(); ++a)
-            for (int b = a + 1; b < same.size(); ++b)
-                if (leaderOf(same[a]) != leaderOf(same[b]) && touching(marks[same[a]], marks[same[b]]))
-                    join(same[a], same[b]);
+        eachTouching(marks, same, join);
     // One after another in the list with one first word.
-    for (int i = 0; i < count; ++i)
-        for (int j = i + 1; j < count && free(i) && telling(i) && free(j) && telling(j)
-             && words[i].first().compare(words[j].first(), Qt::CaseInsensitive) == 0;
-             ++j)
-            if (leaderOf(i) != leaderOf(j) && touching(marks[i], marks[j]))
-                join(i, j);
+    for (int i = 0; i < count;) {
+        QVector<int> run;
+        for (; i < count && free(i) && telling(i)
+             && (run.isEmpty() || words[run.first()].first().compare(words[i].first(), Qt::CaseInsensitive) == 0);
+             ++i)
+            run << i;
+        eachTouching(marks, run, join);
+        if (run.isEmpty())
+            ++i;
+    }
     // Names that follow one another and touch, and do so again elsewhere in
     // the scene. A chair's back touches its seat but not the legs listed
     // between them, so a few places back count too.
@@ -826,31 +939,56 @@ QVector<LegendLine> legendLines(const QVector<LookMark> &marks, int room) {
     joinAlike(false);
     if (lines.size() > room)
         joinAlike(true);
+    // Neighbours together, the two shortest first and of those the earliest.
+    // Each line knows the one before and after it that is left, and every two
+    // neighbours wait in order of their length.
+    const int all = int(lines.size());
     QVector<qsizetype> lengths;
-    for (const LegendLine &line : std::as_const(lines))
-        lengths << line.text(2).size();
-    while (lines.size() > qMax(room, 1)) {
-        // What is hidden stays apart from what shows as long as it can.
-        int shortest = 0;
-        qsizetype least = std::numeric_limits<qsizetype>::max();
-        for (int i = 0; i + 1 < lines.size(); ++i) {
-            const qsizetype length = lengths[i] + lengths[i + 1] + (lines[i].visible == lines[i + 1].visible ? 0 : 100000);
-            if (length < least)
-                least = length, shortest = i;
-        }
+    QVector<int> previous(all), next(all);
+    for (int i = 0; i < all; ++i) {
+        lengths << lines[i].text(2).size();
+        previous[i] = i - 1, next[i] = i + 1 < all ? i + 1 : -1;
+    }
+    std::set<std::pair<qsizetype, int>> pairs;
+    // What is hidden stays apart from what shows as long as it can.
+    const auto pairOf = [&](int i) {
+        return std::pair(lengths[i] + lengths[next[i]] + (lines[i].visible == lines[next[i]].visible ? 0 : 100000), i);
+    };
+    QVector<bool> gone(all, false);
+    int left = all;
+    if (left > qMax(room, 1))
+        for (int i = 0; i + 1 < all; ++i)
+            pairs.insert(pairOf(i));
+    while (left > qMax(room, 1)) {
+        const int shortest = pairs.begin()->second, other = next[shortest], before = previous[shortest], after = next[other];
+        pairs.erase(pairs.begin());
+        if (before >= 0)
+            pairs.erase(pairOf(before));
+        if (after >= 0)
+            pairs.erase(pairOf(other));
         LegendLine &line = lines[shortest];
-        const LegendLine next = lines.takeAt(shortest + 1);
-        lengths.removeAt(shortest + 1);
-        line.rows << next.rows;
-        for (const QString &name : next.names)
+        line.rows << lines[other].rows;
+        for (const QString &name : std::as_const(lines[other].names))
             if (!line.names.contains(name))
                 line.names << name;
         line.base.clear();
         line.groups = 1;
         line.span = false;
-        line.visible = line.visible || next.visible;
+        line.visible = line.visible || lines[other].visible;
         lengths[shortest] = line.text(2).size();
+        gone[other] = true;
+        --left;
+        next[shortest] = after;
+        if (after >= 0)
+            previous[after] = shortest, pairs.insert(pairOf(shortest));
+        if (before >= 0)
+            pairs.insert(pairOf(before));
     }
+    QVector<LegendLine> kept;
+    for (int i = 0; i < all; ++i)
+        if (!gone[i])
+            kept << lines[i];
+    lines = kept;
     for (LegendLine &line : lines)
         std::sort(line.rows.begin(), line.rows.end());
     return lines;

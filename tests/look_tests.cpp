@@ -17,6 +17,8 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QElapsedTimer>
+#include <QRegularExpression>
 #include <algorithm>
 #include <numeric>
 
@@ -892,6 +894,38 @@ private slots:
         QVERIFY2(crowded.out.contains("no room for a label: top (") && crowded.out.contains("--object"), crowded.out.constData());
         // Never a change to the scene.
         QCOMPARE(read(path("draw.omablend")), before);
+    }
+
+    // Many objects with many names: what is behind what, the groups and the
+    // legend mustn't ask each about every other, which took minutes.
+    void manyAreQuick() {
+        QVector<SceneObject> objects;
+        const int across = 200, count = across * across;
+        const SceneObject cube = object("Cube", "cube", {0, 0, 0});
+        for (int i = 0; i < count; ++i) {
+            SceneObject one = cube;
+            one.name = QString("Thing%1 part").arg(QString::number(i, 36).replace(QRegularExpression("[0-9]"), "x"));
+            one.position = {float(i % across) * 1.5f, 0, float(i / across) * 1.5f};
+            objects << one;
+        }
+        // One hangs over another, seen from the top.
+        objects[7].position = objects[3].position + QVector3D(0, 5, 0);
+        QElapsedTimer timer;
+        timer.start();
+        const QVector<LookMark> marks = lookMarks(objects);
+        const LookBox box = lookBounds(objects);
+        const LookView top = orthographicView("top", box, box, commonPixelsPerUnit(box, {"top"}, picture), picture);
+        const QVector<bool> behind = behindOthers(lookSolids(objects), marks, top);
+        QCOMPARE(behind.count(true), 1);
+        QVERIFY(behind[3]);
+        const QVector<LegendLine> lines = legendLines(marks, 20);
+        QCOMPARE(lines.size(), 20);
+        qsizetype rows = 0;
+        for (const LegendLine &line : lines)
+            rows += line.rows.size();
+        QCOMPARE(rows, count);
+        QVERIFY2(timer.elapsed() < 20000, qPrintable(QString::number(timer.elapsed())));
+        qInfo("%lld ms", timer.elapsed());
     }
 
     // Drawn with no GPU: the marks, what they are framed on, and where the
