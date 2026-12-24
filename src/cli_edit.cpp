@@ -102,6 +102,9 @@ int editCommand(const QStringList &arguments) {
                 named << QString("%1 \"%2\"").arg(index.isNull() ? QString("(gone)") : QString::number(index.toInt()),
                                                  object.toObject().value("name").toString());
             }
+            if (const QJsonObject collection = one.value("collection").toObject(); !collection.isEmpty())
+                named.prepend(QString("\"%1\"%2").arg(collection.value("name").toString(),
+                                                    collection.value("removed").toBool() ? " removed" : collection.value("made").toBool() ? " made" : ""));
             QString line = one.value("op").toString() + " → " + (named.isEmpty() ? QString("done") : named.join(", "));
             if (one.value("removed").toBool())
                 line += " (removed)";

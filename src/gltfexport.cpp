@@ -353,7 +353,7 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
         QVector<int> nodeIndex;
         int next = 0;
         for (const SceneObject &object : objects)
-            nodeIndex << (object.hasMesh() ? next++ : -1);
+            nodeIndex << (object.isExported() ? next++ : -1);
         gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing);
         if (gltf.counts.animated > 0)
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);

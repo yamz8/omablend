@@ -51,6 +51,11 @@ Canvas {
         } else if (kind === "plane") {
             g.moveTo(w * .3, h * .3); g.lineTo(w * .95, h * .3); g.lineTo(w * .7, h * .7); g.lineTo(w * .05, h * .7)
             g.closePath()
+        } else if (kind === "collection") {
+            // A folder with its tab.
+            g.moveTo(w * .08, h * .82); g.lineTo(w * .08, h * .2); g.lineTo(w * .4, h * .2); g.lineTo(w * .5, h * .34)
+            g.lineTo(w * .92, h * .34); g.lineTo(w * .92, h * .82)
+            g.closePath()
         } else if (kind === "mesh") {
             // An imported mesh: a few triangles of a surface.
             g.moveTo(w * .1, h * .8); g.lineTo(w * .35, h * .2); g.lineTo(w * .65, h * .3)

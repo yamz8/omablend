@@ -32,6 +32,7 @@ int describeCommand(const QStringList &arguments) {
     parser.addPositionalArgument("scene", "An .omablend scene", "<scene>");
     parser.addOption({"frame", "Describe the scene as shown at this frame", "N"});
     parser.addOption({"object", "List only this object, by place or name (repeatable)", "ref"});
+    parser.addOption({"collection", "List only what is in this collection, by name (repeatable)", "name"});
     parser.addOption({"json", "Print the result as JSON"});
     parser.process(arguments);
     const bool json = parser.isSet("json");
@@ -62,6 +63,7 @@ int describeCommand(const QStringList &arguments) {
     options.renderWidth = backend.renderWidth();
     options.renderHeight = backend.renderHeight();
     options.environment = backend.environment();
+    options.collections = backend.collections();
     options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
     for (const QString &reference : parser.values("object")) {
         QString error;
@@ -70,6 +72,19 @@ int describeCommand(const QStringList &arguments) {
             return refuse(error, file);
         if (!options.only.contains(row))
             options.only << row;
+    }
+    for (const QString &reference : parser.values("collection")) {
+        QString error;
+        const QString key = resolveCollection(backend.collections(), reference, &error);
+        if (key.isEmpty())
+            return refuse("--collection: " + error + ".", file);
+        const QList<int> inside = backend.collectionObjects(key);
+        // To list none is to list all, which was not asked.
+        if (inside.isEmpty())
+            return refuse(QString("The collection \"%1\" is empty.").arg(reference), file);
+        for (int id : inside)
+            if (const int row = backend.rowOf(id); !options.only.contains(row))
+                options.only << row;
     }
     const QJsonObject description = describeScene(backend.storedObjects(), timing, frame, file, options);
     if (json)

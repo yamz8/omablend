@@ -1190,6 +1190,89 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void collectionsThroughTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {-2, 0.5f, 0});
+        const int sphere = w.backend.add("sphere", {0, 0.5f, 0});
+        const int cone = w.backend.add("cone", {2, 0.5f, 0});
+        QTRY_VERIFY(w.item("row2"));
+        const auto nameAt = [&](int row) { return w.item(QString("row%1").arg(row))->property("itemName").toString(); };
+        QObject *menu = w.window->findChild<QObject *>("collectionMenu");
+
+        // M, and the first entry puts the selection in a new one, whose
+        // name is typed at once.
+        w.backend.selectObjects({cube, sphere});
+        w.key(Qt::Key_M);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY(w.item("folderName"));
+        QTRY_VERIFY(w.item("folderName")->hasActiveFocus());
+        QVERIFY(!w.idle());
+        w.type("Shapes");
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(!w.item("folderName"));
+        QTRY_COMPARE(nameAt(0), "Shapes");
+        QVERIFY(w.viewport()->hasActiveFocus());
+        QCOMPARE(nameAt(1), "Cube");
+        QCOMPARE(nameAt(3), "Cone");
+        const QString shapes = w.backend.collections()[0].key;
+
+        // Its eye hides both; the object's own eye then says nothing.
+        w.click(w.item("eye0"));
+        QVERIFY(!w.backend.objects()[0].visible && !w.backend.objects()[1].visible && w.backend.objects()[2].visible);
+        w.click(w.item("eye1"));
+        QVERIFY(w.backend.storedObjects()[0].visible);
+        w.click(w.item("eye0"));
+        QVERIFY(w.backend.objects()[0].visible);
+
+        // A click selects what is in it, and Down follows the list.
+        w.click(w.item("row0"));
+        QCOMPARE(w.backend.selectedCount(), 2);
+        w.backend.select(sphere);
+        w.key(Qt::Key_Down);
+        QCOMPARE(w.backend.selectedId(), cone);
+
+        // The arrow closes it.
+        w.click(w.item("arrow0"));
+        QTRY_COMPARE(w.item("objectList")->property("count").toInt(), 2);
+        // Dragged on to the folder, the cone goes in; the drag ends with no
+        // click on the row.
+        QTest::qWait(50);
+        const QPoint from = w.center(w.item("row1")), to = w.center(w.item("row0"));
+        QTest::mousePress(w.window, Qt::LeftButton, {}, from);
+        QTest::mouseMove(w.window, from - QPoint(0, 12));
+        QTest::mouseMove(w.window, to);
+        QVERIFY(w.item("row0")->property("targeted").toBool());
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, to);
+        QCOMPARE(w.backend.storedObjects()[2].collection, shapes);
+        QVERIFY(!w.item("objectList")->property("carrying").toBool());
+        w.click(w.item("arrow0"));
+        QTRY_COMPARE(w.item("objectList")->property("count").toInt(), 4);
+
+        // Dragged below the rows, out of every folder.
+        QTest::qWait(50);
+        const QPoint cones = w.center(w.item("row3"));
+        QTest::mousePress(w.window, Qt::LeftButton, {}, cones);
+        QTest::mouseMove(w.window, cones + QPoint(0, 12));
+        QTest::mouseMove(w.window, cones + QPoint(0, 34));
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, cones + QPoint(0, 34));
+        QVERIFY(w.backend.storedObjects()[2].collection.isEmpty());
+
+        // A right click asks what to do with the folder.
+        QTest::mouseClick(w.window, Qt::RightButton, {}, w.center(w.item("row0")));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        w.key(Qt::Key_3);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(w.backend.collections().isEmpty());
+        QCOMPARE(w.backend.count(), 3);
+        QTRY_COMPARE(w.item("objectList")->property("count").toInt(), 3);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.collections().size(), 1);
+        QVERIFY(w.clean());
+    }
+
     void hidingAndShowingThroughTheWindow() {
         Flow w;
         QVERIFY(w.load());

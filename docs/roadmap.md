@@ -47,8 +47,8 @@ is one text file written whole.
    the file. Done when 10,000 copies of a chair cost one chair. Unlocks
    instancing, asset libraries, comparing two versions of a scene. Here so
    far: lasting ids, linked copies, and files, glTF exports and large traced renders
-   that hold a shared mesh once, and a window that draws like objects together.
-   There are no collections.
+   that hold a shared mesh once, a window that draws like objects together, and
+   collections. There are no asset libraries.
 3. **A graph that works out only what changed.** Modifiers, constraints,
    drivers, simulations and nodes as one kind of thing. A lathe or a boolean
    stays adjustable after it is made.

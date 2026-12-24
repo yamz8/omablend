@@ -425,5 +425,15 @@
   "Shares its material with %n others.": {
     "one": "Shares its material with %n other.",
     "other": "Shares its material with %n others."
-  }
+  },
+  "%1: collection %2 has no valid %3.": "%1: collection %2 has no valid %3.",
+  "Collection": "Collection",
+  "Put the selection in a collection": "Put the selection in a collection",
+  "New collection": "New collection",
+  "No collection": "No collection",
+  "Put in a collection": "Put in a collection",
+  "Rename": "Rename",
+  "New collection inside": "New collection inside",
+  "Remove, keeping what is in it": "Remove, keeping what is in it",
+  "Remove with everything in it": "Remove with everything in it"
 }

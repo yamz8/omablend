@@ -79,6 +79,15 @@ every object is already where it is. A parent that isn't in the list, an
 object its own parent, or parents that loop back make the file fail to
 check. Leave it out for an object with no parent.
 
+A scene may keep its objects in collections, named groups that can hold
+others: `"collections": [{"id": "h7", "name": "House"}, {"id": "k2", "name":
+"Kitchen", "parent": "h7"}]` beside `objects`, and `"collection": "k2"` on an
+object, which is in one at most. A collection with `"visible": false` hides
+everything in it, whatever each object says of itself. An id used twice, a
+parent or a collection that isn't there, or collections that loop back make
+the file fail to check. Prefer the operation `collection`, which sees to the
+ids.
+
 An object's material is six more optional fields, each left out for its
 default:
 
@@ -487,14 +496,16 @@ You may write or edit the file directly. Then:
    `evaluated` (`vertices` and `faces` with the modifiers applied, and `cut`
    when a limit stopped the copies or the levels), its own `vertices` and `faces` being
    the mesh's before them; a child
-   with `parent`, its parent's place in the list; an animated object with
+   with `parent`, its parent's place in the list; one in a collection with
+   `collection`, its id in `collections`; an animated object with
    `tracks` (each `channel`, its number of `keys`, and the `first` and
    `last` keyed frames); and the scene's `render` settings and `animation`
    (`first`, `last`, `fps`, how many objects are animated as
    `animatedObjects`, and all their `keys`). Objects are listed at rest. A
    problem names the object by its number, counting from 1.
 2. Export it when asked: `omablend export scene.omablend <out> --json`, the
-   format named by the output's extension:
+   format named by the output's extension, and `--collection Name` for what is
+   in one collection alone:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
      colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
@@ -599,7 +610,8 @@ accepted.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
-`"objects": [...]` takes several. Later operations can name what earlier
+`"objects": [...]` takes several, and `{"collection": "Kitchen"}` in that
+list is every object in a collection and in those in it. Later operations can name what earlier
 ones added.
 
 Build a table from nothing:
@@ -625,12 +637,12 @@ degrees):
   [x, y, z]), `color`, `metallic`, `roughness`, `emission`, `shading`,
   `visible`, `strength` (or `brightness`: see "Lighting that works the first
   time"), `angle`, `shadows`, `fov`, `active`, `focus` and `blur` (see
-  "Depth of field"), `parent`,
+  "Depth of field"), `parent`, `collection`,
   `modifiers` (a list, as in the file), and `mesh` ({"vertices", "faces"})
   for kind mesh. Meshes start at [0, 0, 0], centred; lights and cameras start
   where the window puts them.
 - `set`: the same fields on `object` or `objects`, plus `name`, `parent`
-  (null to unlink), and the relative `move` [dx, dy, dz], `rotate`
+  (null to unlink), `collection` (null to take out), and the relative `move` [dx, dy, dz], `rotate`
   [dx, dy, dz] and `scaleBy` (a number or [x, y, z]).
 - Placing, on `add` or `set`: `lookAt` (a point or an object; turns it so -Z
   faces there, to aim cameras and lights), `restOn` (an object; moves it
@@ -671,7 +683,7 @@ degrees):
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: `file` (.glb, .gltf or .obj, relative to the scene's folder),
-  `position`, `rotation`, `scale` (one number), `name`, `parent`. The result's
+  `position`, `rotation`, `scale` (one number), `name`, `parent`, `collection`. The result's
   `leftOut` says what didn't come in (textures, skins, animation).
 - `remove`: `object(s)`. Children go to their parent.
 - `duplicate`: `object(s)`, `offset` (copy i is moved i × offset), `count` (to
@@ -686,6 +698,14 @@ degrees):
   mesh of its own.
 - `parent`: `object(s)` and `parent`. `unparent`: `object(s)`. Nothing
   moves; moving the parent then carries its children.
+- `collection`: `name` makes a collection, or takes the one there is; `in`
+  puts it in another (`null` for none), `objects` puts objects in it,
+  `visible` hides or shows all in it, `rename` renames it. `"remove": true`
+  removes it and leaves what is in it to the one it was in;
+  `"removeObjects": true` takes that away too. Where two have one name, say
+  which by its path: `"House / Kitchen"`. Group anything over a dozen
+  objects: the person finds their way in the list, and you can then change,
+  hide, look at and export a part of the scene by its name.
 - `modifier`: add one with `type` and its fields (mirror `axes`; array
   `count`, `offset`; subdivision `levels`); change one with `index` (-1 is
   the last) and `enabled`, `axes`, `count`, `offset` or `levels`; or `index`
@@ -739,7 +759,9 @@ Run it after every change and read it before rendering:
   `misses`. This is the camera's frustum only, not what hides what.
 
 `--frame N` describes an animated scene at that frame. `--object Name`
-(repeatable; an index or a name) narrows the list. `--json` gives the same
+(repeatable; an index or a name) narrows the list, and `--collection Name`
+narrows it to what is in one. An object "hidden by its collection" shows
+again when the collection does. `--json` gives the same
 data with stable keys; it is long, so prefer the text, or `--json --object`.
 
 ### omablend look
@@ -759,7 +781,8 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
   neighbours separate; only the camera tile shows true colours.
 - An object hidden behind an identical one (a leg behind a leg) shows only
   from the other side or in a close-up: `--object <ref>` (repeatable) frames
-  the views on those objects, and `--views front,right,back,left,persp`
+  the views on those objects, `--collection <name>` on what is in one, and
+  `--views front,right,back,left,persp`
   chooses the sides.
 - `--json` says where each tile and label is, and each orthographic tile's
   `unitsPerPixel`, to turn a pixel into scene units.

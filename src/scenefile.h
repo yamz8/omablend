@@ -170,6 +170,19 @@
 //
 // A mesh written in the object itself is read as before, and is the
 // object's own. A mesh or a material no object names isn't kept.
+//
+// Collections (see collections.h) are at the root, each with an id and a
+// name, the id of the one it is in if it is in one, and "visible": false if
+// it is hidden. An object names the one it is in:
+//
+//   "objects": [{"id": "k7m2xq9d", "name": "Chair", "collection": "h3dn8rwa", ...}],
+//   "collections": [{"id": "p6vk2jtc", "name": "House"},
+//                   {"id": "h3dn8rwa", "name": "Kitchen", "parent": "p6vk2jtc", "visible": false}]
+//
+// Two with one id, one in itself, or an object or a collection in one that
+// isn't there make the file fail to open. Only a scene that has some writes
+// them, so this needed no new version: an older Omablend keeps the fields as
+// ones it doesn't know, and shows everything.
 constexpr int sceneVersion = 3;
 
 // The scene's "environment" (see environment.h) sits at the root too,
@@ -179,7 +192,8 @@ constexpr int sceneVersion = 3;
 // tells whether it differs from what was saved. An environment image is
 // written relative to folder, the file's, when one is given.
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render = {},
-                       const Timing &timing = {}, const QString &folder = {}, const QJsonObject &extra = {});
+                       const Timing &timing = {}, const QString &folder = {}, const QJsonObject &extra = {},
+                       const Collections &collections = {});
 
 // Reads a scene into objects (ids from 1 in list order) and returns true, or
 // returns false with what was wrong in error, its file argument left out for
@@ -188,7 +202,7 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
 // is in fileVersion.
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error,
                    RenderSettings *render = nullptr, Timing *timing = nullptr, QJsonObject *extra = nullptr,
-                   int *fileVersion = nullptr);
+                   int *fileVersion = nullptr, Collections *collections = nullptr);
 
 // A field Omablend doesn't know, on an object, in its light or camera, or at
 // the root or in its render or animation settings, never stops a scene

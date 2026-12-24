@@ -31,7 +31,7 @@ ApplicationWindow {
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || properties.materialDragging || addMenu.active || help.active || unsavedDialog.active || diskDialog.active || askDialog.active
+        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || unsavedDialog.active || diskDialog.active || askDialog.active
         || recoveryDialog.active || exportMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -65,6 +65,8 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+U"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.unlinkSelected() }
     Shortcut { sequence: "H"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.hideSelected() }
     Shortcut { sequence: "Alt+H"; enabled: win.idle && !backend.editing; onActivated: backend.showAll() }
+    // Which collection the selection goes in; in edit mode M marks seams.
+    Shortcut { sequence: "M"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: win.openCollectionMenu(null) }
     // The solids: the other selected objects cut out of the active one,
     // joined into it, or only what they share kept.
     readonly property bool combines: idle && !backend.editing && backend.selectedCount > 1
@@ -75,8 +77,8 @@ ApplicationWindow {
     // unlinks the selected objects; each says what it did in the status line.
     Shortcut { sequence: "Ctrl+P"; enabled: win.idle && !backend.editing; onActivated: backend.parentSelectedToActive() }
     Shortcut { sequence: "Alt+P"; enabled: win.idle && !backend.editing; onActivated: backend.clearSelectedParents() }
-    Shortcut { sequence: "Down"; enabled: win.idle; onActivated: backend.selectNext() }
-    Shortcut { sequence: "Up"; enabled: win.idle; onActivated: backend.selectPrevious() }
+    Shortcut { sequence: "Down"; enabled: win.idle; onActivated: objectList.step(1) }
+    Shortcut { sequence: "Up"; enabled: win.idle; onActivated: objectList.step(-1) }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
     Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
@@ -199,6 +201,12 @@ ApplicationWindow {
     function openAddMenu() {
         addPoint = viewport.dropPoint()
         addMenu.openAt(pointerOverView ? viewport.mapToItem(null, pointer.point.position) : null)
+    }
+
+    // Where the selection goes: at a point in the window, else where the
+    // pointer is over the viewport, else in the middle.
+    function openCollectionMenu(point) {
+        collectionMenu.openToMove(point ? point : pointerOverView ? viewport.mapToItem(null, pointer.point.position) : null)
     }
 
     // Unsaved work: `pending` is what to do once the user has answered, and
@@ -471,6 +479,8 @@ ApplicationWindow {
                             Layout.fillHeight: true
                             Layout.minimumHeight: sideColumn.listShare
                             keyHome: viewport
+                            onMenuAsked: point => win.openCollectionMenu(point)
+                            onFolderMenuAsked: (key, point) => collectionMenu.openFor(key, point)
                         }
 
                         Rectangle {
@@ -569,6 +579,14 @@ ApplicationWindow {
         rightToLeft: win.rightToLeft
         onChosen: kind => backend.add(kind, win.addPoint)
         onClosed: viewport.forceActiveFocus()
+    }
+
+    CollectionMenu {
+        id: collectionMenu
+        objectName: "collectionMenu"
+        rightToLeft: win.rightToLeft
+        keyHome: viewport
+        onRenameAsked: key => objectList.rename(key)
     }
 
     ExportMenu {

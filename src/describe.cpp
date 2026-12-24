@@ -563,6 +563,22 @@ const QString supportMethod =
     "a lower level of a one-piece mesh (the seat of a chair made as one piece) reads as floating over it.";
 } // namespace
 
+// Each collection by its path, and what is in it itself.
+QJsonArray collectionsReport(const QVector<SceneObject> &stored, const Collections &collections) {
+    QHash<QString, QJsonArray> inside;
+    for (int row = 0; row < stored.size(); ++row)
+        if (!stored[row].collection.isEmpty())
+            inside[stored[row].collection] << row;
+    const QSet<QString> hidden = hiddenCollections(collections);
+    QJsonArray list;
+    for (const Collection &collection : collections)
+        list << QJsonObject{{"id", collection.key},
+                            {"name", collectionPath(collections, collection.key)},
+                            {"visible", !hidden.contains(collection.key)},
+                            {"objects", inside.value(collection.key)}};
+    return list;
+}
+
 QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timing, int frame, const QString &file,
                           const DescribeOptions &options) {
     const QVector<SceneObject> shown = shownScene(stored, frame);
@@ -700,6 +716,11 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                           {"animated", animated[row]},
                           {"keyFrames", keyFrames},
                           {"restsOn", rests}};
+        if (!object.collection.isEmpty())
+            entry.insert("collection", collectionPath(options.collections, object.collection));
+        // Said, as making the object itself visible wouldn't show it.
+        if (object.withheld)
+            entry.insert("hiddenByCollection", true);
         // How many others change with it when its mesh or its material does.
         if (const int others = meshUsers.value(object.meshId) - 1; others > 0)
             entry.insert("sharesMeshWith", others);
@@ -1095,6 +1116,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                   {"method", relationsMethod},
                                   {"depthMeans", depthMeans}}},
         {"supportMethod", supportMethod},
+        {"collections", collectionsReport(stored, options.collections)},
         {"camera", cameraJson},
         {"lights", lights},
         {"environment", EnvironmentFile::describe(environment)},
@@ -1220,7 +1242,9 @@ QString describeText(const QJsonObject &d) {
         else if (view == "none")
             line += "  out of view";
         if (!o.value("visible").toBool())
-            line += "  hidden";
+            line += o.value("hiddenByCollection").toBool() ? "  hidden by its collection" : "  hidden";
+        if (o.contains("collection"))
+            line += "  in " + o.value("collection").toString();
         if (o.value("parent").isObject())
             line += "  parent " + refText(o.value("parent"));
         if (o.value("animated").toBool()) {

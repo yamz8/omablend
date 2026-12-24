@@ -27,6 +27,8 @@ It does:
 - Multi-selection by click, Shift+click and box; hiding and showing objects;
   undo and redo.
 - Parenting: an object linked to another moves, turns and scales with it.
+- Collections: named groups of objects, one in another, shown as folders and
+  hidden, selected, exported or looked at together.
 - Mirror, Array and Subdivision modifiers, which repeat or smooth a mesh
   without changing it.
 - Materials: colour, metallic, roughness, emission, and flat, smooth or
@@ -76,6 +78,19 @@ moves anything by itself, and removing a parent leaves its children where
 they are. The one limit: scaling a parent unevenly while a child is turned
 against it would shear the child, which an object's scale can't hold, so
 the child is stretched along its own axes instead.
+
+## Collections
+
+`M` puts the selected objects in a collection: a new one, which you name at
+once, or one there is. Collections are the folders in the object list, and
+one can be in another. A click on a folder selects what is in it, its eye
+hides all of it, a double click renames it, and a right click offers a
+collection inside it and removing it, with or without its objects. Drag rows
+into a folder, or below the last row to take them out. An object is in one
+collection at most.
+
+`omablend export scene.omablend chairs.glb --collection Chairs` exports one
+collection, and `describe` and `look` take `--collection` too.
 
 ## Modifiers
 
@@ -150,6 +165,7 @@ edit mode, which holds the frame still.
 | `Alt+A`, `Esc` | Select none |
 | `H` | Hide the selection |
 | `Alt+H` | Show every object |
+| `M` | Put the selection in a collection |
 | `Ctrl+P` | Parent the selection to the active object |
 | `Alt+P` | Clear the selection's parents |
 | `Ctrl+-` / `Ctrl++` / `Ctrl+*` | Cut the others out of the active object / join them into it / keep what they have in common |

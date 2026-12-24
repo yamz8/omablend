@@ -11,6 +11,7 @@
         <file alias="Viewport.qml">Viewport.qml</file>
         <file alias="AddMenu.qml">AddMenu.qml</file>
         <file alias="EditInfo.qml">EditInfo.qml</file>
+        <file alias="CollectionMenu.qml">CollectionMenu.qml</file>
         <file alias="ExportMenu.qml">ExportMenu.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="KeyMarker.qml">KeyMarker.qml</file>

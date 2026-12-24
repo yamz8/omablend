@@ -90,9 +90,9 @@ void Recovery::write() {
                      {"disk", QString::fromLatin1(m_backend->diskHash().toHex())},
                      {"when", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
     m_writing = QThread::create([copy, path = m_copy, objects = m_backend->storedObjects(), render = m_backend->renderSettings(),
-                                 timing = m_backend->timing(), extra = m_backend->extraFields()]() mutable {
+                                 timing = m_backend->timing(), extra = m_backend->extraFields(), collections = m_backend->collections()]() mutable {
         // Image paths stay absolute, as this isn't the scene's folder.
-        copy.insert("scene", QString::fromUtf8(sceneToJson(objects, render, timing, {}, extra)));
+        copy.insert("scene", QString::fromUtf8(sceneToJson(objects, render, timing, {}, extra, collections)));
         QSaveFile file(path);
         file.setDirectWriteFallback(false);
         if (file.open(QIODevice::WriteOnly)) {

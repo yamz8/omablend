@@ -77,14 +77,23 @@ QVector<Pose> shownPoses(const QVector<SceneObject> &objects, double frame) {
 }
 
 QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame) {
-    if (!isAnimated(objects))
-        return objects;
+    const bool withheld = std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.withheld; });
+    if (!isAnimated(objects)) {
+        QVector<SceneObject> shown = objects;
+        for (qsizetype row = 0; withheld && row < shown.size(); ++row)
+            if (std::as_const(shown)[row].withheld)
+                shown[row].visible = false;
+        return shown;
+    }
     const QVector<bool> animated = animatedRows(objects);
     const QVector<Pose> poses = shownPoses(objects, frame);
     QVector<SceneObject> shown = objects;
     for (qsizetype row = 0; row < shown.size(); ++row)
         if (animated[row])
             setPose(&shown[row], poses[row]);
+    for (qsizetype row = 0; withheld && row < shown.size(); ++row)
+        if (std::as_const(shown)[row].withheld)
+            shown[row].visible = false;
     return shown;
 }
 

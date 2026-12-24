@@ -16,6 +16,7 @@
 #include <QVector>
 #include <functional>
 
+#include "collections.h"
 #include "animation.h"
 #include "lights.h"
 #include "meshedit.h"
@@ -102,6 +103,16 @@ struct SceneObject {
     // same in each, and the Backend keeps them so when one is changed. Empty
     // for a light or a camera.
     QString meshId, materialId;
+    // The id of the collection it is in (see collections.h), or empty.
+    QString collection;
+    // Whether that is hidden, by itself or by one it is in, which hides the
+    // object whatever `visible` says. Worked out by withhold(), never saved,
+    // and no part of its content; shownScene() makes `visible` of the two.
+    bool withheld = false;
+    // False for one an export is told to leave out (Backend::exportOnly());
+    // no part of its content either.
+    bool wanted = true;
+    bool isExported() const { return hasMesh() && wanted; }
     // The modifiers on its mesh, first to last (see modifiers.h); only an
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
@@ -128,7 +139,7 @@ struct SceneObject {
     // share is for sameScene() to compare, as only a whole list says. The parent is
     // an id too, so it compares equal only between objects of one scene.
     bool sameContent(const SceneObject &other) const {
-        return parent == other.parent && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
+        return parent == other.parent && collection == other.collection && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
@@ -191,6 +202,7 @@ struct SceneError {
         RenderSaveFailed, // file, the system's reason
         RenderBusy,
         BadRenderSetting, // file, the setting
+        BadCollection,    // file, collection number, field
         RenderOverScene, // the scene's file name
         ParentLoop,      // file, object number: its parents lead back to it.
         // Modifiers.
@@ -316,6 +328,7 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(int firstFrame READ firstFrame WRITE setFirstFrame NOTIFY timingChanged)
     Q_PROPERTY(int lastFrame READ lastFrame WRITE setLastFrame NOTIFY timingChanged)
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY timingChanged)
+    Q_PROPERTY(QVariantList collections READ collectionList NOTIFY collectionsChanged)
     // Playback, the view's too: the frame follows the wall clock at fps,
     // from the frame it started at, and at the last frame goes round to the
     // first with loop or else stops there. Starting outside the range, or
@@ -692,6 +705,8 @@ public:
     void takeFrom(const Backend &other, int operations);
     // Whether a transform or a slider is being dragged out.
     bool dragging() const { return !m_dragIds.isEmpty(); }
+    // Has the exports hold only these. What moves them still does.
+    void exportOnly(const QSet<int> &ids);
     Q_INVOKABLE bool exportObj(const QString &path);
     // glTF as one binary .glb, and binary STL; see gltfexport.h and
     // stlexport.h. Like exportObj, never over the scene's own file.
@@ -797,6 +812,27 @@ public:
     void setCurrentFrame(int frame);
     Timing timing() const { return m_timing; }
     void setTiming(const Timing &timing);
+
+    // Collections (see collections.h), each named by its lasting id; the
+    // empty id is none, the scene itself. Every change is one step.
+    const Collections &collections() const { return m_collections; }
+    // For the views: {key, name, depth, visible (its own), shown}, each
+    // after the one it is in, those in one by name.
+    QVariantList collectionList() const;
+    // The new one's id, or empty if the parent isn't there.
+    Q_INVOKABLE QString addCollection(const QString &name = {}, const QString &parent = {});
+    Q_INVOKABLE void renameCollection(const QString &key, const QString &name);
+    Q_INVOKABLE void setCollectionVisible(const QString &key, bool visible);
+    // Puts one in another; false for one that is in it, or itself.
+    Q_INVOKABLE bool moveCollection(const QString &key, const QString &parent);
+    // What is in it goes to the one it was in, or with objects, away too.
+    Q_INVOKABLE void removeCollection(const QString &key, bool objects = false);
+    Q_INVOKABLE void setCollection(const QList<int> &ids, const QString &key);
+    Q_INVOKABLE void selectCollection(const QString &key, bool add = false);
+    // The objects in it and in those in it, in list order.
+    QList<int> collectionObjects(const QString &key) const;
+    // Puts the selection in a new one, in the one all of it is in; its id.
+    Q_INVOKABLE QString collectSelected(const QString &name = {});
     int firstFrame() const { return m_timing.first; }
     int lastFrame() const { return m_timing.last; }
     int fps() const { return m_timing.fps; }
@@ -908,6 +944,7 @@ signals:
     void savingRenderChanged();
     void currentFrameChanged();
     void timingChanged();
+    void collectionsChanged();
     void playingChanged();
     void loopChanged();
     void keysChanged();
@@ -926,6 +963,7 @@ private:
         QSet<int> selectedIds;
         RenderSettings render;
         Timing timing;
+        Collections collections;
     };
 
     const SceneIndex &known() const;
@@ -964,8 +1002,9 @@ private:
     enum class FileNotice { None, Reloaded, EditedLive, LeftOut, KeptOld };
     void setFileNotice(FileNotice kind, int operations = 0);
     void startScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                    const QJsonObject &extra, const QString &path);
-    void takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing);
+                    const Collections &collections, const QJsonObject &extra, const QString &path);
+    void takeScene(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
+                   const Collections &collections);
     QVector<int> matchingIds(const QVector<SceneObject> &objects);
     void keepIds(QVector<SceneObject> *objects) const;
     bool writeTo(const QString &path, bool overwrite);
@@ -982,6 +1021,9 @@ private:
     void resetAnnounced();
     void updateKeys();
     void restoreTiming(const Timing &timing);
+    void restoreCollections(const Collections &collections);
+    // Makes a change to the collections one step.
+    void setCollections(const Collections &collections);
     void anchorPlayback();
     qint64 now() const;
     void notifyChildren(int id);
@@ -1119,6 +1161,10 @@ private:
 
     Timing m_timing;
     Timing m_savedTiming;
+    Collections m_collections;
+    Collections m_savedCollections;
+    // Whether any object may be hidden by its collection.
+    bool m_anyWithheld = false;
     int m_frame = 1;
     bool m_playing = false;
     bool m_loop = true;
@@ -1141,6 +1187,8 @@ private:
     QVector<SceneObject> m_announced;
     bool m_announcedValid = false;
     bool m_announcing = false;
+    // Whether the shown objects are just those last told of.
+    mutable bool m_announcedAll = false;
 
     // The keys as last told of, to notify only on a change.
     QVector<QVector<Track>> m_seenTracks;

@@ -245,6 +245,8 @@ int check(const QStringList &arguments) {
             }
             if (parents[row] >= 0)
                 entry.insert("parent", parents[row]);
+            if (!object.collection.isEmpty())
+                entry.insert("collection", object.collection);
             if (!object.tracks.isEmpty())
                 entry.insert("tracks", tracksJson(object.tracks));
             objects << entry;
@@ -253,6 +255,7 @@ int check(const QStringList &arguments) {
                {"file", backend.filePath()},
                {"version", sceneVersion},
                {"objects", objects},
+               {"collections", collectionsToJson(backend.collections())},
                {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields()))},
                {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
@@ -338,6 +341,10 @@ int check(const QStringList &arguments) {
         }
         if (!object.visible)
             line += "  hidden";
+        else if (object.withheld)
+            line += "  hidden by its collection";
+        if (!object.collection.isEmpty())
+            line += "  in " + collectionPath(backend.collections(), object.collection);
         if (!object.tracks.isEmpty())
             line += "  keys " + tracksText(object.tracks);
         if (parents[row] >= 0)
@@ -362,6 +369,7 @@ int exportScene(const QStringList &arguments) {
                     "frame over the scene's range; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb or .stl", "<out>");
+    command.parser.addOption({"collection", "Export only what is in this collection, by name (repeatable)", "name"});
     command.json();
     command.parser.process(arguments);
     const QString output = command.argument(2);
@@ -372,6 +380,22 @@ int exportScene(const QStringList &arguments) {
     if (!command.load(backend))
         return 1;
     QDir().mkpath(QFileInfo(output).absolutePath());
+    if (command.parser.isSet("collection")) {
+        QSet<int> ids;
+        for (const QString &reference : command.parser.values("collection")) {
+            QString error;
+            const QString key = resolveCollection(backend.collections(), reference, &error);
+            if (key.isEmpty()) {
+                error = "--collection: " + error + ".";
+                if (command.parser.isSet("json"))
+                    print({{"ok", false}, {"file", backend.filePath()}, {"error", error}});
+                return fail(error);
+            }
+            for (int id : backend.collectionObjects(key))
+                ids << id;
+        }
+        backend.exportOnly(ids);
+    }
     // Lights and cameras aren't exported, so they aren't counted.
     const QVector<SceneObject> exported = meshObjects(backend.objects());
     // The environment has no place in these formats; one that isn't the

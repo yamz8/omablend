@@ -425,5 +425,15 @@
   "Shares its material with %n others.": {
     "one": "Deler materiale med %n anden.",
     "other": "Deler materiale med %n andre."
-  }
+  },
+  "%1: collection %2 has no valid %3.": "%1: samling %2 har ingen gyldig %3.",
+  "Collection": "Samling",
+  "Put the selection in a collection": "Læg det markerede i en samling",
+  "New collection": "Ny samling",
+  "No collection": "Ingen samling",
+  "Put in a collection": "Læg i en samling",
+  "Rename": "Omdøb",
+  "New collection inside": "Ny samling heri",
+  "Remove, keeping what is in it": "Fjern, men behold indholdet",
+  "Remove with everything in it": "Fjern med alt indhold"
 }

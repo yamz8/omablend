@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Omablend 1.0
 
 // The scene's objects, one row each: a mark for its kind, its name, and an
 // eye that hides or shows it. Every selected row is highlighted, and the
@@ -7,6 +8,10 @@ import QtQuick.Controls
 // object; Shift+click or Ctrl+click adds or removes one. A child of another
 // object has a quiet hook before its name. A hidden object's
 // row is dimmed, and stays selectable. An empty scene says how to start one.
+//
+// Collections are folders. The arrow opens and closes one, a click selects
+// what is in it, a double click names it, its eye hides all in it, and rows
+// are dragged into it, or out of it onto what is in none.
 ListView {
     id: list
 
@@ -14,17 +19,76 @@ ListView {
 
     clip: true
     spacing: 2
-    model: backend
+    model: ObjectTree {
+        id: tree
+        scene: backend
+    }
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
 
     // The properties below take the height a light's, or a camera's and the
     // render's, need once it is selected, after the row has come into view:
     // it is brought back as the list shrinks.
-    property int activeRow: -1
+    readonly property int activeRow: tree.activeRow
+    onActiveRowChanged: if (activeRow >= 0) positionViewAtIndex(activeRow, ListView.Contain)
     onHeightChanged: {
         if (backend.selectedId >= 0 && activeRow >= 0 && activeRow < count)
             positionViewAtIndex(activeRow, ListView.Contain)
+    }
+
+    signal menuAsked(point at)
+    signal folderMenuAsked(string key, point at)
+
+    function step(by) { tree.step(by) }
+
+    // The folder being named, or "".
+    property string renaming: ""
+    function rename(key) {
+        const at = tree.reveal(key)
+        if (at < 0)
+            return
+        positionViewAtIndex(at, ListView.Contain)
+        renaming = key
+    }
+
+    // What is dragged to a folder: objects by id, or one folder by key.
+    property var carriedIds: []
+    property string carriedKey: ""
+    readonly property bool carrying: carriedIds.length > 0 || carriedKey !== ""
+    // The folder it would go in, "" for none; null while over nothing.
+    property var target: null
+    property real carryY: 0
+    function aim(y) {
+        carryY = y
+        const over = y >= 0 && y <= height ? itemAt(width / 2, y + contentY) : null
+        // Below the last row is outside every folder, and so is just past
+        // the end of a list that has no room left under it.
+        const past = y > contentHeight - (contentY - originY) && y < height + 48
+        target = over ? over.itemKey : past ? "" : target !== null && y >= 0 && y <= height ? target : null
+    }
+    function drop() {
+        const key = target
+        if (key !== null && carriedKey !== "")
+            backend.moveCollection(carriedKey, key)
+        else if (key !== null)
+            backend.setCollection(carriedIds, key)
+        letGo()
+    }
+    function letGo() {
+        carriedIds = []
+        carriedKey = ""
+        target = null
+    }
+    // Held near an edge, the list goes on past it.
+    Timer {
+        interval: 16
+        repeat: true
+        running: list.carrying && list.contentHeight > list.height && (list.carryY < 20 || list.carryY > list.height - 20)
+        onTriggered: {
+            const by = list.carryY < 20 ? -6 : 6
+            list.contentY = Math.max(list.originY, Math.min(list.contentY + by, list.originY + list.contentHeight - list.height))
+            list.aim(list.carryY)
+        }
     }
 
     delegate: Rectangle {
@@ -37,18 +101,24 @@ ListView {
         required property bool itemActive
         required property bool itemVisible
         required property int itemParent
+        required property int itemDepth
+        required property string itemKey
+        required property bool itemOpen
+        required property int itemCount
+        required property bool itemWithheld
 
+        readonly property bool folder: itemKind === "collection"
+        readonly property bool shows: itemVisible && !itemWithheld
+        readonly property bool targeted: folder && list.carrying && list.target === itemKey && list.carriedKey !== itemKey
+        // Deep ones stop going further in, so a name has room.
+        readonly property real indent: Math.min(itemDepth, 6) * 14
         objectName: "row" + index
         width: list.width
         height: 32
         radius: Math.min(4, theme.radius)
+        border.width: targeted ? 1 : 0
+        border.color: theme.accent
         color: itemSelected ? theme.colors.selection : hover.hovered ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06) : "transparent"
-
-        // The active row stays in view when the arrows walk past the bottom.
-        onItemActiveChanged: if (itemActive) {
-            list.activeRow = index
-            list.positionViewAtIndex(index, ListView.Contain)
-        }
 
         // A bar on the leading edge marks the active object in the accent,
         // which mirroring moves to the right in a right-to-left language.
@@ -62,14 +132,34 @@ ListView {
             visible: row.itemActive
             color: theme.accent
         }
+        // The folder's arrow, above the row's own click.
+        Label {
+            id: arrow
+            objectName: "arrow" + row.index
+            z: 1
+            visible: row.folder
+            x: LayoutMirroring.enabled ? row.width - width - row.indent : row.indent
+            width: 20
+            height: parent.height
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: row.itemOpen ? "▾" : LayoutMirroring.enabled ? "◂" : "▸"
+            color: theme.foreground
+            opacity: 0.6
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: tree.toggle(row.itemKey)
+            }
+        }
         KindMark {
             id: mark
             anchors.left: parent.left
-            anchors.leftMargin: 16
+            anchors.leftMargin: row.indent + (row.folder ? 20 : 16)
             anchors.verticalCenter: parent.verticalCenter
             kind: row.itemKind
             color: row.itemActive ? theme.accent : theme.foreground
-            opacity: row.itemVisible ? 1 : 0.4
+            opacity: row.shows ? 1 : 0.4
         }
         // A child has a small hook before its name; the list keeps the
         // scene's order, so the hook only says that it has a parent.
@@ -87,8 +177,10 @@ ListView {
             opacity: 0.4
         }
         Label {
+            id: name
+            visible: !naming.active
             anchors.left: link.visible ? link.right : mark.right
-            anchors.right: eye.left
+            anchors.right: held.visible ? held.left : eye.left
             anchors.leftMargin: link.visible ? 4 : 10
             anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
@@ -96,7 +188,65 @@ ListView {
             elide: Text.ElideRight
             color: theme.foreground
             font.bold: row.itemActive
-            opacity: row.itemVisible ? 1 : 0.45
+            opacity: row.shows ? 1 : 0.45
+        }
+        Label {
+            id: held
+            visible: row.folder && !naming.active
+            anchors.right: eye.left
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            text: row.itemCount
+            font.pixelSize: 12
+            color: theme.foreground
+            opacity: 0.5
+        }
+        Loader {
+            id: naming
+            z: 1
+            anchors.left: mark.right
+            anchors.right: eye.left
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            active: row.folder && list.renaming === row.itemKey
+            sourceComponent: Rectangle {
+                implicitHeight: 24
+                radius: Math.min(4, theme.radius)
+                color: theme.background
+                border.color: theme.accent
+                TextInput {
+                    id: input
+                    objectName: "folderName"
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    clip: true
+                    text: row.itemName
+                    color: theme.foreground
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
+                    selectByMouse: true
+                    font: name.font
+                    // Once: leaving the field, as Return does too, ends it.
+                    function end(keep) {
+                        if (list.renaming !== row.itemKey)
+                            return
+                        const key = row.itemKey, typed = text
+                        list.renaming = ""
+                        if (list.keyHome)
+                            list.keyHome.forceActiveFocus()
+                        if (keep)
+                            backend.renameCollection(key, typed)
+                    }
+                    Component.onCompleted: {
+                        forceActiveFocus()
+                        selectAll()
+                    }
+                    onAccepted: end(true)
+                    onActiveFocusChanged: if (!activeFocus) end(true)
+                    Keys.onEscapePressed: end(false)
+                }
+            }
         }
 
         HoverHandler {
@@ -105,12 +255,49 @@ ListView {
         }
         MouseArea {
             anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            // With no folder to drag to, a drag scrolls the list.
+            preventStealing: backend.collections.length > 0
+            property real pressedAt: 0
+            onPressed: (mouse) => pressedAt = mouse.y
+            onPositionChanged: (mouse) => {
+                if (!(pressedButtons & Qt.LeftButton) || !preventStealing)
+                    return
+                if (!list.carrying && Math.abs(mouse.y - pressedAt) > 10) {
+                    if (row.folder)
+                        list.carriedKey = row.itemKey
+                    else
+                        list.carriedIds = row.itemSelected ? backend.selectedIds : [row.itemId]
+                }
+                if (list.carrying)
+                    list.aim(mapToItem(list, mouse.x, mouse.y).y)
+            }
+            onReleased: if (list.carrying) { list.drop(); dropped = true }
+            onCanceled: list.letGo()
+            // A drag ends with a click on the row it began on.
+            property bool dropped: false
+            onDoubleClicked: if (row.folder) list.rename(row.itemKey)
             onClicked: (mouse) => {
+                if (dropped) {
+                    dropped = false
+                    return
+                }
                 // A click in the list ends any typing, so the window's keys
                 // work on what was clicked.
                 if (list.keyHome)
                     list.keyHome.forceActiveFocus()
-                if (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
+                const adds = mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)
+                if (mouse.button === Qt.RightButton) {
+                    if (!row.folder && !row.itemSelected)
+                        backend.select(row.itemId)
+                    const at = mapToItem(null, mouse.x, mouse.y)
+                    if (row.folder)
+                        list.folderMenuAsked(row.itemKey, at)
+                    else if (!backend.editing)
+                        list.menuAsked(at)
+                } else if (row.folder)
+                    backend.selectCollection(row.itemKey, !!adds)
+                else if (adds)
                     backend.toggleSelected(row.itemId)
                 else
                     backend.select(row.itemId)
@@ -135,7 +322,8 @@ ListView {
                 height: 16
                 // Hidden rows always show their shut eye; shown rows only
                 // when hovered or selected, so the list stays quiet.
-                opacity: !row.itemVisible ? 0.7 : (hover.hovered || row.itemSelected) ? 0.7 : 0.25
+                // A row its collection hides has no say while it does.
+                opacity: row.itemWithheld ? 0.25 : !row.itemVisible ? 0.7 : (hover.hovered || row.itemSelected) ? 0.7 : 0.25
                 readonly property bool open: row.itemVisible
                 readonly property color ink: theme.foreground
                 onOpenChanged: requestPaint()
@@ -171,14 +359,30 @@ ListView {
             }
             MouseArea {
                 anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
+                cursorShape: row.itemWithheld ? Qt.ArrowCursor : Qt.PointingHandCursor
                 onClicked: {
                     if (list.keyHome)
                         list.keyHome.forceActiveFocus()
-                    backend.setVisible(row.itemId, !row.itemVisible)
+                    if (row.itemWithheld)
+                        return
+                    if (row.folder)
+                        backend.setCollectionVisible(row.itemKey, !row.itemVisible)
+                    else
+                        backend.setVisible(row.itemId, !row.itemVisible)
                 }
             }
         }
+    }
+
+    // Dropped now, what is dragged would be in no folder.
+    Rectangle {
+        objectName: "outside"
+        z: 2
+        visible: list.carrying && list.target === ""
+        y: Math.min(list.height, list.contentHeight - (list.contentY - list.originY)) - 2
+        width: parent.width
+        height: 2
+        color: theme.accent
     }
 
     Label {

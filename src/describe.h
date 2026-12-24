@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include "collections.h"
 #include "animation.h"
 #include "environment.h"
 
@@ -49,6 +50,8 @@ struct DescribeOptions {
     // A sentence for each field of the file that does nothing (see
     // scenefile.h), each a warning.
     QStringList unknownFields;
+    // The scene's collections, listed with their objects.
+    Collections collections;
 };
 
 // The scene described at the frame, as `describe --json` prints it. file is
