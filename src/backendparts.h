@@ -14,12 +14,9 @@ namespace backendparts {
 inline const QList<int> shownRoles{Backend::PositionRole, Backend::RotationRole, Backend::ScaleRole,
                             Backend::ColorRole,    Backend::VisibleRole,  Backend::MetallicRole,
                             Backend::RoughnessRole, Backend::EmissionRole, Backend::StrengthRole,
-                            Backend::FieldOfViewRole, Backend::OutlinedRole};
+                            Backend::FieldOfViewRole, Backend::OutlinedRole, Backend::ActiveCameraRole};
 
 bool sameShown(const SceneObject &a, const SceneObject &b);
-
-// The ease a key set at the frame keeps: that of the key there, or smooth.
-Ease easeAt(const QVector<Track> &tracks, Channel channel, int frame);
 
 // One channel of a stored object set to a value given as shown: a key at
 // the frame when the object has a track of the channel, else the rest value
@@ -48,10 +45,16 @@ void takeMaterial(SceneObject *object, const SceneObject &from);
 // scene, so a keyed channel stays where its keys put it.
 void carryDescendants(QVector<SceneObject> *scene, const QVector<SceneObject> &from, const QSet<int> &placed);
 
+// Where a turn being placed came from, which says how a key is to have it.
+enum class Turns {
+    Typed,   // As given, whole turns and all.
+    Dragged, // Nearest what the track shows at the frame.
+    Aimed,   // Worked out, as looking at something is: the shortest way from
+             // the key before and to the key after (see turnAmongKeys()).
+};
+
 // The stored scene with objects put where placements say they are shown at
-// the frame, worked out from `start`, and their descendants carried. typed
-// says the numbers were typed, which a key keeps as they are when nothing
-// carries the object; a drag's turns are keyed nearest the track's own.
+// the frame, worked out from `start`, and their descendants carried.
 //
 // With nothing animated this is the scene as it always was: each placed
 // object at its placement (a light or a camera keeping its scale) and its
@@ -63,6 +66,6 @@ void carryDescendants(QVector<SceneObject> *scene, const QVector<SceneObject> &f
 // rest pose (see Backend::setTransform()), and only rest moves carry
 // descendants (see carryDescendants()).
 QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
-                                  int frame, bool typed);
+                                  int frame, Turns turns);
 
 } // namespace backendparts

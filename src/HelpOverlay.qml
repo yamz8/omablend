@@ -142,6 +142,7 @@ Popup {
             keys: [
                 { keys: "I", action: qsTr("Key the selection's position, rotation and scale") },
                 { keys: "Alt+I", action: qsTr("Remove the selection's keys at this frame") },
+                { keys: "Shift+I", action: qsTr("Retime: move, slow or speed up keys") },
                 { keys: "P", action: qsTr("Play or pause") },
                 { keys: "←  →", action: qsTr("The frame before or after") },
                 { keys: "Shift+←  →", action: qsTr("The key before or after") },

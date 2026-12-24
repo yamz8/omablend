@@ -110,12 +110,18 @@ QStringList stageText(const QJsonObject &d) {
                      .arg(animation.value("last").toInt())
                      .arg(animation.value("fps").toInt())
                      .arg(animation.value("animatedObjects").toInt());
+    QStringList cuts;
+    for (const QJsonValue &value : animation.value("cuts").toArray())
+        cuts << QString("to %1 at %2").arg(value.toObject().value("camera").toObject().value("name").toString())
+                    .arg(value.toObject().value("frame").toInt());
+    if (!cuts.isEmpty())
+        lines << "cuts " + cuts.join(", ");
     return lines;
 }
 
 } // namespace describing
 
-QString describeText(const QJsonObject &d, const QSet<QString> &quiet) {
+QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accepted) {
     const auto isQuiet = [&](const QString &kind, int a, const QJsonValue &b) {
         const int other = b.isObject() ? b.toObject().value("index").toInt() : -1;
         return quiet.contains(QString("%1 %2 %3").arg(kind).arg(std::min(a, other)).arg(std::max(a, other)));
@@ -200,6 +206,13 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet) {
             for (const QJsonValue &f : o.value("keyFrames").toArray())
                 frames << QString::number(f.toInt());
             line += frames.isEmpty() ? QString("  moves with its parent") : "  keys at " + frames.join(", ");
+            QStringList eases;
+            for (const QJsonValue &track : o.value("tracks").toArray())
+                for (const QJsonValue &ease : track.toObject().value("eases").toArray())
+                    if (!eases.contains(ease.toString()))
+                        eases << ease.toString();
+            if (!eases.isEmpty())
+                line += " (" + eases.join(", ") + ")";
         }
         lines << line;
         // The second line: what it is made of, when it isn't one piece.
@@ -262,6 +275,15 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet) {
                     if (mod.contains("trouble"))
                         text += " (does nothing: " + mod.value("trouble").toString() + ")";
                 }
+                else if (text == "recipe") {
+                    QStringList given;
+                    const QJsonObject inputs = mod.value("inputs").toObject();
+                    for (auto it = inputs.begin(); it != inputs.end(); ++it)
+                        given << it.key() + ' ' + (it.value().isDouble() ? QString::number(it.value().toDouble()) : it.value().isNull() ? QString("none") : refText(it.value()));
+                    text += QString(" \"%1\" (%2)").arg(mod.value("recipe").toString(), given.join(", "));
+                    if (mod.contains("trouble"))
+                        text += " (does nothing: " + mod.value("trouble").toString() + ")";
+                }
                 else if (text == "mirror") {
                     const QJsonArray axes = mod.value("axes").toArray();
                     for (int a = 0; a < 3; ++a)
@@ -298,7 +320,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet) {
             const QJsonObject o = value.toObject();
             if (isQuiet("overlaps", o.value("a").toObject().value("index").toInt(), o.value("b")))
                 continue;
-            lines << QString("overlap  %1 and %2, %3 deep").arg(refText(o.value("a")), refText(o.value("b")), num(o.value("depth").toDouble()));
+            lines << QString("overlap  %1 and %2, %3 deep%4").arg(refText(o.value("a")), refText(o.value("b")), num(o.value("depth").toDouble()),
+                                                                  o.contains("madeWith") ? ", one made with the other" : "");
         }
         for (const QJsonValue &value : touching) {
             const QJsonObject o = value.toObject();
@@ -351,7 +374,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet) {
     for (const QJsonValue &value : d.value("warnings").toArray())
         if (const QString message = value.toObject().value("message").toString(); !quiet.contains(message))
             lines << "warning: " + message;
-    if (!quiet.isEmpty())
-        lines << QString("%1 accepted by the scene's rules  (--list accepted)").arg(quiet.size());
+    if (accepted)
+        lines << QString("%1 accepted by the scene's rules  (--list accepted)").arg(accepted);
     return lines.join('\n');
 }

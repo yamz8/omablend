@@ -170,6 +170,55 @@ private slots:
         QCOMPARE(worst(backend).size(), 1);
     }
 
+    // What is sunk into a thing overlaps it too: one case, told once, however
+    // many ways the description says it.
+    void theCountIsOfCases() {
+        Backend backend;
+        QCOMPARE(run(backend, room), QString());
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Sunk', 'scale': [0.3, 0.3, 0.3], 'position': [0.3, 1.1, 0.3]}]"), QString());
+        const SceneReading before = read(backend);
+        QVERIFY(std::any_of(before.findings.cbegin(), before.findings.cend(), [](const Finding &one) { return one.kind == "sunk" && one.b >= 0; }));
+        QCOMPARE(run(backend, "[{'op': 'rule', 'rule': 'accept', 'what': 'overlaps'}]"), QString());
+        const SceneReading after = read(backend);
+        const int cases = int(backend.rules().first().cases.size());
+        QVERIFY(cases > 0);
+        QCOMPARE(acceptedCases(after), cases);
+        QCOMPARE(int(listText("accepted", described(backend), after).split('\n').size()), cases);
+        QVERIFY(std::none_of(after.findings.cbegin(), after.findings.cend(), [](const Finding &one) { return one.kind == "sunk" && one.b >= 0 && !one.accepted; }));
+    }
+
+    // Beads on a line go through it, and stones are given the ground: meant.
+    void whatARecipeIsGivenIsMeant() {
+        Backend backend;
+        QCOMPARE(run(backend, room), QString());
+        QCOMPARE(run(backend, "[{'op': 'curve', 'name': 'Line', 'points': [[-1, 2, 1], [1, 2, 1]], 'radius': 0.05},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Beads', 'modifiers': [{'type': 'recipe', 'recipe': 'builtin:along_curve', 'inputs': {'curve': 'Line', 'size': 0.2}}]},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Stones', 'modifiers': [{'type': 'recipe', 'recipe': 'builtin:scattered', 'inputs': {'surface': 'Floor', 'count': 9, 'size': 0.1}}]}]"), QString());
+        const QJsonObject description = described(backend);
+        bool said = false;
+        for (const QJsonValue &pair : description.value("relations").toObject().value("overlaps").toArray())
+            said = said || (pair.toObject().value("madeWith").toBool() && pair.toObject().value("b").toObject().value("name").toString() == "Beads");
+        QVERIFY(said);
+        QVERIFY(describeText(description).contains("one made with the other"));
+        const SceneReading reading = read(backend);
+        for (const Finding &one : reading.findings)
+            QVERIFY2(one.kind != "overlaps" || one.weight < worthALook, qPrintable(one.text));
+        // They hang in the air together, which is told once and of both.
+        QCOMPARE(worst(backend).size(), 1);
+        QVERIFY2(worst(backend)[0].contains("but 1 that hangs with it"), qPrintable(worst(backend)[0]));
+    }
+
+    void aRecipeThatCantBeMadeComesFirst() {
+        Backend backend;
+        QCOMPARE(run(backend, room), QString());
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Magnet', 'scale': 0.3, 'position': [2, 0.2, 0]},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Low', 'position': [2, -9, 0]},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Stones', 'position': [-2, 0.5, 0], 'modifiers': [{'type': 'recipe', 'recipe': 'builtin:scattered'}]}]"), QString());
+        const QStringList first = worst(backend);
+        QVERIFY(first.size() > 1);
+        QVERIFY2(first[0].contains("can't be made"), qPrintable(first.join('\n')));
+    }
+
     void nothingToAcceptIsRefused() {
         Backend backend;
         QCOMPARE(run(backend, room), QString());

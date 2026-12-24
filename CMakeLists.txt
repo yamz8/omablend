@@ -63,6 +63,9 @@ qt_add_resources(omablend_core studio_probe PREFIX / BASE src FILES src/studio.k
 # The font a text object has when it names none, so that it is the same everywhere.
 qt_add_resources(omablend_core text_fonts PREFIX / BASE src
   FILES src/fonts/LiberationSans-Regular.ttf src/fonts/LiberationSans-Bold.ttf)
+# The recipes Omablend comes with (see builtinrecipes.h).
+file(GLOB omablend_recipes RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/recipes/*.json)
+qt_add_resources(omablend_core builtin_recipes PREFIX / BASE src FILES ${omablend_recipes})
 
 # cli.qrc carries the agent skill, which only the command line prints.
 add_executable(omablend src/main.cpp src/resources.qrc src/cli.qrc)
@@ -91,6 +94,18 @@ add_executable(scenefile_tests tests/scenefile_tests.cpp)
 target_link_libraries(scenefile_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME scenefile_tests COMMAND scenefile_tests)
 set_tests_properties(scenefile_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Formulas: what they come to, and what is said of one that can't be read.
+add_executable(formula_tests tests/formula_tests.cpp)
+target_link_libraries(formula_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME formula_tests COMMAND formula_tests)
+set_tests_properties(formula_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Recipes: every kind of node, what is said of a wrong one, and the limits.
+add_executable(recipe_tests tests/recipe_tests.cpp)
+target_link_libraries(recipe_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME recipe_tests COMMAND recipe_tests)
+set_tests_properties(recipe_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Curves: the path through their points, the mesh made along it, and both
 # through the file and edits.
@@ -128,6 +143,12 @@ add_executable(groups_tests tests/groups_tests.cpp)
 target_link_libraries(groups_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Recipes as objects wear them, and those Omablend comes with.
+add_executable(wornrecipe_tests tests/wornrecipe_tests.cpp)
+target_link_libraries(wornrecipe_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME wornrecipe_tests COMMAND wornrecipe_tests)
+set_tests_properties(wornrecipe_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Booleans that stay editable: objects cut by, or joined with, others.
 add_executable(cuts_tests tests/cuts_tests.cpp)
@@ -276,7 +297,7 @@ add_dependencies(cli_tests omablend)
 add_test(NAME cli_tests COMMAND cli_tests)
 # The agent's commands, each tested against the built binary and its own
 # functions: edit, describe, look and the traced render.
-foreach(test agentedit_tests describe_tests look_tests pathtrace_tests layers_tests passes_tests livetrace_tests)
+foreach(test agentedit_tests describe_tests look_tests pathtrace_tests layers_tests passes_tests livetrace_tests motion_tests)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_dependencies(${test} omablend)

@@ -38,6 +38,9 @@ struct Finding {
     // How likely it is a mistake, 0 to 100.
     double weight = 0;
     bool accepted = false;
+    // Accepted as an overlap, which this is told another way: one case, and
+    // counted and listed as one.
+    bool retold = false;
     // What it was when it was accepted, when it has changed since.
     std::optional<double> was;
 };
@@ -80,6 +83,9 @@ SceneReading readScene(const QJsonObject &description, const Rules &rules = {}, 
 // The accepted ones, each as its kind and the places it is about ("overlaps 3
 // 7"), or a warning's message.
 QSet<QString> quietOf(const SceneReading &reading);
+
+// How many cases the rules quieten, each once however many ways it is told.
+int acceptedCases(const SceneReading &reading);
 
 // The findings a rule of kind "accept" is to hold, as Rule::cases keeps them:
 // those of its object with all under it, of its collection, or of the scene.

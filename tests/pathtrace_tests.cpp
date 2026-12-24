@@ -342,6 +342,29 @@ private slots:
         QVERIFY2(out.contains("--region"), out.constData());
         QCOMPARE(run({"--traced", "--camera", "Cube"}, &out), 1);
         QCOMPARE(run({"--traced", "--camera", "Nobody"}, &out), 1);
+        // The camera named is the one, whatever the scene cuts to, for the
+        // frames of a list as well; without it the cuts are followed.
+        QVERIFY(apply(backend, "[{'op': 'scene', 'first': 1, 'last': 20}, {'op': 'add', 'kind': 'camera', 'name': 'Top', 'position': [0, 4, 0.1], 'lookAt': [0, 0, 0]},"
+                               " {'op': 'key', 'object': 'Side', 'channel': 'active', 'frame': 1}, {'op': 'key', 'object': 'Top', 'channel': 'active', 'frame': 10}]"));
+        QVERIFY(backend.save());
+        const QString second = m_folder.filePath("cube-0012.png");
+        QCOMPARE(run({"--traced", "--samples", "4", "--frames", "2,12", "--region", "0.25,0,0.25,0.5"}, &out), 0);
+        QJsonObject cut = QJsonDocument::fromJson(out.left(out.lastIndexOf('}') + 1)).object();
+        QCOMPARE(cut.value("cameras").toArray(), (QJsonArray{"Side", "Top"}));
+        QVERIFY(!cut.contains("cutsPassedOver"));
+        QCOMPARE(cut.value("rendered").toArray(), (QJsonArray{2, 12}));
+        QCOMPARE(cut.value("detail").toDouble(), 2.0);
+        QCOMPARE(QImage(second).size(), QSize(32, 48));
+        const QImage fromTop(second);
+        QCOMPARE(run({"--traced", "--samples", "4", "--frames", "2,12", "--region", "0.25,0,0.25,0.5", "--camera", "Side"}, &out), 0);
+        cut = QJsonDocument::fromJson(out.left(out.lastIndexOf('}') + 1)).object();
+        QCOMPARE(cut.value("camera").toString(), QString("Side"));
+        QVERIFY(!cut.contains("cameras"));
+        QCOMPARE(cut.value("cutsPassedOver").toInt(), 2);
+        QCOMPARE(QImage(second), QImage(m_folder.filePath("cube-0002.png")));
+        QVERIFY(QImage(second) != fromTop);
+        QCOMPARE(run({"--traced", "--samples", "4", "--frame", "12"}, &out), 0);
+        QCOMPARE(QJsonDocument::fromJson(out.left(out.lastIndexOf('}') + 1)).object().value("camera").toString(), QString("Top"));
     }
 };
 

@@ -2296,9 +2296,9 @@ private slots:
         QCOMPARE(undoSteps(w.backend), start + 1);
         QVERIFY(w.item("addArray")->hasActiveFocus());
 
-        // On past + Subdivision, then the card's switch, Apply and Remove
-        // to the count.
-        for (int i = 0; i < 5; ++i)
+        // On past + Subdivision and + Recipe, then the card's switch, Apply
+        // and Remove to the count.
+        for (int i = 0; i < 6; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         QCOMPARE(w.text("modifier0Count"), QString("2"));
@@ -2314,7 +2314,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 25; ++i)
+        for (int i = 0; i < 26; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -2327,7 +2327,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 25; ++i)
+        for (int i = 0; i < 26; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -2340,7 +2340,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 28; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2350,7 +2350,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 28; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -2389,6 +2389,45 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void theModifiersSectionMakesARecipe() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1400);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("addRecipe"));
+        QTest::qWait(50);
+        auto modifier = [&] { return w.backend.get(cube).value("modifiers").toList().value(0).toMap(); };
+        const int start = undoSteps(w.backend);
+        // The menu lists what Omablend comes with; the one clicked is worn.
+        w.click(w.item("addRecipe"));
+        auto *menu = w.window->findChild<QObject *>("recipeMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("count").toInt(), 15);
+        QTRY_VERIFY(w.item("recipe_stairs"));
+        w.click(w.item("recipe_stairs"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(modifier().value("type").toString(), QString("recipe"));
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QTRY_VERIFY(w.viewport()->hasActiveFocus());
+
+        // A number typed is one step, and the shape follows.
+        QTRY_VERIFY(w.item("modifier0Input_steps"));
+        QCOMPARE(w.text("modifier0Input_steps"), QString("12"));
+        const int before = w.backend.get(cube).value("evaluatedFaces").toInt();
+        w.click(w.item("modifier0Input_steps"));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("20");
+        w.key(Qt::Key_Return);
+        QVERIFY(w.backend.get(cube).value("evaluatedFaces").toInt() > before);
+        QCOMPARE(w.text("modifier0Input_steps"), QString("20"));
+        QCOMPARE(undoSteps(w.backend), start + 2);
+        // Undone, it is the cube again.
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.backend.get(cube).value("modifiers").toList().isEmpty());
+    }
+
     void theModifiersSectionAddsASubdivision() {
         Flow w;
         QVERIFY(w.load());
@@ -2413,7 +2452,7 @@ private slots:
         // Tab reaches the levels past the add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 25; ++i)
+        for (int i = 0; i < 26; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2427,7 +2466,7 @@ private slots:
         // While typing the window's single keys are dead; Up and Down nudge
         // within 1 to 4, and one Return is one step.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 25; ++i)
+        for (int i = 0; i < 26; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2450,7 +2489,7 @@ private slots:
         // Typed past the top, it is held there, and the same again is no
         // step; Escape puts back what was typed.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 25; ++i)
+        for (int i = 0; i < 26; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("9");
@@ -2458,7 +2497,7 @@ private slots:
         QCOMPARE(modifier(0).value("levels").toInt(), 4);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 25; ++i)
+        for (int i = 0; i < 26; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Down);
         w.key(Qt::Key_Escape);
@@ -3244,6 +3283,54 @@ private slots:
     }
 
     // Animation.
+
+    // Shift+I: everything from the frame shown comes later, or the keys chosen
+    // in the timeline take longer; what can't be done is said where it was asked.
+    void retimingFromTheWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        const int id = w.backend.add("cube", {0, 0.5f, 0});
+        for (int frame : {1, 20, 40})
+            QVERIFY(w.backend.setKeyAt(id, "position", frame, {float(frame), 0, 0}));
+        const auto frames = [&] { return w.backend.keyFrames(); };
+        QObject *dialog = w.window->findChild<QObject *>("retimeDialog");
+        QVERIFY(dialog);
+        w.backend.setCurrentFrame(20);
+        w.key(Qt::Key_I, Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(!w.idle());
+        QCOMPARE(w.text("retimeFrom"), QString("20"));
+        QCOMPARE(w.text("retimeAmount"), QString("12"));
+        w.key(Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(frames(), (QList<int>{1, 20, 32, 52}));
+        QVERIFY(w.window->property("keyMessage").toString().contains("132"));
+        w.backend.undo();
+        QCOMPARE(frames(), (QList<int>{1, 20, 40}));
+        QCOMPARE(w.backend.lastFrame(), 120);
+
+        // Onto a key of its own it stays open and says why.
+        w.click(w.item("timelineRetime"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        w.item("retimeAmount")->setProperty("text", "-19");
+        w.key(Qt::Key_Return);
+        QVERIFY(dialog->property("visible").toBool());
+        QVERIFY2(w.text("retimeProblem").contains("frame 1"), qPrintable(w.text("retimeProblem")));
+        QCOMPARE(frames(), (QList<int>{1, 20, 40}));
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        w.window->setProperty("keySelection", QVariantList{1, 20});
+        w.click(w.item("timelineRetime"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(dialog->property("stretching").toBool());
+        QCOMPARE(w.text("retimeTo"), QString("20"));
+        w.item("retimePercent")->setProperty("text", "200");
+        w.click(w.item("retimeButton"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(frames(), (QList<int>{1, 39, 59}));
+        QVERIFY(w.clean());
+    }
 
     void theTimelineFollowsTheScene() {
         Flow w;

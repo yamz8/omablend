@@ -217,13 +217,13 @@ void bakeScale(Document *document, int node, QHash<QString, int> *made, const QH
 }
 } // namespace
 
-void nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex) {
+QVector<int> nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex) {
     Document document(gltf, bin);
     const int count = int(document.nodes.size());
     const auto nodeOf = [&](int row) { return nodeIndex.isEmpty() ? (row < count ? row : -1) : nodeIndex[row]; };
     const QVector<int> parents = parentRows(objects);
     if (std::none_of(parents.cbegin(), parents.cend(), [](int parent) { return parent >= 0; }))
-        return;
+        return {};
 
     // Every node as it is in the scene, with its keys.
     QVector<Place> places(count);
@@ -249,6 +249,7 @@ void nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &o
     for (int node = 0; node < count; ++node)
         carries[node] = keepsSize(document, keys[node].scale, vectorOf(document.nodes[node].toObject().value("scale"), {1, 1, 1}));
     QVector<int> above(count, -1);
+    QVector<int> rehung;
     bool any = false;
     for (int row = 0; row < objects.size(); ++row) {
         const int node = nodeOf(row);
@@ -261,9 +262,11 @@ void nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &o
             above[node] = nodeOf(up);
             any = true;
         }
+        if (parents[row] >= 0 && up != parents[row])
+            rehung << row;
     }
     if (!any)
-        return;
+        return rehung;
 
     // Each place, and each key, from its parent's. They are read whole before
     // any is written, as a parent's own are changed too.
@@ -391,6 +394,7 @@ void nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &o
         document.animations[document.animations.size() - 1] = animation;
     }
     document.write();
+    return rehung;
 }
 
 void nameMaterials(QJsonObject *gltf) {

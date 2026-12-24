@@ -21,7 +21,10 @@ struct SceneObject;
 // of 1, and its mesh's points are where the scale had put them. One whose
 // scale is animated, or that is hidden for a while (which is a scale of 0, see
 // gltfanim.h), can't be: its children go to the nearest above it that can.
-void nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex = {});
+//
+// Returns the rows of the objects with a node that hangs from another than
+// their own parent's, or from none for want of one.
+QVector<int> nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex = {});
 
 // Names each material after what wears it: the object, or what the names of
 // several have in common, as "Leg" for "Leg 1" and "Leg 2".

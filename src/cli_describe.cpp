@@ -127,7 +127,7 @@ int describeCommand(const QStringList &arguments) {
             print(stdout, listText(kind, description, reading));
         return 0;
     }
-    QString text = parser.isSet("brief") ? QString() : describeText(description, quietOf(reading));
+    QString text = parser.isSet("brief") ? QString() : describeText(description, quietOf(reading), acceptedCases(reading));
     // Named one by one, objects are told in full however much there is of them.
     const bool inFull = parser.isSet("all") || (parser.isSet("object") && !parser.isSet("tree") && !parser.isSet("collection"));
     if (parser.isSet("brief") || (!inFull && text.count('\n') >= mostFullLines))

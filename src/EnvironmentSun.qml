@@ -32,10 +32,11 @@ Q3D.DirectionalLight {
     // still start at what casts them.
     shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
     shadowFactor: 75
-    shadowBias: 0.12 * edge
+    shadowBias: 0.03 * edge * Math.max(4, 2 * (fit.sunMargin ?? 1))
     shadowMapFar: 60 * unit
     pcfFactor: 0.03 * edge
     softShadowQuality: Q3D.Light.PCF16
+    csmNumSplits: 2
 
     // Only for its colour and brightness, which need no bake.
     property var probe: EnvironmentProbe {

@@ -7,9 +7,11 @@
 #include <utility>
 
 #include "backend.h"
+#include "builtinrecipes.h"
 #include "cuts.h"
 #include "meshes.h"
 #include "modelling.h"
+#include "recipe.h"
 
 // Backend's modifiers: adding and changing them, live cuts and joins, and
 // baking either into the mesh.
@@ -146,8 +148,8 @@ bool Backend::editModifiers(int id, const std::function<bool(SceneObject &)> &ed
 
 int Backend::addModifier(int id, const QString &type) {
     Modifier modifier;
-    // A boolean is with another object: addBoolean().
-    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean)
+    // A boolean is with another object: addBoolean(). A recipe is a recipe's: addRecipe().
+    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean || modifier.type == Modifier::Recipe)
         return -1;
     int index = -1;
     editModifiers(id, [&](SceneObject &object) {
@@ -295,6 +297,107 @@ void Backend::setBooleanKeep(int id, int index, bool keep) {
     });
 }
 
+int Backend::addRecipe(int id, const std::shared_ptr<const Recipe> &recipe) {
+    int index = -1;
+    if (recipe)
+        editModifiers(id, [&](SceneObject &object) {
+            if (object.modifiers.size() >= maxModifiers)
+                return false;
+            Modifier modifier;
+            modifier.type = Modifier::Recipe;
+            modifier.recipe = recipe;
+            object.modifiers << modifier;
+            index = int(object.modifiers.size()) - 1;
+            return true;
+        });
+    return index;
+}
+
+int Backend::addBuiltinRecipe(int id, const QString &name) { return addRecipe(id, builtinrecipes::named(name)); }
+
+QVariantList Backend::builtinRecipes() const {
+    QVariantList list;
+    for (const QString &name : builtinrecipes::names())
+        list << QVariantMap{{"key", name}, {"name", builtinrecipes::named(name)->name}};
+    return list;
+}
+
+bool Backend::useSelectedInRecipe(int index, const QString &input) {
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (object.id != m_selectedId && m_selected.contains(object.id) && object.hasMesh())
+            return setRecipeObject(m_selectedId, index, input, object.id);
+    return false;
+}
+
+std::shared_ptr<const Recipe> Backend::recipeNamed(const QString &name) const {
+    for (const SceneObject &object : m_objects)
+        for (const Modifier &modifier : object.modifiers)
+            if (modifier.recipe && modifier.recipe->name == name)
+                return modifier.recipe;
+    return nullptr;
+}
+
+// Changes the recipe modifier at the index, if it is one.
+bool Backend::editRecipe(int id, int index, const std::function<bool(Modifier &)> &edit) {
+    return editModifiers(id, [&](SceneObject &object) {
+        return index >= 0 && index < object.modifiers.size() && std::as_const(object.modifiers)[index].recipe && edit(object.modifiers[index]);
+    });
+}
+
+void Backend::setRecipe(int id, int index, const std::shared_ptr<const Recipe> &recipe) {
+    if (!recipe)
+        return;
+    editRecipe(id, index, [&](Modifier &modifier) {
+        modifier.recipe = recipe;
+        // What the new one has no use for would only come back as a surprise.
+        const auto wants = [&](const QString &name, RecipeInput::Kind kind) {
+            const RecipeInput *input = recipe->input(name);
+            return input && input->kind == kind;
+        };
+        modifier.numbers.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
+        modifier.objects.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Object); });
+        if (!recipe->shapes().contains(modifier.shows))
+            modifier.shows.clear();
+        return true;
+    });
+}
+
+void Backend::setRecipeNumber(int id, int index, const QString &name, double number) {
+    editRecipe(id, index, [&](Modifier &modifier) {
+        const RecipeInput *input = modifier.recipe->input(name);
+        if (!input || input->kind != RecipeInput::Number || !std::isfinite(number))
+            return false;
+        modifier.numbers.insert(name, input->fitted(number));
+        return true;
+    });
+}
+
+bool Backend::setRecipeObject(int id, int index, const QString &name, int other) {
+    if (other >= 0 && !canCut(id, other))
+        return false;
+    const QString key = other < 0 ? QString() : m_objects[rowOf(other)].key;
+    editRecipe(id, index, [&](Modifier &modifier) {
+        const RecipeInput *input = modifier.recipe->input(name);
+        if (!input || input->kind != RecipeInput::Object)
+            return false;
+        if (key.isEmpty())
+            modifier.objects.remove(name);
+        else
+            modifier.objects.insert(name, key);
+        return true;
+    });
+    return true;
+}
+
+void Backend::setRecipeShows(int id, int index, const QString &node) {
+    editRecipe(id, index, [&](Modifier &modifier) {
+        if (!modifier.recipe->shapes().contains(node))
+            return false;
+        modifier.shows = node == modifier.recipe->result ? QString() : node;
+        return true;
+    });
+}
+
 bool Backend::applyModifier(int id, int index) {
     if (m_pendingDrag)
         finishDrag();
@@ -306,11 +409,11 @@ bool Backend::applyModifier(int id, int index) {
     QSet<QString> used;
     for (int i = 0; i <= index; ++i) {
         const Modifier &modifier = std::as_const(m_objects)[row].modifiers[i];
-        if (modifier.type != Modifier::Boolean || !modifier.enabled)
+        if ((modifier.type != Modifier::Boolean && modifier.type != Modifier::Recipe) || !modifier.enabled)
             continue;
         if (troubles.value(i) != ModifierTrouble::None)
             return false;
-        if (!modifier.keep)
+        if (modifier.type == Modifier::Boolean && !modifier.keep)
             used.insert(modifier.with);
     }
     const Snapshot before = snapshot();

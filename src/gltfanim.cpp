@@ -31,6 +31,8 @@ QQuaternion quaternion(const QVector3D &euler) { return QQuaternion::fromEulerAn
 // One node's baked keys, a value per frame.
 struct Baked {
     bool moving = false;
+    bool blinks = false; // Hidden in some frame, and so shrunk to nothing there.
+    QVector<bool> hidden;
     QVector<QVector3D> translations, scales;
     QVector<QQuaternion> rotations;
 
@@ -122,6 +124,10 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
             const Pose &pose = poses[i];
             const Pose &rest = nodes[i].rest;
             Baked &node = baked[i];
+            if (nodes[i].hasMesh && trackFor(nodes[i].tracks, Channel::Visible)) {
+                node.hidden << !pose.visible;
+                node.blinks = node.blinks || !pose.visible;
+            }
             if (!node.moving) {
                 if (samePlace(pose, rest))
                     continue;
@@ -139,9 +145,16 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
     // its children above, but has nothing in the file to move.
     int animated = 0;
     for (qsizetype i = 0; i < nodes.size(); ++i) {
+        Baked &node = baked[i];
         if (!nodeIndex.isEmpty() && nodeIndex[i] < 0)
-            baked[i].moving = false;
-        animated += baked[i].moving;
+            node.moving = node.blinks = false;
+        // One that stands still has its own size in every frame it is seen.
+        if (node.blinks && !node.moving)
+            node.scales.fill(nodes[i].rest.scale, frames);
+        for (int k = 0; node.blinks && k < frames; ++k)
+            if (node.hidden[k])
+                node.scales[k] = {};
+        animated += node.moving || node.blinks;
     }
     if (!animated)
         return 0;
@@ -177,8 +190,8 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
     accessors[times] = timeAccessor;
 
     QJsonArray channels, samplers;
-    auto sampler = [&](int output, int node, const char *path) {
-        samplers << QJsonObject{{"input", times}, {"output", output}, {"interpolation", "LINEAR"}};
+    auto sampler = [&](int output, int node, const char *path, bool steps = false) {
+        samplers << QJsonObject{{"input", times}, {"output", output}, {"interpolation", steps ? "STEP" : "LINEAR"}};
         channels << QJsonObject{{"sampler", int(samplers.size() - 1)},
                                 {"target", QJsonObject{{"node", node}, {"path", path}}}};
     };
@@ -193,9 +206,13 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
     };
     for (qsizetype i = 0; i < nodes.size(); ++i) {
         const Baked &node = baked[i];
-        if (!node.moving)
+        if (!node.moving && !node.blinks)
             continue;
         const int target = nodeIndex.isEmpty() ? int(i) : nodeIndex[i];
+        if (!node.moving) {
+            sampler(vectors(node.scales), target, "scale", true);
+            continue;
+        }
         sampler(vectors(node.translations), target, "translation");
 
         // Qt's quaternion is scalar first; glTF's puts it last.
@@ -208,7 +225,7 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
         }
         sampler(accessor(from, int(node.rotations.size()), "VEC4"), target, "rotation");
 
-        sampler(vectors(node.scales), target, "scale");
+        sampler(vectors(node.scales), target, "scale", node.blinks);
     }
 
     QJsonArray animations = gltf->value("animations").toArray();

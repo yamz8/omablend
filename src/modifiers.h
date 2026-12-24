@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QMatrix4x4>
 #include <QString>
 #include <QVector3D>
@@ -8,6 +9,7 @@
 
 #include "meshboolean.h"
 #include "meshes.h"
+#include "recipe.h"
 #include "subdivision.h"
 
 struct SceneObject;
@@ -42,8 +44,14 @@ struct SceneObject;
 // reshape it, or animate it, and the cut follows (see cuts.h). Where it can't
 // be done, as when a surface is open or the two don't meet, the mesh goes on
 // to the next modifier as it was, and modifierTroubles() says why.
+//
+// Recipe makes a shape from numbers by a graph of nodes (see recipe.h), in
+// place of the mesh as it stands, which it may use too. The numbers and the
+// objects it is given here are this modifier's own; a number not given is as
+// the recipe has it. Where it can't be made the mesh goes on as it was, as
+// with a boolean.
 struct Modifier {
-    enum Type { Mirror, Array, Subdivision, Boolean };
+    enum Type { Mirror, Array, Subdivision, Boolean, Recipe };
 
     Type type = Mirror;
     bool enabled = true;
@@ -59,11 +67,23 @@ struct Modifier {
     BooleanKind how = BooleanKind::Difference;
     QString with;
     bool keep = false;
+    // A recipe, never null for one; those that wear the same share it.
+    std::shared_ptr<const ::Recipe> recipe;
+    QMap<QString, double> numbers;  // By the input's name.
+    QMap<QString, QString> objects; // Lasting ids, by the input's name.
+    QString shows;                  // The node shown, or empty for its result.
+
+    // The lasting ids of the other objects it is made with, and the same with
+    // some of them exchanged for others.
+    QVector<QString> uses() const;
+    void exchange(const QHash<QString, QString> &keys);
 
     bool operator==(const Modifier &other) const {
         return type == other.type && enabled == other.enabled && axes[0] == other.axes[0]
             && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
-            && levels == other.levels && how == other.how && with == other.with && keep == other.keep;
+            && levels == other.levels && how == other.how && with == other.with && keep == other.keep
+            && numbers == other.numbers && objects == other.objects && shows == other.shows
+            && (recipe == other.recipe || (recipe && other.recipe && *recipe == *other.recipe));
     }
     bool operator!=(const Modifier &other) const { return !(*this == other); }
 };
@@ -87,7 +107,7 @@ constexpr int maxEvaluatedVertices = 1000000;
 // be welded to its copy.
 constexpr float mirrorWeld = 1e-4f;
 
-// An object that a boolean modifier names: its shape, with its own modifiers
+// An object that a boolean modifier or a recipe names: its shape, with its own modifiers
 // applied, and where that is in the space of the object it shapes.
 struct ModifierPiece {
     QString key, name;
@@ -109,9 +129,10 @@ enum class ModifierTrouble {
     Missed,      // The other doesn't reach into it.
     NothingLeft, // There would be nothing left of the object.
     Failed,      // The two meet in a way that couldn't be worked out.
+    Unmade,      // A recipe can't be made: recipeTroubles() says why.
 };
 
-// "mirror", "array", "subdivision" and "boolean", as files and QML name them; false
+// "mirror", "array", "subdivision", "boolean" and "recipe", as files and QML name them; false
 // for anything else.
 QString modifierTypeName(Modifier::Type type);
 bool modifierTypeFromName(const QString &name, Modifier::Type *type);
@@ -131,10 +152,11 @@ QString booleanName(BooleanKind kind);
 // work on the base mesh itself. cut, if given, says whether a limit stopped
 // it adding copies or levels; subdividedOut, whether a subdivision made at
 // least one level that no boolean has cut into since; troubles, one for each
-// modifier of the list. pieces are what the booleans name.
+// modifier of the list, and said what is wrong with each recipe. pieces are
+// what the booleans and recipes name.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
                         bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
-                        QVector<ModifierTrouble> *troubles = nullptr);
+                        QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // modifiers applied. With none enabled it is the object's mesh itself,
@@ -148,6 +170,9 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
 // what was wrong, for the command line: "\"Window\" doesn't reach into it".
 QVector<ModifierTrouble> modifierTroubles(const SceneObject &object);
 QString troubleText(ModifierTrouble trouble, const QString &with);
+// What is wrong with each that is a recipe, in English, one for one; empty
+// for the rest and for one that is made.
+QStringList recipeTroubles(const SceneObject &object);
 
 // How the object is drawn and exported: its own shading, except that Auto
 // draws a mesh its modifiers subdivided (by at least one level) smooth, as
@@ -167,6 +192,7 @@ struct EvaluatedMeshCache {
     bool cut = false;
     bool subdivided = false;
     QVector<ModifierTrouble> troubles;
+    QStringList said;
 
     qint64 took = 0; // Milliseconds it took to make.
     bool holdsFor(const SceneObject &object) const;

@@ -28,9 +28,14 @@ struct ShadowFit {
     // spot light's, by the object's id.
     double sun = 1;
     QHash<int, double> lamps;
+    // How many times farther behind another a surface must be to be in its
+    // sun shadow than in a scene of 30 units or less. One picture covers
+    // whatever the camera sees, so in a larger scene each of its dots does
+    // too, and a floor would shadow itself in stripes.
+    double sunMargin = 1;
 
     bool operator==(const ShadowFit &other) const {
-        return scale == other.scale && sun == other.sun && lamps == other.lamps;
+        return scale == other.scale && sun == other.sun && sunMargin == other.sunMargin && lamps == other.lamps;
     }
 };
 
@@ -52,6 +57,10 @@ struct MeshBoxes {
     };
     QVector<Placed> placed;
 };
+
+// The margin for a scene this many units across: no more past 240, as by then
+// the shadow of a small thing would start well away from it.
+double shadowMargin(double reach);
 
 // How the scene's shadows fit it, for the objects as shown. A sun's reach is
 // the longest side of the box round every visible mesh, as its one shadow

@@ -118,6 +118,7 @@ public:
     Mode mode() const { return m_mode; }
     int first() const { return m_first; }
     int last() const { return m_last; }
+    int frameTotal() const { return int(m_frames.size()); }
     // Every file the last finished run left: a sequence's frames, or a
     // video and, with keepFrames, its frames.
     QStringList writtenFiles() const { return m_written; }
@@ -135,6 +136,9 @@ public:
     Q_INVOKABLE bool startVideo(const QString &path);
     // The same for any range within Timing::minFrame..maxFrame.
     bool start(Mode mode, const QString &path, int first, int last);
+    // The same for some of its frames, in order and each once: a sequence only,
+    // as a video of frames far apart would run too fast to be the animation.
+    bool startFrames(const QString &path, const QList<int> &frames);
     // Stops at once, removes what the run wrote, and finishes as not ok.
     // A video's encode stops once ffmpeg has (finished() follows then).
     Q_INVOKABLE void cancel();
@@ -161,6 +165,7 @@ signals:
     void finished(bool ok);
 
 private:
+    bool startRun(Mode mode, const QString &path, const QList<int> &frames);
     void choose(Mode mode);
     void chosen(const QUrl &url);
     bool refuse(Problem problem, const QStringList &args = {});
@@ -185,6 +190,7 @@ private:
     QString m_pattern;
     int m_first = 0;
     int m_last = -1;
+    QList<int> m_frames;
     int m_frame = -1;
     // The frame asked for and not yet answered, or -1.
     int m_waiting = -1;

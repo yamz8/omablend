@@ -156,7 +156,8 @@ QVector<Finding> findingsOf(const QJsonObject &description, const QVector<Body> 
         const bool swap = bodies[a].longest() > bodies[b].longest();
         const int small = swap ? b : a, large = swap ? a : b;
         add("overlaps", small, large, depth,
-            QString("%1 and %2 overlap, %3 deep").arg(named(bodies, small), named(bodies, large), gapText(depth)));
+            QString("%1 and %2 overlap, %3 deep%4").arg(named(bodies, small), named(bodies, large), gapText(depth),
+                                                        pair.contains("madeWith") ? ", one made with the other" : ""));
     }
     return list;
 }
@@ -164,11 +165,28 @@ QVector<Finding> findingsOf(const QJsonObject &description, const QVector<Body> 
 // How likely each kind of warning is something to put right.
 double warningWeight(const QString &code) {
     static const QHash<QString, double> weights{
-        {"camera-sees-nothing", 95}, {"camera-inside", 90}, {"missing-image", 90}, {"environment-image", 90}, {"boolean", 85},
+        {"recipe", 100}, {"camera-sees-nothing", 95}, {"camera-inside", 90}, {"missing-image", 90}, {"environment-image", 90}, {"boolean", 85},
         {"coincident", 85}, {"zero-size", 85}, {"nothing-in-focus", 80}, {"unknown-field", 80}, {"empty-mesh", 80},
         {"cut-short", 70}, {"below-floor", 65}, {"no-camera", 60}, {"flat", 60}, {"curve-folds", 60}, {"text", 60},
         {"two-suns", 50}, {"duplicate-name", 45}, {"no-light", 30}, {"tiny", 30}, {"enormous", 20}};
     return weights.value(code, 50);
+}
+
+// The objects its modifiers are given, as a boolean's and a recipe's are.
+QVector<int> usedBy(const Body &body) {
+    QVector<int> rows;
+    for (const QJsonValue &value : body.json.value("modifiers").toArray()) {
+        const QJsonObject modifier = value.toObject();
+        if (!modifier.value("enabled").toBool())
+            continue;
+        QJsonArray given{modifier.value("with")};
+        for (const QJsonValue &input : modifier.value("inputs").toObject())
+            given << input;
+        for (const QJsonValue &one : std::as_const(given))
+            if (const int row = rowIn(one); row >= 0)
+                rows << row;
+    }
+    return rows;
 }
 
 // Weighs the findings, knowing the whole scene.
@@ -182,6 +200,13 @@ public:
         for (int row = 0; row < bodies.size(); ++row)
             for (const QJsonValue &under : bodies[row].json.value("restsOn").toArray())
                 meet(row, rowIn(under));
+        // What is made with another keeps to it, touching or not.
+        for (int row = 0; row < bodies.size(); ++row)
+            for (int other : usedBy(bodies[row])) {
+                m_made << qMakePair(std::min(row, other), std::max(row, other));
+                if (bodies[row].there && bodies[other].there)
+                    meet(row, other);
+            }
         // What stands on the floor or reaches below it is held, and so is the
         // largest thing, as a scene may have no floor at 0.
         int largest = -1;
@@ -218,6 +243,9 @@ private:
         m_nearby[a] << b;
         m_nearby[b] << a;
     }
+
+    // Whether one of the two is made with the other.
+    bool made(const Finding &one) const { return m_made.contains(qMakePair(std::min(one.a, one.b), std::max(one.a, one.b))); }
 
     double warning(const Finding &one) {
         double weight = warningWeight(one.code);
@@ -277,6 +305,8 @@ private:
 
     double overlap(const Finding &one) {
         const Body &small = m_bodies[one.a], &large = m_bodies[one.b];
+        if (made(one))
+            return 5;
         if (rootOf(m_bodies, one.a) == rootOf(m_bodies, one.b))
             return 5;
         const auto thinnest = [](const Body &body) {
@@ -297,6 +327,8 @@ private:
 
     // A leg that stands under a seat and doesn't reach it.
     double shortOf(const Finding &one) {
+        if (made(one))
+            return 5;
         const Body &leg = m_bodies[one.a], &seat = m_bodies[one.b];
         const bool narrower = leg.box.size().x() * leg.box.size().z() < seat.box.size().x() * seat.box.size().z();
         const bool standsAlone = m_nearby[one.a].size() <= 1;
@@ -309,6 +341,7 @@ private:
     QHash<int, QVector<int>> m_members;
     QSet<int> m_grounded;
     QVector<QSet<int>> m_nearby;
+    QSet<QPair<int, int>> m_made;
 };
 
 // Has the rules quieten what they accept, as long as it is as it was.
@@ -324,7 +357,7 @@ void accept(QVector<Finding> &findings, const QVector<Body> &bodies, const Rules
         if (known == cases.constEnd()) {
             // Sunk into it is the overlap with it, told another way and
             // measured another way.
-            one.accepted = (one.kind == "sunk" || one.kind == "pokes") && cases.contains(keyOf(bodies, "overlaps", one.a, one.b, true));
+            one.accepted = one.retold = (one.kind == "sunk" || one.kind == "pokes") && cases.contains(keyOf(bodies, "overlaps", one.a, one.b, true));
             continue;
         }
         const double slack = std::max(0.1 * std::abs(*known), double(one.a >= 0 ? bodies[one.a].tolerance : 0));
@@ -333,7 +366,7 @@ void accept(QVector<Finding> &findings, const QVector<Body> &bodies, const Rules
             one.weight = 0;
         } else {
             one.was = *known;
-            one.weight = std::min(100.0, one.weight + 50);
+            one.weight = std::min(99.0, one.weight + 50);
             one.text += QString(" (accepted at %1)").arg(gapText(*known));
         }
     }
@@ -514,6 +547,10 @@ QSet<QString> quietOf(const SceneReading &reading) {
         if (one.accepted)
             quiet << (one.kind == "warnings" ? one.text : QString("%1 %2 %3").arg(one.kind).arg(std::min(one.a, one.b)).arg(std::max(one.a, one.b)));
     return quiet;
+}
+
+int acceptedCases(const SceneReading &reading) {
+    return int(std::count_if(reading.findings.cbegin(), reading.findings.cend(), [](const Finding &one) { return one.accepted && !one.retold; }));
 }
 
 QMap<QString, double> casesFor(const Rule &rule, const QJsonObject &description, const QSet<int> &rows) {

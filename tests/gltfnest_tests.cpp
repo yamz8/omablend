@@ -203,6 +203,80 @@ private slots:
         QCOMPARE(misplaced(backend, glb), QString());
     }
 
+    // Cameras and lights hang from what they are parented to, and carry what is
+    // parented to them.
+    void camerasAndLightsAreInTheTree() {
+        Backend backend;
+        QCOMPARE(run(backend, QByteArray("[") + car +
+                                  ", {'op': 'add', 'kind': 'point', 'name': 'Headlight', 'position': [3, 1, 0.5], 'parent': 'Car'},"
+                                  "{'op': 'add', 'kind': 'cube', 'name': 'Moth', 'position': [3, 1.5, 0.5], 'scale': 0.1, 'parent': 'Headlight'},"
+                                  "{'op': 'add', 'kind': 'camera', 'name': 'Chase', 'position': [-4, 3, 0], 'lookAt': 'Car', 'parent': 'Car'},"
+                                  "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'position': [0, 9, 0], 'lookAt': [1, 0, 1]},"
+                                  "{'op': 'scene', 'first': 1, 'last': 12},"
+                                  "{'op': 'key', 'object': 'Car', 'channel': 'position', 'keys': [{'frame': 1, 'value': [1, 1, 0]}, {'frame': 12, 'value': [9, 1, 3]}]},"
+                                  "{'op': 'key', 'object': 'Car', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 30, 10]}, {'frame': 12, 'value': [0, 200, 0]}]}]"), QString());
+        QStringList leftOut;
+        const QByteArray bytes = sceneGlbBytes(backend.storedObjects(), backend.timing(), nullptr, 1.5f, &leftOut);
+        const Glb glb(bytes);
+        QCOMPARE(glb.above(glb.node("Headlight")), glb.node("Car"));
+        QCOMPARE(glb.above(glb.node("Moth")), glb.node("Headlight"));
+        QCOMPARE(glb.above(glb.node("Chase")), glb.node("Car"));
+        QCOMPARE(glb.above(glb.node("Sun")), -1);
+        QCOMPARE(misplaced(backend, glb), QString());
+        QVERIFY2(!leftOut.join('\n').contains("hang"), qPrintable(leftOut.join('\n')));
+        const QVector<SceneObject> objects = backend.storedObjects();
+        for (int frame = 1; frame <= 12; ++frame) {
+            const QVector<Pose> poses = posesAt(animatedNodes(objects), frame);
+            for (int row = 0; row < objects.size(); ++row) {
+                if (objects[row].hasMesh())
+                    continue;
+                const QMatrix4x4 there = glb.shown(glb.node(objects[row].name), frame - 1);
+                const QVector3D ahead = QQuaternion::fromEulerAngles(poses[row].rotation).rotatedVector({0, 0, -1});
+                QVERIFY2((there.map(QVector3D()) - poses[row].position).length() < 2e-3f, qPrintable(objects[row].name));
+                QVERIFY2((there.mapVector({0, 0, -1}).normalized() - ahead).length() < 2e-3f, qPrintable(objects[row].name));
+            }
+        }
+        // And back.
+        QTemporaryDir folder;
+        QFile file(folder.filePath("stage.glb"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size());
+        file.close();
+        Backend back;
+        QVERIFY2(back.importModel(file.fileName()), qPrintable(back.error()));
+        const auto parentOf = [&](const QString &name) {
+            const QVector<SceneObject> &list = back.storedObjects();
+            for (const SceneObject &object : list)
+                if (object.name == name)
+                    return object.parent > 0 ? list[back.rowOf(object.parent)].name : QString();
+            return QString("missing");
+        };
+        QCOMPARE(parentOf("Headlight"), QString("Car"));
+        QCOMPARE(parentOf("Moth"), QString("Headlight"));
+        QCOMPARE(parentOf("Chase"), QString("Car"));
+    }
+
+    // Who hangs from another than its parent is said, and why.
+    void whatHangsElsewhereIsSaid() {
+        Backend backend;
+        QCOMPARE(run(backend, QByteArray("[") + car +
+                                  ", {'op': 'add', 'kind': 'cube', 'name': 'Drill', 'scale': [0.1, 3, 0.1], 'position': [1, 1, 0]},"
+                                  "{'op': 'add', 'kind': 'cube', 'name': 'Dust', 'scale': 0.1, 'position': [1, 3, 0], 'parent': 'Drill'},"
+                                  "{'op': 'boolean', 'object': 'Car', 'with': ['Drill'], 'how': 'difference', 'live': true},"
+                                  "{'op': 'scene', 'first': 1, 'last': 10},"
+                                  "{'op': 'key', 'object': 'Wheel 1', 'channel': 'scale', 'keys': [{'frame': 1, 'value': [0.8, 0.2, 0.8]}, {'frame': 10, 'value': [1.6, 0.4, 1.6]}]}]"), QString());
+        QStringList leftOut;
+        const Glb glb(sceneGlbBytes(backend.storedObjects(), backend.timing(), nullptr, 1.5f, &leftOut));
+        QCOMPARE(glb.node("Drill"), -1);
+        QCOMPARE(glb.above(glb.node("Dust")), glb.node("Car"));
+        QStringList said;
+        for (const QString &sentence : std::as_const(leftOut))
+            if (sentence.contains("hang"))
+                said << sentence;
+        QCOMPARE(said.size(), 2);
+        QVERIFY2(said[0].contains("size is animated") && said[0].endsWith(": \"Cap\"."), qPrintable(said[0]));
+        QVERIFY2(said[1].contains("isn't in the file") && said[1].endsWith(": \"Dust\"."), qPrintable(said[1]));
+    }
+
     void aMirroredParentFacesOut() {
         Backend backend;
         QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Up', 'scale': [-2, 1, 1]},"

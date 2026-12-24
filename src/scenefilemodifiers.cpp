@@ -7,8 +7,10 @@
 #include <cmath>
 #include <utility>
 
+#include "builtinrecipes.h"
 #include "cuts.h"
 #include "modelling.h"
+#include "recipe.h"
 
 // Modifiers in the file.
 
@@ -16,7 +18,40 @@ using namespace scenefile;
 
 namespace scenefile {
 
-QJsonArray modifiersToJson(const QVector<Modifier> &modifiers) {
+QString RecipeTable::nameOf(const std::shared_ptr<const Recipe> &recipe) {
+    for (const auto &[known, name] : std::as_const(m_named))
+        if (known == recipe || *known == *recipe)
+            return name;
+    QString name = recipe->name;
+    for (int n = 2; json.contains(name); ++n)
+        name = QString("%1 %2").arg(recipe->name).arg(n);
+    m_named << qMakePair(recipe, name);
+    QJsonObject entry = recipe->toJson();
+    entry.remove("name"); // It is the entry's own.
+    json.insert(name, entry);
+    return name;
+}
+
+bool recipesFromJson(const QJsonValue &value, ReadRecipes *recipes, QString *why) {
+    if (!value.isObject()) {
+        *why = "\"recipes\" is {\"name\": recipe, ...}";
+        return false;
+    }
+    const QJsonObject all = value.toObject();
+    for (auto it = all.begin(); it != all.end(); ++it) {
+        QJsonObject entry = it.value().toObject();
+        entry.insert("name", it.key());
+        const auto recipe = Recipe::read(entry, why);
+        if (!recipe) {
+            *why = '"' + it.key() + "\": " + *why;
+            return false;
+        }
+        recipes->insert(it.key(), recipe);
+    }
+    return true;
+}
+
+QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *recipes) {
     QJsonArray list;
     for (const Modifier &modifier : modifiers) {
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}};
@@ -37,6 +72,19 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers) {
             if (modifier.keep)
                 entry.insert("keep", true);
             break;
+        case Modifier::Recipe: {
+            entry.insert("recipe", recipes->nameOf(modifier.recipe));
+            QJsonObject inputs;
+            for (auto it = modifier.numbers.cbegin(); it != modifier.numbers.cend(); ++it)
+                inputs.insert(it.key(), it.value());
+            for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
+                inputs.insert(it.key(), it.value());
+            if (!inputs.isEmpty())
+                entry.insert("inputs", inputs);
+            if (!modifier.shows.isEmpty())
+                entry.insert("shows", modifier.shows);
+            break;
+        }
         }
         if (!modifier.enabled)
             entry.insert("enabled", false);
@@ -46,7 +94,8 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers) {
 }
 
 // The object's "modifiers", each checked, or false with what was wrong.
-bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<Modifier> *modifiers, SceneError *error) {
+bool modifiersFromJson(const QJsonValue &value, const QString &number, const ReadRecipes &recipes, QVector<Modifier> *modifiers,
+                       SceneError *error) {
     if (!value.isArray()) {
         *error = {SceneError::BadField, {number, "modifiers"}};
         return false;
@@ -76,12 +125,13 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<M
             return bad("enabled");
         modifier.enabled = entry.value("enabled").toBool(true);
         // The other types' fields are refused rather than dropped.
-        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep"};
+        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "recipe", "inputs", "shows"};
         switch (modifier.type) {
         case Modifier::Mirror: others.removeOne("axes"); break;
         case Modifier::Array: others.removeOne("count"), others.removeOne("offset"); break;
         case Modifier::Subdivision: others.removeOne("levels"); break;
         case Modifier::Boolean: others.removeOne("how"), others.removeOne("with"), others.removeOne("keep"); break;
+        case Modifier::Recipe: others.removeOne("recipe"), others.removeOne("inputs"), others.removeOne("shows"); break;
         }
         for (const QString &field : std::as_const(others))
             if (entry.contains(field))
@@ -110,6 +160,28 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<M
                 modifier.with = with.toString();
             else
                 return bad("with");
+        } else if (modifier.type == Modifier::Recipe) {
+            const QString name = entry.value("recipe").toString();
+            modifier.recipe = name.startsWith("builtin:") ? builtinrecipes::named(name) : recipes.value(name);
+            if (!modifier.recipe)
+                return bad("recipe");
+            if (entry.contains("inputs") && !entry.value("inputs").isObject())
+                return bad("inputs");
+            const QJsonObject inputs = entry.value("inputs").toObject();
+            for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+                const RecipeInput *input = modifier.recipe->input(it.key());
+                if (!input)
+                    return bad("inputs." + it.key());
+                if (input->kind == RecipeInput::Object ? !isId(it.value().toString()) : !it.value().isDouble())
+                    return bad("inputs." + it.key());
+                if (input->kind == RecipeInput::Object)
+                    modifier.objects.insert(it.key(), it.value().toString());
+                else
+                    modifier.numbers.insert(it.key(), input->fitted(it.value().toDouble()));
+            }
+            modifier.shows = entry.value("shows").toString();
+            if (entry.contains("shows") && !modifier.recipe->shapes().contains(modifier.shows))
+                return bad("shows");
         } else if (modifier.type == Modifier::Subdivision) {
             const double levels = entry.value("levels").toDouble(-1);
             if (!entry.value("levels").isDouble() || levels != std::floor(levels) || levels < 1
@@ -139,7 +211,8 @@ bool readCuts(QVector<SceneObject> *read, SceneError *error) {
         return true;
     giveIds(read, NewIds::FromPlace);
     const auto problem = [&](int row, qsizetype modifier) {
-        *error = {SceneError::BadModifier, {QString::number(row + 1), QString::number(modifier + 1), "with"}};
+        const bool recipe = read->at(row).modifiers[modifier].recipe != nullptr;
+        *error = {SceneError::BadModifier, {QString::number(row + 1), QString::number(modifier + 1), recipe ? "inputs" : "with"}};
         return false;
     };
     QHash<QString, int> rows;
@@ -148,6 +221,9 @@ bool readCuts(QVector<SceneObject> *read, SceneError *error) {
     for (int row = 0; row < read->size(); ++row) {
         for (qsizetype i = 0; i < read->at(row).modifiers.size(); ++i) {
             const Modifier modifier = read->at(row).modifiers[i];
+            for (const QString &key : modifier.objects)
+                if (const int with = rows.value(key, -1); with < 0 || !read->at(with).hasMesh())
+                    return problem(row, i);
             if (modifier.type != Modifier::Boolean)
                 continue;
             const int with = modifier.with.startsWith('#') ? modifier.with.mid(1).toInt() : rows.value(modifier.with, -1);

@@ -58,6 +58,7 @@ QJsonArray attributesReport(const PolyMesh &mesh) {
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
     const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
+    const QStringList said = recipeTroubles(object);
     for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
         const Modifier &modifier = object.modifiers[i];
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
@@ -81,6 +82,24 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
                 entry.insert("trouble", trouble);
             break;
         }
+        case Modifier::Recipe: {
+            entry.insert("recipe", modifier.recipe->name);
+            // Every input, as what it isn't given is what it can be given.
+            QJsonObject inputs;
+            for (const RecipeInput &input : modifier.recipe->inputs) {
+                if (input.kind == RecipeInput::Number) {
+                    inputs.insert(input.name, input.fitted(modifier.numbers.value(input.name, input.value)));
+                } else {
+                    const int with = rowWith(stored, modifier.objects.value(input.name));
+                    inputs.insert(input.name, with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
+                }
+            }
+            entry.insert("inputs", inputs);
+            entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
+            if (!said.value(i).isEmpty())
+                entry.insert("trouble", said[i]);
+            break;
+        }
         }
         list << entry;
     }
@@ -89,11 +108,19 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
 
 QJsonArray tracksJson(const QVector<Track> &tracks) {
     QJsonArray list;
-    for (const Track &track : tracks)
+    for (const Track &track : tracks) {
+        // How it goes between the keys, each ease once; the last key's is about
+        // nothing, unless there is no other.
+        QStringList eases;
+        for (qsizetype i = 0; i < std::max(qsizetype(1), track.keys.size() - 1); ++i)
+            if (const QString ease = easeName(track.keys[i].ease); !eases.contains(ease))
+                eases << ease;
         list << QJsonObject{{"channel", channelName(track.channel)},
                             {"keys", int(track.keys.size())},
                             {"first", track.keys.first().frame},
-                            {"last", track.keys.last().frame}};
+                            {"last", track.keys.last().frame},
+                            {"eases", QJsonArray::fromStringList(eases)}};
+    }
     return list;
 }
 
@@ -104,6 +131,14 @@ bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, in
             && modifier.how == BooleanKind::Difference && modifier.with == stored[with].key)
             return modifierTroubles(object).value(i) == ModifierTrouble::None;
     return false;
+}
+
+bool madeWith(const SceneObject &a, const SceneObject &b) {
+    const auto uses = [](const SceneObject &object, const SceneObject &other) {
+        return std::any_of(object.modifiers.cbegin(), object.modifiers.cend(),
+                           [&](const Modifier &modifier) { return modifier.enabled && modifier.uses().contains(other.key); });
+    };
+    return uses(a, b) || uses(b, a);
 }
 
 } // namespace describing

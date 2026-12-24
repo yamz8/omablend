@@ -951,6 +951,14 @@ private slots:
         QCOMPARE(reference.code, 0);
         QVERIFY(reference.out.contains("lookAt"));
         QVERIFY(reference.out.contains("e.g. {\"op\": \"add\""));
+        // Each by itself, those of the animation and the recipes too.
+        for (const auto &[part, field] : {std::pair("recipe", "builtin:"), std::pair("retime", "stretch"), std::pair("modifier", "inputs"),
+                                          std::pair("key", "easeIn"), std::pair("notes", "active")}) {
+            const Result one = run({"edit", "--ops-help", part});
+            QCOMPARE(one.code, 0);
+            QVERIFY2(one.out.contains(field), one.out.constData());
+            QVERIFY(one.out.size() < reference.out.size() / 5);
+        }
     }
 
     void bigBatchIsQuick() {

@@ -1,6 +1,7 @@
 // What diffScenes() says of two versions of a scene.
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QElapsedTimer>
@@ -8,6 +9,7 @@
 
 #include "describe.h"
 #include "scenediff.h"
+#include "sceneops.h"
 
 namespace {
 QStringList names(const QJsonValue &list) {
@@ -172,6 +174,35 @@ private slots:
         QCOMPARE(contacts.value("broken").toArray()[0].toObject().value("a").toObject().value("index").toInt(), backend.rowOf(post));
         QCOMPARE(contacts.value("made").toArray().size(), 0);
         QCOMPARE(contacts.value("notCompared").toInt(), 0);
+    }
+
+    // Beads that a line carries off have changed without a change of their own.
+    void whatIsMadeWithTheMovedIsComparedToo() {
+        Backend backend;
+        QJsonArray results;
+        QString error;
+        int failed = -1;
+        QVERIFY2(applyOps(backend, QJsonDocument::fromJson(R"([
+            {"op": "curve", "name": "Line", "points": [[-1, 2, 0], [1, 2, 0]], "radius": 0.05},
+            {"op": "add", "kind": "cube", "name": "Beads", "modifiers": [{"type": "recipe", "recipe": "builtin:along_curve", "inputs": {"curve": "Line", "size": 0.2}}]},
+            {"op": "add", "kind": "cube", "name": "Shelf", "position": [0, 1.95, 0.55]}])").array(), &results, &error, &failed), qPrintable(error));
+        const SceneState before = SceneState::of(backend);
+        const int line = backend.storedObjects()[0].id;
+        const auto moved = [&](const QVector3D &by) { return backend.storedObjects()[0].position + by; };
+        backend.setTransform(line, moved({0, 3, 0}), {}, {1, 1, 1});
+        const QJsonObject contacts = diffScenes(before, SceneState::of(backend)).value("contacts").toObject();
+        const auto tells = [](const QJsonArray &pairs) {
+            for (const QJsonValue &pair : pairs)
+                if (pair.toObject().value("a").toObject().value("name") == "Beads" && pair.toObject().value("b").toObject().value("name") == "Shelf")
+                    return true;
+            return false;
+        };
+        QVERIFY2(tells(contacts.value("broken").toArray()) || tells(contacts.value("overlapsGone").toArray()), QJsonDocument(contacts).toJson().constData());
+        // And that they go through their own line is never news.
+        const SceneState apart = SceneState::of(backend);
+        backend.setTransform(line, moved({0, -3, 0}), {}, {1, 1, 1});
+        for (const QJsonValue &pair : diffScenes(apart, SceneState::of(backend)).value("contacts").toObject().value("overlapsMade").toArray())
+            QVERIFY(pair.toObject().value("a").toObject().value("name") != "Line" || pair.toObject().value("b").toObject().value("name") != "Beads");
     }
 
     void whatIsNotComparedIsSaid() {

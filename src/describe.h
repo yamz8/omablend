@@ -67,5 +67,6 @@ DescribeOptions describeOptions(const Backend &backend);
 // The same description as a short text for a person or an agent to read:
 // one or two lines per object, then the relations, the camera, the lights
 // and the warnings. Made from the JSON, so the two never disagree. quiet are
-// the remarks left out, as quietOf() in describeremarks.h gives them.
-QString describeText(const QJsonObject &description, const QSet<QString> &quiet = {});
+// the remarks left out, as quietOf() in describeremarks.h gives them,
+// and accepted how many cases that is.
+QString describeText(const QJsonObject &description, const QSet<QString> &quiet = {}, int accepted = 0);

@@ -12,6 +12,15 @@
 using namespace backendparts;
 
 void Backend::setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
+    place(id, position, rotation, scale, false);
+}
+
+void Backend::aim(int id, const QVector3D &position, const QVector3D &rotation) {
+    if (const int row = rowOf(id); row >= 0)
+        place(id, position, rotation, objects()[row].scale, true);
+}
+
+void Backend::place(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale, bool aimed) {
     const int row = rowOf(id);
     if (row < 0)
         return;
@@ -31,7 +40,7 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
         record(before);
         return;
     }
-    const QVector<SceneObject> scene = placeObjects(m_objects, {{id, position, rotation, scale}}, m_frame, true);
+    const QVector<SceneObject> scene = placeObjects(m_objects, {{id, position, rotation, scale}}, m_frame, aimed ? Turns::Aimed : Turns::Typed);
     if (scene == m_objects)
         return;
     // The snapshot shares the list until it is written to, so the objects
@@ -209,7 +218,7 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
         return;
     }
     // Each preview is worked out afresh from where the drag started.
-    const QVector<SceneObject> scene = placeObjects(m_dragStart.objects, placements, m_frame, false);
+    const QVector<SceneObject> scene = placeObjects(m_dragStart.objects, placements, m_frame, Turns::Dragged);
     if (m_pendingDrag) {
         if (scene != m_pending) {
             m_pending = scene;

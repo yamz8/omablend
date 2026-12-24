@@ -1,0 +1,174 @@
+{
+  "name": "Fence along a curve",
+  "about": "A picket fence that follows another object made from a curve.",
+  "inputs": {
+    "height": {
+      "value": 1,
+      "least": 0.1,
+      "most": 20,
+      "about": "of the pickets"
+    },
+    "gap": {
+      "value": 0.14,
+      "least": 0.02,
+      "most": 5,
+      "about": "from one picket to the next, at most"
+    },
+    "picket": {
+      "value": 0.08,
+      "least": 0.005,
+      "most": 2,
+      "about": "how wide each picket is"
+    },
+    "posts": {
+      "value": 2,
+      "least": 0.2,
+      "most": 50,
+      "about": "from one post to the next, at most"
+    },
+    "uneven": {
+      "value": 0,
+      "least": 0,
+      "most": 1,
+      "about": "how much the pickets differ in height"
+    },
+    "curve": {
+      "object": true,
+      "about": "the curve it follows"
+    }
+  },
+  "nodes": {
+    "line": {
+      "node": "curve",
+      "input": "curve"
+    },
+    "pickets_at": {
+      "node": "spread",
+      "along": "line",
+      "every": "gap"
+    },
+    "picket_shape": {
+      "node": "extrude",
+      "depth": 0.018,
+      "outline": [
+        [
+          "-picket / 2",
+          0
+        ],
+        [
+          "picket / 2",
+          0
+        ],
+        [
+          "picket / 2",
+          "1 - picket / 2 / height"
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          "-picket / 2",
+          "1 - picket / 2 / height"
+        ]
+      ]
+    },
+    "picket_turned": {
+      "node": "move",
+      "of": "picket_shape",
+      "turn": [
+        0,
+        90,
+        0
+      ],
+      "by": [
+        0.03,
+        0,
+        0
+      ]
+    },
+    "pickets": {
+      "node": "copy",
+      "of": "picket_turned",
+      "on": "pickets_at",
+      "size": [
+        1,
+        "height * (1 - uneven * 0.4 * random(index))",
+        1
+      ]
+    },
+    "posts_at": {
+      "node": "spread",
+      "along": "line",
+      "every": "posts"
+    },
+    "post": {
+      "node": "cube",
+      "size": [
+        0.09,
+        "height * 0.95",
+        0.09
+      ],
+      "at": [
+        -0.045,
+        "height * 0.475",
+        0
+      ]
+    },
+    "posts_made": {
+      "node": "copy",
+      "of": "post",
+      "on": "posts_at"
+    },
+    "rail": {
+      "node": "sweep",
+      "along": "line",
+      "profile": [
+        [
+          -0.02,
+          -0.035
+        ],
+        [
+          0.02,
+          -0.035
+        ],
+        [
+          0.02,
+          0.035
+        ],
+        [
+          -0.02,
+          0.035
+        ]
+      ]
+    },
+    "low": {
+      "node": "move",
+      "of": "rail",
+      "by": [
+        0,
+        "height * 0.25",
+        0
+      ]
+    },
+    "high": {
+      "node": "move",
+      "of": "rail",
+      "by": [
+        0,
+        "height * 0.75",
+        0
+      ]
+    },
+    "fence": {
+      "node": "join",
+      "of": [
+        "pickets",
+        "posts_made",
+        "low",
+        "high"
+      ]
+    }
+  },
+  "result": "fence"
+}

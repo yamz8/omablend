@@ -1,6 +1,8 @@
 #include "sceneopsparts.h"
 
 #include <QJsonObject>
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "agentcommands.h"
@@ -25,9 +27,129 @@ QString framesText(const Track &track) {
     return frames.join(", ");
 }
 
+// "frame 88", "frames 88 and 90", the first few of many.
+QString framesNamed(const QVector<int> &frames) {
+    QStringList said;
+    for (int frame : frames.mid(0, 8))
+        said << QString::number(frame);
+    if (frames.size() > 8)
+        said << QString("%1 more").arg(frames.size() - 8);
+    const QString last = said.takeLast();
+    return said.isEmpty() ? "frame " + last : "frames " + said.join(", ") + " and " + last;
+}
+
+QString problemText(const RetimeProblem &problem, const QString &object) {
+    const QString channel = channelName(problem.channel);
+    switch (problem.kind) {
+    case RetimeProblem::BadRange: return "to must be after from, for there to be frames to stretch";
+    case RetimeProblem::NoKeys: return "there are no keys there to move";
+    case RetimeProblem::Collision:
+        return QString("%1's %2 has %3 in the way at %4, which would be landed on or passed; give \"replace\": true to have %5 go, "
+                       "or move less")
+            .arg(object, channel, problem.frames.size() == 1 ? "a key" : "keys", framesNamed(problem.frames),
+                 problem.frames.size() == 1 ? "it" : "them");
+    case RetimeProblem::OutOfRange:
+        return QString("a %1 key of %2 would go to frame %3, and frames go from %4 to %5")
+            .arg(channel, object)
+            .arg(problem.frames.value(0))
+            .arg(Timing::minFrame)
+            .arg(Timing::maxFrame);
+    case RetimeProblem::TooMany:
+        return QString("%1's %2 would have %3 keys, and a track holds %4 at most").arg(object, channel).arg(problem.frames.value(0)).arg(maxKeysPerTrack);
+    case RetimeProblem::None: break;
+    }
+    return {};
+}
+
+// What the retiming became, in the result: each list says how many there are
+// and names the first of them.
+QJsonObject reportJson(const RetimeReport &report, const QVector<SceneObject> &objects, const Timing &before, const Timing &after) {
+    constexpr qsizetype most = 20;
+    QJsonObject json{{"keys", report.keys}, {"last", QJsonObject{{"from", before.last}, {"to", after.last}}}};
+    const auto list = [&](const char *name, const auto &notes, const auto &fields) {
+        if (notes.isEmpty())
+            return;
+        QJsonArray entries;
+        for (const auto &note : notes.mid(0, most)) {
+            QJsonObject entry = fields(note);
+            entry.insert("object", objects[note.object].name);
+            entry.insert("channel", channelName(note.channel));
+            entries << entry;
+        }
+        json.insert(name, entries);
+        if (notes.size() > most)
+            json.insert(QString("%1More").arg(name), int(notes.size() - most));
+    };
+    list("longer", report.longer, [](const RetimeNote &note) {
+        return QJsonObject{{"from", QJsonArray{note.first, note.last}}, {"to", QJsonArray{note.newFirst, note.newLast}}};
+    });
+    list("held", report.held, [](const RetimeHeld &note) {
+        return QJsonObject{{"from", note.frame}, {"to", note.until}, {"midMove", note.under}};
+    });
+    list("recorded", report.recorded, [](const RetimeRecorded &note) {
+        return QJsonObject{{"keysBefore", note.before}, {"keysAfter", note.after}};
+    });
+    list("replaced", report.replaced, [](const RetimeLost &note) {
+        QJsonArray frames;
+        for (int frame : note.frames)
+            frames << frame;
+        return QJsonObject{{"frames", frames}};
+    });
+    return json;
+}
+
 } // namespace
 
 namespace sceneops {
+
+bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    QVector<int> ids;
+    if ((op.contains("object") || op.contains("objects")) && !run.targets(op, &ids, error))
+        return false;
+    if (ids.isEmpty())
+        for (const SceneObject &object : run.stored())
+            if (!object.tracks.isEmpty())
+                ids << object.id;
+    const Timing before = backend.timing();
+    Retime how;
+    how.stretch = !op.contains("shift");
+    how.from = op.contains("from") ? op.value("from").toInt() : how.stretch ? before.first : Timing::minFrame;
+    how.to = op.value("to").toInt(-1);
+    how.shift = op.value("shift").toInt();
+    how.ripple = op.value("ripple").toBool(true);
+    how.hold = op.value("hold").toBool();
+    how.replace = op.value("replace").toBool();
+    if (how.stretch && how.to < 0) {
+        how.to = before.last;
+        for (int id : std::as_const(ids))
+            for (int frame : keyFrames(run.object(id).tracks))
+                how.to = std::max(how.to, frame);
+    }
+    if (how.stretch) {
+        how.length = op.contains("length") ? op.value("length").toInt()
+                                           : int(std::lround(std::max(1.0, (how.to - how.from) * op.value("stretch").toDouble())));
+        if (how.length == how.to - how.from) {
+            *error = QString("frames %1 to %2 already take %3 frames, so nothing would change").arg(how.from).arg(how.to).arg(how.length);
+            return false;
+        }
+    }
+    RetimeReport report;
+    RetimeProblem problem;
+    if (!backend.retime(QList<int>(ids.cbegin(), ids.cend()), how, op.value("keepLast").toBool(), &report, &problem)) {
+        const QString object = problem.object < ids.size() ? nameOf(run.object(ids[problem.object])) : QString();
+        *error = problemText(problem, object);
+        return false;
+    }
+    // The report counts by place among the objects asked for.
+    QVector<SceneObject> objects;
+    for (int id : std::as_const(ids))
+        objects << run.object(id);
+    for (int row : std::as_const(report.objects))
+        outcome->ids << ids[row];
+    outcome->extra.insert("retimed", reportJson(report, objects, before, backend.timing()));
+    return true;
+}
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
@@ -65,12 +187,8 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
                 keyValue(channel, entry.value("value"), &value, error);
             else
                 value = channelValue(ownPose(now, frame), channel);
-            QString ease = entry.value("ease").toString();
             const Track *track = trackFor(now.tracks, channel);
-            if (ease.isEmpty() && track)
-                for (const Key &key : track->keys)
-                    if (key.frame == frame)
-                        ease = easeName(key.ease);
+            const QString ease = entry.value("ease").toString();
             if (!backend.setKeyAt(id, name, frame, value, ease) && track && track->keys.size() >= maxKeysPerTrack
                 && !hasKey(now.tracks, channel, frame)) {
                 *error = QString("%1's %2 track has %3 keys, the most a track can hold")

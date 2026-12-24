@@ -206,4 +206,9 @@ QJsonObject warning(const QString &code, const QString &message, const QJsonArra
 // Whether the object has the one in the row cut out of it, as shown.
 bool hasCutOut(const QVector<SceneObject> &stored, const SceneObject &object, int with);
 
+// Whether one of the two is made with the other, as a boolean and a recipe
+// are: stones lie on the ground they are given, and a fence on its curve, so
+// that they touch is meant.
+bool madeWith(const SceneObject &a, const SceneObject &b);
+
 } // namespace describing

@@ -1,7 +1,6 @@
 // omablend describe: describeScene() on scenes built here, and the built
 // binary as an agent runs it, with no display.
 
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -11,7 +10,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
+#include <ctime>
 #include <limits>
+#include <sys/resource.h>
 
 #include "backend.h"
 #include "describe.h"
@@ -639,23 +640,46 @@ private slots:
         objects << item("Camera", "camera", v3(15, 8, 30), v3(1, 1, 1), v3(-15, 0, 0)) << item("Sun", "sun", v3(0, 10, 0));
         const QVector<SceneObject> list = load(objects);
         QCOMPARE(list.size(), 502);
-        // The best of three, as other builds may share the machine.
-        QElapsedTimer timer;
+        // The processor's time over all threads, and against a fixed piece of
+        // work done beside it: what else the machine is busy with makes the
+        // clock run on, and even slows the processor, but slows both.
+        const auto worked = [] { return qint64(std::clock()) * 1000 / CLOCKS_PER_SEC; };
+        const auto yardstick = [&] {
+            const qint64 from = worked();
+            QMatrix4x4 turn;
+            turn.rotate(1, 1, 2, 3);
+            QVector3D point(1, 2, 3), low = point;
+            for (int i = 0; i < 20000000; ++i) {
+                point = turn.map(point);
+                low = QVector3D(std::min(low.x(), point.x()), std::min(low.y(), point.y()), std::min(low.z(), point.z()));
+            }
+            return low.x() < 4 ? std::max<qint64>(1, worked() - from) : 1;
+        };
         qint64 took = std::numeric_limits<qint64>::max();
+        double yards = std::numeric_limits<double>::max();
         QJsonObject d;
         for (int i = 0; i < 3; ++i) {
-            timer.start();
+            const qint64 yard = yardstick(), from = worked();
             d = describeScene(list, Timing(), 1, "x");
-            took = std::min(took, timer.elapsed());
+            took = std::min(took, worked() - from);
+            yards = std::min(yards, double(worked() - from) / yard);
         }
-        qInfo("500 objects described in %lld ms", took);
+        qInfo("500 objects described in %lld ms of processor time, %.2f yardsticks", took, yards);
         QCOMPARE(d.value("objects").toArray().size(), 502);
         QVERIFY(!d.value("relations").toObject().value("overlaps").toArray().isEmpty());
-        QVERIFY2(took < 700, qPrintable(QString("took %1 ms").arg(took)));
+        // Some 4.5 of them, whether the machine is busy or not.
+        QVERIFY2(yards < 7, qPrintable(QString("took %1 yardsticks, %2 ms").arg(yards).arg(took)));
         QVERIFY(write("many.omablend", sceneBytes(objects)));
-        timer.restart();
+        const auto childrenWorked = [] {
+            rusage used;
+            getrusage(RUSAGE_CHILDREN, &used);
+            return (qint64(used.ru_utime.tv_sec) + used.ru_stime.tv_sec) * 1000 + (used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1000;
+        };
+        const qint64 before = childrenWorked();
         QCOMPARE(run({"describe", "many.omablend", "--json"}).code, 0);
-        QVERIFY2(timer.elapsed() < 3000, qPrintable(QString("the command took %1 ms").arg(timer.elapsed())));
+        const qint64 command = childrenWorked() - before;
+        qInfo("the command took %lld ms of processor time", command);
+        QVERIFY2(command > 0 && command < 3000, qPrintable(QString("the command took %1 ms").arg(command)));
     }
 };
 

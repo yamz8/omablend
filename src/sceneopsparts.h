@@ -47,6 +47,8 @@ enum class Type {
     Value,        // A key's value: its shape is the channel's.
     Frames,       // A list of frames.
     ModifierType,
+    Recipe,       // A recipe: the name of one, or the whole of it.
+    Inputs,       // {"name": number or object}, a recipe's own.
     Axes,         // [bool, bool, bool]
     Index,        // A whole number, counting from the end when negative.
     Environment,  // The scene's environment as the file has it, or null.
@@ -269,11 +271,14 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome);
 // Adds a modifier of the fields' type and sets its fields; its place, or -1.
 int addModifier(Run &run, int id, const QJsonObject &fields, QString *error);
 
+bool applyRecipeOp(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+
+bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyClear(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 

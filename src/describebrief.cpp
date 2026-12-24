@@ -125,8 +125,7 @@ QStringList restText(const SceneReading &reading, const QSet<int> &told) {
             line += held == count ? QString(", held by what they touch") : QString(", %1 of them held by what they touch").arg(held);
         lines << QString("%1  (--list %2)").arg(line, kind);
     }
-    const auto accepted = std::count_if(reading.findings.cbegin(), reading.findings.cend(), [](const Finding &one) { return one.accepted; });
-    if (accepted)
+    if (const int accepted = acceptedCases(reading))
         lines << QString("  %1 accepted by the scene's rules  (--list accepted)").arg(accepted);
     return lines;
 }
@@ -229,7 +228,7 @@ QString listText(const QString &kind, const QJsonObject &description, const Scen
     } else {
         QVector<const Finding *> these;
         for (const Finding &one : reading.findings)
-            if (kind == "accepted" ? one.accepted : one.kind == kind && !one.accepted)
+            if (kind == "accepted" ? one.accepted && !one.retold : one.kind == kind && !one.accepted)
                 these << &one;
         std::stable_sort(these.begin(), these.end(), [](const Finding *a, const Finding *b) { return a->weight > b->weight; });
         for (const Finding *one : std::as_const(these))
@@ -248,12 +247,10 @@ QJsonObject readingJson(const QJsonObject &description, const SceneReading &read
     };
     QJsonArray remarks, things;
     QJsonObject counts;
-    int accepted = 0;
-    for (const Finding &one : reading.findings) {
-        accepted += one.accepted;
+    const int accepted = acceptedCases(reading);
+    for (const Finding &one : reading.findings)
         if (!one.accepted)
             counts.insert(one.kind, counts.value(one.kind).toInt() + 1);
-    }
     for (const Remark &remark : reading.remarks) {
         if (remark.weight < worthALook)
             break;

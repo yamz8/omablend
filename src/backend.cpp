@@ -46,7 +46,7 @@ bool sameShown(const SceneObject &a, const SceneObject &b) {
     return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.color == b.color
         && a.visible == b.visible && a.outlined == b.outlined && a.material.metallic == b.material.metallic
         && a.material.roughness == b.material.roughness && a.material.emission == b.material.emission
-        && a.strength == b.strength && a.fieldOfView == b.fieldOfView;
+        && a.strength == b.strength && a.fieldOfView == b.fieldOfView && a.activeCamera == b.activeCamera;
 }
 
 } // namespace backendparts
@@ -61,22 +61,13 @@ bool samePlace(const SceneObject &a, const Pose &b) {
 
 namespace backendparts {
 
-// The ease a key set at the frame keeps: that of the key there, or smooth.
-Ease easeAt(const QVector<Track> &tracks, Channel channel, int frame) {
-    if (const Track *track = trackFor(tracks, channel))
-        for (const Key &key : track->keys)
-            if (key.frame == frame)
-                return key.ease;
-    return Ease::Smooth;
-}
-
 // One channel of a stored object set to a value given as shown: a key at
 // the frame when the object has a track of the channel, else the rest value
 // by `rest`. Whether it changed anything.
 bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D &value,
                const std::function<void()> &rest) {
     if (trackFor(object->tracks, channel))
-        return setKey(&object->tracks, channel, frame, value, easeAt(object->tracks, channel, frame));
+        return setKey(&object->tracks, channel, frame, value, easeFor(object->tracks, channel, frame));
     rest();
     return true;
 }
@@ -171,9 +162,7 @@ bool nearly(const QVector3D &value, const QVector3D &was, bool angles) {
 namespace backendparts {
 
 // The stored scene with objects put where placements say they are shown at
-// the frame, worked out from `start`, and their descendants carried. typed
-// says the numbers were typed, which a key keeps as they are when nothing
-// carries the object; a drag's turns are keyed nearest the track's own.
+// the frame, worked out from `start`, and their descendants carried.
 //
 // With nothing animated this is the scene as it always was: each placed
 // object at its placement (a light or a camera keeping its scale) and its
@@ -185,7 +174,7 @@ namespace backendparts {
 // rest pose (see Backend::setTransform()), and only rest moves carry
 // descendants (see carryDescendants()).
 QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
-                                  int frame, bool typed) {
+                                  int frame, Turns turns) {
     QVector<SceneObject> scene = start;
     QHash<int, int> rows;
     for (int row = 0; row < start.size(); ++row)
@@ -234,8 +223,11 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
                                          object.hasMesh() ? placement.scale : was.scale};
             const QVector3D shown[3] = {was.position, was.rotation, was.scale};
             bool changed[3], any = false;
+            // One aimed again at the same thing may still have been keyed the
+            // long way round before.
+            const bool aimed = turns == Turns::Aimed && trackFor(object.tracks, Channel::Rotation);
             for (int c = 0; c < 3; ++c)
-                any |= (changed[c] = target[c] != shown[c]);
+                any |= (changed[c] = target[c] != shown[c] || (aimed && channels[c] == Channel::Rotation));
             if (!any)
                 continue;
             SceneObject goal = object;
@@ -259,12 +251,21 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
                 const Channel channel = channels[c];
                 const QVector3D current = channelValue(own, channel);
                 QVector3D value = back[c];
-                if (!identity && nearly(value, current, channel == Channel::Rotation))
+                const Track *track = trackFor(object.tracks, channel);
+                // The turns someone typed are kept, though the way back
+                // through a parent loses them.
+                if (track && channel == Channel::Rotation) {
+                    if (turns == Turns::Aimed)
+                        value = turnAmongKeys(*track, frame, value);
+                    else if (turns == Turns::Dragged)
+                        value = nearestSameTurn(value, current);
+                    else if (!identity)
+                        value = nearestSameTurn(value, target[c]);
+                }
+                if (!identity && nearly(value, current, channel == Channel::Rotation && !track))
                     continue;
-                if (trackFor(object.tracks, channel)) {
-                    if (channel == Channel::Rotation && (!typed || !identity))
-                        value = nearestTurn(value, current);
-                    setKey(&object.tracks, channel, frame, value, easeAt(object.tracks, channel, frame));
+                if (track) {
+                    setKey(&object.tracks, channel, frame, value, easeFor(object.tracks, channel, frame));
                 } else if (channel == Channel::Position) {
                     object.position = value;
                 } else if (channel == Channel::Rotation) {
@@ -483,6 +484,7 @@ QString Backend::error() const {
     case SceneError::ParentLoop: return tr("%1: object %2 is its own parent, or its parents lead back to it.").arg(arg(0), arg(1));
     case SceneError::UnknownModifier:
         return tr("%1: object %2's modifier %3 is a %4, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::BadRecipe: return tr("%1: a recipe can't be read. %2").arg(arg(0), arg(1));
     case SceneError::BadModifier: return tr("%1: object %2's modifier %3 has no valid %4.").arg(arg(0), arg(1), arg(2), arg(3));
     case SceneError::TooManyModifiers: return tr("%1: object %2 has more than %3 modifiers.").arg(arg(0), arg(1), arg(2));
     case SceneError::StagedModifiers: return tr("%1: object %2 is a light or a camera, which can't have modifiers.").arg(arg(0), arg(1));
@@ -616,9 +618,12 @@ QVariantMap Backend::toMap(int row) const {
                                      {"keep", modifier.keep}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
+        const QStringList said = recipeTroubles(made);
         for (qsizetype i = 0; i < modifiers.size(); ++i) {
             QVariantMap modifier = modifiers[i].toMap();
             modifier.insert("trouble", troubleOf(troubles.value(i), modifier.value("withName").toString()));
+            if (object.modifiers[i].recipe)
+                addRecipeTo(&modifier, object.modifiers[i], said.value(i));
             modifiers[i] = modifier;
         }
         map.insert("modifiers", modifiers);
@@ -631,6 +636,33 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("evaluatedFaceLimit", maxEvaluatedFaces);
     }
     return map;
+}
+
+// What the panel shows of a recipe: its name, its inputs with what each is
+// given, and what is wrong with it, which is said in English as it names the
+// recipe's own nodes and fields.
+void Backend::addRecipeTo(QVariantMap *map, const Modifier &modifier, const QString &said) const {
+    const Recipe &recipe = *modifier.recipe;
+    QVariantList inputs;
+    for (const RecipeInput &input : recipe.inputs) {
+        const int with = input.kind == RecipeInput::Object ? withKey(modifier.objects.value(input.name)) : -1;
+        inputs << QVariantMap{{"name", input.name},
+                              {"object", input.kind == RecipeInput::Object},
+                              {"value", input.fitted(modifier.numbers.value(input.name, input.value))},
+                              {"least", input.least},
+                              {"most", input.most},
+                              {"whole", input.whole},
+                              {"about", input.about},
+                              {"withId", with},
+                              {"withName", rowOf(with) < 0 ? QString() : m_objects[rowOf(with)].name}};
+    }
+    map->insert("recipe", recipe.name);
+    map->insert("about", recipe.about);
+    map->insert("inputs", inputs);
+    map->insert("shapes", recipe.shapes());
+    map->insert("shows", modifier.shows.isEmpty() ? recipe.result : modifier.shows);
+    if (!said.isEmpty())
+        map->insert("trouble", QString(map->value("trouble").toString() + ' ' + said));
 }
 
 QVariantMap Backend::selected() const { return get(m_selectedId); }
@@ -674,6 +706,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::OtherOpen: return tr("%1 has an open edge, so it has no inside to cut or join with.").arg(with);
     case ModifierTrouble::Missed: return tr("%1 doesn't reach into this object.").arg(with);
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
+    case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};
@@ -1240,8 +1273,10 @@ int Backend::copyOf(int id, bool linked) {
     ownIds(&object, linked);
     object.name = copyName(object.name);
     nudgeCopy(&object);
-    // A copy of the active camera is another camera, not a second active one.
+    // A copy of the active camera is another camera, not a second active one,
+    // and the scene doesn't cut to it where it cuts to the first.
     object.activeCamera = false;
+    dropTrack(&object.tracks, Channel::Active);
     insert(count(), object);
     emit countChanged();
     record(before);
@@ -1309,6 +1344,7 @@ QList<int> Backend::duplicateSelected(bool linked) {
         object.name = copyName(object.name, &tried);
         nudgeCopy(&object);
         object.activeCamera = false;
+        dropTrack(&object.tracks, Channel::Active);
         object.parent = copyOf.value(object.parent, object.parent);
         copiedKeys.insert(std::as_const(m_objects)[rowOf(id)].key, object.key);
         made << object;
@@ -1319,7 +1355,7 @@ QList<int> Backend::duplicateSelected(bool linked) {
     // A copy is cut by the copy of what cuts its original, where there is one.
     for (SceneObject &object : made)
         for (Modifier &modifier : object.modifiers)
-            modifier.with = copiedKeys.value(modifier.with, modifier.with);
+            modifier.exchange(copiedKeys);
     insert(count(), made);
     emit countChanged();
     record(before);
