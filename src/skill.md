@@ -284,7 +284,8 @@ to a mesh worked out in a script.
 ```
 
 - `omablend recipe` lists those Omablend comes with and their inputs: stairs,
-  spiral stairs, fences, a bookcase, books, bricks, a curtain, marks round a
+  spiral stairs, fences, a bookcase, books, bricks, a curtain, cushions, a
+  window, gears and knurls, copies in a circle, marks round a
   dial, things scattered over a surface or set along a curve.
   `omablend recipe stairs` prints one whole, to start your own from.
 - `omablend recipe --nodes` lists every node, field and function. Read it

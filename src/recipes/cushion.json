@@ -1,0 +1,124 @@
+{
+  "name": "Cushion",
+  "about": "A soft cushion or pillow lying flat, its middle at the origin. Show \"cover\" or \"piping\" alone to give each a material of its own. Give it smooth shading.",
+  "inputs": {
+    "width": {
+      "value": 0.45,
+      "least": 0.01,
+      "most": 100,
+      "about": "along X"
+    },
+    "depth": {
+      "value": 0.45,
+      "least": 0.01,
+      "most": 100,
+      "about": "along Z"
+    },
+    "height": {
+      "value": 0.16,
+      "least": 0.001,
+      "most": 100,
+      "about": "in the middle"
+    },
+    "pinch": {
+      "value": 0.08,
+      "least": 0,
+      "most": 0.5,
+      "about": "how much its sides draw in between the corners"
+    },
+    "rim": {
+      "value": 0.012,
+      "least": 0.0001,
+      "most": 100,
+      "about": "how thick it is at the edge; more for a seat cushion"
+    },
+    "full": {
+      "value": 0.5,
+      "least": 0.1,
+      "most": 3,
+      "about": "how the top falls to the edge: less for a firm one, more for a slack one"
+    },
+    "creases": {
+      "value": 0.15,
+      "least": 0,
+      "most": 1,
+      "about": "how uneven it is"
+    },
+    "cord": {
+      "value": 0.004,
+      "least": 0,
+      "most": 1,
+      "about": "the radius of the cord round the edge; 0 for none"
+    },
+    "seed": {
+      "value": 0,
+      "least": 0,
+      "most": 1000000,
+      "whole": true,
+      "about": "another number gives other creases"
+    }
+  },
+  "nodes": {
+    "block": {
+      "node": "cube"
+    },
+    "ball": {
+      "node": "subdivide",
+      "of": "block",
+      "levels": 4
+    },
+    "square": {
+      "node": "shift",
+      "of": "ball",
+      "by": [
+        "x / max(abs(x), abs(y), abs(z)) - x",
+        "y / max(abs(x), abs(y), abs(z)) - y",
+        "z / max(abs(x), abs(y), abs(z)) - z"
+      ]
+    },
+    "soft": {
+      "node": "shift",
+      "of": "square",
+      "by": [
+        "x * width / 2 * (1 - pinch * (1 - z * z)) - x",
+        "y * (rim / 2 + max(height - rim, 0) / 2 * (max(1 - x * x, 0) * max(1 - z * z, 0)) ^ full * (1 + creases * noise(x * 2.5 + seed * 7, y * 3, z * 2.5))) - y",
+        "z * depth / 2 * (1 - pinch * (1 - x * x)) - z"
+      ]
+    },
+    "edge": {
+      "node": "places",
+      "count": 64,
+      "closed": true,
+      "at": [
+        "clamp(abs((index / total * 4) % 4 - 2) * 2 - 2, -1, 1) * width / 2 * (1 - pinch * (1 - (clamp(abs((index / total * 4 + 3) % 4 - 2) * 2 - 2, -1, 1)) ^ 2))",
+        0,
+        "clamp(abs((index / total * 4 + 3) % 4 - 2) * 2 - 2, -1, 1) * depth / 2 * (1 - pinch * (1 - (clamp(abs((index / total * 4) % 4 - 2) * 2 - 2, -1, 1)) ^ 2))"
+      ]
+    },
+    "cover": {
+      "node": "join",
+      "of": [
+        "soft"
+      ]
+    },
+    "cushion": {
+      "node": "join",
+      "of": [
+        "soft",
+        "piping"
+      ]
+    },
+    "line": {
+      "node": "sweep",
+      "along": "edge",
+      "radius": "max(cord, 0.00001)",
+      "sides": 8
+    },
+    "piping": {
+      "node": "choose",
+      "when": "cord > 0",
+      "of": "line"
+    }
+  },
+  "result": "cushion"
+}

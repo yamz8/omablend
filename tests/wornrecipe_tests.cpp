@@ -256,7 +256,7 @@ private slots:
         QCOMPARE(scene.property("selectedId").toInt(), id);
         QVERIFY(scene.useSelectedInRecipe(0, "curve"));
         QCOMPARE(faces(named(scene, "A")), 3 * 6);
-        QCOMPARE(scene.builtinRecipes().size(), 11);
+        QCOMPARE(scene.builtinRecipes().size(), 15);
     }
 
     void theBuiltinOnesAreMade_data() {

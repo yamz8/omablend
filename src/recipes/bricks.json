@@ -1,6 +1,6 @@
 {
   "name": "Bricks",
-  "about": "A wall of bricks in the usual bond, along X, standing on y = 0. Give an object behind it the colour of the mortar.",
+  "about": "A wall of bricks in the usual bond, along X, standing on y = 0. Show \"bricks\" or \"mortar\" alone to give each a material of its own.",
   "inputs": {
     "width": {
       "value": 3,
@@ -89,7 +89,27 @@
         "course",
         "depth"
       ]
+    },
+    "mortar": {
+      "node": "cube",
+      "size": [
+        "2 * edge - joint - brick * 0.04",
+        "rows * (course + joint) - joint",
+        "depth * 0.8"
+      ],
+      "at": [
+        0,
+        "rows * (course + joint) / 2",
+        0
+      ]
+    },
+    "wall": {
+      "node": "join",
+      "of": [
+        "mortar",
+        "bricks"
+      ]
     }
   },
-  "result": "bricks"
+  "result": "wall"
 }
