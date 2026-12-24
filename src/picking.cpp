@@ -206,7 +206,7 @@ int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
     int picked = -1;
     float nearest = -1;
     for (const SceneObject &object : objects) {
-        if (object.mesh.isEmpty() || !object.visible)
+        if (object.mesh.isEmpty() || !object.inWindow())
             continue;
         const float t = rayHitsMesh(ray, triangulate(evaluatedMesh(object)), objectTransform(object));
         if (t >= 0 && (nearest < 0 || t < nearest)) {
@@ -452,7 +452,7 @@ QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera 
                 inside << object.id;
             continue;
         }
-        if (!object.visible || object.mesh.isEmpty())
+        if (!object.inWindow() || object.mesh.isEmpty())
             continue;
         // What is drawn, copies and all.
         const PolyMesh mesh = evaluatedMesh(object);

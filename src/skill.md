@@ -197,7 +197,8 @@ the `mesh` the file holds:
 "modifiers": [
   {"type": "mirror", "axes": [true, false, false]},
   {"type": "array", "count": 4, "offset": [2.2, 0, 0], "enabled": false},
-  {"type": "subdivision", "levels": 2}
+  {"type": "subdivision", "levels": 2},
+  {"type": "boolean", "how": "difference", "with": 3}
 ]
 ```
 
@@ -215,6 +216,15 @@ the `mesh` the file holds:
   becomes 24, 96, 384 faces and reads as a ball. Put it after a mirror to
   smooth across the seam; before an array to repeat the smooth shape. With
   `shading` left at `auto` a subdivided object is drawn and exported smooth.
+- `boolean` cuts another object out of this one (`how`: `difference`, the
+  default), joins it in (`union`) or keeps what both have in common
+  (`intersection`), and stays live: move, turn, scale or reshape the other
+  object and the hole follows. `with` names it by its place in the list or
+  its `id`; Omablend writes the `id`. That object is then only a shape: it
+  isn't drawn, exported or rendered, unless `"keep": true`. Both must be
+  solid (closed), and two objects can't cut each other, round any number of
+  others either. One that can't be done leaves the object as it was, and
+  `describe` warns why.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
 
@@ -665,7 +675,11 @@ degrees):
   union; intersection). The others are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the
   surface it cuts through. One that doesn't reach into the object is an
-  error, so nothing is lost when it is in the wrong place.
+  error, so nothing is lost when it is in the wrong place. With `"live":
+  true` nothing is baked: each becomes a boolean modifier and a child of the
+  object, so a window can be moved along its wall later. Prefer that for
+  anything that may change; bake (`modifier` with `"apply": true`) before
+  editing the cut faces themselves.
 - `bevel`: `object(s)`, `width`, `segments` (3 or more is round), `edges`
   (sharp, the default; all; a side; or [[a, b], ...]). Hard edges with a
   small bevel (0.01 to 0.03 on furniture) catch the light and look real.
@@ -724,9 +738,11 @@ degrees):
   the scene; when it is refused, change the edit. Remove a rule, or take one
   that must hold away, only when the person wants it gone.
 - `modifier`: add one with `type` and its fields (mirror `axes`; array
-  `count`, `offset`; subdivision `levels`); change one with `index` (-1 is
-  the last) and `enabled`, `axes`, `count`, `offset` or `levels`; or `index`
-  with `"remove": true` or `"apply": true`.
+  `count`, `offset`; subdivision `levels`; boolean `with`, `how`, `keep`);
+  change one with `index` (-1 is the last) and any of those or `enabled`; or
+  `index` with `"remove": true` or `"apply": true`. A boolean that does
+  nothing is told in the result's `trouble`. Applying one removes the object
+  it cut by, told in `removedWithIt`, unless that is kept or used elsewhere.
 - `key`: `object(s)`, `channel`, then `frame` (plus `value` and `ease`) or
   `keys`: [{"frame", "value", "ease"}, ...]. A key without a value keeps what
   the object shows there. This is the only operation that starts animation.
@@ -782,6 +798,9 @@ Run it after every change and read it before rendering:
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
   (touching is fine). Overlaps are tested on each connected piece's convex
   hull, so a ring or a bowl can read as overlapping what sits in its hollow.
+- "not drawn: only shapes Wall" marks an object that a boolean modifier cuts
+  or joins with (`onlyShapes` in the JSON). It still has a place and can be
+  moved. A boolean that does nothing is a warning, with why.
 - Arrays and mirrors show as parts, with each part's size and centre: four
   legs from one object read as `4 parts`.
 - To frame a shot, read `sees` (full or partial, with the screen box) and

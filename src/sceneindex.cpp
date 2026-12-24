@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "backend.h"
+#include "cuts.h"
 
 namespace {
 // Spells a number as an id, a letter first.
@@ -91,6 +92,8 @@ void SceneIndex::enter(const SceneObject &object) {
         m_materials[object.materialId].insert(object.id);
     if (!object.tracks.isEmpty())
         m_animated.insert(object.id);
+    if (!cutBy(object).isEmpty())
+        m_cut.insert(object.id);
 }
 
 void SceneIndex::leave(int id, const Seen &seen) {
@@ -116,13 +119,14 @@ void SceneIndex::leave(int id, const Seen &seen) {
     drop(m_meshes, seen.mesh);
     drop(m_materials, seen.material);
     m_animated.remove(id);
+    m_cut.remove(id);
 }
 
 void SceneIndex::note(const SceneObject &object) {
     const Seen seen = m_seen.value(object.id);
     if (seen.name == object.name && seen.key == object.key && seen.mesh == object.meshId
         && seen.material == object.materialId && seen.parent == object.parent
-        && m_animated.contains(object.id) == !object.tracks.isEmpty())
+        && m_animated.contains(object.id) == !object.tracks.isEmpty() && m_cut.contains(object.id) == !cutBy(object).isEmpty())
         return;
     leave(object.id, seen);
     enter(object);

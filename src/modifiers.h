@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QMatrix4x4>
 #include <QString>
 #include <QVector3D>
 #include <QVector>
 #include <memory>
 
+#include "meshboolean.h"
 #include "meshes.h"
 #include "subdivision.h"
 
@@ -33,8 +35,15 @@ struct SceneObject;
 // Catmull-Clark, levels times (see subdivision.h): each level turns every
 // face of n corners into n quads, so a cube's 6 faces become 24, 96, 384.
 // It replaces the mesh rather than adding to it.
+//
+// Boolean cuts another object out of the mesh as it stands at that point,
+// joins it in, or keeps what the two share (see meshboolean.h). The other is
+// named by its lasting id, and stays an object of its own: move, turn or
+// reshape it, or animate it, and the cut follows (see cuts.h). Where it can't
+// be done, as when a surface is open or the two don't meet, the mesh goes on
+// to the next modifier as it was, and modifierTroubles() says why.
 struct Modifier {
-    enum Type { Mirror, Array, Subdivision };
+    enum Type { Mirror, Array, Subdivision, Boolean };
 
     Type type = Mirror;
     bool enabled = true;
@@ -45,11 +54,16 @@ struct Modifier {
     QVector3D offset{1, 0, 0};
     // A subdivision's levels, 1 to maxSubdivisionLevel.
     int levels = 1;
+    // What a boolean does, with which object, and whether that is still seen
+    // as a surface of its own, as a peg is that has cut its own hole.
+    BooleanKind how = BooleanKind::Difference;
+    QString with;
+    bool keep = false;
 
     bool operator==(const Modifier &other) const {
         return type == other.type && enabled == other.enabled && axes[0] == other.axes[0]
             && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
-            && levels == other.levels;
+            && levels == other.levels && how == other.how && with == other.with && keep == other.keep;
     }
     bool operator!=(const Modifier &other) const { return !(*this == other); }
 };
@@ -73,31 +87,67 @@ constexpr int maxEvaluatedVertices = 1000000;
 // be welded to its copy.
 constexpr float mirrorWeld = 1e-4f;
 
-// "mirror", "array" and "subdivision", as files and QML name them; false
+// An object that a boolean modifier names: its shape, with its own modifiers
+// applied, and where that is in the space of the object it shapes.
+struct ModifierPiece {
+    QString key, name;
+    PolyMesh mesh;
+    QMatrix4x4 into;
+
+    // The name is only for saying which it was.
+    bool operator==(const ModifierPiece &other) const { return key == other.key && into == other.into && mesh == other.mesh; }
+    bool operator!=(const ModifierPiece &other) const { return !(*this == other); }
+};
+
+// Why a modifier did nothing, or less than it was asked to.
+enum class ModifierTrouble {
+    None,
+    Short,       // A limit stopped it.
+    Lost,        // What it names isn't there.
+    Open,        // The object's own surface is open, so it has no inside.
+    OtherOpen,   // The other's is.
+    Missed,      // The other doesn't reach into it.
+    NothingLeft, // There would be nothing left of the object.
+    Failed,      // The two meet in a way that couldn't be worked out.
+};
+
+// "mirror", "array", "subdivision" and "boolean", as files and QML name them; false
 // for anything else.
 QString modifierTypeName(Modifier::Type type);
 bool modifierTypeFromName(const QString &name, Modifier::Type *type);
+
+// "union", "difference" and "intersection".
+QString booleanName(BooleanKind kind);
 
 // The enabled modifiers of the list applied to base, in order, for an
 // object of this scale. The result's first vertices are base's, one for
 // one and in their order, so a vertex number of the base names the vertex
 // made from it: the same point after a mirror or an array, which add their
 // copies after the base, and the point moved toward the smooth surface
-// after a subdivision. Faces keep their numbers only while no subdivision
+// after a subdivision. A boolean keeps no such order. Faces keep their numbers only while no subdivision
 // has run: a mirror or an array puts the base's faces first, but a
 // subdivision replaces every face with its quads. Nothing outside the
 // modifiers relies on either: edit mode, its overlay and element picking
 // work on the base mesh itself. cut, if given, says whether a limit stopped
 // it adding copies or levels; subdividedOut, whether a subdivision made at
-// least one level.
+// least one level that no boolean has cut into since; troubles, one for each
+// modifier of the list. pieces are what the booleans name.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
-                        bool *cut = nullptr, bool *subdividedOut = nullptr);
+                        bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
+                        QVector<ModifierTrouble> *troubles = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // modifiers applied. With none enabled it is the object's mesh itself,
 // sharing its data. The result is kept with the object and worked out again
-// only when its mesh, its modifiers or its scale change.
+// only when its mesh, its modifiers or what they depend on change: the
+// object's scale for an array, and for a boolean the pieces the object was
+// handed last (see cuts.h).
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
+
+// What came of each of the object's modifiers, one for one, and in English
+// what was wrong, for the command line: "\"Window\" doesn't reach into it".
+QVector<ModifierTrouble> modifierTroubles(const SceneObject &object);
+QString troubleText(ModifierTrouble trouble, const QString &with);
 
 // How the object is drawn and exported: its own shading, except that Auto
 // draws a mesh its modifiers subdivided (by at least one level) smooth, as
@@ -112,7 +162,12 @@ struct EvaluatedMeshCache {
     PolyMesh base;
     QVector<Modifier> modifiers;
     QVector3D scale;
+    QVector<ModifierPiece> pieces;
     PolyMesh result;
     bool cut = false;
     bool subdivided = false;
+    QVector<ModifierTrouble> troubles;
+
+    qint64 took = 0; // Milliseconds it took to make.
+    bool holdsFor(const SceneObject &object) const;
 };

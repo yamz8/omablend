@@ -18,6 +18,7 @@
 #include "attributejson.h"
 #include "attributes.h"
 #include "backend.h"
+#include "cuts.h"
 #include "environment.h"
 #include "depthoffield.h"
 #include "builtinimages.h"
@@ -209,8 +210,11 @@ const QVector<OpSpec> &specs() {
                       {objectField(),
                        {"with", Type::Refs, 0, 0, "required: the other objects, as a list; they are removed unless keep is given"},
                        {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
-                       {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"}},
-                      "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"]}"};
+                       {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"},
+                       {"live", Type::Bool, 0, 0,
+                        "stay editable: a boolean modifier for each of the others, which stay in the scene undrawn (drawn with keep) and "
+                        "linked to object; move or change one and the cut follows; default false"}},
+                      "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"], \"live\": true}"};
 
         ops << OpSpec{"attribute",
                       "Keep a named value on a mesh's points, edges, faces or corners; edits and modifiers carry it along. "
@@ -314,6 +318,9 @@ const QVector<OpSpec> &specs() {
                        {"offset", Type::Vec3, -maxArrayOffset, maxArrayOffset,
                         "array: step between copies along the object's own axes in scene units; default one object-width along X"},
                        {"levels", Type::Whole, 1, maxSubdivisionLevel, "subdivision: default 1"},
+                       {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
+                       {"how", Type::Combine, 0, 0, "boolean: default difference"},
+                       {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
                        {"remove", Type::True, 0, 0, "remove the modifier at index"},
                        {"apply", Type::True, 0, 0, "bake the modifiers up to index into the mesh"}},
                       "{\"op\": \"modifier\", \"object\": \"Leg\", \"type\": \"array\", \"count\": 2, \"offset\": [-2.2, 0, 0]}"};
@@ -386,7 +393,7 @@ QStringList kindNames() { return meshKinds() + QStringList{importedKind} + light
 QStringList channelNames() {
     return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible"};
 }
-QStringList modifierNames() { return {"mirror", "array", "subdivision"}; }
+QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean"}; }
 
 QString number(double value) { return QString::number(value, 'g', 10); }
 
@@ -874,6 +881,8 @@ int modifierFieldType(const QString &field) {
         return Modifier::Array;
     if (field == "levels")
         return Modifier::Subdivision;
+    if (field == "with" || field == "how" || field == "keep")
+        return Modifier::Boolean;
     return -1;
 }
 
@@ -882,6 +891,7 @@ QString modifierFieldOwner(const QString &field) {
     case Modifier::Mirror: return "a mirror's";
     case Modifier::Array: return "an array's";
     case Modifier::Subdivision: return "a subdivision's";
+    case Modifier::Boolean: return "a boolean's";
     }
     return {};
 }
@@ -911,12 +921,16 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
     }
     if (adding && !fields.contains("type")) {
-        *why = where + " needs a type: mirror, array or subdivision";
+        *why = where + " needs a type: mirror, array, subdivision or boolean";
         return false;
     }
     if (fields.contains("type")) {
         Modifier::Type type;
         modifierTypeFromName(fields.value("type").toString(), &type);
+        if (type == Modifier::Boolean && !fields.contains("with") && !fields.contains("index")) {
+            *why = where + " needs \"with\": the object to cut by, or to join";
+            return false;
+        }
         for (auto it = fields.begin(); it != fields.end(); ++it) {
             const int owner = modifierFieldType(it.key());
             if (owner >= 0 && owner != int(type)) {
@@ -1084,7 +1098,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     if (name == "modifier") {
         if (!op->contains("type") && !op->contains("index")) {
-            *why = "modifier needs \"type\" (mirror, array or subdivision) to add one, or \"index\" to change one";
+            *why = "modifier needs \"type\" (mirror, array, subdivision or boolean) to add one, or \"index\" to change one";
             return false;
         }
         if (!op->contains("index") && (op->contains("remove") || op->contains("apply"))) {
@@ -1092,7 +1106,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
         if (op->contains("remove") || op->contains("apply")) {
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
                 if (op->contains(field)) {
                     *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
                                .arg(op->contains("remove") ? "remove" : "apply", field);
@@ -1105,10 +1119,10 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
             bool any = false;
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep"})
                 any |= op->contains(field);
             if (!any) {
-                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, remove or apply";
+                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, remove or apply";
                 return false;
             }
         }
@@ -1658,6 +1672,42 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     return true;
 }
 
+// Whether an object can be cut by, or joined with, the other as it stands.
+bool canCutBy(const Run &run, int id, int with, QString *error) {
+    const SceneObject &object = run.object(id), &other = run.object(with);
+    if (id == with)
+        *error = QString("with: %1 is the object itself").arg(nameOf(other));
+    else if (!other.hasMesh())
+        *error = QString("with: %1 is %2, which has no shape to cut by").arg(nameOf(other), kindOf(other));
+    else if (!run.backend.canCut(id, with))
+        *error = QString("with: %1 is itself shaped by %2, so it can't shape it in turn").arg(nameOf(other), nameOf(object));
+    else
+        return true;
+    return false;
+}
+
+// What each boolean among these objects' modifiers that does nothing has
+// wrong with it, for the result: later operations may yet put it right.
+void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
+    QJsonArray list;
+    for (int id : ids) {
+        const SceneObject &object = run.object(id);
+        if (cutBy(object).isEmpty())
+            continue;
+        const QVector<ModifierTrouble> troubles = modifierTroubles(object);
+        for (qsizetype i = 0; i < troubles.size(); ++i) {
+            const Modifier &modifier = object.modifiers[i];
+            if (modifier.type != Modifier::Boolean || troubles[i] == ModifierTrouble::None)
+                continue;
+            const int with = run.backend.withKey(modifier.with);
+            list << QString("%1's modifier %2 does nothing: %3")
+                        .arg(nameOf(object)).arg(i).arg(troubleText(troubles[i], with < 0 ? QString() : run.object(with).name));
+        }
+    }
+    if (!list.isEmpty())
+        outcome->extra.insert("trouble", list);
+}
+
 // A modifier's fields set on the one at index, which is of type.
 bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, QString *error) {
     Backend &backend = run.backend;
@@ -1682,6 +1732,16 @@ bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, Q
         backend.setArrayOffset(id, index, vec(fields.value("offset")));
     if (fields.contains("levels"))
         backend.setSubdivisionLevels(id, index, fields.value("levels").toInt());
+    if (fields.contains("with")) {
+        const int with = run.resolve(fields.value("with"), "with", error);
+        if (with < 0 || !canCutBy(run, id, with, error))
+            return false;
+        backend.setBooleanWith(id, index, with);
+    }
+    if (fields.contains("how"))
+        backend.setBooleanHow(id, index, fields.value("how").toString());
+    if (fields.contains("keep"))
+        backend.setBooleanKeep(id, index, fields.value("keep").toBool());
     if (fields.contains("enabled"))
         backend.setModifierEnabled(id, index, fields.value("enabled").toBool());
     return true;
@@ -1697,6 +1757,15 @@ int addModifier(Run &run, int id, const QJsonObject &fields, QString *error) {
     if (object.modifiers.size() >= maxModifiers) {
         *error = QString("%1 has %2 modifiers already, the most an object can have").arg(nameOf(object)).arg(maxModifiers);
         return -1;
+    }
+    if (fields.value("type").toString() == "boolean") {
+        const int with = run.resolve(fields.value("with"), "with", error);
+        if (with < 0 || !canCutBy(run, id, with, error))
+            return -1;
+        const int index = run.backend.addBoolean(id, with, fields.value("how").toString("difference"));
+        QJsonObject rest = fields;
+        rest.remove("with");
+        return configureModifier(run, id, index, rest, error) ? index : -1;
     }
     const int index = run.backend.addModifier(id, fields.value("type").toString());
     if (index < 0) {
@@ -1752,6 +1821,7 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     for (const QJsonValue &modifier : modifiers)
         if (addModifier(run, id, modifier.toObject(), error) < 0)
             return false;
+    reportTroubles(run, {id}, outcome);
     return resting.isEmpty() || applySet(run, {id}, resting, error);
 }
 
@@ -1766,6 +1836,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // Backend::duplicate() nudges a copy aside so it shows in the window;
     // here it goes exactly where the offset says, its keys with it.
     const QVector3D nudge(0.5f, 0, 0.5f);
+    QVector<QHash<QString, QString>> copies(count); // Of each round, by their originals.
     for (int id : ids) {
         for (int i = 1; i <= count; ++i) {
             const int copy = op.value("linked").toBool() ? backend.duplicateLinked(id) : backend.duplicate(id);
@@ -1784,6 +1855,19 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
                 backend.rename(copy, i == 1 ? name : QString("%1 %2").arg(name).arg(i));
             }
             outcome->ids << copy;
+            copies[i - 1].insert(run.object(id).key, run.object(copy).key);
+        }
+    }
+    // A copy is cut by the copy of what cuts its original, where that was
+    // copied too.
+    for (int copy : std::as_const(outcome->ids)) {
+        const QVector<Modifier> modifiers = run.object(copy).modifiers;
+        for (const QHash<QString, QString> &made : std::as_const(copies)) {
+            if (std::find(made.cbegin(), made.cend(), run.object(copy).key) == made.cend())
+                continue;
+            for (int i = 0; i < modifiers.size(); ++i)
+                if (const QString key = made.value(modifiers[i].with); modifiers[i].type == Modifier::Boolean && !key.isEmpty())
+                    backend.setBooleanWith(copy, i, backend.withKey(key));
         }
     }
     return true;
@@ -1795,6 +1879,7 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
     for (const QString field : {"op", "object", "objects", "index", "remove", "apply"})
         fields.remove(field);
     QJsonArray places;
+    QStringList baked;
     for (int id : ids) {
         const SceneObject &object = run.object(id);
         if (!op.contains("index")) {
@@ -1838,14 +1923,39 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                              .arg(nameOf(object));
                 return false;
             }
-            backend.applyModifier(id, index);
+            const SceneObject before = object;
+            QHash<QString, QString> namesOf;
+            for (const QString &key : cutBy(before))
+                if (const int with = backend.withKey(key); with >= 0)
+                    namesOf.insert(key, run.object(with).name);
+            if (!backend.applyModifier(id, index)) {
+                *error = QString("modifier %1 of %2 can't be applied").arg(index).arg(nameOf(before));
+                const QVector<ModifierTrouble> troubles = modifierTroubles(before);
+                for (int i = 0; i <= index; ++i)
+                    if (before.modifiers[i].type == Modifier::Boolean && troubles.value(i) != ModifierTrouble::None) {
+                        const int with = backend.withKey(before.modifiers[i].with);
+                        *error += QString(": %1 does nothing, as %2")
+                                      .arg(i == index ? QString("it") : QString("modifier %1").arg(i),
+                                           troubleText(troubles[i], with < 0 ? QString() : run.object(with).name));
+                        break;
+                    }
+                return false;
+            }
+            // What was there only to make the cut has gone with it.
+            for (const QString &key : cutBy(before))
+                if (backend.withKey(key) < 0)
+                    baked << namesOf.value(key);
         } else if (!configureModifier(run, id, index, fields, error)) {
             return false;
         }
         places << index;
     }
     outcome->ids = ids;
+    outcome->ids.removeIf([&](int id) { return run.rowOf(id) < 0; });
     outcome->extra.insert("modifiers", places);
+    if (!baked.isEmpty())
+        outcome->extra.insert("removedWithIt", QJsonArray::fromStringList(baked));
+    reportTroubles(run, outcome->ids, outcome);
     return true;
 }
 
@@ -2249,7 +2359,21 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             }
             solids << run.object(other);
         }
-        if (!combineObjects(backend, SceneObject(run.object(ids.first())), solids, op.value("how").toString("difference"), error))
+        const int object = ids.first();
+        if (op.value("live").toBool()) {
+            for (int other : std::as_const(others)) {
+                if (!canCutBy(run, object, other, error))
+                    return false;
+                const QJsonObject fields{{"type", "boolean"}, {"with", '#' + run.object(other).key},
+                                         {"how", op.value("how").toString("difference")}, {"keep", op.value("keep").toBool()}};
+                if (addModifier(run, object, fields, error) < 0)
+                    return false;
+                backend.hangOn(other, object);
+            }
+            reportTroubles(run, ids, outcome);
+            return true;
+        }
+        if (!combineObjects(backend, SceneObject(run.object(object)), solids, op.value("how").toString("difference"), error))
             return false;
         if (!op.value("keep").toBool())
             for (int other : std::as_const(others))

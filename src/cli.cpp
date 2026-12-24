@@ -92,6 +92,11 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
         case Modifier::Subdivision:
             entry.insert("levels", modifier.levels);
             break;
+        case Modifier::Boolean:
+            entry.insert("how", booleanName(modifier.how));
+            entry.insert("with", modifier.with);
+            entry.insert("keep", modifier.keep);
+            break;
         }
         list << entry;
     }
@@ -120,6 +125,9 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Subdivision:
             part = QString("subdivision %1").arg(modifier.levels);
+            break;
+        case Modifier::Boolean:
+            part = QString("%1 with #%2").arg(booleanName(modifier.how), modifier.with);
             break;
         }
         if (!modifier.enabled)
@@ -347,6 +355,8 @@ int check(const QStringList &arguments) {
             line += "  hidden";
         else if (object.withheld)
             line += "  hidden by its collection";
+        else if (object.tool)
+            line += "  only shapes others";
         if (!object.collection.isEmpty())
             line += "  in " + collectionPath(backend.collections(), object.collection);
         if (!object.tracks.isEmpty())

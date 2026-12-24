@@ -36,6 +36,8 @@ struct ShapeResult {
     QString error;
     // For a cut by several solids, the one that took nothing off, or empty.
     QString missed;
+    // Whether the only thing wrong is that nothing would be left.
+    bool nothing = false;
 
     bool ok() const { return error.isEmpty(); }
 };

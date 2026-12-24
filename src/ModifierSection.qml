@@ -4,10 +4,11 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The active object's modifiers in the properties panel, for an object with
-// a mesh: a way to add a mirror, an array or a subdivision, then a card for
+// a mesh: a way to add a mirror, an array, a subdivision or a boolean, then a card for
 // each, first to last, with a switch to turn it off and on, Apply (bake it,
 // and those before it, into the mesh) and Remove, and its settings: a
-// mirror's axes, an array's count and offset, a subdivision's levels. Every
+// mirror's axes, an array's count and offset, a subdivision's levels, what a
+// boolean does and with which object. Every
 // change is one undo step. Numbers are
 // typed in the user's locale and commit on Return or on leaving the field,
 // Up and Down nudging them first, Escape putting them back. Tab reaches
@@ -121,6 +122,14 @@ ColumnLayout {
             text: qsTr("+ Subdivision")
             onActivated: backend.addModifier(section.selected.id, "subdivision")
         }
+        // With the other selected objects; which of the three it does is
+        // chosen on its card.
+        PanelButton {
+            objectName: "addBoolean"
+            text: qsTr("+ Boolean")
+            enabled: backend.selectedCount > 1
+            onActivated: backend.cutSelected("difference")
+        }
     }
 
     Repeater {
@@ -133,6 +142,8 @@ ColumnLayout {
             readonly property bool mirror: modifier.type === "mirror"
             readonly property bool array: modifier.type === "array"
             readonly property bool subdivision: modifier.type === "subdivision"
+            readonly property bool combines: modifier.type === "boolean"
+            readonly property string trouble: modifier.trouble !== undefined ? modifier.trouble : ""
             objectName: "modifier" + index
             Layout.fillWidth: true
             implicitHeight: body.implicitHeight + 12
@@ -164,7 +175,7 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         Layout.leftMargin: 2
-                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : qsTr("Subdivision")
+                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : qsTr("Subdivision")
                         elide: Text.ElideRight
                         font.pixelSize: 13
                         font.bold: true
@@ -176,7 +187,7 @@ ColumnLayout {
                         leftPadding: 6
                         rightPadding: 6
                         text: qsTr("Apply")
-                        enabled: card.modifier.enabled === true
+                        enabled: card.modifier.enabled === true && card.trouble === ""
                         onActivated: {
                             section.keyHome.forceActiveFocus()
                             backend.applyModifier(section.selected.id, card.index)
@@ -274,6 +285,57 @@ ColumnLayout {
                                                                             axis === 1 ? number : old.y,
                                                                             axis === 2 ? number : old.z))
                     }
+                }
+
+                // What a boolean does, with which object, and what is wrong.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: card.combines
+                    spacing: 4
+                    Repeater {
+                        model: [["difference", qsTr("Cut")], ["union", qsTr("Join")], ["intersection", qsTr("Overlap")]]
+                        delegate: PanelButton {
+                            required property var modelData
+                            objectName: "modifier" + card.index + "How_" + modelData[0]
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: modelData[1]
+                            on: card.modifier.how === modelData[0]
+                            onActivated: backend.setBooleanHow(section.selected.id, card.index, modelData[0])
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: card.combines
+                    spacing: 4
+                    // Selects it, to move or change it.
+                    PanelButton {
+                        objectName: "modifier" + card.index + "With"
+                        Layout.fillWidth: true
+                        text: card.modifier.withName !== undefined ? card.modifier.withName : ""
+                        enabled: card.modifier.withId !== undefined && card.modifier.withId >= 0
+                        Accessible.name: qsTr("Select %1").arg(text)
+                        onActivated: {
+                            section.keyHome.forceActiveFocus()
+                            backend.select(card.modifier.withId)
+                        }
+                    }
+                    PanelButton {
+                        objectName: "modifier" + card.index + "Keep"
+                        text: qsTr("Shown")
+                        on: card.modifier.keep === true
+                        onActivated: backend.setBooleanKeep(section.selected.id, card.index, !on)
+                    }
+                }
+                Label {
+                    objectName: "modifier" + card.index + "Trouble"
+                    Layout.fillWidth: true
+                    visible: card.trouble !== ""
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 12
+                    color: theme.colors.yellow
+                    text: card.trouble
                 }
 
                 // A subdivision's levels.

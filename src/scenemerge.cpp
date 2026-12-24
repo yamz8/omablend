@@ -3,6 +3,7 @@
 #include <QHash>
 #include <algorithm>
 
+#include "cuts.h"
 #include "sceneindex.h"
 
 namespace {
@@ -334,8 +335,9 @@ void moveOn(const MergeOptions &options, Side *base, SceneState *state, const Si
 }
 } // namespace
 
-MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState, const SceneState &theirState, const MergeOptions &options) {
+MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState, const SceneState &theirState, const MergeOptions &asked) {
     MergeResult result;
+    MergeOptions options = asked;
     Merger merger(options, &result.conflicts);
     SceneState baseState = beginning;
     Side base = sideOf(beginning);
@@ -343,6 +345,14 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
     if (options.taken)
         moveOn(options, &base, &baseState, mine, mineState);
     const bool all = options.only.isEmpty();
+    // What cuts one that is taken comes with it where it is new to mine: a
+    // hole is nothing without what makes it.
+    QVector<QString> asking(options.only.cbegin(), options.only.cend());
+    while (!asking.isEmpty())
+        if (const Entry *entry = theirs.find(asking.takeLast()))
+            for (const QString &key : cutBy(entry->object))
+                if (!mine.find(key) && !options.only.contains(key))
+                    options.only.insert(key), asking << key;
     const auto taken = [&](const QString &key) { return all || options.only.contains(key); };
 
     QVector<QString> order;
@@ -437,6 +447,15 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
         object.evaluated.reset();
         result.scene.objects << object;
     }
+
+    // One side may have taken away what the other cuts by, or each have cut
+    // one of two by the other.
+    for (int row : dropLostCuts(&result.scene.objects)) {
+        const SceneObject &object = std::as_const(result.scene.objects)[row];
+        merger.at(object.key, object.name);
+        merger.conflict("modifiers");
+    }
+    settleCuts(&result.scene.objects);
 
     // Collections: those of what is taken, and those they are in.
     QSet<QString> collections;

@@ -517,5 +517,20 @@
   "%Ln more variants aren't shown": {"one": "%Ln more variant isn't shown", "other": "%Ln more variants aren't shown"},
   "Take %Ln objects": {"one": "Take %Ln object", "other": "Take %Ln objects"},
   "It can't be read": "It can't be read",
-  "Opening…": "Opening…"
+  "Opening…": "Opening…",
+  "The same for good, the others gone": "The same for good, the others gone",
+  "+ Boolean": "+ Boolean",
+  "Boolean": "Boolean",
+  "Cut": "Cut",
+  "Join": "Join",
+  "Overlap": "Overlap",
+  "Select %1": "Select %1",
+  "The other object is gone, or one of the two is scaled to nothing.": "The other object is gone, or one of the two is scaled to nothing.",
+  "This object's surface has an open edge, so it has no inside to cut or join.": "This object's surface has an open edge, so it has no inside to cut or join.",
+  "%1 has an open edge, so it has no inside to cut or join with.": "%1 has an open edge, so it has no inside to cut or join with.",
+  "%1 doesn't reach into this object.": "%1 doesn't reach into this object.",
+  "Nothing would be left, so it is shown whole.": "Nothing would be left, so it is shown whole.",
+  "These two meet in a way that couldn't be worked out. Move one a little.": "These two meet in a way that couldn't be worked out. Move one a little.",
+  "%1 is itself shaped by %2, so it can't shape it in turn.": "%1 is itself shaped by %2, so it can't shape it in turn.",
+  "%1 can have %2 modifiers at most.": "%1 can have %2 modifiers at most."
 }

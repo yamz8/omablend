@@ -984,7 +984,7 @@ private slots:
         w.backend.selectObjects({hole, block});
         const int steps = undoSteps(w.backend);
         w.backend.selectObjects({hole, block});
-        w.key(Qt::Key_Minus, Qt::ControlModifier);
+        w.key(Qt::Key_Minus, Qt::ControlModifier | Qt::AltModifier);
         QCOMPARE(w.backend.count(), 1);
         QCOMPARE(w.backend.storedObjects()[0].id, block);
         const double volume = meshVolume(w.backend.storedObjects()[0].mesh);
@@ -999,6 +999,68 @@ private slots:
         w.key(Qt::Key_Minus, Qt::ControlModifier);
         QCOMPARE(w.backend.count(), 3);
         QVERIFY(w.text("statusError").contains("isn't solid"));
+        QVERIFY(w.clean());
+    }
+
+    void aCutFollowsWhatCutsIt() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1100);
+        const int hole = w.backend.add("cylinder", {0, 0, 0});
+        w.backend.setTransform(hole, {}, {}, {0.5f, 2, 0.5f});
+        const int block = w.backend.add("cube", {0, 0, 0});
+        const auto shown = [&](int id) -> const SceneObject & { return w.backend.objects()[w.backend.rowOf(id)]; };
+        const auto volume = [&] { return meshVolume(evaluatedMesh(shown(block))); };
+        const auto modifier = [&] { return w.backend.selected().value("modifiers").toList().value(0).toMap(); };
+        w.backend.selectObjects({hole, block});
+        const int steps = undoSteps(w.backend);
+        w.backend.selectObjects({hole, block});
+        w.key(Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 2);
+        QCOMPARE(undoSteps(w.backend), steps + 1);
+        QVERIFY(volume() < 0.81 && volume() > 0.8);
+        QVERIFY(shown(hole).outlined && !shown(hole).visible);
+        QCOMPARE(w.backend.parentOf(hole), block);
+
+        // Its card says with what, selects it, and says when it misses.
+        QTRY_VERIFY(w.item("modifier0With") && w.item("modifier0With")->isVisible());
+        QCOMPARE(w.item("modifier0With")->property("text").toString(), QString("Cylinder"));
+        QVERIFY(!w.item("modifier0Trouble")->isVisible());
+        QTest::qWait(50);
+        w.click(w.item("modifier0With"));
+        QCOMPARE(w.backend.selectedId(), hole);
+        // Dragged by hand, the hole goes with it, and back on Escape.
+        const QPoint start = w.at({0, 0, 0});
+        QTest::mouseMove(w.window, start);
+        w.key(Qt::Key_G);
+        QTest::mouseMove(w.window, start + QPoint(120, 0));
+        QTRY_VERIFY(volume() > 0.81);
+        w.key(Qt::Key_Escape);
+        QVERIFY(volume() < 0.81);
+        w.backend.setTransform(hole, {3, 0, 0}, {}, {0.5f, 2, 0.5f});
+        QCOMPARE(volume(), 1.0);
+        w.backend.select(block);
+        QTRY_VERIFY(w.item("modifier0Trouble")->isVisible());
+        QVERIFY(w.text("modifier0Trouble").contains("doesn't reach"));
+        QVERIFY(!w.item("modifier0Apply")->isEnabled());
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+
+        // What it does, and whether the other is seen too.
+        w.backend.select(block);
+        QTest::qWait(50);
+        w.click(w.item("modifier0How_intersection"));
+        QCOMPARE(modifier().value("how").toString(), QString("intersection"));
+        QVERIFY(volume() < 0.2);
+        w.click(w.item("modifier0Keep"));
+        QVERIFY(shown(hole).visible);
+        w.click(w.item("modifier0Keep"));
+        QVERIFY(!shown(hole).visible);
+        // Baked, what made it goes, as one step.
+        const int before = undoSteps(w.backend);
+        w.backend.select(block);
+        w.click(w.item("modifier0Apply"));
+        QCOMPARE(w.backend.count(), 1);
+        QCOMPARE(undoSteps(w.backend), before + 1);
         QVERIFY(w.clean());
     }
 
@@ -2164,7 +2226,7 @@ private slots:
     void theModifiersSectionEditsTheStack() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1140);
+        w.window->resize(w.window->width(), 1180);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addArray"));
         QTest::qWait(50);
@@ -2305,7 +2367,7 @@ private slots:
         QVERIFY(!w.item("modifier0Count")->isVisible());
         QCOMPARE(w.text("modifier0Levels"), QString("1"));
 
-        // Tab reaches the levels past the three add buttons and the card's
+        // Tab reaches the levels past the add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
         for (int i = 0; i < 22; ++i)

@@ -163,6 +163,7 @@ struct LookMark {
     LookBox box;
     bool marker = false;
     bool visible = true;
+    bool tool = false; // Not drawn, as it only cuts or joins others.
     int parent = -1; // The row of the object it is parented to, or -1.
 };
 // A label as drawn: the tile it is in, where its object's middle is in the

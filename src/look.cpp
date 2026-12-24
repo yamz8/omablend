@@ -411,6 +411,7 @@ QVector<LookMark> lookMarks(const QVector<SceneObject> &objects) {
         mark.kind = object.kind;
         mark.color = object.hasMesh() ? lookShade(object.color, row) : object.color;
         mark.visible = object.visible;
+        mark.tool = object.outlined;
         mark.marker = !object.hasMesh();
         mark.box = objectBox(object);
         if (mark.marker)
@@ -1265,7 +1266,7 @@ void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet, bo
             for (int plainer = 1; plainer <= 2 && metrics.horizontalAdvance(text) > wide; ++plainer)
                 text = lines[i].text(plainer);
         } else if (!visible) {
-            text += " (hidden)";
+            text += mark.tool ? " (only shapes others)" : " (hidden)";
         }
         painter.setPen(Qt::NoPen);
         painter.setBrush(mark.color);

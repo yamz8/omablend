@@ -93,7 +93,8 @@ Popup {
                 { keys: "Alt+P", action: qsTr("Clear the selection's parents") },
                 { keys: "Ctrl+-", action: qsTr("Cut the others out of the active object") },
                 { keys: "Ctrl++", action: qsTr("Join the others into the active object") },
-                { keys: "Ctrl+*", action: qsTr("Keep what they have in common") }
+                { keys: "Ctrl+*", action: qsTr("Keep what they have in common") },
+                { keys: "Ctrl+Alt+-", action: qsTr("The same for good, the others gone") }
             ]
         },
         {

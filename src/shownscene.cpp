@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "cuts.h"
 #include "gltfexport.h"
 
 Pose restPose(const SceneObject &object) {
@@ -77,23 +78,26 @@ QVector<Pose> shownPoses(const QVector<SceneObject> &objects, double frame) {
 }
 
 QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame) {
-    const bool withheld = std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return object.withheld; });
-    if (!isAnimated(objects)) {
-        QVector<SceneObject> shown = objects;
-        for (qsizetype row = 0; withheld && row < shown.size(); ++row)
-            if (std::as_const(shown)[row].withheld)
-                shown[row].visible = false;
-        return shown;
-    }
-    const QVector<bool> animated = animatedRows(objects);
-    const QVector<Pose> poses = shownPoses(objects, frame);
     QVector<SceneObject> shown = objects;
-    for (qsizetype row = 0; row < shown.size(); ++row)
-        if (animated[row])
-            setPose(&shown[row], poses[row]);
-    for (qsizetype row = 0; withheld && row < shown.size(); ++row)
-        if (std::as_const(shown)[row].withheld)
-            shown[row].visible = false;
+    if (isAnimated(objects)) {
+        const QVector<bool> animated = animatedRows(objects);
+        const QVector<Pose> poses = shownPoses(objects, frame);
+        for (qsizetype row = 0; row < shown.size(); ++row)
+            if (animated[row])
+                setPose(&shown[row], poses[row]);
+    }
+    if (hasCuts(objects))
+        settleCuts(&shown);
+    // Written to only where something is hidden, as the list may be shared.
+    for (qsizetype row = 0; row < shown.size(); ++row) {
+        const SceneObject &object = std::as_const(shown)[row];
+        const bool outlined = object.tool && object.visible && !object.withheld;
+        const bool visible = object.visible && !object.tool && !object.withheld;
+        if (object.outlined == outlined && object.visible == visible)
+            continue;
+        shown[row].outlined = outlined;
+        shown[row].visible = visible;
+    }
     return shown;
 }
 

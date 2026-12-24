@@ -81,9 +81,13 @@ ApplicationWindow {
     // The solids: the other selected objects cut out of the active one,
     // joined into it, or only what they share kept.
     readonly property bool combines: idle && !backend.editing && backend.selectedCount > 1
-    Shortcut { sequence: "Ctrl+-"; enabled: win.combines; onActivated: backend.combineSelected("difference") }
-    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: win.combines; onActivated: backend.combineSelected("union") }
-    Shortcut { sequences: ["Ctrl+*", "Ctrl+8"]; enabled: win.combines; onActivated: backend.combineSelected("intersection") }
+    Shortcut { sequence: "Ctrl+-"; enabled: win.combines; onActivated: backend.cutSelected("difference") }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: win.combines; onActivated: backend.cutSelected("union") }
+    Shortcut { sequences: ["Ctrl+*", "Ctrl+8"]; enabled: win.combines; onActivated: backend.cutSelected("intersection") }
+    // The same for good, the others gone.
+    Shortcut { sequence: "Ctrl+Alt+-"; enabled: win.combines; onActivated: backend.combineSelected("difference") }
+    Shortcut { sequences: ["Ctrl+Alt++", "Ctrl+Alt+="]; enabled: win.combines; onActivated: backend.combineSelected("union") }
+    Shortcut { sequences: ["Ctrl+Alt+*", "Ctrl+Alt+8"]; enabled: win.combines; onActivated: backend.combineSelected("intersection") }
     // Ctrl+P parents the other selected objects to the active one, Alt+P
     // unlinks the selected objects; each says what it did in the status line.
     Shortcut { sequence: "Ctrl+P"; enabled: win.idle && !backend.editing; onActivated: backend.parentSelectedToActive() }

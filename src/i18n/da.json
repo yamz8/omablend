@@ -517,5 +517,20 @@
   "%Ln more variants aren't shown": {"one": "%Ln variant mere vises ikke", "other": "%Ln varianter mere vises ikke"},
   "Take %Ln objects": {"one": "Tag %Ln objekt", "other": "Tag %Ln objekter"},
   "It can't be read": "Den kan ikke læses",
-  "Opening…": "Åbner…"
+  "Opening…": "Åbner…",
+  "The same for good, the others gone": "Det samme for altid, uden de andre",
+  "+ Boolean": "+ Boolsk",
+  "Boolean": "Boolsk",
+  "Cut": "Skær",
+  "Join": "Saml",
+  "Overlap": "Overlap",
+  "Select %1": "Vælg %1",
+  "The other object is gone, or one of the two is scaled to nothing.": "Det andet objekt er væk, eller et af de to er skaleret til ingenting.",
+  "This object's surface has an open edge, so it has no inside to cut or join.": "Objektets overflade har en åben kant, så det har intet indre at skære i eller samle.",
+  "%1 has an open edge, so it has no inside to cut or join with.": "%1 har en åben kant, så det har intet indre at skære eller samle med.",
+  "%1 doesn't reach into this object.": "%1 når ikke ind i dette objekt.",
+  "Nothing would be left, so it is shown whole.": "Der ville intet være tilbage, så det vises helt.",
+  "These two meet in a way that couldn't be worked out. Move one a little.": "De to mødes på en måde, der ikke kunne regnes ud. Flyt den ene lidt.",
+  "%1 is itself shaped by %2, so it can't shape it in turn.": "%1 er selv formet af %2, så det kan ikke forme det igen.",
+  "%1 can have %2 modifiers at most.": "%1 kan højst have %2 modifikatorer."
 }

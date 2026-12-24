@@ -12,10 +12,12 @@
 #include <utility>
 
 #include "attributejson.h"
+#include "cuts.h"
 #include "environment.h"
 #include "depthoffield.h"
 #include "meshedit.h"
 #include "meshes.h"
+#include "modelling.h"
 
 namespace {
 // A float as the shortest decimal that reads back as the same float, so the
@@ -305,6 +307,12 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers) {
         case Modifier::Subdivision:
             entry.insert("levels", modifier.levels);
             break;
+        case Modifier::Boolean:
+            entry.insert("how", booleanName(modifier.how));
+            entry.insert("with", modifier.with);
+            if (modifier.keep)
+                entry.insert("keep", true);
+            break;
         }
         if (!modifier.enabled)
             entry.insert("enabled", false);
@@ -344,11 +352,12 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<M
             return bad("enabled");
         modifier.enabled = entry.value("enabled").toBool(true);
         // The other types' fields are refused rather than dropped.
-        QStringList others{"axes", "count", "offset", "levels"};
+        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep"};
         switch (modifier.type) {
         case Modifier::Mirror: others.removeOne("axes"); break;
         case Modifier::Array: others.removeOne("count"), others.removeOne("offset"); break;
         case Modifier::Subdivision: others.removeOne("levels"); break;
+        case Modifier::Boolean: others.removeOne("how"), others.removeOne("with"), others.removeOne("keep"); break;
         }
         for (const QString &field : std::as_const(others))
             if (entry.contains(field))
@@ -362,6 +371,21 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, QVector<M
                     return bad("axes");
                 modifier.axes[a] = axes[a].toBool();
             }
+        } else if (modifier.type == Modifier::Boolean) {
+            if (entry.contains("how") && !booleanFromName(entry.value("how").toString(), &modifier.how))
+                return bad("how");
+            if (entry.contains("keep") && !entry.value("keep").isBool())
+                return bad("keep");
+            modifier.keep = entry.value("keep").toBool();
+            // Looked up once every object is read: what it names may come
+            // after it. A place in the list is as good as a lasting id.
+            const QJsonValue with = entry.value("with");
+            if (with.isDouble() && with.toDouble() >= 0 && with.toDouble() == std::floor(with.toDouble()))
+                modifier.with = '#' + QString::number(with.toDouble(), 'f', 0);
+            else if (isId(with.toString()))
+                modifier.with = with.toString();
+            else
+                return bad("with");
         } else if (modifier.type == Modifier::Subdivision) {
             const double levels = entry.value("levels").toDouble(-1);
             if (!entry.value("levels").isDouble() || levels != std::floor(levels) || levels < 1
@@ -860,6 +884,40 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
     return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
 
+namespace {
+// What the boolean modifiers name, by lasting id: refused where it isn't
+// there, has no surface, or leads back to the object.
+bool readCuts(QVector<SceneObject> *read, SceneError *error) {
+    if (!hasCuts(*read))
+        return true;
+    giveIds(read, NewIds::FromPlace);
+    const auto problem = [&](int row, qsizetype modifier) {
+        *error = {SceneError::BadModifier, {QString::number(row + 1), QString::number(modifier + 1), "with"}};
+        return false;
+    };
+    QHash<QString, int> rows;
+    for (int row = 0; row < read->size(); ++row)
+        rows.insert(read->at(row).key, row);
+    for (int row = 0; row < read->size(); ++row) {
+        for (qsizetype i = 0; i < read->at(row).modifiers.size(); ++i) {
+            const Modifier modifier = read->at(row).modifiers[i];
+            if (modifier.type != Modifier::Boolean)
+                continue;
+            const int with = modifier.with.startsWith('#') ? modifier.with.mid(1).toInt() : rows.value(modifier.with, -1);
+            if (with < 0 || with >= read->size() || !read->at(with).hasMesh())
+                return problem(row, i);
+            (*read)[row].modifiers[i].with = read->at(with).key;
+        }
+    }
+    QVector<SceneObject> whole = *read;
+    if (const QVector<int> looped = dropLostCuts(&whole); !looped.isEmpty())
+        for (qsizetype i = 0; i < read->at(looped.first()).modifiers.size(); ++i)
+            if (i >= whole[looped.first()].modifiers.size() || read->at(looped.first()).modifiers[i] != whole[looped.first()].modifiers[i])
+                return problem(looped.first(), i);
+    return true;
+}
+} // namespace
+
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render,
                    Timing *timing, QJsonObject *extra, int *fileVersion, Collections *collections, Rules *rules) {
     QJsonParseError parse;
@@ -1081,7 +1139,10 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             up = read[up - 1].parent;
         }
     }
+    if (!readCuts(&read, error))
+        return false;
     withhold(&read, groups);
+    settleCuts(&read);
     *objects = read;
     if (collections)
         *collections = groups;
