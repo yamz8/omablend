@@ -331,68 +331,74 @@ Item {
         anchors.bottomMargin: 8
         spacing: 12
 
-        GridLayout {
+        ColumnLayout {
             Layout.alignment: Qt.AlignVCenter
-            columns: 8
-            rowSpacing: 4
-            columnSpacing: 4
+            Layout.fillWidth: false
+            spacing: 4
 
-            IconButton {
-                objectName: "timelinePlay"
-                glyph: timeline.playing ? "pause" : "play"
-                tip: timeline.playing ? qsTr("Pause") : qsTr("Play")
-                onClicked: timeline.playToggled()
-            }
-            IconButton {
-                objectName: "timelineLoop"
-                glyph: "loop"
-                on: timeline.loop
-                tip: qsTr("Loop")
-                onClicked: timeline.loopToggled()
-            }
-            NumberField {
-                objectName: "timelineFrame"
-                Layout.columnSpan: 4
-                Layout.fillWidth: true
-                value: timeline.frame
-                minimum: timeline.first
-                maximum: Math.max(timeline.first, timeline.last)
-                onCommitted: number => timeline.frameRequested(number)
-            }
-            IconButton {
-                objectName: "timelineRetime"
-                glyph: "retime"
-                tip: qsTr("Retime")
-                onClicked: timeline.retimeRequested()
-            }
-            IconButton {
-                objectName: "timelineDeleteKeys"
-                glyph: "delete"
-                tip: qsTr("Delete the selected keys")
-                enabled: timeline.hasSelectedKeys
-                onClicked: timeline.keysDeleteRequested()
-            }
-
-            // How the selected keys go on to the next.
-            Repeater {
-                model: [
-                    { ease: "constant", tip: qsTr("Constant") },
-                    { ease: "linear", tip: qsTr("Linear") },
-                    { ease: "smooth", tip: qsTr("Smooth") },
-                    { ease: "through", tip: qsTr("Through, without stopping at the key") },
-                    { ease: "easeIn", tip: qsTr("Slow start") },
-                    { ease: "easeOut", tip: qsTr("Slow end") },
-                    { ease: "overshoot", tip: qsTr("Overshoot") },
-                    { ease: "bounce", tip: qsTr("Bounce") }
-                ]
-                delegate: IconButton {
-                    required property var modelData
-                    objectName: "timelineEase-" + modelData.ease
-                    glyph: modelData.ease
-                    tip: modelData.tip
+            RowLayout {
+                spacing: 4
+                IconButton {
+                    objectName: "timelinePlay"
+                    glyph: timeline.playing ? "pause" : "play"
+                    tip: timeline.playing ? qsTr("Pause") : qsTr("Play")
+                    onClicked: timeline.playToggled()
+                }
+                IconButton {
+                    objectName: "timelineLoop"
+                    glyph: "loop"
+                    on: timeline.loop
+                    tip: qsTr("Loop")
+                    onClicked: timeline.loopToggled()
+                }
+                NumberField {
+                    objectName: "timelineFrame"
+                    Layout.fillWidth: true
+                    value: timeline.frame
+                    minimum: timeline.first
+                    maximum: Math.max(timeline.first, timeline.last)
+                    onCommitted: number => timeline.frameRequested(number)
+                }
+                IconButton {
+                    objectName: "timelineRetime"
+                    glyph: "retime"
+                    tip: qsTr("Retime")
+                    onClicked: timeline.retimeRequested()
+                }
+                IconButton {
+                    objectName: "timelineDeleteKeys"
+                    glyph: "delete"
+                    tip: qsTr("Delete the selected keys")
                     enabled: timeline.hasSelectedKeys
-                    on: timeline.hasSelectedKeys && timeline.ease === modelData.ease
-                    onClicked: timeline.easeRequested(modelData.ease)
+                    onClicked: timeline.keysDeleteRequested()
+                }
+            }
+
+            // How the selected keys go on to the next, narrower so that a small
+            // window has room for the ruler.
+            RowLayout {
+                spacing: 2
+                Repeater {
+                    model: [
+                        { ease: "constant", tip: qsTr("Constant") },
+                        { ease: "linear", tip: qsTr("Linear") },
+                        { ease: "smooth", tip: qsTr("Smooth") },
+                        { ease: "through", tip: qsTr("Through, without stopping at the key") },
+                        { ease: "easeIn", tip: qsTr("Slow start") },
+                        { ease: "easeOut", tip: qsTr("Slow end") },
+                        { ease: "overshoot", tip: qsTr("Overshoot") },
+                        { ease: "bounce", tip: qsTr("Bounce") }
+                    ]
+                    delegate: IconButton {
+                        required property var modelData
+                        objectName: "timelineEase-" + modelData.ease
+                        implicitWidth: 20
+                        glyph: modelData.ease
+                        tip: modelData.tip
+                        enabled: timeline.hasSelectedKeys
+                        on: timeline.hasSelectedKeys && timeline.ease === modelData.ease
+                        onClicked: timeline.easeRequested(modelData.ease)
+                    }
                 }
             }
         }
