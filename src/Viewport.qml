@@ -449,6 +449,8 @@ Item {
                 required property real itemEmission
                 required property real itemTransmission
                 required property real itemIor
+                required property real itemClearcoat
+                required property real itemClearcoatRoughness
                 required property string itemShading
                 required property var itemTexture
 
@@ -492,6 +494,8 @@ Item {
                     emission: itemEmission
                     transmission: itemTransmission
                     ior: itemIor
+                    clearcoat: itemClearcoat
+                    clearcoatRoughness: itemClearcoatRoughness
                     texture: itemTexture
                 }
 

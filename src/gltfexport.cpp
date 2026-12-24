@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "gltfanim.h"
+#include "gltflayers.h"
 #include "likemeshes.h"
 #include "sceneimage.h"
 #include "textureexport.h"
@@ -74,6 +75,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
     QHash<QString, int> materialOf;
     bool emissiveStrength = false;
     bool glass = false;
+    QJsonArray layerExtensions;
     // Objects with the same geometry share its accessors, and those with the
     // same material too share the whole mesh.
     struct Geometry {
@@ -209,7 +211,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
             const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false) : -1;
             const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true) : -1;
             const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
-                + QString(" %1 %2").arg(surface.transmission).arg(surface.ior)
+                + QString(" %1 %2 ").arg(surface.transmission).arg(surface.ior) + layersText(surface.layers)
                 + (texcoords >= 0 ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString());
             auto found = materialOf.constFind(key);
             if (found == materialOf.constEnd()) {
@@ -258,6 +260,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
                     material.insert("extensions", extensions);
                     glass = true;
                 }
+                addGltfLayers(&material, surface.layers, &layerExtensions);
                 materials << material;
                 found = materialOf.insert(key, int(materials.size() - 1));
             }
@@ -311,6 +314,8 @@ Gltf gltfOf(const QVector<SceneObject> &objects) {
         extensions << "KHR_materials_emissive_strength";
     if (glass)
         extensions << "KHR_materials_transmission" << "KHR_materials_ior";
+    for (const QJsonValue &extension : std::as_const(layerExtensions))
+        extensions << extension;
     if (!extensions.isEmpty())
         root.insert("extensionsUsed", extensions);
     if (!bin.isEmpty())

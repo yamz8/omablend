@@ -52,6 +52,14 @@
 // Glass is two more, added the same way: "transmission" from 0 to 1, how much
 // light goes through, and "ior" from 1 to 3 (1.5), how strongly it bends.
 //
+// So are the layers a surface may have (see materiallayers.h): a clear coat,
+// "clearcoat" and "clearcoatRoughness" from 0 to 1 (both 0); a sheen, "sheen"
+// (0) and "sheenRoughness" (0.5) from 0 to 1 and "sheenColor" ("#ffffff"); and
+// light that wanders under the surface, "subsurface" from 0 to 1 (0),
+// "subsurfaceRadius" from 0 to 100 scene units (0.1) and "subsurfaceColor"
+// ("#ffffff"). The colours are "#rrggbb". An older Omablend opens a scene with
+// them and draws it without.
+//
 // A mesh object's material may also carry a "texture" (see texture.h), an
 // image on its surface with optional normal and roughness maps; only a
 // textured object writes it. Its paths are written as they are held, so

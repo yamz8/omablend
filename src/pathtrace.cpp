@@ -36,6 +36,8 @@ Result render(const QVector<SceneObject> &, const SceneObject &, const Environme
 #include "depthoffield.h"
 #include "envprobe.h"
 #include "likemeshes.h"
+#include "pathlayers.h"
+#include "pathparts.h"
 #include "picking.h"
 #include "sceneimage.h"
 #include "studioprobe.h"
@@ -44,186 +46,7 @@ Result render(const QVector<SceneObject> &, const SceneObject &, const Environme
 namespace PathTrace {
 namespace {
 
-constexpr float pi = 3.14159265358979f;
-constexpr float infinite = std::numeric_limits<float>::infinity();
-
-struct V3 {
-    float x = 0, y = 0, z = 0;
-};
-V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-V3 operator-(V3 a) { return {-a.x, -a.y, -a.z}; }
-V3 operator*(V3 a, V3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
-V3 operator*(V3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-V3 &operator+=(V3 &a, V3 b) { return a = a + b; }
-V3 &operator*=(V3 &a, V3 b) { return a = a * b; }
-float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-float length(V3 a) { return std::sqrt(dot(a, a)); }
-V3 unit(V3 a) {
-    const float l = length(a);
-    return l > 0 ? a * (1 / l) : V3{0, 1, 0};
-}
-V3 mix(V3 a, V3 b, float t) { return a * (1 - t) + b * t; }
-float largest(V3 a) { return std::max({a.x, a.y, a.z}); }
-float luminance(V3 a) { return 0.2126f * a.x + 0.7152f * a.y + 0.0722f * a.z; }
-V3 from(const QVector3D &v) { return {v.x(), v.y(), v.z()}; }
-
-float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
-float toSrgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - 0.055f; }
-V3 linear(const QColor &c) { return {toLinear(c.redF()), toLinear(c.greenF()), toLinear(c.blueF())}; }
-
-// Two directions square to n and to each other.
-struct Frame {
-    V3 t, b, n;
-    explicit Frame(V3 normal) : n(normal) {
-        const float sign = std::copysign(1.0f, n.z);
-        const float a = -1 / (sign + n.z), c = n.x * n.y * a;
-        t = {1 + sign * n.x * n.x * a, sign * c, -sign * n.x};
-        b = {c, sign + n.y * n.y * a, -n.y};
-    }
-    V3 in(V3 v) const { return {dot(v, t), dot(v, b), dot(v, n)}; }
-    V3 out(V3 v) const { return t * v.x + b * v.y + n * v.z; }
-};
-
-// Sobol points in pairs, each pair shuffled and scrambled on its own (Burley,
-// "Practical Hash-based Owen Scrambling", 2020): the paths of a pixel cover
-// every choice evenly, so the grain falls faster than with plain chance.
-quint32 reversed(quint32 x) {
-    x = (x >> 16) | (x << 16);
-    x = ((x & 0xff00ff00u) >> 8) | ((x & 0x00ff00ffu) << 8);
-    x = ((x & 0xf0f0f0f0u) >> 4) | ((x & 0x0f0f0f0fu) << 4);
-    x = ((x & 0xccccccccu) >> 2) | ((x & 0x33333333u) << 2);
-    return ((x & 0xaaaaaaaau) >> 1) | ((x & 0x55555555u) << 1);
-}
-quint32 scrambled(quint32 x, quint32 seed) {
-    x = reversed(x);
-    x += seed;
-    x ^= x * 0x6c50b47cu;
-    x ^= x * 0xb82f1e52u;
-    x ^= x * 0xc7afe638u;
-    x ^= x * 0x8d22f6e6u;
-    return reversed(x);
-}
-quint32 hashed(quint32 a, quint32 b) {
-    quint32 h = a * 0x9e3779b1u ^ (b + 0x7f4a7c15u) * 0x85ebca6bu;
-    h ^= h >> 15, h *= 0x2c1b3c6du;
-    h ^= h >> 12, h *= 0x297a2d39u;
-    return h ^ (h >> 15);
-}
-const std::array<std::array<quint32, 256>, 4> &sobolTable() {
-    static const auto table = [] {
-        std::array<std::array<quint32, 256>, 4> t{};
-        quint32 ways[32];
-        ways[0] = 1u << 31;
-        for (int i = 1; i < 32; ++i)
-            ways[i] = ways[i - 1] ^ (ways[i - 1] >> 1);
-        for (int byte = 0; byte < 4; ++byte)
-            for (int value = 0; value < 256; ++value)
-                for (int bit = 0; bit < 8; ++bit)
-                    if (value >> bit & 1)
-                        t[byte][value] ^= ways[byte * 8 + bit];
-        return t;
-    }();
-    return table;
-}
-struct Sampler {
-    quint32 index, seed, dimension = 0;
-    struct Pair {
-        float x, y;
-    };
-    Pair next() {
-        static const auto &table = sobolTable();
-        const quint32 own = hashed(seed, dimension++);
-        const quint32 i = scrambled(index, own);
-        const quint32 second = table[0][i & 255] ^ table[1][i >> 8 & 255] ^ table[2][i >> 16 & 255] ^ table[3][i >> 24];
-        const auto unitFloat = [](quint32 v) { return std::min(v * 0x1p-32f, 0x1.fffffep-1f); };
-        return {unitFloat(scrambled(reversed(i), hashed(own, 1))), unitFloat(scrambled(second, hashed(own, 2)))};
-    }
-};
-
-V3 onHemisphere(Sampler::Pair u) {
-    const float r = std::sqrt(u.x), a = 2 * pi * u.y;
-    return {r * std::cos(a), r * std::sin(a), std::sqrt(std::max(0.0f, 1 - u.x))};
-}
-
-// The GGX microfacet surface, in a frame whose Z is the normal.
-float ggxD(float nh, float alpha) {
-    const float a2 = alpha * alpha, d = nh * nh * (a2 - 1) + 1;
-    return a2 / (pi * d * d);
-}
-float ggxG1(float cosine, float alpha) {
-    const float a2 = alpha * alpha;
-    return 2 * cosine / (cosine + std::sqrt(a2 + (1 - a2) * cosine * cosine));
-}
-float ggxG2(float nv, float nl, float alpha) {
-    const float a2 = alpha * alpha;
-    const float v = nl * std::sqrt(a2 + (1 - a2) * nv * nv), l = nv * std::sqrt(a2 + (1 - a2) * nl * nl);
-    return 2 * nl * nv / (v + l);
-}
-// A microfacet's normal, from those seen along v (Heitz 2018).
-V3 ggxNormal(V3 v, float alpha, Sampler::Pair u) {
-    const V3 stretched = unit({alpha * v.x, alpha * v.y, v.z});
-    const float flat = stretched.x * stretched.x + stretched.y * stretched.y;
-    const V3 t1 = flat > 0 ? V3{-stretched.y, stretched.x, 0} * (1 / std::sqrt(flat)) : V3{1, 0, 0};
-    const V3 t2 = cross(stretched, t1);
-    const float r = std::sqrt(u.x), a = 2 * pi * u.y;
-    const float p1 = r * std::cos(a), s = 0.5f * (1 + stretched.z);
-    const float p2 = (1 - s) * std::sqrt(std::max(0.0f, 1 - p1 * p1)) + s * r * std::sin(a);
-    const V3 n = t1 * p1 + t2 * p2 + stretched * std::sqrt(std::max(0.0f, 1 - p1 * p1 - p2 * p2));
-    return unit({alpha * n.x, alpha * n.y, std::max(1e-6f, n.z)});
-}
-
-// How much of the light along v a GGX surface sends on in all, for a
-// reflectance f: f * scale + bias. It says what is left for the matte layer
-// under it, and what the light lost between the facets must be made up by, so
-// a white surface sends on all it gets, however rough.
-struct Albedo {
-    float scale, bias;
-};
-class AlbedoTable {
-public:
-    AlbedoTable() {
-        constexpr int count = 512;
-        for (int r = 0; r < side; ++r)
-            for (int c = 0; c < side; ++c) {
-                const float nv = std::max(0.01f, float(c) / (side - 1)), rough = float(r) / (side - 1);
-                const float alpha = std::max(0.001f, rough * rough);
-                const V3 v{std::sqrt(1 - nv * nv), 0, nv};
-                Sampler sampler{0, 7};
-                double scale = 0, bias = 0;
-                for (int i = 0; i < count; ++i) {
-                    sampler.index = quint32(i), sampler.dimension = 0;
-                    const V3 h = ggxNormal(v, alpha, sampler.next());
-                    const float vh = std::max(0.0f, dot(v, h));
-                    const float nl = 2 * vh * h.z - v.z;
-                    if (nl <= 0)
-                        continue;
-                    const float weight = ggxG2(nv, nl, alpha) / ggxG1(nv, alpha), grazing = std::pow(1 - vh, 5.0f);
-                    scale += weight * (1 - grazing), bias += weight * grazing;
-                }
-                m_values[r][c] = {float(scale / count), float(bias / count)};
-            }
-    }
-    Albedo at(float nv, float rough) const {
-        const float x = std::clamp(nv, 0.0f, 1.0f) * (side - 1), y = std::clamp(rough, 0.0f, 1.0f) * (side - 1);
-        const int c = std::min(int(x), side - 2), r = std::min(int(y), side - 2);
-        const float fx = x - c, fy = y - r;
-        const auto blend = [&](float Albedo::*field) {
-            return (m_values[r][c].*field * (1 - fx) + m_values[r][c + 1].*field * fx) * (1 - fy)
-                 + (m_values[r + 1][c].*field * (1 - fx) + m_values[r + 1][c + 1].*field * fx) * fy;
-        };
-        return {blend(&Albedo::scale), blend(&Albedo::bias)};
-    }
-
-private:
-    static constexpr int side = 32;
-    Albedo m_values[side][side];
-};
-const AlbedoTable &albedoTable() {
-    static const AlbedoTable table;
-    return table;
-}
+using namespace parts;
 
 // An image on a surface, bilinear and repeating. Each pixel takes many
 // samples, which is what smooths a floor seen far off.
@@ -291,6 +114,7 @@ struct Body {
     float metallic = 0, roughness = 0.6f, transmission = 0, ior = 1.5f;
     // An open sheet of glass has no inside, so it doesn't bend light.
     bool thin = false;
+    Layers layers;
     Map image, normal, rough;
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
@@ -397,6 +221,7 @@ struct Hit {
     int body = -1;
     unsigned triangle = 0;
     V3 point, flat, normal; // flat: the triangle's own normal; both toward the ray.
+    V3 smooth;              // The normal without a map's bumps, which a clear coat lies flat over.
     V3 color, glow;
     float metallic = 0, roughness = 0, transmission = 0, ior = 1.5f;
     bool inside = false; // The ray met it from within.
@@ -406,6 +231,8 @@ struct Hit {
 struct Surface {
     V3 matte, f0;
     float alpha, coatShare; // coatShare: the chance a path takes the coat.
+    float seen;             // How bright the coat is in all along v.
+    float left;             // What the metal and the coat leave the matte layer.
     V3 boost;
     Surface(const Hit &hit, float nv) {
         const float rough = std::clamp(hit.roughness, 0.0f, 1.0f);
@@ -416,8 +243,13 @@ struct Surface {
         const float all = std::max(0.05f, own.scale + own.bias);
         boost = V3{1, 1, 1} + f0 * ((1 - all) / all);
         const V3 coat = (f0 * own.scale + V3{own.bias, own.bias, own.bias}) * boost;
-        matte = hit.color * ((1 - hit.metallic) * std::max(0.0f, 1 - largest(coat)));
-        const float c = luminance(coat), m = luminance(matte);
+        left = (1 - hit.metallic) * std::max(0.0f, 1 - largest(coat));
+        matte = hit.color * left;
+        seen = luminance(coat);
+        share();
+    }
+    void share() {
+        const float c = seen, m = luminance(matte);
         coatShare = c + m > 0 ? std::clamp(c / (c + m), 0.1f, m > 0 ? 0.9f : 1.0f) : 1;
     }
     // The share of light from l sent along v, the cosine included, and the
@@ -437,6 +269,98 @@ struct Surface {
             return onHemisphere(u);
         const V3 h = ggxNormal(v, alpha, u);
         return h * (2 * dot(v, h)) - v;
+    }
+};
+
+// The same under the layers it has (pathlayers.h): a clear coat, then a
+// sheen, then the surface itself, some of whose matte colour is light that
+// went in and comes out elsewhere, which Tracer::wander() finds.
+struct Layered {
+    // One of each per hit: where the light a path follows is sent on.
+    Surface base;
+    const Layers &layers;
+    SheenLobe lobe;
+    Frame coat; // The coat's own way up, in the surface's frame.
+    V3 viewed;  // The way to the eye in that.
+    V3 coatF0{0.04f, 0.04f, 0.04f};
+    float coatAlpha, coatBoost = 0;
+    V3 sheen; // What the sheen is times by, once it is let under the coat.
+    float hiddenV = 0;
+    float under = 1;                      // What the layers let through to the base.
+    float inner = 0;                      // What of that goes in.
+    float coatPick = 0, sheenPick = 0, innerPick = 0, basePick = 1; // The chances of each.
+
+    Layered(const Hit &hit, const Layers &l, const Frame &frame, V3 v)
+        : base(hit, v.z), layers(l), lobe(l.sheenRoughness), coat(unit(frame.in(hit.smooth))), viewed(coat.in(v)),
+          coatAlpha(std::max(0.001f, l.coatRoughness * l.coatRoughness)) {
+        float coatSeen = 0, sheenSeen = 0;
+        if (layers.coat > 0 && viewed.z > 0) {
+            const Albedo own = albedoTable().at(viewed.z, layers.coatRoughness);
+            const float all = std::max(0.05f, own.scale + own.bias);
+            coatBoost = layers.coat * (1 + coatF0.x * ((1 - all) / all));
+            coatSeen = std::min(1.0f, (coatF0.x * own.scale + own.bias) * coatBoost);
+            under = 1 - coatSeen;
+        }
+        if (largest(layers.sheen) > 0) {
+            const float all = sheenTable().at(v.z, layers.sheenRoughness), held = 1 / std::max(1.0f, all);
+            hiddenV = lobe.hidden(v.z);
+            sheen = layers.sheen * (held * under);
+            sheenSeen = luminance(sheen) * all;
+            under *= 1 - largest(layers.sheen) * all * held;
+        }
+        if (layers.inner > 0) {
+            inner = under * base.left * layers.inner;
+            base.matte = base.matte * (1 - layers.inner);
+            base.share();
+        }
+        const float innerSeen = inner * luminance(hit.color), baseSeen = under * (base.seen + luminance(base.matte));
+        if (const float total = coatSeen + sheenSeen + innerSeen + baseSeen; total > 0) {
+            coatPick = coatSeen / total, sheenPick = sheenSeen / total, innerPick = innerSeen / total;
+            basePick = baseSeen / total;
+        }
+    }
+    // Every layer but the light that goes in.
+    V3 value(V3 v, V3 l, float *density) const {
+        V3 sum = base.value(v, l, density) * under;
+        *density *= basePick;
+        if (coatBoost > 0) {
+            const V3 way = coat.in(l);
+            if (way.z > 0) {
+                const V3 h = unit(viewed + way);
+                const float vh = std::max(0.0f, dot(viewed, h)), d = ggxD(h.z, coatAlpha);
+                const float fresnel = coatF0.x + (1 - coatF0.x) * std::pow(1 - vh, 5.0f);
+                const float sent = coatBoost * fresnel * d * ggxG2(viewed.z, way.z, coatAlpha) / (4 * viewed.z);
+                sum += V3{sent, sent, sent};
+                *density += coatPick * d * ggxG1(viewed.z, coatAlpha) / (4 * viewed.z);
+            }
+        }
+        if (sheenPick > 0 && l.z > 0) {
+            sum += sheen * lobe.value(v.z, l.z, unit(v + l).z, hiddenV, lobe.hidden(l.z));
+            *density += sheenPick / (2 * pi);
+        }
+        return sum;
+    }
+    V3 sample(V3 v, float choice, Sampler::Pair u) const {
+        // innerPick comes first and is the caller's.
+        choice -= innerPick;
+        if (choice < coatPick) {
+            const V3 h = ggxNormal(viewed, coatAlpha, u);
+            return coat.out(h * (2 * dot(viewed, h)) - viewed);
+        }
+        choice -= coatPick;
+        if (choice < sheenPick) {
+            const float r = std::sqrt(std::max(0.0f, 1 - u.x * u.x)), a = 2 * pi * u.y;
+            return {r * std::cos(a), r * std::sin(a), u.x};
+        }
+        return base.sample(v, basePick > 0 ? std::min((choice - sheenPick) / basePick, 0x1.fffffep-1f) : 0, u);
+    }
+};
+
+// Where light that wandered inside comes out: evenly every way.
+struct WayOut {
+    V3 value(V3, V3 l, float *density) const {
+        *density = std::max(0.0f, l.z) / pi;
+        return V3{*density, *density, *density};
     }
 };
 
@@ -472,11 +396,18 @@ bool closed(const PolyMesh &mesh) {
 struct Passing {
     RTCRayQueryContext context;
     unsigned body, triangle;
+    // Nothing but this body counts, for light inside it.
+    bool within = false;
 };
 void skipPassed(const RTCFilterFunctionNArguments *args) {
     const auto *passing = reinterpret_cast<const Passing *>(args->context);
     const unsigned copy = RTCHitN_instID(args->hit, args->N, 0, 0);
     const unsigned body = copy == RTC_INVALID_GEOMETRY_ID ? RTCHitN_geomID(args->hit, args->N, 0) : copy;
+    if (passing->within) {
+        if (body != passing->body)
+            args->valid[0] = 0;
+        return;
+    }
     if (body == passing->body && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
         args->valid[0] = 0;
 }
@@ -718,9 +649,24 @@ private:
         body.roughness = std::clamp(object.material.roughness, 0.0f, 1.0f);
         body.transmission = std::clamp(object.material.transmission, 0.0f, 1.0f) * (1 - body.metallic);
         body.ior = std::clamp(object.material.ior, SurfaceMaterial::minIor, SurfaceMaterial::maxIor);
+        const MaterialLayers &layers = object.material.layers;
+        body.layers.coat = std::clamp(layers.clearcoat, 0.0f, 1.0f);
+        body.layers.coatRoughness = std::clamp(layers.clearcoatRoughness, 0.0f, 1.0f);
+        body.layers.sheen = linear(layers.sheenColor) * std::clamp(layers.sheen, 0.0f, 1.0f);
+        body.layers.sheenRoughness = std::clamp(layers.sheenRoughness, 0.0f, 1.0f);
+        const float radius = layers.subsurfaceRadius;
+        const bool wanders = layers.subsurface > 0 && radius > 0 && body.metallic < 1 && body.transmission < 1;
+        if ((body.transmission > 0 || wanders) && form->open < 0)
+            form->open = !closed(mesh);
+        if (wanders && !form->open) {
+            // A colour that goes no way at all would take forever to get
+            // anywhere; a hundredth of the others' can't be told from it.
+            const V3 far = linear(layers.subsurfaceColor) * radius;
+            const float least = 0.01f * radius;
+            body.layers.inner = std::clamp(layers.subsurface, 0.0f, 1.0f);
+            body.layers.path = {std::max(far.x, least), std::max(far.y, least), std::max(far.z, least)};
+        }
         if (body.transmission > 0) {
-            if (form->open < 0)
-                form->open = !closed(mesh);
             body.thin = form->open;
             m_glass = true;
         }
@@ -817,18 +763,20 @@ private:
         return point + flat * (dot(flat, way) >= 0 ? step : -step);
     }
 
-    // What the ray meets first, but for the triangle of past it went through.
-    Hit meet(V3 origin, V3 way, const Hit *past = nullptr) const {
+    // What the ray meets first, but for the triangle of past it went through,
+    // or, within a body, where it comes to its surface, no farther than reach.
+    Hit meet(V3 origin, V3 way, const Hit *past = nullptr, int within = -1, float reach = infinite) const {
         RTCRayHit ray{};
         ray.ray.org_x = origin.x, ray.ray.org_y = origin.y, ray.ray.org_z = origin.z;
         ray.ray.dir_x = way.x, ray.ray.dir_y = way.y, ray.ray.dir_z = way.z;
-        ray.ray.tnear = 0, ray.ray.tfar = infinite, ray.ray.mask = unsigned(-1);
+        ray.ray.tnear = 0, ray.ray.tfar = reach, ray.ray.mask = unsigned(-1);
         ray.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         ray.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
-        if (past) {
+        if (past || within >= 0) {
             Passing passing;
             rtcInitRayQueryContext(&passing.context);
-            passing.body = unsigned(past->body), passing.triangle = past->triangle;
+            passing.within = within >= 0;
+            passing.body = unsigned(past ? past->body : within), passing.triangle = past ? past->triangle : 0;
             RTCIntersectArguments arguments;
             rtcInitIntersectArguments(&arguments);
             arguments.context = &passing.context;
@@ -855,6 +803,7 @@ private:
         if (dot(hit.flat, way) > 0)
             hit.flat = -hit.flat;
         hit.normal = unit(body.turned(form.normals[corner[0]]) * w + body.turned(form.normals[corner[1]]) * u + body.turned(form.normals[corner[2]]) * v);
+        hit.smooth = hit.normal;
         // Seen from behind, a surface faces the ray all the same.
         const bool behind = dot(hit.normal, hit.flat) < 0;
         hit.color = body.color, hit.glow = body.glow;
@@ -876,12 +825,14 @@ private:
             }
         }
         if (behind)
-            hit.normal = -hit.normal;
+            hit.normal = -hit.normal, hit.smooth = -hit.smooth;
         // A smoothed or bumped normal may lean away from the eye; it is eased
         // back until the surface can be seen at all.
-        const float facing = -dot(hit.normal, way);
-        if (facing < 0.01f)
-            hit.normal = unit(hit.normal - way * (0.01f - facing));
+        const auto eased = [&](V3 normal) {
+            const float facing = -dot(normal, way);
+            return facing < 0.01f ? unit(normal - way * (0.01f - facing)) : normal;
+        };
+        hit.normal = eased(hit.normal), hit.smooth = eased(hit.smooth);
         return hit;
     }
 
@@ -1030,6 +981,66 @@ private:
         return sum;
     }
 
+    // Light that goes in at a hit and is turned about inside until it comes
+    // out, in the open air again at the hit this gives, facing outward (Chiang
+    // and others, "Practical and Controllable Subsurface Scattering for
+    // Production Path Tracing", 2016). What each colour carries is its own, as
+    // red goes farther than blue in skin, while all three follow one path.
+    // Only the body itself is met, not what is stuck in it.
+    Hit wander(const Hit &in, const Layers &layers, Sampler &sampler, V3 *carried) const {
+        const V3 on{goesOn(in.color.x), goesOn(in.color.y), goesOn(in.color.z)};
+        V3 way = Frame(-in.flat).out(onHemisphere(sampler.next()));
+        V3 origin = lifted(in.point, in.flat, way);
+        V3 weight{1, 1, 1};
+        const auto out = [&](Hit hit) {
+            hit.flat = -hit.flat, hit.normal = -hit.normal;
+            *carried *= weight;
+            return hit;
+        };
+        // Some paths in white wax would go on past this. Dropped, their light
+        // would be missing, so they leave the way they are heading.
+        constexpr int turns = 128;
+        for (int turn = 0; turn < turns; ++turn) {
+            // How far, for one of the colours, each as likely as it carries.
+            const float all = weight.x + weight.y + weight.z;
+            const V3 chance = weight * (1 / all);
+            const Sampler::Pair u = sampler.next();
+            const float path = u.x < chance.x ? layers.path.x : u.x < chance.x + chance.y ? layers.path.y : layers.path.z;
+            const float far = -std::log(1 - u.y) * path;
+            const Hit end = meet(origin, way, nullptr, in.body, far);
+            const bool leaves = end.body >= 0;
+            const float gone = leaves ? end.distance : far;
+            V3 share{std::exp(-gone / layers.path.x), std::exp(-gone / layers.path.y), std::exp(-gone / layers.path.z)};
+            if (!leaves)
+                share *= V3{1 / layers.path.x, 1 / layers.path.y, 1 / layers.path.z};
+            const float density = dot(chance, share);
+            if (!(density > 0))
+                break;
+            weight *= share * (1 / density);
+            if (leaves)
+                return out(end);
+            weight *= on;
+            const float most = largest(weight);
+            if (most < 0.1f) {
+                const float stay = most / 0.1f;
+                if (sampler.next().x >= stay) {
+                    *carried = {};
+                    return in;
+                }
+                weight *= V3{1, 1, 1} * (1 / stay);
+            }
+            origin += way * far;
+            const Sampler::Pair turned = sampler.next();
+            const float up = 1 - 2 * turned.x, round = std::sqrt(std::max(0.0f, 1 - up * up)), a = 2 * pi * turned.y;
+            way = {round * std::cos(a), round * std::sin(a), up};
+        }
+        if (const Hit end = meet(origin, way, nullptr, in.body); end.body >= 0)
+            return out(end);
+        // It slipped out through a crack: it comes out where it went in.
+        *carried *= weight;
+        return in;
+    }
+
     void follow(V3 origin, V3 way, Sampler &sampler, Pixel *pixel) const {
         V3 sum, carried{1, 1, 1};
         float density = unfound;
@@ -1132,18 +1143,46 @@ private:
             } else {
                 if (scattered >= m_settings.bounces)
                     break;
-                const Surface surface(hit, v.z);
                 // A mirror shows glass as it is; anything duller sees
                 // straight through it.
                 throughGlass = !(hit.metallic > 0.5f && hit.roughness < 0.25f);
-                add(direct(hit, frame, surface, v, scattered == 0, throughGlass, sampler), false);
-                const float choice = sampler.next().x;
-                const V3 l = surface.sample(v, choice, sampler.next());
-                const V3 sent = surface.value(v, l, &density);
-                const V3 next = frame.out(l);
-                if (density <= 0 || largest(sent) <= 0 || dot(next, hit.flat) <= 0)
-                    break;
-                carried *= sent * (1 / density);
+                V3 next;
+                const auto sentOn = [&](const auto &surface, float choice) {
+                    const V3 l = surface.sample(v, choice, sampler.next());
+                    const V3 sent = surface.value(v, l, &density);
+                    next = frame.out(l);
+                    if (density <= 0 || largest(sent) <= 0 || dot(next, hit.flat) <= 0)
+                        return false;
+                    carried *= sent * (1 / density);
+                    return true;
+                };
+                const Layers &layers = m_bodies[size_t(hit.body)].layers;
+                if (!layers.any()) {
+                    const Surface surface(hit, v.z);
+                    add(direct(hit, frame, surface, v, scattered == 0, throughGlass, sampler), false);
+                    if (!sentOn(surface, sampler.next().x))
+                        break;
+                } else {
+                    const Layered surface(hit, layers, frame, v);
+                    add(direct(hit, frame, surface, v, scattered == 0, throughGlass, sampler), false);
+                    const float choice = sampler.next().x;
+                    if (choice < surface.innerPick) {
+                        carried = carried * (surface.inner / surface.innerPick);
+                        hit = wander(hit, layers, sampler, &carried);
+                        if (largest(carried) <= 0)
+                            break;
+                        throughGlass = true;
+                        const Frame outward(hit.normal);
+                        add(direct(hit, outward, WayOut{}, {0, 0, 1}, scattered == 0, true, sampler), false);
+                        const V3 l = onHemisphere(sampler.next());
+                        next = outward.out(l);
+                        density = l.z / pi;
+                        if (density <= 0 || dot(next, hit.flat) <= 0)
+                            break;
+                    } else if (!sentOn(surface, choice)) {
+                        break;
+                    }
+                }
                 ++scattered;
                 seeing = false;
                 travelled = 0;
@@ -1166,6 +1205,9 @@ private:
 
 public:
     V3 background() const { return m_background; }
+    bool hasSheen() const {
+        return std::any_of(m_bodies.cbegin(), m_bodies.cend(), [](const Body &body) { return largest(body.layers.sheen) > 0; });
+    }
 
 private:
     // StudioLight.qml's preview key: its height and brightness.
@@ -1260,6 +1302,8 @@ Result render(const QVector<SceneObject> &shownObjects, const SceneObject &camer
         return result;
     }
     albedoTable(); // Made before the threads all want it.
+    if (tracer.hasSheen())
+        sheenTable();
     const size_t count = size_t(w) * size_t(h);
     std::vector<Pixel> pixels(count);
     const int threads = std::max(1u, std::thread::hardware_concurrency());

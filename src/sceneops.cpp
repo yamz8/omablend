@@ -53,10 +53,11 @@ namespace {
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
     static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> layers(layerFields().cbegin(), layerFields().cend());
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
-    if (meshOnly.contains(field) && !object.hasMesh())
+    if ((meshOnly.contains(field) || layers.contains(field)) && !object.hasMesh())
         wants = "objects with a mesh";
     else if (lightOnly.contains(field) && !object.isLight())
         wants = "lights";
@@ -391,10 +392,16 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             const double value = op.value(field).toDouble();
             channel(field, field, {float(value), 0, 0}, [&] { backend.setMaterial({id}, field, value); });
         }
-        // Glass has no channel to key.
+        // Glass and the layers have no channel to key.
         for (const QString field : {"transmission", "ior"})
             if (op.contains(field))
                 backend.setMaterial({id}, field, op.value(field).toDouble());
+        for (const LayerNumber &layer : layerNumbers())
+            if (op.contains(layer.name))
+                backend.setMaterial({id}, layer.name, op.value(layer.name).toDouble());
+        for (const LayerColor &layer : layerColors())
+            if (QColor read; color(op.value(layer.name), &read))
+                backend.setMaterialColor({id}, layer.name, read);
         const double strength = op.value("strength").toDouble();
         channel("strength", "strength", {float(strength), 0, 0}, [&] { backend.setStrength({id}, strength); });
         const float lit = brightnessStrength.value(id);
@@ -773,7 +780,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
     static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap"};
-    static const QStringList looks{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
+    static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
     // A key is the object's own, whatever material it has.

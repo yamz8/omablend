@@ -92,7 +92,7 @@ A scene may keep `rules` beside `objects`, each a promise checked after every
 change: `{"id": "w4", "rule": "restsOn", "object": "k7", "with": "t8", "must":
 true}`. Make them with the operation `rule`, not by hand.
 
-An object's material is six more optional fields, each left out for its
+An object's material is more optional fields, each left out for its
 default:
 
 - `"metallic"`: 0 (default) to 1, from plastic to metal.
@@ -106,6 +106,24 @@ default:
   (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),
   `"flat"` (every face faceted) or `"smooth"` (smoothed across every edge).
+- `"clearcoat"`: 0 (default) to 1, a layer of clear varnish on top with a
+  glint of its own, and `"clearcoatRoughness"` 0 (default) to 1. Car paint is
+  `"metallic": 0.6, "roughness": 0.4, "clearcoat": 1`.
+- `"sheen"`: 0 (default) to 1, the soft light on the edges of cloth, with
+  `"sheenRoughness"` (0.2 satin, 0.5 velvet and the default, 1 felt) and
+  `"sheenColor"` (`"#ffffff"`). Give cloth a `roughness` near 1.
+- `"subsurface"`: 0 (default) to 1, how much of the matte colour is light that
+  goes in, wanders and comes out elsewhere, as in skin, wax, marble and milk.
+  `"subsurfaceRadius"` is how far it goes between turns in scene units (0.1),
+  so scale it with the object: about a tenth of its width for wax, a
+  hundredth for a head. `"subsurfaceColor"` (`"#ffffff"`) is how far each
+  colour goes of that: `"#ff5938"` for skin, where red goes farthest. The mesh
+  must be closed; an open one, as a plane, has no inside and looks plain.
+
+**Sheen and subsurface show only with `render --traced`**: the window, `look`
+and the plain render draw the surface without them (`render --json` says so
+in `warnings`). The clear coat shows in all but `look`'s plain views. Clear
+glass (`transmission` 1) shows none of the three. None can be keyed.
 
 A value of the wrong type or out of range makes the file fail to check,
 naming the field. Only objects with a mesh have a material: on a light or a
@@ -537,8 +555,11 @@ You may write or edit the file directly. Then:
      position, rotation and scale (not baked), triangles with normals as
      each object's shading has them, and a material per distinct colour and
      material, with its metallic, roughness and emissive factors (a glow over
-     1 uses `KHR_materials_emissive_strength`). A texture's images are embedded,
-     with the coordinates they are drawn by. Y up, metres, as the scene is.
+     1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
+     use their glTF extensions; glTF has none for subsurface yet, so it is
+     kept in the material's `extras`, which only Omablend reads. A texture's
+     images are embedded, with the coordinates they are drawn by. Y up, metres,
+     as the scene is.
      An animated scene's file also carries one animation, "Animation": each
      object that moves over the scene's range (by its own tracks or carried
      by a moving parent, a light or camera parent included) gets a
@@ -556,9 +577,10 @@ objects light what is near them, shadows soften with distance, metal reflects
 the scene and glass (`transmission`) bends what is behind it. It needs no GPU
 and no display, only processor time. Check composition with `look` or a plain
 render first, preview with `--traced --seconds 5 --size 640x360`, and finish
-with `--traced --samples 256`. Light adds up as it bounces, so a closed or
-pale room comes out brighter than in the plain render: read the exposure line
-again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
+with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
+times as long where they fill the picture. Light adds up as it bounces, so a
+closed or pale room comes out brighter than in the plain render: read the
+exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
 
 To render: `omablend render scene.omablend out.png --json` draws the active
 camera's view at the scene's render size (or `--size 640x360`), with each
@@ -671,6 +693,7 @@ degrees):
 - `add`: `kind` (cube, sphere, cylinder, cone, torus, plane, mesh, sun,
   point, spot, camera), `name`, `position`, `rotation`, `scale` (a number or
   [x, y, z]), `color`, `metallic`, `roughness`, `emission`, `shading`,
+  the other material fields (`transmission`, `clearcoat`, `sheen`, ...),
   `visible`, `strength` (or `brightness`: see "Lighting that works the first
   time"), `angle`, `shadows`, `fov`, `active`, `focus` and `blur` (see
   "Depth of field"), `parent`, `collection`,

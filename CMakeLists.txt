@@ -216,7 +216,7 @@ add_dependencies(cli_tests omablend)
 add_test(NAME cli_tests COMMAND cli_tests)
 # The agent's commands, each tested against the built binary and its own
 # functions: edit, describe, look and the traced render.
-foreach(test agentedit_tests describe_tests look_tests pathtrace_tests)
+foreach(test agentedit_tests describe_tests look_tests pathtrace_tests layers_tests)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE omablend_core Qt6::Test)
   add_dependencies(${test} omablend)
