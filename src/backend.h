@@ -233,6 +233,7 @@ struct SceneError {
         // Modifiers.
         UnknownModifier,  // file, object number, modifier number, type
         BadModifier,      // file, object number, modifier number, field
+        BadRecipe,        // file, why, in English
         TooManyModifiers, // file, object number, the limit
         StagedModifiers,  // file, object number: a light or a camera has modifiers.
         // Animation.
@@ -639,6 +640,22 @@ public:
     Q_INVOKABLE void setBooleanHow(int id, int index, const QString &how);
     Q_INVOKABLE void setBooleanWith(int id, int index, int other);
     Q_INVOKABLE void setBooleanKeep(int id, int index, bool keep);
+    // A recipe worn by the object (see recipe.h), its own number for an
+    // input, the object an input is to be (-1 for none), and the node it
+    // shows. Each does nothing for an input or a node the recipe hasn't.
+    int addRecipe(int id, const std::shared_ptr<const Recipe> &recipe);
+    // Those Omablend comes with, for the menu: each its "key" and "name".
+    Q_PROPERTY(QVariantList builtinRecipes READ builtinRecipes CONSTANT)
+    QVariantList builtinRecipes() const;
+    // Gives the input of the active object's recipe the other object selected.
+    Q_INVOKABLE bool useSelectedInRecipe(int index, const QString &input);
+    Q_INVOKABLE int addBuiltinRecipe(int id, const QString &name);
+    void setRecipe(int id, int index, const std::shared_ptr<const Recipe> &recipe);
+    Q_INVOKABLE void setRecipeNumber(int id, int index, const QString &input, double number);
+    Q_INVOKABLE bool setRecipeObject(int id, int index, const QString &input, int other);
+    Q_INVOKABLE void setRecipeShows(int id, int index, const QString &node);
+    // The recipe of this name that an object of the scene wears, or null.
+    std::shared_ptr<const Recipe> recipeNamed(const QString &name) const;
     Q_INVOKABLE void removeModifier(int id, int index);
     Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
     Q_INVOKABLE void setMirrorAxes(int id, int index, bool x, bool y, bool z);
@@ -1221,6 +1238,7 @@ private:
     void editObjects(const QList<int> &ids, double value, ObjectEdit edit);
     // One object's modifiers changed by edit(), which says whether it did,
     // as one step.
+    bool editRecipe(int id, int index, const std::function<bool(Modifier &)> &edit);
     bool editModifiers(int id, const std::function<bool(SceneObject &)> &edit);
     void startSaveRender(const QString &path);
 
@@ -1346,6 +1364,7 @@ private:
     void settleCuts();
     void forgetLostCuts();
     bool bakeModifier(int id, int index);
+    void addRecipeTo(QVariantMap *map, const Modifier &modifier, const QString &said) const;
     QString troubleOf(ModifierTrouble trouble, const QString &with) const;
     bool m_anyCuts = false;
     void cutAside();

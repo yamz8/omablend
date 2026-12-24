@@ -483,6 +483,7 @@ QString Backend::error() const {
     case SceneError::ParentLoop: return tr("%1: object %2 is its own parent, or its parents lead back to it.").arg(arg(0), arg(1));
     case SceneError::UnknownModifier:
         return tr("%1: object %2's modifier %3 is a %4, which Omablend doesn't know.").arg(arg(0), arg(1), arg(2), arg(3));
+    case SceneError::BadRecipe: return tr("%1: a recipe can't be read. %2").arg(arg(0), arg(1));
     case SceneError::BadModifier: return tr("%1: object %2's modifier %3 has no valid %4.").arg(arg(0), arg(1), arg(2), arg(3));
     case SceneError::TooManyModifiers: return tr("%1: object %2 has more than %3 modifiers.").arg(arg(0), arg(1), arg(2));
     case SceneError::StagedModifiers: return tr("%1: object %2 is a light or a camera, which can't have modifiers.").arg(arg(0), arg(1));
@@ -616,9 +617,12 @@ QVariantMap Backend::toMap(int row) const {
                                      {"keep", modifier.keep}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
+        const QStringList said = recipeTroubles(made);
         for (qsizetype i = 0; i < modifiers.size(); ++i) {
             QVariantMap modifier = modifiers[i].toMap();
             modifier.insert("trouble", troubleOf(troubles.value(i), modifier.value("withName").toString()));
+            if (object.modifiers[i].recipe)
+                addRecipeTo(&modifier, object.modifiers[i], said.value(i));
             modifiers[i] = modifier;
         }
         map.insert("modifiers", modifiers);
@@ -631,6 +635,33 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("evaluatedFaceLimit", maxEvaluatedFaces);
     }
     return map;
+}
+
+// What the panel shows of a recipe: its name, its inputs with what each is
+// given, and what is wrong with it, which is said in English as it names the
+// recipe's own nodes and fields.
+void Backend::addRecipeTo(QVariantMap *map, const Modifier &modifier, const QString &said) const {
+    const Recipe &recipe = *modifier.recipe;
+    QVariantList inputs;
+    for (const RecipeInput &input : recipe.inputs) {
+        const int with = input.kind == RecipeInput::Object ? withKey(modifier.objects.value(input.name)) : -1;
+        inputs << QVariantMap{{"name", input.name},
+                              {"object", input.kind == RecipeInput::Object},
+                              {"value", input.fitted(modifier.numbers.value(input.name, input.value))},
+                              {"least", input.least},
+                              {"most", input.most},
+                              {"whole", input.whole},
+                              {"about", input.about},
+                              {"withId", with},
+                              {"withName", rowOf(with) < 0 ? QString() : m_objects[rowOf(with)].name}};
+    }
+    map->insert("recipe", recipe.name);
+    map->insert("about", recipe.about);
+    map->insert("inputs", inputs);
+    map->insert("shapes", recipe.shapes());
+    map->insert("shows", modifier.shows.isEmpty() ? recipe.result : modifier.shows);
+    if (!said.isEmpty())
+        map->insert("trouble", QString(map->value("trouble").toString() + ' ' + said));
 }
 
 QVariantMap Backend::selected() const { return get(m_selectedId); }
@@ -674,6 +705,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::OtherOpen: return tr("%1 has an open edge, so it has no inside to cut or join with.").arg(with);
     case ModifierTrouble::Missed: return tr("%1 doesn't reach into this object.").arg(with);
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
+    case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};
@@ -1319,7 +1351,7 @@ QList<int> Backend::duplicateSelected(bool linked) {
     // A copy is cut by the copy of what cuts its original, where there is one.
     for (SceneObject &object : made)
         for (Modifier &modifier : object.modifiers)
-            modifier.with = copiedKeys.value(modifier.with, modifier.with);
+            modifier.exchange(copiedKeys);
     insert(count(), made);
     emit countChanged();
     record(before);

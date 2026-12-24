@@ -1,0 +1,179 @@
+{
+  "name": "Window",
+  "about": "A window with panes, standing on y = 0 along X. Show \"frame\" or \"glass\" alone to give each a material of its own.",
+  "inputs": {
+    "width": {
+      "value": 1.2,
+      "least": 0.05,
+      "most": 100,
+      "about": "outside"
+    },
+    "height": {
+      "value": 1.4,
+      "least": 0.05,
+      "most": 100,
+      "about": "outside"
+    },
+    "across": {
+      "value": 2,
+      "least": 1,
+      "most": 100,
+      "whole": true,
+      "about": "panes side by side"
+    },
+    "up": {
+      "value": 2,
+      "least": 1,
+      "most": 100,
+      "whole": true,
+      "about": "panes one above the other"
+    },
+    "frame_width": {
+      "value": 0.06,
+      "least": 0.001,
+      "most": 10,
+      "about": "of the frame, seen from the front"
+    },
+    "bar": {
+      "value": 0.03,
+      "least": 0.001,
+      "most": 10,
+      "about": "how wide the bars between the panes are"
+    },
+    "thick": {
+      "value": 0.07,
+      "least": 0.001,
+      "most": 10,
+      "about": "the frame, along Z"
+    },
+    "glass_thick": {
+      "value": 0.006,
+      "least": 0.0001,
+      "most": 1,
+      "about": "the glass"
+    }
+  },
+  "nodes": {
+    "wide": {
+      "node": "number",
+      "value": "min(frame_width, min(width, height) * 0.45)"
+    },
+    "inside_w": {
+      "node": "number",
+      "value": "width - 2 * wide"
+    },
+    "inside_h": {
+      "node": "number",
+      "value": "height - 2 * wide"
+    },
+    "sheet": {
+      "node": "cube"
+    },
+    "sides": {
+      "node": "places",
+      "count": 2,
+      "at": [
+        "(index * 2 - 1) * (width - wide) / 2",
+        "height / 2",
+        0
+      ],
+      "size": [
+        "wide",
+        "height",
+        "thick"
+      ]
+    },
+    "ends": {
+      "node": "places",
+      "count": 2,
+      "at": [
+        0,
+        "height / 2 + (index * 2 - 1) * (height - wide) / 2",
+        0
+      ],
+      "size": [
+        "inside_w",
+        "wide",
+        "thick"
+      ]
+    },
+    "uprights": {
+      "node": "places",
+      "count": "across - 1",
+      "at": [
+        "((index + 1) / across - 0.5) * inside_w",
+        "height / 2",
+        0
+      ],
+      "size": [
+        "min(bar, inside_w / across / 2)",
+        "inside_h",
+        "thick * 0.6"
+      ]
+    },
+    "rails": {
+      "node": "places",
+      "count": "up - 1",
+      "at": [
+        0,
+        "height / 2 + ((index + 1) / up - 0.5) * inside_h",
+        0
+      ],
+      "size": [
+        "inside_w",
+        "min(bar, inside_h / up / 2)",
+        "thick * 0.55"
+      ]
+    },
+    "side_bars": {
+      "node": "copy",
+      "of": "sheet",
+      "on": "sides"
+    },
+    "end_bars": {
+      "node": "copy",
+      "of": "sheet",
+      "on": "ends"
+    },
+    "upright_bars": {
+      "node": "copy",
+      "of": "sheet",
+      "on": "uprights"
+    },
+    "rail_bars": {
+      "node": "copy",
+      "of": "sheet",
+      "on": "rails"
+    },
+    "frame": {
+      "node": "join",
+      "of": [
+        "side_bars",
+        "end_bars",
+        "upright_bars",
+        "rail_bars"
+      ]
+    },
+    "glass": {
+      "node": "cube",
+      "size": [
+        "inside_w",
+        "inside_h",
+        "min(glass_thick, thick * 0.5)"
+      ],
+      "at": [
+        0,
+        "height / 2",
+        0
+      ]
+    },
+    "window": {
+      "node": "join",
+      "of": [
+        "frame",
+        "glass"
+      ]
+    }
+  },
+  "result": "window"
+}

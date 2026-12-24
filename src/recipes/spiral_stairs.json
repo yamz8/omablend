@@ -1,0 +1,37 @@
+{
+  "name": "Spiral stairs",
+  "about": "Steps winding up round a post, with a handrail. Stands on the floor at y = 0.",
+  "inputs": {
+    "steps": {"value": 16, "least": 2, "most": 200, "whole": true, "about": "how many"},
+    "rise": {"value": 0.2, "least": 0.01, "most": 2, "about": "how high each step is"},
+    "radius": {"value": 1.1, "least": 0.2, "most": 20, "about": "of the whole staircase"},
+    "degrees": {"value": 25, "least": -90, "most": 90, "about": "how far round each step goes"},
+    "post": {"value": 0.08, "least": 0.01, "most": 5, "about": "the middle post's radius"},
+    "thickness": {"value": 0.05, "least": 0.001, "most": 1, "about": "of each tread"},
+    "rail": {"value": 0.9, "least": 0, "most": 3, "about": "the handrail's height above the steps, 0 for none"}
+  },
+  "nodes": {
+    "half": {"node": "number", "value": "abs(degrees) * 0.55"},
+    "tread": {"node": "extrude", "depth": "thickness", "outline": [
+      [0, 0],
+      ["radius * sin(-half)", "radius * cos(half)"],
+      ["radius * sin(-half / 2)", "radius * cos(half / 2)"],
+      [0, "radius"],
+      ["radius * sin(half / 2)", "radius * cos(half / 2)"],
+      ["radius * sin(half)", "radius * cos(half)"]]},
+    "flat_tread": {"node": "move", "of": "tread", "turn": [90, 0, 0], "by": [0, "-thickness / 2", 0]},
+    "steps_at": {"node": "places", "count": "steps", "at": [0, "(index + 1) * rise", 0], "turn": [0, "index * degrees", 0]},
+    "treads": {"node": "copy", "of": "flat_tread", "on": "steps_at"},
+    "height": {"node": "number", "value": "steps * rise + rail"},
+    "middle": {"node": "cylinder", "size": ["post * 2", "height", "post * 2"], "at": [0, "height / 2", 0]},
+    "rod": {"node": "cylinder", "size": [0.02, "max(rail, 0.001)", 0.02], "at": [0, "max(rail, 0.001) / 2", "radius * 0.95"]},
+    "rods": {"node": "copy", "of": "rod", "on": "steps_at"},
+    "winding": {"node": "places", "count": "(steps - 1) * 4 + 1", "at": [
+      "radius * 0.95 * sin(index / 4 * degrees)", "(index / 4 + 1) * rise + rail", "radius * 0.95 * cos(index / 4 * degrees)"]},
+    "handrail": {"node": "sweep", "along": "winding", "radius": 0.025},
+    "rails": {"node": "join", "of": ["rods", "handrail"]},
+    "shown_rails": {"node": "choose", "when": "rail > 0", "of": "rails"},
+    "stairs": {"node": "join", "of": ["treads", "middle", "shown_rails"]}
+  },
+  "result": "stairs"
+}

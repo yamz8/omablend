@@ -1,0 +1,29 @@
+{
+  "name": "Stairs",
+  "about": "A straight flight of stairs climbing along +Z, with posts and a handrail on each side. Stands on the floor at y = 0.",
+  "inputs": {
+    "steps": {"value": 12, "least": 1, "most": 200, "whole": true, "about": "how many"},
+    "rise": {"value": 0.18, "least": 0.01, "most": 2, "about": "how high each step is"},
+    "run": {"value": 0.28, "least": 0.05, "most": 5, "about": "how deep each step is"},
+    "width": {"value": 1, "least": 0.1, "most": 100, "about": "from side to side"},
+    "thickness": {"value": 0.04, "least": 0.001, "most": 1, "about": "of each tread"},
+    "solid": {"value": 0, "least": 0, "most": 1, "whole": true, "about": "1 fills in under each step"},
+    "rail": {"value": 0.9, "least": 0, "most": 3, "about": "the handrail's height above the steps, 0 for none"}
+  },
+  "nodes": {
+    "slab": {"node": "cube", "at": [0, -0.5, 0]},
+    "steps_at": {"node": "places", "count": "steps", "at": [0, "(index + 1) * rise", "(index + 0.5) * run"]},
+    "treads": {"node": "copy", "of": "slab", "on": "steps_at", "size": ["width", "if(solid, y, min(thickness, rise))", "run"]},
+    "side": {"node": "number", "value": "width / 2 - min(0.04, width / 8)"},
+    "post": {"node": "cylinder", "size": [0.025, "max(rail, 0.001)", 0.025], "at": [0, "max(rail, 0.001) / 2", 0]},
+    "left_posts": {"node": "copy", "of": "post", "on": "steps_at", "move": ["-side", 0, 0]},
+    "right_posts": {"node": "copy", "of": "post", "on": "steps_at", "move": ["side", 0, 0]},
+    "line": {"node": "path", "smooth": false, "points": [["-side", "rise + rail - rise * 0.5", 0], ["-side", "(steps + 0.5) * rise + rail", "steps * run"]]},
+    "left_rail": {"node": "sweep", "along": "line", "radius": 0.025},
+    "right_rail": {"node": "move", "of": "left_rail", "by": ["2 * side", 0, 0]},
+    "rails": {"node": "join", "of": ["left_posts", "right_posts", "left_rail", "right_rail"]},
+    "shown_rails": {"node": "choose", "when": "rail > 0", "of": "rails"},
+    "stairs": {"node": "join", "of": ["treads", "shown_rails"]}
+  },
+  "result": "stairs"
+}

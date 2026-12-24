@@ -1,0 +1,96 @@
+{
+  "name": "Scattered",
+  "about": "Copies of the object that wears it, strewn over another: stones on a path, trees on a hill.",
+  "inputs": {
+    "surface": {
+      "object": true,
+      "about": "what they stand on"
+    },
+    "count": {
+      "value": 100,
+      "least": 0,
+      "most": 100000,
+      "about": "how many, fewer if they don't fit",
+      "whole": true
+    },
+    "apart": {
+      "value": 0,
+      "least": 0,
+      "most": 1000,
+      "about": "how near two may be"
+    },
+    "size": {
+      "value": 1,
+      "least": 0.0001,
+      "most": 1000,
+      "about": "of the largest"
+    },
+    "uneven": {
+      "value": 0.5,
+      "least": 0,
+      "most": 0.99,
+      "about": "how much smaller the smallest is"
+    },
+    "steep": {
+      "value": 60,
+      "least": 0,
+      "most": 180,
+      "about": "none where the ground is steeper, in degrees"
+    },
+    "upright": {
+      "value": 1,
+      "least": 0,
+      "most": 1,
+      "about": "0 leans them with the ground",
+      "whole": true
+    },
+    "seed": {
+      "value": 0,
+      "least": 0,
+      "most": 1000000.0,
+      "about": "another number gives another arrangement",
+      "whole": true
+    }
+  },
+  "nodes": {
+    "ground": {
+      "node": "object",
+      "input": "surface"
+    },
+    "leaning_at": {
+      "node": "scatter",
+      "on": "ground",
+      "count": "count",
+      "apart": "apart",
+      "seed": "seed",
+      "where": "ny >= cos(steep)"
+    },
+    "standing_at": {
+      "node": "scatter",
+      "on": "ground",
+      "count": "count",
+      "apart": "apart",
+      "seed": "seed",
+      "where": "ny >= cos(steep)",
+      "upright": true
+    },
+    "spots": {
+      "node": "choose",
+      "when": "upright",
+      "of": "standing_at",
+      "else": "leaning_at"
+    },
+    "scattered": {
+      "node": "copy",
+      "of": "base",
+      "on": "spots",
+      "turn": [
+        0,
+        "random(index, seed, 1) * 360",
+        0
+      ],
+      "size": "size * (1 - uneven * random(index, seed, 2))"
+    }
+  },
+  "result": "scattered"
+}

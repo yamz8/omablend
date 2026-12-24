@@ -7,8 +7,8 @@
 
 struct SceneObject;
 
-// Booleans that stay editable. A Boolean modifier (see modifiers.h) names
-// another object, and what it makes depends on that object's shape and place,
+// Booleans that stay editable, and recipes made with other objects. A Boolean
+// modifier (see modifiers.h) names another object, and a recipe may, and what it makes depends on that object's shape and place,
 // while evaluatedMesh() is given one object alone. So a list of objects is
 // settled: each object with such modifiers is handed the shapes they name, as
 // they are and where they are (SceneObject::pieces), and each object named is
@@ -18,9 +18,10 @@ struct SceneObject;
 //
 // A tool isn't drawn, rendered or exported as a surface of its own, unless a
 // modifier that names it says `keep`: the hole is what is to be seen, not
-// what made it. The window draws its outline, to take hold of it by.
+// what made it. The window draws its outline, to take hold of it by. What a
+// recipe is made with is drawn as ever: ground that stones lie on is ground.
 
-// Whether any object has a Boolean modifier.
+// Whether any object has a modifier that names another.
 bool hasCuts(const QVector<SceneObject> &objects);
 
 // Settles the list, and says in which rows anything came of it. rowOf finds
@@ -33,8 +34,8 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
 bool cutsLeadBack(const QVector<SceneObject> &objects, const QString &object, const QString &with);
 
 // Takes out the Boolean modifiers that name an object that isn't there, a
-// light or a camera, or one that leads back to the object itself; the rows
-// it changed.
+// light or a camera, or one that leads back to the object itself, and has a
+// recipe no longer name one; the rows it changed.
 QVector<int> dropLostCuts(QVector<SceneObject> *objects);
 
 // The lasting ids of what an object's modifiers name, each once.

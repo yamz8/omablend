@@ -255,6 +255,7 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
     MeshTable meshes(objects);
+    RecipeTable recipes;
     QJsonObject materials;
     QHash<QString, int> materialUsers;
     for (const SceneObject &object : objects)
@@ -291,7 +292,7 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
             writeStaging(object, &entry);
         // Only an object with modifiers says so.
         if (object.hasMesh() && !object.modifiers.isEmpty())
-            entry.insert("modifiers", modifiersToJson(object.modifiers));
+            entry.insert("modifiers", modifiersToJson(object.modifiers, &recipes));
         // The parent by its place in the list, as names needn't be unique;
         // only a linked object says so.
         if (parents[row] >= 0)
@@ -322,6 +323,8 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         root.insert("collections", collectionsToJson(collections));
     if (!rules.isEmpty())
         root.insert("rules", rulesToJson(rules));
+    if (!recipes.json.isEmpty())
+        root.insert("recipes", recipes.json);
     addUnknown(&root, extra, rootParts);
     TextOut out(sink);
     meshes.write(root, &out);
@@ -391,6 +394,14 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         QString field;
         if (!rulesFromJson(root.value("rules"), &promises, &number, &field)) {
             *error = {SceneError::BadRule, {QString::number(number), field}};
+            return false;
+        }
+    }
+    ReadRecipes recipes;
+    if (root.contains("recipes")) {
+        QString why;
+        if (!recipesFromJson(root.value("recipes"), &recipes, &why)) {
+            *error = {SceneError::BadRecipe, {why}};
             return false;
         }
     }
@@ -516,7 +527,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
                 *error = {SceneError::StagedModifiers, {number}};
                 return false;
             }
-            if (!modifiersFromJson(entry.value("modifiers"), number, &object.modifiers, error))
+            if (!modifiersFromJson(entry.value("modifiers"), number, recipes, &object.modifiers, error))
                 return false;
         }
         // The parent's place in the list, counting from 0. Kept for now as

@@ -931,6 +931,34 @@ private slots:
         }
     }
 
+    // A large thing far off doesn't spoil the shadows near by: one shadow
+    // picture for it all is so coarse that a floor would be striped by its own.
+    void aFarBackdropLeavesTheFloorEven() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        write(path("far.omablend"), QByteArray(
+                  "{'format': 'omablend', 'version': 3, 'objects': [ "
+                  "{'kind': 'plane', 'name': 'Floor', 'color': '#8fc46a', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [14, 1, 10]}, "
+                  "{'kind': 'cube', 'name': 'Box', 'color': '#808080', 'position': [0, 0.25, 0], 'rotation': [0, 0, 0], 'scale': [0.5, 0.5, 0.5]}, "
+                  "{'kind': 'camera', 'name': 'Camera', 'position': [0, 1.2, 4.5], 'rotation': [-10, 0, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'camera': {'fov': 33}}, "
+                  "{'kind': 'sun', 'name': 'Sun', 'position': [6, 8, 3], 'rotation': [-48, 62, 0], 'scale': [1, 1, 1], 'color': '#ffffff', 'light': {'strength': 0.72}}, "
+                  "{'kind': 'plane', 'name': 'Backdrop', 'position': [0, 2, -30], 'color': '#a9d3f2', 'rotation': [90, 0, 0], 'scale': [60, 1, 30]}]}").replace('\'', '"'));
+        const Result checked = run({"check", "far.omablend"}, gpu);
+        QVERIFY2(checked.code == 0, checked.err.constData());
+        if (run({"render", "far.omablend", "far.png", "--size", "640x360"}, gpu).code != 0)
+            QSKIP("No GPU renderer here, so shadows aren't checked.");
+        const QImage picture(path("far.png"));
+        // Across the floor in front of the box, one step to the next.
+        int most = 0;
+        for (int y : {270, 310, 350})
+            for (int x = 21; x < 620; ++x)
+                most = std::max(most, std::abs(picture.pixelColor(x, y).green() - picture.pixelColor(x - 1, y).green()));
+        QVERIFY2(most <= 3, qPrintable(QString::number(most)));
+        // The box still has its own.
+        QVERIFY(picture.pixelColor(265, 228).green() < 0.9 * picture.pixelColor(150, 228).green());
+    }
+
     void anAnimationIsNeverRenderedOverTheScene() {
         // Not as a video named as the scene, nor as a sequence one of whose
         // frames is: refused before anything is drawn, so with no GPU.
