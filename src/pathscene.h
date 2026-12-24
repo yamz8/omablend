@@ -40,6 +40,10 @@ struct SceneCopy {
     QVector<Lamp> lamps;
     Environment environment;
 
+    // Whether they look the same: what the objects are called doesn't count.
+    // Shapes that share their data are told alike without looking into them.
+    bool looksLike(const SceneCopy &other) const;
+
     // What can be seen of the objects as shown (see shownscene.h). A curve, a
     // text and an object with booleans are meshes here like any other. On
     // the thread that owns the objects.

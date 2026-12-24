@@ -5,6 +5,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
+#include <iterator>
 #include <mutex>
 #include <thread>
 
@@ -13,12 +15,26 @@
 #endif
 
 #include "pathscene.h"
+#include "pathsession.h"
 #include "pathtrace.h"
 
 namespace {
 constexpr int wantedSamples = 256;
 constexpr int mostThreads = 4;
-constexpr int coarseness = 4; // The first picture is this many times smaller.
+
+// The pictures that are made, one after the other. At full size, cleaning one
+// takes as long as three or four paths at each of its pixels do. So the first
+// ones are small, where both are quick, and have the paths to look calm,
+// which is worth more than being sharp but ragged. The second is scaled up
+// here, as only the first is given smaller than the view.
+struct Step {
+    int smaller; // So many times narrower and lower.
+    int paths;   // At each pixel, those of the step before of that size too.
+    // What that is at each pixel of the view.
+    int samples() const { return std::max(1, paths / (smaller * smaller)); }
+};
+constexpr Step steps[] = {{4, 4}, {2, 4}, {1, 4}, {1, 16}, {1, 64}, {1, wantedSamples}};
+constexpr int stepCount = int(std::size(steps));
 } // namespace
 
 // What the window's thread and the tracing one both see. The mutex is only
@@ -33,7 +49,109 @@ struct LiveTrace::Shared {
     // traced learns that nobody wants it any more.
     std::atomic<quint64> turn{0};
     std::thread thread;
+
+    using Tell = std::function<void(quint64 turn, const QImage &picture, int samples, const QString &problem)>;
+    void work(const Tell &tell);
 };
+
+namespace {
+// The picture being worked on: which scene and view it is of, and how far it
+// has come. It outlives a hold, and goes on if they are still the same.
+struct Progress {
+    std::shared_ptr<const PathTrace::SceneCopy> scene;
+    LiveView view;
+    int made = 0; // So many of the steps.
+    // Whether the session looks from the view at the size of the next step.
+    bool looking = false;
+    // The last one made. The window drops one that comes just after a hold,
+    // so it is told of again when work goes on.
+    QImage picture;
+    PathTrace::Session session{mostThreads};
+
+    bool done() const { return made == stepCount; }
+    void startOver() {
+        made = 0;
+        looking = false;
+        picture = QImage();
+    }
+    // Traces up to the next picture. False when stopped.
+    bool next(const PathTrace::Session::Stopped &stopped) {
+        const Step &step = steps[made];
+        if (!looking) {
+            const auto side = [&](int pixels) { return (pixels + step.smaller - 1) / step.smaller; };
+            session.look({view.position, view.rotation, view.fieldOfView, view.blur, view.focus},
+                         {side(view.size.width()), side(view.size.height())}, view.background);
+            looking = true;
+        }
+        while (session.samples() < step.paths)
+            if (!session.add(std::min({std::max(1, session.samples()), 16, step.paths - session.samples()}), stopped))
+                return false;
+        QImage image = session.picture(step.paths < wantedSamples, stopped);
+        if (image.isNull())
+            return false;
+        if (made > 0 && image.size() != view.size)
+            image = image.scaled(view.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        picture = image;
+        if (++made < stepCount)
+            looking = steps[made].smaller == step.smaller;
+        return true;
+    }
+};
+} // namespace
+
+void LiveTrace::Shared::work(const Tell &tell) {
+#ifdef Q_OS_LINUX
+    // Here it is this thread's own, and that of those it starts.
+    setpriority(PRIO_PROCESS, 0, 19);
+#endif
+    std::unique_ptr<Progress> progress;
+    std::unique_lock lock(mutex);
+    while (!quit) {
+        const quint64 now = turn;
+        const auto stale = [&] { return turn != now; };
+        if (!run) {
+            if (!scene && progress) {
+                // Stopped: its memory goes, without the window waiting.
+                lock.unlock();
+                progress.reset();
+                lock.lock();
+                continue;
+            }
+            changed.wait(lock, stale);
+            continue;
+        }
+        if (changed.wait_for(lock, std::chrono::milliseconds(startDelay), stale))
+            continue;
+        const auto wanted = scene;
+        const LiveView from = view;
+        lock.unlock();
+
+        if (!progress)
+            progress = std::make_unique<Progress>();
+        if (progress->scene != wanted) {
+            progress->scene.reset();
+            progress->startOver();
+            if (progress->session.setScene(*wanted, stale))
+                progress->scene = wanted;
+            else if (!stale())
+                tell(now, {}, 0, progress->session.problem());
+        }
+        if (progress->scene) {
+            if (progress->view != from) {
+                progress->startOver();
+                progress->view = from;
+            }
+            const auto show = [&] { tell(now, progress->picture, steps[progress->made - 1].samples(), {}); };
+            if (!progress->picture.isNull())
+                show();
+            while (!stale() && !progress->done())
+                if (progress->next(stale))
+                    show();
+        }
+        lock.lock();
+        changed.wait(lock, stale);
+    }
+}
 
 LiveTrace::LiveTrace(QObject *parent) : QObject(parent), m_shared(std::make_shared<Shared>()) {}
 
@@ -52,6 +170,10 @@ bool LiveTrace::available() { return PathTrace::available(); }
 
 void LiveTrace::setScene(const QVector<SceneObject> &shown, const Environment &environment) {
     auto scene = std::make_shared<const PathTrace::SceneCopy>(PathTrace::SceneCopy::of(shown, environment));
+    // What the window tells of may be only a new name. The scene is changed
+    // on this thread alone, so it can be read here with no lock.
+    if (m_hasScene && m_problem.isEmpty() && m_shared->scene->looksLike(*scene))
+        return;
     {
         std::lock_guard lock(m_shared->mutex);
         m_shared->scene.swap(scene);
@@ -109,48 +231,11 @@ void LiveTrace::restart(bool changed) {
     }
     m_shared->changed.notify_all();
     if (run && !m_shared->thread.joinable())
-        m_shared->thread = std::thread([this, shared = m_shared.get()] {
-#ifdef Q_OS_LINUX
-            // Here it is this thread's own, and that of those it starts.
-            setpriority(PRIO_PROCESS, 0, 19);
-#endif
-            std::unique_lock lock(shared->mutex);
-            while (!shared->quit) {
-                const quint64 turn = shared->turn;
-                const auto stale = [&] { return shared->turn != turn; };
-                if (!shared->run) {
-                    shared->changed.wait(lock, stale);
-                    continue;
-                }
-                if (shared->changed.wait_for(lock, std::chrono::milliseconds(startDelay), stale))
-                    continue;
-                const auto scene = shared->scene;
-                const LiveView view = shared->view;
-                lock.unlock();
-
-                const PathTrace::Eye eye{view.position, view.rotation, view.fieldOfView, view.blur, view.focus};
-                PathTrace::Settings settings;
-                settings.background = view.background;
-                settings.transparent = view.background.alpha() < 255;
-                settings.threads = mostThreads;
-                settings.stopped = stale;
-                for (int step = 0, samples = 1; samples <= wantedSamples && !stale(); samples *= step++ ? 4 : 1) {
-                    const int smaller = step ? 1 : coarseness;
-                    settings.size = {(view.size.width() + smaller - 1) / smaller, (view.size.height() + smaller - 1) / smaller};
-                    settings.samples = samples;
-                    PathTrace::Result result = PathTrace::render(*scene, eye, settings);
-                    if (stale())
-                        break;
-                    const QImage picture = result.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-                    QMetaObject::invokeMethod(
-                        this, [this, turn, picture, samples, problem = result.problem] { take(turn, picture, samples, problem); },
-                        Qt::QueuedConnection);
-                    if (!result.problem.isEmpty())
-                        break;
-                }
-                lock.lock();
-                shared->changed.wait(lock, stale);
-            }
+        m_shared->thread = std::thread([this] {
+            // This is there for as long as the thread is: see ~LiveTrace().
+            m_shared->work([this](quint64 turn, const QImage &picture, int samples, const QString &problem) {
+                QMetaObject::invokeMethod(this, [this, turn, picture, samples, problem] { take(turn, picture, samples, problem); }, Qt::QueuedConnection);
+            });
         });
     if (changed && had)
         emit pictureChanged();
