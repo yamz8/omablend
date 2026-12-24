@@ -69,6 +69,13 @@ target_link_libraries(environment_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME environment_tests COMMAND environment_tests)
 set_tests_properties(environment_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Curves: the path through their points, the mesh made along it, and both
+# through the file and edits.
+add_executable(curve_tests tests/curve_tests.cpp)
+target_link_libraries(curve_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME curve_tests COMMAND curve_tests)
+set_tests_properties(curve_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Edit mode: the mesh operations, and the window driven in edit mode.
 add_executable(edit_tests tests/edit_tests.cpp src/resources.qrc)
 target_link_libraries(edit_tests PRIVATE omablend_core Qt6::Test)

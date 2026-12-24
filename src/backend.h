@@ -970,6 +970,9 @@ public:
     int addMesh(const PolyMesh &mesh);
     // Gives an object another shape, as one step.
     bool setMesh(int id, const PolyMesh &mesh);
+    // Makes the object's mesh from a curve (see curve.h), which it keeps, in one
+    // step; false when the curve makes none.
+    bool setCurve(int id, const Curve &curve);
     // Objects from elsewhere, added at the end as one step, the last selected.
     void addObjects(QVector<SceneObject> objects);
     // Edit mode: shows the edited object with this shape and selection, as a
