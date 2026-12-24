@@ -160,6 +160,14 @@ target_link_libraries(dof_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME dof_tests COMMAND dof_tests)
 set_tests_properties(dof_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Two versions of a scene brought together, and the variants that need it.
+add_executable(variants_tests tests/variants_tests.cpp)
+target_link_libraries(variants_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(variants_tests omablend)
+add_test(NAME variants_tests COMMAND variants_tests)
+set_tests_properties(variants_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # The command line as an agent uses it: the built binary, run with no display
 # and a desktop that asks Qt for Wayland, so it has to pick offscreen itself.
 add_executable(cli_tests tests/cli_tests.cpp)

@@ -65,6 +65,7 @@ struct SurfaceMaterial {
 // primitive its kind names when it is added and edited freely after; the
 // kind stays as a record of what it began as. A light or a camera (see
 // lights.h) has no mesh; its kind says which it is for good.
+struct SceneState;
 struct SceneObject {
     int id = 0;
     // Its lasting id, kept in the file, where `id` is only the running app's
@@ -708,6 +709,9 @@ public:
     // back as one step, keeping the selection where it is.
     void startFrom(const Backend &other);
     void takeFrom(const Backend &other, int operations);
+    // Makes the scene this one, as one step. Its objects are numbered from 1
+    // in their order, and those with an id one here has are taken for it.
+    void takeState(const SceneState &state);
     // What another program did to the scene since the person last worked on
     // it, or empty: {"before": whether the scene shows as it was, "steps",
     // "added", "removed", "changed": how many objects, "settings", "groups",

@@ -147,6 +147,12 @@ int describeCommand(const QStringList &arguments);
 // omablend diff <before> [<after>] [--json]: see scenediff.h for the shape.
 int diffCommand(const QStringList &arguments);
 
+// ## omablend variant <what> <scene> [...]
+//
+// Copies of a scene to try something on, compared side by side and taken
+// back whole or in part; see variants.h and `omablend variant --help`.
+int variantCommand(const QStringList &arguments);
+
 // ## omablend look <scene> <out.png> [--frame n] [--views ...] [--object <ref>]... [--size WxH] [--json]
 //
 // One image with the scene from several sides at once (by default front,

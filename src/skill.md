@@ -832,6 +832,38 @@ and top (orthographic, one shared scale), a three-quarter `persp`, and
 `--size 512x512` for bigger tiles. It needs a GPU, like render (set
 `DISPLAY` if the shell has none), and never writes the scene.
 
+### omablend variant
+
+To try something without touching the scene, or several ideas at once, each by
+an agent of its own, make variants: copies kept beside the scene and taken back
+whole or in part.
+
+```bash
+omablend variant new room.omablend cosy --note "Warmer, closer together"
+omablend edit room.variants/cosy.omablend --ops ops.json   # a scene like any other
+omablend variant list room.omablend                        # each with what it changed
+omablend variant look room.omablend compare.png            # all side by side
+omablend variant diff room.omablend cosy                   # what taking it would change
+omablend variant take room.omablend cosy --only Lamp --only Sofa
+omablend variant drop room.omablend cosy                   # to the trash
+```
+
+- The scene may be worked on meanwhile. Taking keeps what each side alone
+  changed since the variant was made, field by field: a chair the person moved
+  and the variant coloured is both. New objects keep their ids.
+- Where both changed one thing nothing is done, and `conflicts` lists each
+  `{"id", "name", "field"}`. Ask the person whose to go by, then add
+  `--prefer variant` or `--prefer scene`.
+- A take that would break a rule that must hold is refused, as an edit is.
+- `--only` takes those objects, their collections and the rules about them, not
+  the scene's settings. Name an object as the variant has it, or, for one the
+  variant removed, as the scene had it.
+- `variant update` brings the scene's later changes into the variant.
+- With the scene open in a window, taking is one step there, shown like any edit.
+
+Offer variants when a request can be read several ways ("make it cosier"): make
+two or three, show the picture, and take what the person chooses.
+
 ## Working with the person
 
 - `omablend scene.omablend` opens the scene in the window for them; it needs
