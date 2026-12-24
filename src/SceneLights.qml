@@ -60,6 +60,13 @@ Q3D.Node {
             // The lengths of this light's shadows, in Qt Quick 3D's units.
             readonly property real reach: 60 * lights.unit
             readonly property real edge: 0.03 * lights.unit * (itemKind === "sun" ? lights.fit.sun : lights.fit.lamps[itemId] ?? 1)
+            // How far a lamp's shadow is blurred, and how far behind another a
+            // surface must be to be in it. A floor the light grazes falls away
+            // within the blur, so where it falls faster than the margin allows,
+            // it shadows itself: with the two alike that was past 45 degrees,
+            // and a bulb drew a bright disc on the floor. This holds to 68.
+            readonly property real softness: 0.6 * edge
+            readonly property real margin: 1.5 * edge
 
             position: itemPosition
             eulerRotation: itemRotation
@@ -98,10 +105,10 @@ Q3D.Node {
                     quadraticFade: lights.fade
                     castsShadow: light.shadowed
                     shadowMapQuality: light.quality
-                    shadowFactor: 75
-                    shadowBias: light.edge
+                    shadowFactor: 75 + 25 * lights.shutIn
+                    shadowBias: light.margin
                     shadowMapFar: light.reach
-                    pcfFactor: light.edge
+                    pcfFactor: light.softness
                     softShadowQuality: Q3D.Light.PCF16
                 }
             }
@@ -123,9 +130,9 @@ Q3D.Node {
                     // Qt Quick 3D draws a spot's shadow map from one of its
                     // units ahead of the light but compares it with distances
                     // from the light itself, so that unit is added.
-                    shadowBias: 1 + light.edge
+                    shadowBias: 1 + light.margin
                     shadowMapFar: light.reach
-                    pcfFactor: light.edge
+                    pcfFactor: light.softness
                     softShadowQuality: Q3D.Light.PCF16
                 }
             }
