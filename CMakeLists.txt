@@ -84,6 +84,12 @@ target_link_libraries(groups_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Collections: the file, undo, hiding, and the operations on them.
+add_executable(collections_tests tests/collections_tests.cpp)
+target_link_libraries(collections_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME collections_tests COMMAND collections_tests)
+set_tests_properties(collections_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Unwrapping: many shapes, each laid flat and looked over.
 add_executable(unwrap_tests tests/unwrap_tests.cpp)
 target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)

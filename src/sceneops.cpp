@@ -37,6 +37,8 @@ enum class Type {
     Ref,          // An object: its place in the list or its name.
     Refs,         // A list of those.
     RefOrNull,    // An object, or null for none.
+    Group,        // A collection: its name, its path or "#id".
+    GroupOrNull,
     Vec3,         // [x, y, z]
     Scale,        // A number for all three axes, or [x, y, z].
     Number,       // A number in [min, max].
@@ -94,7 +96,7 @@ const double lastFrame = Timing::maxFrame;
 constexpr int maxCopies = 10000;
 
 Field objectField() { return {"object", Type::Ref, 0, 0, "the object, by index or name"}; }
-Field objectsField() { return {"objects", Type::Refs, 0, 0, "several objects, instead of object"}; }
+Field objectsField() { return {"objects", Type::Refs, 0, 0, "several objects, instead of object; {\"collection\": name} in the list is all in a collection"}; }
 
 // The fields of an object's look, shared by add and set.
 QVector<Field> lookFields() {
@@ -141,6 +143,7 @@ const QVector<OpSpec> &specs() {
         add += lookFields();
         add += {
             {"parent", Type::Ref, 0, 0, "link it to a parent"},
+            {"collection", Type::Group, 0, 0, "the collection it goes in"},
             {"mesh", Type::Mesh, 0, 0, "kind mesh: {\"vertices\": [[x,y,z], ...], \"faces\": [[0,1,2,3], ...]}"},
             {"modifiers", Type::Modifiers, 0, 0, "[{\"type\": \"array\", \"count\": 2, \"offset\": [x,y,z]}, ...] as modifier takes them"},
         };
@@ -181,7 +184,8 @@ const QVector<OpSpec> &specs() {
                        {"position", Type::Vec3, 0, 0, "where the file's origin goes, default [0, 0, 0]"},
                        {"rotation", Type::Vec3, 0, 0, "degrees, about the file's origin"},
                        {"scale", Type::Number, 0.000001, 1000000, "default 1; a file in millimetres is 0.001"},
-                       {"parent", Type::Ref, 0, 0, "link all of them to a parent"}},
+                       {"parent", Type::Ref, 0, 0, "link all of them to a parent"},
+                       {"collection", Type::Group, 0, 0, "the collection they go in"}},
                       "{\"op\": \"import\", \"file\": \"chair.glb\", \"position\": [1, 0, 0]}"};
         ops << OpSpec{"bevel", "Cut edges back, flat or rounded; a little of it makes hard shapes look real.",
                       {objectField(), objectsField(),
@@ -245,6 +249,7 @@ const QVector<OpSpec> &specs() {
         set += {
             {"name", Type::Text, 0, 0, "one object only"},
             {"parent", Type::RefOrNull, 0, 0, "link to a parent, or null to unlink"},
+            {"collection", Type::GroupOrNull, 0, 0, "put in a collection, or null to take out"},
         };
         ops << OpSpec{"set", "Change objects; move, rotate and scaleBy are relative.", set,
                       "{\"op\": \"set\", \"objects\": [\"Leg\", 3], \"move\": [0, 0.5, 0], \"color\": \"#333333\"}"};
@@ -270,6 +275,16 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"parent\", \"objects\": [\"Leg\", \"Lamp\"], \"parent\": \"Top\"}"};
         ops << OpSpec{"unparent", "Unlink objects from their parents; nothing moves.", {objectField(), objectsField()},
                       "{\"op\": \"unparent\", \"object\": \"Lamp\"}"};
+        ops << OpSpec{"collection",
+                      "Make a collection, a named group of objects that can hold others, or change the one that has the name.",
+                      {{"name", Type::Text, 0, 0, "required: its name, its path as \"House / Kitchen\", or \"#id\"; made if there is none"},
+                       {"in", Type::GroupOrNull, 0, 0, "the collection it goes in, or null for none"},
+                       {"objects", Type::Refs, 0, 0, "objects to put in it; each is in one collection at most"},
+                       {"visible", Type::Bool, 0, 0, "false hides all in it, whatever each object says of itself"},
+                       {"rename", Type::Text, 0, 0, "its new name"},
+                       {"remove", Type::True, 0, 0, "remove it; what is in it goes to the one it was in"},
+                       {"removeObjects", Type::True, 0, 0, "remove it with everything in it"}},
+                      "{\"op\": \"collection\", \"name\": \"Kitchen\", \"in\": \"House\", \"objects\": [\"Table\", \"Lamp\"]}"};
         ops << OpSpec{"modifier",
                       "Add a modifier (give type), or change, remove or apply one (give index).",
                       {objectField(), objectsField(),
@@ -400,8 +415,10 @@ QString rangeText(const Field &field) { return QString("%1 to %2").arg(number(fi
 QString typeText(const Field &field) {
     switch (field.type) {
     case Type::Ref: return "index or name";
-    case Type::Refs: return "[index or name, ...]";
+    case Type::Refs: return "[index or name or {\"collection\": name}, ...]";
     case Type::RefOrNull: return "index or name, or null";
+    case Type::Group: return "a collection's name";
+    case Type::GroupOrNull: return "a collection's name, or null";
     case Type::Vec3: return field.max > field.min ? "[x, y, z], each " + rangeText(field) : "[x, y, z]";
     case Type::Scale: return "number or [x, y, z]";
     case Type::Number: return rangeText(field);
@@ -640,12 +657,16 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return isRef(value) || fail("an object's index (a whole number from 0) or its name (a string)");
     case Type::RefOrNull:
         return value.isNull() || isRef(value) || fail("an object's index or name, or null for none");
+    case Type::Group:
+        return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name");
+    case Type::GroupOrNull:
+        return value.isNull() || (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name, or null for none");
     case Type::Refs: {
         const QJsonArray list = value.toArray();
         if (!value.isArray() || list.isEmpty())
             return fail("a list of objects' indexes or names");
         for (const QJsonValue &item : list)
-            if (!isRef(item))
+            if (!isRef(item) && !(item.isObject() && item.toObject().size() == 1 && item.toObject().value("collection").isString()))
                 return fail("a list of objects' indexes (whole numbers from 0) or names (strings)");
         return true;
     }
@@ -969,7 +990,7 @@ bool normalise(QJsonObject *op, QString *why) {
 }
 
 bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep"; }
-bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && !makesShape(op); }
+bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && !makesShape(op); }
 
 // The shape of one operation, with no scene: its name, its fields, their
 // types and ranges, and what must or mustn't go together.
@@ -1034,7 +1055,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"import", "file"},
              {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
-             {"link", "to"}})
+             {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
             return false;
@@ -1280,6 +1301,49 @@ struct Run {
         return -1;
     }
 
+    // The collection a name, a path or "#id" means; empty if it means none,
+    // with why in error, or, when there is just none so named, nothing.
+    QString resolveGroup(const QString &reference, const QString &field, QString *error) const {
+        const Collections &all = backend.collections();
+        const QString text = reference.trimmed();
+        if (text.startsWith('#') && collectionRow(all, text.mid(1)) >= 0)
+            return text.mid(1);
+        const auto parts = [](const QString &path) {
+            QStringList names = path.split('/');
+            for (QString &name : names)
+                name = name.trimmed();
+            return names;
+        };
+        // A whole path first, as "Kitchen" may be at the top and in another.
+        const QStringList wanted = parts(text);
+        QStringList keys, paths;
+        for (const Collection &collection : all) {
+            const QString path = collectionPath(all, collection.key);
+            if (collection.name == text || parts(path) == wanted)
+                keys << collection.key, paths << path;
+        }
+        if (keys.size() == 1)
+            return keys.first();
+        for (qsizetype i = 0; i < keys.size(); ++i)
+            if (parts(paths[i]) == wanted && std::count(paths.cbegin(), paths.cend(), paths[i]) == 1)
+                return keys[i];
+        if (keys.size() > 1)
+            *error = QString("%1: %2 collections are named %3; say which by its path: %4").arg(field).arg(keys.size()).arg(quoted(text), paths.join(", "));
+        return {};
+    }
+    // The same, where there has to be one.
+    QString needGroup(const QString &reference, const QString &field, QString *error) const {
+        const QString key = resolveGroup(reference, field, error);
+        if (!key.isEmpty() || !error->isEmpty())
+            return key;
+        QStringList names;
+        for (const Collection &collection : backend.collections())
+            names << collection.name;
+        *error = QString("%1: there is no collection %2.%3 %4").arg(field, quoted(reference), didYouMean(reference, names),
+                     names.isEmpty() ? QString("The scene has none; the operation \"collection\" makes one") : "The scene has " + names.mid(0, 20).join(", "));
+        return {};
+    }
+
     // The ids that "object" or "objects" name, each once, in the order given.
     bool targets(const QJsonObject &op, QVector<int> *ids, QString *error) const {
         const QString field = op.contains("objects") ? "objects" : "object";
@@ -1288,6 +1352,16 @@ struct Run {
 
     bool resolveAll(const QJsonArray &references, const QString &field, QVector<int> *ids, QString *error) const {
         for (const QJsonValue &reference : references) {
+            if (reference.isObject()) {
+                const QString key = needGroup(reference.toObject().value("collection").toString(), field, error);
+                if (key.isEmpty())
+                    return false;
+                const QSet<int> had(ids->cbegin(), ids->cend());
+                for (int id : backend.collectionObjects(key))
+                    if (!had.contains(id))
+                        *ids << id;
+                continue;
+            }
             const int id = resolve(reference, field, error);
             if (id < 0)
                 return false;
@@ -1305,6 +1379,9 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     const int frame = op.value("frame").toInt();
     const bool rest = op.value("rest").toBool();
 
+    QString group;
+    if (op.value("collection").isString() && (group = run.needGroup(op.value("collection").toString(), "collection", error)).isEmpty())
+        return false;
     int parentId = 0;
     if (op.contains("parent") && !op.value("parent").isNull() && (parentId = run.resolve(op.value("parent"), "parent", error)) < 0)
         return false;
@@ -1615,6 +1692,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         backend.rename(ids.first(), op.value("name").toString().trimmed());
     if (op.contains("active"))
         backend.setActiveCamera(ids.first());
+    if (op.contains("collection"))
+        backend.setCollection(list, group);
     if (op.contains("parent")) {
         if (parentId > 0)
             backend.setParent(list, parentId);
@@ -2014,6 +2093,67 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
     return true;
 }
 
+bool applyCollection(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    QString name = op.value("name").toString().trimmed();
+    const bool everything = op.contains("removeObjects"), removing = op.contains("remove") || everything;
+    if (removing)
+        for (const char *field : {"in", "objects", "visible", "rename"})
+            if (op.contains(field)) {
+                *error = QString("%1 can't go with removing it").arg(field);
+                return false;
+            }
+    QString up;
+    if (op.value("in").isString() && (up = run.needGroup(op.value("in").toString(), "in", error)).isEmpty())
+        return false;
+    QVector<int> ids;
+    if (op.contains("objects") && !run.resolveAll(op.value("objects").toArray(), "objects", &ids, error))
+        return false;
+    // One of the name in the collection given comes before one elsewhere,
+    // which would be moved there.
+    QString key;
+    if (!up.isEmpty() && !name.startsWith('#') && !name.contains('/'))
+        key = run.resolveGroup(collectionPath(backend.collections(), up) + " / " + name, "name", error);
+    if (key.isEmpty() && error->isEmpty())
+        key = run.resolveGroup(name, "name", error);
+    if (!error->isEmpty())
+        return false;
+    const bool make = key.isEmpty();
+    // A path makes its last part, in the one the rest of it names.
+    if (const qsizetype slash = name.lastIndexOf('/'); make && slash > 0 && !op.contains("in")) {
+        if ((up = run.needGroup(name.left(slash), "name", error)).isEmpty())
+            return false;
+        name = name.mid(slash + 1).trimmed();
+    }
+    if (make) {
+        if (removing || op.contains("rename") || name.isEmpty() || name.startsWith('#') || name.contains('/')) {
+            run.needGroup(name, "name", error);
+            return false;
+        }
+        key = backend.addCollection(name, up);
+    } else if (op.contains("in") && !backend.moveCollection(key, up)) {
+        *error = QString("in: %1 can't go in %2, which is in it").arg(quoted(name), quoted(op.value("in").toString()));
+        return false;
+    }
+    if (removing) {
+        outcome->extra.insert("collection", QJsonObject{{"id", key}, {"name", collectionPath(backend.collections(), key)}, {"removed", true}});
+        if (everything)
+            for (int id : backend.collectionObjects(key))
+                outcome->removed << QJsonObject{{"index", run.rowOf(id)}, {"name", run.object(id).name}};
+        backend.removeCollection(key, everything);
+        return true;
+    }
+    if (op.contains("rename"))
+        backend.renameCollection(key, op.value("rename").toString());
+    if (op.contains("visible"))
+        backend.setCollectionVisible(key, op.value("visible").toBool());
+    if (!ids.isEmpty())
+        backend.setCollection(QList<int>(ids.cbegin(), ids.cend()), key);
+    outcome->ids = ids;
+    outcome->extra.insert("collection", QJsonObject{{"id", key}, {"name", collectionPath(backend.collections(), key)}, {"made", make}});
+    return true;
+}
+
 bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const QString name = op.value("op").toString();
@@ -2023,17 +2163,24 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         const int parent = op.contains("parent") ? run.resolve(op.value("parent"), "parent", error) : -1;
         if (op.contains("parent") && parent < 0)
             return false;
+        QString group;
+        if (op.contains("collection") && (group = run.needGroup(op.value("collection").toString(), "collection", error)).isEmpty())
+            return false;
         QStringList leftOut;
         if (!importInto(backend, op, &outcome->ids, &leftOut, error))
             return false;
         if (parent >= 0)
             backend.setParent(QList<int>(outcome->ids.cbegin(), outcome->ids.cend()), parent);
+        if (!group.isEmpty())
+            backend.setCollection(QList<int>(outcome->ids.cbegin(), outcome->ids.cend()), group);
         if (!leftOut.isEmpty())
             outcome->extra.insert("leftOut", QJsonArray::fromStringList(leftOut));
         return true;
     }
     if (name == "scene")
         return applyScene(run, op, outcome, error);
+    if (name == "collection")
+        return applyCollection(run, op, outcome, error);
     QVector<int> ids;
     if (!run.targets(op, &ids, error))
         return false;

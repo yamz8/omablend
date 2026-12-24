@@ -425,5 +425,7 @@
   "Shares its material with %n others.": {
     "one": "Shares its material with %n other.",
     "other": "Shares its material with %n others."
-  }
+  },
+  "%1: collection %2 has no valid %3.": "%1: collection %2 has no valid %3.",
+  "Collection": "Collection"
 }

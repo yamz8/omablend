@@ -439,6 +439,7 @@ QString Backend::error() const {
     case SceneError::RenderFailed: return tr("The render came back empty.");
     case SceneError::RenderSaveFailed: return tr("Could not save the render to %1: %2").arg(arg(0), arg(1));
     case SceneError::RenderBusy: return tr("The last render is still being saved.");
+    case SceneError::BadCollection: return tr("%1: collection %2 has no valid %3.").arg(arg(0), arg(1), arg(2));
     case SceneError::BadRenderSetting: return tr("%1: the render settings have no valid %2.").arg(arg(0), arg(1));
     case SceneError::ParentLoop: return tr("%1: object %2 is its own parent, or its parents lead back to it.").arg(arg(0), arg(1));
     case SceneError::UnknownModifier:
@@ -610,7 +611,7 @@ const QVector<SceneObject> &Backend::objects() const {
     // A drag held apart shows as it would be stored.
     const QVector<SceneObject> &stored = m_pendingDrag ? m_pending : m_objects;
     if (!m_shownValid || (!m_shownIsStored && m_shown.size() != stored.size())) {
-        m_shownIsStored = m_pendingDrag ? !isAnimated(stored) : !known().animated();
+        m_shownIsStored = !m_anyWithheld && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
         m_shown = m_shownIsStored ? QVector<SceneObject>() : shownScene(stored, m_frame);
         m_shownValid = true;
     }
@@ -765,7 +766,7 @@ void Backend::insert(int row, QVector<SceneObject> objects) {
 // Undo keeps whole scenes. They are small, and a whole scene can't be put
 // back subtly wrong the way a list of inverse edits can.
 Backend::Snapshot Backend::whole() const {
-    return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing};
+    return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing, m_collections};
 }
 
 // Called after a change, with the scene from before it, to make it a step.
@@ -963,6 +964,7 @@ void Backend::restore(const Snapshot &target) {
     leaveEditIfGone();
     restoreRender(target.render);
     restoreTiming(target.timing);
+    restoreCollections(target.collections);
 
     // Selection isn't undone, but it follows what the step touched: objects
     // that come back are selected, as they were when they went; otherwise
@@ -1012,7 +1014,7 @@ void Backend::updateDirty(bool saved) {
     // when the drag ends: to do so at every step is what takes long in a
     // large scene.
     const bool dirty = (m_dirty && !saved && !m_dragIds.isEmpty()) || !sameScene(m_objects, m_saved) || m_render != m_savedRender
-        || m_timing != m_savedTiming;
+        || m_timing != m_savedTiming || m_collections != m_savedCollections;
     if (dirty != m_dirty) {
         m_dirty = dirty;
         emit dirtyChanged();
@@ -1603,7 +1605,8 @@ bool Backend::setVisibility(const QList<int> &rows, bool visible) {
     for (int row : rows) {
         SceneObject object = m_objects[row];
         if (keyOrRest(&object, Channel::Visible, m_frame, {visible ? 1.0f : 0.0f, 0, 0},
-                      [&] { object.visible = visible; }))
+                      [&] { object.visible = visible; })
+            && !(object == std::as_const(m_objects)[row]))
             made.insert(row, object);
     }
     if (made.isEmpty())
@@ -1619,7 +1622,8 @@ void Backend::setVisible(int id, bool visible) {
     const int row = rowOf(id);
     if (m_pendingDrag)
         finishDrag();
-    if (row < 0 || objects()[row].visible == visible)
+    // One its collection hides may still be told to show itself or not.
+    if (row < 0 || (!m_objects[row].withheld && objects()[row].visible == visible))
         return;
     if (!setVisibility({row}, visible))
         return;

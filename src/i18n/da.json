@@ -425,5 +425,7 @@
   "Shares its material with %n others.": {
     "one": "Deler materiale med %n anden.",
     "other": "Deler materiale med %n andre."
-  }
+  },
+  "%1: collection %2 has no valid %3.": "%1: samling %2 har ingen gyldig %3.",
+  "Collection": "Samling"
 }

@@ -37,7 +37,8 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects);
 QVector<bool> animatedRows(const QVector<SceneObject> &objects);
 
 // The objects as shown at the frame, which may be between whole frames.
-// With no track anywhere it is the list itself, as cheap as a copy of it.
+// One whose collection is hidden is shown hidden, whatever its keys say.
+// With neither anywhere it is the list itself, as cheap as a copy of it.
 // Meshes and modifiers are the stored ones; an object's evaluatedMesh()
 // with an animated scale is worked out afresh for that scale.
 QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame);

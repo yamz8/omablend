@@ -245,6 +245,8 @@ int check(const QStringList &arguments) {
             }
             if (parents[row] >= 0)
                 entry.insert("parent", parents[row]);
+            if (!object.collection.isEmpty())
+                entry.insert("collection", object.collection);
             if (!object.tracks.isEmpty())
                 entry.insert("tracks", tracksJson(object.tracks));
             objects << entry;
@@ -253,6 +255,7 @@ int check(const QStringList &arguments) {
                {"file", backend.filePath()},
                {"version", sceneVersion},
                {"objects", objects},
+               {"collections", collectionsToJson(backend.collections())},
                {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields()))},
                {"missingImages", QJsonArray::fromStringList(missingImages(backend.storedObjects(), QFileInfo(backend.filePath()).absolutePath()))},
                {"render", QJsonObject{{"width", backend.renderWidth()},
@@ -338,6 +341,10 @@ int check(const QStringList &arguments) {
         }
         if (!object.visible)
             line += "  hidden";
+        else if (object.withheld)
+            line += "  hidden by its collection";
+        if (!object.collection.isEmpty())
+            line += "  in " + collectionPath(backend.collections(), object.collection);
         if (!object.tracks.isEmpty())
             line += "  keys " + tracksText(object.tracks);
         if (parents[row] >= 0)

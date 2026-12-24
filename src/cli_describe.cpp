@@ -62,6 +62,7 @@ int describeCommand(const QStringList &arguments) {
     options.renderWidth = backend.renderWidth();
     options.renderHeight = backend.renderHeight();
     options.environment = backend.environment();
+    options.collections = backend.collections();
     options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
     for (const QString &reference : parser.values("object")) {
         QString error;

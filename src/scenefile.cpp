@@ -108,11 +108,11 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
 }
 
 // The fields each part of the file has. Anything else in it is kept aside.
-const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation"};
+const QStringList rootFields{"format", "version", "objects", "meshes", "materials", "render", "environment", "animation", "collections"};
 const QStringList objectFields{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
-                               "texture",   "modifiers", "parent",  "tracks",   "light",   "camera"};
+                               "texture",   "modifiers", "parent",  "collection", "tracks",   "light",   "camera"};
 const QStringList materialFields{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"};
 const QStringList lightFields{"strength", "angle", "shadows"};
 const QStringList cameraFields{"fov", "active", "focus", "blur"};
@@ -785,7 +785,7 @@ private:
 } // namespace
 
 QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings &render, const Timing &timing,
-                       const QString &folder, const QJsonObject &extra) {
+                       const QString &folder, const QJsonObject &extra, const Collections &collections) {
     QJsonArray list;
     const QVector<int> parents = parentRows(objects);
     MeshTable meshes(objects);
@@ -830,6 +830,8 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         // only a linked object says so.
         if (parents[row] >= 0)
             entry.insert("parent", parents[row]);
+        if (!object.collection.isEmpty())
+            entry.insert("collection", object.collection);
         // Only an animated object says so.
         if (!object.tracks.isEmpty())
             entry.insert("tracks", tracksToJson(object.tracks));
@@ -850,12 +852,14 @@ QByteArray sceneToJson(const QVector<SceneObject> &objects, const RenderSettings
         root.insert("environment", environment);
     if (timing != Timing())
         root.insert("animation", timingToJson(timing));
+    if (!collections.isEmpty())
+        root.insert("collections", collectionsToJson(collections));
     addUnknown(&root, extra, rootParts);
     return tidy(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
 
 bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneError *error, RenderSettings *render,
-                   Timing *timing, QJsonObject *extra, int *fileVersion) {
+                   Timing *timing, QJsonObject *extra, int *fileVersion, Collections *collections) {
     QJsonParseError parse;
     const QJsonDocument document = QJsonDocument::fromJson(data, &parse);
     if (parse.error != QJsonParseError::NoError) {
@@ -899,6 +903,19 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return false;
         }
     }
+
+    Collections groups;
+    if (root.contains("collections")) {
+        int number = 0;
+        QString field;
+        if (!collectionsFromJson(root.value("collections"), &groups, &number, &field)) {
+            *error = {SceneError::BadCollection, {QString::number(number), field}};
+            return false;
+        }
+    }
+    QSet<QString> groupKeys;
+    for (const Collection &group : std::as_const(groups))
+        groupKeys << group.key;
 
     for (const char *table : {"meshes", "materials"})
         if (root.contains(table) && !root.value(table).isObject()) {
@@ -954,6 +971,11 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             if (!isId(object.key) || keys.contains(object.key))
                 return bad("id");
             keys.insert(object.key);
+        }
+        if (entry.contains("collection")) {
+            object.collection = entry.value("collection").toString();
+            if (!groupKeys.contains(object.collection))
+                return bad("collection");
         }
         // Its material is its own fields, or one of the scene's by id, and
         // never some of each, which would leave it unclear which counts.
@@ -1048,7 +1070,10 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             up = read[up - 1].parent;
         }
     }
+    withhold(&read, groups);
     *objects = read;
+    if (collections)
+        *collections = groups;
     if (render)
         *render = settings;
     if (timing)
