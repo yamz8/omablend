@@ -575,6 +575,10 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
         const QVector<Modifier> modifiers = run.object(copy).modifiers;
+        // Most are cut by nothing, and looking for thousands of copies among
+        // as many rounds takes minutes.
+        if (std::none_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.type == Modifier::Boolean; }))
+            continue;
         for (const QHash<QString, QString> &made : std::as_const(copies)) {
             if (std::find(made.cbegin(), made.cend(), run.object(copy).key) == made.cend())
                 continue;
