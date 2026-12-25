@@ -175,7 +175,7 @@ namespace backendparts {
 // rest pose (see Backend::setTransform()), and only rest moves carry
 // descendants (see carryDescendants()).
 QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
-                                  int frame, Turns turns) {
+                                  int frame, Turns turns, const QSet<int> &posed) {
     QVector<SceneObject> scene = start;
     QHash<int, int> rows;
     for (int row = 0; row < start.size(); ++row)
@@ -184,7 +184,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
     for (const ObjectPlacement &placement : placements)
         if (rows.contains(placement.id))
             placed.insert(placement.id);
-    if (!isAnimated(start)) {
+    if (!isAnimated(start) && !posed.intersects(placed)) {
         for (const ObjectPlacement &placement : placements) {
             if (!rows.contains(placement.id))
                 continue;
@@ -265,7 +265,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
                 }
                 if (!identity && nearly(value, current, channel == Channel::Rotation && !track))
                     continue;
-                if (track) {
+                if (track || posed.contains(placement.id)) {
                     setKey(&object.tracks, channel, frame, value, easeFor(object.tracks, channel, frame));
                 } else if (channel == Channel::Position) {
                     object.position = value;
@@ -279,6 +279,61 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
         carryDescendants(&scene, start, placed);
     }
     return scene;
+}
+
+QSet<int> posedObjects(const QVector<SceneObject> &objects) {
+    QSet<QString> keys;
+    for (const SceneObject &object : objects) {
+        for (const Modifier &modifier : object.modifiers)
+            if (modifier.type == Modifier::Skin && modifier.enabled)
+                for (const SkinBone &bone : modifier.bones)
+                    keys << bone.bone;
+        if (object.rig.reach.isSet())
+            keys << object.rig.reach.target << object.rig.reach.pole;
+    }
+    QSet<int> ids;
+    // Most scenes have neither, and this is asked at every step of a drag.
+    if (keys.isEmpty())
+        return ids;
+    for (const SceneObject &object : objects)
+        if (keys.contains(object.key))
+            ids << object.id;
+    return ids;
+}
+
+QVector<ObjectPlacement> reachingPlacements(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown,
+                                            const QVector<ObjectPlacement> &placements) {
+    QVector<ObjectPlacement> all = placements;
+    if (std::none_of(stored.cbegin(), stored.cend(), [](const SceneObject &one) { return one.rig.reach.isSet(); }))
+        return all;
+    const QVector<RigNode> nodes = rigNodes(stored);
+    for (const ObjectPlacement &placement : placements) {
+        const auto found = std::find_if(shown.cbegin(), shown.cend(), [&](const SceneObject &one) { return one.id == placement.id; });
+        const int row = int(found - shown.cbegin());
+        if (found == shown.cend() || nodes[row].target < 0 || nodes[row].limb.isEmpty())
+            continue;
+        const SceneObject &target = shown[nodes[row].target];
+        // Taken along already, it is where it is put.
+        if (std::any_of(placements.cbegin(), placements.cend(), [&](const ObjectPlacement &one) { return one.id == target.id; }))
+            continue;
+        SceneObject to = *found;
+        to.position = placement.position;
+        // Its own turn is its own where it goes about with its limb.
+        const bool turns = stored[row].rig.reach.turn;
+        if (turns)
+            to.rotation = placement.rotation;
+        if (to.position == found->position && to.rotation == found->rotation)
+            continue;
+        const SceneObject moved = carried(target, *found, to);
+        all << ObjectPlacement{target.id, moved.position, moved.rotation, target.scale};
+        for (ObjectPlacement &one : all)
+            if (one.id == placement.id) {
+                one.position = found->position;
+                if (turns)
+                    one.rotation = found->rotation;
+            }
+    }
+    return all;
 }
 
 } // namespace backendparts
@@ -470,7 +525,7 @@ QString Backend::error() const {
     case SceneError::ManyCuts: return tr("%1 can have %2 modifiers at most.").arg(arg(0), arg(1));
     case SceneError::ManyMaterials: return tr("Together they have more than %2 materials, the most %1 can have.").arg(arg(0), arg(1));
     case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
-    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.").arg(arg(0));
+    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX, USD and OBJ.").arg(arg(0));
     case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));

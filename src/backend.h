@@ -564,6 +564,10 @@ public:
     // and a turn keyed from a drag is put within half a turn of the track's
     // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
+    // The same by a person's hand, as a drag is: a bone that a skin follows is
+    // posed by a key even where it has none yet, and a foot that reaches for a
+    // target takes the target with it.
+    Q_INVOKABLE void typeTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The same for a turn that was worked out, to look at something or to match
     // a view: a key takes the angles for it that turn the least from the keys on
     // either side, where setTransform() keys what was typed.
@@ -1162,7 +1166,11 @@ public:
     Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
-    void addObjects(QVector<SceneObject> objects);
+    // The range and speed of their keys, if given, become the scene's when it
+    // has no keys of its own.
+    void addObjects(QVector<SceneObject> objects, const Timing *timing = nullptr);
+    // What an import will have to say once it is in this scene.
+    QStringList leftOutOf(const ObjImport &model) const;
     // Has a formula set one of an object's fields, or nothing any more when it
     // is empty: "position.x", "along", "number.width" for a number of its own, or
     // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.

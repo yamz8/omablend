@@ -155,6 +155,7 @@ Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs
         if (const auto one = merger.pick(driveOf(base, drive.target), driveOf(mine, drive.target), driveOf(theirs, drive.target), "formulas"))
             merged.drives << *one;
     merged.follow = merger.pick(base.follow, mine.follow, theirs.follow, "follow");
+    merged.reach = merger.pick(base.reach, mine.reach, theirs.reach, "reach");
     merged.along = merged.follow.behind.isEmpty() && !merged.drivesChannel(Channel::Along) ? merger.pick(base.along, mine.along, theirs.along, "along") : mine.along;
     merged.within = merger.pick(base.within, mine.within, theirs.within, "rotation");
     return merged;

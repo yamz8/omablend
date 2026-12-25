@@ -172,6 +172,11 @@ add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Recipes as objects wear them, and those Omablend comes with.
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME physics_tests COMMAND physics_tests)
+set_tests_properties(physics_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 add_executable(bones_tests tests/bones_tests.cpp)
 target_link_libraries(bones_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME bones_tests COMMAND bones_tests)
@@ -284,6 +289,15 @@ target_link_libraries(fbximport_tests PRIVATE omablend_core Qt6::Test)
 add_dependencies(fbximport_tests omablend)
 add_test(NAME fbximport_tests COMMAND fbximport_tests)
 set_tests_properties(fbximport_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
+# USD import: text, crate and package, made by the test itself, what Omablend
+# exports read back, and broken ones.
+add_executable(usdimport_tests tests/usdimport_tests.cpp)
+target_link_libraries(usdimport_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(usdimport_tests omablend)
+add_test(NAME usdimport_tests COMMAND usdimport_tests)
+set_tests_properties(usdimport_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # Every kind of file there is to read, damaged at random.

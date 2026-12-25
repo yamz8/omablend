@@ -72,6 +72,9 @@ enum class Type {
     AttributeType,
     Values,       // An attribute's values, checked with its type and mesh.
     Points,       // A list of vertex numbers.
+    Made,         // What things are made of: a name, or one by object.
+    Speeds,       // {"Ball": [5, 0, 0]}.
+    Pins,         // Vertex numbers or places.
     Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
     MirrorAxes,   // "x", or several of x, y and z.
 };
@@ -298,6 +301,7 @@ QString setUndone(const SceneObject &object, const QVector3D &asked);
 // The number and drive operations, and follow.
 bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
@@ -317,6 +321,12 @@ bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
 QString poseProblem(const QJsonValue &bones);
 bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 
+// What is wrong with what simulate and drape are given, or empty.
+QString madeProblem(const QJsonValue &made);
+QString speedProblem(const QJsonValue &speeds);
+QString pinsProblem(const QJsonValue &pins);
+bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 // What is wrong with a sculpt's strokes, or empty.
 QString strokesProblem(const QJsonValue &strokes);
 // The sculpt, remesh and simplify operations.

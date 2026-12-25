@@ -304,6 +304,13 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         *why = "bones: " + problem;
         return problem.isEmpty();
     }
+    case Type::Made:
+    case Type::Speeds:
+    case Type::Pins: {
+        const QString problem = field.type == Type::Made ? madeProblem(value) : field.type == Type::Speeds ? speedProblem(value) : pinsProblem(value);
+        *why = field.name + ": " + problem;
+        return problem.isEmpty();
+    }
     case Type::Strokes: {
         const QString problem = strokesProblem(value);
         *why = problem;
@@ -910,6 +917,10 @@ bool checkShape(QJsonObject *op, QString *why) {
     if ((name == "number" && !op->contains("numbers")) || (name == "drive" && !op->contains("drives"))) {
         *why = name == "number" ? "number needs \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}"
                                 : "drive needs \"drives\": {\"position.x\": \"width / 2\"}";
+        return false;
+    }
+    if (name == "reach" && op->size() == 2) {
+        *why = "reach changes nothing: give target, bones, pole, stretch or turn";
         return false;
     }
     if (name == "follow" && op->size() == 2) {

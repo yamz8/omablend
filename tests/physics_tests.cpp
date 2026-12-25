@@ -1,0 +1,476 @@
+// Things that fall, stack, collide and drape (see physics.h), and the
+// operations that put them in a scene: simulate and drape.
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTest>
+#include <cmath>
+#include <cstdio>
+#include <sched.h>
+
+#include "backend.h"
+#include "physics.h"
+#include "picking.h"
+#include "sceneops.h"
+#include "shownscene.h"
+
+using namespace physics;
+
+namespace {
+QJsonArray apply(Backend &backend, const char *ops, QString *error = nullptr) {
+    QJsonArray results;
+    QString why;
+    int failedAt = -1;
+    const QJsonDocument document = QJsonDocument::fromJson(QByteArray(ops).replace('\'', '"'));
+    if (!document.isArray())
+        qFatal("not JSON: %s", ops);
+    Backend copy;
+    copy.startFrom(backend);
+    const bool ok = applyOps(copy, document.array(), &results, &why, &failedAt);
+    if (ok)
+        backend.takeFrom(copy, int(document.array().size()));
+    if (error)
+        *error = why;
+    else if (!ok)
+        qWarning("%s", qPrintable(why));
+    return ok ? results : QJsonArray();
+}
+const SceneObject &named(const QVector<SceneObject> &objects, const QString &name) {
+    for (const SceneObject &object : objects)
+        if (object.name == name)
+            return object;
+    qFatal("No object named %s", qPrintable(name));
+}
+QJsonObject simulated(const QJsonArray &results) { return results.last().toObject().value("simulated").toObject(); }
+QJsonObject draped(const QJsonArray &results) { return results.last().toObject().value("draped").toArray().first().toObject(); }
+
+// A square of floor, tipped about z.
+Body ground(double friction, double slope = 0) {
+    Body body;
+    body.moves = false;
+    const double s = 50;
+    body.surface = {{-s, 0, -s}, {-s, 0, s}, {s, 0, s}, {-s, 0, -s}, {s, 0, s}, {s, 0, -s}};
+    body.stuff.friction = friction;
+    body.stuff.bounce = 0;
+    body.start.turn = turnBy({0, 0, slope});
+    return body;
+}
+Body block(const Vec &half, const Vec &at, double friction = 0.5) {
+    Body body;
+    body.pieces = {box(half)};
+    body.start.at = at;
+    body.stuff.friction = friction;
+    body.stuff.bounce = 0;
+    return body;
+}
+
+// A heap of sixty, enough for its contacts to be found by several threads.
+double heap() {
+    World world;
+    world.add(ground(0.5));
+    std::vector<int> all;
+    for (int i = 0; i < 60; ++i) {
+        const double r = 0.2 + 0.013 * (i * 7 % 10);
+        Body body = block({r, 0.8 * r, r}, {(i % 3) * 0.7 - 0.7, 0.6 + (i / 9) * 0.8, ((i / 3) % 3) * 0.7 - 0.7});
+        if (i % 3 == 1)
+            body.pieces = {ball({}, r)};
+        if (i % 3 == 2)
+            body.pieces = {cylinder({}, {0, 1, 0}, r, r)};
+        body.start.turn = turnBy({0.3 * (i % 5), 0, 0.2 * (i % 7)});
+        all.push_back(world.add(body));
+    }
+    world.advance(2);
+    double sum = 0;
+    for (int i : all)
+        sum = sum * 1.0001 + world.place(i).at.x + world.place(i).turn.w;
+    return sum;
+}
+
+Cloth sheet(int across, double size, double height) {
+    Cloth cloth;
+    for (int i = 0; i <= across; ++i)
+        for (int j = 0; j <= across; ++j)
+            cloth.points.push_back({size * (double(i) / across - 0.5), height, size * (double(j) / across - 0.5)});
+    const auto at = [&](int i, int j) { return i * (across + 1) + j; };
+    for (int i = 0; i <= across; ++i)
+        for (int j = 0; j <= across; ++j) {
+            if (i < across)
+                cloth.threads.push_back({at(i, j), at(i + 1, j)});
+            if (j < across)
+                cloth.threads.push_back({at(i, j), at(i, j + 1)});
+            if (i == across || j == across)
+                continue;
+            cloth.triangles.push_back({at(i, j), at(i, j + 1), at(i + 1, j + 1)});
+            cloth.triangles.push_back({at(i, j), at(i + 1, j + 1), at(i + 1, j)});
+            cloth.slants.push_back({at(i, j), at(i + 1, j + 1)});
+            cloth.slants.push_back({at(i + 1, j), at(i, j + 1)});
+        }
+    return cloth;
+}
+std::vector<Vec> surfaceOfBox(const Vec &half) {
+    std::vector<Vec> corners;
+    const Convex shape = box(half);
+    for (const std::vector<int> &face : shape.faces)
+        for (size_t i = 2; i < face.size(); ++i)
+            for (int v : {face[0], face[i - 1], face[i]})
+                corners.push_back(shape.centre + shape.points[size_t(v)] - shape.centre);
+    return corners;
+}
+} // namespace
+
+class PhysicsTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void fallsAsTheFormulaSays() {
+        World world;
+        const int one = world.add(block({0.5, 0.5, 0.5}, {0, 100, 0}));
+        world.advance(1);
+        QVERIFY(std::abs(world.place(one).at.y - (100 - 9.81 / 2)) < 1e-9);
+        QVERIFY(std::abs(world.speed(one).y + 9.81) < 1e-9);
+    }
+
+    // A slope of 1 in 2 holds what has a friction above 0.5 and lets go of what has less.
+    void slopeHoldsByFriction_data() {
+        QTest::addColumn<double>("friction");
+        for (double friction : {0.4, 0.47, 0.53, 0.8})
+            QTest::newRow(qPrintable(QString::number(friction))) << friction;
+    }
+    void slopeHoldsByFriction() {
+        QFETCH(double, friction);
+        const double slope = std::atan(0.5);
+        World world;
+        world.add(ground(friction, slope));
+        Body body = block({0.5, 0.2, 0.5}, {-std::sin(slope) * 0.2, std::cos(slope) * 0.2, 0}, friction);
+        body.start.turn = turnBy({0, 0, slope});
+        const int one = world.add(body);
+        world.advance(2);
+        const double moved = length(world.place(one).at - body.start.at);
+        const double wanted = std::max(0.0, 9.81 * (std::sin(slope) - friction * std::cos(slope)) * 2 * 2 / 2);
+        QVERIFY2(std::abs(moved - wanted) < 0.01 + 0.01 * wanted, qPrintable(QString("%1, not %2").arg(moved).arg(wanted)));
+        QCOMPARE(world.rests(one), friction > 0.5);
+    }
+
+    void tenStay() {
+        World world;
+        world.add(ground(0.5));
+        std::vector<int> all;
+        for (int i = 0; i < 10; ++i)
+            all.push_back(world.add(block({0.5, 0.5, 0.5}, {0, 0.5 + i, 0})));
+        world.advance(10);
+        for (int i = 0; i < 10; ++i) {
+            const Vec at = world.place(all[size_t(i)]).at;
+            QVERIFY2(std::abs(at.x) < 0.01 && std::abs(at.z) < 0.01 && std::abs(at.y - 0.5 - i) < 0.02, qPrintable(QString("%1: %2 %3 %4").arg(i).arg(at.x).arg(at.y).arg(at.z)));
+            QVERIFY(world.rests(all[size_t(i)]));
+        }
+    }
+
+    void energyIsNeverGained() {
+        World world;
+        world.add(ground(0.5));
+        for (int i = 0; i < 24; ++i) {
+            Body body = block({0.3, 0.25, 0.3}, {(i % 3) * 0.7, 1 + (i / 3) * 0.8, (i % 2) * 0.3});
+            body.start.turn = turnBy({0.4 * (i % 4), 0, 0.3 * (i % 5)});
+            body.stuff.bounce = i % 2 ? 0.8 : 0.1;
+            world.add(body);
+        }
+        double before = world.energy();
+        const double first = before;
+        for (int i = 0; i < 100; ++i) {
+            world.advance(0.05);
+            const double now = world.energy();
+            QVERIFY2(now < before + 1e-3 * first, qPrintable(QString("%1 after %2").arg(now).arg(before)));
+            before = now;
+        }
+        QVERIFY(before < 0.5 * first);
+    }
+
+    // Two that hit off their middles, with nothing else about.
+    void momentumIsKept() {
+        World world({0, 0, 0});
+        Body a = block({0.5, 0.3, 0.4}, {-2, 0.2, 0}), b = block({0.4, 0.6, 0.3}, {2, 0, 0.1});
+        a.speed = {4, 0, 0}, a.spin = {0, 1, 2};
+        b.speed = {-1, 0.1, 0}, b.stuff.density = 1500;
+        const int one = world.add(a), two = world.add(b);
+        const auto momentum = [&] { return world.speed(one) * world.mass(one) + world.speed(two) * world.mass(two); };
+        const Vec before = momentum(), speed = world.speed(two);
+        world.advance(3);
+        QVERIFY2(length(world.speed(two) - speed) > 0.5, "they never hit");
+        QVERIFY(length(momentum() - before) < 1e-9 * length(before));
+    }
+
+    void bouncesAsHighAsItsBounceSays() {
+        World world;
+        world.add(ground(0.5));
+        Body body = block({0.5, 0.5, 0.5}, {0, 2.5, 0});
+        body.pieces = {ball({}, 0.5)};
+        body.stuff.bounce = 0.5;
+        const int one = world.add(body);
+        world.advance(std::sqrt(2 * 2 / 9.81) + 0.01);
+        double top = 0;
+        for (int i = 0; i < 100; ++i) {
+            world.advance(0.01);
+            top = std::max(top, world.place(one).at.y - 0.5);
+        }
+        QVERIFY2(std::abs(top - 0.5) < 0.02, qPrintable(QString::number(top)));
+    }
+
+    // The corners take the blow together, so it comes up as flat as it fell.
+    void whatFallsFlatBouncesFlat() {
+        World world;
+        world.add(ground(0.5));
+        Body body = block({0.5, 0.5, 0.5}, {0, 3, 0});
+        body.stuff.bounce = 0.4;
+        const int one = world.add(body);
+        world.advance(1);
+        const Place place = world.place(one);
+        QVERIFY(place.at.y > 0.6);
+        QVERIFY2(std::abs(place.at.x) + std::abs(place.at.z) < 1e-3 && place.turn.w > 0.99999, qPrintable(QString("%1 %2 %3").arg(place.at.x).arg(place.at.z).arg(place.turn.w)));
+    }
+
+    void sameOnEveryRunAndAnyNumberOfThreads() {
+        const double here = heap();
+        QCOMPARE(heap(), here);
+        QProcess other;
+        other.start(QCoreApplication::applicationFilePath(), {"--on-one-processor"});
+        QVERIFY(other.waitForFinished(120000));
+        QCOMPARE(other.readAllStandardOutput().toDouble(), here);
+    }
+
+    void clothEndsClearOfABall() {
+        std::vector<Vec> corners;
+        const auto on = [](int i, int j) { return Vec{0.5 * std::sin(M_PI * j / 16) * std::cos(M_PI * i / 16), 0.5 * std::cos(M_PI * j / 16), -0.5 * std::sin(M_PI * j / 16) * std::sin(M_PI * i / 16)}; };
+        for (int i = 0; i < 32; ++i)
+            for (int j = 0; j < 16; ++j) {
+                if (j < 15)
+                    for (const Vec &p : {on(i, j), on(i, j + 1), on(i + 1, j + 1)})
+                        corners.push_back(p);
+                if (j > 0)
+                    for (const Vec &p : {on(i, j), on(i + 1, j + 1), on(i + 1, j)})
+                        corners.push_back(p);
+            }
+        const Settled settled = settle(sheet(32, 2, 0.55), {corners}, {0, -9.81, 0}, 12);
+        QCOMPARE(settled.through, 0);
+        QVERIFY(settled.stretched < 0.08);
+        double low = 9;
+        for (const Vec &p : settled.points) {
+            QVERIFY(length(p) > 0.495);
+            low = std::min(low, p.y);
+        }
+        QVERIFY2(low < -0.2, "it doesn't hang down");
+    }
+
+    void clothEndsClearOfATable() {
+        const Vec half{0.5, 0.05, 0.5};
+        const Settled settled = settle(sheet(24, 1.6, 0.08), {surfaceOfBox(half)}, {0, -9.81, 0}, 12);
+        QVERIFY(settled.rests);
+        QCOMPARE(settled.through, 0);
+        QCOMPARE(settled.crossed, 0);
+        double low = 9, high = -9;
+        for (const Vec &p : settled.points) {
+            QVERIFY(std::abs(p.x) > half.x || std::abs(p.y) > half.y || std::abs(p.z) > half.z);
+            low = std::min(low, p.y), high = std::max(high, p.y);
+        }
+        QVERIFY(low < -0.15 && high < 0.09);
+    }
+
+    void simulateMakesFewKeysInOneStep() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 5, 0]},
+            {'op': 'scene', 'first': 1, 'last': 72}])");
+        const QVector<SceneObject> before = backend.storedObjects();
+        const QJsonArray results = apply(backend, "[{'op': 'simulate', 'object': 'Box'}]");
+        const QJsonObject said = simulated(results);
+        QCOMPARE(said.value("atRest").toInt(), 1);
+        QVERIFY(said.value("allRestFrom").toInt() > 20);
+        QVERIFY(!results.last().toObject().value("said").toArray().isEmpty());
+        const QVector<Track> tracks = named(backend.storedObjects(), "Box").tracks;
+        const Track *track = trackFor(tracks, Channel::Position);
+        QVERIFY(track);
+        // The whole fall is one ease; the bounces after it are short, and need more.
+        QVERIFY(track->keys[0].ease == Ease::EaseIn);
+        QVERIFY2(track->keys[1].frame >= 23, qPrintable(QString::number(track->keys[1].frame)));
+        QVERIFY2(track->keys.size() < 20, qPrintable(QString::number(track->keys.size())));
+        // Half a second of falling, and where it ends.
+        const int fps = backend.timing().fps;
+        const double fallen = named(shownScene(backend.storedObjects(), 1 + fps / 2), "Box").position.y(), wanted = 5 - 9.81 / 2 * 0.25;
+        QVERIFY2(std::abs(fallen - wanted) < 0.005, qPrintable(QString::number(fallen)));
+        QVERIFY(std::abs(named(shownScene(backend.storedObjects(), 72), "Box").position.y() - 0.5f) < 0.005f);
+        backend.undo();
+        QVERIFY(named(backend.storedObjects(), "Box").tracks.isEmpty());
+        QCOMPARE(backend.storedObjects().size(), before.size());
+    }
+
+    // Done a second time it is the same, not the first with more on top.
+    void simulateAgainReplacesItsKeys() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Box', 'position': [0, 3, 0], 'rotation': [20, 0, 30]},
+            {'op': 'simulate', 'object': 'Box', 'from': 10, 'to': 60, 'speed': {'Box': {'move': [1, 0, 0], 'turn': [0, 90, 0]}}}])");
+        const QVector<Track> first = named(backend.storedObjects(), "Box").tracks;
+        QVERIFY(!first.isEmpty());
+        apply(backend, "[{'op': 'simulate', 'object': 'Box', 'from': 10, 'to': 60, 'speed': {'Box': {'move': [1, 0, 0], 'turn': [0, 90, 0]}}}]");
+        const QVector<Track> second = named(backend.storedObjects(), "Box").tracks;
+        QCOMPARE(second.size(), first.size());
+        for (int i = 0; i < first.size(); ++i)
+            QCOMPARE(second[i].keys.size(), first[i].keys.size());
+    }
+
+    // What had come to rest is woken by a thing its own keys move.
+    void aMovedThingWakesWhatSleeps() {
+        Backend backend;
+        const QJsonArray results = apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Domino', 'position': [0, 0.5, 0], 'scale': [0.15, 1, 0.5]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Pusher', 'position': [-2, 0.8, 0], 'scale': [0.2, 0.2, 0.2]},
+            {'op': 'key', 'object': 'Pusher', 'channel': 'position', 'keys': [{'frame': 40, 'value': [-2, 0.8, 0]}, {'frame': 60, 'value': [0, 0.8, 0]}]},
+            {'op': 'simulate', 'object': 'Domino', 'from': 1, 'to': 120}])");
+        QVERIFY(!results.isEmpty());
+        QVERIFY(std::abs(named(shownScene(backend.storedObjects(), 40), "Domino").position.y() - 0.5f) < 0.01f);
+        QVERIFY(named(shownScene(backend.storedObjects(), 120), "Domino").position.y() < 0.2f);
+    }
+
+    void simulateSaysWhatHappened() {
+        Backend backend;
+        const QJsonObject said = simulated(apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Shelf', 'position': [0, -0.5, 0], 'scale': [4, 1, 4]},
+            {'op': 'add', 'kind': 'cube', 'name': 'A', 'position': [0, 0.5, 0]},
+            {'op': 'add', 'kind': 'cube', 'name': 'B', 'position': [0.7, 0.5, 0]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Lost', 'position': [9, 0, 0]},
+            {'op': 'add', 'kind': 'torus', 'name': 'Ring', 'position': [-1.2, 1, 1.2], 'scale': 0.5},
+            {'op': 'simulate', 'objects': ['A', 'B', 'Lost', 'Ring'], 'from': 1, 'to': 96}])"));
+        QCOMPARE(said.value("fellOff").toArray(), QJsonArray{"Lost"});
+        QCOMPARE(said.value("hollowsFilled").toArray(), QJsonArray{"Ring"});
+        const QJsonArray overlapped = said.value("overlapped").toArray();
+        QCOMPARE(overlapped.size(), 1);
+        QVERIFY(std::abs(overlapped[0].toObject().value("depth").toDouble() - 0.3) < 0.02);
+    }
+
+    // Balls dropped in a bowl stay in it: what stands still has its true shape.
+    void aBowlHoldsBalls() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+            {'op': 'lathe', 'name': 'Bowl', 'profile': [[0, 0], [0.5, 0], [1, 0.35], [1.2, 0.8]], 'thickness': 0.06},
+            {'op': 'add', 'kind': 'sphere', 'name': 'One', 'position': [0.5, 1.5, 0], 'scale': 0.3},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Two', 'position': [-0.4, 2, 0.2], 'scale': 0.3},
+            {'op': 'simulate', 'objects': ['One', 'Two'], 'from': 1, 'to': 120}])");
+        for (const char *name : {"One", "Two"}) {
+            const QVector3D at = named(shownScene(backend.storedObjects(), 120), name).position;
+            QVERIFY2(std::hypot(at.x(), at.z()) < 0.7 && at.y() > 0.15 && at.y() < 0.5, qPrintable(QString("%1 %2 %3").arg(at.x()).arg(at.y()).arg(at.z())));
+        }
+    }
+
+    // A stool of a seat and legs is one body, and its legs go with it without keys of their own.
+    void childrenFallAsOneWithTheirParent() {
+        Backend backend;
+        const QJsonObject said = simulated(apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Seat', 'position': [0, 2, 0], 'scale': [1, 0.1, 1]},
+            {'op': 'add', 'kind': 'cube', 'name': 'L1', 'position': [0.4, 1.5, 0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+            {'op': 'add', 'kind': 'cube', 'name': 'L2', 'position': [-0.4, 1.5, 0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+            {'op': 'add', 'kind': 'cube', 'name': 'L3', 'position': [0, 1.5, -0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+            {'op': 'simulate', 'objects': ['Seat', 'L1'], 'from': 1, 'to': 96}])"));
+        QCOMPARE(said.value("atRest").toInt(), 1);
+        QVERIFY(named(backend.storedObjects(), "L1").tracks.isEmpty());
+        const float high = named(shownScene(backend.storedObjects(), 96), "Seat").position.y();
+        QVERIFY2(std::abs(high - 0.95f) < 0.01f, qPrintable(QString::number(high)));
+    }
+
+    // Objects have other ids in each of these, which must change nothing.
+    void sceneComesOutTheSameEachTime() {
+        QVector<Track> first;
+        for (int i = 0; i < 4; ++i) {
+            Backend backend;
+            apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+                {'op': 'add', 'kind': 'cube', 'name': 'Seat', 'position': [0, 2, 0], 'scale': [1, 0.1, 1]},
+                {'op': 'add', 'kind': 'cube', 'name': 'L1', 'position': [0.4, 1.5, 0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+                {'op': 'add', 'kind': 'cube', 'name': 'L2', 'position': [-0.4, 1.5, 0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+                {'op': 'add', 'kind': 'cube', 'name': 'L3', 'position': [0, 1.5, -0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+                {'op': 'set', 'object': 'Seat', 'rotation': [30, 0, 40]},
+                {'op': 'simulate', 'object': 'Seat', 'from': 1, 'to': 72}])");
+            const QVector<Track> tracks = named(backend.storedObjects(), "Seat").tracks;
+            QVERIFY(!tracks.isEmpty());
+            if (i == 0)
+                first = tracks;
+            QVERIFY(tracks == first);
+        }
+    }
+
+    void simulateRefusesWhatCannotFall() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'add', 'kind': 'point', 'name': 'Lamp'},
+            {'op': 'add', 'kind': 'cube', 'name': 'Child', 'position': [0, 2, 0], 'parent': 'Box'},
+            {'op': 'key', 'object': 'Box', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 9, 'value': [1, 0, 0]}]}])");
+        const auto why = [&](const char *op) {
+            QString error;
+            apply(backend, op, &error);
+            return error;
+        };
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Lamp'}]").contains("nothing to fall with"));
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Child'}]").contains("carried by"));
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Box', 'still': ['Child']}]").contains("goes with one"));
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Box', 'from': 9, 'to': 9}]").contains("after from"));
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Box', 'made': 'wod'}]").contains("wood"));
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Box', 'made': {'Bx': 'wood'}}]").contains("Bx"));
+        QVERIFY(why("[{'op': 'simulate', 'object': 'Box', 'speed': {'Box': 3}}]").contains("units a second"));
+        QVERIFY(why("[{'op': 'drape', 'object': 'Lamp'}]").contains("only a mesh"));
+        QVERIFY(why("[{'op': 'drape', 'object': 'Box', 'made': 'coton'}]").contains("cotton"));
+        QVERIFY(why("[{'op': 'drape', 'object': 'Box', 'pins': [900]}]").contains("points 0 to"));
+        QVERIFY(why("[{'op': 'drape', 'object': 'Box', 'over': ['Box']}]").contains("the cloth itself"));
+    }
+
+    void drapeKeepsTheRestingShape() {
+        Backend backend;
+        const QJsonArray results = apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.5, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cloth', 'position': [0, 1.05, 0], 'rotation': [0, 20, 0], 'scale': [1.8, 1, 1.8]},
+            {'op': 'drape', 'object': 'Cloth', 'detail': 24}])");
+        const QJsonObject said = draped(results);
+        QVERIFY(said.value("atRest").toBool());
+        QVERIFY(!said.contains("throughOthers") && !said.contains("throughItself"));
+        const SceneObject cloth = named(backend.storedObjects(), "Cloth");
+        const QMatrix4x4 place = objectTransform(cloth);
+        float low = 9;
+        for (const QVector3D &p : cloth.mesh.vertices) {
+            const QVector3D at = place.map(p);
+            QVERIFY(std::max({std::abs(at.x()), std::abs(at.y() - 0.5f), std::abs(at.z())}) > 0.5f);
+            low = std::min(low, at.y());
+        }
+        QVERIFY(low < 0.8f);
+        QCOMPARE(cloth.position, QVector3D(0, 1.05f, 0));
+    }
+
+    void pinnedPointsStay() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Flag', 'position': [0, 2, 0]},
+            {'op': 'drape', 'object': 'Flag', 'detail': 12, 'pins': [[-0.5, 2, -0.5], [0.5, 2, -0.5]]}])");
+        const SceneObject flag = named(backend.storedObjects(), "Flag");
+        const QMatrix4x4 place = objectTransform(flag);
+        for (const QVector3D &corner : {QVector3D(-0.5f, 2, -0.5f), QVector3D(0.5f, 2, -0.5f)})
+            QVERIFY(std::any_of(flag.mesh.vertices.cbegin(), flag.mesh.vertices.cend(), [&](const QVector3D &p) { return (place.map(p) - corner).length() < 1e-4f; }));
+        float low = 9;
+        for (const QVector3D &p : flag.mesh.vertices)
+            low = std::min(low, place.map(p).y());
+        QVERIFY2(low > 0.95f && low < 1.3f, qPrintable(QString::number(low)));
+    }
+};
+
+// Asked so, it only says how the heap ends when it has one processor.
+int main(int argc, char **argv) {
+    if (argc > 1 && qstrcmp(argv[1], "--on-one-processor") == 0) {
+        cpu_set_t all, one;
+        sched_getaffinity(0, sizeof all, &all);
+        CPU_ZERO(&one);
+        for (int i = 0; i < CPU_SETSIZE; ++i)
+            if (CPU_ISSET(i, &all)) {
+                CPU_SET(i, &one);
+                break;
+            }
+        sched_setaffinity(0, sizeof one, &one);
+        printf("%.17g", heap());
+        return 0;
+    }
+    QCoreApplication app(argc, argv);
+    PhysicsTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "physics_tests.moc"

@@ -1,2 +1,0 @@
-# Memory that other people's libraries never give back, for LeakSanitizer.
-# Nothing of Omablend's own belongs here: a leak of ours is to be mended.

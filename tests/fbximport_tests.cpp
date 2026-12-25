@@ -19,6 +19,7 @@
 namespace {
 // A file being put together.
 struct Fbx {
+    QByteArray creator = "a test";
     double unit = 100; // Centimetres to one of the file's units: metres.
     int up = 1, upSign = 1, front = 2, frontSign = 1, side = 0, sideSign = 1;
     QByteArray objects, connections;
@@ -79,7 +80,7 @@ struct Fbx {
     }
     QByteArray bytes() const {
         auto number = [](const char *name, const char *type, double value) { return prop(name, type, QByteArray::number(value, 'g', 17)); };
-        return "; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXHeaderVersion: 1003\nFBXVersion: 7400\nCreator: \"a test\"\n}\n"
+        return "; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXHeaderVersion: 1003\nFBXVersion: 7400\nCreator: \"" + creator + "\"\n}\n"
                "GlobalSettings: {\nVersion: 1000\nProperties70: {\n"
             + number("UpAxis", "int", up) + number("UpAxisSign", "int", upSign) + number("FrontAxis", "int", front)
             + number("FrontAxisSign", "int", frontSign) + number("CoordAxis", "int", side) + number("CoordAxisSign", "int", sideSign)
@@ -557,6 +558,56 @@ private slots:
         QCOMPARE(uv[3], 0.f);
         QCOMPARE(uv[5], .5f);
         QCOMPARE(std::abs(uv[2] - uv[0]), .5f);
+    }
+
+    // Blender writes a turn in radians, and what its Mapping node does the other
+    // way about from FBX; told by the file's maker.
+    void blendersImagesLieAsInBlender() {
+        QVERIFY(!write(png(picture(Qt::red, Qt::blue)), "oak.png").isEmpty());
+        const auto laid = [&](const char *creator) {
+            Fbx fbx;
+            fbx.creator = creator;
+            fbx.node(10, "Tile", "Mesh", 0);
+            fbx.square(20, 10);
+            fbx.material(30, "Paint", 10, {});
+            // A quarter turn, twice as often across, moved by .25 and .5.
+            fbx.texture(40, 30, "DiffuseColor", "oak.png", "C:\\\\oak.png",
+                        Fbx::prop("Translation", "Vector", "0.25,0.5,0") + Fbx::prop("Rotation", "Vector", "0,0,-1.5707963267948966")
+                            + vec("Scaling", "Vector", .5, 1, 1));
+            const ObjImport model = import(fbx);
+            return model.ok() ? ownTextureCoordinates(model.objects[0].mesh)->values : QVector<float>();
+        };
+        const QVector<float> uv = laid("Blender (stable FBX IO) - 5.3.1 - 5.13.4"), wanted{.25f, .5f, .25f, 2.5f, -.75f, 2.5f, -.75f, .5f};
+        QCOMPARE(uv.size(), wanted.size());
+        for (int i = 0; i < uv.size(); ++i)
+            QVERIFY2(std::abs(uv[i] - wanted[i]) < 1e-5f, qPrintable(QString("%1: %2").arg(i).arg(uv[i])));
+        // Anyone else's 1.57 is degrees.
+        const QVector<float> others = laid("Some Tool");
+        QVERIFY(std::abs(others[2] - others[0]) > 1.9f);
+    }
+
+    void blendersCamerasInATallPicture() {
+        const auto angle = [&](const char *creator, double width, double height, bool *said) {
+            Fbx fbx;
+            fbx.creator = creator;
+            fbx.node(10, "Tile", "Mesh", 0);
+            fbx.square(20, 10);
+            fbx.node(11, "View", "Camera", 0);
+            fbx.attribute(21, "Camera", 11, Fbx::prop("ApertureMode", "enum", "3") + Fbx::prop("GateFit", "enum", "2") + number("FocalLength", 50)
+                          + Fbx::prop("FilmWidth", "double", "1.4173228346456692") + Fbx::prop("FilmHeight", "double", "0.9448818897637795")
+                          + Fbx::prop("AspectRatioMode", "enum", "2") + number("AspectWidth", width) + number("AspectHeight", height));
+            const ObjImport model = import(fbx);
+            *said = says(model, "fitted to") && says(model, "hidden with H");
+            return model.ok() ? model.objects.last().fieldOfView : 0;
+        };
+        const char *blender = "Blender (stable FBX IO) - 5.3.1 - 5.13.4";
+        bool said = false;
+        // 36 mm of film before a lens of 50, along the longer side.
+        QVERIFY(std::abs(angle(blender, 1080, 1920, &said) - 39.5978f) < 1e-3f);
+        QVERIFY(said);
+        QVERIFY(std::abs(angle(blender, 1920, 1080, &said) - 22.8952f) < 1e-3f);
+        QVERIFY(std::abs(angle("Some Tool", 1080, 1920, &said) - 65.2385f) < 1e-3f);
+        QVERIFY(!said);
     }
 
     void lightsAndCameras() {

@@ -104,6 +104,13 @@ QSet<int> facesToward(const SceneObject &object, const QString &side) {
     return faces;
 }
 
+int lastToBake(const SceneObject &object) {
+    int last = int(object.modifiers.size()) - 1;
+    while (last >= 0 && (!object.modifiers[last].enabled || object.modifiers[last].type == Modifier::Skin))
+        --last;
+    return last;
+}
+
 bool modifiersCanStay(const SceneObject &object, BooleanKind kind) {
     return std::all_of(object.modifiers.cbegin(), object.modifiers.cend(), [kind](const Modifier &one) {
         // A skin does nothing at rest, which is where this is worked out.
