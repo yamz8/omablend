@@ -278,7 +278,8 @@ the `mesh` the file holds:
   {"type": "mirror", "axes": [true, false, false]},
   {"type": "array", "count": 4, "offset": [2.2, 0, 0], "enabled": false},
   {"type": "subdivision", "levels": 2},
-  {"type": "boolean", "how": "difference", "with": 3}
+  {"type": "boolean", "how": "difference", "with": 3},
+  {"type": "bevel", "width": 0.02, "segments": 3}
 ]
 ```
 
@@ -307,13 +308,29 @@ the `mesh` the file holds:
   `describe` warns why. `"wears"` says whose materials the faces that come of
   the other have, `own` or `other`: left out, the other's for a union and this
   object's own for the rest.
+- `bevel` cuts the edges back by `width` (scene units, default 0.05) in
+  `segments` faces (default 1, flat; 3 or more is round). It takes the edges
+  whose faces turn by more than `angle` degrees (default 30), found anew each
+  time, so put it after a boolean and the hole's rim is bevelled wherever it
+  moves. Or name an attribute on the edges in `marks` instead of `angle`: it
+  takes those above 0, and a `number` scales the width (0.5 is half). Where the
+  width would run into something it is narrower just there, and the
+  operation's `trouble` says how narrow. Before a `skin` it is quick to play;
+  before a `subdivision` it keeps edges tight.
+- `solidify` gives a surface a wall `thickness` thick (scene units, default
+  0.05): a plane, a sheet of cloth or an open lathe becomes a closed solid that
+  can be printed or cut, and a closed mesh gets a hollow inside. `side` says
+  where the wall goes: -1 (default) behind the surface, so the outside stays as
+  it is, 1 in front, 0 half each. `"rims": false` leaves the open edges open,
+  `"even": false` makes the wall thinner at corners than between them.
+  Prefer it to modelling both sides of a cup, a hood or a leaf.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
 
 Arrays stacked on arrays multiply, and each subdivision level has four
 times the faces; past 250,000 faces (or 1,000,000 vertices) an object's
 copies stop there, and a subdivision stops at the highest level that fits
-(none, if even one wouldn't). An offset reaches 10,000 at most, and an object
+(none, if even one wouldn't); a bevel makes fewer segments. An offset reaches 10,000 at most, and an object
 has at most 16 modifiers; a missing field, or another type's, and modifiers on
 a light or a camera make the file fail to check.
 
@@ -1287,7 +1304,7 @@ positions in scene units, Y up; angles in degrees):
   one must be solid (closed); a cutter should pass a little beyond the
   surface it cuts through. One that doesn't reach into the object is an
   error, so nothing is lost when it is in the wrong place. The object is
-  worked on as it is seen: a mirror, array, subdivision or recipe on it is
+  worked on as it is seen: a mirror, array, subdivision, bevel, solidify or recipe on it is
   baked first, told in `modifiersApplied` (live cuts stay live). What is
   joined to it keeps its own materials, which become the object's (see
   "Several materials on one object"); the walls of a cut and an overlap are in
@@ -1298,7 +1315,9 @@ positions in scene units, Y up; angles in degrees):
   anything that may change; bake (`modifier` with `"apply": true`) before
   editing the cut faces themselves.
 - `bevel`: `width`, `segments` (3 or more is round), `edges`. Hard edges with a
-  small bevel (0.01 to 0.03 on furniture) catch the light and look real.
+  small bevel (0.01 to 0.03 on furniture) catch the light and look real. For
+  every sharp edge, or an object whose shape may still change, prefer the
+  `bevel` modifier, which leaves the mesh as it is.
 - `inset` and `extrudeFaces`: `faces` (a side of the scene's, or numbers) and
   `amount`. Widths and
   amounts are in scene units whatever the object's scale. After an inset the

@@ -37,8 +37,9 @@ It does:
   hidden, selected, exported or looked at together.
 - Rules: what the scene is to keep, such as a cup resting on its tray, checked
   after every change, yours or an agent's.
-- Mirror, Array, Subdivision and Boolean modifiers, which repeat, smooth, cut
-  or join a mesh without changing it: move a window and its hole goes along.
+- Mirror, Array, Subdivision, Bevel, Thickness and Boolean modifiers, which
+  repeat, smooth, round, wall, cut or join a mesh without changing it: move a
+  window and its hole goes along, its rounded rim too.
 - Recipes: stairs, fences, bookshelves, brick walls, things scattered over the
   ground or set along a curve, each made from a few numbers you can change at
   any time, and new ones from nodes and formulas that you or an agent write.
@@ -84,8 +85,7 @@ It does:
   feet and hands that stay where they are planted. Characters come in from glTF
   and go out to it.
 
-It doesn't do bevels as modifiers, and
-traced renders are saved from the command line only. Where it is going is in
+Traced renders are saved from the command line only. Where it is going is in
 [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
@@ -183,7 +183,7 @@ changes before your eyes.
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array, a
-Subdivision, a Boolean or a Recipe to the active object, and shows each as a card,
+Subdivision, a Bevel, a Thickness, a Boolean or a Recipe to the active object, and shows each as a card,
 applied first to last. They change what is drawn, picked, rendered and exported, not the
 object's own mesh, which edit mode goes on editing: an edit shows in every
 copy at once.
@@ -199,6 +199,14 @@ copy at once.
 - **Subdivision** smooths the mesh by Catmull-Clark, 1 to 4 levels, each
   splitting every face into quads, so a cube rounds into a ball; with Auto
   shading the result is drawn smooth, and applying it sets the object Smooth.
+- **Bevel** cuts back the edges sharper than an angle, 30° to start with, flat
+  or in up to 32 segments. After a Boolean it rounds the rim of the hole too,
+  wherever the hole goes. The width is in scene units, and narrows just where
+  there is no room for it; the card says so. "Or marked by" names an attribute
+  on the edges to go by instead, whose numbers scale the width.
+- **Thickness** (`solidify` in files and for agents) turns a sheet into a
+  closed solid and hollows out a closed mesh. Side says where the wall goes:
+  -1 inside, 1 outside, 0 half each.
 - **Boolean** cuts the other selected objects out of the active one, joins
   them into it or keeps what they have in common, as `Ctrl+-`, `Ctrl++` and
   `Ctrl+*` do. The others stay, drawn as outlines: move, turn or reshape one

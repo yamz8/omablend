@@ -381,6 +381,14 @@ const QVector<OpSpec> &specs() {
                        {"offset", Type::Vec3, -maxArrayOffset, maxArrayOffset,
                         "array: step between copies along the object's own axes in scene units; default one object-width along X"},
                        {"levels", Type::Whole, 1, maxSubdivisionLevel, "subdivision: default 1"},
+                       {"width", Type::Number, 0, maxModifierWidth, "bevel: from each edge, in scene units; default 0.05; less where there is no room, told in trouble"},
+                       {"segments", Type::Whole, 1, maxBevelSegments, "bevel: 1 (default) is flat, 3 or more is round"},
+                       {"angle", Type::Number, 0, 180, "bevel: takes the edges whose faces turn by more degrees than this; default 30"},
+                       {"marks", Type::Text, 0, 0, "bevel: instead of angle, the name of an attribute on the edges: takes those above 0, which scale the width; giving angle goes back to that"},
+                       {"thickness", Type::Number, 0, maxModifierWidth, "solidify: of the wall, in scene units; default 0.05"},
+                       {"side", Type::Number, -1, 1, "solidify: where the wall is, -1 behind the surface (default, so the outside stays), 1 in front, 0 half each"},
+                       {"rims", Type::Bool, 0, 0, "solidify: close the open edges, making a solid; default true"},
+                       {"even", Type::Bool, 0, 0, "solidify: as thick at corners as between them; default true"},
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
@@ -574,7 +582,7 @@ QStringList channelNames() {
     return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
 }
 
-QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
+QStringList modifierNames() { return {"mirror", "array", "subdivision", "bevel", "solidify", "boolean", "recipe"}; }
 
 QString number(double value) { return QString::number(value, 'g', 10); }
 

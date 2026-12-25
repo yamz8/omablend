@@ -738,6 +738,33 @@ private slots:
         QVERIFY(near(at(1, 31).position - at(1, 1).position, {0, 2, 0}));
     }
 
+    // A small file can ask for a weight for each of thousands of shapes on many
+    // objects at every frame, which would fill the memory.
+    void weightsAreHeldToALimit() {
+        Maker maker;
+        QJsonObject primitive = Maker::primitive(maker.positions({0, 0, 0, 1, 0, 0, 0, 1, 0}));
+        const QJsonObject target{{"POSITION", maker.positions({0, 0, 1, 0, 0, 0, 0, 0, 0})}};
+        QJsonArray targets;
+        for (int i = 0; i < maxShapeKeys; ++i)
+            targets << target;
+        primitive.insert("targets", targets);
+        const int mesh = maker.mesh({primitive});
+        const auto floats = [&](const QVector<double> &numbers) {
+            return maker.accessor({{"bufferView", maker.view(packed(numbers, F32))}, {"componentType", F32}, {"count", int(numbers.size())}, {"type", "SCALAR"}});
+        };
+        const QJsonObject sampler{{"input", floats({0, 200})}, {"output", floats(QVector<double>(2 * maxShapeKeys, 1))}};
+        QJsonArray channels;
+        for (int i = 0; i < 50; ++i)
+            channels << QJsonObject{{"sampler", 0}, {"target", QJsonObject{{"node", maker.node({{"mesh", mesh}})}, {"path", "weights"}}}};
+        maker.more = {{"animations", QJsonArray{QJsonObject{{"samplers", QJsonArray{sampler}}, {"channels", channels}}}}};
+        QStringList leftOut;
+        const ObjImport result = import(maker.glb(), &leftOut);
+        QVERIFY2(result.ok(), qPrintable(why(result)));
+        QCOMPARE(result.objects.size(), 50);
+        QVERIFY2(leftOut.join(' ').contains("longer than Omablend takes"), qPrintable(leftOut.join(' ')));
+        QVERIFY(result.timing.last < 200);
+    }
+
     // As Blender writes what an empty holds many of.
     void instancesAreObjects() {
         Maker maker;

@@ -583,7 +583,7 @@ bool takeAttribute(WrittenAttribute *written, PolyMesh *mesh) {
         return false;
     if (attribute.type == AttributeType::Whole)
         for (float value : std::as_const(attribute.values))
-            if (value != std::floor(value) || std::abs(value) > 16777216)
+            if (value != std::floor(value) || std::abs(value) > mostWhole)
                 return false;
     if (!byEdge) {
         if (written->count != countOn(*mesh, attribute.on))

@@ -117,6 +117,20 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
             break;
         }
+        case Modifier::Bevel:
+            entry.insert("width", toJson(modifier.width));
+            entry.insert("segments", modifier.segments);
+            if (modifier.marks.isEmpty())
+                entry.insert("angle", toJson(modifier.angle));
+            else
+                entry.insert("marks", modifier.marks);
+            break;
+        case Modifier::Solidify:
+            entry.insert("thickness", toJson(modifier.thickness));
+            entry.insert("side", toJson(modifier.side));
+            entry.insert("rims", modifier.rims);
+            entry.insert("even", modifier.even);
+            break;
         case Modifier::Skin: {
             entry.insert("method", skinMethodName(modifier.method));
             QJsonArray bones;
@@ -159,6 +173,12 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Recipe:
             part = QString("recipe \"%1\"").arg(modifier.recipe->name);
+            break;
+        case Modifier::Bevel:
+            part = QString("bevel %1").arg(modifier.width);
+            break;
+        case Modifier::Solidify:
+            part = QString("solidify %1").arg(modifier.thickness);
             break;
         case Modifier::Skin:
             part = QString("skin on %1 %2").arg(modifier.bones.size()).arg(modifier.bones.size() == 1 ? "bone" : "bones");

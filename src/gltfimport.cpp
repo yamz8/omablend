@@ -1806,7 +1806,13 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
             above.insert(child.toInt(-1), index);
     }
     const qint64 whole = qint64(std::ceil((end - start) * fps - 0.01)) + 1;
-    const int frames = int(std::clamp<qint64>(std::min<qint64>(whole, maxPlacings / std::max<qsizetype>(1, moved.size())), 1, maxKeysPerTrack));
+    // Every object that has a mesh with shapes keeps a weight for each at every frame.
+    qint64 weighed = 0;
+    for (qsizetype row = 0; row < objects.size(); ++row)
+        if (const auto found = moving.constFind(nodeOf[row]); found != moving.cend() && found->shapes)
+            weighed += std::min<qint64>(objects[row].mesh.shapes.size(), found->shapes->width);
+    const qint64 most = std::min(maxPlacings / std::max<qint64>(1, moved.size()), maxWeighings / std::max<qint64>(1, weighed));
+    const int frames = int(std::clamp<qint64>(std::min(whole, most), 1, maxKeysPerTrack));
     m_left.longMotion = frames < whole;
 
     // An object isn't turned as its node is: a bone points another way, and a
@@ -1826,6 +1832,7 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
         if (invertible)
             between[row] = back * objectTransform(objects[row]);
     }
+    QVector<QVector<QVector<float>>> weighings(objects.size()); // By object and shape.
     for (int frame = 0; frame < frames; ++frame) {
         const double time = start + frame / double(fps);
         QHash<int, Place> places;
@@ -1863,14 +1870,18 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
             const SceneObject &object = objects[row];
             if (const auto found = moving.constFind(nodeOf[row]); found != moving.cend() && found->shapes && !object.mesh.shapes.isEmpty()) {
                 const std::vector<double> weights = found->shapes->at(time);
-                for (qsizetype s = 0; s < object.mesh.shapes.size() && s < qsizetype(weights.size()); ++s)
-                    seen[row].shapes[object.mesh.shapes[s].name] << float(std::clamp(weights[size_t(s)], -maxShapeWeight, maxShapeWeight));
+                weighings[row].resize(std::min(object.mesh.shapes.size(), qsizetype(weights.size())));
+                for (qsizetype s = 0; s < weighings[row].size(); ++s)
+                    weighings[row][s] << float(std::clamp(weights[size_t(s)], -maxShapeWeight, maxShapeWeight));
             }
             if (!placed[row])
                 continue;
             seeAt(object, placeOf(matrixOf(places.value(nodeOf[row])) * between[row]), &seen[row]);
         }
     }
+    for (qsizetype row = 0; row < objects.size(); ++row)
+        for (qsizetype s = 0; s < weighings[row].size(); ++s)
+            seen[row].shapes.insert(objects[row].mesh.shapes[s].name, std::exchange(weighings[row][s], {}));
     giveMotion(&objects, seen, 1);
     timing = Timing{1, std::max(frames, 2), fps};
     return true;

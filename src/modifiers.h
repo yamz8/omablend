@@ -58,10 +58,23 @@ struct SceneObject;
 // the recipe has it. Where it can't be made the mesh goes on as it was, as
 // with a boolean.
 //
+// Bevel cuts the edges back into flat or rounded faces, a width from each:
+// those whose faces turn by more than an angle, or those that an attribute on
+// the edges marks, whose numbers scale the width. Which they are is found anew
+// each time, so the edge that a boolean before it cuts is bevelled too. Where
+// the width would run into something the corners there get less of it (see
+// edgemodifiers.h), and modifierTroubles() says so.
+//
+// Solidify gives the surface a thickness: a wall behind it, before it or some
+// of each, joined along the open edges by rims, so a sheet becomes a closed
+// solid and a closed mesh gets a hollow. Its width and that of a bevel are in
+// scene units: the object's scale is taken out of them, as of an array's
+// offset, so a stretched box has the same bevel all round.
+//
 // Skin has the mesh follow bones, each point as much as its weights say (see
 // skin.h). An object has one at most.
 struct Modifier {
-    enum Type { Mirror, Array, Subdivision, Boolean, Recipe, Skin };
+    enum Type { Mirror, Array, Subdivision, Boolean, Recipe, Skin, Bevel, Solidify };
 
     Type type = Mirror;
     bool enabled = true;
@@ -95,6 +108,21 @@ struct Modifier {
     // The bones a skin follows, and how a point between them goes.
     QVector<SkinBone> bones;
     SkinMethod method = SkinMethod::Linear;
+    // A bevel's width and how many faces go round it; which edges it takes,
+    // by how many degrees their faces turn or, with a name, by that attribute.
+    float width = 0.05f;
+    int segments = 1;
+    float angle = 30;
+    QString marks;
+    // A solidify's wall, on which side of the surface it is, -1 behind to 1
+    // before, whether open edges are closed, and whether the wall is as thick
+    // at the corners as between them.
+    float thickness = 0.05f;
+    float side = -1;
+    bool rims = true, even = true;
+
+    // Whether what it does is measured in the scene, not in the mesh.
+    bool heedsScale() const { return type == Array || type == Bevel || type == Solidify; }
 
     // The lasting ids of the other objects it is made with, and the same with
     // some of them exchanged for others.
@@ -106,7 +134,9 @@ struct Modifier {
             && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
             && levels == other.levels && how == other.how && with == other.with && keep == other.keep && wears == other.wears
             && numbers == other.numbers && formulas == other.formulas && objects == other.objects && shows == other.shows
-            && bones == other.bones && method == other.method
+            && bones == other.bones && method == other.method && width == other.width && segments == other.segments
+            && angle == other.angle && marks == other.marks && thickness == other.thickness && side == other.side
+            && rims == other.rims && even == other.even
             && (recipe == other.recipe || (recipe && other.recipe && *recipe == *other.recipe));
     }
     bool operator!=(const Modifier &other) const { return !(*this == other); }
@@ -120,11 +150,13 @@ struct Modifier {
 // next one would take it past maxEvaluatedFaces faces or
 // maxEvaluatedVertices vertices, and a subdivision stops at the highest
 // level that stays within both, worked out before any of it is made
-// (level 0, the mesh as it was, if even one level wouldn't fit). Either
-// way it says it was cut short.
+// (level 0, the mesh as it was, if even one level wouldn't fit). A bevel makes
+// fewer segments, or none, and a wall that wouldn't fit isn't made. Each says
+// it was cut short.
 constexpr int maxModifiers = 16;
 constexpr int maxArrayCount = 100;
 constexpr float maxArrayOffset = 10000;
+constexpr float maxModifierWidth = 1000; // Of a bevel and of a wall.
 constexpr int maxEvaluatedFaces = 250000;
 constexpr int maxEvaluatedVertices = 1000000;
 // How near the mirror plane a vertex must be, in the mesh's own units, to
@@ -162,10 +194,18 @@ enum class ModifierTrouble {
     Crowded,     // The two have more materials than one object can.
     Unmade,      // A recipe can't be made: recipeTroubles() says why.
     Unheld,      // None of a skin's bones holds any of its points.
+    Narrow,      // Some of a bevel or a wall has less than was asked for.
+    Unmarked,    // The edges have no attribute of the name a bevel goes by.
+    Blunt,       // None of the edges is one a bevel takes.
+    Unbevelled,  // The edges meet in a way that couldn't be worked out.
 };
+// Whether it left the mesh as it was.
+inline bool didNothing(ModifierTrouble trouble) {
+    return trouble != ModifierTrouble::None && trouble != ModifierTrouble::Short && trouble != ModifierTrouble::Narrow;
+}
 
-// "mirror", "array", "subdivision", "boolean", "recipe" and "skin", as files and QML name them; false
-// for anything else.
+// "mirror", "array", "subdivision", "boolean", "recipe", "skin", "bevel" and
+// "solidify", as files and QML name them; false for anything else.
 QString modifierTypeName(Modifier::Type type);
 bool modifierTypeFromName(const QString &name, Modifier::Type *type);
 
@@ -197,7 +237,7 @@ bool skinMethodFromName(const QString &name, SkinMethod *method);
 // one and in their order, so a vertex number of the base names the vertex
 // made from it: the same point after a mirror or an array, which add their
 // copies after the base, and the point moved toward the smooth surface
-// after a subdivision. A boolean keeps no such order. Faces keep their numbers only while no subdivision
+// after a subdivision. A boolean and a bevel keep no such order. Faces keep their numbers only while no subdivision
 // has run: a mirror or an array puts the base's faces first, but a
 // subdivision replaces every face with its quads. Nothing outside the
 // modifiers relies on either: edit mode, its overlay and element picking
@@ -207,17 +247,18 @@ bool skinMethodFromName(const QString &name, SkinMethod *method);
 // modifier of the list, and said what is wrong with each recipe. pieces are
 // what the booleans and recipes name, and posed how far each of the skin's bones is
 // from rest, none for as it is at rest. looks are the object's own, for a recipe's
-// materials to be matched with by name, and get those that come added.
+// materials to be matched with by name, and get those that come added. leasts
+// are the least width or thickness anywhere on each bevel or wall, else 0.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
                         bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
                         QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr,
-                        Looks *looks = nullptr, const QVector<QMatrix4x4> &posed = {});
+                        Looks *looks = nullptr, const QVector<QMatrix4x4> &posed = {}, QVector<float> *leasts = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // shapes added (see shapekeys.h) and its modifiers applied. With none of either it is the object's mesh itself,
 // sharing its data. The result is kept with the object and worked out again
 // only when its mesh, its modifiers or what they depend on change: the
-// object's scale for an array, and for a boolean the pieces the object was
+// object's scale for an array, a bevel or a wall, and for a boolean the pieces the object was
 // handed last (see cuts.h).
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
 
@@ -225,6 +266,9 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
 // what was wrong, for the command line: "\"Window\" doesn't reach into it".
 QVector<ModifierTrouble> modifierTroubles(const SceneObject &object);
 QString troubleText(ModifierTrouble trouble, const QString &with);
+// What is to be said of the object's bevels and walls, in English, one for one:
+// empty for one that did as it was asked and for the other modifiers.
+QStringList edgeTroubles(const SceneObject &object);
 // What is wrong with each that is a recipe, in English, one for one; empty
 // for the rest and for one that is made.
 QStringList recipeTroubles(const SceneObject &object);
@@ -245,6 +289,7 @@ struct SkinBase {
     bool cut = false, subdivided = false;
     QVector<ModifierTrouble> troubles;
     QStringList said;
+    QVector<float> leasts;
     Looks looks;
 };
 
@@ -263,6 +308,7 @@ struct EvaluatedMeshCache {
     bool subdivided = false;
     QVector<ModifierTrouble> troubles;
     QStringList said;
+    QVector<float> leasts;
     // How the object looked, whose parts a recipe's are matched with by name
     // and a joined solid's by how they look, and all it has with those that
     // came (see materialparts.h).
