@@ -218,6 +218,9 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Refs, 0, 0, "required: the other objects, as a list; they are removed unless keep is given"},
                        {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
                        {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"},
+                       {"wears", Type::Wears, 0, 0,
+                        "whose materials the faces that come from the others have: their own (other), the default for union, or object's (own), the "
+                        "default for the rest"},
                        {"live", Type::Bool, 0, 0,
                         "stay editable: a boolean modifier for each of the others, which stay in the scene undrawn (drawn with keep) and "
                         "linked to object; move or change one and the cut follows; default false"}},
@@ -346,6 +349,7 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
+                       {"wears", Type::Wears, 0, 0, "boolean: whose materials the faces from the other object have; default other for union, own for the rest"},
                        {"method", Type::Text, 0, 0, "skin: linear or volume; a skin is added by the skin operation"},
                        {"recipe", Type::Recipe, 0, 0,
                         "recipe: required, what makes the shape: \"builtin:stairs\", the name of one the scene has, or a whole one (omablend recipe)"},
@@ -519,7 +523,8 @@ QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean
 
 QString number(double value) { return QString::number(value, 'g', 10); }
 
-QString rangeText(const Field &field) { return QString("%1 to %2").arg(number(field.min), number(field.max)); }
+// To seven digits, as some limits are floats: 0.001 isn't to read 0.001000000047.
+QString rangeText(const Field &field) { return QString("%1 to %2").arg(QString::number(field.min, 'g', 7), QString::number(field.max, 'g', 7)); }
 
 // What a type accepts, as the reference and the errors say it.
 QString typeText(const Field &field) {
@@ -571,6 +576,7 @@ QString typeText(const Field &field) {
     case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
     case Type::Share: return "both|mesh|material";
     case Type::Combine: return "difference|union|intersection";
+    case Type::Wears: return "own|other";
     case Type::AttributeOn: return "point|edge|face|corner";
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
     case Type::Values: return "[value, ...]";
@@ -698,18 +704,22 @@ OwnFields ownFields(const OpSpec &spec) {
 }
 
 // One operation: what it does, its fields and an example.
-QStringList opLines(const OpSpec &spec) {
+// By itself an operation has its example, and its fields in columns. Among all
+// the others it has neither, as an agent's shell cuts off what is too long.
+QStringList opLines(const OpSpec &spec, bool alone = true) {
     QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
     const OwnFields fields = ownFields(spec);
     for (const Field &field : fields.own) {
-        QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
+        QString line = QString("  %1  %2").arg(field.name, alone ? -10 : 0).arg(typeText(field));
         if (!field.help.isEmpty())
             line += "; " + field.help;
         lines << line;
     }
     if (!fields.also.isEmpty())
         lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
-    return lines << "  e.g. " + spec.example;
+    if (alone)
+        lines << "  e.g. " + spec.example;
+    return lines;
 }
 
 // What the notes at the end are asked for as.
@@ -758,10 +768,10 @@ QString opsReference() {
         "Said once for all that take them:",
         "  object      " + typeText(objectField()) + "; " + objectField().help,
         "  objects     " + typeText(objectsField()) + "; several, instead of object",
-        "One part at a time: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
+        "One part at a time, with an example: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
         ""};
     for (const OpSpec &spec : specs())
-        lines << opLines(spec) << "";
+        lines << opLines(spec, false) << "";
     return lines.join("\n") + "\n" + opsNotes();
 }
 

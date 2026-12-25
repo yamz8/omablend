@@ -162,6 +162,14 @@ them in the `whole` attribute `material` on `face`: 1 for the first, 2 for the
 second, 0 for the object's own. Give a `mesh` that attribute and `paint` the
 names in that order to make a shape with its materials at once.
 
+An object joined into another brings its materials: its own is named after it
+("Knob"), unless the other looks the same or has one that does, and its parts
+keep their names, numbered where one that looks different has the name
+("Legs 2"). While the join is live they follow that object, so change them
+there: `describe` says `joinedFrom`. Once baked they are the object's, to
+`paint`. Together they can have 64. A texture that isn't laid by a `uv` is laid
+anew over the whole.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json
@@ -296,7 +304,9 @@ the `mesh` the file holds:
   isn't drawn, exported or rendered, unless `"keep": true`. Both must be
   solid (closed), and two objects can't cut each other, round any number of
   others either. One that can't be done leaves the object as it was, and
-  `describe` warns why.
+  `describe` warns why. `"wears"` says whose materials the faces that come of
+  the other have, `own` or `other`: left out, the other's for a union and this
+  object's own for the rest.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
 
@@ -831,8 +841,10 @@ You may write or edit the file directly. Then:
    in one collection alone:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
-     colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
-     `Ke`. An object of several materials is one group with a `usemtl` before
+     colours, the roughness and metallic as `Pr` and `Pm`, a glow as `Ke`,
+     and glass, coat and sheen as Blender reads them (`Ni`, `Tf`, `Pc`, `Ps`).
+     Its colours are as shown (sRGB), as three.js takes them; Blender takes them
+     as linear and shows them paler: send Blender a `.glb` instead. An object of several materials is one group with a `usemtl` before
      each run of faces, a part's material named after the part ("Legs", or
      "Legs_2" where that is taken). Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
@@ -861,13 +873,14 @@ You may write or edit the file directly. Then:
      translation, rotation and scale key per frame, in seconds from 0 at the
      scene's fps, measured from its parent, and none if it is only carried;
      the nodes themselves hold the rest pose. glTF can't animate
-     visibility, so an object with keys on `visible` has a scale of 0 while it
+     visibility, so an object with keys or a formula on `visible` has a scale of 0 while it
      is hidden, in steps. Colour, material, light and camera settings and cuts
      between cameras can't be animated in it.
      `leftOut` (and stderr) has a sentence for each kind of thing left out or
      changed, as for USD below: read it. `--json` reports `animation`
      (`animatedObjects`, `frames`, `fps`).
-     `.obj` and `.stl` hold the scene at rest.
+     `.obj` and `.stl` hold the scene at rest, with no lights or cameras;
+     their `leftOut` says so too.
    - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
      parent's, with its mesh (modifiers applied, polygons kept, normals as
      drawn) in a child prim of the same name. A prim's name is the object's in
@@ -996,8 +1009,9 @@ their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
 (and stderr) has a sentence for each thing that didn't come in as it was, such
-as skins, animation, or an image of which parts are metal, which becomes one
-`metallic` value: read it before saying the model is all there.
+as animation, or an image of which parts are metal, which becomes one
+`metallic` value: read it before saying the model is all there. A figure comes
+with its bones and its skin, standing as it was bound: `pose` it.
 
 `omablend import model.fbx model.omablend --json` does the same for an FBX,
 text or binary. It comes in Y up and in metres, whatever the file is in, with
@@ -1011,10 +1025,11 @@ by an object's own axes.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
-named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it, with a part for each further material its faces
-use, and with its texture coordinates as the `uv`
-attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
+named after it, centred on its own middle, with its material when the `.mtl` is
+beside it (colour, roughness, metal, glow, glass, coat, sheen, and the images
+beside that file), a part for each further material its faces
+use, and its texture coordinates as the `uv`
+attribute. Normals, lines and curves are left out; `leftOut` names what else is. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
 itself (fewer than three distinct corners) can't be kept: the import goes
@@ -1113,7 +1128,10 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   towards. What is too far off is pointed at, unless it may `stretch`: lower
   the hips. No target can be under its own limb. Keys can't turn a reach on
   or off.
-- glTF takes bones, skins and their motion along. USD, OBJ and STL have the
+- In the window, a bone that a skin follows gets a key when it is dragged, so
+  the mesh bends; with the skin turned off it is moved in the mesh instead.
+- glTF takes bones, skins and their motion along, a reach as the motion it
+  makes, and brings bones and skins back in, without the motion. USD, OBJ and STL have the
   mesh as it is at rest. Motion blur doesn't blur a bend, only whole objects.
 
 ## Building and changing a scene: edit, describe, look
@@ -1140,7 +1158,7 @@ accepted.
 - `--dry-run` checks and reports without writing.
 - `omablend edit --ops-help lathe` (or several names) prints an operation's
   every field with its type, range and an example; without a name it prints them
-  all, some 6,000 tokens, so ask for the ones you need.
+  all, without examples: some 7,000 tokens, so ask for the ones you need.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
@@ -1215,7 +1233,10 @@ positions in scene units, Y up; angles in degrees):
   error, so nothing is lost when it is in the wrong place. The object is
   worked on as it is seen: a mirror, array, subdivision or recipe on it is
   baked first, told in `modifiersApplied` (live cuts stay live). What is
-  joined to it takes on its material. With `"live":
+  joined to it keeps its own materials, which become the object's (see
+  "Several materials on one object"); the walls of a cut and an overlap are in
+  the object's own. `"wears": "own"` or `"other"` asks for the one or the other:
+  `other` on a difference gives a hole the cutter's colour. With `"live":
   true` nothing is baked: each becomes a boolean modifier and a child of the
   object, so a window can be moved along its wall later. Prefer that for
   anything that may change; bake (`modifier` with `"apply": true`) before
@@ -1242,7 +1263,7 @@ positions in scene units, Y up; angles in degrees):
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: adds what a .glb, .gltf, .fbx or .obj `file` holds. The result's
-  `leftOut` says what didn't come in (skins, animation). A glTF's or FBX's images go
+  `leftOut` says what didn't come in (animation, an FBX's skins). A glTF's or FBX's images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: the children go to its parent.
 - `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),

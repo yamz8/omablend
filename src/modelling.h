@@ -34,8 +34,13 @@ QSet<int> facesToward(const SceneObject &object, const QString &side);
 // keeping what is inside. A copy, a mirror or a smoothing would do to the
 // others' shapes what it does to its own, so those are baked first.
 bool modifiersCanStay(const SceneObject &object, BooleanKind kind);
+// The last one to bake where they can't: a skin after it stays, as the weights are
+// in the mesh that is baked.
+int lastToBake(const SceneObject &object);
 // The object joined with, cut by or kept only inside the others, all as they
 // stand in the scene with their modifiers; its own are left out where they can
-// stay on it. In the object's own space.
-ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind);
+// stay on it. In the object's own space. `parts` are then the object's parts
+// that the result's faces are numbered by, those that came along among them.
+ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind, Modifier::Wears wears,
+                     QVector<MaterialPart> *parts);
 bool booleanFromName(const QString &name, BooleanKind *kind);

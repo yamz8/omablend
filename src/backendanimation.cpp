@@ -46,7 +46,10 @@ void Backend::syncShown() {
         const int at = aligned ? row : toldRow.value(shown[row].id, -1);
         if (at >= 0 && !sameShown(told[at], shown[row]))
             rows << row;
-        if (at >= 0 && (told[at].pieces != shown[row].pieces || told[at].posed != shown[row].posed))
+        // One joined to it wears its own colour while they look alike.
+        const bool recoloured = at >= 0 && told[at].color != shown[row].color
+            && std::any_of(shown[row].modifiers.cbegin(), shown[row].modifiers.cend(), [](const Modifier &m) { return m.bringsLooks(); });
+        if (at >= 0 && (recoloured || told[at].pieces != shown[row].pieces || told[at].posed != shown[row].posed))
             cut << row;
     }
     // Kept before telling anyone, as what they do on hearing may ask again.

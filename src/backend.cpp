@@ -175,7 +175,7 @@ namespace backendparts {
 // rest pose (see Backend::setTransform()), and only rest moves carry
 // descendants (see carryDescendants()).
 QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
-                                  int frame, Turns turns) {
+                                  int frame, Turns turns, const QSet<int> &posed) {
     QVector<SceneObject> scene = start;
     QHash<int, int> rows;
     for (int row = 0; row < start.size(); ++row)
@@ -184,7 +184,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
     for (const ObjectPlacement &placement : placements)
         if (rows.contains(placement.id))
             placed.insert(placement.id);
-    if (!isAnimated(start)) {
+    if (!isAnimated(start) && !posed.intersects(placed)) {
         for (const ObjectPlacement &placement : placements) {
             if (!rows.contains(placement.id))
                 continue;
@@ -265,7 +265,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
                 }
                 if (!identity && nearly(value, current, channel == Channel::Rotation && !track))
                     continue;
-                if (track) {
+                if (track || posed.contains(placement.id)) {
                     setKey(&object.tracks, channel, frame, value, easeFor(object.tracks, channel, frame));
                 } else if (channel == Channel::Position) {
                     object.position = value;
@@ -279,6 +279,57 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
         carryDescendants(&scene, start, placed);
     }
     return scene;
+}
+
+QSet<int> posedObjects(const QVector<SceneObject> &objects) {
+    QSet<QString> keys;
+    for (const SceneObject &object : objects) {
+        for (const Modifier &modifier : object.modifiers)
+            if (modifier.type == Modifier::Skin && modifier.enabled)
+                for (const SkinBone &bone : modifier.bones)
+                    keys << bone.bone;
+        keys << object.rig.reach.target << object.rig.reach.pole;
+    }
+    QSet<int> ids;
+    for (const SceneObject &object : objects)
+        if (keys.contains(object.key))
+            ids << object.id;
+    return ids;
+}
+
+QVector<ObjectPlacement> reachingPlacements(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown,
+                                            const QVector<ObjectPlacement> &placements) {
+    QVector<ObjectPlacement> all = placements;
+    if (std::none_of(stored.cbegin(), stored.cend(), [](const SceneObject &one) { return one.rig.reach.isSet(); }))
+        return all;
+    const QVector<RigNode> nodes = rigNodes(stored);
+    for (const ObjectPlacement &placement : placements) {
+        const auto found = std::find_if(shown.cbegin(), shown.cend(), [&](const SceneObject &one) { return one.id == placement.id; });
+        const int row = int(found - shown.cbegin());
+        if (found == shown.cend() || nodes[row].target < 0 || nodes[row].limb.isEmpty())
+            continue;
+        const SceneObject &target = shown[nodes[row].target];
+        // Taken along already, it is where it is put.
+        if (std::any_of(placements.cbegin(), placements.cend(), [&](const ObjectPlacement &one) { return one.id == target.id; }))
+            continue;
+        SceneObject to = *found;
+        to.position = placement.position;
+        // Its own turn is its own where it goes about with its limb.
+        const bool turns = stored[row].rig.reach.turn;
+        if (turns)
+            to.rotation = placement.rotation;
+        if (to.position == found->position && to.rotation == found->rotation)
+            continue;
+        const SceneObject moved = carried(target, *found, to);
+        all << ObjectPlacement{target.id, moved.position, moved.rotation, target.scale};
+        for (ObjectPlacement &one : all)
+            if (one.id == placement.id) {
+                one.position = found->position;
+                if (turns)
+                    one.rotation = found->rotation;
+            }
+    }
+    return all;
 }
 
 } // namespace backendparts
@@ -468,6 +519,7 @@ QString Backend::error() const {
     case SceneError::ModifiersStay: return tr("%1's modifiers can't be applied, which it needs first: %2").arg(arg(0), arg(1));
     case SceneError::CutLoop: return tr("%1 is itself shaped by %2, so it can't shape it in turn.").arg(arg(0), arg(1));
     case SceneError::ManyCuts: return tr("%1 can have %2 modifiers at most.").arg(arg(0), arg(1));
+    case SceneError::ManyMaterials: return tr("Together they have more than %2 materials, the most %1 can have.").arg(arg(0), arg(1));
     case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
     case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.").arg(arg(0));
     case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
@@ -619,9 +671,10 @@ QVariantMap Backend::toMap(int row) const {
                                      {"how", booleanName(modifier.how)},
                                      {"withId", modifier.with.isEmpty() ? -1 : withKey(modifier.with)},
                                      {"withName", rowOf(withKey(modifier.with)) < 0 ? QString() : m_objects[rowOf(withKey(modifier.with))].name},
+                                     {"keep", modifier.keep},
+                                     {"brings", modifier.bringsLooks()},
                                      {"bones", int(modifier.bones.size())},
-                                     {"method", skinMethodName(modifier.method)},
-                                     {"keep", modifier.keep}};
+                                     {"method", skinMethodName(modifier.method)}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
@@ -729,6 +782,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::OtherOpen: return tr("%1 has an open edge, so it has no inside to cut or join with.").arg(with);
     case ModifierTrouble::Missed: return tr("%1 doesn't reach into this object.").arg(with);
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
+    case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");

@@ -135,8 +135,8 @@ ColumnLayout {
             return
         const old = object[which]
         const changed = Qt.vector3d(axis === 0 ? number : old.x, axis === 1 ? number : old.y, axis === 2 ? number : old.z)
-        backend.setTransform(id, which === "position" ? changed : object.position,
-                             which === "rotation" ? changed : object.rotation,
-                             which === "scale" ? changed : object.scale)
+        backend.typeTransform(id, which === "position" ? changed : object.position,
+                              which === "rotation" ? changed : object.rotation,
+                              which === "scale" ? changed : object.scale)
     }
 }

@@ -197,6 +197,7 @@ struct SceneError {
         ModifiersStay,   // object, why: its modifiers can't be baked for a boolean.
         CutLoop,         // cutter, object: the one's shape depends on the other's.
         ManyCuts,        // object, the most modifiers it can have.
+        ManyMaterials,   // object, the most materials it can have.
         CutMissed,       // cutter, object: the one doesn't reach into the other.
         ImportFormat,    // file: not a format Omablend imports.
         NoAgent,         // Omarchy's agent launcher isn't there.
@@ -555,6 +556,10 @@ public:
     // and a turn keyed from a drag is put within half a turn of the track's
     // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
+    // The same by a person's hand, as a drag is: a bone that a skin follows is
+    // posed by a key even where it has none yet, and a foot that reaches for a
+    // target takes the target with it.
+    Q_INVOKABLE void typeTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The same for a turn that was worked out, to look at something or to match
     // a view: a key takes the angles for it that turn the least from the keys on
     // either side, where setTransform() keys what was typed.
@@ -656,7 +661,8 @@ public:
     // it can be, as it can't when `other` is shaped by the object itself; the
     // cut need not reach, as either can be moved. addBoolean() returns its
     // place, or -1. In `selected` each has "how", "withId", "withName",
-    // "keep" and "trouble", what is wrong with it, in the user's language.
+    // "keep", "brings" (whether the other's materials come along, which is as
+    // usual for what it does until setBooleanBrings() says) and "trouble", what is wrong with it, in the user's language.
     // Applying one takes away what it cut by, unless that is kept or cuts
     // something else, and is refused for one that did nothing.
     Q_INVOKABLE bool canCut(int id, int other) const;
@@ -664,6 +670,8 @@ public:
     Q_INVOKABLE void setBooleanHow(int id, int index, const QString &how);
     Q_INVOKABLE void setBooleanWith(int id, int index, int other);
     Q_INVOKABLE void setBooleanKeep(int id, int index, bool keep);
+    Q_INVOKABLE void setBooleanBrings(int id, int index, bool brings);
+    void setBooleanWears(int id, int index, Modifier::Wears wears);
     // A recipe worn by the object (see recipe.h), its own number for an
     // input, the object an input is to be (-1 for none), and the node it
     // shows. Each does nothing for an input or a node the recipe hasn't.
@@ -1104,8 +1112,9 @@ public:
     // move of position, rotation or scale carries the descendants' rest
     // poses as any rest move does.
     int addMesh(const PolyMesh &mesh);
-    // Gives an object another shape, as one step.
-    bool setMesh(int id, const PolyMesh &mesh);
+    // Gives an object another shape, as one step, and the parts its faces are
+    // numbered by where those are others than it had.
+    bool setMesh(int id, const PolyMesh &mesh, const QVector<MaterialPart> *parts = nullptr);
     // Makes the object's mesh from a curve (see curve.h), which it keeps, in one
     // step; false when the curve makes none.
     bool setCurve(int id, const Curve &curve);
@@ -1478,6 +1487,9 @@ private:
     int m_brokenRules = 0;
     // What is cut by, or joined with, another object (see cuts.h).
     void settleCuts();
+    // The mesh, and the parts it is numbered by, given to the object in the
+    // row and those that share either.
+    void putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPart> &parts);
     void settleRigs();
     bool applyRigOp(int id, const QJsonObject &op);
     void addRigTo(QVariantMap *map, int row) const;
