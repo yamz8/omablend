@@ -721,7 +721,7 @@ private slots:
                        "[0.05, 1, -0.05], [0.15, 1, -0.05], [0.15, 1, 0.05], [0.05, 1, 0.05]], 'faces': [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]}},"
                        "{'op': 'modifier', 'object': 'Leg', 'type': 'mirror'}, {'op': 'skin', 'object': 'Leg', 'root': 'Hips'},"
                        "{'op': 'add', 'kind': 'cube', 'name': 'Strap', 'position': [0.1, 0.5, 0], 'scale': [0.2, 0.05, 0.2]}]");
-        const QJsonArray said = apply(backend, "[{'op': 'boolean', 'object': 'Leg', 'with': 'Strap', 'how': 'union'}]");
+        const QJsonArray said = apply(backend, "[{'op': 'boolean', 'object': 'Leg', 'with': ['Strap'], 'how': 'union'}]");
         QCOMPARE(said.first().toObject()["modifiersApplied"].toArray(), QJsonArray{"mirror"});
         const SceneObject leg = named(backend, "Leg");
         QCOMPARE(leg.modifiers.size(), 1);
