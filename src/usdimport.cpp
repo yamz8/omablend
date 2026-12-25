@@ -30,7 +30,13 @@ constexpr qint64 maxElements = 8 * maxGltfFaces;
 constexpr qint64 maxVisits = 400 * 1000;
 // Steps of transforms worked out for keys.
 constexpr qint64 maxMoves = 20 * 1000 * 1000;
+// Transforms kept, of all prims, which is a third of a kilobyte each.
+constexpr qint64 maxOps = 1000 * 1000;
 constexpr int mostAttributes = 64;
+// As much of a name as is kept.
+constexpr int longestName = 1000;
+
+QString shortName(const QByteArray &text) { return QString::fromUtf8(text.left(longestName)); }
 
 double within(double value, double least, double most, double otherwise) {
     return std::isfinite(value) ? std::clamp(value, least, most) : otherwise;
@@ -320,7 +326,7 @@ private:
     std::vector<Item> m_items; // One for each object.
     std::vector<Place> m_shapeOf; // What was baked into the shape of each,
     std::vector<bool> m_isBaked;  // if anything was.
-    qint64 m_visits = 0, m_elements = 0, m_facesRead = 0, m_facesPlaced = 0, m_moves = 0;
+    qint64 m_visits = 0, m_elements = 0, m_facesRead = 0, m_facesPlaced = 0, m_moves = 0, m_ops = 0;
     double m_inShapes = 1; // How much of the unit goes into the shapes.
     double m_unit = 1;
     std::unordered_map<int, Surface> m_surfaces;
@@ -373,6 +379,8 @@ bool Reader::read(const QString &path) {
         } else {
             addLight(item);
         }
+        if (!m_scene.error.isEmpty())
+            return failed();
         if (error.kind != SceneError::None)
             return false;
     }
@@ -446,6 +454,8 @@ bool Reader::walk() {
             return refuse("its references and instances show more prims than Omablend imports.");
         if (!visit(next, &waiting))
             return false;
+        if (!m_scene.error.isEmpty())
+            return failed();
     }
     return true;
 }
@@ -455,9 +465,9 @@ QString Reader::nameOf(int prim) {
     if (!at.displayName.trimmed().isEmpty())
         return at.displayName.trimmed();
     for (const char *kept : {"userProperties:omablend:name", "userProperties:blender:object_name"})
-        if (const QString name = QString::fromUtf8(word(prim, kept)).trimmed(); !name.isEmpty())
+        if (const QString name = shortName(word(prim, kept)).trimmed(); !name.isEmpty())
             return name;
-    return QString::fromUtf8(at.name);
+    return shortName(at.name);
 }
 
 bool Reader::bindingOf(int prim, int *material) {
@@ -467,6 +477,8 @@ bool Reader::bindingOf(int prim, int *material) {
     }
     for (const char *name : {"material:binding", "material:binding:preview", "material:binding:full"}) {
         const QVector<QByteArray> targets = m_scene.targets(prim, name);
+        if (!m_scene.error.isEmpty())
+            return failed();
         if (targets.isEmpty())
             continue;
         const int found = m_scene.find(targets.first());
@@ -563,7 +575,7 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
         if (solids.contains(prim.type))
             m_left.solids << QString::fromUtf8(prim.type);
         else if (!holders.contains(prim.type) && m_left.kinds.size() < 12)
-            m_left.kinds << QString::fromUtf8(prim.type).left(40);
+            m_left.kinds << shortName(prim.type).left(40);
         // An object with its shape in it, by its own word or by its name.
         const bool said = m_scene.has(next.prim, "userProperties:omablend:id") || m_scene.has(next.prim, "userProperties:blender:object_name");
         int drawn = 0, alone = -1;
@@ -719,6 +731,8 @@ bool Reader::linkOf(int prim, int above, int *out) {
             for (int i = 0; i < 3 && op.axes[i] >= 0; ++i)
                 if (op.rest[size_t(i)] < 0)
                     link.signs[size_t(op.axes[i])] *= -1;
+        if (++m_ops > maxOps)
+            return refuse("its prims have more transforms than Omablend imports.");
         link.ops << op;
     }
     link.rest = m_links[size_t(link.above)].rest;
@@ -746,12 +760,20 @@ bool Reader::instances(const Visit &by, std::vector<Visit> *waiting) {
         if (!m_scene.error.isEmpty())
             return failed();
     }
+    if (!m_scene.error.isEmpty())
+        return failed();
     const qsizetype count = std::min(which.numbers.size(), positions.width == 3 ? positions.count() : 0);
     if (count > maxGltfObjects)
         return tooManyObjects();
     if (which.numbers.size() != positions.count())
         m_left.instancers = true;
-    QSet<double> hidden(unseen.numbers.cbegin(), unseen.numbers.cend());
+    // Of those it has, as it may say to hide any number more.
+    QSet<double> own, hidden;
+    for (qsizetype i = 0; i < count; ++i)
+        own.insert(ids.number(i, double(i)));
+    for (const double id : std::as_const(unseen.numbers))
+        if (own.contains(id))
+            hidden.insert(id);
     for (qsizetype i = count; i-- > 0;) {
         if (hidden.contains(ids.number(i, double(i))))
             continue;
@@ -803,9 +825,14 @@ bool Reader::spread(int prim, const QByteArray &name, int width, qint64 points, 
     QByteArray how = m_scene.interpolationOf(prim, name);
     if (how.isEmpty())
         how = "constant";
+    // Of any other word it can't be known how many values there should be.
+    static const QSet<QByteArray> ways{"constant", "uniform", "vertex", "varying", "faceVarying"};
+    if (!ways.contains(how))
+        return true;
     const qint64 wanted = how == "constant" ? 1 : how == "uniform" ? faces : how == "faceVarying" ? corners : points;
     *on = how == "constant" || how == "vertex" || how == "varying" ? AttributeOn::Point : how == "uniform" ? AttributeOn::Face : AttributeOn::Corner;
-    if (m_scene.elementSizeOf(prim, name) != 1 || !spend(wanted))
+    // One for all of it is laid out for each point all the same.
+    if (m_scene.elementSizeOf(prim, name) != 1 || !spend(std::max(wanted, points)))
         return error.kind == SceneError::None;
     const qint64 count = values->count();
     if (m_scene.has(prim, name + ":indices")) {
@@ -893,16 +920,19 @@ void Reader::takeAttributes(int prim, const QVector<QByteArray> &taken, qint64 p
         static const QHash<QByteArray, AttributeType> types{{"float[]", AttributeType::Number}, {"int[]", AttributeType::Whole},
                                                             {"bool[]", AttributeType::Flag}, {"float2[]", AttributeType::Vector2},
                                                             {"float3[]", AttributeType::Vector3}, {"color4f[]", AttributeType::Color}};
-        const QString called = QString::fromUtf8(own).left(60);
+        const QString called = shortName(own).left(60);
         const auto known = types.constFind(type);
         UsdValue values;
         QVector<int> order;
         AttributeOn on = AttributeOn::Point;
         bool fits = false;
-        if (known != types.constEnd() && called != uvName && called != materialAttribute && called != "crease" && mesh->attributes.size() < mostAttributes
+        // What a scene file couldn't say would leave one that doesn't open again.
+        const bool named = !called.isEmpty() && !attributeNamed(*mesh, called);
+        if (known != types.constEnd() && named && called != uvName && called != materialAttribute && called != "crease" && mesh->attributes.size() < mostAttributes
             && !spread(prim, name, usdWidth(type), points, faces, corners, &values, &order, &on, &fits))
             return;
-        fits = fits && std::all_of(values.numbers.cbegin(), values.numbers.cend(), [](double part) { return std::abs(part) <= farthest; });
+        const double most = type == "int[]" ? mostWhole : farthest;
+        fits = fits && std::all_of(values.numbers.cbegin(), values.numbers.cend(), [most](double part) { return std::abs(part) <= most; });
         if (!fits) {
             if (m_left.primvars.size() < 200 && !m_left.primvars.contains(called))
                 m_left.primvars << called;
@@ -977,6 +1007,7 @@ bool Reader::subsetsOf(int prim, int material, qsizetype faces, QVector<int> *ma
     if (!found)
         return failed();
     const QVector<int> children = *found;
+    QHash<int, int> placeOf{{material, 0}};
     for (const int child : children) {
         const UsdScene::Prim one = m_scene.prim(child);
         if (one.type != "GeomSubset" || !one.isActive)
@@ -994,9 +1025,9 @@ bool Reader::subsetsOf(int prim, int material, qsizetype faces, QVector<int> *ma
         if (!value(child, "indices", &indices) || !spend(indices.numbers.size()))
             return false;
         // Two pieces of one material are one.
-        int place = int(materials->indexOf(own));
-        if (place < 0) {
-            place = int(materials->size());
+        const int place = placeOf.value(own, int(materials->size()));
+        if (place == materials->size()) {
+            placeOf.insert(own, place);
             *materials << own;
         }
         for (const double face : std::as_const(indices.numbers)) {
@@ -1045,7 +1076,10 @@ bool Reader::readMesh(int prim, int material, const Model **out) {
         return false;
     if (!subsetsOf(prim, material, faceCount, &materials, &ofAll, &key))
         return false;
-    const QSet<double> open(holes.numbers.cbegin(), holes.numbers.cend());
+    std::vector<bool> open(size_t(faceCount), false);
+    for (const double face : std::as_const(holes.numbers))
+        if (face >= 0 && face < double(faceCount))
+            open[size_t(face)] = true;
     const bool turned = word(prim, "orientation") == "leftHanded";
 
     // Which faces are kept, and which points they have.
@@ -1069,7 +1103,7 @@ bool Reader::readMesh(int prim, int material, const Model **out) {
             metIn[qsizetype(vertex)] = int(f);
             face << int(vertex);
         }
-        if (open.contains(double(f)))
+        if (open[size_t(f)])
             continue;
         if (folded) {
             ++droppedFaces;
@@ -1139,6 +1173,9 @@ bool Reader::readMesh(int prim, int material, const Model **out) {
             *found = !known->second.isEmpty();
             return true;
         }
+        // Each is laid out for every corner, and a file may name any number.
+        if (!sets.empty() && !spend(cornerAt.size()))
+            return false;
         QVector<double> uvs;
         if (!readUvs(prim, set, mesh, cornerAt, faceAt, cornerCount, faceCount, vertexCount, pointAt, &uvs, found))
             return false;
@@ -1315,7 +1352,7 @@ void Reader::addLight(const Item &item) {
         area = object.panel.area();
     } else {
         if (m_left.lights.size() < 12)
-            m_left.lights << QString::fromUtf8(type).left(40);
+            m_left.lights << shortName(type).left(40);
         objects << object;
         return;
     }
@@ -1383,7 +1420,7 @@ Reader::Picture Reader::picture(const Input &from) {
         return out;
     const Input file = input(from.shader, "inputs:file");
     out.asset = file.value.word();
-    out.name = QString::fromUtf8(out.asset).replace('\\', '/').section('/', -1);
+    out.name = QString::fromUtf8(out.asset.right(longestName)).replace('\\', '/').section('/', -1);
     if (out.name.endsWith(']'))
         out.name = out.name.chopped(1).section('[', -1);
     QString why;
@@ -1441,7 +1478,7 @@ const Surface &Reader::surface(int material) {
     if (material < 0)
         return out;
     out.name = nameOf(material);
-    if (const QString name = QString::fromUtf8(word(material, "userProperties:blender:data_name")).trimmed(); !name.isEmpty())
+    if (const QString name = shortName(word(material, "userProperties:blender:data_name")).trimmed(); !name.isEmpty())
         out.name = name;
     const Input shader = input(material, "outputs:surface");
     if (shader.id != "UsdPreviewSurface") {
@@ -1648,6 +1685,7 @@ Place Reader::worldAt(int link, double time) {
             out = out * op.at(time);
         m_moves += one.ops.size();
     }
+    m_moves += chain.size();
     return out;
 }
 
@@ -1656,10 +1694,18 @@ Place Reader::worldAt(int link, double time) {
 std::vector<bool> worthKeeping(const std::vector<int> &frames, const QVector<QVector3D> &values, float slack) {
     std::vector<bool> kept(size_t(values.size()), false);
     kept.front() = kept.back() = true;
+    qint64 left = 50 * qint64(values.size());
     std::vector<std::pair<qsizetype, qsizetype>> spans{{0, values.size() - 1}};
     while (!spans.empty()) {
         const auto [from, to] = spans.back();
         spans.pop_back();
+        // Cut in two each time they are gone through some 14 times. A path made
+        // so that only its end comes off would take as many as there are
+        // frames, and is kept as it is instead.
+        if ((left -= to - from) < 0) {
+            std::fill(kept.begin() + from, kept.begin() + to, true);
+            continue;
+        }
         float most = slack;
         qsizetype worst = -1;
         for (qsizetype i = from + 1; i < to; ++i) {

@@ -71,9 +71,8 @@ bool attributeValueFromJson(const QJsonValue &value, AttributeType type, float *
         *out = value.toBool() ? 1 : 0;
         return value.isBool();
     case AttributeType::Whole:
-        // Every whole number up to here is one a float holds exactly.
         *why = "must be a whole number from -16777216 to 16777216";
-        return toFloat(value, out) && *out == std::floor(*out) && std::abs(*out) <= 16777216;
+        return toFloat(value, out) && *out == std::floor(*out) && std::abs(*out) <= mostWhole;
     case AttributeType::Number:
         *why = "must be a number";
         return toFloat(value, out);
