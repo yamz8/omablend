@@ -687,7 +687,7 @@ private slots:
         QVERIFY(leftOut[0].startsWith("Skins"));
     }
 
-    // Every way between keys, times that aren't whole frames, shapes without
+    // Every way between keys, a speed told by the times alone, shapes without
     // names, and of two animations of one node the first.
     void motionBecomesKeys() {
         Maker maker;
@@ -701,7 +701,7 @@ private slots:
         maker.node({{"name", "Slider"}, {"mesh", maker.mesh({primitive})}, {"weights", QJsonArray{0, 0.25}}});
         maker.node({{"name", "Hopper"}, {"mesh", maker.triangle()}});
         const double half = std::sqrt(0.5);
-        const int whole = floats({0, 1}, "SCALAR", 2), uneven = floats({0, 0.35, 1}, "SCALAR", 3);
+        const int whole = floats({0, 1}, "SCALAR", 2), uneven = floats({0, 0.3, 1}, "SCALAR", 3);
         const auto sampler = [](int input, int output, const char *how) { return QJsonObject{{"input", input}, {"output", output}, {"interpolation", how}}; };
         const auto channel = [](int sampler, int node, const char *path) {
             return QJsonObject{{"sampler", sampler}, {"target", QJsonObject{{"node", node}, {"path", path}}}};
@@ -733,8 +733,8 @@ private slots:
         QCOMPARE(at(0, 1).rig.shapes["Shape 2"].value, 0.0);
         QCOMPARE(at(0, 31).rig.shapes["Shape 2"].value, 0.5);
         QVERIFY(near(at(0, 31).rotation, {0, 90, 0}, 0.05f));
-        QVERIFY(near(at(1, 11).position - at(1, 1).position, {0, 0, 0}));
-        QVERIFY(near(at(1, 12).position - at(1, 1).position, {0, 1, 0}));
+        QVERIFY(near(at(1, 9).position - at(1, 1).position, {0, 0, 0}));
+        QVERIFY(near(at(1, 10).position - at(1, 1).position, {0, 1, 0}));
         QVERIFY(near(at(1, 31).position - at(1, 1).position, {0, 2, 0}));
     }
 

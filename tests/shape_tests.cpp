@@ -229,7 +229,7 @@ private slots:
         backend.toggleSelected(id);
         QCOMPARE(backend.shapeToTake(backend.selectedIds()), named(backend, "Bent").id);
         QVERIFY(backend.takeShape());
-        QCOMPARE(weight(), 1.0);
+        QCOMPARE(named(backend, "Flat").rig.shapes.value("Bent").value, 1.0);
         QVERIFY(shapeNamed(named(backend, "Flat").mesh, "Bent"));
     }
 
