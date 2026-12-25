@@ -194,6 +194,44 @@ private slots:
         COMPARE_AT(evaluatedMesh(named(backend, "Twin")).vertices[3], 0, 1, -1, 1e-5f);
     }
 
+    // What the panel does: a drag of a slider is one step, and with keys sets one.
+    void weightsFromTheWindow() {
+        Backend backend;
+        startPlates(backend);
+        const int id = named(backend, "Flat").id;
+        const auto weight = [&] { return named(backend.objects(), "Flat").rig.shapes.value("up").value; };
+        for (double at : {0.2, 0.5, 0.8})
+            backend.previewShapeWeight(id, "up", at);
+        QCOMPARE(weight(), 0.8);
+        backend.commitMaterial();
+        QCOMPARE(weight(), 0.8);
+        backend.undo();
+        QCOMPARE(weight(), 0.0);
+        QVERIFY(backend.setShapeWeight(id, "up", 0.5));
+        QVERIFY(backend.insertKey("shape.up"));
+        backend.setCurrentFrame(10);
+        for (double at : {0.7, 1.0})
+            backend.previewShapeWeight(id, "up", at);
+        backend.commitMaterial();
+        const Track *track = trackFor(named(backend, "Flat").tracks, {Channel::Shape, "up"});
+        QVERIFY(track);
+        QCOMPARE(track->keys.size(), 2);
+        QCOMPARE(track->keys[1].value.x(), 1.0f);
+        QVERIFY(!backend.setShapeWeight(id, "gone", 1));
+        QVERIFY(backend.setFormula(id, "number.w", "0.25"));
+        QVERIFY(backend.removeShape(id, "up"));
+        QVERIFY(named(backend, "Flat").tracks.isEmpty());
+        // The form of the other one selected.
+        apply(backend, "[{'op':'add','kind':'mesh','name':'Bent','mesh':{'vertices':[[0,0,0],[1,0,0],[1,0,-1],[0,1,-1]],'faces':[[0,1,2,3]]}}]");
+        backend.select(named(backend, "Bent").id);
+        QCOMPARE(backend.shapeToTake(backend.selectedIds()), -1);
+        backend.toggleSelected(id);
+        QCOMPARE(backend.shapeToTake(backend.selectedIds()), named(backend, "Bent").id);
+        QVERIFY(backend.takeShape());
+        QCOMPARE(weight(), 1.0);
+        QVERIFY(shapeNamed(named(backend, "Flat").mesh, "Bent"));
+    }
+
     // The file gives back the very same numbers, however few or many move.
     void packedAndBack() {
         for (int side : {1, 5, 37}) {
