@@ -451,10 +451,12 @@ Remeshed remeshed(const PolyMesh &mesh, float size) {
     Remeshed result;
     const Extent extent(mesh);
     if (mesh.isEmpty() || !(extent.longest() > 0)) {
+        result.why = "open";
         result.error = "it has no shape to make anew";
         return result;
     }
     if (!(size > 0) || !std::isfinite(size)) {
+        result.why = "fine";
         result.error = "the size of a face must be above 0";
         return result;
     }
@@ -471,11 +473,13 @@ Remeshed remeshed(const PolyMesh &mesh, float size) {
         nodes *= double(box[i]) / double(size) + 4;
     if (faces > maxRemeshedFaces || nodes > maxRemeshGrid) {
         const double least = double(size) * std::max(std::sqrt(faces / maxRemeshedFaces), std::cbrt(nodes / maxRemeshGrid)) * 1.02;
+        result.why = "fine";
         result.error = QString("a size of %1 would make about %2 faces, and a remesh makes at most %3: the least size for it is %4")
                            .arg(numberText(size), QString::number(qint64(faces)), QString::number(maxRemeshedFaces), numberText(least));
         return result;
     }
     if (size > extent.longest() / 2) {
+        result.why = "coarse";
         result.error = QString("a size of %1 is too coarse for something %2 across: give at most %3")
                            .arg(numberText(size), numberText(extent.longest()), numberText(extent.longest() / 8));
         return result;
@@ -631,6 +635,7 @@ Remeshed remeshed(const PolyMesh &mesh, float size) {
             findCells();
     }
     if (cells.empty()) {
+        result.why = closed ? "coarse" : "open";
         result.error = closed ? QString("everything in it is thinner than a size of %1: give a smaller one").arg(numberText(size))
                               : QString("it is an open sheet with nothing inside, and a remesh needs a solid: close it, or give it a thickness first");
         return result;
@@ -795,10 +800,12 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
     Remeshed result;
     const Cut cut = cutUp(mesh);
     if (faces < 4) {
+        result.why = "few";
         result.error = "a mesh takes at least 4 faces";
         return result;
     }
     if (faces >= int(cut.triangles.size())) {
+        result.why = "few";
         result.error = QString("it is made of %1 triangles, which is no more than the %2 asked for").arg(cut.triangles.size()).arg(faces);
         return result;
     }

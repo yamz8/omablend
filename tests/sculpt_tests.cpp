@@ -291,6 +291,125 @@ private slots:
         QVERIFY(changed > 0 && changed < 40000);
     }
 
+    // Drawn a place at a time, as by hand, a stroke comes to what it is when all
+    // of it is given at once; and one that is given up leaves nothing.
+    void aStrokeDrawnBitByBitIsTheSame() {
+        const PolyMesh round = ball(60);
+        QVector<QVector3D> places;
+        QVector<float> pressure;
+        for (int i = 0; i < 30; ++i) {
+            // Back over itself at the end, and through the mirror's plane.
+            const float turn = i < 20 ? 0.09f * float(i) : 0.09f * float(38 - i);
+            places << QVector3D(std::sin(turn - 0.6f), 0.2f * std::sin(turn * 4), std::cos(turn - 0.6f)).normalized();
+            pressure << 0.3f + 0.7f * float(i) / 29;
+        }
+        for (int mirror : {0, 1, 7})
+            for (const QString &name : brushNames()) {
+                Brush brush;
+                QVERIFY(brushFromName(name, &brush));
+                Stroke stroke;
+                stroke.brush = brush;
+                stroke.radius = 0.25f;
+                stroke.amount = usualAmount(brush, stroke.radius);
+                stroke.falloff = usualFalloff(brush);
+                stroke.mirror = mirror;
+                Sculptor whole(round), drawn(round);
+                QVector<float> mask(round.vertices.size(), 0);
+                for (qsizetype i = 0; i < mask.size(); i += 7)
+                    mask[i] = 0.5f;
+                whole.setMask(mask);
+                drawn.setMask(mask);
+                const bool grab = brush == Brush::Grab;
+                const QVector<QVector3D> all = grab ? places.mid(0, 1) : places;
+                const QVector<float> pressed = mirror == 1 && !grab ? pressure : QVector<float>();
+
+                drawn.begin(stroke);
+                QVector<QVector3D> shown = drawn.shown();
+                std::vector<int> gone = drawn.extend(places.mid(5, 1), {}, {0, 1, 0});
+                QVERIFY(!gone.empty());
+                drawn.abandon();
+                QVERIFY(drawn.shown() == round.vertices);
+                QVERIFY(drawn.shownMask() == mask);
+
+                drawn.begin(stroke);
+                shown = drawn.shown();
+                for (int i = 1; i <= 30; ++i) {
+                    const auto changed = grab ? drawn.extend(all, {}, {0.01f * float(i), 0.01f * float(i), 0}) : drawn.extend(places.mid(0, i), pressed.mid(0, i));
+                    // What it says has moved is all that has.
+                    for (int vertex : changed)
+                        shown[vertex] = drawn.shown()[vertex];
+                    QVERIFY2(shown == drawn.shown(), qPrintable(name));
+                }
+                for (int vertex : drawn.finish())
+                    shown[vertex] = drawn.shown()[vertex];
+                QVERIFY(shown == drawn.shown());
+
+                stroke.points = whole.along(all, stroke.radius);
+                stroke.pressure = pressuresThrough(all, pressed, stroke.radius / 4);
+                stroke.move = grab ? QVector3D(0.01f * float(30), 0.01f * float(30), 0) : QVector3D();
+                QVERIFY(whole.apply(stroke).points > 0);
+                QVERIFY2(whole.mesh() == drawn.mesh(), qPrintable(QString("%1, mirror %2").arg(name).arg(mirror)));
+                QVERIFY(whole.mask() == drawn.mask());
+                QVERIFY2(whole.mesh() != round || whole.mask() != mask, qPrintable(QString("%1, mirror %2").arg(name).arg(mirror)));
+
+                // And the next goes on from it, after an undo too.
+                drawn.moveTo(round.vertices);
+                QVERIFY(drawn.mesh() == round);
+                QCOMPARE(drawn.nearest({0, 0, 2}).at, Sculptor(round).nearest({0, 0, 2}).at);
+            }
+    }
+
+    // Pressed half as hard, half as high.
+    void pressureSaysHowMuch() {
+        Stroke stroke = strokeOf(Brush::Draw, {{-0.5f, 0, 0}, {0.5f, 0, 0}}, 0.2f, 0.1f);
+        stroke.pressure = {0, 1};
+        Sculptor sculptor(sheet(100));
+        QVERIFY(sculptor.apply(stroke).ok());
+        const auto height = [&](int x) { return sculptor.mesh().vertices[50 * 101 + x].y(); };
+        QVERIFY2(std::abs(height(50) - 0.05f) < 1e-4f && std::abs(height(75) - 0.1f) < 1e-4f && std::abs(height(25)) < 1e-4f,
+                 qPrintable(QString("%1 %2 %3").arg(height(25)).arg(height(50)).arg(height(75))));
+
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball'}, {'op': 'remesh', 'object': 'Ball', 'size': 0.03}]"), QString());
+        const char *line = "[{'op': 'sculpt', 'object': 'Ball', 'strokes': [{'brush': 'draw', 'radius': 0.2, 'at': [['front', 0, 0], ['front', 0.1, 0]], 'pressure': ";
+        QVERIFY(run(backend, QByteArray(line) + "[1]}]}]").contains("one for each place"));
+        QVERIFY(run(backend, QByteArray(line) + "[1, 2]}]}]").contains("0 to 1"));
+        QCOMPARE(run(backend, QByteArray(line) + "[1, 0.2]}]}]"), QString());
+    }
+
+    // While it is drawn each step costs only what the end of the line reaches.
+    void drawingOnAMillionPointsIsQuick() {
+        Sculptor sculptor(ball(707));
+        for (const QString &name : brushNames()) {
+            Stroke stroke;
+            brushFromName(name, &stroke.brush);
+            stroke.radius = 0.2f;
+            stroke.amount = usualAmount(stroke.brush, stroke.radius);
+            stroke.falloff = usualFalloff(stroke.brush);
+            QElapsedTimer timer;
+            timer.start();
+            sculptor.begin(stroke);
+            const double begun = double(timer.nsecsElapsed()) / 1e6;
+            std::vector<double> took;
+            QVector<QVector3D> places;
+            size_t reached = 0;
+            for (int i = 0; i < 40; ++i) {
+                const float turn = 0.04f * float(i);
+                places << QVector3D(std::sin(turn - 0.6f), 0.3f, std::cos(turn - 0.6f)).normalized();
+                timer.restart();
+                reached = std::max(reached, sculptor.extend(stroke.brush == Brush::Grab ? places.mid(0, 1) : places, {}, {0, 0.01f * float(i + 1), 0}).size());
+                took.push_back(double(timer.nsecsElapsed()) / 1e6);
+            }
+            timer.restart();
+            sculptor.finish();
+            const double finished = double(timer.nsecsElapsed()) / 1e6;
+            std::sort(took.begin(), took.end());
+            qInfo("%-8s begins in %.1f ms, a step that moves up to %zu points %.1f ms, at worst %.1f, ends in %.1f", qPrintable(name), begun, reached,
+                  took[took.size() / 2], took.back(), finished);
+            QVERIFY2(took[took.size() / 2] < (stroke.brush == Brush::Smooth ? 250 : 50) * slower, qPrintable(name));
+        }
+    }
+
     // Every shape comes out as quads alone, closed, and as large as it was.
     void aRemeshIsEvenAndClosed() {
         for (const QString &kind : meshKinds()) {

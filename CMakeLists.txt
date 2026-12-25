@@ -109,6 +109,10 @@ add_executable(window_tests tests/window_tests.cpp src/resources.qrc)
 target_link_libraries(window_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME window_tests COMMAND window_tests)
 set_tests_properties(window_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+add_executable(brushes_tests tests/brushes_tests.cpp src/resources.qrc)
+target_link_libraries(brushes_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME brushes_tests COMMAND brushes_tests)
+set_tests_properties(brushes_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # The environment: its field, the probes baked for a sky or an image and
 # their cache, and the field through edit, describe and the window.

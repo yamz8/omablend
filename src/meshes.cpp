@@ -587,6 +587,7 @@ void LiveSurface::build(const PolyMesh &mesh, Shading shading, const QVector<QVe
     });
     m_firstOf.assign(size_t(mesh.vertices.size()), -1);
     m_nextOf.assign(size_t(m_drawn.positions.size()), -1);
+    m_vertexOf.assign(size_t(m_drawn.positions.size()), 0);
     for (qsizetype f = 0; f < faceCount; ++f) {
         const Face face = mesh.faces[f];
         for (qsizetype c = 0; c < face.size(); ++c) {
@@ -597,6 +598,7 @@ void LiveSurface::build(const PolyMesh &mesh, Shading shading, const QVector<QVe
             while (*link >= 0 && *link != position)
                 link = &m_nextOf[size_t(*link)];
             *link = position;
+            m_vertexOf[size_t(position)] = face[c];
         }
     }
     m_built = true;
@@ -645,6 +647,16 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QV
         return false;
     }
     m_mesh = mesh;
+    advance(moved);
+    return true;
+}
+
+// Once m_mesh has these vertices where they have moved to.
+void LiveSurface::advance(const std::vector<int> &moved) {
+    m_changed.clear();
+    m_changedTriangles.clear();
+    const PolyMesh &mesh = m_mesh;
+    const QVector<QVector2D> &uvs = m_uvs;
     const auto once = [](std::vector<int> *numbers) {
         std::sort(numbers->begin(), numbers->end());
         numbers->erase(std::unique(numbers->begin(), numbers->end()), numbers->end());
@@ -672,7 +684,7 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QV
     // Every corner at those faces' vertices, on whichever face, has another
     // normal. The positions a vertex has are given out again, with more made
     // when its corners now part in more ways.
-    const float limit = sharingLimit(shading);
+    const float limit = sharingLimit(m_shading);
     QVarLengthArray<Corner, 32> corners;
     QVarLengthArray<int, 32> given;
     const bool textured = !uvs.isEmpty();
@@ -717,6 +729,7 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QV
                         m_drawn.binormals << QVector3D();
                     }
                     m_nextOf.push_back(-1);
+                    m_vertexOf.push_back(v);
                     (last < 0 ? m_firstOf[size_t(v)] : m_nextOf[size_t(last)]) = chosen;
                 }
                 if (textured)
@@ -749,5 +762,4 @@ bool LiveSurface::update(const PolyMesh &mesh, Shading shading, const QVector<QV
     // Last, when every triangle has its corners.
     for (const auto &[vertex, position] : turned)
         setTangent(vertex, position, *around);
-    return true;
 }

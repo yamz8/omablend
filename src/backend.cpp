@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "texcoords.h"
 
 #include <QFileInfo>
 #include <QMap>
@@ -451,8 +452,12 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ColorRole: return object.color;
     case SelectedRole: return m_selected.contains(object.id);
     // One that is cut is so by what is where the frame has it, and one with
-    // shapes shows as much of each as the frame says.
-    case MeshRole: return QVariant::fromValue(evaluatedMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
+    // shapes shows as much of each as the frame says. Under the brushes it is
+    // the shape they work on, with nothing made of it.
+    case MeshRole:
+        if (object.id == sculptId())
+            return QVariant::fromValue(sculptMesh());
+        return QVariant::fromValue(evaluatedMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case OutlinedRole: return object.outlined;
@@ -474,8 +479,12 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case BoneLengthRole: return object.length;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
     case ParentRole: return parentOf(object.id);
-    case TextureRole: return textureMap(object.material.texture);
-    case PartsRole: return wornMap(object);
+    // One that is laid by the shape would slide about under the brush.
+    case TextureRole:
+        if (object.id == sculptId() && !laidByItsOwn(m_objects[index.row()].mesh, object.material.texture.fit))
+            return QVariantMap();
+        return textureMap(object.material.texture);
+    case PartsRole: return object.id == sculptId() ? QVariantList() : wornMap(object);
     case ParentNameRole: {
         const int row = rowOf(object.parent);
         return row < 0 ? QString() : m_objects[row].name;

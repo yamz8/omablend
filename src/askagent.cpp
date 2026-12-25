@@ -28,6 +28,8 @@ QString agentPrompt(const Backend &backend, const QString &request) {
         about += QString(" I am editing the points of its curve, %1 of %2 selected.")
                      .arg(backend.curve().value("chosen").toInt())
                      .arg(curve->points.size());
+    } else if (backend.sculpting()) {
+        about += " I am sculpting it with brushes.";
     } else if (backend.editing()) {
         const ElementSelection &elements = backend.elements();
         about += QString(" I am editing its mesh, with %1 vertices, %2 edges and %3 faces selected.")

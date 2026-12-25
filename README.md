@@ -78,9 +78,10 @@ It does:
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
-- Sculpting for agents, in `omablend edit`: strokes that draw, crease, smooth,
-  flatten and roughen, a remesh to even quads, and a simplify to fewer faces.
-  The window has no brushes yet.
+- Sculpting with brushes that draw, inflate, crease, grab, smooth, flatten,
+  pinch, roughen and mask, mirrored if you like and by a pen's pressure; a remesh
+  to even quads, and a simplify to fewer faces. An agent draws the same strokes
+  in `omablend edit`.
 - Bones that bend a mesh, with the weights found for you; poses with keys, and
   feet and hands that stay where they are planted. Characters come in from glTF
   and go out to it.
@@ -287,6 +288,7 @@ edit mode, which holds the frame still.
 | `Delete` | Remove the selection |
 | `↓` / `↑` | Select the next / previous object |
 | `Tab` | Edit the active object's mesh |
+| `Ctrl+Tab` | Sculpt the active object with brushes |
 | `F2` | Rename the active object |
 | Click / Shift+click | Select an object / add or remove one |
 | Drag / Shift+drag | Select / add what a box takes in |
@@ -379,6 +381,36 @@ edit mode, which holds the frame still.
 | `Ctrl+R` | Cut a loop across the edge under the pointer (`↑` `↓`, the wheel or a number say how many) |
 | `W` | Subdivide the selected faces |
 | `X`, `Delete` | Delete the selection |
+
+### Sculpt mode
+
+`Ctrl+Tab`, the brush on the toolbar or the menu. The circle on the surface is
+what the brush reaches; beside the object a drag turns the view. The panel has the
+brush's size and strength, the axes it works across, and a remesh and a simplify,
+each with a number: a brush only moves the points there are, so a shape as coarse
+as a new cube is remeshed first. While you sculpt an object its modifiers are
+hidden, and one with bones is as it is before they move it. One with shapes asks in
+the panel which to sculpt: strokes go into that alone, or into the mesh they all
+start from. A stroke is one undo step.
+
+| Key | Does |
+| --- | --- |
+| Drag | Draw with the brush |
+| `Ctrl`+drag | The brush turned round: carve in |
+| `Shift`+drag | Smooth it out |
+| `F` | Change the brush's size: move, then click, or `Esc` |
+| `Shift+F` | Change its strength |
+| `X` | Draw |
+| `I` | Inflate |
+| `Shift+C` | Crease |
+| `G` | Grab |
+| `S` | Smooth |
+| `Shift+T` | Flatten |
+| `P` | Pinch |
+| `R` | Rough |
+| `M` | Mask: hold it still for the other brushes |
+| `Esc` | Take back the stroke being drawn |
+| `Tab`, `Ctrl+Tab` | Back to object mode |
 
 ### Editing a curve
 

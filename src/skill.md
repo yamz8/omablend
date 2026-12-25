@@ -1440,6 +1440,8 @@ to a point in the scene. A list of places is a smooth line through them.
   with `"at": "all"`, and `mask` holds places still for later strokes (amount
   -1 takes it off).
 - `"mirror": "x"` does both sides alike, for faces and animals.
+- `"pressure": [0.2, 1, 0.4]`, one for each place, thins a stroke out as a pen
+  does.
 
 ```json
 [{"op": "add", "kind": "sphere", "name": "Rock", "scale": [1.6, 1.1, 1.3]},

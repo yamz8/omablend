@@ -4,7 +4,8 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The one menu: the scene's file, its pictures, undo and the window's own
-// things, each with its key beside it. Like the toolbar it runs the key's own
+// things, each with its key beside it; and, where the toolbar is too narrow for
+// them all, the brushes of sculpt mode in another of these. Like the toolbar it runs the key's own
 // Shortcut, so nothing here can come to differ from what the key does.
 Popup {
     id: menu
