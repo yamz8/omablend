@@ -286,9 +286,9 @@ struct Worn {
 };
 
 // Makes looks of the .mtl's entries, with the images beside it.
-class Looks {
+class MtlLooks {
 public:
-    Looks(QHash<QString, MtlEntry> entries, qint64 limit) : m_entries(std::move(entries)), m_limit(limit) {}
+    MtlLooks(QHash<QString, MtlEntry> entries, qint64 limit) : m_entries(std::move(entries)), m_limit(limit) {}
     const Worn &worn(const QString &name);
 
     ImageStore images;
@@ -311,7 +311,7 @@ private:
 
 // Only an image beside the .mtl, or in a folder below it, as readFbx() has it:
 // a file from elsewhere may not name the user's other files.
-bool Looks::bytesOf(const MapLine &map, const MtlEntry &entry, QByteArray *out) {
+bool MtlLooks::bytesOf(const MapLine &map, const MtlEntry &entry, QByteArray *out) {
     const QString clean = QDir::cleanPath(QString(map.name).replace('\\', '/')), last = clean.section('/', -1);
     if (map.name.contains(QChar(0)) || last.isEmpty() || last == "." || last == "..") {
         gone(map.name, "it names no file");
@@ -347,7 +347,7 @@ bool Looks::bytesOf(const MapLine &map, const MtlEntry &entry, QByteArray *out) 
     return false;
 }
 
-void Looks::readTextures(const MtlEntry &entry, Worn *worn) {
+void MtlLooks::readTextures(const MtlEntry &entry, Worn *worn) {
     SceneTexture texture;
     bool laid = false;
     // One image is laid like another, or not at all.
@@ -400,7 +400,7 @@ void Looks::readTextures(const MtlEntry &entry, Worn *worn) {
         noteTexture(&maps, kind);
 }
 
-const Worn &Looks::worn(const QString &name) {
+const Worn &MtlLooks::worn(const QString &name) {
     if (const auto found = m_worn.constFind(name); found != m_worn.constEnd())
         return *found;
     Worn made;
@@ -661,7 +661,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     for (const QString &library : std::as_const(libraries))
         if (!readMaterials(folder.filePath(library), limit, &listed, &entries) && named)
             noteTexture(&unread, library.left(60));
-    Looks looksOf(std::move(entries), limit);
+    MtlLooks looksOf(std::move(entries), limit);
     bool edges = false, unlaid = false;
 
     QHash<QString, int> listedAt;
