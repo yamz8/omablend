@@ -7,10 +7,39 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  # Merging a pull request that was up to date gives main the very files that pull request was tested with. A run that passes leaves a note named after its files' tree, and a push whose tree has one isn't tested again. Anything unsure, such as a failed lookup, is tested.
+  seen:
+    name: Look for a run that passed these files
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=false
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) || tree=
+          if [ -n "$tree" ]; then
+            for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$tree" --jq '.artifacts[] | select(.expired | not) | .workflow_run.id'); do
+              if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path + " " + .conclusion')" = ".github/workflows/test.yml success" ]; then
+                echo "These files passed in https://github.com/$GITHUB_REPOSITORY/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
+                passed=true
+                break
+              fi
+            done
+          fi
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   test:
     name: Build and test
+    needs: seen
+    if: ${{ !cancelled() && needs.seen.outputs.passed != 'true' }}
     runs-on: ubuntu-latest
     # The app ships as an Arch package built against Arch's Qt, so it's tested there.
     container: archlinux:latest
@@ -51,5 +80,18 @@ jobs:
         run: su tester -c bin/build
 
       - name: Test
+        # As many suites at once as the machine has processors: each has its own program and its own temporary folders.
         # OMABLEND_TEST_GPU makes a picture that can't be drawn a failure, where it would otherwise be skipped.
-        run: su tester -c 'LANG=en_US.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 OMABLEND_TEST_GPU=1 xvfb-run -a dbus-run-session -- bin/test'
+        run: su tester -c 'LANG=en_US.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 OMABLEND_TEST_GPU=1 xvfb-run -a dbus-run-session -- bin/test -j"$(nproc)"'
+
+      - name: Note which files passed
+        id: note
+        run: |
+          echo "tree=$(git -c safe.directory='*' rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/passed"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passed-${{ steps.note.outputs.tree }}
+          path: ${{ runner.temp }}/passed
+          overwrite: true
