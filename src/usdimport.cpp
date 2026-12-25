@@ -825,6 +825,10 @@ bool Reader::spread(int prim, const QByteArray &name, int width, qint64 points, 
     QByteArray how = m_scene.interpolationOf(prim, name);
     if (how.isEmpty())
         how = "constant";
+    // Of any other word it can't be known how many values there should be.
+    static const QSet<QByteArray> ways{"constant", "uniform", "vertex", "varying", "faceVarying"};
+    if (!ways.contains(how))
+        return true;
     const qint64 wanted = how == "constant" ? 1 : how == "uniform" ? faces : how == "faceVarying" ? corners : points;
     *on = how == "constant" || how == "vertex" || how == "varying" ? AttributeOn::Point : how == "uniform" ? AttributeOn::Face : AttributeOn::Corner;
     // One for all of it is laid out for each point all the same.

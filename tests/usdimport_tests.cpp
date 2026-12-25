@@ -560,6 +560,19 @@ private slots:
         QCOMPARE(model.leftOut, QStringList());
     }
 
+    // It was counted by points and then read by corners, past its end.
+    void unknownInterpolation() {
+        const ObjImport model = import(upright + "def Mesh \"Two\" {\n int[] faceVertexCounts = [4, 4]\n int[] faceVertexIndices = [0, 1, 4, 5, 1, 2, 3, 4]\n"
+            "point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (2, 0, 1), (1, 0, 1), (0, 0, 1)]\n"
+            "texCoord2f[] primvars:st = [(0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (0, 1)] (interpolation = \"sideways\")\n"
+            "float[] primvars:wear = [0, 1, 2, 3, 4, 5] (interpolation = \"sideways\")\n}\n");
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        QCOMPARE(model.objects.size(), 1);
+        QVERIFY(!attributeNamed(model.objects[0].mesh, uvName));
+        QVERIFY(!attributeNamed(model.objects[0].mesh, "wear"));
+        QVERIFY2(says(model, "wear"), qPrintable(model.leftOut.join('\n')));
+    }
+
     void transforms_data() {
         QTest::addColumn<QByteArray>("ops");
         QTest::addColumn<QVector3D>("place"); // Of the corner at 1, 0, 1.
