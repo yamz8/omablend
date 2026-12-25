@@ -153,6 +153,13 @@ add_executable(materials_tests tests/materials_tests.cpp)
 target_link_libraries(materials_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME materials_tests COMMAND materials_tests)
 set_tests_properties(materials_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+# Motion blur in traced renders, against the mean of many stills.
+add_executable(motionblur_tests tests/motionblur_tests.cpp)
+target_link_libraries(motionblur_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(motionblur_tests omablend)
+add_test(NAME motionblur_tests COMMAND motionblur_tests)
+set_tests_properties(motionblur_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 add_executable(wornrecipe_tests tests/wornrecipe_tests.cpp)
 target_link_libraries(wornrecipe_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME wornrecipe_tests COMMAND wornrecipe_tests)

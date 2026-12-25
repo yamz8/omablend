@@ -679,6 +679,31 @@ settled. `look` never blurs. `focus` and `blur` can be keyed like `fov`, for
 a focus pull: `{"op": "key", "object": "Camera", "channel": "focus", "keys":
 [{"frame": 1, "value": 2.5}, {"frame": 48, "value": 9}]}`.
 
+#### Motion blur
+
+`{"op": "scene", "shutter": 0.5}` has a traced render smear what moves, as a
+camera does. `shutter` is the share of a frame it is open, 0 (the default, no
+blur) to 1, half of it before the frame and half after; 0.5 is what film uses.
+Set it for a scene with animation that is to be rendered with `--traced`:
+
+- Things that move, turn, change size, go with a parent, a formula or a path are
+  all blurred along the way they really go, a wheel round its arc. So are lamps
+  and what glows, with their light, and a camera that moves, turns, zooms or
+  changes focus, together with its depth of field.
+- What jumps isn't smeared: at `constant` keys, `visible` keys and cuts between
+  cameras the frame has only what is there from that frame on.
+- Colours, materials, a light's strength, and shapes that change (a Boolean
+  whose cutter moves, a recipe with a formula) are those of the frame itself.
+  An image that repeats is stretched with a thing that grows meanwhile.
+- **Only `--traced` shows it.** A plain render draws a still and says so in its
+  `warnings`; the window's traced view shows stills too. `look` never blurs.
+- It takes more samples to be as clean where much is smeared: give `--samples
+  256` or more. With `--passes`, light, albedo and normal are blurred; `depth`,
+  `position` and the ids are those of the frame itself, which the smear reaches
+  beyond.
+- A very bright glowing thing leaves a paler streak than on film, as no path
+  counts for more than a few times white.
+
 ### Animation
 
 Objects can be animated with keyframes. The scene's frame range and speed
@@ -883,7 +908,8 @@ and says `Indoors:`), preview with `--traced --seconds 5 --size 640x360`, and fi
 with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
 times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
-exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
+exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
+and `"shutter"` in that when the scene has motion blur.
 
 **What is that in the picture?** Add `--passes` to a traced render and it
 writes `out.exr` beside `out.png`; then ask by pixel, from the top left:
@@ -1156,8 +1182,8 @@ positions in scene units, Y up; angles in degrees):
 - `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:
   all of them, keeping one frame's pose.
 - `scene`: the render's size and background, `exposure`, `view` and
-  `whiteBalance` (see "The picture"; none can be keyed), the `camera` renders come from, the
-  frame range, and the whole `environment`.
+  `whiteBalance` (see "The picture") and `shutter` (see "Motion blur"; none can be
+  keyed), the `camera` renders come from, the frame range, and the whole `environment`.
 
 Values go in exactly as given. A channel that has keys needs `"frame": n`,
 which sets a key there, or `"rest": true`, which changes the value under the

@@ -34,6 +34,9 @@ struct SceneCopy {
         // Its place in the list it came from, and who it is.
         int row = -1;
         QString name, key, materialId;
+        // Where it is at evenly spread times while the shutter is open, for
+        // what moves then (see pathmotion.h), and empty for what doesn't.
+        QVector<QMatrix4x4> during;
     };
     struct Lamp {
         QString kind;
@@ -42,6 +45,13 @@ struct SceneCopy {
         float strength = 1, spotAngle = 45;
         bool castsShadow = true;
         LightPanel panel;
+        int row = -1;
+        struct Step {
+            QVector3D position;
+            QQuaternion rotation;
+            bool operator==(const Step &other) const { return position == other.position && rotation == other.rotation; }
+        };
+        QVector<Step> during; // As a body's.
     };
     QVector<Body> bodies;
     QVector<Lamp> lamps;
@@ -69,6 +79,9 @@ struct Eye {
     // The part of the picture that is drawn, as shares of it (see
     // pictureregion.h).
     QRectF region{0, 0, 1, 1};
+    // The eye at evenly spread times while the shutter is open, where it moves
+    // or its lens changes (see pathmotion.h). Their regions don't count.
+    QVector<Eye> during = {};
 
     static Eye of(const SceneObject &camera, const QVector<SceneObject> &shown);
 };

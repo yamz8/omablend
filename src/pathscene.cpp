@@ -20,7 +20,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
         if (!object.visible)
             continue;
         if (object.isLight()) {
-            copy.lamps << Lamp{object.kind, object.color, object.position, object.rotation, object.strength, object.spotAngle, object.castsShadow, object.panel};
+            copy.lamps << Lamp{object.kind, object.color, object.position, object.rotation, object.strength, object.spotAngle, object.castsShadow, object.panel, int(row), {}};
             continue;
         }
         if (!object.hasMesh())
@@ -54,17 +54,17 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
     return environment == other.environment && studioKey == other.studioKey
         && std::equal(lamps.cbegin(), lamps.cend(), other.lamps.cbegin(), other.lamps.cend(), [](const Lamp &a, const Lamp &b) {
                return a.kind == b.kind && a.color == b.color && a.position == b.position && a.rotation == b.rotation && a.strength == b.strength
-                   && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel;
+                   && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel && a.during == b.during;
            })
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
-                   && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.mesh == b.mesh;
+                   && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh;
            });
 }
 
 Eye Eye::of(const SceneObject &camera, const QVector<SceneObject> &shown) {
     return {camera.position, QQuaternion::fromEulerAngles(camera.rotation), camera.fieldOfView, camera.blur,
-            camera.blur > 0 ? float(focusOf(shown, camera)) : 0, {0, 0, 1, 1}};
+            camera.blur > 0 ? float(focusOf(shown, camera)) : 0, {0, 0, 1, 1}, {}};
 }
 
 } // namespace PathTrace

@@ -32,6 +32,7 @@
 #include "shownscene.h"
 #include "stlexport.h"
 #include "exposure.h"
+#include "pathmotion.h"
 #include "offscreenrender.h"
 #include "pathtrace.h"
 #include "pictureregion.h"
@@ -304,7 +305,8 @@ int check(const QStringList &arguments) {
                                       {"transparent", backend.renderTransparent()},
                                       {"exposure", backend.renderSettings().view.exposure},
                                       {"view", viewName(backend.renderSettings().view.filmic)},
-                                      {"whiteBalance", backend.renderSettings().view.whiteBalance}}},
+                                      {"whiteBalance", backend.renderSettings().view.whiteBalance},
+                                      {"shutter", backend.shutter()}}},
                {"animation", QJsonObject{{"first", timing.first},
                                          {"last", timing.last},
                                          {"fps", timing.fps},
@@ -331,6 +333,8 @@ int check(const QStringList &arguments) {
             print(stdout, QString("  warning: the environment's image %1 is %2; renders are lit by the studio "
                                   "instead.").arg(environment.image, problem));
     }
+    if (backend.shutter() > 0)
+        print(stdout, QString("  shutter: open for %1 of a frame, which traced renders blur what moves over").arg(backend.shutter()));
     // Only a scene with animation, or a range of its own, says so.
     if (animatedObjects > 0 || timing != Timing())
         print(stdout, QString("  animation: frames %1-%2 at %3 fps, %4 animated, %5")
@@ -769,7 +773,8 @@ int render(const QStringList &arguments) {
                     "--traced follows light through the scene instead: it bounces between surfaces, glowing objects "
                     "light what is near them, shadows soften and metal reflects the scene. It needs no GPU and no "
                     "display, only time: --samples says how many paths each pixel takes (128 unless given; four "
-                    "times as many halve the grain) and --seconds stops a picture there with what it has. The "
+                    "times as many halve the grain) and --seconds stops a picture there with what it has. What moves is "
+                    "blurred where the scene has a shutter ({\"op\": \"scene\", \"shutter\": 0.5}). The "
                     "grain left is cleaned away unless --no-denoise. --passes writes what each pixel shows as well, to "
                     "an OpenEXR file beside the picture (shot.exr for shot.png, shot-0001.exr for each frame): the light "
                     "before it is fitted to a picture (R G B A), albedo, normal, position, depth, and the objectId "
@@ -952,18 +957,23 @@ int render(const QStringList &arguments) {
     trace.view = backend.renderSettings().view;
     trace.autoExposure = autoExposure;
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
+    const QString shutterNote = traced || backend.shutter() <= 0 || !isAnimated(stored)
+                                    ? QString()
+                                    : QString("Motion blur: the scene's shutter, open for %1 of a frame, shows only with --traced.").arg(backend.shutter());
     // The scene as it shows now, traced.
     const auto drawTraced = [&](bool tell) {
         const QVector<SceneObject> objects = backend.objects();
         SceneObject eye;
-        for (const SceneObject &object : objects)
-            if (object.id == backend.activeCameraId())
-                eye = object;
+        int eyeRow = -1;
+        for (int row = 0; row < objects.size(); ++row)
+            if (objects[row].id == backend.activeCameraId())
+                eye = objects[row], eyeRow = row;
         QElapsedTimer sinceTold, all;
         sinceTold.start();
         all.start();
         PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
-        const PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
+        PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
+        PathTrace::addMotion(&copy, &from, stored, eyeRow, backend.currentFrame(), backend.shutter());
         if (trace.autoExposure && inPart) {
             // What suits the whole picture, or its parts would not go
             // together: a small one of it, quickly made, tells.
@@ -1121,8 +1131,12 @@ int render(const QStringList &arguments) {
                 result.insert("pattern", QFileInfo(output).absoluteFilePath());
             if (trace.passes)
                 result.insert("passes", QJsonArray::fromStringList(passesWritten));
-            if (!layersNote.isEmpty())
-                result.insert("warnings", QJsonArray{layersNote});
+            QJsonArray warnings;
+            for (const QString &note : {layersNote, shutterNote})
+                if (!note.isEmpty())
+                    warnings << note;
+            if (!warnings.isEmpty())
+                result.insert("warnings", warnings);
             if (inPart) {
                 result.insert("region", regionJson(region));
                 result.insert("detail", times);
@@ -1150,7 +1164,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote})
+        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, shutterNote})
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1238,11 +1252,15 @@ int render(const QStringList &arguments) {
                            {"lights", lightsNow().join(" and ")},
                            {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
                            {"exposure", exposure.toJson()}};
-        if (traced)
-            result.insert("traced", QJsonObject{{"samples", tracedResult.samples},
-                                                {"seconds", std::round(tracedResult.seconds * 10) / 10},
-                                                {"noise", std::round(tracedResult.noise * 10000) / 10000},
-                                                {"denoised", tracedResult.denoised}});
+        if (traced) {
+            QJsonObject how{{"samples", tracedResult.samples},
+                            {"seconds", std::round(tracedResult.seconds * 10) / 10},
+                            {"noise", std::round(tracedResult.noise * 10000) / 10000},
+                            {"denoised", tracedResult.denoised}};
+            if (backend.shutter() > 0)
+                how.insert("shutter", backend.shutter());
+            result.insert("traced", how);
+        }
         if (trace.passes) {
             const QString exr = QFileInfo(passesPath).absoluteFilePath();
             QJsonObject passes = tracedResult.passes.toJson();
@@ -1263,7 +1281,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, roomNote, layersNote})
+        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote})
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1295,6 +1313,8 @@ int render(const QStringList &arguments) {
             print(stdout, cutsNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);
+        if (!shutterNote.isEmpty())
+            print(stdout, shutterNote);
     }
     return 0;
 }
