@@ -262,11 +262,15 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += "  numbers " + named(o.value("numbers").toObject());
         if (const QJsonObject shapes = o.value("shapes").toObject(); !shapes.isEmpty()) {
             QStringList said;
+            // Of many, as cloth has one for every frame, only those that show.
+            const bool many = shapes.size() > 12;
             for (auto it = shapes.begin(); it != shapes.end(); ++it) {
                 const QJsonObject one = it.value().toObject();
+                if (many && one.value("weight").toDouble() == 0 && !one.contains("formula"))
+                    continue;
                 said << it.key() + ' ' + QString::number(one.value("weight").toDouble()) + (one.contains("formula") ? " = " + one.value("formula").toString() : QString());
             }
-            line += "  shapes " + said.join(", ");
+            line += (many ? QString("  %1 shapes, showing ").arg(shapes.size()) : QString("  shapes ")) + (said.isEmpty() ? QString("none") : said.join(", "));
         }
         if (o.contains("drives"))
             line += "  driven " + named(o.value("drives").toObject());
@@ -274,8 +278,15 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += "  TROUBLE " + wrong.toString();
         if (o.value("animated").toBool()) {
             QStringList frames;
-            for (const QJsonValue &f : o.value("keyFrames").toArray())
-                frames << QString::number(f.toInt());
+            // Keys on every frame, as cloth has, are a stretch.
+            const QJsonArray keyed = o.value("keyFrames").toArray();
+            for (qsizetype first = 0, last; first < keyed.size(); first = last + 1) {
+                for (last = first; last + 1 < keyed.size() && keyed[last + 1].toInt() == keyed[last].toInt() + 1;)
+                    ++last;
+                if (last - first < 3)
+                    last = first;
+                frames << (last > first ? QString("%1-%2").arg(keyed[first].toInt()).arg(keyed[last].toInt()) : QString::number(keyed[first].toInt()));
+            }
             line += frames.isEmpty() ? QString("  moves with its parent") : "  keys at " + frames.join(", ");
             QStringList eases;
             for (const QJsonValue &track : o.value("tracks").toArray())
