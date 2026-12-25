@@ -204,7 +204,8 @@ private:
         const auto curve = [&](int id, int layer, int of, const char *what, const char *channel, const QByteArray &values) {
             fbx.objects += "AnimationCurveNode: " + QByteArray::number(id) + ", \"AnimCurveNode::T\", \"\" {\nProperties70: {\n" + number(channel, 0) + "}\n}\n"
                 "AnimationCurve: " + QByteArray::number(id + 1) + ", \"AnimCurve::\", \"\" {\nDefault: 0\nKeyVer: 4008\n" + Fbx::list("KeyTime", "0,46186158000")
-                + Fbx::list("KeyValueFloat", values) + "}\n";
+                + Fbx::list("KeyValueFloat", values) + Fbx::list("KeyAttrFlags", "4") + Fbx::list("KeyAttrDataFloat", "0,0,0,0")
+                + Fbx::list("KeyAttrRefCount", "2") + "}\n";
             fbx.connect(id, layer);
             fbx.connect(id, of, what);
             fbx.connect(id + 1, id, channel);
@@ -791,7 +792,8 @@ private slots:
         fbx.connect(53, 52, "d|X");
         const ObjImport model = import(fbx);
         QVERIFY(model.ok());
-        // The bone, and the square that no cluster with a place holds.
+        // Its curve lacks what every key must say, which is no reason to refuse the rest.
+        QVERIFY(says(model, "Animation was left out"));
         QCOMPARE(model.objects.size(), 2);
         QCOMPARE(model.objects[0].position, QVector3D());
     }

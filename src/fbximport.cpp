@@ -214,7 +214,7 @@ private:
         QStringList maps;
         QStringList crowded; // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
-        bool colors = false, skins = false, morphs = false, caches = false, between = false, animation = false, longMotion = false, lines = false, curves = false,
+        bool colors = false, skins = false, morphs = false, caches = false, between = false, broken = false, animation = false, longMotion = false, lines = false, curves = false,
              orthographic = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
         QStringList clips;
         QString clip; // The motion taken, where there were others.
@@ -241,6 +241,16 @@ bool Reader::load(const QByteArray &file) {
     m_scene.reset(ufbx_load_memory(file.constData(), size_t(file.size()), &options, &failure));
     if (m_scene)
         return true;
+    // One key that makes no sense has all of the file refused, and the shapes
+    // may be whole all the same.
+    if (failure.type == UFBX_ERROR_UNKNOWN) {
+        options.ignore_animation = true;
+        m_scene.reset(ufbx_load_memory(file.constData(), size_t(file.size()), &options, &failure));
+        if (m_scene) {
+            m_left.broken = true;
+            return true;
+        }
+    }
     switch (failure.type) {
     case UFBX_ERROR_EMPTY_FILE:
     case UFBX_ERROR_UNRECOGNIZED_FILE_FORMAT: return refuse("it isn't an FBX file.");
@@ -373,6 +383,8 @@ bool Reader::findBones() {
 // What the file has move: where each object is at every frame, as keys. A file may
 // have many animations, and the one it opens with is taken.
 bool Reader::readMotion() {
+    if (m_left.broken)
+        return true;
     const ufbx_anim_stack *taken = nullptr;
     const auto moves = [](const ufbx_anim_stack *stack) {
         return std::any_of(stack->layers.begin(), stack->layers.end(), [](const ufbx_anim_layer *layer) { return layer->anim_props.count > 0; });
@@ -385,14 +397,30 @@ bool Reader::readMotion() {
     // Whose place, or whose shapes, have keys.
     std::vector<bool> placed(m_scene->nodes.count, false);
     bool any = false, shaped = false;
+    double begin = taken->time_begin, end = taken->time_end;
+    // Not every file says how long it is, and then its keys do.
+    const bool told = end > begin;
+    if (!told)
+        begin = std::numeric_limits<double>::infinity(), end = -begin;
     for (const ufbx_anim_layer *layer : taken->layers)
         for (const ufbx_anim_prop &prop : layer->anim_props) {
             const QString what = text(prop.prop_name);
+            bool changes = false;
+            for (const ufbx_anim_curve *curve : prop.anim_value->curves) {
+                if (!curve || curve->keyframes.count == 0)
+                    continue;
+                const ufbx_keyframe &first = curve->keyframes.data[0];
+                changes = changes || std::any_of(curve->keyframes.begin(), curve->keyframes.end(), [&](const ufbx_keyframe &key) { return key.value != first.value; });
+                if (!told) {
+                    begin = std::min(begin, first.time);
+                    end = std::max(end, curve->keyframes.data[curve->keyframes.count - 1].time);
+                }
+            }
             if (prop.element->type == UFBX_ELEMENT_NODE && what.startsWith("Lcl ") && prop.element->typed_id < placed.size())
                 any = placed[prop.element->typed_id] = true;
             else if (prop.element->type == UFBX_ELEMENT_BLEND_CHANNEL && what == "DeformPercent")
                 any = shaped = true;
-            else
+            else if (changes) // Blender writes keys for a lens that stays as it is.
                 m_left.animation = true;
         }
     if (!any)
@@ -402,9 +430,9 @@ bool Reader::readMotion() {
             m_left.clips << (nameOf(stack->name).isEmpty() ? QStringLiteral("one without a name") : nameOf(stack->name).left(60));
     m_left.clip = nameOf(taken->name).left(60);
 
-    const double begin = taken->time_begin, rate = m_scene->settings.frames_per_second;
+    const double rate = m_scene->settings.frames_per_second;
     const int fps = std::isfinite(rate) && rate >= 1 ? clamped({1, 2, int(std::min(std::round(rate), 1000.0))}).fps : 30;
-    const double whole = std::floor((taken->time_end - begin) * fps + 0.01) + 1;
+    const double whole = std::floor((end - begin) * fps + 0.01) + 1;
     if (!std::isfinite(begin) || !(whole >= 1))
         return true;
     // Everything in the file is worked out again for each frame.
@@ -439,8 +467,10 @@ bool Reader::readMotion() {
     options.result_allocator.memory_limit = size_t(maxFbxMemory);
     for (int frame = 0; frame < frames; ++frame) {
         const std::unique_ptr<ufbx_scene, Freer> now(ufbx_evaluate_scene(m_scene.get(), taken->anim, begin + frame / double(fps), &options, nullptr));
-        if (!now)
-            return refuse("its animation can't be read.");
+        if (!now) {
+            m_left.broken = true;
+            return true;
+        }
         for (qsizetype row = 0; row < objects.size(); ++row) {
             const ufbx_node *node = m_nodeOf[row];
             if (shaped && !objects[row].mesh.shapes.isEmpty() && node->mesh) {
@@ -1218,6 +1248,8 @@ QStringList Reader::leftOut() const {
         out << QString("The file has several animations, and a scene has one: \"%1\" came in, and these were left out: %2.").arg(m_left.clip, m_left.clips.join(", "));
     if (m_left.animation)
         out << "Animation of anything but places, turns, sizes and shapes was left out.";
+    if (m_left.broken)
+        out << "Animation was left out, as it can't be read; everything stands where the file has it at rest.";
     if (m_left.longMotion)
         out << "The animation is longer than Omablend takes, and was cut off.";
     if (m_left.levels)
