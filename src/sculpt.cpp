@@ -557,6 +557,14 @@ Sculptor::Result Sculptor::apply(const Stroke &stroke) {
             path.lift[s] = dot(middles[s] - path.at[s], path.normal[s]);
     }
 
+    // A sharp tip narrower than the faces would be met by some points and missed
+    // by the next, a saw instead of a line: it is blunted by as much as they
+    // are apart.
+    float blunt = 0;
+    if (stroke.falloff == Falloff::Sharp && !stroke.everywhere)
+        blunt = std::min(spacingAt(nearest(stroke.points[0]).face) / radius, 0.5f);
+    const float tip = left(stroke.falloff, blunt);
+
     const float *mask = m_mask.isEmpty() ? nullptr : m_mask.constData();
     std::vector<float> weights(static_cast<size_t>(count));
     std::vector<V> moved(static_cast<size_t>(count));
@@ -578,7 +586,7 @@ Sculptor::Result Sculptor::apply(const Stroke &stroke) {
             // drawn on the middle is neither doubled nor creased there.
             for (const Path &path : paths) {
                 const Path::Near near = path.near(p);
-                float weight = left(stroke.falloff, near.distance / radius);
+                float weight = blunt > 0 ? left(stroke.falloff, std::hypot(near.distance / radius, blunt)) / tip : left(stroke.falloff, near.distance / radius);
                 // Not through to the far side of a thin thing.
                 if (stroke.brush != Brush::Grab)
                     weight *= ramp(dot(normal, near.normal), -0.35f, 0.05f);

@@ -1350,7 +1350,7 @@ to a point in the scene. A list of places is a smooth line through them.
 
 ```json
 [{"op": "add", "kind": "sphere", "name": "Rock", "scale": [1.6, 1.1, 1.3]},
- {"op": "remesh", "object": "Rock", "size": 0.025},
+ {"op": "remesh", "object": "Rock", "size": 0.018},
  {"op": "sculpt", "object": "Rock", "strokes": [
    {"brush": "rough", "at": "all", "radius": 0.7, "amount": 0.18},
    {"brush": "flatten", "at": ["toward", 0.7, 0.8, 0.6], "radius": 0.55},
