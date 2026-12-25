@@ -55,6 +55,11 @@ curtain something goes through, a sheet that falls off a table. A flag on a pole
   gives way to the first.
 - Pins go with the cloth object. A cape's go with who wears it:
   `"pinnedTo": "Chest"`, a bone or any other object.
+- A cape is a `mesh` made round its wearer: the top edge close about the neck,
+  the rest out over the shoulders and arms, clear of all. Pin the top points by
+  number, and name in `over` the body and the floor, not the collar it is sewn
+  to. Pins by number hold those points alone: where the cloth is cut finer, the
+  ones between them hang free. 5 000 points take about half a second a frame.
 - `before` lets it hang and settle unseen first, so that frame 1 isn't a flat
   board. The wind blows then too.
 - Do it again after changing anything it hangs from or hits: it replaces what
