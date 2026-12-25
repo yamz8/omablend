@@ -1,0 +1,13 @@
+# Memory that other people's libraries never give back, for LeakSanitizer.
+# Nothing of Omablend's own belongs here: a leak of ours is to be mended.
+
+# Qt Quick 3D's view, its scene manager and what draws them point at each other,
+# and in a program that ends right after its window some of that is never freed
+# (Qt 6.12). Each name is a function that made what was left, so whatever
+# Omablend makes itself is still told of.
+leak:QQuick3DViewport::
+leak:QQuick3DObjectPrivate::refSceneManager
+leak:QQuick3DSceneManager::
+leak:QQuick3DWindowAttachment::
+leak:QQuick3DRenderStats::
+leak:QSSGRenderRoot::

@@ -9,6 +9,26 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# A build that finds memory errors and undefined behaviour while the tests run
+# (OMABLEND_SANITIZE=address,undefined), or data races (thread). Everything
+# compiled here is built with it, ufbx too, as it reads files from strangers.
+# Lightly optimised, or the tests that time themselves would take minutes; the
+# debug info is only lines, as the whole of it takes more memory to link than
+# a laptop has. tests/sanitize/run.sh runs the tests with what each needs.
+set(OMABLEND_SANITIZE "" CACHE STRING "Sanitizers to build with: address,undefined or thread")
+if(OMABLEND_SANITIZE)
+  add_compile_options(-fsanitize=${OMABLEND_SANITIZE} -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer -O1 -g1)
+  add_link_options(-fsanitize=${OMABLEND_SANITIZE})
+  # A number too large for the type it is turned into isn't among them, and an
+  # index past the end of a list, but within what it has reserved, isn't seen
+  # by any but the lists' own checks.
+  if(OMABLEND_SANITIZE MATCHES undefined)
+    add_compile_options(-fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow)
+  endif()
+  add_compile_definitions(QT_FORCE_ASSERTS _GLIBCXX_ASSERTIONS)
+endif()
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Quick3D DBus Test)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
