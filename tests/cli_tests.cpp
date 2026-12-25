@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -920,6 +921,28 @@ private slots:
         QCOMPARE(read(path("odd.png")), litScene(true));
     }
 
+    // Another process that has Qt's file of shaders, for however long, holds no
+    // render up (see shadercache.h).
+    void rendersDontWaitForEachOther() {
+        QHash<QString, QString> gpu{{"QT_QUICK_BACKEND", "rhi"}, {"XDG_CACHE_HOME", path("cache")}};
+        if (qEnvironmentVariableIsSet("DISPLAY"))
+            gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
+        QVERIFY(write(path("wait.omablend"), litScene(true)));
+        const QStringList render{"render", "wait.omablend", "wait.png", "--size", "80x60"};
+        if (run(render, gpu).code != 0)
+            SKIP_WITHOUT_GPU("No GPU renderer here, so renders at once aren't checked.");
+        const QString folder = path("cache/omablend");
+        const QStringList shaders = QDir(folder).entryList({"q3dshadercache-*"}, QDir::Dirs);
+        QCOMPARE(shaders.size(), 1);
+        QLockFile claimed(folder + "/shaders.lock"), qts(folder + '/' + shaders[0] + "/q3dshadercache.qsbc.lck");
+        QVERIFY(claimed.tryLock(0));
+        QVERIFY(qts.tryLock(0));
+        QFile::remove(path("wait.png"));
+        const Result held = run(render, gpu);
+        QVERIFY2(held.code == 0, held.err.constData());
+        QCOMPARE(QImage(path("wait.png")).size(), QSize(80, 60));
+    }
+
     // A box a tenth across casts the shadow one a unit across does, whatever
     // the light: Qt's own lengths would lose it (see shadowfit.h).
     void smallThingsCastShadows() {
@@ -948,6 +971,8 @@ private slots:
             write(path("shadow.omablend"),
                   QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", 2}, {"objects", objects}}).toJson());
             const Result result = run({"render", "shadow.omablend", "shadow.png", "--size", "120x120"}, gpu);
+            if (result.code != 0)
+                qWarning().noquote() << "render came to" << result.code << result.err;
             return result.code == 0 ? QImage(path("shadow.png")).pixelColor(60, 60).lightnessF() : -1.0;
         };
         if (beside("sun", 1, true) < 0)
