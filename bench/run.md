@@ -28,7 +28,9 @@ runs it in the background, and no guide.
    context: from a Claude Code session, one general-purpose subagent (Agent
    tool) per prompt, whose whole prompt is "Read `<...>.prompt.txt` and do what
    it says". No agent may be told of the comparison. Run at most two at a time,
-   one of each arm, so that both wait equally for the machine.
+   one of each arm, so that both wait equally for the machine; better one at a time, as
+   either can see the other's commands in the list of running programs. Give `--root` a
+   folder whose name says nothing of a benchmark.
    *Turn the installed `omablend` skill off first* (move
    `~/.claude/skills/omablend` aside, or run on an account without it): its
    description asks to be used for any 3D scene, which would lead a Blender
