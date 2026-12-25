@@ -50,27 +50,35 @@ void giveKeys(SceneObject *object, const Keyed &channel, const QVector<QVector3D
     const auto alike = [near](const QVector3D &a, const QVector3D &b) {
         return std::abs(a.x() - b.x()) <= near && std::abs(a.y() - b.y()) <= near && std::abs(a.z() - b.z()) <= near;
     };
-    if (std::all_of(values.cbegin(), values.cend(), [&](const QVector3D &value) { return alike(value, values.first()); })) {
-        if (!alike(values.first(), rest))
-            setKey(&object->tracks, channel, first, values.first(), Ease::Linear);
-        return;
+    // Put at the end, and whole: they are given in the order tracks are kept in, and
+    // looking through all of them for each of thousands of shapes takes seconds.
+    Track track{channel.channel, {}, channel.number};
+    const auto add = [&](int frame) {
+        Key key;
+        key.frame = first + frame;
+        key.value = values[frame];
+        key.ease = Ease::Linear;
+        track.keys << key;
+    };
+    if (!std::all_of(values.cbegin(), values.cend(), [&](const QVector3D &value) { return alike(value, values.first()); })) {
+        for (int frame : neededFrames(values, near))
+            add(frame);
+    } else if (!alike(values.first(), rest)) {
+        add(0);
     }
-    // Made whole and put in, as setting them one by one looks through all of
-    // them each time.
-    setKey(&object->tracks, channel, first, values.first(), Ease::Linear);
-    for (Track &track : object->tracks)
-        if (track.of() == channel) {
-            track.keys.clear();
-            for (int frame : neededFrames(values, near)) {
-                Key key;
-                key.frame = first + frame;
-                key.value = values[frame];
-                key.ease = Ease::Linear;
-                track.keys << key;
-            }
-        }
+    if (!track.keys.isEmpty())
+        object->tracks << track;
 }
 } // namespace
+
+void seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen) {
+    QVector3D rotation = rest.rotation, scale = rest.scale;
+    const auto sign = [](float part) { return part < 0 ? -1.0 : 1.0; };
+    split(at, {sign(rest.scale.x()), sign(rest.scale.y()), sign(rest.scale.z())}, &rotation, &scale);
+    seen->positions << positionOf(at);
+    seen->rotations << rotation;
+    seen->scales << (rest.hasScale() ? scale : rest.scale);
+}
 
 void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, int first) {
     const QVector<SceneObject> rest = *objects;
@@ -87,15 +95,19 @@ void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, 
         const SeenMotion &motion = seen[row];
         SceneObject &object = (*objects)[row];
         const int parent = rest[row].parent - 1;
-        for (auto it = motion.shapes.cbegin(); it != motion.shapes.cend(); ++it) {
-            QVector<QVector3D> values;
-            for (float weight : it.value())
-                values << QVector3D(weight, 0, 0);
-            if (!values.isEmpty())
-                giveKeys(&object, {Channel::Shape, it.key()}, values, {float(rest[row].rig.shapes.value(it.key()).value), 0, 0}, 5e-4f, first);
-        }
-        if (!motion.isPlaced())
+        const auto giveShapes = [&] {
+            for (auto it = motion.shapes.cbegin(); it != motion.shapes.cend(); ++it) {
+                QVector<QVector3D> values;
+                for (float weight : it.value())
+                    values << QVector3D(weight, 0, 0);
+                if (!values.isEmpty())
+                    giveKeys(&object, {Channel::Shape, it.key()}, values, {float(rest[row].rig.shapes.value(it.key()).value), 0, 0}, 5e-4f, first);
+            }
+        };
+        if (!motion.isPlaced()) {
+            giveShapes();
             continue;
+        }
         const bool hung = parent >= 0 && parent < seen.size() && seen[parent].isPlaced();
         SceneObject own = placed(rest[row]), stays, goes;
         if (hung)
@@ -123,5 +135,6 @@ void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, 
         giveKeys(&object, Channel::Rotation, rotations, rest[row].rotation, 0.02f, first);
         if (rest[row].hasScale())
             giveKeys(&object, Channel::Scale, scales, rest[row].scale, 2e-4f * std::max(1e-3f, rest[row].scale.length()), first);
+        giveShapes();
     }
 }

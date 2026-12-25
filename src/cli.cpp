@@ -684,9 +684,9 @@ int importModel(const QStringList &arguments) {
     Command command("import",
                     "Turn a glTF (.glb, .gltf), an FBX, a USD (.usda, .usdc, .usdz) or a Wavefront OBJ into a new scene. From the first three come each node's mesh, "
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
-                    "a glTF also brings bones, skins and shapes (morph targets), which are left out of the others, and it says so. An FBX or a USD also brings which object each is parented to, "
-                    "and is turned to Y up and measured in metres. A USD brings its files beside it. What moves in a glTF (the first animation) or a USD comes as keys; "
-                    "an FBX's animation is left out. The images are written into a folder \"textures\" "
+                    "a glTF or an FBX also brings bones, skins and shapes (morph targets), which are left out of a USD, and it says so. An FBX or a USD also brings which object each is parented to, "
+                    "and is turned to Y up and measured in metres. A USD brings its files beside it. What moves comes as keys, of a file with several animations "
+                    "one. The images are written into a folder \"textures\" "
                     "beside the scene. From an OBJ, each o or g group becomes an object, with its "
                     "materials and their images when the .mtl is beside it, and its texture coordinates. Normals, lines and "
                     "curves are left out.");

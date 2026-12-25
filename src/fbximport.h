@@ -43,8 +43,15 @@
 // longer side of the picture. What it doesn't write, the side a camera was set
 // to go by and what was hidden by eye or in renders alone, is said.
 //
-// Not read, and said in leftOut: animation, bones, skins and blend shapes (a
-// skinned mesh stands unbent), curves and NURBS, area and volume lights,
+// Bones, skins, blend shapes and motion come as from a glTF (see gltfimport.h): a
+// joint, and whatever the file calls a bone, becomes one that stands as it did
+// when the mesh was bound to it, and blend shapes become shapes. Of a file's
+// animations, the one that moves the most becomes keys, together with those of
+// other things altogether, each frame worked out by ufbx. Animation that can't be
+// read is left out, and the rest comes in as it stands at rest.
+//
+// Not read, and said in leftOut: other animations and keys of anything else, the
+// steps on the way to a blend shape, shapes kept in files beside this one, curves and NURBS, area and volume lights,
 // orthographic cameras, vertex colours, all but the first level of detail,
 // and any other image.
 //

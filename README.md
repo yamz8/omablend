@@ -526,11 +526,10 @@ Importing a glTF, an FBX or a USD brings each material's colour, normal and roug
 They go into a folder `textures` beside the scene, which names them there, so
 the two can be moved together. In a window whose scene isn't saved yet they
 wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
-undone first leaves nothing behind. A glTF brings
-its bones, skins, shapes (morph targets) and first animation. An FBX comes in Y up and in metres, with
-its objects parented as they were; its animation, bones and skins are left
-out, and the import says so. So does a USD, whose objects keep their motion as
-keys. It may refer to other files in its folder or below, and to no others.
+undone first leaves nothing behind. A glTF or an FBX brings
+its bones, skins, shapes (morph targets) and one animation. An FBX comes in Y up and in metres, with
+its objects parented as they were. So does a USD, whose objects keep their motion as
+keys; its bones and skins are left out, and the import says so. It may refer to other files in its folder or below, and to no others.
 
 ## Building and testing
 

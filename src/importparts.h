@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QImage>
+#include <QMatrix4x4>
 #include <QPair>
 #include <QStringList>
 #include <QVector3D>
@@ -58,6 +59,26 @@ bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector
 // whatever stretches or mirrors it.
 QVector3D facing(const Place &place);
 QVector3D positionOf(const Place &place);
+// The same place as Qt has it, which is less exact, and back.
+QMatrix4x4 matrixOf(const Place &place);
+Place placeOf(const QMatrix4x4 &matrix);
+
+// A joint of a file, and the bone it becomes.
+struct ImportedBone {
+    Place bound;     // Where it stood when the mesh was bound to it.
+    int parent = -1; // Among the others, and before it.
+    QString name;    // The file's; then one that no other has, as weights are named for it.
+    float length = 0; // How long the file has it, whose Y it then lies along; 0 where it doesn't say.
+    QString key;     // The rest is worked out.
+    QVector3D position, rotation;
+};
+// Has each stand somewhere: neither glTF nor FBX says which way a joint points
+// nor how long it is. Where its own Y leads to one that hangs from it, as from
+// Blender, that is it. Any other is turned to point there: how a bone is turned
+// at rest is nothing to the mesh.
+void standBones(QVector<ImportedBone> *bones);
+SceneObject boneOf(const ImportedBone &bone);
+
 // The shape as the place's matrix leaves it, for one a scale can't hold.
 PolyMesh baked(PolyMesh mesh, const Place &place);
 
