@@ -39,6 +39,7 @@ struct Close {
     Vec way;      // Of a triangle, its normal on the side the cloth is on; else outward, or none.
     int face;     // The triangle's number, or the edge's or the corner's.
     double sign;  // Whether it is right over it, so that it can go through: 0 when it isn't.
+    bool within = false; // Of a point: in the surface already when it was found.
 };
 
 struct Both {
@@ -107,6 +108,7 @@ private:
     // carried is how far what it is pushed by went in this step.
     void push(const int *points, const double *parts, int count, const Vec &way, double by, const Vec &carried);
     void keepOut(const Close &close);
+    bool insideFold(const Close &close, const Vec &d, const double *parts) const;
     int throughSurfaces() const;
     int throughItself() const;
 
@@ -458,9 +460,14 @@ void Draping::lookAround(double atLeast, double h) {
             const bool inside = shut[size_t(first.t)] && first.side < 0;
             for (const Seen &one : seen) {
                 const Triangle &t = surface[size_t(one.t)];
-                if (inside && one.t != first.t)
+                // The one it is nearest to sees it out; one beside that must know of it, as it may slide there.
+                const bool aside = inside && one.t != first.t;
+                if (aside && !how)
                     continue;
-                double side = inside || one.side >= 0 ? 1 : -1;
+                // Outside something round and near it, it is behind the planes of most of its triangles: of
+                // those of a closed surface out is always the way of the normal, or it is drawn in as it slides on.
+                const bool beyond = how && shut[size_t(one.t)] && one.side < 0 && !inside;
+                double side = inside || beyond || one.side >= 0 ? 1 : -1;
                 // What has no inside is come through by a hair now and then: it stays on the side it was on.
                 if (!shut[size_t(one.t)] && one.far < shallow) {
                     const auto had = std::lower_bound(onFaces.begin(), onFaces.end(), std::make_pair(int(i), one.t), [](const Close &c, const std::pair<int, int> &key) {
@@ -469,7 +476,7 @@ void Draping::lookAround(double atLeast, double h) {
                     if (had != onFaces.end() && had->own == int(i) && had->face == one.t)
                         side = dot(had->way, t.normal) > 0 ? 1 : -1;
                 }
-                found[size_t(run)].push_back({Close::PointOnFace, int(i), {t.corner[0], t.corner[1], t.corner[2]}, t.normal * side, one.t, one.over || inside ? 1.0 : 0.0});
+                found[size_t(run)].push_back({Close::PointOnFace, int(i), {t.corner[0], t.corner[1], t.corner[2]}, t.normal * side, one.t, !aside && ((one.over && !beyond) || inside) ? 1.0 : 0.0, inside});
             }
             kept += long(seen.size());
         }
@@ -613,6 +620,23 @@ void Draping::push(const int *points, const double *parts, int count, const Vec 
     }
 }
 
+// In the hollow of a fold, as under an arm, what is inside can be nearest to the edge itself, and
+// over neither side of it. Then it is behind both.
+bool Draping::insideFold(const Close &one, const Vec &d, const double *parts) const {
+    const Triangle &t = surface[size_t(one.face)];
+    for (int e = 0; e < 3; ++e) {
+        if (parts[(e + 2) % 3] > 0)
+            continue;
+        if (t.next[e] < 0)
+            return false;
+        const Vec along = t.corner[(e + 1) % 3] - t.corner[e], beside = surface[size_t(t.next[e])].normal;
+        // The way from the edge into the triangle beside: what is that way is over that one.
+        if (dot(d, beside) >= 0 || dot(d, cross(along, beside)) > 0)
+            return false;
+    }
+    return true;
+}
+
 void Draping::keepOut(const Close &one) {
     int points[3];
     double parts[3];
@@ -628,6 +652,19 @@ void Draping::keepOut(const Close &one) {
         if (how && moves[size_t(one.face)])
             for (int i = 0; i < 3; ++i)
                 carried += went[size_t(one.face)][size_t(i)] * w[i];
+        if (how && !over && dot(d, way) < 0) {
+            // Whether it is just in, or came in this step, most of the way: over a round surface
+            // of small faces it was a little behind this one's plane already.
+            const Vec had = before[size_t(one.own)] - one.other[0] + (moves[size_t(one.face)] ? went[size_t(one.face)][0] : Vec{});
+            const bool enters = dot(had, way) >= 0.5 * dot(d, way) || (one.within && length(d) < shallow);
+            if (w[0] > 0 && w[1] > 0 && w[2] > 0) {
+                // It was beside it when last looked for, and has gone in over an edge since.
+                over = enters;
+            } else if (shut[size_t(one.face)] && (enters || one.sign != 0) && length(d) < spacing && insideFold(one, d, w)) {
+                push(points, parts, count, unit(d) * -1, reach + length(d), carried);
+                return;
+            }
+        }
         // Beside it and behind: the triangle it is over sees to it, and this one
         // would push it on through.
         if (!over && dot(d, way) < 0)
