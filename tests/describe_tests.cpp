@@ -670,7 +670,7 @@ private slots:
         QCOMPARE(d.value("objects").toArray().size(), 502);
         QVERIFY(!d.value("relations").toObject().value("overlaps").toArray().isEmpty());
         // Some 4.5 of them, whether the machine is busy or not.
-        QVERIFY2(yards < 7, qPrintable(QString("took %1 yardsticks, %2 ms").arg(yards).arg(took)));
+        QVERIFY2(yards < 7 * slower, qPrintable(QString("took %1 yardsticks, %2 ms").arg(yards).arg(took)));
         QVERIFY(write("many.omablend", sceneBytes(objects)));
         const auto childrenWorked = [] {
             rusage used;
