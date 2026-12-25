@@ -2271,7 +2271,7 @@ private slots:
     void theModifiersSectionEditsTheStack() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1300);
+        w.window->resize(w.window->width(), 1360);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addArray"));
         QTest::qWait(50);
