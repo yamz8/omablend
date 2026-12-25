@@ -536,6 +536,16 @@ private slots:
         QVERIFY(warned);
     }
 
+    void aThickSheetCanBeDraped() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op':'add','kind':'cube','name':'Table','position':[0,0.5,0]},"
+                              "{'op':'add','kind':'plane','name':'Cloth','position':[0,1.2,0],'scale':[2,1,2],'modifiers':[{'type':'solidify','thickness':0.01}]},"
+                              "{'op':'drape','object':'Cloth','detail':16}]"),
+                 QString());
+        QCOMPARE(named(backend, "Cloth").modifiers.size(), 1);
+        QCOMPARE(problemWith(evaluatedMesh(named(backend, "Cloth"))), QString());
+    }
+
     void filesKeepThem() {
         QTemporaryDir folder;
         const QString path = folder.filePath("edges.omablend");

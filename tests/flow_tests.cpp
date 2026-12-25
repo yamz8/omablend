@@ -2087,9 +2087,9 @@ private slots:
         QCOMPARE(undoSteps(w.backend), start + 1);
         QVERIFY(w.item("addArray")->hasActiveFocus());
 
-        // On past + Subdivision and + Recipe, then the card's switch, Apply
+        // On past the four after it and + Recipe, then the card's switch, Apply
         // and Remove to the count.
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 8; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         QCOMPARE(w.text("modifier0Count"), QString("2"));
@@ -2105,7 +2105,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -2118,7 +2118,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -2131,7 +2131,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 29; ++i)
+        for (int i = 0; i < 31; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2141,7 +2141,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 29; ++i)
+        for (int i = 0; i < 31; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -2347,6 +2347,59 @@ private slots:
         QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(4, 0, 0));
     }
 
+    void theModifiersSectionBevelsAndThickens() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1360);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("addBevel"));
+        QTest::qWait(50);
+        auto modifier = [&](int index) { return w.backend.get(cube).value("modifiers").toList().value(index).toMap(); };
+        const int start = undoSteps(w.backend);
+        const auto put = [&](const char *field, const QString &text) {
+            w.click(w.item(field));
+            w.key(Qt::Key_A, Qt::ControlModifier);
+            w.type(text);
+            w.key(Qt::Key_Return);
+        };
+        w.click(w.item("addBevel"));
+        QCOMPARE(modifier(0).value("type").toString(), QString("bevel"));
+        QCOMPARE(w.backend.get(cube).value("evaluatedFaces").toInt(), 26);
+        QTRY_VERIFY(w.item("modifier0_width"));
+        QVERIFY(w.item("modifier0_width")->isVisible());
+        QVERIFY(!w.item("modifier0Levels")->isVisible() && !w.item("modifier0_thickness")->isVisible());
+        put("modifier0_width", "0.1");
+        QCOMPARE(modifier(0).value("width").toFloat(), 0.1f);
+        put("modifier0_segments", "3");
+        QCOMPARE(modifier(0).value("segments").toInt(), 3);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        // Wider than there is room for, it says so and can still be applied.
+        QVERIFY(!w.item("modifier0Trouble")->isVisible());
+        put("modifier0_width", "0.8");
+        QVERIFY(w.item("modifier0Trouble")->isVisible());
+        QVERIFY(w.item("modifier0Apply")->isEnabled());
+        // By a mark that isn't there it does nothing, and can't be.
+        put("modifier0_marks", "soft");
+        QCOMPARE(modifier(0).value("marks").toString(), QString("soft"));
+        QVERIFY(!w.item("modifier0_angle")->isVisible());
+        QVERIFY(w.text("modifier0Trouble").contains("soft"));
+        QVERIFY(!w.item("modifier0Apply")->isEnabled());
+        w.backend.removeModifier(cube, 0);
+
+        w.click(w.item("addSolidify"));
+        QCOMPARE(modifier(0).value("type").toString(), QString("solidify"));
+        QTRY_VERIFY(w.item("modifier0_thickness"));
+        QCOMPARE(w.backend.get(cube).value("evaluatedFaces").toInt(), 12);
+        put("modifier0_thickness", "0.2");
+        put("modifier0_side", "1");
+        QCOMPARE(modifier(0).value("thickness").toFloat(), 0.2f);
+        QCOMPARE(modifier(0).value("side").toFloat(), 1.0f);
+        w.click(w.item("modifier0_rims"));
+        QCOMPARE(modifier(0).value("rims").toBool(), false);
+        w.backend.undo();
+        QCOMPARE(modifier(0).value("rims").toBool(), true);
+    }
+
     void theModifiersSectionAddsASubdivision() {
         Flow w;
         QVERIFY(w.load());
@@ -2371,7 +2424,7 @@ private slots:
         // Tab reaches the levels past the add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2385,7 +2438,7 @@ private slots:
         // While typing the window's single keys are dead; Up and Down nudge
         // within 1 to 4, and one Return is one step.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2408,7 +2461,7 @@ private slots:
         // Typed past the top, it is held there, and the same again is no
         // step; Escape puts back what was typed.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("9");
@@ -2416,7 +2469,7 @@ private slots:
         QCOMPARE(modifier(0).value("levels").toInt(), 4);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 27; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Down);
         w.key(Qt::Key_Escape);

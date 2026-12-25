@@ -194,11 +194,11 @@ public:
             // off each time, and so are the points along an edge that lie
             // closer together than the bevel is wide, for as long as that
             // helps.
-            for (int ring = 1; ring <= 64 && !best.cut.held.isEmpty(); ring *= 2) {
+            for (double reach = 1.5; reach < 13 && !best.cut.held.isEmpty(); reach *= 2) {
                 const std::vector<int> before = m_up;
                 const std::vector<char> gone = m_gone;
                 const QHash<MeshEdge, float> shares = m_shares;
-                const bool joined = joinAround(best.cut.held, ring);
+                const bool joined = joinAround(best.cut.held, reach * double(m_options.width));
                 if (!dropAlong(best) && !joined)
                     break;
                 Try next;
@@ -446,25 +446,30 @@ private:
         }
     }
 
-    // Joins the flat faces within so many steps of the corners that have no
+    // Joins the flat faces that come this near to the corners that have no
     // room. False when there were none.
-    bool joinAround(const QHash<int, float> &held, int rings) {
-        std::vector<char> seen(size_t(m_weave.faces()), 0);
+    bool joinAround(const QHash<int, float> &held, double reach) {
+        // The corner each face was come to from, as the way there is over flat
+        // faces only.
+        std::vector<int> from(size_t(m_weave.faces()), -1);
         std::vector<int> now;
         for (int side = 0; side < m_weave.count(); ++side)
-            if (held.contains(m_weave.from[size_t(side)]) && !seen[size_t(faceOf(side))])
-                seen[size_t(faceOf(side))] = 1, now.push_back(faceOf(side));
+            if (held.contains(m_weave.from[size_t(side)]) && from[size_t(faceOf(side))] < 0)
+                from[size_t(faceOf(side))] = m_weave.from[size_t(side)], now.push_back(faceOf(side));
         bool joined = false;
-        for (int ring = 0; ring < rings && !now.empty(); ++ring) {
+        while (!now.empty()) {
             std::vector<int> then;
-            for (int face : now)
+            for (int face : now) {
+                const Vec corner(m_mesh.vertices[from[size_t(face)]]);
                 for (int side = m_weave.first[size_t(face)]; side < m_weave.first[size_t(face) + 1]; ++side) {
-                    if (!isFlat(side))
+                    const int next = m_weave.next(side);
+                    if (std::min(length(point(side) - corner), length(point(next) - corner)) > reach || !isFlat(side))
                         continue;
                     joined |= join(side);
-                    if (const int beside = faceOf(twin(side)); !seen[size_t(beside)])
-                        seen[size_t(beside)] = 1, then.push_back(beside);
+                    if (const int beside = faceOf(twin(side)); from[size_t(beside)] < 0)
+                        from[size_t(beside)] = from[size_t(face)], then.push_back(beside);
                 }
+            }
             now = std::move(then);
         }
         return joined;
@@ -496,25 +501,46 @@ private:
         const double most = std::max(3e-6 * m_extent, 0.02 * double(m_options.width));
         QList<int> points = around.keys();
         std::sort(points.begin(), points.end());
-        QSet<int> touched;
+        QHash<MeshEdge, QVector<int>> dropped; // Those each new edge passes.
         bool any = false;
-        for (int point : std::as_const(points)) {
-            const Around &one = around[point];
-            if (one.corners != 2 || one.beside.size() != 2 || one.shortest < 5 || touched.contains(point))
-                continue;
-            const int a = one.beside[0], b = one.beside[1];
-            const float share = m_shares.value(makeEdge(a, point));
-            if (share <= 0 || share != m_shares.value(makeEdge(point, b)) || edges.contains(makeEdge(a, b)))
-                continue;
-            const Vec from(m_mesh.vertices[a]), chord = Vec(m_mesh.vertices[b]) - from, off = Vec(m_mesh.vertices[point]) - from;
-            const double along = dot(off, chord), whole = dot(chord, chord);
-            if (along <= 0 || along >= whole || length(off - chord * (along / whole)) > most)
-                continue;
-            m_gone[size_t(point)] = 1;
-            m_shares.insert(makeEdge(a, b), share);
-            edges.insert(makeEdge(a, b));
-            touched << a << b << point;
-            any = true;
+        for (bool more = true; more;) {
+            more = false;
+            QSet<int> touched;
+            for (int point : std::as_const(points)) {
+                const Around one = around.value(point);
+                if (m_gone[size_t(point)] || one.corners != 2 || one.beside.size() != 2 || one.shortest < 5 || touched.contains(point))
+                    continue;
+                const int a = one.beside[0], b = one.beside[1];
+                const MeshEdge before = makeEdge(a, point), after = makeEdge(point, b), whole = makeEdge(a, b);
+                const float share = m_shares.value(before);
+                if (share <= 0 || share != m_shares.value(after) || edges.contains(whole))
+                    continue;
+                const Vec start(m_mesh.vertices[a]), here(m_mesh.vertices[point]), chord = Vec(m_mesh.vertices[b]) - start;
+                if (std::min(length(here - start), length(here - start - chord)) > 2.5 * double(m_options.width))
+                    continue;
+                QVector<int> passed = dropped.value(before) + dropped.value(after);
+                passed << point;
+                const bool straight = std::all_of(passed.cbegin(), passed.cend(), [&](int v) {
+                    const Vec off = Vec(m_mesh.vertices[v]) - start;
+                    const double along = dot(off, chord) / std::max(1e-300, dot(chord, chord));
+                    return along > 0 && along < 1 && length(off - chord * along) <= most;
+                });
+                if (!straight)
+                    continue;
+                m_gone[size_t(point)] = 1;
+                m_shares.insert(whole, share);
+                edges.insert(whole);
+                dropped.insert(whole, passed);
+                for (const auto &[end, other] : {std::pair{a, b}, {b, a}})
+                    if (const auto found = around.find(end); found != around.end()) {
+                        const qsizetype at = found->beside.indexOf(point);
+                        if (at >= 0)
+                            found->beside[at] = other;
+                        --found->shortest;
+                    }
+                touched << a << b << point;
+                any = more = true;
+            }
         }
         return any;
     }
