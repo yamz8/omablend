@@ -443,8 +443,8 @@ VARIANTS = {
         "all-face-front": (dict(face=False), ["seats", "backs"]),
         "ten-rows": (dict(rows=10), ["seats", "backs", "count", "aisle", "tiers", "colours", "tidy"])}),
     "carved-bird": (carved_bird, {
-        "blocks": (dict(kind="blocks"), BIRD), "silhouettes": (dict(kind="silhouettes"), BIRD),
-        "no-wing": (dict(kind="no-wing"), ["whole", "wing", "pictured", "others"]),
+        "blocks": (dict(kind="blocks"), BIRD), "silhouettes": (dict(kind="silhouettes"), [c for c in BIRD if c != "pictured"]),
+        "no-wing": (dict(kind="no-wing"), ["whole", "wing", "pictured", "others", "tidy"]),
         "mirrored": (dict(kind="mirrored"), BIRD), "small": (dict(kind="small"), BIRD),
         "turned": (dict(kind="turned"), BIRD), "flat": (dict(kind="flat"), BIRD)}),
     "step-climber": (step_climber, {

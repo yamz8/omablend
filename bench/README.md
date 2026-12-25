@@ -103,7 +103,7 @@ The last three are meant to be harder: they need looking, or a long chain in
 which each step rests on the one before. `from-a-photo` is there because
 setting a scene to match a photograph is everyday work in 3D (a product put in
 a real room, a set rebuilt) and no other task asks for reading perspective. The
-author's own attempts are the only runs so far. They scored 88.9 on the bird and
+author's own attempts are the only runs so far. They scored 89 on the bird and
 95.1 on the photograph, 98.2 on the climber, and an author knows
 more than an agent would.
 
