@@ -73,8 +73,8 @@
 // its mesh says (see materialparts.h). An older Omablend opens it with every
 // face in the object's own.
 //
-// Lights and cameras are objects too, of kind "sun", "point", "spot" or
-// "camera", with no mesh, a scale of [1, 1, 1], and their colour the
+// Lights and cameras are objects too, of kind "sun", "point", "spot", "area"
+// or "camera", with no mesh, a scale of [1, 1, 1], and their colour the
 // light's. A light may say how it shines, and a camera how wide it sees and
 // whether it is the one renders come from; each field may be left out for
 // its default, and only what differs from it is written:
@@ -84,7 +84,8 @@
 //   {"name": "Camera", "kind": "camera", ...,
 //    "camera": {"fov": 50, "active": true}}
 //
-// "angle" is a spot's alone. At most one camera is active; with none, the
+// "angle" is a spot's alone, and "width", "height" and "shape" ("rectangle",
+// or "disc", as wide as its width) an area light's (see lightpanel.h). At most one camera is active; with none, the
 // first is. A camera may also have depth of field (see depthoffield.h):
 // "focus", the distance along its view that is sharp (0.05 to 10000), and
 // "blur", the lens's width in scene units (0, off, to 10), each written
@@ -92,7 +93,14 @@
 // when they aren't the defaults (1920 by 1080 on #404040):
 //
 //   "render": {"width": 1280, "height": 720, "background": "#202020",
-//              "transparent": true}
+//              "transparent": true,
+//              "exposure": 1, "view": "filmic", "whiteBalance": 3200,
+//              "studioKey": "auto"}
+//
+// "exposure", "view" and "whiteBalance" are how the light becomes a picture
+// (see pictureview.h), and "studioKey" whether the studio's key light shines
+// (see environment.h). A file that leaves them out is drawn as it always
+// was; a new scene is made with "filmic" and "auto", so its file says so.
 //
 // These needed no new version either: a file without them opens as before,
 // and an older Omablend refuses a light or a camera as a kind it doesn't

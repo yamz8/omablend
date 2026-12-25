@@ -342,6 +342,26 @@ private slots:
         QVERIFY(formulas() > 0);
     }
 
+    // Found by damaging files at random: such a number was taken, and put the
+    // object nowhere.
+    void aPlaceTooFarToHoldIsRefused() {
+        Backend scene;
+        apply(scene, sofa);
+        const QByteArray data = sceneToJson(scene.storedObjects());
+        for (const char *field : {"position", "rotation", "scale"}) {
+            QJsonObject root = QJsonDocument::fromJson(data).object();
+            QJsonArray objects = root.value("objects").toArray();
+            QJsonObject first = objects[0].toObject();
+            first.insert(field, QJsonArray{0, 1e300, 0});
+            objects[0] = first;
+            root.insert("objects", objects);
+            QVector<SceneObject> read;
+            SceneError error;
+            QVERIFY(!sceneFromJson(QJsonDocument(root).toJson(), &read, &error));
+            QCOMPARE(error.args.value(1), QString(field));
+        }
+    }
+
     // Settling only what a formula reaches comes to what settling everything does.
     void aPartSettlesAsTheWhole() {
         Backend scene;

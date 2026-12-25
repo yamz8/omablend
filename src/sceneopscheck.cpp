@@ -362,6 +362,17 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         Channel channel;
         if (value.isString() && channelFromName(value.toString(), &channel))
             return true;
+        // What an operation sets but no key holds: a guess at a channel's name
+        // would only mislead.
+        static const QHash<QString, QString> still{
+            {"exposure", "the scene's exposure"}, {"whiteBalance", "the scene's white balance"}, {"view", "the scene's view"},
+            {"width", "an area light's width"}, {"height", "an area light's height"}, {"shape", "an area light's shape"}};
+        if (const QString what = still.value(value.toString()); !what.isEmpty()) {
+            *why = QString("%1 can't be keyed: it is the same in every frame. A channel is one of %2.")
+                       .arg(what, channelNames().join(", "));
+            (*why)[0] = why->at(0).toUpper();
+            return false;
+        }
         *why = QString("channel must be one of %1, not %2.%3")
                    .arg(channelNames().join(", "), shown(value), didYouMean(value.toString(), channelNames()));
         return false;
@@ -456,6 +467,14 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             return false;
         }
         return true;
+    }
+    case Type::LightShape: {
+        bool disc = false;
+        return panelShapeFrom(value.toString(), &disc) || fail("rectangle or disc");
+    }
+    case Type::PictureViewName: {
+        bool filmic = false;
+        return viewFromName(value.toString(), &filmic) || fail("filmic or standard");
     }
     case Type::Texture: {
         SceneTexture texture;
@@ -662,6 +681,11 @@ bool checkShape(QJsonObject *op, QString *why) {
         if (it.key() == "op")
             continue;
         const Field *field = fieldOf(*spec, it.key());
+        if (!field && name == "scene" && QStringList{"frame", "keys", "ease"}.contains(it.key())) {
+            *why = "scene has no " + quoted(it.key()) + ": exposure, whiteBalance and the scene's other settings can't be keyed, "
+                   "each holds for every frame. Key a light's strength or color, or cut to another camera, instead.";
+            return false;
+        }
         if (!field) {
             *why = QString("%1 has no field %2.%3 It takes %4.")
                        .arg(name, quoted(it.key()), didYouMean(it.key(), names), names.join(", "));
@@ -828,8 +852,8 @@ bool checkShape(QJsonObject *op, QString *why) {
         return false;
     if (name == "scene") {
         if (op->size() == 1) {
-            *why = "scene changes nothing: give width, height, background, transparent, camera, first, last, fps or "
-                   "environment";
+            *why = "scene changes nothing: give width, height, background, transparent, exposure, view, whiteBalance, "
+                   "camera, first, last, fps or environment";
             return false;
         }
         if (op->contains("first") && op->contains("last") && op->value("last").toInt() < op->value("first").toInt()) {

@@ -37,6 +37,16 @@ ColumnLayout {
     readonly property var choices: [{ value: "", name: qsTr("None") }].concat(builtins)
         .concat([{ value: "file", name: qsTr("Image file…") }])
 
+    // How the image lies (see texturefit.h).
+    readonly property var fits: [
+        { value: "keep", name: qsTr("Tiles, in proportion") },
+        { value: "stretch", name: qsTr("Square tiles") },
+        { value: "face", name: qsTr("Once, broad side") },
+        { value: "front", name: qsTr("Once, front") },
+        { value: "top", name: qsTr("Once, top") },
+        { value: "side", name: qsTr("Once, side") }
+    ]
+
     function fileName(path) {
         const at = path.lastIndexOf("/")
         return at < 0 ? path : path.slice(at + 1)
@@ -177,6 +187,40 @@ ColumnLayout {
         }
     }
 
+    // Whether the image is repeated in tiles, or lies once over a side.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: section.textured
+        spacing: 6
+
+        Label {
+            Layout.preferredWidth: 76
+            text: qsTr("Fit")
+            elide: Text.ElideRight
+            font.pixelSize: 12
+        }
+        ComboBox {
+            id: fitChoice
+            objectName: "textureFit"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 60
+            implicitHeight: 28
+            focusPolicy: Qt.TabFocus
+            font.pixelSize: 12
+            readonly property bool holdsKeys: true
+            model: section.fits
+            textRole: "name"
+            valueRole: "value"
+            currentIndex: Math.max(0, section.fits.findIndex(fit => fit.value === section.texture.fit))
+            onActivated: index => {
+                currentIndex = Qt.binding(() => Math.max(0, section.fits.findIndex(fit => fit.value === section.texture.fit)))
+                backend.setTextureField(backend.selectedIds, "fit", section.fits[index].value)
+                section.keyHome.forceActiveFocus()
+            }
+            Keys.onEscapePressed: section.keyHome.forceActiveFocus()
+        }
+    }
+
     // How big a tile is, in scene units, and how it is turned, in degrees.
     RowLayout {
         Layout.fillWidth: true
@@ -185,6 +229,7 @@ ColumnLayout {
 
         Label {
             Layout.preferredWidth: 76
+            visible: section.texture.once !== true
             text: qsTr("Tile size")
             elide: Text.ElideRight
             font.pixelSize: 12
@@ -192,6 +237,7 @@ ColumnLayout {
         PropertyField {
             id: sizeField
             objectName: "textureSize"
+            visible: section.texture.once !== true
             Layout.fillWidth: true
             Layout.minimumWidth: 40
             keyHome: section.keyHome

@@ -185,6 +185,37 @@ QImage load(const QString &path, Status *status) {
     return read.image;
 }
 
+QSize sizeOf(const QString &path) {
+    if (path.isEmpty())
+        return {};
+    if (isBuiltin(path))
+        return load(path).size();
+    struct Known {
+        qint64 bytes;
+        QDateTime modified;
+        QSize size;
+    };
+    static QMutex lock;
+    static QHash<QString, Known> known;
+    const QFileInfo info(path);
+    QMutexLocker locker(&lock);
+    const auto found = known.constFind(path);
+    if (found != known.constEnd() && found->bytes == info.size() && found->modified == info.lastModified())
+        return found->size;
+    QSize size;
+    if (probe(path) == Status::Ok) {
+        QImageReader reader(path);
+        size = reader.size();
+        // Some formats don't say until they are read.
+        if (!size.isValid())
+            size = load(path).size();
+        else if (reader.transformation().testFlag(QImageIOHandler::TransformationRotate90))
+            size.transpose();
+    }
+    known.insert(path, {info.size(), info.lastModified(), size});
+    return size;
+}
+
 void copied(const QString &from, const QString &to) {
     const QFileInfo info(to);
     QMutexLocker locker(&cacheLock());

@@ -7,6 +7,8 @@
 #include <QVector>
 
 #include "environment.h"
+#include "lightpanel.h"
+#include "pictureview.h"
 
 // Lights and cameras: scene objects with a place and a direction but no
 // mesh. A light or camera looks along its own -Z, turned by its rotation, as
@@ -20,8 +22,12 @@
 // point and spot lights at 4: at 10, a lamp hung a unit and a half over a
 // table washed it out to white beside one sun. A spot's angle is its cone,
 // edge to edge.
+//
+// An area light shines from a surface (see lightpanel.h). Far away it gives
+// 5 x strength / d², as much as a point light of its strength 3.2 units off;
+// nearer, and near its edge, what so wide a surface gives.
 
-// "sun", "point", "spot", in the order the app offers them.
+// "sun", "point", "spot", "area", in the order the app offers them.
 QStringList lightKinds();
 inline const QString cameraKind = QStringLiteral("camera");
 // The lights, then the camera: the add menu's second group.
@@ -47,7 +53,8 @@ float initialStrength(const QString &kind);
 // started with when the format was made, so old files keep their look.
 float fileStrength(const QString &kind);
 
-// The render: its size in pixels, and its background, a colour or nothing.
+// The render: its size in pixels, its background, a colour or nothing, and
+// how its light is made into a picture (see pictureview.h).
 // The background is the scene's own choice, not the theme's, so a render
 // looks the same whoever makes it.
 struct RenderSettings {
@@ -61,6 +68,7 @@ struct RenderSettings {
     int height = 1080;
     QColor background{"#404040"};
     bool transparent = false;
+    PictureView view;
     // What lights the scene from all around: kept with the render settings
     // so it is undone, saved and compared with them, though the file has it
     // at its root (see environment.h).
@@ -68,7 +76,17 @@ struct RenderSettings {
 
     bool operator==(const RenderSettings &other) const {
         return width == other.width && height == other.height && background == other.background
-            && transparent == other.transparent && environment == other.environment;
+            && transparent == other.transparent && view == other.view && environment == other.environment;
+    }
+    // Those a new scene begins with. A file that leaves a setting out means
+    // what it always did, so these are written, not taken for granted: light
+    // too bright for white rolls off, as nearly everyone wants of a picture,
+    // and the studio's key light goes off once something else lights the scene.
+    static RenderSettings forNewScene() {
+        RenderSettings fresh;
+        fresh.view.filmic = true;
+        fresh.environment.key = "auto";
+        return fresh;
     }
     bool operator!=(const RenderSettings &other) const { return !(*this == other); }
 };
@@ -82,4 +100,8 @@ constexpr double gizmoPixels = 32;
 // one of its lines.
 constexpr double gizmoCenterTolerance = 12;
 constexpr double gizmoLineTolerance = 6;
-QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect);
+// An area light's is its own surface, in scene units, so it is as large as
+// what it shines from.
+QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel = {});
+// The scene units one of the gizmo's is, where that many go to a pixel.
+double gizmoScale(const QString &kind, double unitsPerPixel);

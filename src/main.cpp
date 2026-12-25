@@ -72,6 +72,7 @@ int main(int argc, char *argv[]) {
     AnimationRender animationRender(&backend, &animationPicker);
     QObject::connect(&translator, &Translator::changed, &animationRender, &AnimationRender::errorChanged);
     // A scene that can't be opened still opens the window, which says why.
+    backend.newScene();
     if (const QString scene = sceneArgument(arguments); !scene.isEmpty())
         backend.open(scene);
 

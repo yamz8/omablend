@@ -14,7 +14,7 @@ namespace {
 constexpr float pixelsOf[] = {60, 20, 7};
 constexpr float pixelsOff = 0.25f;
 
-bool isStaged(const QString &kind) { return kind == "sun" || kind == "point" || kind == "spot" || kind == "camera"; }
+bool isStaged(const QString &kind) { return kind == "sun" || kind == "point" || kind == "spot" || kind == "area" || kind == "camera"; }
 
 float lightness(const QColor &c) { return 0.299f * c.redF() + 0.587f * c.greenF() + 0.114f * c.blueF(); }
 

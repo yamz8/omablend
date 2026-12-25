@@ -1055,10 +1055,13 @@ const Surface &Reader::surface(int index) {
                                             double(SurfaceMaterial::minIor), double(SurfaceMaterial::maxIor)));
         out.material.layers = gltfLayers(entry);
 
-        // With an image that says where it glows, the factor alone would
-        // light up the whole model.
+        // With an image of its own that says where it glows, the factor alone
+        // would light up the whole model. One that glows with its colour's
+        // image is as a glowing object with a texture is here.
+        const QJsonObject glowImage = entry.value("emissiveTexture").toObject(), colorImage = pbr.value("baseColorTexture").toObject();
+        const bool sameImage = glowImage == colorImage;
         Vector glow{0, 0, 0};
-        if (!readNumbers(entry.value("emissiveFactor"), &glow) || entry.contains("emissiveTexture"))
+        if (!readNumbers(entry.value("emissiveFactor"), &glow) || (entry.contains("emissiveTexture") && !sameImage))
             glow = {0, 0, 0};
         const double strength = entry.value("extensions").toObject().value("KHR_materials_emissive_strength").toObject()
                                     .value("emissiveStrength").toDouble(1);
@@ -1071,7 +1074,7 @@ const Surface &Reader::surface(int index) {
         const auto otherMaps = [&](const QJsonObject &object) {
             static const QStringList held{"baseColorTexture", "normalTexture", "metallicRoughnessTexture"};
             for (const QString &key : object.keys())
-                if (key.endsWith("Texture") && !held.contains(key))
+                if (key.endsWith("Texture") && !held.contains(key) && !(key == "emissiveTexture" && sameImage))
                     if (const QString kind = key.chopped(7).left(40); !m_left.maps.contains(kind) && m_left.maps.size() < 12)
                         m_left.maps << kind;
         };

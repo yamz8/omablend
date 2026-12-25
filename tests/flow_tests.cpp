@@ -2625,6 +2625,35 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // An area light's own fields, and no switch drawn over what is above it.
+    void anAreaLightInThePanel() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1400);
+        QVERIFY(w.addThroughMenu(Qt::Key_A));
+        QCOMPARE(w.backend.selected().value("kind").toString(), QString("area"));
+        const int panel = w.backend.selectedId();
+        QTest::qWait(50);
+        w.edit("panelWidthField", "2");
+        w.edit("panelHeightField", "0.5");
+        QCOMPARE(w.backend.get(panel).value("panelWidth").toFloat(), 2.0f);
+        QCOMPARE(w.backend.get(panel).value("panelHeight").toFloat(), 0.5f);
+        const auto drawn = [&](const char *name) {
+            QQuickItem *item = w.item(name);
+            if (auto *indicator = item->property("indicator").value<QQuickItem *>())
+                item = indicator;
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        const QRectF field = drawn("panelHeightField"), round = drawn("panelDiscSwitch"), shadow = drawn("shadowSwitch");
+        QVERIFY2(round.top() >= field.bottom() && shadow.top() >= round.bottom(),
+                 qPrintable(QString("%1 %2-%3 %4").arg(field.bottom()).arg(round.top()).arg(round.bottom()).arg(shadow.top())));
+        QVERIFY(drawn("studioKeySwitch").top() >= drawn("environmentKind").bottom());
+        w.click(w.item("panelDiscSwitch"));
+        QVERIFY(w.backend.get(panel).value("panelDisc").toBool());
+        QVERIFY(!w.item("panelHeightField")->isVisible());
+        QVERIFY(w.clean());
+    }
+
     void aLightsPropertiesAreItsOwn() {
         Flow w;
         QVERIFY(w.load());

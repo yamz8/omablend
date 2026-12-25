@@ -38,8 +38,8 @@ QString withArticle(const QString &word) { return (QString("aeiou").contains(wor
 
 // What an object is, for errors: a cube, a sun, a camera.
 QString kindOf(const SceneObject &object) {
-    if (object.kind == "point" || object.kind == "spot")
-        return "a " + object.kind + " light";
+    if (object.isLight() && object.kind != "sun")
+        return withArticle(object.kind) + " light";
     if (object.kind == importedKind)
         return "a mesh";
     return withArticle(object.kind);
@@ -64,6 +64,8 @@ QString misfit(const QString &field, const SceneObject &object) {
         wants = "lights";
     else if (field == "angle" && object.kind != "spot")
         wants = "spot lights";
+    else if ((field == "width" || field == "height" || field == "shape") && object.kind != "area")
+        wants = "area lights";
     else if (cameraOnly.contains(field) && !object.isCamera())
         wants = "cameras";
     else if (field == "color" && object.isCamera())
@@ -370,8 +372,13 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                 }
                 distance = (lookTarget() - from).length();
             }
+            LightPanel panel = object.panel;
+            panel.width = float(op.value("width").toDouble(panel.width));
+            panel.height = float(op.value("height").toDouble(panel.height));
+            if (op.contains("shape"))
+                panelShapeFrom(op.value("shape").toString(), &panel.disc);
             const double strength =
-                LightLevel::strengthFor(object.kind, op.value("brightness").toDouble(), distance);
+                LightLevel::strengthFor(object.kind, op.value("brightness").toDouble(), distance, panel);
             if (strength > maxStrength) {
                 *error = QString("brightness %1 at %2 units away needs a strength of %3, more than %4: move the "
                                  "light closer, or ask for less")
@@ -574,9 +581,15 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         backend.setShading(list, op.value("shading").toString());
     // Paths relative to the scene's folder, as the file has them.
     if (op.contains("texture"))
-        backend.setTexture(list, op.value("texture").toVariant());
+        backend.setTexture(list, newTexture(op.value("texture")).toVariant());
     if (op.contains("angle"))
         backend.setSpotAngle(list, op.value("angle").toDouble());
+    if (op.contains("shape"))
+        backend.setPanelDisc(list, op.value("shape").toString() == "disc");
+    if (op.contains("width"))
+        backend.setPanelWidth(list, op.value("width").toDouble());
+    if (op.contains("height"))
+        backend.setPanelHeight(list, op.value("height").toDouble());
     if (op.contains("shadows"))
         backend.setCastsShadow(list, op.value("shadows").toBool());
     if (op.contains("name"))

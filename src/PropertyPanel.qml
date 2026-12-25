@@ -20,7 +20,7 @@ Item {
     readonly property bool materialDragging: materialSection.dragging
     // A light or a camera has no scale, and a camera no colour; StagePanel
     // shows what they have instead.
-    readonly property bool staged: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot"
+    readonly property bool staged: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot" || selected.kind === "area"
                                    || selected.kind === "camera"
     // The height the properties want, so the panel can give the list the rest.
     implicitHeight: hasSelection ? form.implicitHeight : empty.implicitHeight + 32

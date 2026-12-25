@@ -101,6 +101,14 @@ Canvas {
             g.closePath()
             g.fill()
             g.moveTo(w * .42, h * .3); g.lineTo(w * .1, h * .92); g.lineTo(w * .9, h * .92); g.lineTo(w * .58, h * .3)
+        } else if (kind === "area") {
+            // A panel seen a little from the side, and the light it throws.
+            g.moveTo(w * .14, h * .1); g.lineTo(w * .4, h * .22); g.lineTo(w * .4, h * .9); g.lineTo(w * .14, h * .78)
+            g.closePath()
+            g.fill()
+            for (const y of [.34, .56, .78]) {
+                g.moveTo(w * .54, h * y); g.lineTo(w * .92, h * y)
+            }
         } else if (kind === "camera") {
             // A body, its lens, and the viewfinder on top.
             g.rect(w * .08, h * .32, w * .84, h * .56)

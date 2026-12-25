@@ -69,6 +69,15 @@ struct Gltf {
     GltfCounts counts;
 };
 
+// The first repeats an image and the second, when anything needs it, doesn't.
+QJsonArray samplers(bool clamps) {
+    QJsonArray both;
+    for (const int wrap : {10497, 33071})
+        if (wrap == 10497 || clamps)
+            both << QJsonObject{{"magFilter", 9729}, {"minFilter", 9987}, {"wrapS", wrap}, {"wrapT", wrap}};
+    return both;
+}
+
 Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     GltfCounts counted;
     QByteArray bin;
@@ -100,14 +109,23 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     // the colour image and the normal map as they are, a roughness map
     // repacked as glTF wants it. -1 for one that can't be read, which is
     // left out as the window draws without it.
-    QHash<QString, int> textureOf;
-    auto textureFor = [&](const QString &path, bool roughness) {
+    // One that lies once on its object is a texture that isn't repeated, of
+    // the same image.
+    QHash<QString, int> textureOf, imageOf;
+    bool clamps = false;
+    auto textureFor = [&](const QString &path, bool roughness, bool once) {
         const QString key = (roughness ? "r " : "i ") + path;
         if (path.isEmpty())
             return -1;
-        auto found = textureOf.constFind(key);
+        auto found = textureOf.constFind((once ? "1 " : "") + key);
         if (found != textureOf.constEnd())
             return *found;
+        if (const int image = imageOf.value(key, -1); image >= 0) {
+            clamps = true;
+            textures << QJsonObject{{"sampler", int(once)}, {"source", image}};
+            textureOf.insert((once ? "1 " : "") + key, int(textures.size() - 1));
+            return int(textures.size() - 1);
+        }
         QString mime = "image/png";
         const QByteArray bytes = roughness ? gltfRoughnessImage(path) : embeddedImage(path, &mime);
         int index = -1;
@@ -119,10 +137,12 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                                                              : QFileInfo(path).completeBaseName();
             images << QJsonObject{{"name", name}, {"bufferView", view(from, 0)}, {"mimeType", mime}};
             pad(&bin, '\0');
-            textures << QJsonObject{{"sampler", 0}, {"source", int(images.size() - 1)}};
+            imageOf.insert(key, int(images.size() - 1));
+            textures << QJsonObject{{"sampler", int(once)}, {"source", int(images.size() - 1)}};
+            clamps = clamps || once;
             index = int(textures.size() - 1);
         }
-        textureOf.insert(key, index);
+        textureOf.insert((once ? "1 " : "") + key, index);
         return index;
     };
 
@@ -154,13 +174,14 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         // A textured object's coordinates are the window's (see
         // texcoords.h), made at its own scale.
         const SceneTexture &texture = object.material.texture;
-        const int colorTexture = texture.isSet() ? textureFor(texture.image, false) : -1;
+        const bool once = liesOnce(texture.fit);
+        const int colorTexture = texture.isSet() ? textureFor(texture.image, false, once) : -1;
         // A mesh's own coordinates go along whether or not it has a texture,
         // for the next program to use, and as they are when it has none.
         const PolyMesh shape = evaluatedMesh(object);
         std::optional<TextureMapping> mapping;
-        if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false) >= 0
-                                                                     || textureFor(texture.roughnessMap(), true) >= 0)))
+        if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false, once) >= 0
+                                                                     || textureFor(texture.roughnessMap(), true, once) >= 0)))
             mapping = textureMapping(object.kind, object.scale, texture);
         const int kind = like.numberOf(shape, drawnShading(object), mapping);
         if (kind == geometries.size()) {
@@ -223,8 +244,8 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
             const int texcoords = geometry.texcoords;
             const QColor color = object.color.toRgb();
             const SurfaceMaterial &surface = object.material;
-            const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false) : -1;
-            const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true) : -1;
+            const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false, once) : -1;
+            const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true, once) : -1;
             const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
                 + QString(" %1 %2 ").arg(surface.transmission).arg(surface.ior) + layersText(surface.layers)
                 + (texcoords >= 0 ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString());
@@ -260,6 +281,9 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                     material.insert("emissiveFactor", QJsonArray{linearColor[0].toDouble() * factor,
                                                                  linearColor[1].toDouble() * factor,
                                                                  linearColor[2].toDouble() * factor});
+                    // It glows with its image, where it has one.
+                    if (texcoords >= 0 && colorTexture >= 0)
+                        material.insert("emissiveTexture", QJsonObject{{"index", colorTexture}});
                     if (surface.emission > 1) {
                         material.insert("extensions",
                                         QJsonObject{{"KHR_materials_emissive_strength",
@@ -324,7 +348,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     put("textures", textures);
     put("images", images);
     if (!textures.isEmpty())
-        root.insert("samplers", QJsonArray{QJsonObject{{"magFilter", 9729}, {"minFilter", 9987}, {"wrapS", 10497}, {"wrapT", 10497}}});
+        root.insert("samplers", samplers(clamps));
     put("accessors", accessors);
     put("bufferViews", views);
     QJsonArray extensions;
@@ -345,8 +369,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     return {root, bin, counted};
 }
 
+// glTF has no light that shines from a surface, so an area light has no node:
+// a point light in its place would light the scene otherwise than here.
 bool hasNode(const SceneObject &object) {
-    return object.isExported() || (object.wanted && (object.isLight() || object.isCamera()));
+    return object.isExported() || (object.wanted && ((object.isLight() && object.kind != u"area") || object.isCamera()));
 }
 
 QByteArray packGlb(const QJsonObject &root, QByteArray bin) {

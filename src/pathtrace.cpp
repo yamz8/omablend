@@ -6,6 +6,7 @@
 namespace PathTrace {
 bool available() { return false; }
 bool canDenoise() { return false; }
+RoomLight roomLight(const SceneCopy &, const Eye &, double) { return {}; }
 Result render(const SceneCopy &, const Eye &, const Settings &, const std::function<bool(int, int)> &) {
     Result result;
     result.problem = "This Omablend was built without Embree, which traced renders need.";
@@ -19,7 +20,7 @@ struct Session::Inside {};
 Session::Session(int) {}
 Session::~Session() = default;
 bool Session::setScene(const SceneCopy &, const Stopped &) { return false; }
-void Session::look(const Eye &, const QSize &, const QColor &) {}
+void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &) {}
 bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
 QImage Session::picture(bool, const Stopped &) const { return {}; }
@@ -51,6 +52,8 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "pathlayers.h"
 #include "pathparts.h"
 #include "picking.h"
+#include "exposure.h"
+#include "lightlevel.h"
 #include "sceneimage.h"
 #include "studioprobe.h"
 #include "texcoords.h"
@@ -60,19 +63,20 @@ namespace {
 
 using namespace parts;
 
-// An image on a surface, bilinear and repeating. Each pixel takes many
+// An image on a surface, bilinear, repeating unless it lies there once. Each pixel takes many
 // samples, which is what smooths a floor seen far off.
 class Map {
 public:
     Map() = default;
-    Map(const QString &path, bool srgb) : m_srgb(srgb) {
+    Map(const QString &path, bool srgb, bool once) : m_srgb(srgb), m_once(once) {
         if (!path.isEmpty())
             m_image = sceneimage::load(path).convertToFormat(QImage::Format_RGBA8888);
     }
     bool isSet() const { return !m_image.isNull(); }
     V3 at(float u, float v) const {
         const int w = m_image.width(), h = m_image.height();
-        const float x = (u - std::floor(u)) * w - 0.5f, y = (1 - (v - std::floor(v))) * h - 0.5f;
+        const auto within = [this](float t) { return m_once ? std::clamp(t, 0.0f, 1.0f) : t - std::floor(t); };
+        const float x = within(u) * w - 0.5f, y = (1 - within(v)) * h - 0.5f;
         const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
         const float fx = x - x0, fy = y - y0;
         return mix(mix(texel(x0, y0), texel(x0 + 1, y0), fx), mix(texel(x0, y0 + 1), texel(x0 + 1, y0 + 1), fx), fy);
@@ -87,13 +91,15 @@ private:
             return t;
         }();
         const int w = m_image.width(), h = m_image.height();
-        const uchar *p = m_image.constScanLine((y % h + h) % h) + 4 * ((x % w + w) % w);
+        x = m_once ? std::clamp(x, 0, w - 1) : (x % w + w) % w;
+        y = m_once ? std::clamp(y, 0, h - 1) : (y % h + h) % h;
+        const uchar *p = m_image.constScanLine(y) + 4 * x;
         if (m_srgb)
             return {light[p[0]], light[p[1]], light[p[2]]};
         return V3{float(p[0]), float(p[1]), float(p[2])} * (1 / 255.0f);
     }
     QImage m_image;
-    bool m_srgb = false;
+    bool m_srgb = false, m_once = false;
 };
 
 // The triangles of one mesh. In the scene's own space for most bodies; one
@@ -137,11 +143,33 @@ struct Body {
     // For what glows: the chance per unit of its area that the light picker
     // takes a point there.
     float glowDensity = 0;
+    // One that glows with an image is brighter in some places than in others,
+    // so its triangles are parted into cells, glowSteps to a side, each with
+    // a chance of its own: those of the first triangle, then the second's.
+    int glowSteps = 0;
+    std::vector<float> glowDensities;
+    float glowDensityAt(unsigned triangle, float u, float v) const {
+        if (glowSteps == 0)
+            return glowDensity;
+        const size_t cells = size_t(glowSteps) * size_t(glowSteps);
+        return glowDensities[size_t(triangle) * cells + size_t(glowCell(glowSteps, u, v))];
+    }
+    // The cells in rows along the triangle's second side, each row of them
+    // standing on its base and on its tip by turns.
+    static int glowCell(int steps, float u, float v) {
+        const int row = std::clamp(int(v * steps), 0, steps - 1);
+        const int along = std::clamp(int(u * steps), 0, steps - 1 - row);
+        const bool tip = (u * steps - along) + (v * steps - row) > 1 && along + row < steps - 1;
+        return row * (2 * steps - row) + 2 * along + (tip ? 1 : 0);
+    }
 };
 
+// A triangle that gives light, or a cell of one.
 struct GlowTriangle {
     V3 a, ab, ac, normal;
     int body;
+    float density = 0;
+    QVector2D at, along, up; // The image at a, and how it changes along ab and ac.
 };
 
 // A sun, or a lamp with a place.
@@ -149,6 +177,11 @@ struct Lamp {
     bool sun = false, spot = false, shadow = true;
     V3 light; // The light a surface facing it gets, at no distance.
     V3 place, toward; // toward: the way to a sun, or the way a spot points.
+    // An area light: from its middle to its side and to its top, and how large
+    // it is. Its light is then how bright it is to look at.
+    bool panel = false, disc = false;
+    V3 across, upward;
+    float area = 0;
     float cosInner = -1, cosOuter = -1;
 };
 
@@ -497,7 +530,7 @@ struct Around {
     float strength = 1;
     std::optional<Lamp> sun; // That of a sky, or the studio's key light.
 
-    Around(const Environment &environment, bool sceneLit) {
+    Around(const Environment &environment, bool studioKey) {
         const float turn = float(environment.rotation) * pi / 180;
         strength = float(environment.strength);
         const QQuaternion turned = QQuaternion::fromEulerAngles(0, float(environment.rotation), 0);
@@ -511,7 +544,7 @@ struct Around {
         };
         QString error;
         if (environment.isImage()) {
-            panorama = PanoramaFile::read(environment.image, &error);
+            panorama = PanoramaFile::read(environment.image, &error, environment.visible ? PanoramaFile::maxSeenWidth : PanoramaFile::maxWidth);
             if (!panorama.isNull()) {
                 sharp = [this](const QVector3D &way) { return panorama.radiance(way); };
                 table.make(sharp, strength, turn);
@@ -526,13 +559,12 @@ struct Around {
                    linear(SkyModel::sunColor(environment.sunHeight)) * float(SkyModel::sunBrightness(environment.sunHeight) * strength));
             return;
         }
-        // The studio, dimmer beside the scene's own lights, with its key light
-        // when it has none: StudioEnvironment.qml and StudioLight.qml.
+        // The studio, with its key light, and dimmer without (see studiokey.h): StudioEnvironment.qml and StudioLight.qml.
         sharp = [](const QVector3D &way) { return StudioProbe::radiance(way); };
         const float key = strength;
-        strength *= sceneLit ? 0.35f : 0.55f;
+        strength *= studioKey ? 0.55f : 0.35f;
         table.make(sharp, strength, turn);
-        if (!sceneLit)
+        if (studioKey)
             addSun(SkyModel::sunDirection(studioKeyHeight), V3{1, 1, 1} * (studioKeyStrength * key));
     }
     Around(const Around &) = delete;
@@ -551,7 +583,7 @@ struct Kept {
     LikeMeshes like;
     std::vector<std::shared_ptr<Form>> forms;
     Environment environment;
-    bool sceneLit = false;
+    bool studioKey = false;
     std::shared_ptr<const Around> around;
 };
 
@@ -596,22 +628,29 @@ public:
         // Five centimetres, a bulb's size, and less in a scene of small things.
         m_lampRadius = 0.05f * std::clamp(length(across) / 4, 0.0f, 1.0f);
         const float total = m_glowPicker.total;
-        for (Body &body : m_bodies)
+        for (Body &body : m_bodies) {
             body.glowDensity = total > 0 ? luminance(body.glow) / total : 0;
-        const bool sceneLit = !scene.lamps.isEmpty();
-        if (kept && kept->around && kept->sceneLit == sceneLit && kept->environment == scene.environment)
+            for (float &density : body.glowDensities)
+                density = total > 0 ? density / total : 0;
+        }
+        for (GlowTriangle &triangle : m_glows)
+            triangle.density = total > 0 ? triangle.density / total : 0;
+        if (kept && kept->around && kept->studioKey == scene.studioKey && kept->environment == scene.environment)
             m_around = kept->around;
         else
-            m_around = std::make_shared<const Around>(scene.environment, sceneLit);
+            m_around = std::make_shared<const Around>(scene.environment, scene.studioKey);
         if (kept)
-            kept->around = m_around, kept->environment = scene.environment, kept->sceneLit = sceneLit;
+            kept->around = m_around, kept->environment = scene.environment, kept->studioKey = scene.studioKey;
         if (m_around->sun)
             m_lamps.push_back(*m_around->sun);
         m_visible = scene.environment.visible;
     }
 
     // Where the picture is taken from, before any path is traced.
-    void look(const Eye &eye, const QSize &size, const QColor &background, bool transparent) {
+    void look(const Eye &eye, const QSize &size, const QColor &background, bool transparent, const PictureView &view) {
+        m_gain = float(std::exp2(view.exposure));
+        // Filmic shows light up to 16 times white, which is then not a speck.
+        m_most = (view.filmic ? 4 : 1) / m_gain;
         m_settings.size = size, m_settings.background = background, m_settings.transparent = transparent;
         m_background = transparent ? V3{} : linear(background);
         m_backdropShown = m_visible && !transparent;
@@ -636,6 +675,41 @@ public:
             origin = m_eye + shift, way = straight * m_focus - shift;
         }
         follow(origin, unit(way), sampler, pixel);
+    }
+
+    // See PathTrace::roomLight(). Matte light is all that is followed, as
+    // it is the walls' light that is asked for.
+    RoomLight roomLight() const {
+        constexpr int across = 20, down = 12, paths = 16;
+        double wanted = 0, came = 0, bounced = 0;
+        for (int y = 0; y < down; ++y)
+            for (int x = 0; x < across; ++x) {
+                V3 way = unit(m_right * ((2 * (x + 0.5f) / across - 1) * m_halfWidth) + m_up * ((1 - 2 * (y + 0.5f) / down) * m_halfHeight) + m_ahead);
+                V3 tinted{1, 1, 1};
+                const Hit seen = throughGlass(m_eye, way, &tinted);
+                if (seen.body < 0)
+                    continue;
+                for (int path = 0; path < paths; ++path) {
+                    Sampler sampler{quint32(path), hashed(quint32(y * across + x), 0x2f6e2b1u)};
+                    way = Frame(seen.normal).out(onHemisphere(sampler.next()));
+                    wanted += luminance(m_around->table.at(way));
+                    if (seen.opensTo(way))
+                        followMatte(leaving(seen, way), way, sampler, &came, &bounced);
+                }
+            }
+        RoomLight found;
+        if (wanted <= 0)
+            return found;
+        found.reaches = std::min(1.0, came / wanted);
+        if (!found.indoors())
+            return found;
+        // The plain render makes an image as bright as any other, a dusk as a
+        // noon, so there the lamps' light is so much less beside it.
+        const double plainly = m_around->panorama.isNull() ? 1 : PanoramaFile::lightScale(m_around->panorama);
+        // From out in the open to inside it goes over by degrees, so that a
+        // film through a door has no jump in it.
+        found.share = std::min(4.0, 1 + found.shutIn() * ((came + bounced / plainly) / wanted - 1));
+        return found;
     }
 
     // What the middle of a pixel shows, with no lens blur: the parts of the
@@ -683,6 +757,16 @@ private:
         // SceneLights.qml has it.
         lamp.cosOuter = std::cos(object.spotAngle * pi / 360);
         lamp.cosInner = std::cos(object.spotAngle * 0.75f * pi / 360);
+        if (object.kind == "area") {
+            const float wide = object.panel.width / 2, high = object.panel.tall() / 2;
+            lamp.panel = true;
+            lamp.disc = object.panel.disc;
+            lamp.across = from(turn.rotatedVector({1, 0, 0})) * wide;
+            lamp.upward = from(turn.rotatedVector({0, 1, 0})) * high;
+            lamp.area = object.panel.area();
+            lamp.light = lamp.light * float(LightLevel::panelBrightness(object.panel));
+            m_panels = true;
+        }
         if (largest(lamp.light) > 0)
             m_lamps.push_back(lamp);
     }
@@ -826,9 +910,9 @@ private:
             m_glass = true;
         }
         if (texture.isSet()) {
-            body.image = Map(texture.image, true);
-            body.normal = Map(texture.normalMap(), false);
-            body.rough = Map(texture.roughnessMap(), false);
+            body.image = Map(texture.image, true, liesOnce(texture.fit));
+            body.normal = Map(texture.normalMap(), false, liesOnce(texture.fit));
+            body.rough = Map(texture.roughnessMap(), false, liesOnce(texture.fit));
         }
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
         rtcReleaseGeometry(geometry);
@@ -837,16 +921,28 @@ private:
                 const V3 p = form->points[form->indices[corner]];
                 return once ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
             };
+            const bool pictured = body.image.isSet() && !form->texcoords.empty();
+            if (pictured) {
+                constexpr double mostCells = 8192;
+                const double each = std::sqrt(mostCells / std::max<size_t>(1, form->indices.size() / 3));
+                body.glowSteps = std::clamp(int(each), 1, 32);
+                body.glowDensities.reserve(form->indices.size() / 3 * size_t(body.glowSteps * body.glowSteps));
+            }
             for (size_t i = 0; i + 2 < form->indices.size(); i += 3) {
                 const V3 a = point(i);
                 GlowTriangle triangle{a, point(i + 1) - a, point(i + 2) - a, {}, int(m_bodies.size())};
                 const V3 square = cross(triangle.ab, triangle.ac);
                 const float area = length(square) / 2;
-                if (area <= 0)
-                    continue;
-                triangle.normal = square * (0.5f / area);
-                m_glows.push_back(triangle);
-                m_glowPicker.add(area * luminance(body.glow));
+                if (area > 0)
+                    triangle.normal = square * (0.5f / area);
+                if (pictured) {
+                    triangle.at = form->texcoords[form->indices[i]];
+                    triangle.along = form->texcoords[form->indices[i + 1]] - triangle.at;
+                    triangle.up = form->texcoords[form->indices[i + 2]] - triangle.at;
+                    addGlowCells(triangle, area, &body);
+                } else if (area > 0) {
+                    addGlow(triangle, area, luminance(body.glow));
+                }
             }
         }
         // Embree has the points of one held where it is, and nothing else
@@ -857,6 +953,39 @@ private:
         m_bodies.push_back(std::move(body));
     }
 
+    // The light picker takes one as often as it gives light.
+    void addGlow(GlowTriangle triangle, float area, float brightness) {
+        triangle.density = brightness;
+        m_glows.push_back(triangle);
+        m_glowPicker.add(area * brightness);
+    }
+
+    // The same for each cell of a triangle that glows with an image, by how
+    // bright the image is there. A cell that is black where it is looked at
+    // is never picked, and what light it has is found by chance.
+    void addGlowCells(const GlowTriangle &whole, float area, Body *body) {
+        const int steps = body->glowSteps;
+        const float step = 1.0f / steps;
+        for (int row = 0; row < steps; ++row)
+            for (int cell = 0; cell < 2 * (steps - row) - 1; ++cell) {
+                const bool tip = cell % 2;
+                const float u = (cell / 2 + (tip ? 1 : 0)) * step, v = (row + (tip ? 1 : 0)) * step, side = tip ? -step : step;
+                GlowTriangle part = whole;
+                part.a = whole.a + whole.ab * u + whole.ac * v, part.ab = whole.ab * side, part.ac = whole.ac * side;
+                part.at = whole.at + whole.along * u + whole.up * v, part.along = whole.along * side, part.up = whole.up * side;
+                constexpr int looks = 4;
+                V3 sum;
+                for (int i = 0; i < looks; ++i)
+                    for (int j = 0; j < looks - i; ++j) {
+                        const QVector2D at = part.at + part.along * ((i + 1 / 3.0f) / looks) + part.up * ((j + 1 / 3.0f) / looks);
+                        sum += body->image.at(at.x(), at.y());
+                    }
+                const float brightness = area > 0 ? luminance(body->glow * sum) * (2.0f / (looks * (looks + 1))) : 0;
+                body->glowDensities.push_back(brightness);
+                if (brightness > 0)
+                    addGlow(part, area * step * step, brightness);
+            }
+    }
     // Where a place in the picture is on the window a step ahead of the eye.
     float across(float x) const { return (2 * (float(m_part.x()) + x / m_settings.size.width() * float(m_part.width())) - 1) * m_halfWidth; }
     float upwards(float y) const { return (1 - 2 * (float(m_part.y()) + y / m_settings.size.height() * float(m_part.height()))) * m_halfHeight; }
@@ -979,8 +1108,10 @@ private:
         hit.inside = behind;
         if (!form.texcoords.empty()) {
             const QVector2D at = form.texcoords[corner[0]] * w + form.texcoords[corner[1]] * u + form.texcoords[corner[2]] * v;
-            if (body.image.isSet())
-                hit.color *= body.image.at(at.x(), at.y());
+            if (body.image.isSet()) {
+                const V3 image = body.image.at(at.x(), at.y());
+                hit.color *= image, hit.glow *= image;
+            }
             if (body.rough.isSet())
                 hit.roughness *= body.rough.at(at.x(), at.y()).x;
             if (body.normal.isSet()) {
@@ -1046,10 +1177,98 @@ private:
         return {};
     }
 
+    // The first thing this way that isn't glass.
+    Hit throughGlass(V3 origin, V3 way, V3 *carried) const {
+        Hit hit;
+        for (int i = 0; i < 16; ++i) {
+            const Hit past = hit;
+            hit = meet(origin, way, i ? &past : nullptr);
+            if (hit.body < 0 || hit.transmission < 0.5f)
+                break;
+            *carried *= tint(hit);
+            origin = hit.point;
+        }
+        return hit;
+    }
+
+    // Adds the light that comes along here from matte surfaces and from all
+    // around: what the environment sent, and what lamps and glowing things did.
+    void followMatte(V3 origin, V3 way, Sampler &sampler, double *around, double *bounced) const {
+        V3 carried{1, 1, 1};
+        for (int bounce = 0; bounce < 5; ++bounce) {
+            const Hit hit = throughGlass(origin, way, &carried);
+            if (hit.body < 0) {
+                *around += luminance(carried * m_around->table.at(way));
+                return;
+            }
+            *bounced += luminance(carried * hit.glow);
+            carried *= hit.color;
+            const Frame frame(hit.normal);
+            if (!m_lamps.empty()) {
+                const size_t which = std::min(size_t(sampler.next().x * m_lamps.size()), m_lamps.size() - 1);
+                *bounced += luminance(carried * lampLight(m_lamps[which], hit, frame, WayOut{}, {0, 0, 1}, true, sampler.next())) * double(m_lamps.size());
+            }
+            way = frame.out(onHemisphere(sampler.next()));
+            if (!hit.opensTo(way))
+                return;
+            origin = leaving(hit, way);
+        }
+    }
+
+    // Light straight from an area light, from one point of it by chance. It
+    // is found by chance as well (see panelsAlong()), and the two share it.
+    template <typename Kind>
+    V3 panelLight(const Lamp &lamp, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass, Sampler::Pair u) const {
+        float x = 2 * u.x - 1, y = 2 * u.y - 1;
+        if (lamp.disc) {
+            const float r = std::sqrt(u.x), a = 2 * pi * u.y;
+            x = r * std::cos(a), y = r * std::sin(a);
+        }
+        const V3 target = lamp.place + lamp.across * x + lamp.upward * y - hit.start;
+        const float d2 = dot(target, target), distance = std::sqrt(d2);
+        if (distance <= 0)
+            return {};
+        const V3 way = target * (1 / distance);
+        const float leaning = -dot(way, lamp.toward);
+        if (leaning <= 1e-4f || !hit.opensTo(way))
+            return {};
+        float density = 0;
+        const float chance = d2 / (leaning * lamp.area);
+        const V3 sent = surface.value(v, frame.in(way), &density);
+        const V3 result = sent * lamp.light * (trust(chance, density) / chance);
+        if (largest(result) <= 0 || !lamp.shadow)
+            return result;
+        return result * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
+    }
+
+    // The area lights a path meets before it has gone so far. They are only
+    // light, so it goes on through them; one with no shadow shines through
+    // what is in front of it too, as direct() has it.
+    V3 panelsAlong(V3 origin, V3 way, float distance, float travelled, float density) const {
+        V3 sum;
+        for (const Lamp &lamp : m_lamps) {
+            const float leaning = lamp.panel ? -dot(way, lamp.toward) : 0;
+            if (leaning <= 1e-4f)
+                continue;
+            const float ahead = dot(origin - lamp.place, lamp.toward) / leaning;
+            if (ahead <= 0 || (lamp.shadow && ahead >= distance))
+                continue;
+            const V3 at = origin + way * ahead - lamp.place;
+            const float x = dot(at, lamp.across) / dot(lamp.across, lamp.across), y = dot(at, lamp.upward) / dot(lamp.upward, lamp.upward);
+            if (lamp.disc ? x * x + y * y > 1 : std::max(std::abs(x), std::abs(y)) > 1)
+                continue;
+            const float far = travelled + ahead;
+            sum += lamp.light * byChance(density, far * far / (leaning * lamp.area));
+        }
+        return sum;
+    }
+
     // Light straight from one lamp.
     template <typename Kind>
     V3 lampLight(const Lamp &lamp, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass,
                  Sampler::Pair u) const {
+        if (lamp.panel)
+            return panelLight(lamp, hit, frame, surface, v, throughGlass, u);
         V3 way;
         float distance = infinite, weight = 1;
         V3 light = lamp.light;
@@ -1121,9 +1340,14 @@ private:
                 const float leaning = std::abs(dot(way, triangle.normal));
                 float density = 0;
                 if (leaning > 1e-4f && hit.opensTo(way)) {
-                    const float chance = body.glowDensity * d2 / leaning;
+                    const float chance = triangle.density * d2 / leaning;
                     const V3 sent = surface.value(v, frame.in(way), &density);
-                    const V3 light = sent * body.glow * (trust(chance, density) / chance);
+                    V3 glow = body.glow;
+                    if (body.glowSteps > 0) {
+                        const QVector2D there = triangle.at + triangle.along * (s * (1 - at.y)) + triangle.up * (s * at.y);
+                        glow *= body.image.at(there.x(), there.y());
+                    }
+                    const V3 light = sent * glow * (trust(chance, density) / chance);
                     if (largest(light) > 0)
                         sum += light * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
                 }
@@ -1220,7 +1444,7 @@ private:
         // same surface, so the light found the two ways is the same light.
         bool throughGlass = false;
         // Nothing but glass so far: the eye still sees along this path.
-        bool seeing = true;
+        bool seeing = true, bent = false;
         Hit hit;
         bool passing = false;
         int scattered = 0;
@@ -1233,10 +1457,14 @@ private:
             // path is kept from leaving a bright speck.
             const auto add = [&](V3 light, bool seen) {
                 const V3 part = carried * light;
-                const float limit = seen ? 4.0f : 12.0f, most = largest(part);
+                const float limit = (seen ? 4.0f : 12.0f) * m_most, most = largest(part);
                 if (std::isfinite(most))
                     sum += most > limit ? part * (limit / most) : part;
             };
+            // The eye doesn't see an area light itself, not through a window
+            // either; what shines or bends shows it.
+            if (m_panels && (!seeing || bent))
+                add(panelsAlong(origin, way, hit.body < 0 ? infinite : hit.distance, travelled, density), false);
             if (hit.body < 0) {
                 if (step > 0) {
                     add(beyond(way, density), false);
@@ -1259,7 +1487,8 @@ private:
             }
             if (glows) {
                 const float leaning = std::max(1e-4f, std::abs(dot(hit.flat, way))), far = travelled + hit.distance;
-                add(hit.glow * byChance(density, m_bodies[size_t(hit.body)].glowDensity * far * far / leaning), seeing);
+                const float picked = m_bodies[size_t(hit.body)].glowDensityAt(hit.triangle, hit.u, hit.v);
+                add(hit.glow * byChance(density, picked * far * far / leaning), seeing);
             }
             const Frame frame(hit.normal);
             const V3 v = frame.in(back);
@@ -1293,6 +1522,7 @@ private:
                 } else {
                     V3 next = way;
                     if (!thin) {
+                        bent = true;
                         const float t = std::sqrt(std::max(0.0f, 1 - bend * bend * (1 - vh * vh)));
                         const V3 l = v * -bend + h * (bend * vh - t);
                         if (l.z >= 0)
@@ -1370,7 +1600,7 @@ private:
             }
         }
         pixel->light += sum;
-        const double l = std::min(1.0f, luminance(sum));
+        const double l = std::min(1.0f, luminance(sum) * m_gain);
         pixel->squares += l * l;
     }
 
@@ -1397,6 +1627,10 @@ private:
     V3 m_background;
     bool m_glass = false;
     float m_lampRadius = 0.05f;
+    bool m_panels = false; // Whether there are area lights.
+    // What the picture's exposure multiplies light by, and how much brighter
+    // or darker than usual the light is that it can show.
+    float m_gain = 1, m_most = 1;
     V3 m_eye, m_right, m_up, m_ahead;
     QRectF m_part{0, 0, 1, 1}; // Of the whole picture, what is drawn.
     float m_halfWidth = 1, m_halfHeight = 1, m_lensRadius = 0, m_focus = 1;
@@ -1475,7 +1709,8 @@ private:
 struct Light {
     std::vector<V3> light, albedo, normal;
     double noise = 0; // As Result has it.
-    explicit Light(const Canvas &canvas) {
+    Light(const Canvas &canvas, const PictureView &view) {
+        const float gain = float(std::exp2(view.exposure));
         const std::vector<Pixel> &pixels = canvas.pixels();
         const int done = canvas.done();
         light.resize(pixels.size()), albedo.resize(pixels.size()), normal.resize(pixels.size());
@@ -1485,7 +1720,7 @@ struct Light {
             const Pixel &pixel = pixels[i];
             light[i] = pixel.light * share, albedo[i] = pixel.albedo * share, normal[i] = pixel.normal * share;
             if (pixel.alpha > 0 && done > 1) {
-                const double mean = std::min(1.0f, luminance(light[i]));
+                const double mean = std::min(1.0f, luminance(light[i]) * gain);
                 noise += std::sqrt(std::max(0.0, pixel.squares / done - mean * mean) / (done - 1));
                 ++counted;
             }
@@ -1494,12 +1729,46 @@ struct Light {
     }
 };
 
+// The light by the scene's view (see pictureview.h). Without the filmic curve
+// it is eased as above.
+class Shown {
+public:
+    explicit Shown(const PictureView &view) : m_filmic(view.filmic), m_changes(view.exposure != 0 || view.whiteBalance != PictureView::neutral) {
+        const QMatrix3x3 balance = view.balance();
+        for (int i = 0; i < 3; ++i)
+            m_rows[i] = {balance(i, 0), balance(i, 1), balance(i, 2)};
+    }
+    V3 operator()(V3 light) const {
+        if (m_changes)
+            light = {dot(m_rows[0], light), dot(m_rows[1], light), dot(m_rows[2], light)};
+        return m_filmic ? from(PictureView::filmicOf({light.x, light.y, light.z})) : V3{shown(light.x), shown(light.y), shown(light.z)};
+    }
+
+private:
+    bool m_filmic, m_changes;
+    V3 m_rows[3];
+};
+
+// The exposure that suits the light, but for what glows and the background.
+double exposureFor(const Canvas &canvas, const Light &light, const PictureView &view) {
+    QVector<QVector3D> seen;
+    const size_t step = std::max<size_t>(1, canvas.pixels().size() / 20000);
+    for (size_t i = 0; i < canvas.pixels().size(); i += step) {
+        const Pixel &pixel = canvas.pixels()[i];
+        const float alpha = pixel.alpha / canvas.done();
+        if (alpha > 0.5f && pixel.glow <= 0)
+            seen << QVector3D(light.light[i].x, light.light[i].y, light.light[i].z) / alpha;
+    }
+    return bestExposure(seen, view);
+}
+
 // The light as a picture, and where plain is given, that with what glows and
 // the visible environment replaced by the background.
 QImage develop(const Canvas &canvas, const Light &light, const Settings &settings, int threads, QImage *plain) {
     const int w = settings.size.width(), h = settings.size.height();
     const float share = 1.0f / canvas.done();
     const V3 background = linear(settings.background);
+    const Shown show(settings.view);
     QImage image(w, h, QImage::Format_RGBA8888);
     if (plain)
         *plain = QImage(w, h, QImage::Format_RGBA8888);
@@ -1518,11 +1787,18 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
             if (alpha <= 0) {
                 std::copy(clear, clear + 4, out);
             } else {
-                const V3 straight = light.light[i] * (1 / alpha);
-                V3 seen{shown(straight.x), shown(straight.y), shown(straight.z)};
+                V3 seen = show(light.light[i] * (1 / alpha));
                 if (!settings.transparent)
                     seen = mix(background, seen, alpha);
-                out[0] = byte(toSrgb(seen.x)), out[1] = byte(toSrgb(seen.y)), out[2] = byte(toSrgb(seen.z));
+                // A soft gradient has too few of these levels to go through
+                // without steps, so each pixel is rounded up as often as it is
+                // near the next. A colour that is a level stays that.
+                const quint32 speck = hashed(quint32(x), quint32(y) + 0x7f4a7c15u);
+                const auto dithered = [&](float c, int channel) {
+                    const float up = float(hashed(speck, quint32(channel)) >> 8) * 0x1p-24f;
+                    return byte(toSrgb(c) + (up - 0.5f) * 0.98f / 255);
+                };
+                out[0] = dithered(seen.x, 0), out[1] = dithered(seen.y, 1), out[2] = dithered(seen.z, 2);
                 out[3] = settings.transparent ? byte(alpha) : 255;
             }
             if (bare) {
@@ -1550,6 +1826,16 @@ Result render(const QVector<SceneObject> &shown, const SceneObject &camera, cons
     return render(SceneCopy::of(shown, environment), Eye::of(camera, shown), settings, progress);
 }
 
+RoomLight roomLight(const SceneCopy &scene, const Eye &eye, double aspect) {
+    Settings settings;
+    settings.size = QSize(std::max(1, int(1000 * aspect)), 1000);
+    Tracer tracer(scene, settings);
+    if (!tracer.problem.isEmpty() || tracer.stopped)
+        return {};
+    tracer.look(eye, settings.size, settings.background, false, settings.view);
+    return tracer.roomLight();
+}
+
 Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, const std::function<bool(int, int)> &progress) {
     Result result;
     QElapsedTimer timer;
@@ -1564,7 +1850,7 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
         result.problem = tracer.problem;
         return result;
     }
-    tracer.look(eye, settings.size, settings.background, settings.transparent);
+    tracer.look(eye, settings.size, settings.background, settings.transparent, settings.view);
     albedoTable(); // Made before the threads all want it.
     if (tracer.hasSheen())
         sheenTable();
@@ -1587,7 +1873,7 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
             return result;
     }
 
-    Light light(canvas);
+    Light light(canvas, settings.view);
     result.noise = light.noise;
     if (settings.denoise)
         result.denoised = Cleaner().clean(light.light, light.albedo, light.normal, settings.size, false, settings.stopped);
@@ -1618,7 +1904,12 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
         passes.count();
     }
 
-    result.image = develop(canvas, light, settings, threads, &result.withoutGlow);
+    result.bestExposure = exposureFor(canvas, light, settings.view);
+    Settings developed = settings;
+    if (settings.autoExposure)
+        developed.view.exposure = result.bestExposure;
+    result.exposure = developed.view.exposure;
+    result.image = develop(canvas, light, developed, threads, &result.withoutGlow);
     result.samples = canvas.done();
     result.seconds = timer.elapsed() / 1000.0;
     return result;
@@ -1657,9 +1948,10 @@ bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) {
     return true;
 }
 
-void Session::look(const Eye &eye, const QSize &size, const QColor &background) {
+void Session::look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view) {
+    m->settings.view = view;
     m->settings.size = size, m->settings.background = background, m->settings.transparent = background.alpha() < 255;
-    m->tracer->look(eye, size, background, m->settings.transparent);
+    m->tracer->look(eye, size, background, m->settings.transparent, view);
     m->canvas = Canvas(size);
 }
 
@@ -1667,7 +1959,7 @@ bool Session::add(int paths, const Stopped &stopped) { return m->canvas.add(*m->
 int Session::samples() const { return m->canvas.done(); }
 
 QImage Session::picture(bool quick, const Stopped &stopped) const {
-    Light light(m->canvas);
+    Light light(m->canvas, m->settings.view);
     m->cleaner.clean(light.light, light.albedo, light.normal, m->settings.size, quick, stopped);
     if (isStopped(stopped))
         return {};

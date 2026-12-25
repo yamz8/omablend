@@ -5,18 +5,21 @@
 #include "depthoffield.h"
 #include "modifiers.h"
 #include "picking.h"
+#include "textureexport.h"
+#include "studiokey.h"
 
 namespace PathTrace {
 
 SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &environment) {
     SceneCopy copy;
     copy.environment = environment;
+    copy.studioKey = studioKeyOn(shown, environment);
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = shown[row];
         if (!object.visible)
             continue;
         if (object.isLight()) {
-            copy.lamps << Lamp{object.kind, object.color, object.position, object.rotation, object.strength, object.spotAngle, object.castsShadow};
+            copy.lamps << Lamp{object.kind, object.color, object.position, object.rotation, object.strength, object.spotAngle, object.castsShadow, object.panel};
             continue;
         }
         if (!object.hasMesh())
@@ -27,7 +30,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
             continue;
         body.shading = drawnShading(object);
         if (const SceneTexture &texture = object.material.texture; texture.isSet())
-            body.mapping = TextureMapping{object.kind, object.scale, texture.tileSize(), texture.rotation, texture.upright()};
+            body.mapping = textureMapping(object.kind, object.scale, texture);
         body.place = objectTransform(object);
         body.color = object.color;
         body.material = object.material;
@@ -39,18 +42,14 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
 }
 
 bool SceneCopy::looksLike(const SceneCopy &other) const {
-    const auto sameMapping = [](const std::optional<TextureMapping> &a, const std::optional<TextureMapping> &b) {
-        return a && b ? a->kind == b->kind && a->scale == b->scale && a->size == b->size && a->rotation == b->rotation && a->upright == b->upright
-                      : !a && !b;
-    };
-    return environment == other.environment
+    return environment == other.environment && studioKey == other.studioKey
         && std::equal(lamps.cbegin(), lamps.cend(), other.lamps.cbegin(), other.lamps.cend(), [](const Lamp &a, const Lamp &b) {
                return a.kind == b.kind && a.color == b.color && a.position == b.position && a.rotation == b.rotation && a.strength == b.strength
-                   && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow;
+                   && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel;
            })
-        && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [&](const Body &a, const Body &b) {
+        && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
-                   && sameMapping(a.mapping, b.mapping) && a.mesh == b.mesh;
+                   && a.mapping == b.mapping && a.mesh == b.mesh;
            });
 }
 

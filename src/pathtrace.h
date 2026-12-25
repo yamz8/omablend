@@ -11,6 +11,7 @@
 #include "environment.h"
 #include "pathscene.h"
 #include "renderpasses.h"
+#include "roomlight.h"
 
 // The traced render: the scene drawn by following light rather than by
 // rasterising it, so light bounces from one surface to the next, a glowing
@@ -44,6 +45,10 @@ struct Settings {
     int bounces = 8;
     bool denoise = true;
     QColor background = "#404040";
+    // How the light is made into the picture; the passes keep the light.
+    PictureView view;
+    // Finds the exposure itself, whatever the view's, and says it in Result.
+    bool autoExposure = false;
     bool transparent = false;
     // Whether to say what each pixel shows too (see renderpasses.h).
     bool passes = false;
@@ -68,6 +73,9 @@ struct Result {
     // share of full white, over the pixels that aren't background.
     double noise = 0;
     bool denoised = false;
+    // The exposure the picture has, and what would suit it (see
+    // bestExposure()).
+    double exposure = 0, bestExposure = 0;
     // Empty unless they were asked for.
     RenderPasses passes;
     QString problem;
@@ -84,6 +92,10 @@ Result render(const QVector<SceneObject> &shown, const SceneObject &camera, cons
 
 // The same of a copy, on any thread.
 Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, const std::function<bool(int done, int total)> &progress = {});
+
+// How much of the light from all around comes to what the eye sees, by casting
+// some thousands of rays (see roomlight.h). All of it without Embree.
+RoomLight roomLight(const SceneCopy &scene, const Eye &eye, double aspect);
 
 // A sentence naming the objects whose sheen or light under the skin only a
 // traced render shows, for one that isn't; empty when there are none.

@@ -260,6 +260,11 @@ int check(const QStringList &arguments) {
                 QJsonObject light{{"strength", object.strength}, {"shadows", object.castsShadow}};
                 if (object.kind == "spot")
                     light.insert("angle", object.spotAngle);
+                if (object.kind == "area") {
+                    light.insert("shape", panelShapeName(object.panel.disc));
+                    light.insert("width", object.panel.width);
+                    light.insert("height", object.panel.tall());
+                }
                 entry.insert("light", light);
             } else if (object.isCamera()) {
                 entry.insert("camera", QJsonObject{{"fov", object.fieldOfView},
@@ -296,7 +301,10 @@ int check(const QStringList &arguments) {
                {"render", QJsonObject{{"width", backend.renderWidth()},
                                       {"height", backend.renderHeight()},
                                       {"background", backend.renderBackground().name()},
-                                      {"transparent", backend.renderTransparent()}}},
+                                      {"transparent", backend.renderTransparent()},
+                                      {"exposure", backend.renderSettings().view.exposure},
+                                      {"view", viewName(backend.renderSettings().view.filmic)},
+                                      {"whiteBalance", backend.renderSettings().view.whiteBalance}}},
                {"animation", QJsonObject{{"first", timing.first},
                                          {"last", timing.last},
                                          {"fps", timing.fps},
@@ -340,6 +348,8 @@ int check(const QStringList &arguments) {
             line += QString("  %1  strength %2").arg(object.color.name()).arg(object.strength);
             if (object.kind == "spot")
                 line += QString("  cone %1").arg(object.spotAngle);
+            if (object.kind == "area")
+                line += QString("  %1 %2 by %3").arg(panelShapeName(object.panel.disc)).arg(object.panel.width).arg(object.panel.tall());
             line += object.castsShadow ? "  shadows" : "  no shadows";
         } else if (object.isCamera()) {
             line += QString("  field of view %1").arg(object.fieldOfView);
@@ -474,7 +484,8 @@ int exportScene(const QStringList &arguments) {
     };
     int lights = 0, cameras = 0;
     for (const SceneObject &object : backend.storedObjects()) {
-        lights += object.wanted && object.isLight();
+        // glTF has no area lights (see gltfexport.cpp).
+        lights += object.wanted && object.isLight() && !(format == "glb" && object.kind == "area");
         cameras += object.wanted && object.isCamera();
     }
     const auto counted = [&] {
@@ -627,6 +638,7 @@ int importModel(const QStringList &arguments) {
     if (QFileInfo::exists(output) && !command.parser.isSet("force"))
         return refuse(output + " exists; pass --force to replace it.");
     Backend backend;
+    backend.newScene();
     if (!backend.importModel(input))
         return refuse(backend.error());
     QDir().mkpath(QFileInfo(output).absolutePath());
@@ -662,6 +674,16 @@ int importModel(const QStringList &arguments) {
         print(stdout, QString("Imported %1 from %2 into %3").arg(objectCount(backend.count()), input, output));
     }
     return 0;
+}
+
+// A time as a person says it: "40 s", "3 min 20 s", "1 h 5 min".
+QString durationText(double seconds) {
+    const int whole = int(std::ceil(seconds));
+    if (whole < 60)
+        return QString("%1 s").arg(whole);
+    if (whole < 3600)
+        return QString("%1 min %2 s").arg(whole / 60).arg(whole % 60);
+    return QString("%1 h %2 min").arg(whole / 3600).arg(whole % 3600 / 60);
 }
 
 QString objectName(const Backend &backend, int id) {
@@ -734,6 +756,9 @@ int render(const QStringList &arguments) {
                     "A PNG's exposure follows: the share blown out to white and the share black, and the mean "
                     "brightness, leaving out the background and what glows, with a sentence on what to do when "
                     "more than 2% is blown out (or a quarter is black). --json has them under \"exposure\".\n\n"
+                    "--exposure auto finds the stops that suit the picture and draws it with them, saying which; "
+                    "--exposure 1.5 draws it so. Neither changes the scene: keep one with "
+                    "{\"op\": \"scene\", \"exposure\": 1.5}.\n\n"
                     "An animated scene renders the frame it opens on, or another with --frame N. --frames renders "
                     "the scene's whole frame range, or the frames given (--frames 1-48, --frames 1,40,90, or every "
                     "24th with --frames 1-216/24), a PNG per frame named after "
@@ -765,6 +790,7 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"frames", "Render a PNG per frame of the scene's range, or of these: 1-48, 1,40,90 or 1-216/24", "FRAMES"});
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
     command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
+    command.parser.addOption({"exposure", "Expose by N stops rather than the scene's own, or find what suits it: auto", "N|auto"});
     command.parser.addOption({"traced", "Follow light through the scene, on the processor: slower, and true to life"});
     command.parser.addOption({"samples", "Paths per pixel of a traced render (128 unless given)", "N"});
     command.parser.addOption({"seconds", "Stop each traced picture after about this long", "S"});
@@ -791,6 +817,15 @@ int render(const QStringList &arguments) {
         frame = command.parser.value("frame").toInt(&number);
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
+    }
+    const QString exposureText = command.parser.value("exposure");
+    const bool autoExposure = exposureText == "auto";
+    double stops = 0;
+    if (command.parser.isSet("exposure") && !autoExposure) {
+        bool number = false;
+        stops = exposureText.toDouble(&number);
+        if (!number || !(std::abs(stops) <= PictureView::maxExposure))
+            return fail(QString("--exposure takes stops from -%1 to %1, or auto.").arg(PictureView::maxExposure));
     }
     QRectF region = wholePicture;
     if (command.parser.isSet("region") && !parseRegion(command.parser.value("region"), &region))
@@ -854,6 +889,9 @@ int render(const QStringList &arguments) {
                               .arg(RenderSettings::maxSize));
         backend.setRenderSize(width, height);
     }
+    // For this run: the file keeps its own.
+    if (command.parser.isSet("exposure") && !autoExposure)
+        backend.setPictureView({{"exposure", stops}});
     if (command.parser.isSet("camera")) {
         QString error;
         const int row = resolveObject(backend.storedObjects(), command.parser.value("camera"), &error);
@@ -903,13 +941,16 @@ int render(const QStringList &arguments) {
     const QSize pictureSize = regionSize(region, QSize(backend.renderWidth(), backend.renderHeight()));
     const double times = std::round(regionDetail(region) * 100) / 100;
     const QString partNote = !inPart ? QString() : QString(", the part %1 of the picture, %2 times as finely").arg(command.parser.value("region")).arg(times);
-    // What the raster render's view is given (see RenderScene.qml).
+    // What the raster render's view is given (see RenderScene.qml). It keeps
+    // what it was given last, so all of it is said each time.
     const auto drawRaster = [&](OffscreenRenderer &renderer, SceneError::Kind *problem, QString *detail) {
-        return renderer.render(pictureSize, {{"region", region}}, problem, detail);
+        return renderer.render(pictureSize, {{"region", region}, {"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}}, problem, detail);
     };
     trace.size = pictureSize;
     trace.background = backend.renderBackground();
     trace.transparent = backend.renderTransparent();
+    trace.view = backend.renderSettings().view;
+    trace.autoExposure = autoExposure;
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
     // The scene as it shows now, traced.
     const auto drawTraced = [&](bool tell) {
@@ -918,18 +959,63 @@ int render(const QStringList &arguments) {
         for (const SceneObject &object : objects)
             if (object.id == backend.activeCameraId())
                 eye = object;
-        QElapsedTimer sinceTold;
+        QElapsedTimer sinceTold, all;
         sinceTold.start();
+        all.start();
         PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
+        const PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
+        if (trace.autoExposure && inPart) {
+            // What suits the whole picture, or its parts would not go
+            // together: a small one of it, quickly made, tells.
+            PathTrace::Settings small = trace;
+            small.size = QSize(backend.renderWidth(), backend.renderHeight()).scaled(320, 320, Qt::KeepAspectRatio).expandedTo({1, 1});
+            small.samples = 16, small.seconds = 0, small.passes = false;
+            trace.view.exposure = PathTrace::render(copy, from, small, {}).exposure;
+            trace.autoExposure = false;
+        }
         from.region = region;
-        return PathTrace::render(PathTrace::SceneCopy::of(objects, backend.environment()), from, trace, [&](int done, int total) {
+        return PathTrace::render(copy, from, trace, [&](int done, int total) {
             if (tell && sinceTold.elapsed() > 5000) {
                 sinceTold.restart();
-                print(stderr, trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
-                                                : QString("Traced %1 of %2 samples").arg(done).arg(total));
+                // Every sample takes about as long, so what is left is known.
+                const double spent = all.elapsed() / 1000.0;
+                const double left = trace.seconds > 0 ? std::max(0.0, trace.seconds - spent) : spent / std::max(1, done) * (total - done);
+                const QString samples = trace.seconds > 0 ? QString("Traced %1 samples").arg(done)
+                                                          : QString("Traced %1 of %2 samples").arg(done).arg(total);
+                print(stderr, samples + QString(", about %1 left").arg(durationText(left)));
             }
             return true;
         });
+    };
+
+    // The exposure that suits the scene as it shows now, by the plain render:
+    // a frame of drawing, several stops darker so that what is too bright in
+    // the picture is still told apart, and with nothing that glows in it. The
+    // number an option asks for is the whole picture's, so that its parts go
+    // together; the one that is advised is for what was drawn.
+    const auto exposureThatSuits = [&](OffscreenRenderer &renderer, const QRectF &part) {
+        PictureView darker = backend.renderSettings().view;
+        const double measured = -4;
+        SceneError::Kind problem = SceneError::None;
+        QString detail;
+        const QImage image = renderer.render(regionSize(part, QSize(backend.renderWidth(), backend.renderHeight())),
+                                             {{"region", part}, {"glowOff", true}, {"backdropOff", true}, {"exposureOffset", measured - darker.exposure}},
+                                             &problem, &detail);
+        darker.exposure = measured;
+        return bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), darker), darker);
+    };
+    // What lights the picture besides the dim image all round.
+    const auto lightsNow = [&] {
+        const Environment environment = backend.environment();
+        const bool studio = environment.isStudio() || !EnvironmentFile::imageProblem(environment).isEmpty();
+        QStringList lights;
+        if (backend.sceneLit() || (studio && !backend.studioKey()))
+            lights << "scene";
+        if (!studio)
+            lights << environment.kind;
+        else if (backend.studioKey())
+            lights << "studio";
+        return lights;
     };
 
     if (frames || video) {
@@ -947,6 +1033,10 @@ int render(const QStringList &arguments) {
             QImage image;
             if (traced) {
                 const PathTrace::Result result = drawTraced(false);
+                // The first frame's serves for all, or the picture would
+                // pulse as things move.
+                trace.view.exposure = result.exposure;
+                trace.autoExposure = false;
                 image = result.image;
                 detail = result.problem;
                 const QString beside = framePath(passesPath, at);
@@ -959,6 +1049,8 @@ int render(const QStringList &arguments) {
                     }
                 }
             } else {
+                if (autoExposure && at == first)
+                    backend.setPictureView({{"exposure", exposureThatSuits(renderer, wholePicture)}});
                 image = drawRaster(renderer, &problem, &detail);
             }
             if (image.isNull()) {
@@ -1009,7 +1101,8 @@ int render(const QStringList &arguments) {
                                {"width", size.width()},
                                {"height", size.height()},
                                {"camera", camera},
-                               {"lights", backend.sceneLit() ? "scene" : "studio"},
+                               {"lights", lightsNow().join(" and ")},
+                               {"exposure", QJsonObject{{"stops", traced ? trace.view.exposure : backend.renderSettings().view.exposure}}},
                                {"written", QJsonArray::fromStringList(written)}};
             // Those of a list or a step, which the ends don't tell.
             if (last - first + 1 != total) {
@@ -1083,8 +1176,12 @@ int render(const QStringList &arguments) {
         tracedResult = drawTraced(true);
         image = tracedResult.image;
         detail = tracedResult.problem;
+        trace.view.exposure = tracedResult.exposure;
     } else {
+        if (autoExposure)
+            backend.setPictureView({{"exposure", exposureThatSuits(renderer, wholePicture)}});
         image = drawRaster(renderer, &problem, &detail);
+        trace.view = backend.renderSettings().view;
     }
     if (problem == SceneError::RenderNeedsGpu)
         return refuse(gpuMessage(detail));
@@ -1113,14 +1210,24 @@ int render(const QStringList &arguments) {
         withoutGlow = renderer.render(image.size(), {{"glowOff", glows}, {"backdropOff", backdrop}}, &problem, &detail);
     Exposure exposure = measureExposure(image, backend.renderBackground(), backend.renderTransparent(), withoutGlow);
     exposure.glowLeftOut = glows;
-    const QStringList lights = (backend.sceneLit() ? QStringList{"scene"} : QStringList())
-                         + (environment.isStudio() || !imageProblem.isEmpty()
-                                ? (backend.sceneLit() ? QStringList() : QStringList{"studio"})
-                                : QStringList{environment.kind});
+    exposure.stops = trace.view.exposure;
+    // What would suit it, when it isn't right: a picture that is too bright
+    // doesn't say by how much, so it is measured once more.
+    if (exposure.verdict() != "ok" && exposure.counted > 0)
+        exposure.better = traced                                  ? tracedResult.bestExposure
+                          : exposure.verdict() == "too bright"    ? exposureThatSuits(renderer, region)
+                                                                  : bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), trace.view, withoutGlow), trace.view);
     const QString environmentNote = imageProblem.isEmpty()
                                       ? QString()
                                       : QString("Environment: the image %1 is %2, so the studio lit the scene in its place.")
                                             .arg(environment.image, imageProblem);
+    // A plain render can only guess at the light in a room.
+    const double reaches = traced ? 1 : backend.roomLight().value("reaches").toDouble();
+    const QString roomNote = reaches >= RoomLight::open
+                                 ? QString()
+                                 : QString("Indoors: %1% of the light from all around reaches what the camera sees, so it is dimmed to about "
+                                           "that and evenly. For how the light really falls, preview with --traced --seconds 5 --size 640x360.")
+                                       .arg(std::round(reaches * 100));
     if (json) {
         QJsonObject result{{"ok", true},
                            {"file", backend.filePath()},
@@ -1128,7 +1235,7 @@ int render(const QStringList &arguments) {
                            {"width", image.width()},
                            {"height", image.height()},
                            {"camera", seenFrom},
-                           {"lights", lights.join(" and ")},
+                           {"lights", lightsNow().join(" and ")},
                            {"written", QJsonArray{QFileInfo(output).absoluteFilePath()}},
                            {"exposure", exposure.toJson()}};
         if (traced)
@@ -1143,6 +1250,8 @@ int render(const QStringList &arguments) {
             result.insert("passes", passes);
             result.insert("written", QJsonArray{QFileInfo(output).absoluteFilePath(), exr});
         }
+        if (!roomNote.isEmpty())
+            result.insert("indoors", QJsonObject{{"reaches", std::round(reaches * 1000) / 1000}});
         if (one)
             result.insert("frame", frame);
         if (!cutsNote.isEmpty())
@@ -1154,7 +1263,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, layersNote})
+        for (const QString &note : {environmentNote, roomNote, layersNote})
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1180,6 +1289,8 @@ int render(const QStringList &arguments) {
             print(stdout, advice);
         if (!environmentNote.isEmpty())
             print(stdout, environmentNote);
+        if (!roomNote.isEmpty())
+            print(stdout, roomNote);
         if (!cutsNote.isEmpty())
             print(stdout, cutsNote);
         if (!layersNote.isEmpty())

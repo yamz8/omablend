@@ -108,8 +108,16 @@ LensPlan lensPlan(const QVector<SceneObject> &objects, const SceneObject &camera
 // light, weighted by its alpha and summed in float, so a transparent edge
 // keeps no dark or light fringe. A pixel the same in every frame comes back
 // exactly as it was, so a plain background stays its exact colour.
+//
+// With the filmic view (see pictureview.h) the curve is undone before the sum
+// and done again after it, as it is the light that a lens blurs: a bright
+// point spreads into a bright disc. The background isn't light, so where a
+// frame shows that very colour nothing covers the pixel.
 class LensAccumulator {
 public:
+    LensAccumulator() = default;
+    LensAccumulator(bool filmic, const QColor &background, bool transparent)
+        : m_filmic(filmic), m_clear(transparent), m_background(qRgb(background.red(), background.green(), background.blue())) {}
     // Every frame must be the first one's size; a frame of another size is
     // scaled to it.
     void add(const QImage &frame);
@@ -119,6 +127,8 @@ public:
     QImage result() const;
 
 private:
+    bool m_filmic = false, m_clear = false;
+    QRgb m_background = 0;
     QSize m_size;
     int m_count = 0;
     QImage m_first;

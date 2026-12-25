@@ -97,6 +97,7 @@ Item {
         target: job.render
         enabled: job.drawsFrames
         function onFrameRequested(frame) {
+            (loader.item as RenderScene)?.lightRoom()
             frames.count = 0
             frames.wanted = frame
         }

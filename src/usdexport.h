@@ -61,6 +61,10 @@
 // import takes a DistantLight for four times as bright as UsdLux has it,
 // whatever it says; the file keeps to UsdLux, as others do.
 //
+// An area light is a RectLight or a DiskLight of its own size. It fades here as
+// light does, so it is the same there at every distance: 5 pi times its
+// strength, shared over its surface.
+//
 // A camera has a film 36 mm wide and as high as the render's shape makes it,
 // the lens that gives its field of view, its focus, and an f-number that opens
 // the lens as wide as its blur. One without a focus gets the distance it finds.

@@ -9,6 +9,7 @@
 #include "collections.h"
 #include "animation.h"
 #include "environment.h"
+#include "pictureview.h"
 
 class Backend;
 struct SceneObject;
@@ -49,6 +50,8 @@ struct DescribeOptions {
     int renderHeight = 1080;
     // What lights the scene all round, reported as "environment".
     Environment environment;
+    // How its light becomes a picture, reported as "picture".
+    PictureView view;
     // A sentence for each field of the file that does nothing (see
     // scenefile.h), each a warning.
     QStringList unknownFields;

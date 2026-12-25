@@ -12,6 +12,8 @@ Q3D.DirectionalLight {
     // shadowfit.h).
     property var fit: ({scale: 1, sun: 1})
     readonly property real unit: fit.scale
+    // How dark a shadow is, from as always to wholly (see RenderScene.qml).
+    property real shutIn: 0
     readonly property real edge: fit.scale * fit.sun
     // The StudioEnvironment it belongs to.
     required property var environment
@@ -31,7 +33,7 @@ Q3D.DirectionalLight {
     // shows as speckle. This clears it down to a few degrees, and shadows
     // still start at what casts them.
     shadowMapQuality: Q3D.Light.ShadowMapQualityVeryHigh
-    shadowFactor: 75
+    shadowFactor: 75 + 25 * shutIn
     shadowBias: 0.03 * edge * Math.max(4, 2 * (fit.sunMargin ?? 1))
     shadowMapFar: 60 * unit
     pcfFactor: 0.03 * edge

@@ -91,10 +91,14 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
 }
 
 QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
-    QStringList lamps, dark, unshadowed, hidden, still, blurred, inner, attributes, switched;
+    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched;
     for (const SceneObject &object : objects) {
         if (!object.wanted || object.tool)
             continue;
+        if (object.kind == u"area") {
+            panels << object.name;
+            continue;
+        }
         if (object.isLight()) {
             if (object.kind != u"sun")
                 lamps << object.name;
@@ -131,6 +135,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
         if (!names.isEmpty())
             said << sentence.arg(namedShort(names));
     };
+    say(panels, QStringLiteral("glTF has no area lights, so these are left out: %1. USD has them."));
     say(still, QStringLiteral("glTF animates only place, turn and size; other keys are left out, and these stay as they are at rest: %1."));
     say(switched, QStringLiteral("glTF can't switch a light on and off; keys on visible are left out, and these are always on: %1."));
     if (const qsizetype cuts = cameraCuts(objects).size(); cuts > 0)

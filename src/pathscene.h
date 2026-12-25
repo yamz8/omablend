@@ -36,10 +36,12 @@ struct SceneCopy {
         QVector3D position, rotation;
         float strength = 1, spotAngle = 45;
         bool castsShadow = true;
+        LightPanel panel;
     };
     QVector<Body> bodies;
     QVector<Lamp> lamps;
     Environment environment;
+    bool studioKey = true; // Whether the studio's key light shines.
 
     // Whether they look the same: what the objects are called doesn't count.
     // Shapes that share their data are told alike without looking into them.

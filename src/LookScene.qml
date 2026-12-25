@@ -117,7 +117,7 @@ Item {
                 required property real itemIor
                 required property string itemShading
 
-                visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+                visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                          && itemKind !== "camera"
                 geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
                 position: itemPosition

@@ -31,6 +31,7 @@
         <file alias="ObjectList.qml">ObjectList.qml</file>
         <file alias="GroupedObjects.qml">GroupedObjects.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
+        <file alias="PanelSwitch.qml">PanelSwitch.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
         <file alias="PropertyPanel.qml">PropertyPanel.qml</file>
         <file alias="RenderAnimation.qml">RenderAnimation.qml</file>
@@ -46,11 +47,15 @@
         <file alias="StudioLight.qml">StudioLight.qml</file>
         <file alias="EnvironmentSun.qml">EnvironmentSun.qml</file>
         <file alias="EnvironmentSection.qml">EnvironmentSection.qml</file>
+        <file alias="BackdropEffect.qml">BackdropEffect.qml</file>
+        <file alias="DevelopEffect.qml">DevelopEffect.qml</file>
         <file alias="EmissionGlow.qml">EmissionGlow.qml</file>
         <file alias="emission.augment">emission.augment</file>
         <file alias="glowdownsample.frag">glowdownsample.frag</file>
         <file alias="glowblur.frag">glowblur.frag</file>
         <file alias="glowcomposite.frag">glowcomposite.frag</file>
+        <file alias="backdrop.frag">backdrop.frag</file>
+        <file alias="develop.frag">develop.frag</file>
         <file alias="RetimeDialog.qml">RetimeDialog.qml</file>
         <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="AskDialog.qml">AskDialog.qml</file>

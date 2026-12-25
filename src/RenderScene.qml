@@ -30,6 +30,24 @@ Q3D.View3D {
     // Nor is the environment shown behind it: render draws that same second
     // frame so, to tell the sky from the scene (exposure.h).
     property bool backdropOff: false
+    // Stops on top of the scene's own exposure: render draws a frame that
+    // came out too bright once more, darker, to see by how much it is.
+    property real exposureOffset: 0
+
+    // What the environment's light is multiplied by where the camera is, as it
+    // is dim in a room (see roomlight.h). Whoever draws a frame asks for it
+    // first, as it takes some rays to know.
+    property real roomLight: 1
+    // How shut in it is, from 0 to 1. A shadow is never quite dark, for the
+    // light that the sky would send into it, so in a room it must be, or the
+    // sun shines through the roof.
+    property real shutIn: 0
+    function lightRoom() {
+        const found = objects ? objects.roomLight() : ({share: 1, shutIn: 0})
+        roomLight = found.share
+        shutIn = found.shutIn
+    }
+    Component.onCompleted: lightRoom()
 
     // Depth of field: LensRender (lensrender.h) draws the frame once for
     // each point on the lens, with the eye moved by lensShift (in scene
@@ -54,7 +72,12 @@ Q3D.View3D {
     camera: lensOn || inPart ? lensCamera : renderCamera
     environment: StudioEnvironment {
         id: sceneEnvironment
-        clearColor: view.objects ? view.objects.renderBackground : "#404040"
+        background: view.objects ? view.objects.renderBackground : "#404040"
+        picture: view.objects ? view.objects.pictureView : ({plain: true})
+        exposureOffset: view.exposureOffset
+        roomLight: view.roomLight
+        glass: view.objects ? view.objects.showsGlass : false
+        glassBackground: glass && view.objects ? view.objects.beforeView(background) : background
         transparent: view.objects ? view.objects.renderTransparent : false
         // The environment shown behind the scene, unless backdropOff.
         setting: view.objects ? Object.assign({}, view.objects.environment, view.backdropOff ? {visible: false} : {}) : ({})
@@ -72,8 +95,19 @@ Q3D.View3D {
         aoSampleRate: 4
         aoDither: false
         // The material preview's studio image and glow.
-        sceneLit: view.sceneLit
+        sceneLit: !view.studioKey
         glow: emissionGlow.effect
+        behind: BackdropEffect {
+            source: !sceneEnvironment.backdropLaid ? "" : sceneEnvironment.kind === "sky" ? "sky:" + sceneEnvironment.sunHeight : sceneEnvironment.setting.image ?? ""
+            strength: sceneEnvironment.strength
+            turn: sceneEnvironment.rotation
+            covered: sceneEnvironment.glass ? 1 : 0
+            rotation: renderCamera.eulerRotation
+            fieldOfView: renderCamera.fieldOfView
+            aspect: view.width / Math.max(1, view.height) * view.region.height / view.region.width
+            region: view.region
+            shift: view.lensOn ? Qt.vector2d(view.lensShift.x / view.lensFocus, view.lensShift.y / view.lensFocus) : Qt.vector2d(0, 0)
+        }
     }
     // What makes the glow, from the objects' emission alone.
     EmissionGlow { id: emissionGlow }
@@ -113,23 +147,28 @@ Q3D.View3D {
     // Backend::sceneLit()); one without gets the material preview's studio
     // key light, casting shadows. A sky or an image environment takes the
     // studio's place: the sky's sun shines whatever the scene's lights,
-    // and they add to it and to the image.
+    // and they add to it and to the image. See studiokey.h for when the key
+    // light shines.
     readonly property bool sceneLit: objects ? objects.sceneLit : false
+    readonly property bool studioKey: objects ? objects.studioKey : true
     SceneLights {
         visible: view.sceneLit
         scene: view.objects
         fine: true
+        shutIn: view.shutIn
     }
     StudioLight {
-        visible: !view.sceneLit && sceneEnvironment.studioLit
+        visible: view.studioKey && sceneEnvironment.studioLit
         preview: true
         shadows: true
         strength: sceneEnvironment.strength
         turn: sceneEnvironment.rotation
+        shutIn: view.shutIn
         fit: view.fit
     }
     EnvironmentSun {
         environment: sceneEnvironment
+        shutIn: view.shutIn
         fit: view.fit
     }
 
@@ -168,7 +207,7 @@ Q3D.View3D {
 
             // Lights and cameras have no surface: SceneLights makes the
             // lights, and the camera is the eye.
-            visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+            visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                      && itemKind !== "camera"
             geometry: MeshGeometry {
                 mesh: itemMesh

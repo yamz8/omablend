@@ -497,7 +497,7 @@ float linearFromSrgb(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c 
 
 namespace PanoramaFile {
 
-Panorama readHdr(const QByteArray &data, QString *error) {
+Panorama readHdr(const QByteArray &data, QString *error, int widest) {
     Panorama result;
     if (!data.startsWith("#?RADIANCE") && !data.startsWith("#?RGBE")) {
         *error = "not a Radiance HDR file";
@@ -538,7 +538,7 @@ Panorama readHdr(const QByteArray &data, QString *error) {
     // Read a row at a time, and halved in both directions as it goes until
     // it fits, so memory stays small whatever the file.
     int factor = 1;
-    while (width / factor > maxWidth)
+    while (width / factor > widest)
         factor *= 2;
     result.width = std::max(1, width / factor);
     result.height = std::max(1, height / factor);
@@ -559,7 +559,7 @@ Panorama readHdr(const QByteArray &data, QString *error) {
     return result;
 }
 
-Panorama read(const QString &path, QString *error) {
+Panorama read(const QString &path, QString *error, int widest) {
     QFile file(path);
     if (!QFileInfo(path).isFile()) {
         *error = QFileInfo::exists(path) ? "not a file" : "missing";
@@ -575,7 +575,7 @@ Panorama read(const QString &path, QString *error) {
     }
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix == "hdr" || suffix == "pic" || suffix == "rgbe") {
-        Panorama panorama = readHdr(file.readAll(), error);
+        Panorama panorama = readHdr(file.readAll(), error, widest);
         if (!panorama.isNull())
             error->clear();
         return panorama;
@@ -591,8 +591,8 @@ Panorama read(const QString &path, QString *error) {
                                 : "not an image Omablend reads (.hdr, .png or .jpg)";
         return {};
     }
-    if (size.width() > maxWidth)
-        reader.setScaledSize(QSize(maxWidth, std::max(1, size.height() * maxWidth / size.width())));
+    if (size.width() > widest)
+        reader.setScaledSize(QSize(widest, std::max(1, size.height() * widest / size.width())));
     QImage image = reader.read();
     if (image.isNull()) {
         *error = "unreadable: " + reader.errorString();
@@ -614,6 +614,36 @@ Panorama read(const QString &path, QString *error) {
     error->clear();
     return result;
 }
+
+float lightScale(const Panorama &panorama) {
+    // The way it lights most, of straight up and the four sides, gives a matte
+    // surface this much light: at strength 1 a light floor under it renders
+    // bright but short of white. It is read from a small copy.
+    constexpr double imageLight = 1.2;
+    Panorama small = panorama;
+    while (small.width > 64)
+        small = halvedPanorama(small);
+    const QVector3D ways[] = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
+    double most = 0;
+    for (const QVector3D &way : ways) {
+        QVector3D sum;
+        for (int y = 0; y < small.height; ++y) {
+            const double up = (0.5 - (y + 0.5) / small.height) * M_PI;
+            for (int x = 0; x < small.width; ++x) {
+                const double around = (x + 0.5) / small.width * 2 * M_PI;
+                const QVector3D d(float(-std::cos(up) * std::cos(around)), float(std::sin(up)),
+                                  float(-std::cos(up) * std::sin(around)));
+                const float along = QVector3D::dotProduct(d, way);
+                if (along > 0)
+                    sum += small.pixels[y * small.width + x] * float(along * std::cos(up));
+            }
+        }
+        const QVector3D light = sum * float(2 * M_PI * M_PI / (small.width * small.height) / M_PI);
+        most = std::max(most, 0.2126 * light.x() + 0.7152 * light.y() + 0.0722 * light.z());
+    }
+    return float(most > 1e-6 ? imageLight / most : 1);
+}
+
 } // namespace PanoramaFile
 
 namespace SkyModel {
@@ -684,6 +714,19 @@ QVector3D Sky::radiance(const QVector3D &direction, bool withSun) const {
     if (withSun && toward > discOuter)
         light += colour * (40.0f * smoothstep(discOuter, discInner, toward));
     return light;
+}
+
+Panorama Sky::panorama(int width) const {
+    Panorama made{width, width / 2, {}};
+    made.pixels.reserve(qsizetype(made.width) * made.height);
+    for (int y = 0; y < made.height; ++y) {
+        const double up = (0.5 - (y + 0.5) / made.height) * M_PI;
+        for (int x = 0; x < made.width; ++x) {
+            const double around = (x + 0.5) / made.width * 2 * M_PI;
+            made.pixels << radiance({float(-std::cos(up) * std::cos(around)), float(std::sin(up)), float(-std::cos(up) * std::sin(around))}, true);
+        }
+    }
+    return made;
 }
 
 QVector3D radiance(const QVector3D &direction, double height, bool withSun) {
@@ -785,10 +828,6 @@ constexpr int skySize = 256;
 // An image's: 256 a side, so a visible image behind a render is about as
 // sharp as the panorama itself up to a width of about 1000 pixels around.
 constexpr int imageSize = 256;
-// An image is scaled so that the way it lights most, of straight up and
-// the four sides, gives a matte surface this much light: at strength 1 a
-// light floor under it renders bright but short of white.
-constexpr double imageLight = 1.2;
 } // namespace
 
 EnvironmentProbe::EnvironmentProbe(QObject *parent) : QObject(parent) {}
@@ -863,29 +902,7 @@ QString EnvironmentProbe::bakedFile(const QString &kind, const QString &image, d
                 const Panorama panorama = PanoramaFile::read(image, error);
                 if (panorama.isNull())
                     return QByteArray();
-                // How brightly it lights, read from a small copy of it.
-                Panorama small = panorama;
-                while (small.width > 64)
-                    small = halvedPanorama(small);
-                const QVector3D ways[] = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
-                double most = 0;
-                for (const QVector3D &way : ways) {
-                    QVector3D sum;
-                    for (int y = 0; y < small.height; ++y) {
-                        const double up = (0.5 - (y + 0.5) / small.height) * M_PI;
-                        for (int x = 0; x < small.width; ++x) {
-                            const double around = (x + 0.5) / small.width * 2 * M_PI;
-                            const QVector3D d(float(-std::cos(up) * std::cos(around)), float(std::sin(up)),
-                                              float(-std::cos(up) * std::sin(around)));
-                            const float along = QVector3D::dotProduct(d, way);
-                            if (along > 0)
-                                sum += small.pixels[y * small.width + x] * float(along * std::cos(up));
-                        }
-                    }
-                    const QVector3D light = sum * float(2 * M_PI * M_PI / (small.width * small.height) / M_PI);
-                    most = std::max(most, 0.2126 * light.x() + 0.7152 * light.y() + 0.0722 * light.z());
-                }
-                const float scale = float(most > 1e-6 ? imageLight / most : 1);
+                const float scale = PanoramaFile::lightScale(panorama);
                 const Radiance light = [&panorama, scale](const QVector3D &d) { return panorama.radiance(d) * scale; };
                 return ProbeBake::bake(light, light, imageSize);
             },

@@ -73,17 +73,23 @@ struct Panorama {
 
 namespace PanoramaFile {
 // Larger files are refused before reading, and panoramas wider than
-// maxWidth are halved as they are read until they fit, so memory stays
+// asked for are halved as they are read until they fit, so memory stays
 // small whatever the file.
 constexpr qint64 maxBytes = 512LL * 1024 * 1024;
 constexpr int maxWidth = 2048;
+// One that is seen behind the scene is read finer than one that only lights
+// it: a camera sees a sixth of it across the whole picture.
+constexpr int maxSeenWidth = 4096;
 constexpr int maxSide = 65536;
 
 // Reads a Radiance .hdr, or a PNG or JPEG as low range (its sRGB turned to
 // linear light), or returns a null panorama with why in error.
-Panorama read(const QString &path, QString *error);
+Panorama read(const QString &path, QString *error, int widest = maxWidth);
 // The same from bytes, for the .hdr reader's tests.
-Panorama readHdr(const QByteArray &data, QString *error);
+Panorama readHdr(const QByteArray &data, QString *error, int widest = maxWidth);
+// What the plain render multiplies one by, so any image lights a scene about
+// as well: a file's own numbers may be of any size.
+float lightScale(const Panorama &panorama);
 } // namespace PanoramaFile
 
 // The sky made in code: a clear sky lit by a sun at height degrees above
@@ -110,6 +116,8 @@ class Sky {
 public:
     explicit Sky(double height);
     QVector3D radiance(const QVector3D &direction, bool withSun) const;
+    // All of it, with the sun, as an image that wide and half as high.
+    Panorama panorama(int width) const;
 
 private:
     QVector3D sun, zenith, horizon, glow, colour, ground;

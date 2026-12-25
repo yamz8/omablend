@@ -249,6 +249,28 @@ LensPlan lensPlan(const QVector<SceneObject> &objects, const SceneObject &camera
     return plan;
 }
 
+namespace {
+// The filmic curve undone, for a pixel's brightest channel: what the paler
+// part of the colour is taken off by, and what the rest is multiplied by.
+struct Undone {
+    float less, times;
+};
+const std::array<Undone, 256> &undoneTable() {
+    static const auto table = [] {
+        std::array<Undone, 256> made;
+        for (int i = 0; i < 256; ++i) {
+            const float peak = linearTable()[size_t(i)];
+            // The curve pales every channel alike, so a grey and a pure red
+            // of the same brightest channel say how it does.
+            const QVector3D red = PictureView::filmicOf({PictureView::unease(peak), 0, 0});
+            made[size_t(i)] = {red.y(), peak > red.y() ? PictureView::unease(peak) / (peak - red.y()) : 0};
+        }
+        return made;
+    }();
+    return table;
+}
+} // namespace
+
 void LensAccumulator::add(const QImage &frame) {
     if (frame.isNull())
         return;
@@ -282,6 +304,18 @@ void LensAccumulator::add(const QImage &frame) {
                 // Back to straight colour, then to linear light, weighted by
                 // how much of the pixel is covered.
                 const float a = alpha / 255.0f;
+                if (m_filmic) {
+                    if (!m_clear && qRgb(bytes[0], bytes[1], bytes[2]) == m_background)
+                        continue;
+                    int straight[3];
+                    for (int c = 0; c < 3; ++c)
+                        straight[c] = std::min(255, (bytes[c] * 255 + alpha / 2) / alpha);
+                    const Undone &undone = undoneTable()[size_t(std::max({straight[0], straight[1], straight[2]}))];
+                    for (int c = 0; c < 3; ++c)
+                        sum[c] += std::max(0.0f, table[size_t(straight[c])] - undone.less) * undone.times * a;
+                    sum[3] += a;
+                    continue;
+                }
                 if (alpha == 255) {
                     sum[0] += table[bytes[0]];
                     sum[1] += table[bytes[1]];
@@ -314,6 +348,19 @@ QImage LensAccumulator::result() const {
                 continue;
             const double coverage = double(sum[3]);
             const int alpha = std::clamp(int(std::lround(coverage / m_count * 255)), 0, 255);
+            if (m_filmic) {
+                const float most = float(std::max(coverage, 1e-6)), covered = float(coverage / m_count);
+                QVector3D seen = PictureView::filmicOf(QVector3D(sum[0], sum[1], sum[2]) / most);
+                if (!m_clear) {
+                    const auto &table = linearTable();
+                    const QVector3D under(table[size_t(qRed(m_background))], table[size_t(qGreen(m_background))], table[size_t(qBlue(m_background))]);
+                    seen = seen * covered + under * (1 - covered);
+                }
+                for (int c = 0; c < 3; ++c)
+                    bytes[c] = uchar(m_clear && alpha == 0 ? 0 : linearToSrgb(double(seen[c])));
+                bytes[3] = uchar(m_clear ? alpha : 255);
+                continue;
+            }
             for (int c = 0; c < 3; ++c)
                 bytes[c] = uchar(alpha == 0 ? 0 : linearToSrgb(sum[c] / coverage));
             bytes[3] = uchar(alpha);

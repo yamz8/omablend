@@ -205,6 +205,10 @@ class GizmoGeometry : public QQuick3DGeometry {
     Q_PROPERTY(double spotAngle READ spotAngle WRITE setSpotAngle NOTIFY changed)
     Q_PROPERTY(double fieldOfView READ fieldOfView WRITE setFieldOfView NOTIFY changed)
     Q_PROPERTY(double aspect READ aspect WRITE setAspect NOTIFY changed)
+    // What an area light shines from.
+    Q_PROPERTY(double panelWidth MEMBER m_panelWidth WRITE setPanelWidth NOTIFY changed)
+    Q_PROPERTY(double panelHeight MEMBER m_panelHeight WRITE setPanelHeight NOTIFY changed)
+    Q_PROPERTY(bool panelDisc MEMBER m_panelDisc WRITE setPanelDisc NOTIFY changed)
     // How many lines it holds, for tests that can't see it drawn.
     Q_PROPERTY(int lineCount READ lineCount NOTIFY changed)
 
@@ -219,6 +223,9 @@ public:
     void setFieldOfView(double degrees);
     double aspect() const { return m_aspect; }
     void setAspect(double aspect);
+    void setPanelWidth(double width);
+    void setPanelHeight(double height);
+    void setPanelDisc(bool disc);
     int lineCount() const { return m_lines; }
 
 signals:
@@ -229,5 +236,7 @@ private:
 
     QString m_kind;
     double m_spotAngle = 45, m_fieldOfView = 50, m_aspect = 16.0 / 9;
+    double m_panelWidth = 1, m_panelHeight = 1;
+    bool m_panelDisc = false;
     int m_lines = 0;
 };

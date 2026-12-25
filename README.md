@@ -48,7 +48,10 @@ It does:
 - Solid, wireframe and material preview views.
 - Scenes of many thousands of objects: like ones are drawn together, and far
   ones with fewer triangles.
-- Sun, point and spot lights, and cameras; looking through the active camera.
+- Sun, point, spot and area lights (softboxes, rectangular or round), and
+  cameras; looking through the active camera.
+- Exposure in stops, a filmic view that rolls highlights off, and white
+  balance, as settings of the scene.
 - Rendering the camera's view to PNG, with the materials, shadows, ambient
   occlusion and a glow around emissive objects.
 - Traced renders, `omablend render --traced`: light bounces, glowing objects
@@ -86,7 +89,8 @@ has none, so a scene is never black. Emissive objects glow in both.
 Light adds up and the render clips at white: a surface facing a sun gets
 about its strength, and from a point or spot light d units away about
 strength / (1 + d² / 10), with the studio image adding 0.3; about 1 in all
-is full white on a white surface. `omablend render` prints how much of the
+is full white on a white surface. A new scene's view is filmic, which rolls
+off what is brighter instead of clipping it. `omablend render` prints how much of the
 picture is blown out, and `omablend edit` can set a light by the brightness
 wanted where it points (`"brightness": 0.5` with `"lookAt"`).
 
@@ -305,7 +309,7 @@ edit mode, which holds the frame still.
 
 | Key | Action |
 | --- | --- |
-| `Space`, then `7` `8` `9` `0` | Add a sun, point light, spot light, or camera |
+| `Space`, then `7` `8` `9` `A` `0` | Add a sun, point light, spot light, area light, or camera |
 | `0` | Look through the camera, or back |
 | `Ctrl+Alt+0` | Put the camera at this view |
 | `Ctrl+0` | Make the selected camera the one that renders |

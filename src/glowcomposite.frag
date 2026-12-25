@@ -6,6 +6,10 @@ void MAIN()
     vec3 glow = (texture(glowNear, INPUT_UV).rgb * nearWeight
                + texture(glowMid, INPUT_UV).rgb * midWeight
                + texture(glowFar, INPUT_UV).rgb * farWeight) * intensity;
+    // A picture that glows, as a screen's, would be a haze under its own
+    // halo; it keeps its detail and only the halo around it shows whole.
+    if (texture(emission, INPUT_UV).a < 0.5)
+        glow *= 0.15;
     // Screened on: over the dark the glow shows whole, over what is
     // already bright it only lifts it part of the way, so a halo keeps its
     // colour. Where there is no glow the picture is untouched.

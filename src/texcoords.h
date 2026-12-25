@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include "meshes.h"
+#include "texturefit.h"
 
 // Texture coordinates made for any mesh, with nothing for the user to
 // unwrap, at a real size: one tile covers `size` scene units on the
@@ -35,12 +36,24 @@
 // level, or for a pattern with an up (bricks, tiles: `upright`), a wall's
 // U stays horizontal. The image is never seen mirrored from outside.
 // `rotation` turns it on the surface, counter-clockwise in degrees.
+//
+// An image may instead be fitted once to one side (see texturefit.h): every
+// face is then projected along that side's axis and the whole of that side
+// is 0 to 1. A turn is about the middle.
 struct TextureMapping {
     QString kind;          // The object's kind, for the sphere and cylinder wraps.
     QVector3D scale{1, 1, 1};
     float size = 1;        // Scene units per tile.
     float rotation = 0;    // Degrees.
     bool upright = false;
+    TextureFit fit = TextureFit::Stretch;
+    // The image's width over its height, for a tile that keeps it.
+    float proportion = 1;
+
+    bool operator==(const TextureMapping &other) const {
+        return kind == other.kind && scale == other.scale && size == other.size && rotation == other.rotation
+            && upright == other.upright && fit == other.fit && proportion == other.proportion;
+    }
 };
 
 // The attribute (see attribute.h) that holds a mesh's own texture
@@ -49,6 +62,8 @@ inline const QString uvName = QStringLiteral("uv");
 // That attribute, or null for a mesh that has none, whose coordinates are
 // worked out from its shape.
 const Attribute *ownTextureCoordinates(const PolyMesh &mesh);
+// Whether a texture laid so follows them: an image fitted to a side doesn't.
+inline bool laidByItsOwn(const PolyMesh &mesh, TextureFit fit) { return !liesOnce(fit) && ownTextureCoordinates(mesh); }
 
 // One coordinate per corner of each face (result[face][corner]), in tiles:
 // 1 is one tile across. V runs up the image.
