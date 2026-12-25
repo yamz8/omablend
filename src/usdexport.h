@@ -36,6 +36,13 @@
 // primvars: "uv" is st, and a "crease" on edges is USD's own, 1 being as
 // sharp as can be. A material is a UsdPreviewSurface in /Scene/Materials.
 //
+// An object of several materials (see materialparts.h) is one mesh still, with
+// a GeomSubset of the family materialBind for each that some face wears, called
+// Part_ and the part's number (0 is the object's own), and bound to its own.
+// A shared mesh has the subsets, and each object that refers to it says what
+// they are of. The texture coordinates of each face are as the texture of its
+// own material lies, all in the one st. Only the object's own is animated.
+//
 // A texture's images are UsdUVTextures, repeated and multiplied with the
 // material as the window does, by coordinates worked out as the window's are
 // (see texcoords.h): the tile's size, its turn and the object's own scale are

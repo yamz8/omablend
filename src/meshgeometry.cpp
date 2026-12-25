@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "materialparts.h"
 #include "texcoords.h"
 
 namespace {
@@ -177,7 +178,8 @@ void MeshGeometry::setMesh(const QVariant &value) {
     // laid by its own coordinates goes with it.
     const bool stays = !textured()
         || (laidByItsOwn(mesh, textureFit(m_texture)) && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh));
-    const bool dragged = m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
+    // A part of a surface is cut from all of it, so it is made anew.
+    const bool dragged = m_part < 0 && m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
         && mesh.faces == m_mesh.faces;
     m_mesh = mesh;
     m_built = true;
@@ -212,6 +214,24 @@ void MeshGeometry::setTexture(const QVariantMap &texture) {
     if (m_built)
         rebuild();
     emit textureChanged();
+}
+
+void MeshGeometry::setPart(int part) {
+    if (part == m_part)
+        return;
+    m_part = part;
+    if (m_built)
+        rebuild();
+    emit partChanged();
+}
+
+void MeshGeometry::setPartCount(int count) {
+    if (count == m_partCount)
+        return;
+    m_partCount = count;
+    if (m_built && m_part >= 0)
+        rebuild();
+    emit partChanged();
 }
 
 void MeshGeometry::setKind(const QString &kind) {
@@ -298,7 +318,10 @@ void MeshGeometry::rebuild() {
         for (const QVector<QVector2D> &face : std::as_const(laid))
             m_uvs += face;
     }
-    draw(triangles);
+    if (m_part >= 0)
+        draw(trianglesOfPart(triangles, partOfFaces(m_mesh, m_partCount), m_part));
+    else
+        draw(triangles);
 }
 
 void MeshGeometry::draw(const Mesh &triangles) {

@@ -56,6 +56,8 @@ bool Backend::setFormula(int id, const QString &target, const QString &text) {
 }
 
 bool Backend::setNumber(int id, const QString &name, double value) {
+    if (const int row = rowOf(id); row >= 0 && std::isfinite(value) && trackFor(m_objects[row].tracks, {Channel::Number, name}))
+        return setKeyAt(id, "number." + name, m_frame, {float(std::clamp(value, -maxAlong, maxAlong)), 0, 0});
     return std::isfinite(value) && applyRigOp(id, {{"op", "number"}, {"numbers", QJsonObject{{name, value}}}});
 }
 
@@ -98,7 +100,8 @@ bool Backend::setAlong(int id, double value) {
 }
 
 void Backend::addRigTo(QVariantMap *map, int row) const {
-    const SceneObject &object = m_objects[row];
+    // As shown, since a number can have keys.
+    const SceneObject &object = objects()[row];
     QVariantList numbers;
     for (auto it = object.rig.numbers.cbegin(); it != object.rig.numbers.cend(); ++it)
         numbers << QVariantMap{{"name", it.key()}, {"value", it->value}, {"formula", it->text}};

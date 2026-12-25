@@ -137,8 +137,11 @@ QString resolveCollection(const Collections &collections, const QString &referen
 // output says so. For a light or a camera "material" and "onFloor" are
 // null too. "tolerance" is how near something must be to count as touching
 // the object: 0.005, or a fiftieth of its longest side when that is less;
-// between two objects it is the smaller one's. describe.cpp adds to this shape (warnings, below/above gaps,
-// screen boxes, light and camera details); readers ignore keys they don't
+// between two objects it is the smaller one's. Past 50,000 pairs of a kind
+// each object keeps its first few, the deepest, and "overlapsLeftOut",
+// "touchingLeftOut" and an object's "restsOnLeftOut" say how many aren't
+// listed. describe.cpp adds to this shape (warnings, below/above gaps, screen
+// boxes, light and camera details); readers ignore keys they don't
 // know.
 
 // ## omablend session [scene] [--select <ref>]... [--picture <out.png>] [--json]

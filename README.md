@@ -44,7 +44,8 @@ It does:
   any time, and new ones from nodes and formulas that you or an agent write.
 - Materials: colour, metallic, roughness, emission, glass, a clear coat, the
   sheen of cloth, light under the surface as in skin and wax, and flat, smooth
-  or automatic shading.
+  or automatic shading; several on one object, each worn by the faces you
+  choose.
 - Solid, wireframe and material preview views.
 - Scenes of many thousands of objects: like ones are drawn together, and far
   ones with fewer triangles.
@@ -59,6 +60,9 @@ It does:
   what is behind it. They need no GPU and no display. Sheen and light under
   the surface show only here and in the traced view: the material preview has
   neither, though it does have the clear coat.
+- Motion blur in traced renders: what moves, turns, grows, follows a path or a
+  parent, and the camera itself, smeared over as much of a frame as the scene's
+  shutter is open. The traced view shows stills.
 - A traced view in the window, which clears up while nothing changes: soft at
   first, readable in a second or two, and as a traced render after minutes. It
   runs at the lowest priority on at most four threads, and not while you drag.
@@ -200,6 +204,10 @@ copy at once.
   another object, such as the curve a fence runs along: select that one too
   and press its button. `omablend recipe` lists those there are, and
   `omablend recipe --nodes` what to write your own from.
+  "Nodes" on its card, or `N`, opens the board: each node and what it is made of, laid
+  out by itself. Choose one with the arrows or a click to change its fields,
+  `A` adds one, `Delete` takes one away and `Escape` closes the board. The
+  shape in the viewport follows each change.
 
 The switch on a card turns a modifier off and on; Apply bakes it, with any
 before it, into the mesh; Remove drops it. Each is a step to undo. Arrays
@@ -216,6 +224,7 @@ the ones it belongs to, which the panel lists and changes under Numbers: write
 `width = 2.1` to add one. Change it, and everything made from it follows. A
 field with a formula shows what it comes to in the accent colour, and the
 formula itself while you edit it; a plain number typed takes its place.
+A number has a ◆ too: animate a curtain's `open`, and the whole curtain draws.
 
 With a curve selected along with an object, "Follow the curve" puts the object
 on it. "Along it" says how far, and has a ◆ to animate it. With more objects
@@ -459,6 +468,11 @@ and down to half as bright farther off. Blender's import takes a USD sun for
 four times as bright as the standard says, and doesn't read keys on lights,
 materials or visibility. `export` names what it leaves out on stderr, and as
 `leftOut` in `--json`.
+
+An object of several materials stays one object in glTF, USD and OBJ, with a
+primitive, a `GeomSubset` or a `usemtl` for each, and a part's material is named
+after the part. An import does the same the other way: the first material of a mesh is
+the object's own, and the others its parts.
 
 Importing a glTF or an FBX brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so

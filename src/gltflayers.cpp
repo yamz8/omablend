@@ -1,5 +1,7 @@
 #include "gltflayers.h"
 
+#include "materialparts.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -45,6 +47,18 @@ void addGltfLayers(QJsonObject *material, const MaterialLayers &layers, QJsonArr
         extras.insert("omablend", layersToJson(inner));
         material->insert("extras", extras);
     }
+}
+
+void markGltfPart(QJsonObject *material, const QString &name) {
+    QJsonObject extras = material->value("extras").toObject(), own = extras.value("omablend").toObject();
+    own.insert("part", name);
+    extras.insert("omablend", own);
+    material->insert("extras", extras);
+}
+
+QString gltfPart(const QJsonObject &material) {
+    const QString name = material.value("extras").toObject().value("omablend").toObject().value("part").toString();
+    return partNameProblem(name).isEmpty() ? name : QString();
 }
 
 MaterialLayers gltfLayers(const QJsonObject &material) {

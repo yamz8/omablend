@@ -137,7 +137,8 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
             piece.name = list[other].name;
             if (!placeWithin(list[row], list[other], &piece.into))
                 continue;
-            piece.mesh = evaluatedMesh(list[other]);
+            // Its materials are numbered by its own parts, which mean nothing here.
+            piece.mesh = withoutParts(evaluatedMesh(list[other]));
             // A recipe can follow the curve itself, whatever is done to its mesh.
             piece.mesh.curve = list[other].mesh.curve;
             pieces << piece;

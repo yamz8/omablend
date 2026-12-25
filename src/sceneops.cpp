@@ -833,7 +833,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return ids.isEmpty() || applySet(run, ids, op, error);
     }
     const CurveWatch watch(run, ids, outcome);
-    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap") {
+    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap" || name == "paint") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
@@ -841,6 +841,13 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             }
         outcome->ids = ids;
         // Objects that share a mesh are changed together by the first of them.
+        // Each on its own: they may share a mesh and not their materials.
+        if (name == "paint") {
+            for (int id : std::as_const(ids))
+                if (!paintObject(backend, run.object(id), op, error))
+                    return false;
+            return true;
+        }
         QHash<QString, QJsonObject> done;
         if (name == "unwrap") {
             QJsonArray reports;
@@ -972,8 +979,9 @@ int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) 
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
     // A key is the object's own, whatever material it has.
-    const bool material = name == "set" && !op.contains("frame")
-                       && std::any_of(looks.begin(), looks.end(), [&](const QString &field) { return op.contains(field); });
+    const bool material = (name == "set" && !op.contains("frame")
+                           && std::any_of(looks.begin(), looks.end(), [&](const QString &field) { return op.contains(field); }))
+                       || (name == "paint" && !op.value("material").isNull());
     if (!mesh && !material)
         return 0;
     QSet<QString> seen;

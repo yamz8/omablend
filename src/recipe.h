@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "formula.h"
+#include "materialparts.h"
 #include "meshes.h"
 
 // A recipe makes a shape from a few numbers: a staircase from its steps, a
@@ -28,6 +29,10 @@
 //                 "at": [0, "(index + 1) * rise", "index * run"]},
 //      "stairs": {"node": "copy", "of": "tread", "on": "places"}},
 //    "result": "stairs"}
+//
+// It can name materials, "materials": {"Wood": {"color": "#8a5a3c"}}, which a
+// "paint" node puts on a shape. An object that wears the recipe and has a
+// material of that name itself is shown with its own.
 //
 // Wherever a node takes a number it takes a formula too (see formula.h),
 // which can name the recipe's inputs and its "number" nodes, and, where a
@@ -73,6 +78,7 @@ enum class RecipeTakes {
     Flag,    // true or false.
     Word,    // One of a few words.
     Input,   // The name of an input that is an object.
+    Material, // The name of one of its materials.
 };
 
 struct RecipeField {
@@ -108,6 +114,9 @@ struct Recipe {
     static constexpr int maxInputs = 64, maxNodes = 256, maxPlaces = 100000;
 
     QString name, about;
+    // What its shapes are made of, for "paint" nodes to name: colours and the
+    // rest as an object's material has them (see materialparts.h).
+    QVector<MaterialPart> materials;
     QVector<RecipeInput> inputs; // In the order of their names.
     QVector<RecipeNode> nodes;   // Each after all it is made from.
     QString result;
@@ -139,9 +148,14 @@ struct RecipeGiven {
     QMap<QString, double> numbers;
     QHash<QString, RecipeObject> objects;
     PolyMesh base;
+    // The materials the wearer has, which take the place of the recipe's by name.
+    QVector<MaterialPart> parts;
 };
 struct RecipeMade {
     PolyMesh mesh;
+    // The wearer's materials and then those the recipe brought, which the
+    // mesh's faces are numbered by.
+    QVector<MaterialPart> parts;
     QString trouble; // Why there is none, in plain English, or empty.
     bool ok() const { return trouble.isEmpty(); }
 };

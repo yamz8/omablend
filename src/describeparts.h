@@ -1,12 +1,14 @@
 #pragma once
 
 #include <QJsonArray>
+#include <QMatrix4x4>
 #include <algorithm>
+#include <atomic>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <optional>
-#include <unordered_set>
+#include <vector>
 
 #include "backend.h"
 #include "cuts.h"
@@ -26,6 +28,9 @@ inline constexpr float inf = std::numeric_limits<float>::infinity();
 // they are put on the nearest hundred-thousandth, and -0 is 0.
 double clean(double value);
 
+// A value as it was typed, the short number a float holds, as check writes
+// it: 0.6, not 0.6000000238.
+double typed(float value);
 QJsonArray typedVec(const QVector3D &v);
 
 struct Box {
@@ -50,6 +55,8 @@ struct Box {
 // How far apart two boxes are along the axis that separates them most;
 // zero or less when they meet or overlap on every axis.
 float boxGap(const Box &a, const Box &b);
+// Whether the one box is all in the other.
+bool isIn(const Box &one, const Box &other, float tol);
 
 // A rectangle on the ground plane, X then Z.
 struct Patch {
@@ -64,37 +71,110 @@ struct Patch {
 
 bool patchesMeet(const Patch &a, const Patch &b, float tol);
 
-// One connected piece of an object's evaluated mesh, in world space.
+// What is measured of a scene and could be measured again: its points where they
+// stand, its triangles sorted. All of it at once is gigabytes in a scene of
+// thousands of finely made objects, so only so much is kept, and what was
+// longest not asked for makes room.
+class Kept {
+public:
+    // A place for one such thing, by whatever it belongs to.
+    struct Place {
+        std::mutex making;
+        std::shared_ptr<const void> thing;
+        std::atomic<quint64> asked{0};
+        size_t bytes = 0;
+    };
+
+    // What is in the place, made first when nothing is.
+    // It lives as long as it is held.
+    template <typename Thing, typename Make>
+    std::shared_ptr<const Thing> of(Place &place, const Make &make);
+
+private:
+    void keep(Place &place, size_t bytes);
+
+    static constexpr size_t most = size_t(256) << 20;
+    std::mutex m_lock;
+    std::vector<Place *> m_places;
+    size_t m_bytes = 0;
+    std::atomic<quint64> m_asked{0};
+};
+
+// One connected piece of a mesh, whatever object has it.
+struct Piece {
+    // Its vertices and its faces, by their place in the mesh, and how many
+    // triangles those are.
+    QVector<int> points, faces;
+    qsizetype triangles = 0;
+    // Whether it has an inside, and whether that is on the side its faces
+    // look to, as an object turned inside out has it.
+    bool closed = false, inward = false;
+    // Whether it is the wall of a hollow in another piece, which has its faces
+    // too: by itself it is nothing that could stand or be stood on.
+    bool wall = false;
+    // Which two faces meet at each of its edges, when that is so of all of them
+    // and there is no hole through it; else it isn't its own hull.
+    bool plain = false;
+    QVector<std::pair<int, int>> seams;
+    // The edges round an open one.
+    QVector<std::pair<int, int>> rim;
+    mutable Kept::Place order;
+};
+
+// What is so of a mesh wherever it stands, worked out once for all that share it.
+struct Form {
+    PolyMesh mesh;
+    int used = 0; // Its vertices that some face has.
+    std::vector<Piece> pieces;
+};
+
+// And what is so of it at one scale, but for how large it is all in all.
+struct Cast {
+    struct Ways {
+        // The directions of its faces and of its edges, each once.
+        QVector<QVector3D> normals, edges;
+        bool manyEdges = false;
+    };
+    struct Side {
+        // Whether the piece is its own hull: a ball, a box or a flat square, not a
+        // bowl or an L.
+        bool convex = false;
+        mutable Kept::Place ways;
+    };
+    std::shared_ptr<const Form> form;
+    QVector3D scale;
+    bool mirrored = false;
+    std::vector<Side> pieces;
+    mutable Kept::Place mesh; // At that scale.
+};
+
+// One connected piece of an object, where it is in the scene.
 struct Part {
     Box box;
-    QVector<QVector3D> points;
-    // Its faces' normals and its edges' directions, each direction once.
-    QVector<QVector3D> normals;
-    QVector<QVector3D> edges;
-    bool manyEdges = false;
     // Where its lowest and highest points are, seen from above.
     Patch bottom, top;
-    // Its faces, by their place in the object's mesh.
-    QVector<int> faces;
-    // Whether it has an inside, and whether it is its own hull: a ball, a box
-    // or a flat square, not a bowl or an L.
-    bool closed = false, convex = false;
-    // Its triangles, sorted the first time they are asked for by any thread.
-    struct Surface {
-        std::once_flag once;
-        std::optional<TriangleTree> tree;
+    // Whether it has an inside, whether it is its own hull, and whether it is
+    // only the wall of another's hollow.
+    bool closed = false, convex = false, wall = false;
+    // Whether all of its underside, or its upper side, is at one level, as a
+    // box's is: then its level says all there is to say of it.
+    bool levelUnder = false, levelOver = false;
+    std::shared_ptr<Kept::Place> surface = std::make_shared<Kept::Place>();
+};
+
+// An object's points and directions in the scene.
+struct Placed {
+    struct Piece {
+        QVector<QVector3D> points, normals, edges;
+        bool manyEdges = false;
     };
-    std::shared_ptr<Surface> surface = std::make_shared<Surface>();
+    QVector<QVector3D> vertices;
+    std::vector<Piece> pieces;
 };
 
 // A part of more triangles than this is judged by its hull, as sorting them
 // would take longer than everything else in the scene.
 inline constexpr int mostTriangles = 1500000;
-
-struct Shape;
-
-// The part's triangles, or null when it has too many.
-const TriangleTree *surfaceOf(const Shape &shape, const Part &part);
 
 // An object as the description needs it.
 struct Shape {
@@ -102,18 +182,32 @@ struct Shape {
     bool visible = true;
     Box box;
     QVector<Part> parts;
-    PolyMesh world;
+    std::shared_ptr<const Cast> cast;
+    // Where the mesh as it is stored goes, and how it is turned.
+    QMatrix4x4 transform, turn;
     int vertices = 0, faces = 0;
     bool cut = false;
     // Where its lowest and highest points are, seen from above.
     Patch bottom, top;
     // How near counts as touching it (see describeTolerance).
     float tolerance = describeTolerance;
+    std::shared_ptr<Kept> kept;
+    std::shared_ptr<Kept::Place> placed;
 };
+
+// Its vertices in the scene, made anew.
+QVector<QVector3D> worldVertices(const Shape &shape);
+
+std::shared_ptr<const Placed> placedOf(const Shape &shape);
+
+// The part's triangles in the scene, or null when it has too many.
+std::shared_ptr<const TriangleTree> surfaceOf(const Shape &shape, int part);
 
 float toleranceOf(const Shape &a, const Shape &b);
 
-Shape makeShape(const SceneObject &object);
+// The shapes of the objects in these rows, by their place in the list; the rest
+// are left empty.
+QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> &rows);
 
 // A pair of parts costs (axes) × (points of both) projections. A pair may
 // take up to maxPairBudget of them, and all pairs together about
@@ -137,9 +231,13 @@ int candidatePairs(const Shape &a, const Shape &b);
 
 PairResult compare(const Shape &a, const Shape &b, double pairBudget);
 
-// Whether some part of a stands on some part of b: its lowest points within
-// the tolerance of b's surface under them. contact is what compare() said.
-bool restsOn(const Shape &a, const Shape &b, Contact contact);
+// How one stands on another: by its lowest points, or only by some other place of
+// its underside, on a slope or an edge. The second matters to what would float
+// but for it: a trunk stands in its pot, though it leans over a leaf.
+enum class Stand { None, Leans, Stands };
+
+// How some part of a stands on some part of b. contact is what compare() said.
+Stand restsOn(const Shape &a, const Shape &b, Contact contact);
 
 // The nearest part of the others under the shape's lowest points and over its
 // highest, by their place in the list, -1 for none: under it that is the floor.
@@ -151,18 +249,24 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
 // The same for each of the rows that is listed, by its place in shapes.
 QVector<Support> supportsOf(const QVector<Shape> &shapes, const QVector<int> &rows, const QVector<bool> &listed);
 
+// For one that floats, what it would meet first on its way down by any of its
+// underside, when that is nearer than what is under its lowest points, or what it
+// is sunk into where that is a slope.
+void fallsOnto(const QVector<Shape> &shapes, const QVector<int> &rows, const QVector<int> &floating, QVector<Support> *supports);
+
 // The pairs of these rows whose boxes are within the tolerance of each other,
 // the first of each the lower, in order.
 QVector<QPair<int, int>> nearPairs(const QVector<Shape> &shapes, const QVector<int> &rows);
 
 struct PairContact {
     PairResult result;
-    bool aOnB = false, bOnA = false;
+    Stand aOnB = Stand::None, bOnA = Stand::None;
 };
-// How each pair with one that is listed meets, worked out side by side, and
-// with resting, which of the two stands on the other.
-QVector<PairContact> contactsAmong(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed,
-                                   bool resting = true);
+// How each pair with one that is listed meets, given to tell in their order, and
+// with resting, which of the two stands on the other. Worked out side by side, a
+// stretch of them at a time, as all of them may be more than there is room for.
+void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed,
+              const std::function<void(int a, int b, const PairContact &)> &tell, bool resting = true);
 
 // How each of these pairs of objects as shown meets, by themselves: only the
 // objects named are measured. One that cuts its place in the other touches it.
@@ -185,10 +289,13 @@ QString sizeText(const QJsonValue &value);
 // animation.
 QString headText(const QJsonObject &description);
 QStringList stageText(const QJsonObject &description);
+QStringList leftOutText(const QJsonObject &description);
 
 // What a mesh's attributes are, and between what values: the values
 // themselves are in the file.
 QJsonArray attributesReport(const PolyMesh &mesh);
+// An object's own material and its others: which faces wear each, and how each looks.
+QJsonArray materialsReport(const SceneObject &object, const QString &folder);
 
 // The curve it is made from: how many points, how long and how thick, and the
 // points themselves unless there are a great many.

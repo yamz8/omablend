@@ -34,7 +34,8 @@ jobs:
             checkdepends=(ttf-liberation)
           fi
           deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
-          pacman -S --noconfirm --needed base-devel cmake dbus "${deps[@]%%[<>=]*}"
+          # The machines have no graphics card, so what the tests draw is drawn by Mesa's software driver, which needs a display to work on.
+          pacman -S --noconfirm --needed base-devel cmake dbus mesa xorg-server-xvfb xorg-xauth "${deps[@]%%[<>=]*}"
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
@@ -51,4 +52,5 @@ jobs:
 
       - name: Test
         # As many suites at once as the machine has processors: each has its own program and its own temporary folders.
-        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test -j"$(nproc)"'
+        # OMABLEND_TEST_GPU makes a picture that can't be drawn a failure, where it would otherwise be skipped.
+        run: su tester -c 'LANG=en_US.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 OMABLEND_TEST_GPU=1 xvfb-run -a dbus-run-session -- bin/test -j"$(nproc)"'

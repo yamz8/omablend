@@ -257,13 +257,18 @@ QStringList missingImages(const QVector<SceneObject> &objects, const QString &fo
     for (const SceneObject &object : objects) {
         if (!object.hasMesh())
             continue;
-        const QJsonValue report = textureReport(object.material.texture, folder);
-        for (const QJsonValue &each : report.toObject().value("missing").toArray()) {
-            const QJsonObject missing = each.toObject();
-            sentences << QString("%1's texture %2 %3 is %4")
-                             .arg(object.name, missing.value("field").toString(), missing.value("path").toString(),
-                                  missing.value("status").toString());
-        }
+        const auto add = [&](const QString &whose, const SceneTexture &texture) {
+            const QJsonValue report = textureReport(texture, folder);
+            for (const QJsonValue &each : report.toObject().value("missing").toArray()) {
+                const QJsonObject missing = each.toObject();
+                sentences << QString("%1's texture %2 %3 is %4")
+                                 .arg(whose, missing.value("field").toString(), missing.value("path").toString(),
+                                      missing.value("status").toString());
+            }
+        };
+        add(object.name, object.material.texture);
+        for (const MaterialPart &part : object.parts)
+            add(QString("%1's part %2").arg(object.name, part.name), part.material.texture);
     }
     return sentences;
 }

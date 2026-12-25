@@ -224,13 +224,14 @@ void placeImages(ObjImport *model, HeldImages *held) {
             *path = paths.value(path->mid(markStart.size()).toInt());
     };
     for (SceneObject &object : model->objects) {
-        SceneTexture &texture = object.material.texture;
-        settle(&texture.image);
-        settle(&texture.normal);
-        settle(&texture.roughness);
-        // A texture is nothing without its colour image.
-        if (texture.image.isEmpty())
-            texture = SceneTexture();
+        forEachTexture(&object, [&](SceneTexture &texture) {
+            settle(&texture.image);
+            settle(&texture.normal);
+            settle(&texture.roughness);
+            // A texture is nothing without its colour image.
+            if (texture.image.isEmpty())
+                texture = SceneTexture();
+        });
     }
     if (paths.contains(QString()))
         model->leftOut << QString("Textures couldn't be written, so some are left out: %1.").arg(why);

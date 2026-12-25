@@ -15,6 +15,7 @@
 #include <QTest>
 
 #include "exposure.h"
+#include "gpu.h"
 
 namespace {
 const QByteArray scene = R"({
@@ -818,7 +819,7 @@ private slots:
             gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
         const Result frames = run({"render", "moving.omablend", "seq/shot.png", "--frames", "--json", "--size", "64x48"}, gpu);
         if (frames.code == 1 && frames.err.contains("GPU"))
-            QSKIP(qPrintable("No GPU renderer here, so the frames aren't drawn: " + frames.err.trimmed()));
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so the frames aren't drawn: " + frames.err.trimmed()));
         QVERIFY2(frames.code == 0, frames.err.constData());
         QVERIFY(frames.err.contains("Rendered frame 4 (4 of 4)"));
         const QJsonObject json = frames.json();
@@ -877,7 +878,7 @@ private slots:
             gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
         const Result result = run({"render", "lit.omablend", "shots/lit.png", "--json", "--size", "160x120"}, gpu);
         if (result.code == 1 && result.err.contains("GPU"))
-            QSKIP(qPrintable("No GPU renderer here, so the render's pixels aren't checked: " + result.err.trimmed()));
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so the render's pixels aren't checked: " + result.err.trimmed()));
         QVERIFY2(result.code == 0, result.err.constData());
         const QJsonObject json = result.json();
         QCOMPARE(json.value("width").toInt(), 160);
@@ -939,7 +940,7 @@ private slots:
             return result.code == 0 ? QImage(path("shadow.png")).pixelColor(60, 60).lightnessF() : -1.0;
         };
         if (beside("sun", 1, true) < 0)
-            QSKIP("No GPU renderer here, so shadows aren't checked.");
+            SKIP_WITHOUT_GPU("No GPU renderer here, so shadows aren't checked.");
         for (const char *kind : {"spot", "point", "sun"}) {
             for (const double size : {1.0, 0.1}) {
                 const double dark = beside(kind, size, true), light = beside(kind, size, false);
@@ -964,7 +965,7 @@ private slots:
         const Result checked = run({"check", "far.omablend"}, gpu);
         QVERIFY2(checked.code == 0, checked.err.constData());
         if (run({"render", "far.omablend", "far.png", "--size", "640x360"}, gpu).code != 0)
-            QSKIP("No GPU renderer here, so shadows aren't checked.");
+            SKIP_WITHOUT_GPU("No GPU renderer here, so shadows aren't checked.");
         const QImage picture(path("far.png"));
         // Across the floor in front of the box, one step to the next.
         int most = 0;

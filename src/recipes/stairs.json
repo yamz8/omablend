@@ -1,6 +1,7 @@
 {
   "name": "Stairs",
-  "about": "A straight flight of stairs climbing along +Z, with posts and a handrail on each side. Stands on the floor at y = 0.",
+  "about": "A straight flight of stairs climbing along +Z, with posts and a handrail on each side. Stands on the floor at y = 0. The rail and its posts are in the material \"Rail\", the rest in the object's own colour.",
+  "materials": {"Rail": {"color": "#2c2d30", "metallic": 0.8, "roughness": 0.4}},
   "inputs": {
     "steps": {"value": 12, "least": 1, "most": 200, "whole": true, "about": "how many"},
     "rise": {"value": 0.18, "least": 0.01, "most": 2, "about": "how high each step is"},
@@ -23,7 +24,8 @@
     "right_rail": {"node": "move", "of": "left_rail", "by": ["2 * side", 0, 0]},
     "rails": {"node": "join", "of": ["left_posts", "right_posts", "left_rail", "right_rail"]},
     "shown_rails": {"node": "choose", "when": "rail > 0", "of": "rails"},
-    "stairs": {"node": "join", "of": ["treads", "shown_rails"]}
+    "painted_rails": {"node": "paint", "of": "shown_rails", "material": "Rail"},
+    "stairs": {"node": "join", "of": ["treads", "painted_rails"]}
   },
   "result": "stairs"
 }

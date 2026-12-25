@@ -76,6 +76,8 @@ ApplicationWindow {
     // What an agent changed: the scene as it was, and after it again.
     Shortcut { sequence: "B"; enabled: win.idle && !backend.editing && backend.change.items !== undefined; onActivated: backend.toggleChange() }
     Shortcut { sequence: "Shift+B"; enabled: win.idle && backend.change.items !== undefined; onActivated: backend.dismissChange() }
+    // What the selected object's recipe is made by.
+    Shortcut { sequence: "N"; enabled: win.idle && recipeBoard.index >= 0 && !backend.editing; onActivated: recipeBoard.show(recipeBoard.index) }
     // What one object keeps, or one to another; see rules.h.
     Shortcut { sequence: "K"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: collectionMenu.openToKeep(win.menuPoint()) }
     // The solids: the other selected objects cut out of the active one,
@@ -557,11 +559,21 @@ ApplicationWindow {
                                     // with the scroll bar.
                                     anchors.rightMargin: propertiesScroller.scrolls ? propertiesBar.width + 4 : 0
                                     keyHome: viewport
+                                    onNodesAsked: index => recipeBoard.show(index)
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            RecipeBoard {
+                id: recipeBoard
+                objectName: "recipeBoard"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.round(win.height * 0.42)
+                enabled: !backend.editing
+                keyHome: viewport
             }
 
             // The timeline across the whole window, which mirrors its blocks

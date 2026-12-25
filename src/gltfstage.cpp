@@ -112,10 +112,13 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
         } else {
             if (isHiddenForGood(object))
                 hidden << object.name;
-            if (object.material.layers.subsurface > 0)
+            const QVector<WornMaterial> worn = wornMaterials(object).list;
+            if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.layers.subsurface > 0; }))
                 inner << object.name;
+            // Which face wears which material is in the file, as pieces.
+            const bool parted = !shownParts(object).isEmpty();
             for (const Attribute &attribute : object.mesh.attributes)
-                if (attribute.name != u"uv" && !attributes.contains(attribute.name))
+                if (attribute.name != u"uv" && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
                     attributes << attribute.name;
         }
         QStringList keyed;

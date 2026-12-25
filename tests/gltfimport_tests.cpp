@@ -449,7 +449,7 @@ private slots:
         QCOMPARE(rest.objects[0].mesh.vertices.size(), 3);
     }
 
-    void eachMaterialIsAnObject() {
+    void eachMaterialIsAPart() {
         Maker maker;
         maker.materials = {QJsonObject{{"name", "Wood"}, {"pbrMetallicRoughness", QJsonObject{{"baseColorFactor", QJsonArray{1, 0, 0, 0.5}}, {"metallicFactor", 0}, {"roughnessFactor", 0.3}}}},
                            QJsonObject{{"alphaMode", "BLEND"}, {"pbrMetallicRoughness", QJsonObject{{"baseColorFactor", QJsonArray{0, 0, 1, 0.5}}}}}};
@@ -459,23 +459,30 @@ private slots:
         maker.node({{"mesh", maker.mesh({Maker::primitive(a, -1, 0), Maker::primitive(b, -1, 0)}, "Seat")}});
         const ObjImport result = import(maker.glb());
         QVERIFY2(result.ok(), qPrintable(why(result)));
-        QCOMPARE(result.objects.size(), 4);
-        QCOMPARE(result.objects[0].name, "Chair Wood");
-        QCOMPARE(result.objects[1].name, "Chair 2");
-        QCOMPARE(result.objects[2].name, "Chair 3");
-        QCOMPARE(result.objects[3].name, "Seat");
+        QCOMPARE(result.objects.size(), 2);
+        QCOMPARE(result.objects[0].name, "Chair");
+        QCOMPARE(result.objects[1].name, "Seat");
+        // The first is the object's own, and the others are named as they are
+        // or by their place.
+        const QVector<MaterialPart> &parts = result.objects[0].parts;
+        QCOMPARE(parts.size(), 2);
+        QCOMPARE(parts[0].name, "Material 2");
+        QCOMPARE(parts[1].name, "Material 3");
+        QCOMPARE(partOfFaces(result.objects[0].mesh, 2), (QVector<int>{0, 1, 2}));
+        QCOMPARE(result.objects[0].mesh.vertices.size(), 4);
+        QVERIFY(result.objects[1].parts.isEmpty());
         // An opaque material's alpha means nothing.
         QCOMPARE(result.objects[0].color, QColor(255, 0, 0));
         QCOMPARE(result.objects[0].material.metallic, 0.0f);
         QCOMPARE(result.objects[0].material.roughness, 0.3f);
-        QCOMPARE(result.objects[1].color, QColor(0, 0, 255, 128));
-        QCOMPARE(result.objects[1].material.metallic, 1.0f);
-        QCOMPARE(result.objects[1].material.roughness, 1.0f);
+        QCOMPARE(parts[0].color, QColor(0, 0, 255, 128));
+        QCOMPARE(parts[0].material.metallic, 1.0f);
+        QCOMPARE(parts[0].material.roughness, 1.0f);
         // None given: as a new object is.
-        QCOMPARE(result.objects[2].color, SceneObject().color);
-        QVERIFY(result.objects[2].material.isDefault());
-        QCOMPARE(result.objects[3].mesh.vertices.size(), 4);
-        QCOMPARE(result.objects[3].mesh.faces.size(), 2);
+        QCOMPARE(parts[1].color, SceneObject().color);
+        QVERIFY(parts[1].material.isDefault());
+        QCOMPARE(result.objects[1].mesh.vertices.size(), 4);
+        QCOMPARE(result.objects[1].mesh.faces.size(), 2);
     }
 
     void looks_data() {

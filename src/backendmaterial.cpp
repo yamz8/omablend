@@ -28,6 +28,10 @@ void Backend::setColors(const QList<int> &ids, const QColor &color) {
         return;
     if (m_pendingDrag)
         finishDrag();
+    if (changesPart(ids)) {
+        paint(ids.first(), materialPart(), [&](MaterialPart &part) { part.color = rgb; }, {});
+        return;
+    }
     QMap<int, SceneObject> made;
     for (int id : ids) {
         const int row = rowOf(id);
@@ -101,6 +105,11 @@ QString Backend::imageFolder() const {
 bool Backend::editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit) {
     if (m_pendingDrag)
         finishDrag();
+    if (changesPart(ids)) {
+        MaterialPart part = partToEdit(m_objects[rowOf(ids.first())], materialPart());
+        return edit(part.material.texture)
+            && paint(ids.first(), part.name, [&](MaterialPart &into) { into.material.texture = part.material.texture; }, {});
+    }
     QList<int> rows;
     QVector<SceneTexture> made;
     for (int id : ids) {
@@ -221,7 +230,18 @@ void Backend::applyMaterial(const QList<int> &ids, const QString &field, const Q
     const QVector<SceneObject> start = m_pendingDrag ? shownScene(base, m_frame) : QVector<SceneObject>();
     const QVector<SceneObject> &shown = m_pendingDrag ? start : objects();
     QMap<int, SceneObject> made;
-    for (int id : ids) {
+    // One of the object's materials has no keys, and is changed as it is.
+    const bool part = field != "shading" && changesPart(ids);
+    if (part && present.contains(ids.first())) {
+        const int row = rowOf(ids.first());
+        SceneObject object = base[row];
+        MaterialPart changed = partToEdit(object, materialPart());
+        withField(changed.material, field, value, &changed.material);
+        putPart(&object, changed);
+        if (object.parts != shown[row].parts)
+            made.insert(row, object);
+    }
+    for (int id : part ? QList<int>() : ids) {
         const int row = rowOf(id);
         SurfaceMaterial seen, rest;
         if (row < 0 || made.contains(row) || !present.contains(id) || !withField(shown[row].material, field, value, &seen)

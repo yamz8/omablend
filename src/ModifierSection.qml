@@ -19,6 +19,8 @@ ColumnLayout {
     id: section
 
     property Item keyHome
+    // A recipe's nodes are to be shown; see RecipeBoard.qml.
+    signal nodesAsked(int index)
     readonly property var selected: backend.selected
     readonly property var modifiers: selected.modifiers !== undefined ? selected.modifiers : []
     // The cards are made from this count alone, so a change inside one
@@ -349,6 +351,13 @@ ColumnLayout {
                         on: card.modifier.keep === true
                         onActivated: backend.setBooleanKeep(section.selected.id, card.index, !on)
                     }
+                }
+                // The board of what it is made by.
+                PanelButton {
+                    objectName: "modifier" + card.index + "Nodes"
+                    visible: card.recipe
+                    text: qsTr("Nodes")
+                    onActivated: section.nodesAsked(card.index)
                 }
                 // A recipe's inputs, by name: a number, or the object it is
                 // made with, which is the other one selected.

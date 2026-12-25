@@ -5,19 +5,25 @@
 
 #include "backend.h"
 #include "environment.h"
+#include "materialparts.h"
 #include "modifiers.h"
 #include "picking.h"
 
 namespace {
 double linearOf(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 
-double areaOf(const PolyMesh &mesh, const QVector3D &scale) {
+// Of the faces that wear the part, or of all when they all wear one.
+double areaOf(const PolyMesh &mesh, const QVector3D &scale, const QVector<int> &ofFaces, int part) {
     double area = 0;
-    for (const Face face : mesh.faces)
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        if (!ofFaces.isEmpty() && ofFaces[f] != part)
+            continue;
+        const Face face = mesh.faces[f];
         for (qsizetype i = 2; i < face.size(); ++i) {
             const QVector3D a = mesh.vertices[face[0]] * scale;
             area += QVector3D::crossProduct(mesh.vertices[face[i - 1]] * scale - a, mesh.vertices[face[i]] * scale - a).length() / 2;
         }
+    }
     return area;
 }
 } // namespace
@@ -27,10 +33,15 @@ double glowingLight(const QVector<SceneObject> &shown) {
     QVector3D low, high;
     bool any = false;
     for (const SceneObject &object : shown)
-        if (object.visible && object.hasMesh() && object.material.emission > 0) {
-            const QColor c = object.color;
-            const double bright = 0.2126 * linearOf(c.redF()) + 0.7152 * linearOf(c.greenF()) + 0.0722 * linearOf(c.blueF());
-            sent += bright * object.material.emission * areaOf(evaluatedMesh(object), object.scale);
+        if (object.visible && object.hasMesh()) {
+            const WornMaterials worn = wornMaterials(object);
+            for (const WornMaterial &one : worn.list) {
+                if (!(one.material.emission > 0))
+                    continue;
+                const QColor c = one.color;
+                const double bright = 0.2126 * linearOf(c.redF()) + 0.7152 * linearOf(c.greenF()) + 0.0722 * linearOf(c.blueF());
+                sent += bright * one.material.emission * areaOf(evaluatedMesh(object), object.scale, worn.ofFaces, one.part);
+            }
         }
     if (sent <= 0)
         return 0;

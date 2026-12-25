@@ -28,6 +28,7 @@
 #include "variants.h"
 #include "animationrender.h"
 #include "backend.h"
+#include "materialparts.h"
 #include "curve.h"
 #include "filepicker.h"
 #include "modelling.h"
@@ -2097,7 +2098,7 @@ private slots:
         QCOMPARE(w.text("roughnessField"), QString("0,60"));
         QCOMPARE(w.text("statusView"), QString("Massiv"));
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 11; ++i)
+        for (int i = 0; i < 12; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("0,25");
@@ -2270,7 +2271,7 @@ private slots:
     void theModifiersSectionEditsTheStack() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1300);
+        w.window->resize(w.window->width(), 1360);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addArray"));
         QTest::qWait(50);
@@ -2280,7 +2281,7 @@ private slots:
         // The keyboard reaches the add buttons by Tab, after the shading.
         // While one holds it the window's single keys wait.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 20; ++i)
+        for (int i = 0; i < 21; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("addArray")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2315,7 +2316,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -2328,7 +2329,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -2341,7 +2342,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 28; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2351,7 +2352,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 28; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -2393,7 +2394,7 @@ private slots:
     void theModifiersSectionMakesARecipe() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1400);
+        w.window->resize(w.window->width(), 1600);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addRecipe"));
         QTest::qWait(50);
@@ -2427,6 +2428,61 @@ private slots:
         w.key(Qt::Key_Z, Qt::ControlModifier);
         w.key(Qt::Key_Z, Qt::ControlModifier);
         QVERIFY(w.backend.get(cube).value("modifiers").toList().isEmpty());
+    }
+
+    void theBoardChangesARecipesNodes() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1100, 1400);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QCOMPARE(w.backend.addBuiltinRecipe(cube, "stairs"), 0);
+        QTRY_VERIFY(w.item("modifier0Nodes"));
+        QTest::qWait(50);
+        QVERIFY(!w.item("recipeBoard")->isVisible());
+        w.click(w.item("modifier0Nodes"));
+        QTRY_VERIFY(w.item("recipeBoard")->isVisible());
+        QCOMPARE(w.text("recipeBoardName"), QString("Stairs"));
+        const auto recipe = [&] { return w.backend.storedObjects().last().modifiers[0].recipe; };
+        const auto type = [&](const QString &field, const char *text) {
+            QTRY_VERIFY(w.item(field));
+            w.click(w.item(field));
+            w.key(Qt::Key_A, Qt::ControlModifier);
+            w.type(text);
+            w.key(Qt::Key_Return);
+        };
+        const int start = undoSteps(w.backend);
+        const QString result = recipe()->result;
+        // The arrows start at what it makes, and Delete there leaves what it was made of.
+        QTest::qWait(50);
+        w.key(Qt::Key_Left);
+        QTRY_VERIFY(w.item("recipeNodeName"));
+        QCOMPARE(w.text("recipeNodeName"), result);
+        type("recipeNodeName", "whole flight");
+        QCOMPARE(recipe()->result, QString("whole_flight"));
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        // One put on it is what the recipe makes from then on.
+        const QVariantMap added = w.backend.changeRecipe(cube, 0, {{"do", "add"}, {"kind", "bevel"}, {"node", "whole_flight"}});
+        QCOMPARE(added.value("trouble").toString(), QString());
+        QCOMPARE(recipe()->result, QString("bevel"));
+        w.item("recipeBoard")->setProperty("chosen", "bevel");
+        QTest::qWait(100); // Its fields are laid out.
+        type("recipeField_width", "wide");
+        QVERIFY(w.text("recipeBoardTrouble").contains("wide"));
+        QCOMPARE(undoSteps(w.backend), start + 2);
+        // Counting took the node away for a moment, and so its choosing.
+        w.item("recipeBoard")->setProperty("chosen", "bevel");
+        type("recipeField_width", "0.01");
+        QCOMPARE(w.text("recipeBoardTrouble"), QString());
+        QCOMPARE(recipe()->node("bevel")->written.value("width").toDouble(), 0.01);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        w.item("recipeBoard")->setProperty("chosen", "bevel");
+        w.key(Qt::Key_Delete);
+        QCOMPARE(recipe()->result, QString("whole_flight"));
+        // Escape closes it, and the viewport has the keyboard.
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.item("recipeBoard")->isVisible());
+        QVERIFY(w.item("viewport")->hasActiveFocus());
     }
 
     void aFieldTakesAFormula() {
@@ -2526,7 +2582,7 @@ private slots:
         // Tab reaches the levels past the add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2540,7 +2596,7 @@ private slots:
         // While typing the window's single keys are dead; Up and Down nudge
         // within 1 to 4, and one Return is one step.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2563,7 +2619,7 @@ private slots:
         // Typed past the top, it is held there, and the same again is no
         // step; Escape puts back what was typed.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("9");
@@ -2571,7 +2627,7 @@ private slots:
         QCOMPARE(modifier(0).value("levels").toInt(), 4);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Down);
         w.key(Qt::Key_Escape);
@@ -2711,6 +2767,8 @@ private slots:
         QCOMPARE(w.backend.renderBackground(), QColor("#112233"));
         w.click(w.item("transparentSwitch"));
         QVERIFY(w.backend.renderTransparent());
+        w.edit("shutterField", "0.5");
+        QCOMPARE(w.backend.shutter(), 0.5);
         QVERIFY(w.text("activeCameraLabel").contains("this camera"));
         QVERIFY(w.clean());
     }
@@ -2908,6 +2966,74 @@ private slots:
     }
 
     // Where the two features meet.
+
+    // One of an object's materials chosen in the panel is what the fields
+    // there show and change.
+    void theMaterialListChoosesWhatThePanelEdits() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1500);
+        const int cube = w.backend.add("cube");
+        w.backend.select(cube);
+        w.backend.setMaterial({cube}, "roughness", 0.3);
+        w.backend.setColor(cube, QColor("#112233"));
+        QTest::qWait(50);
+        QVERIFY(!w.item("materialList")->isVisible());
+        w.click(w.item("addMaterial"));
+        QTest::qWait(50);
+        QVERIFY(w.item("materialList")->isVisible());
+        const QString name = w.backend.materialPart();
+        QVERIFY(!name.isEmpty());
+        // It starts as the object is, and is changed without it.
+        QCOMPARE(w.text("roughnessField"), QString("0.30"));
+        w.edit("roughnessField", "0.9");
+        w.edit("colorField", "#ff0000");
+        const auto object = [&]() -> const SceneObject & { return w.backend.objects().first(); };
+        QCOMPARE(object().parts.first().material.roughness, 0.9f);
+        QCOMPARE(object().parts.first().color, QColor("#ff0000"));
+        QCOMPARE(object().material.roughness, 0.3f);
+        QCOMPARE(object().color, QColor("#112233"));
+        w.backend.setTextureField({cube}, "image", "builtin:brick");
+        QCOMPARE(object().parts.first().material.texture.image, QString("builtin:brick"));
+        QVERIFY(!object().material.texture.isSet());
+        // A slider's drag is one step, and Escape's is none.
+        w.backend.previewMaterial({cube}, "metallic", 0.4);
+        w.backend.previewMaterial({cube}, "metallic", 0.7);
+        w.backend.commitMaterial();
+        QCOMPARE(object().parts.first().material.metallic, 0.7f);
+        w.backend.previewMaterial({cube}, "metallic", 0.1);
+        w.backend.cancelMaterial();
+        QCOMPARE(object().parts.first().material.metallic, 0.7f);
+        w.backend.undo();
+        QCOMPARE(object().parts.first().material.metallic, 0.0f);
+
+        // The selected faces are given it, and it is drawn on them alone.
+        QVERIFY(!w.item("paintFaces")->isVisible());
+        w.backend.setEditing(true);
+        w.backend.setElementMode("face");
+        w.backend.selectElement(4);
+        QTest::qWait(50);
+        QVERIFY(w.item("paintFaces")->isVisible());
+        w.click(w.item("paintFaces"));
+        QCOMPARE(partOfFaces(object().mesh, 1), (QVector<int>{0, 0, 0, 0, 1, 0}));
+        w.backend.setEditing(false);
+        QTest::qWait(50);
+        QCOMPARE(w.backend.index(0).data(Backend::PartsRole).toList().size(), 2);
+
+        // Named, unchosen and removed.
+        w.edit("materialName", "Lid");
+        QCOMPARE(w.backend.materialPart(), QString("Lid"));
+        w.click(w.item("materialRow0"));
+        QCOMPARE(w.backend.materialPart(), QString());
+        QTest::qWait(50);
+        QCOMPARE(w.text("roughnessField"), QString("0.30"));
+        w.click(w.item("materialRow1"));
+        QTest::qWait(50);
+        w.click(w.item("removeMaterial"));
+        QVERIFY(object().parts.isEmpty());
+        QVERIFY(partOfFaces(object().mesh, 1).isEmpty());
+        QVERIFY(w.clean());
+    }
 
     void theMaterialSectionIsTheMeshesAlone() {
         Flow w;

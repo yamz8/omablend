@@ -304,6 +304,14 @@ void Backend::setPictureView(const QVariantMap &changes) {
     setRenderSettings(next);
 }
 
+void Backend::setShutter(double share) {
+    if (!std::isfinite(share))
+        return;
+    RenderSettings next = m_render;
+    next.shutter = std::clamp(share, 0.0, RenderSettings::maxShutter);
+    setRenderSettings(next);
+}
+
 QVariantMap Backend::environmentMap() const {
     const Environment &e = m_render.environment;
     return {{"kind", e.kind},          {"image", e.image},         {"strength", e.strength},

@@ -54,15 +54,16 @@ is one text file written whole.
    stays adjustable after it is made. Here so far: booleans that follow what
    cuts, numbers with names, formulas in any field and objects that follow a
    path, and recipes, shapes made by a graph of nodes and formulas whose
-   inputs are numbers and other objects. A recipe is worked out whole when
-   one input changes, and there is no editor for its nodes in the window.
+   inputs are numbers and other objects, with a board in the window to change
+   its nodes on, and numbers that have keys. A recipe is worked out whole when
+   one input changes.
 4. **One list of operations.** The command line, the window, the help and undo
    made from it, each change recorded with who made it. Plugins add to it.
 
 ## 2. What people do in Blender
 
-- **Looks:** traced renders and their passes, glass, clear coat, sheen and skin, and
-  tracing in the viewport are here; next, shared and several materials per object, brushed
+- **Looks:** traced renders and their passes, glass, clear coat, sheen and skin, shared
+  and several materials per object, and tracing in the viewport are here; next, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
 - **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes (here), bevel, solidify,
