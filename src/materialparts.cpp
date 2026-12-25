@@ -86,6 +86,24 @@ WornMaterials wornMaterials(const SceneObject &object) {
     return worn;
 }
 
+QVariantList wornMap(const SceneObject &object) {
+    // Said of every object at every change, and nearly all have one material.
+    if (!object.hasMesh() || (object.parts.isEmpty() && object.modifiers.isEmpty()))
+        return {};
+    const WornMaterials worn = wornMaterials(object);
+    if (worn.list.size() == 1 && worn.list.first().part == 0)
+        return {};
+    const int count = int(shownParts(object).size());
+    QVariantList list;
+    for (const WornMaterial &one : worn.list) {
+        const SurfaceMaterial &m = one.material;
+        list << QVariantMap{{"part", one.part}, {"count", count}, {"color", one.color}, {"metallic", m.metallic}, {"roughness", m.roughness},
+                            {"emission", m.emission}, {"transmission", m.transmission}, {"ior", m.ior}, {"clearcoat", m.layers.clearcoat},
+                            {"clearcoatRoughness", m.layers.clearcoatRoughness}, {"texture", textureMap(m.texture)}};
+    }
+    return list;
+}
+
 Mesh trianglesOfPart(const Mesh &surface, const QVector<int> &ofFaces, int part) {
     if (ofFaces.isEmpty())
         return surface;
@@ -110,6 +128,13 @@ Mesh trianglesOfPart(const Mesh &surface, const QVector<int> &ofFaces, int part)
         }
     }
     return made;
+}
+
+int highestPart(const PolyMesh &mesh) {
+    for (const Attribute &one : mesh.attributes)
+        if (one.name == materialAttribute && one.on == AttributeOn::Face && one.type == AttributeType::Whole && !one.values.isEmpty())
+            return int(*std::max_element(one.values.cbegin(), one.values.cend()));
+    return 0;
 }
 
 void setPartOfFaces(PolyMesh *mesh, const QVector<int> &faces, int part) {

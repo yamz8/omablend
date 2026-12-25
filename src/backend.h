@@ -399,7 +399,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
+                ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -564,6 +564,14 @@ public:
     // shading is "auto", "flat" or "smooth".
     // The fields of materiallayers.h go the same way, each number held to its
     // own range, and the colours among them through setMaterialColor().
+    // Several materials on one object (see materialparts.h). Has the object's
+    // part of this name changed by edit, making it when there is none, and
+    // the faces given wear it; with no name the faces wear the object's own
+    // again. Each of the three is one undo step, and false when it can't be.
+    bool paint(int id, const QString &name, const std::function<void(MaterialPart &)> &edit, const QVector<int> &faces);
+    // Its faces wear the object's own, or the recipe's of that name.
+    bool removePart(int id, const QString &name);
+    bool renamePart(int id, const QString &name, const QString &to);
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
     Q_INVOKABLE void setMaterialColor(const QList<int> &ids, const QString &field, const QColor &color);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);

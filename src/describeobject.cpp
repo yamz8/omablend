@@ -55,6 +55,41 @@ QJsonArray attributesReport(const PolyMesh &mesh) {
     return list;
 }
 
+QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
+    QJsonArray list;
+    const QVector<MaterialPart> shown = shownParts(object);
+    if (shown.isEmpty())
+        return list;
+    const WornMaterials worn = wornMaterials(object);
+    QHash<int, int> faces;
+    for (int part : worn.ofFaces)
+        ++faces[part];
+    if (worn.ofFaces.isEmpty())
+        faces[worn.list.first().part] = int(evaluatedMesh(object).faces.size());
+    // The object's own first, as a null name, and then each by its name.
+    list << QJsonObject{{"name", QJsonValue::Null}, {"faces", faces.value(0)}};
+    for (qsizetype i = 0; i < shown.size(); ++i) {
+        const SurfaceMaterial &m = shown[i].material;
+        QJsonObject entry = layersToJson(m.layers);
+        entry.insert("name", shown[i].name);
+        entry.insert("faces", faces.value(int(i) + 1));
+        entry.insert("color", shown[i].color.name(shown[i].color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb));
+        entry.insert("metallic", typed(m.metallic));
+        entry.insert("roughness", typed(m.roughness));
+        for (const auto &[field, value] : {std::pair{"emission", m.emission}, {"transmission", m.transmission}})
+            if (value > 0)
+                entry.insert(field, typed(value));
+        if (m.transmission > 0)
+            entry.insert("ior", typed(m.ior));
+        if (m.texture.isSet())
+            entry.insert("texture", textureReport(m.texture, folder));
+        if (i >= object.parts.size())
+            entry.insert("fromRecipe", true);
+        list << entry;
+    }
+    return list;
+}
+
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
     const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);

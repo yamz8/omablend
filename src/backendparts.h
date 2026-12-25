@@ -14,6 +14,7 @@ namespace backendparts {
 inline const QList<int> shownRoles{Backend::PositionRole, Backend::RotationRole, Backend::ScaleRole,
                             Backend::ColorRole,    Backend::VisibleRole,  Backend::MetallicRole,
                             Backend::RoughnessRole, Backend::EmissionRole, Backend::StrengthRole,
+                            Backend::PartsRole,
                             Backend::FieldOfViewRole, Backend::OutlinedRole, Backend::ActiveCameraRole};
 
 bool sameShown(const SceneObject &a, const SceneObject &b);

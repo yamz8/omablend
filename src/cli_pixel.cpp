@@ -92,8 +92,12 @@ int pixelCommand(const QStringList &arguments) {
                        .arg(seen.key, text(position), text(normal))
                        .arg(tidy(passes.depth[at]));
             for (const RenderPasses::SeenMaterial &material : passes.materials)
-                if (material.number == seen.material)
-                    entry.insert("material", QJsonObject{{"number", material.number}, {"id", material.key}, {"color", material.color.name()}});
+                if (material.number == passes.material[at]) {
+                    QJsonObject worn{{"number", material.number}, {"id", material.key}, {"color", material.color.name()}};
+                    if (!material.name.isEmpty())
+                        worn.insert("name", material.name);
+                    entry.insert("material", worn);
+                }
         }
         pixels << entry;
         lines << line;

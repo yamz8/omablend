@@ -61,7 +61,7 @@ void Backend::syncShown() {
     m_announcing = true;
     // What cuts these moved as the frame did, or they did.
     for (int row : std::as_const(cut)) {
-        emit dataChanged(index(row), index(row), {MeshRole});
+        emit dataChanged(index(row), index(row), {MeshRole, PartsRole});
         active |= row < count() && m_objects[row].id == m_selectedId;
     }
     for (qsizetype i = 0; i < rows.size();) {

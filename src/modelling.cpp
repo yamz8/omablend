@@ -114,7 +114,8 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
     result.mesh = object.mesh;
     for (const SceneObject &other : others) {
         const QMatrix4x4 into = back * objectTransform(other);
-        PolyMesh mesh = evaluatedMesh(other);
+        // Its numbers name its own materials, not this object's.
+        PolyMesh mesh = withoutParts(evaluatedMesh(other));
         for (QVector3D &vertex : mesh.vertices)
             vertex = into.map(vertex);
         const PolyMesh before = result.mesh;

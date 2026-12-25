@@ -26,6 +26,9 @@ inline constexpr float inf = std::numeric_limits<float>::infinity();
 // they are put on the nearest hundred-thousandth, and -0 is 0.
 double clean(double value);
 
+// A value as it was typed, the short number a float holds, as check writes
+// it: 0.6, not 0.6000000238.
+double typed(float value);
 QJsonArray typedVec(const QVector3D &v);
 
 struct Box {
@@ -189,6 +192,8 @@ QStringList stageText(const QJsonObject &description);
 // What a mesh's attributes are, and between what values: the values
 // themselves are in the file.
 QJsonArray attributesReport(const PolyMesh &mesh);
+// An object's own material and its others: which faces wear each, and how each looks.
+QJsonArray materialsReport(const SceneObject &object, const QString &folder);
 
 // The curve it is made from: how many points, how long and how thick, and the
 // points themselves unless there are a great many.

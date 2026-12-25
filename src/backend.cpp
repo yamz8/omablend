@@ -417,6 +417,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
     case ParentRole: return parentOf(object.id);
     case TextureRole: return textureMap(object.material.texture);
+    case PartsRole: return wornMap(object);
     case ParentNameRole: {
         const int row = rowOf(object.parent);
         return row < 0 ? QString() : m_objects[row].name;
@@ -437,7 +438,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
             {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
-            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"},
+            {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {PartsRole, "itemParts"},
             {OutlinedRole, "itemOutlined"}};
 }
 

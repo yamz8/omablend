@@ -1,5 +1,6 @@
 #include "renderpasses.h"
 
+#include <QSet>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -38,16 +39,21 @@ void RenderPasses::count() {
     QHash<int, SeenObject *> by;
     for (SeenObject &seen : objects)
         by.insert(seen.number, &seen);
+    QSet<QPair<int, int>> worn; // Each object seen, with each material it is seen in.
     SeenObject *last = nullptr;
+    int lastMaterial = 0;
     for (qsizetype i = 0; i < object.size(); ++i) {
         const int number = object[i];
         if (number <= 0)
             continue;
         // Most pixels have the object of the one before.
-        if (!last || last->number != number)
+        const bool same = last && last->number == number;
+        if (!same)
             last = by.value(number);
         if (!last)
             continue;
+        if (!same || lastMaterial != material.value(i))
+            worn.insert({number, lastMaterial = material.value(i)});
         ++last->pixels;
         last->box |= QRect(int(i % size.width()), int(i / size.width()), 1, 1);
     }
@@ -55,10 +61,17 @@ void RenderPasses::count() {
     for (SeenMaterial &seen : materials) {
         seen.objects.clear();
         for (const SeenObject &object : std::as_const(objects))
-            if (object.material == seen.number)
+            if (worn.contains({object.number, seen.number}))
                 seen.objects << object.number;
     }
     materials.removeIf([](const SeenMaterial &seen) { return seen.objects.isEmpty(); });
+    for (SeenObject &seen : objects)
+        if (!worn.contains({seen.number, seen.material}))
+            for (const SeenMaterial &other : std::as_const(materials))
+                if (other.objects.contains(seen.number)) {
+                    seen.material = other.number;
+                    break;
+                }
 }
 
 QJsonObject RenderPasses::toJson() const {
@@ -75,7 +88,10 @@ QJsonObject RenderPasses::toJson() const {
         QJsonArray users;
         for (const int number : seen.objects)
             users << number;
-        seenMaterials << QJsonObject{{"number", seen.number}, {"id", seen.key}, {"color", seen.color.name()}, {"objects", users}};
+        QJsonObject entry{{"number", seen.number}, {"id", seen.key}, {"color", seen.color.name()}, {"objects", users}};
+        if (!seen.name.isEmpty())
+            entry.insert("name", seen.name);
+        seenMaterials << entry;
     }
     return {{"objects", seenObjects}, {"materials", seenMaterials}};
 }
@@ -146,7 +162,7 @@ bool RenderPasses::fromImage(const ExrFile::Image &image, RenderPasses *passes, 
                                    QRect(box.at(0).toInt(), box.at(1).toInt(), box.at(2).toInt(), box.at(3).toInt())};
     }
     for (const QJsonValue &value : document.object().value("materials").toArray()) {
-        SeenMaterial seen{value["number"].toInt(), value["id"].toString(), QColor(value["color"].toString()), {}};
+        SeenMaterial seen{value["number"].toInt(), value["id"].toString(), QColor(value["color"].toString()), {}, value["name"].toString()};
         for (const QJsonValue &user : value["objects"].toArray())
             seen.objects << user.toInt();
         made.materials << seen;

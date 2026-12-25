@@ -9,12 +9,14 @@
 #include "attributes.h"
 #include "backend.h"
 #include "cuts.h"
+#include "describe.h"
 #include "materialparts.h"
 #include "meshes.h"
 #include "modifiers.h"
 #include "recipe.h"
 #include "scenediff.h"
 #include "scenefile.h"
+#include "sceneops.h"
 
 namespace {
 MaterialPart part(const QString &name, const char *color, float metallic = 0) {
@@ -64,6 +66,106 @@ private slots:
         PolyMesh mesh = box.mesh;
         setPartOfFaces(&mesh, {0, 1}, 0);
         QCOMPARE(mesh, makePrimitive("cube"));
+    }
+
+    // What an agent does with them.
+    void paintingFaces() {
+        Backend backend;
+        const auto apply = [&](const char *ops) {
+            QJsonArray results;
+            QString error;
+            int at = -1;
+            Backend copy;
+            copy.startFrom(backend);
+            if (!applyOps(copy, QJsonDocument::fromJson(QByteArray(ops).replace('\'', '"')).array(), &results, &error, &at))
+                return error;
+            backend.takeFrom(copy, 1);
+            return QString();
+        };
+        QCOMPARE(apply("[{'op':'add','kind':'cube','name':'Table','color':'#112233'},"
+                       "{'op':'paint','object':'Table','material':'Top','faces':'top','color':'#aa5522','clearcoat':1,'texture':{'image':'builtin:wood'}},"
+                       "{'op':'paint','object':'Table','material':'Feet','faces':[5],'metallic':1}]"), QString());
+        const auto table = [&]() -> const SceneObject & { return backend.objects().first(); };
+        QCOMPARE(table().parts.size(), 2);
+        QCOMPARE(table().parts[0].name, QString("Top"));
+        QCOMPARE(table().parts[0].color, QColor("#aa5522"));
+        QCOMPARE(table().parts[0].material.layers.clearcoat, 1.0f);
+        QCOMPARE(table().parts[0].material.texture.image, QString("builtin:wood"));
+        QCOMPARE(partOfFaces(table().mesh, 2), (QVector<int>{0, 0, 0, 0, 1, 2}));
+        QCOMPARE(table().color, QColor("#112233"));
+        // Only what is given changes, and one batch is one step.
+        QCOMPARE(apply("[{'op':'paint','object':'Table','material':'Top','roughness':0.2,'texture':null,'rename':'Slab'}]"), QString());
+        QCOMPARE(table().parts[0].name, QString("Slab"));
+        QCOMPARE(table().parts[0].color, QColor("#aa5522"));
+        QVERIFY(!table().parts[0].material.texture.isSet());
+        backend.undo();
+        QCOMPARE(table().parts[0].name, QString("Top"));
+
+        // A copy that shares the material and has a mesh of its own, and one
+        // that shares the mesh and has a material of its own.
+        QCOMPARE(apply("[{'op':'duplicate','object':'Table','name':'Like','linked':true},{'op':'unlink','object':'Like','share':'mesh'},"
+                       "{'op':'duplicate','object':'Table','name':'Shape','linked':true},{'op':'unlink','object':'Shape','share':'material'}]"), QString());
+        QCOMPARE(apply("[{'op':'paint','object':'Table','material':'Top','remove':true}]"), QString());
+        QCOMPARE(partOfFaces(backend.objects()[0].mesh, 1), (QVector<int>{0, 0, 0, 0, 0, 1}));
+        QCOMPARE(backend.objects()[1].parts.size(), 1);
+        QCOMPARE(partOfFaces(backend.objects()[1].mesh, 1), (QVector<int>{0, 0, 0, 0, 0, 1}));
+        QCOMPARE(backend.objects()[2].parts.size(), 2);
+        QCOMPARE(partOfFaces(backend.objects()[2].mesh, 2), (QVector<int>{0, 0, 0, 0, 1, 2}));
+
+        QCOMPARE(apply("[{'op':'paint','object':'Table','material':null,'faces':'all'}]"), QString());
+        QVERIFY(partOfFaces(table().mesh, 1).isEmpty());
+        for (const auto &[op, why] : {std::pair{"'faces':'top'", "paint needs \"material\""}, {"'material':null,'color':'#ffffff'", "which set changes"},
+                                      {"'material':null", "changes nothing"}, {"'material':'Nope','remove':true", "it has no material \"Nope\"; it has Feet"},
+                                      {"'material':'Feet','remove':true,'color':'#ffffff'", "nothing else"}, {"'material':' '", "material: a part's name"},
+                                      {"'material':'Feet','metallic':3", "metallic"}, {"'material':'Feet','faces':[9]", "isn't one of them"},
+                                      {"'material':'Feet','shading':'flat'", "shading"}}) {
+            const QString said = apply(qPrintable(QString("[{'op':'paint','object':'Table',%1}]").arg(op)));
+            QVERIFY2(said.contains(why), qPrintable(QString(op) + " -> " + said));
+        }
+    }
+
+    // One a recipe brings is taken over, and given back when removed.
+    void paintingOverARecipe() {
+        Backend backend;
+        SceneObject object = cube();
+        object.parts.clear();
+        object.mesh = makePrimitive("cube");
+        Modifier modifier;
+        modifier.type = Modifier::Type::Recipe;
+        modifier.recipe = table();
+        object.modifiers << modifier;
+        backend.addObjects({object});
+        const int id = backend.objects().first().id;
+        QVERIFY(backend.paint(id, "Wood", [](MaterialPart &part) { part.color = QColor("#000001"); }, {}));
+        QCOMPARE(backend.objects().first().parts.size(), 1);
+        QCOMPARE(backend.objects().first().parts.first().material.roughness, 0.5f);
+        const QVector<MaterialPart> shown = shownParts(backend.objects().first());
+        QCOMPARE(shown.size(), 2);
+        QCOMPARE(shown[partNamed(shown, "Wood")].color, QColor("#000001"));
+        QVERIFY(backend.removePart(id, "Wood"));
+        QVERIFY(!backend.removePart(id, "Wood"));
+        const QVector<MaterialPart> after = shownParts(backend.objects().first());
+        QCOMPARE(after[partNamed(after, "Wood")].color, QColor("#8a5a3c"));
+    }
+
+    void describeNamesThem() {
+        SceneObject box = cube();
+        const auto told = [&] { return describeScene({box}, {}, 1, "box.omablend", {}); };
+        const QJsonArray materials = told()["objects"][0]["materials"].toArray();
+        QCOMPARE(materials.size(), 3);
+        QVERIFY(materials[0]["name"].isNull());
+        QCOMPARE(materials[0]["faces"].toInt(), 4);
+        QCOMPARE(materials[1]["name"].toString(), QString("Glass"));
+        QCOMPARE(materials[1]["faces"].toInt(), 1);
+        const auto warned = [&] {
+            for (const QJsonValue &one : told()["warnings"].toArray())
+                if (one["code"].toString() == "no-such-material")
+                    return true;
+            return false;
+        };
+        QVERIFY(!warned());
+        box.parts.removeLast();
+        QVERIFY(warned());
     }
 
     void theFileKeepsThem() {

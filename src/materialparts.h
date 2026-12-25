@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QString>
+#include <QVariantList>
 #include <QVector>
 #include <functional>
 
@@ -96,6 +97,10 @@ struct WornMaterials {
     QVector<int> ofFaces;
 };
 WornMaterials wornMaterials(const SceneObject &object);
+// The same for QML, each {"part", "count" (how many parts there are), "color",
+// "metallic", ..., "texture"}: empty for an object in its own material alone,
+// which is drawn from its own roles.
+QVariantList wornMap(const SceneObject &object);
 
 // The triangles of a surface whose faces wear this part, with the points they
 // use. Cut from the whole surface after its normals are made, so that it is as
@@ -106,6 +111,8 @@ Mesh trianglesOfPart(const Mesh &surface, const QVector<int> &ofFaces, int part)
 // object's own material; empty when every face wears that one. A number that
 // names no part is 0.
 QVector<int> partOfFaces(const PolyMesh &mesh, qsizetype count);
+// The highest number any face has, whether or not there is such a part.
+int highestPart(const PolyMesh &mesh);
 // Has these faces wear a part, by its number.
 void setPartOfFaces(PolyMesh *mesh, const QVector<int> &faces, int part);
 // Every number in the mesh's "material" given another, by `to`.

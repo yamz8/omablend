@@ -253,6 +253,16 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name");
     case Type::GroupOrNull:
         return value.isNull() || (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a collection's name, or null for none");
+    case Type::PartOrNull: {
+        if (value.isNull())
+            return true;
+        if (!value.isString())
+            return fail("a material's name, or null for the object's own");
+        const QString wrong = partNameProblem(value.toString());
+        if (!wrong.isEmpty())
+            *why = field.name + ": " + wrong;
+        return wrong.isEmpty();
+    }
     case Type::Refs: {
         const QJsonArray list = value.toArray();
         if (!value.isArray() || list.isEmpty())
@@ -785,6 +795,26 @@ bool checkShape(QJsonObject *op, QString *why) {
         }
         if (all && (op->contains("faces") || op->contains("points") || op->value("edges").isString())) {
             *why = "values gives one for each of the whole mesh, or for each of edges as a list of [a, b]; for a part of it, use value";
+            return false;
+        }
+    }
+    if (name == "paint") {
+        const bool own = op->value("material").isNull();
+        const bool looks = std::any_of(paintLooks().cbegin(), paintLooks().cend(), [&](const QString &field) { return op->contains(field); });
+        if (!op->contains("material")) {
+            *why = "paint needs \"material\": the name of one of the object's materials, made if there is none, or null for its own";
+            return false;
+        }
+        if (op->contains("remove") && (own || op->size() != 4)) {
+            *why = "remove takes the object and the material's name, and nothing else";
+            return false;
+        }
+        if (own && (looks || op->contains("rename"))) {
+            *why = "material null is the object's own, which set changes: here it only takes faces";
+            return false;
+        }
+        if (own && !op->contains("faces")) {
+            *why = "paint changes nothing: give the faces that go back to the object's own material";
             return false;
         }
     }

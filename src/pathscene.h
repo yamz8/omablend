@@ -26,6 +26,11 @@ struct SceneCopy {
         QMatrix4x4 place;
         QColor color;
         SurfaceMaterial material;
+        // An object of several materials is a body for each, with the same
+        // mesh: the faces of this one, of how many parts (see
+        // materialparts.h), or -1 for all of them.
+        int part = -1, partCount = 0;
+        QString partName; // Empty for the object's own material.
         // Its place in the list it came from, and who it is.
         int row = -1;
         QString name, key, materialId;

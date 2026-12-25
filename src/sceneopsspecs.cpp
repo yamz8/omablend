@@ -232,6 +232,22 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"attribute\", \"object\": \"Box\", \"name\": \"paint\", \"on\": \"face\", \"type\": \"color\", "
                       "\"faces\": \"top\", \"value\": [1, 0, 0, 1]}"};
 
+        QVector<Field> paint{
+            objectField(), objectsField(),
+            {"material", Type::PartOrNull, 0, 0, "required: its name on the object, made if there is none and starting plain; one a recipe brings is taken over"},
+            {"faces", Type::Faces, 0, 0, "which wear it, taken from what they wore; without it only the material changes"},
+        };
+        for (const Field &field : lookFields())
+            if (paintLooks().contains(field.name))
+                paint << field;
+        paint += {{"rename", Type::Text, 0, 0, "its new name"},
+                  {"remove", Type::True, 0, 0, "remove it: its faces go back to the object's own"}};
+        ops << OpSpec{"paint",
+                      "Give some of an object's faces a material of their own: a chair's legs, a window's pane. The object's own colour and "
+                      "material, which set changes, are on the rest. How it is shaded stays the whole object's, and these have no keys.",
+                      paint,
+                      "{\"op\": \"paint\", \"object\": \"Table\", \"material\": \"Top\", \"faces\": \"top\", \"texture\": {\"image\": \"builtin:wood\"}}"};
+
         ops << OpSpec{"unwrap",
                       "Lay a mesh out flat for a texture, as its \"uv\": parted along edges marked in the flag attribute \"seam\", "
                       "and where its faces turn away from one another.",
@@ -465,6 +481,7 @@ QString typeText(const Field &field) {
     case Type::RefOrNull: return "index or name, or null";
     case Type::Group: return "a collection's name";
     case Type::GroupOrNull: return "a collection's name, or null";
+    case Type::PartOrNull: return "a name, or null for the object's own";
     case Type::Vec3: return field.max > field.min ? "[x, y, z], each " + rangeText(field) : "[x, y, z]";
     case Type::Scale: return "number or [x, y, z]";
     case Type::Number: return rangeText(field);
@@ -522,6 +539,11 @@ QString textureHelp() {
 
 // The fields of set (and add) that change a channel a key can drive, and
 // the channel each one drives.
+const QStringList &paintLooks() {
+    static const QStringList list = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "texture"} + layerFields();
+    return list;
+}
+
 const QHash<QString, Channel> &channelFields() {
     static const QHash<QString, Channel> map{
         {"position", Channel::Position}, {"move", Channel::Position},       {"restOn", Channel::Position},
