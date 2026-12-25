@@ -9,9 +9,42 @@ permissions:
   contents: read
 
 jobs:
+  # Compiling is most of the work, so several machines each compile a part of it, and hand what they made to the job that tests as the compiler's cache. Anything missing from it is compiled there, so a part can only cost time, never change what is tested.
+  compile:
+    name: Compile part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git for the checkout
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - name: Compile
+        run: su tester -c '.github/compile-part.sh ${{ matrix.part }} ${{ strategy.job-total }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-${{ matrix.part }}
+          path: ccache
+          compression-level: 0
+          retention-days: 1
+
   test:
     name: Build and test
+    needs: compile
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # The app ships as an Arch package built against Arch's Qt, so it's tested there.
     container: archlinux:latest
     defaults:
@@ -23,31 +56,18 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Install the package's dependencies
-        # Once the package is in omarchy-pkgs, its PKGBUILD is the one list of what the app needs and CI reads it. Until then, the list below stands in for it.
-        run: |
-          if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
-            source "$RUNNER_TEMP/PKGBUILD"
-          else
-            depends=(qt6-base qt6-declarative qt6-quick3d qt6-wayland embree openimagedenoise ffmpeg hicolor-icon-theme)
-            makedepends=(cmake)
-            checkdepends=(ttf-liberation)
-          fi
-          deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
-          pacman -S --noconfirm --needed base-devel cmake dbus "${deps[@]%%[<>=]*}"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: compiled-*
+          path: ccache
+          merge-multiple: true
 
-      - name: Set up a user and a locale like a desktop's
-        # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
-        run: |
-          useradd -m tester
-          groupadd other
-          usermod -aG other tester
-          chown -R tester .
-          sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
-          locale-gen
+      - uses: ./.github/actions/setup
 
       - name: Build
-        run: su tester -c bin/build
+        run: |
+          su tester -c 'ccache --zero-stats >/dev/null; bin/build'
+          su tester -c 'ccache --show-stats'
 
       - name: Test
         run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
