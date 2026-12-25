@@ -406,6 +406,8 @@ back. The font, size, thickness and spacing are in the panel under the words.
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` | Export as OBJ, glTF, STL, USD, or USDZ |
+| `F10` | To the toolbar, then `←` `→` and `Return`; the menu when it is hidden |
+| `T` | Hide or show the toolbar |
 | `Ctrl+I` | Import a glTF, FBX, USD or OBJ |
 | `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |

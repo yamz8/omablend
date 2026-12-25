@@ -117,6 +117,14 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
             break;
         }
+        case Modifier::Skin: {
+            entry.insert("method", skinMethodName(modifier.method));
+            QJsonArray bones;
+            for (const SkinBone &one : modifier.bones)
+                bones << QJsonObject{{"bone", one.bone}, {"weights", one.weights}};
+            entry.insert("bones", bones);
+            break;
+        }
         }
         list << entry;
     }
@@ -151,6 +159,9 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Recipe:
             part = QString("recipe \"%1\"").arg(modifier.recipe->name);
+            break;
+        case Modifier::Skin:
+            part = QString("skin on %1 %2").arg(modifier.bones.size()).arg(modifier.bones.size() == 1 ? "bone" : "bones");
             break;
         }
         if (!modifier.enabled)

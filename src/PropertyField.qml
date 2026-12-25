@@ -49,6 +49,10 @@ TextField {
     color: formula !== "" ? theme.accent : theme.foreground
     selectionColor: theme.accent
     selectedTextColor: theme.accentForeground
+    // Shown while it is empty and nobody types: Material would lift its own
+    // placeholder onto the border of a field this low.
+    property string emptyText
+    placeholderText: text === "" && !activeFocus ? emptyText : ""
     placeholderTextColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.5)
 
     // A compact box of its own: Material's field is 56 pixels tall, and the

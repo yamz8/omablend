@@ -236,14 +236,14 @@ const QVector<OpSpec> &specs() {
                         "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units. amount: how far out, or in below 0, for draw, inflate, "
                         "crease, rough; a share, 0 to 1, for smooth, flatten, pinch, mask (below 0 undoes the last two). move: [x, y, z], for grab. falloff: " + falloffNames().join(", ")},
                        {"mirror", Type::MirrorAxes, 0, 0, "do each stroke on both sides, across the object's own axis"},
-                       {"shape", Type::Text, 0, 0, "into this shape", "the strokes go on the mesh with all of that shape, and what they move is the shape's alone; made if "
+                       {"shape", Type::Text, 0, 0, "into this shape", "The strokes go on the mesh with all of that shape, and what they move is the shape's alone; made if "
                         "it has none of that name"}},
                       "{\"op\": \"sculpt\", \"object\": \"Head\", \"mirror\": \"x\", \"strokes\": [{\"brush\": \"draw\", \"at\": [[\"front\", 0, 0.1], "
                       "[\"front\", 0, -0.1]], \"radius\": 0.1, \"amount\": 0.08}, {\"brush\": \"smooth\", \"at\": \"all\", \"radius\": 0.05}]}"};
         ops << OpSpec{"shape", "Keep another shape a mesh can take, as a smile, and set how much of it shows; key it as \"shape.smile\".",
                       {objectField(), objectsField(),
                        {"name", Type::Text, 0, 0, "required: what it is called, as smile or blink.L; one that is there already is changed"},
-                       {"from", Type::Ref, 0, 0, "take its form from this one", "an object with the same points, as a duplicate that was edited: what counts is where "
+                       {"from", Type::Ref, 0, 0, "take its form from this one", "An object with the same points, as a duplicate that was edited: what counts is where "
                         "each point is in its own space, with the shapes it shows and before its modifiers. The object itself keeps what its shapes add up to now. "
                         "Left out, a new shape moves nothing yet, for sculpt with shape to work on"},
                        {"weight", Type::Weight, 0, 0, "0 to 1, or a formula", "0 is none of it and 1 all, and it can go past both. A formula knows what those of drive do, "

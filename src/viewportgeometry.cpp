@@ -10,6 +10,7 @@
 #include <QtMath>
 
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 #include "backend.h"
@@ -266,7 +267,7 @@ void EditOverlayGeometry::place() {
 
 // The lines and squares a part is made of, for editoverlay.vert.
 void EditOverlayGeometry::putPieces(const QVector<QVector3D> &places, const QVector<MeshEdge> &edges, const QVector<int> &squares,
-                                    QByteArray *corners, QByteArray *indices) const {
+                                    QByteArray *corners, QByteArray *indices, const QVector<float> &rooms) const {
     // Four corners a piece: this end, the other end and which corner.
     const qsizetype edgeCount = edges.size(), pieces = edgeCount + squares.size();
     corners->resize(pieces * 4 * pieceStride);
@@ -279,10 +280,10 @@ void EditOverlayGeometry::putPieces(const QVector<QVector3D> &places, const QVec
     inRuns(pieces, 20000, [&](qsizetype begin, qsizetype end, int) {
         float *out = floats + begin * 32;
         quint32 *index = order + begin * 6;
-        const auto corner = [&](const QVector3D &here, const QVector3D &there, float which) {
+        const auto corner = [&](const QVector3D &here, const QVector3D &there, float which, float room = 0) {
             *out++ = here.x(), *out++ = here.y(), *out++ = here.z();
             *out++ = there.x(), *out++ = there.y(), *out++ = there.z();
-            *out++ = which, *out++ = 0;
+            *out++ = which, *out++ = room;
         };
         for (qsizetype i = begin; i < end; ++i) {
             if (i < edgeCount) {
@@ -291,8 +292,10 @@ void EditOverlayGeometry::putPieces(const QVector<QVector3D> &places, const QVec
                 const QVector3D &a = places[edgeAt[i].a], &b = places[edgeAt[i].b];
                 corner(a, b, 0), corner(a, b, 1), corner(b, a, 0), corner(b, a, 1);
             } else {
-                const QVector3D &p = places[squareAt[i - edgeCount]];
-                corner(p, p, 2), corner(p, p, 3), corner(p, p, 4), corner(p, p, 5);
+                const int at = squareAt[i - edgeCount];
+                const QVector3D &p = places[at];
+                const float room = at < rooms.size() ? rooms[at] : 0;
+                corner(p, p, 2, room), corner(p, p, 3, room), corner(p, p, 4, room), corner(p, p, 5, room);
             }
             const quint32 first = quint32(i * 4);
             for (quint32 step : {0, 1, 2, 0, 2, 3})
@@ -468,7 +471,16 @@ void EditOverlayGeometry::rebuild() {
                              : QByteArray(reinterpret_cast<const char *>(edges.constData()), edgeCount * qsizetype(sizeof(MeshEdge)));
         } else if (!points) {
             stride = pieceStride;
-            putPieces(mesh.vertices, edges, squares, &corners, &indices);
+            if (!squares.isEmpty() && !(m_roomsOf == mesh)) {
+                m_roomsOf = mesh;
+                m_rooms.fill(std::numeric_limits<float>::max(), mesh.vertices.size());
+                for (const MeshEdge &edge : chosen ? meshEdges(mesh) : edges) {
+                    const float apart = (mesh.vertices[edge.a] - mesh.vertices[edge.b]).length();
+                    m_rooms[edge.a] = std::min(m_rooms[edge.a], apart);
+                    m_rooms[edge.b] = std::min(m_rooms[edge.b], apart);
+                }
+            }
+            putPieces(mesh.vertices, edges, squares, &corners, &indices, m_rooms);
         }
     }
 

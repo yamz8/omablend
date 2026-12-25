@@ -21,6 +21,7 @@
 #include "recovery.h"
 #include "theme.h"
 #include "translator.h"
+#include "windowmemory.h"
 
 int main(int argc, char *argv[]) {
     // Only `omablend [open] [scene]` opens the window. Every other command
@@ -86,6 +87,7 @@ int main(int argc, char *argv[]) {
     backend.heldImages().keepIn(HeldImages::defaultRoot());
     HeldImages::clearOld(HeldImages::defaultRoot(), Recovery::defaultFolder());
 
+    WindowMemory::keepIn(WindowMemory::defaultFile());
     registerQmlTypes();
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
