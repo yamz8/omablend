@@ -723,11 +723,11 @@ private slots:
             const char *what, *kind;
             bool together;
         };
-        for (const Case &one : {Case{"spheres side by side", "sphere", false}, Case{"cubes in one place", "cube", true}, Case{"spheres in one place", "sphere", true}}) {
+        for (const Case &one : {Case{"spheres that just meet", "sphere", false}, Case{"cubes in one place", "cube", true}, Case{"spheres in one place", "sphere", true}}) {
             const bool round = QByteArray(one.kind) == "sphere";
             QJsonArray objects;
             for (int i = 0; i < 1000; ++i) {
-                QJsonObject object = item(QString("O%1").arg(i), one.kind, one.together ? v3(0, 0.5, 0) : v3(i % 32, 0.5, i / 32));
+                QJsonObject object = item(QString("O%1").arg(i), one.kind, one.together ? v3(0, 0.5, 0) : v3(i % 32 * 0.98, 0.5, i / 32 * 0.98));
                 object.insert("mesh", "aaaaaaaa");
                 if (round)
                     object.insert("modifiers", QJsonArray{QJsonObject{{"type", "subdivision"}, {"levels", 2}}});
@@ -741,7 +741,8 @@ private slots:
             getrusage(RUSAGE_CHILDREN, &used);
             const long peak = used.ru_maxrss / 1024;
             qInfo("a thousand %s took %ld MB", one.what, peak);
-            // It took from 1,200 to 2,700 when each had its own.
+            // It took from 1,200 to 2,700 when each had its own. A child starts out
+            // counted as large as this process, which only makes it look larger.
             QVERIFY2(peak < 700, qPrintable(QString::number(peak)));
         }
     }
