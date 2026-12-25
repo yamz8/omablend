@@ -1023,7 +1023,9 @@ its polygons, and each object parented to the nearest one above it in the
 file; empty nodes aren't kept, and what they held stands where it was. Images
 are taken out of the file, or found beside it, in `textures` or in the
 `.fbm` folder there; one that can't be is named in `leftOut`. Bones,
-skins, shapes and one animation come as from a glTF. Many tools leave each object
+skins, shapes and motion come as from a glTF. Of several animations, the one
+that moves the most comes in, along with any that move only other things;
+`leftOut` names the rest. Many tools leave each object
 turned by -90 about X and its shape lying down: go by `describe`'s bounds, not
 by an object's own axes.
 
