@@ -18,6 +18,7 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "gpu.h"
 #include "pathmotion.h"
 #include "pathtrace.h"
 #include "scenediff.h"
@@ -439,7 +440,7 @@ private slots:
         plain.start(program, {"render", folder.filePath("a.omablend"), folder.filePath("plain.png"), "--size", "64x48", "--frame", "24", "--json"});
         QVERIFY(plain.waitForFinished(60000));
         if (plain.readAllStandardError().contains("needs a GPU"))
-            QSKIP("no GPU for the plain render");
+            SKIP_WITHOUT_GPU("no GPU for the plain render");
         const QJsonObject drawn = QJsonDocument::fromJson(plain.readAllStandardOutput()).object();
         QVERIFY2(QJsonDocument(drawn).toJson().contains("Motion blur: the scene's shutter, open for 0.5 of a frame, shows only with --traced."),
                  QJsonDocument(drawn).toJson());
