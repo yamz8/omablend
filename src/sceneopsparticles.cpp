@@ -169,7 +169,7 @@ bool applyParticles(Run &run, const QJsonObject &op, Outcome *outcome, QString *
                     notes << QString("%1's %2: %3").arg(nameOf(object), set.name, trouble);
             }
         }
-        outcome->extra.insert("notes", notes);
+        outcome->extra.insert("said", notes);
     }
     return true;
 }

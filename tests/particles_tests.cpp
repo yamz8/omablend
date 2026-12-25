@@ -3,6 +3,7 @@
 // settings are in the file, and that both renderers draw them where they are.
 
 #include <QElapsedTimer>
+#include <QFile>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,11 +18,12 @@
 
 #include "backend.h"
 #include "describe.h"
-#include "gpu.h"
 #include "leftout.h"
 #include "modifiers.h"
 #include "particles.h"
 #include "particlescene.h"
+#include "pathscene.h"
+#include "pathtrace.h"
 #include "particlesim.h"
 #include "picking.h"
 #include "scenediff.h"
@@ -111,6 +113,34 @@ Setup dropped(double height, double radius, double bounce) {
     way.used = true, way.life = 100, way.gravity = {0, -9.81, 0}, way.radius = radius, way.bounce = bounce;
     return setup;
 }
+// The light of a scene as the traced render has it, 64 by 48, all of its green.
+struct Traced {
+    std::vector<double> green;
+    double at(int x, int y) const { return green[size_t(y * 64 + x)]; }
+    double over(int left, int top, int right, int bottom) const {
+        double sum = 0;
+        for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x)
+                sum += at(x, y);
+        return sum / ((right - left) * (bottom - top));
+    }
+};
+Traced traced(const Backend &backend, double frame, const Environment &environment, int samples, double shutter = 0) {
+    const QVector<SceneObject> shown = backend.shownAt(frame);
+    PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(shown, environment);
+    PathTrace::addParticles(&copy, backend.storedObjects(), shown, backend.timing(), frame, shutter);
+    PathTrace::Settings settings;
+    settings.size = {64, 48};
+    settings.samples = samples;
+    settings.denoise = false;
+    settings.passes = true;
+    settings.background = Qt::black;
+    const PathTrace::Result result = PathTrace::render(copy, PathTrace::Eye::of(shown[rowOf(backend, "Camera")], shown), settings, {});
+    Traced light;
+    for (int i = 0; i < 64 * 48; ++i)
+        light.green.push_back(result.image.isNull() ? -1 : double(result.passes.light[i * 4 + 1]));
+    return light;
+}
 const QString box = "{'op': 'add', 'kind': 'cube', 'name': 'Box'}";
 const QString floorOp = "{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'position': [0, -2, 0], 'scale': [40, 1, 40]}";
 const QString eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
@@ -120,6 +150,19 @@ class ParticlesTests : public QObject {
     Q_OBJECT
 
     QTemporaryDir m_folder;
+    // The same light from every side, and none.
+    Environment around(const QString &name, int level) {
+        QImage image(32, 16, QImage::Format_RGB888);
+        image.fill(QColor(level, level, level));
+        Environment environment;
+        environment.kind = "image";
+        environment.image = m_folder.filePath(name + ".png");
+        image.save(environment.image);
+        return environment;
+    }
+    Environment evenLight() { return around("grey", 124); }
+    Environment darkness() { return around("black", 0); }
+    static double evenGreen() { return std::pow((124.0 / 255 + 0.055) / 1.055, 2.4); }
 private slots:
     void cleanup() { forgetParticles(); }
 
@@ -475,6 +518,22 @@ private slots:
         QVERIFY2(words.contains("particles \"Rain\"") && words.contains("alive") && words.contains("drag of 0"), qPrintable(words));
     }
 
+    // Whoever makes them reads at once how many there are and where they go.
+    void theOperationSaysWhereTheyGo() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty())
+            QSKIP("OMABLEND names no program to ask.");
+        QFile file(m_folder.filePath("ops.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(ops("[" + box + ", {'op': 'particles', 'object': 'Box', 'rate': 100}]")).toJson());
+        file.close();
+        QProcess process;
+        process.start(program, {"edit", m_folder.filePath("told.omablend"), "--new", "--ops", file.fileName()});
+        QVERIFY(process.waitForFinished(60000));
+        const QString said = QString::fromUtf8(process.readAllStandardOutput());
+        QVERIFY2(process.exitCode() == 0 && said.contains("alive at frame") && said.contains("units a second"), qPrintable(said));
+    }
+
     // Merging takes one side's change of them, and asks where both have.
     void aMergeTakesTheirChange() {
         Backend backend;
@@ -522,6 +581,110 @@ private slots:
         QVERIFY(cloudsAt(backend, 10).empty());
         QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Box', 'visible': true}, {'op': 'particles', 'object': 'Box', 'showEmitter': true}]"));
         QVERIFY(named(backend, "Box").visible);
+    }
+
+    // One of them, or a row of copies, looks as an object there does: as large,
+    // as bright, and lighting what is about it as much.
+    void theTracedRenderHasThemAsItHasObjects() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        const Environment none = darkness();
+        const QString room = eye + ", {'op': 'add', 'kind': 'plane', 'name': 'Table', 'position': [0, -0.7, 0], 'scale': [4, 1, 4], 'color': '#ffffff'}";
+        const auto alike = [&](const QString &particles, const QString &objects, const Environment &around, double most) {
+            Backend some, others;
+            if (!apply(some, "[" + room + particles + "]") || !apply(others, "[" + room + objects + "]"))
+                return QString("not made");
+            const Traced one = traced(some, 1, around, 256), other = traced(others, 1, around, 256);
+            const double middle = one.over(28, 20, 36, 28), as = other.over(28, 20, 36, 28), table = one.over(20, 38, 44, 46), asTable = other.over(20, 38, 44, 46);
+            const QString told = QString("%1 for %2 in the middle and %3 for %4 on the table").arg(middle).arg(as).arg(table).arg(asTable);
+            const bool same = as > 0.02 && asTable > 0.002 && std::abs(middle - as) < most * as && std::abs(table - asTable) < most * asTable;
+            return same ? QString() : told;
+        };
+        const QString from = ", {'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false, 'count': 1, 'speed': 0, 'gravity': 0, 'sizeSpread': 0, ";
+        const QString lamp = ", {'op': 'add', 'kind': 'point', 'name': 'Lamp', 'position': [2, 2, 3], 'strength': 6}";
+        QString wrong = alike(lamp + from + "'size': 0.6, 'color': '#ffffff', 'roughness': 1}", lamp + ", {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'scale': 0.6, 'color': '#ffffff', 'roughness': 1}", none, 0.05);
+        QVERIFY2(wrong.isEmpty(), qPrintable("a ball: " + wrong));
+        wrong = alike(from + "'size': 0.3, 'color': '#ffffff', 'glow': 4}", ", {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'scale': 0.3, 'color': '#ffffff', 'emission': 4}", none, 0.06);
+        QVERIFY2(wrong.isEmpty(), qPrintable("a glowing ball: " + wrong));
+        // One that is a copy, of two materials, stretched and turned.
+        const QString thing = ", {'op': 'add', 'kind': 'cube', 'name': 'Thing', 'scale': [0.8, 0.3, 0.5], 'color': '#ffffff'}, {'op': 'paint', 'object': 'Thing', 'material': 'Top', 'faces': 'top', 'color': '#80ff80', 'emission': 1}";
+        wrong = alike(lamp + thing + ", {'op': 'set', 'object': 'Thing', 'visible': false}" + from + "'copies': 'Thing', 'ahead': true, 'speed': 0.001, 'direction': [0, 0, 1]}", lamp + thing, none, 0.05);
+        QVERIFY2(wrong.isEmpty(), qPrintable("a copy: " + wrong));
+    }
+
+    // A streak that glows gives as much light as a row of balls that glow, and
+    // the same whether it is hit by chance or looked for.
+    void aStreakGivesTheLightItShould() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        Backend backend;
+        // It goes along X for a unit: by the books a line of light gives a
+        // white floor under its middle glow * width / 2h * (sin of the angle to
+        // its end, and so on), worked out here in steps.
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 1.5, 0], 'rotation': [-90, 0, 0], 'fov': 5}, {'op': 'add', 'kind': 'plane', 'name': 'Table', 'position': [0, -0.7, 0], 'scale': [40, 1, 40], 'color': '#ffffff'},"
+                               "{'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001, 'position': [-0.5, 0, 0.6]}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false, 'count': 1, 'speed': 24, 'speedSpread': 0, 'direction': [1, 0, 0], 'cone': 0, 'gravity': 0,"
+                               "'sizeSpread': 0, 'size': 0.02, 'look': 'streak', 'streak': 0.0416667, 'color': '#ffffff', 'glow': 50}]"));
+        const double got = traced(backend, 2, darkness(), 400).over(24, 16, 40, 32);
+        double wanted = 0;
+        const double h = 0.7, z = 0.6, width = 0.02;
+        for (int i = 0; i < 1000; ++i) {
+            const double x = (i + 0.5) / 1000 - 0.5, far2 = x * x + h * h + z * z;
+            // As wide as it is, seen from the side; and cosine at the floor.
+            const double side = std::sqrt(1 - x * x / far2);
+            wanted += 50 * width * side / 1000 * (h / std::sqrt(far2)) / far2 / M_PI;
+        }
+        // The table's white is less than all, as every matte thing's.
+        QVERIFY2(std::abs(got - wanted) < 0.06 * wanted, qPrintable(QString("%1, not %2").arg(got).arg(wanted)));
+    }
+
+    // Smoke hides as much of what is behind it as its opacity says, sends on no
+    // more light than it gets, and casts a shadow.
+    void smokeIsAsThickAsItIsSaidToBe() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        const Environment grey = evenLight();
+        const auto puff = [&](const QString &fields) {
+            Backend backend;
+            if (!apply(backend, "[" + eye + ", {'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false, 'count': 1, 'speed': 0, 'gravity': 0,"
+                                "'sizeSpread': 0, 'look': 'puff', 'size': 1.2, " + fields + "}]"))
+                return -1.0;
+            return traced(backend, 1, grey, 600).over(31, 23, 33, 25);
+        };
+        // White smoke before nothing, in the same light all round: what
+        // goes in comes out, so it shows its opacity's share of that.
+        const double thin = puff("'opacity': 0.3, 'color': '#ffffff'"), thick = puff("'opacity': 0.9, 'color': '#ffffff'"), black = puff("'opacity': 0.9, 'color': '#000000'"), nothing = puff("'opacity': 0, 'color': '#ffffff'");
+        const double all = evenGreen();
+        QVERIFY2(std::abs(thin - nothing - 0.3 * (all - nothing)) < 0.04 * all, qPrintable(QString("%1 of %2").arg(thin).arg(all)));
+        QVERIFY2(std::abs(thick - nothing - 0.9 * (all - nothing)) < 0.2 * all && thick < all * 1.02, qPrintable(QString("%1 of %2").arg(thick).arg(all)));
+        QVERIFY2(black < 0.02 * all, qPrintable(QString("%1 of %2").arg(black).arg(all)));
+        // What glows gives of its own what the same thickness hides.
+        const double glows = puff("'opacity': 0.5, 'color': '#808080', 'glow': 2"), dull = puff("'opacity': 0.5, 'color': '#808080'");
+        QVERIFY2(glows > dull + 0.5 * 2 * 0.2158, qPrintable(QString("%1 and %2").arg(glows).arg(dull)));
+    }
+
+    // One that flies by while the shutter is open is as long as its way, and as
+    // much fainter.
+    void theShutterBlursThemAlongTheirWay() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        for (const QString look : {"'look': 'ball', 'size': 0.1", "'copies': 'Bead', 'size': 1", "'look': 'square', 'size': 0.1, 'direction': [1, 0, 0], 'spin': 0"}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[" + eye + ", {'op': 'add', 'kind': 'sphere', 'name': 'Bead', 'scale': 0.1, 'visible': false}, {'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001, 'position': [-0.5, -0.5, 0]}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false, 'count': 1,"
+                                   "'speed': 12, 'speedSpread': 0, 'direction': [1, 0, 0], 'cone': 0, 'gravity': 0, 'sizeSpread': 0, 'color': '#ffffff', 'glow': 1, " + look + "}]"));
+            const auto width = [](const Traced &picture) {
+                int wide = 0;
+                for (int x = 0; x < 64; ++x) {
+                    double most = 0;
+                    for (int y = 0; y < 48; ++y)
+                        most = std::max(most, picture.at(x, y));
+                    wide += most > 0.02;
+                }
+                return wide;
+            };
+            // 48 pixels are 2.14 units, so a tenth is 2 of them, and half a frame of the way 5.6.
+            const int still = width(traced(backend, 2, darkness(), 64)), open = width(traced(backend, 2, darkness(), 64, 0.5));
+            QVERIFY2(still >= 1 && still <= 4 && open >= still + 3 && open <= still + 8, qPrintable(QString("%1: %2 and %3").arg(look).arg(still).arg(open)));
+        }
     }
 };
 

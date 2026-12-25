@@ -10,6 +10,7 @@
 #include "backend.h"
 #include "environment.h"
 #include "hair.h"
+#include "pathgrains.h"
 #include "texcoords.h"
 
 // A scene as the traced render takes it: finished shapes with where they are
@@ -46,6 +47,10 @@ struct SceneCopy {
         std::shared_ptr<const HairStrands> strands;
         QColor tip;
         QVector3D unscaled{1, 1, 1};
+        // What an object gives off (particles.h) is a body of its own as well,
+        // in many places at once: of copies the mesh of what they are copies of,
+        // and else none.
+        std::shared_ptr<const Grains> grains;
     };
     struct Lamp {
         QString kind;
@@ -74,6 +79,7 @@ struct SceneCopy {
     // What can be seen of the objects as shown (see shownscene.h). A curve, a
     // text and an object with booleans are meshes here like any other. On
     // the thread that owns the objects.
+    static QVector<Body> bodiesOf(const SceneObject &object, int row); // Its surface alone, a body for each material.
     static SceneCopy of(const QVector<SceneObject> &shown, const Environment &environment);
 };
 

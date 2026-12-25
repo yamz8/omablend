@@ -34,6 +34,7 @@ const Number numbers[] = {
     {"opacity", &Particles::opacity, 0, 0.99f},
     {"roughness", &Particles::roughness, 0, 1},
     {"metallic", &Particles::metallic, 0, 1},
+    {"transmission", &Particles::transmission, 0, 1},
     {"streak", &Particles::streak, 0, 10},
     {"spin", &Particles::spin, 0, 100},
 };
@@ -118,7 +119,7 @@ const Particles *Particles::bornOf(Born kind) const {
 bool Particles::operator==(const Particles &o) const {
     return name == o.name && emitFrom == o.emitFrom && look == o.look && color == o.color && colors == o.colors && colorOverLife == o.colorOverLife
         && glowOverLife == o.glowOverLife && opacityOverLife == o.opacityOverLife && glow == o.glow && opacity == o.opacity && roughness == o.roughness
-        && metallic == o.metallic && streak == o.streak && ahead == o.ahead && showEmitter == o.showEmitter && size == o.size && sizeSpread == o.sizeSpread
+        && metallic == o.metallic && transmission == o.transmission && streak == o.streak && ahead == o.ahead && showEmitter == o.showEmitter && size == o.size && sizeSpread == o.sizeSpread
         && copies == o.copies && sameMotion(o) && children == o.children;
 }
 

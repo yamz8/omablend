@@ -564,6 +564,19 @@ bool particleClouds(const QVector<SceneObject> &stored, const QVector<SceneObjec
     return true;
 }
 
+void mostOf(const ParticleCloud &cloud, QVector3D *low, QVector3D *high) {
+    const std::vector<Grain> &grains = cloud.grains();
+    std::vector<float> along(grains.size());
+    const size_t off = grains.size() / 50;
+    for (int axis = 0; axis < 3 && !grains.empty(); ++axis) {
+        std::transform(grains.begin(), grains.end(), along.begin(), [&](const Grain &grain) { return grain.place[axis]; });
+        std::nth_element(along.begin(), along.begin() + std::ptrdiff_t(off), along.end());
+        (*low)[axis] = along[off];
+        std::nth_element(along.begin(), along.end() - 1 - std::ptrdiff_t(off), along.end());
+        (*high)[axis] = along[along.size() - 1 - off];
+    }
+}
+
 QStringList particleTroubles(const QVector<SceneObject> &stored, int row, int set, const Timing &timing) {
     const Particles &one = stored[row].particles[set];
     const auto kept = keptFor(stored, row, one, timing);

@@ -34,6 +34,7 @@
 #include "stlexport.h"
 #include "exposure.h"
 #include "framelist.h"
+#include "particlescene.h"
 #include "pathmotion.h"
 #include "offscreenrender.h"
 #include "pathtrace.h"
@@ -992,7 +993,7 @@ int render(const QStringList &arguments) {
     trace.view = backend.renderSettings().view;
     trace.autoExposure = autoExposure;
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
-    const QString shutterNote = traced || backend.shutter() <= 0 || !isAnimated(stored)
+    const QString shutterNote = traced || backend.shutter() <= 0 || (!isAnimated(stored) && !hasParticles(stored))
                                     ? QString()
                                     : QString("Motion blur: the scene's shutter, open for %1 of a frame, shows only with --traced.").arg(backend.shutter());
     // The scene as it shows now, traced.
@@ -1009,6 +1010,7 @@ int render(const QStringList &arguments) {
         PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
         PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
         PathTrace::addMotion(&copy, &from, stored, eyeRow, backend.currentFrame(), backend.shutter());
+        PathTrace::addParticles(&copy, stored, objects, backend.timing(), backend.currentFrame(), backend.shutter());
         if (trace.autoExposure && inPart) {
             // What suits the whole picture, or its parts would not go
             // together: a small one of it, quickly made, tells.

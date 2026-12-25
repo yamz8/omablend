@@ -87,6 +87,7 @@ struct Particles {
     float glow = 0;
     float opacity = 0.3f; // Of a puff, through its middle.
     float roughness = 0.5f, metallic = 0;
+    float transmission = 0; // As clear as water, 1.
     // For how many seconds of its way a streak is long.
     float streak = 0.02f;
     // How many times a second it turns, about an axis of its own, or whether
@@ -109,7 +110,7 @@ struct Particles {
     float ownDrag() const { return drag >= 0 ? drag : (wind.isNull() && turbulence <= 0) ? 0 : 1; }
     float ownCone() const;
     float ownSize() const { return size > 0 ? size : look == Look::Copies ? 1 : look == Look::Puff ? 0.3f : 0.02f; }
-    float ownSpin() const { return spin >= 0 ? spin : look == Look::Flake || look == Look::Square || look == Look::Copies ? 0.7f : 0; }
+    float ownSpin() const { return spin >= 0 ? spin : ahead ? 0 : look == Look::Flake || look == Look::Square || look == Look::Copies ? 0.7f : 0; }
     QColor ownColor() const { return color.isValid() ? color : QColor("#e8e8e8"); }
     // Whether copies are coloured by this rather than as their object is.
     bool tints() const { return color.isValid() || !colors.isEmpty() || !colorOverLife.isEmpty(); }

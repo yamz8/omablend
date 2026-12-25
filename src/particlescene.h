@@ -64,6 +64,9 @@ float streakOf(const ParticleCloud &cloud, const particlesim::Grain &grain, cons
 bool particleClouds(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown, const Timing &timing, double frame,
                     std::vector<ParticleCloud> *clouds, const std::function<bool()> &enough = {});
 bool hasParticles(const QVector<SceneObject> &objects);
+// Where nearly all of a cloud is: the few farthest on each side are left out,
+// so that a view that is to show it isn't made for one that flew off.
+void mostOf(const ParticleCloud &cloud, QVector3D *low, QVector3D *high);
 
 // What is wrong with a set or odd about it, a sentence each without a full
 // stop, or none.
