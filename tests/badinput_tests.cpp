@@ -604,7 +604,8 @@ private slots:
                        return false;
                    obj.write(QByteArray(m_obj).replace("mtllib sample.mtl", "mtllib " + QFileInfo(path).fileName().toUtf8()));
                    obj.close();
-                   const ObjImport model = readModel(obj.fileName());
+                   HeldImages held;
+                   const ObjImport model = readModelWithImages(obj.fileName(), &held);
                    if (model.ok())
                        use(model.objects);
                    obj.remove();

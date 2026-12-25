@@ -66,8 +66,8 @@ is one text file written whole.
   and several materials per object, and tracing in the viewport are here; next, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
-- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes (here), bevel, solidify,
-  knife, bridge, sculpting, remeshing.
+- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, sculpting and
+  remeshing from the command line (here), bevel, solidify, knife, bridge, brushes in the window.
 - **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,
   constraints, rigid bodies (Jolt), then cloth, hair and particles.
 - **Exchange:** textures from and to glTF, FBX import, and USD export and import with lights,

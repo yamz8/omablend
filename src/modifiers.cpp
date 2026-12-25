@@ -383,7 +383,7 @@ SkinBase fromSkin(const SkinBase &base, const QVector<Modifier> &modifiers, qsiz
                   const QVector<ModifierPiece> &pieces, const QVector<QMatrix4x4> &posed) {
     SkinBase made = base;
     if (!posed.isEmpty())
-        made.mesh.vertices = skinned(base.mesh.vertices, base.weights, posed, modifiers[skin].method);
+        made.mesh.vertices = skinned(base.mesh.vertices, base.weights, posed, modifiers[skin].method, scale);
     applySome(&made, modifiers, skin + 1, modifiers.size(), scale, pieces);
     return made;
 }

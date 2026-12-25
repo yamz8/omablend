@@ -1,0 +1,66 @@
+{
+ "task": "stacker",
+ "tier": "graded",
+ "frames": {
+  "from": 1,
+  "to": 240
+ },
+ "checks": [
+  {
+   "id": "beginning",
+   "type": "measure",
+   "fn": "beginning",
+   "weight": 1,
+   "says": "The cubes and jaws begin where the brief has them."
+  },
+  {
+   "id": "pile",
+   "type": "measure",
+   "fn": "pile",
+   "weight": 4,
+   "says": "The cubes end in one pile."
+  },
+  {
+   "id": "ending",
+   "type": "measure",
+   "fn": "ending",
+   "weight": 1,
+   "says": "The jaws end open at their height, in time."
+  },
+  {
+   "id": "carried",
+   "type": "measure",
+   "fn": "carried",
+   "weight": 4,
+   "says": "Cubes move only in the jaws."
+  },
+  {
+   "id": "supported",
+   "type": "measure",
+   "fn": "supported",
+   "weight": 2,
+   "says": "No cube hangs in the air."
+  },
+  {
+   "id": "clear",
+   "type": "measure",
+   "fn": "clear",
+   "weight": 3,
+   "says": "Nothing goes into anything, at any frame."
+  },
+  {
+   "id": "gentle",
+   "type": "measure",
+   "fn": "gentle",
+   "weight": 1,
+   "says": "No sudden moves."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}
