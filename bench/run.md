@@ -100,8 +100,9 @@ surfaces' prompts differ only in the folder's name and this paragraph:
 >
 > **tools** — Build the scene with `omablend edit`, and see whether it is
 > right with `omablend describe` and `omablend look`, as the guide describes.
-> You may also write the .omablend file yourself, and run `omablend check
-> <scene> --json` and `omablend render <scene> <out.png> [--size WxH]
+> `omablend guide <topic>` prints more of the guide, and `omablend recipe`
+> ready-made shapes. You may also write the .omablend file yourself, and run
+> `omablend check <scene> --json` and `omablend render <scene> <out.png> [--size WxH]
 > [--frame n]` and look at the PNGs you render. Use no other omablend
 > command.
 

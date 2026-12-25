@@ -33,6 +33,7 @@
 #include "shownscene.h"
 #include "stlexport.h"
 #include "exposure.h"
+#include "framelist.h"
 #include "pathmotion.h"
 #include "offscreenrender.h"
 #include "pathtrace.h"
@@ -44,7 +45,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "guide", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -72,7 +73,8 @@ QString usage() {
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
            "  variant <what> <scene>       Try something on copies of a scene, compare them, and take what is good\n"
-           "  skill [install]              Print the skill for coding agents, or install it\n\n"
+           "  skill [install]              Print the skill for coding agents, or install it\n"
+           "  guide [<topic>...]           Print more of it: animation, lights, modifiers ...\n\n"
            "Options:\n"
            "  -h, --help                   Show this help\n"
            "  -v, --version                Show the version";
@@ -765,59 +767,6 @@ QString objectName(const Backend &backend, int id) {
     return {};
 }
 
-// QCommandLineParser has no option whose value may be left out, so
-// "--frames" alone, or followed by something that names no frames, is
-// spelled "--frames=" (the scene's own range) before it parses.
-QStringList withFramesValue(const QStringList &arguments) {
-    static const QRegularExpression range("^\\d[\\d,/-]*$");
-    QStringList result;
-    for (qsizetype i = 0; i < arguments.size(); ++i) {
-        if (arguments[i] != "--frames") {
-            result << arguments[i];
-        } else if (i + 1 < arguments.size() && range.match(arguments[i + 1]).hasMatch()) {
-            result << "--frames=" + arguments[++i];
-        } else {
-            result << "--frames=";
-        }
-    }
-    return result;
-}
-
-// Frames as they are asked for, "12", "10-20", "1-216/24" (every 24th of them,
-// from the first) or several of those with commas between, in order and each
-// once. Empty when it is none of these, a range runs backwards or a frame is
-// more than a scene can have.
-QList<int> parseFrames(const QString &text) {
-    static const QRegularExpression part("^(\\d{1,9})(?:-(\\d{1,9})(?:/(\\d{1,9}))?)?$");
-    QSet<int> frames;
-    for (const QString &each : text.split(',')) {
-        const QRegularExpressionMatch match = part.match(each);
-        if (!match.hasMatch())
-            return {};
-        const int first = match.captured(1).toInt();
-        const int last = match.hasCaptured(2) ? match.captured(2).toInt() : first;
-        const int step = match.hasCaptured(3) ? match.captured(3).toInt() : 1;
-        if (first < Timing::minFrame || last > Timing::maxFrame || first > last || step < 1)
-            return {};
-        for (qint64 frame = first; frame <= last; frame += step)
-            frames << int(frame);
-    }
-    QList<int> list(frames.cbegin(), frames.cend());
-    std::sort(list.begin(), list.end());
-    return list;
-}
-
-// The same said short: "1-48", or "1, 40, 90" with what is left counted.
-QString framesText(const QList<int> &frames) {
-    if (frames.size() > 1 && frames.last() - frames.first() + 1 == frames.size())
-        return QString("%1-%2").arg(frames.first()).arg(frames.last());
-    constexpr int most = 8;
-    QStringList said;
-    for (int frame : frames.mid(0, most))
-        said << QString::number(frame);
-    return said.join(", ") + (frames.size() > most ? QString(" and %1 more").arg(frames.size() - most) : QString());
-}
-
 int render(const QStringList &arguments) {
     Command command("render",
                     "Render the scene from its active camera to a PNG, at the scene's render size and background, as "
@@ -1387,6 +1336,39 @@ int render(const QStringList &arguments) {
     return 0;
 }
 
+// The skill is read whole at the start of every task, so it is kept short, and
+// what only some tasks need is printed from here.
+int guide(const QStringList &arguments) {
+    Command command("guide", "Print topics of the guide that the skill leaves out, or with none say what topics there are.");
+    command.parser.addPositionalArgument("topic", "One or more topics, or all", "[<topic>...]");
+    command.parser.process(arguments);
+    QStringList topics;
+    for (const QString &name : QDir(":/guide").entryList(QDir::Files, QDir::Name))
+        topics << name.chopped(3);
+    QStringList wanted = command.parser.positionalArguments().mid(1);
+    if (wanted.isEmpty()) {
+        for (const QString &topic : std::as_const(topics)) {
+            QFile file(":/guide/" + topic + ".md");
+            if (file.open(QIODevice::ReadOnly))
+                print(stdout, topic.leftJustified(12) + QString::fromUtf8(file.readLine()).mid(2).trimmed());
+        }
+        return 0;
+    }
+    if (wanted == QStringList{"all"})
+        wanted = topics;
+    for (const QString &topic : std::as_const(wanted))
+        if (!topics.contains(topic))
+            return fail(QString("There is no topic \"%1\". There are: %2.").arg(topic, topics.join(", ")));
+    wanted.removeDuplicates();
+    for (qsizetype i = 0; i < wanted.size(); ++i) {
+        QFile file(":/guide/" + wanted[i] + ".md");
+        if (!file.open(QIODevice::ReadOnly))
+            return fail("This build of omablend has no guide bundled.");
+        fputs((i ? "\n" : "") + file.readAll(), stdout);
+    }
+    return 0;
+}
+
 // As Hype does: one shared copy, linked into Claude Code, found directly by Codex.
 int skill(const QStringList &arguments) {
     Command command("skill", "Print the agent skill, or install it for your coding agents with: skill install.");
@@ -1478,6 +1460,8 @@ int runCli(const QStringList &arguments) {
         return render(arguments);
     if (command == "session")
         return sessionCommand(arguments);
+    if (command == "guide")
+        return guide(arguments);
     if (command == "skill")
         return skill(arguments);
     if (command == "recipe")

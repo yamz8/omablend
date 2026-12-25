@@ -476,6 +476,45 @@ private slots:
         QVERIFY(bad.err.contains("--frame takes a frame"));
     }
 
+    // A box slides along the floor, into one that stands and out of it again.
+    void framesAreSummedUp() {
+        QJsonObject slider = item("Slider", "cube", v3(-3, 0.5, 0));
+        slider.insert("tracks", QJsonArray{QJsonObject{
+            {"channel", "position"},
+            {"keys", QJsonArray{QJsonObject{{"frame", 1}, {"value", v3(-3, 0.5, 0)}, {"ease", "constant"}},
+                                QJsonObject{{"frame", 11}, {"value", v3(-3, 0.5, 0)}, {"ease", "linear"}},
+                                QJsonObject{{"frame", 41}, {"value", v3(3, 0.5, 0)}, {"ease", "linear"}},
+                                QJsonObject{{"frame", 51}, {"value", v3(3, 2.5, 0)}}}}}});
+        QVERIFY(write("slide.omablend", sceneBytes({slider, item("Post", "cube", v3(0, 0.5, 0)), item("Far", "cube", v3(9, 0.5, 0))})));
+        const Result result = run({"describe", "slide.omablend", "--frames", "1-51", "--json"});
+        QVERIFY2(result.code == 0, result.err.constData());
+        const QJsonObject json = result.json();
+        QCOMPARE(json.value("frames").toArray().size(), 51);
+        // Only what moves is told of.
+        QCOMPARE(json.value("objects").toArray().size(), 1);
+        const QJsonObject told = json["objects"][0].toObject();
+        QCOMPARE(told.value("name").toString(), QString("Slider"));
+        QCOMPARE(told.value("moving").toArray(), (QJsonArray{11, 51}));
+        QVERIFY(std::abs(told["fastest"]["perFrame"].toDouble() - 0.2) < 1e-4);
+        QCOMPARE(told.value("touchesNothing").toArray(), (QJsonArray{QJsonArray{42, 51}}));
+        // It goes 0.2 a frame: at 21 it reaches the post, at 31 it leaves it.
+        QCOMPARE(json["overlaps"].toArray().size(), 1);
+        QCOMPARE(json["overlaps"][0]["frames"].toArray(), (QJsonArray{QJsonArray{22, 30}}));
+        QCOMPARE(json["overlaps"][0]["deepest"]["frame"].toInt(), 26);
+        QCOMPARE(json["touching"][0]["frames"].toArray(), (QJsonArray{QJsonArray{21, 21}, QJsonArray{31, 31}}));
+        QVERIFY(near(center(json["frames"][40]["objects"][0].toObject().contains("center")
+                                ? QJsonObject{{"bounds", QJsonObject{{"center", json["frames"][40]["objects"][0]["center"]}}}}
+                                : QJsonObject()), QVector3D(3, 0.5, 0)));
+
+        const Result text = run({"describe", "slide.omablend", "--frames", "1-51"});
+        QVERIFY2(text.out.contains("overlap  Slider [0] and Post [1] in 22-30, deepest 1 at 26"), text.out.constData());
+        // Alone it takes the scene's own range, and an object asked for is told of though it stands.
+        const Result still = run({"describe", "slide.omablend", "--frames", "--object", "Far"});
+        QVERIFY2(still.code == 0 && still.out.contains("frames 1 to 120") && still.out.contains("Far [2]  stands still at 9 0.5 0"), still.out.constData());
+        QCOMPARE(run({"describe", "slide.omablend", "--frames", "1-9000"}).code, 1);
+        QCOMPARE(run({"describe", "slide.omablend", "--frames", "1-5", "--frame", "2"}).code, 1);
+    }
+
     void objectsByNameAndPlace() {
         QVERIFY(write("named.omablend", sceneBytes({item("Box", "cube", v3(0, 0.5, 0)), item("Box", "cube", v3(3, 0.5, 0)),
                                                     item("Ball", "sphere", v3(6, 0.5, 0))})));

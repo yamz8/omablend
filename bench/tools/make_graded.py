@@ -267,6 +267,9 @@ def library_start():
                 w, h, color = rng.choice([0.07, 0.09, 0.11, 0.13]), heights[b] / 100, rng.choice(colours)
                 tags = ["red"] * (color == "#a02020") + ["shelf"] * ((case, shelf) == (3, 1)) + ["lowered"] * ((case, shelf) == (5, 3))
                 gap = rng.choice([0, 0, 0.01, 0.04])
+                if (case, shelf) == (5, 2):
+                    h -= 0.04  # The board above comes down by 0.05, and must have the room.
+                    assert h + 0.05 < 0.44
                 put(box(w, h, 0.26), (left + gap + w / 2, 0.15 + 0.49 * shelf + h / 2, -4.0), color=color, tags=tags, roughness=0.8)
                 left += gap + w
     for x, turn, (w, d), h in ((-3.6, 0, (2.4, 1.1), 0.76), (3.9, 90, (2.0, 1.2), 0.82)):

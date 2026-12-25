@@ -9,7 +9,9 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "describeframes.h"
 #include "describeremarks.h"
+#include "framelist.h"
 #include "livesession.h"
 #include "scenediff.h"
 
@@ -38,6 +40,7 @@ int describeCommand(const QStringList &arguments) {
     parser.addPositionalArgument("describe", "Say what is in a scene in numbers", "describe");
     parser.addPositionalArgument("scene", "An .omablend scene", "<scene>");
     parser.addOption({"frame", "Describe the scene as shown at this frame", "N"});
+    parser.addOption({"frames", "Say what moves, touches and overlaps over the scene's range, or over these frames: 1-48, 1,40,90 or 1-216/24", "FRAMES"});
     parser.addOption({"object", "List only this object, by place or name (repeatable)", "ref"});
     parser.addOption({"collection", "List only what is in this collection, by name (repeatable)", "name"});
     parser.addOption({"tree", "List only this object and its children, by place or name (repeatable)", "ref"});
@@ -45,7 +48,7 @@ int describeCommand(const QStringList &arguments) {
     parser.addOption({"brief", "Tell it in short, however small it is"});
     parser.addOption({"all", "Tell everything, however long it is"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.process(arguments);
+    parser.process(withFramesValue(arguments));
     const bool json = parser.isSet("json");
     const QString path = parser.positionalArguments().value(1);
     auto refuse = [&](const QString &message, const QString &file) {
@@ -109,6 +112,24 @@ int describeCommand(const QStringList &arguments) {
         for (int id : inside)
             if (const int row = backend.rowOf(id); !only.contains(row))
                 only << row;
+    }
+    if (parser.isSet("frames")) {
+        for (const char *option : {"frame", "list", "brief", "all"})
+            if (parser.isSet(option))
+                return refuse(QString("--frames sums up a stretch of frames; leave out --%1.").arg(option), file);
+        const QString text = parser.value("frames");
+        QList<int> frames = parseFrames(text);
+        if (text.isEmpty())
+            for (int each = timing.first; each <= timing.last && frames.size() <= describeMostFrames; ++each)
+                frames << each;
+        if (frames.isEmpty())
+            return refuse("--frames takes a range like 1-48, frames like 1,40,90, or every 24th as 1-216/24.", file);
+        if (frames.size() > describeMostFrames)
+            return refuse(QString("--frames looks at %1 frames at most in one go: take every so many, as 1-9000/10.").arg(describeMostFrames), file);
+        const QJsonObject report = describeFrames(backend.storedObjects(), timing, frames, file, describeOptions(backend), only);
+        // On one line, as it is for a script and long.
+        print(stdout, json ? QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Compact)) : framesReportText(report));
+        return 0;
     }
     // Of the whole scene whatever is asked for, as what holds an object up may
     // be something that isn't.

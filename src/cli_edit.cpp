@@ -109,8 +109,11 @@ int editCommand(const QStringList &arguments) {
                 parts << part;
         QString error;
         const QString text = parts.isEmpty() ? opsReference() : opsReference(parts, &error);
-        print(text.isEmpty() ? stderr : stdout, text.isEmpty() ? error : text);
-        return text.isEmpty() ? 1 : 0;
+        if (!text.isEmpty())
+            print(stdout, text);
+        if (!error.isEmpty())
+            print(stderr, error);
+        return error.isEmpty() ? 0 : 1;
     }
     QCommandLineParser parser;
     parser.addOption({"ops", "The operations, a JSON array: a file, or - for stdin (the default)", "file"});
@@ -168,14 +171,30 @@ int editCommand(const QStringList &arguments) {
             print(result);
             return 0;
         }
-        for (const QJsonValue &value : result.value("results").toArray()) {
+        // Of a long batch only the first operations that merely went well are told
+        // one by one, and the others counted: hundreds of lines would hide the few
+        // that say something. The JSON has them all.
+        const QJsonArray results = result.value("results").toArray();
+        constexpr int longBatch = 40, toldFirst = 10, namedAtOnce = 12;
+        static const QStringList plain{"op", "objects", "rule", "collection", "removed", "modifiers"};
+        int told = 0;
+        QMap<QString, int> untold;
+        for (const QJsonValue &value : results) {
             const QJsonObject one = value.toObject();
+            const QStringList fields = one.keys();
+            if (results.size() > longBatch && std::all_of(fields.begin(), fields.end(), [](const QString &field) { return plain.contains(field); })
+                && ++told > toldFirst) {
+                ++untold[one.value("op").toString()];
+                continue;
+            }
             QStringList named;
             for (const QJsonValue &object : one.value("objects").toArray()) {
                 const QJsonValue index = object.toObject().value("index");
                 named << QString("%1 \"%2\"").arg(index.isNull() ? QString("(gone)") : QString::number(index.toInt()),
                                                  object.toObject().value("name").toString());
             }
+            if (named.size() > namedAtOnce)
+                named = named.mid(0, namedAtOnce - 2) << QString("and %1 more, to %2").arg(named.size() - namedAtOnce + 2).arg(named.last());
             if (const QJsonObject rule = one.value("rule").toObject(); !rule.isEmpty())
                 named.prepend(QString("#%1 %2%3").arg(rule.value("id").toString(), rule.value("says").toString(),
                                                      rule.value("removed").toBool() ? " (removed)" : ""));
@@ -212,6 +231,12 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  " + sentence.toString());
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
+        }
+        if (!untold.isEmpty()) {
+            QStringList counts;
+            for (auto it = untold.cbegin(); it != untold.cend(); ++it)
+                counts << QString("%1 %2").arg(it.value()).arg(it.key());
+            print(stdout, "and " + counts.join(", ") + " (--json lists each)");
         }
         if (result.contains("keptOld"))
             print(stdout, "The scene as it was, for an older Omablend: " + result.value("keptOld").toString());
