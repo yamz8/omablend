@@ -285,6 +285,8 @@ private slots:
                     return curve;
                 }());
         }
+        // The ones whose limits are those of the thing itself hold at any mixture of them.
+        static const QStringList wholly{"bed", "door", "kitchen", "lamp", "plant", "softbox", "sofa", "table"};
         const auto good = [&](const QString &what) {
             const RecipeMade made = makeRecipe(*recipe, given);
             if (!made.ok()) {
@@ -303,10 +305,89 @@ private slots:
                 QVERIFY2(good(what), qPrintable(what));
             }
         }
+        // All of them at their least or their most at once, and mixtures of
+        // those: an agent asks for a wide sofa with one seat and no legs.
+        for (int mixture = 0; mixture < 16; ++mixture) {
+            given.numbers.clear();
+            QStringList what;
+            for (int i = 0; i < recipe->inputs.size(); ++i) {
+                const RecipeInput &input = recipe->inputs[i];
+                if (input.kind == RecipeInput::Object)
+                    continue;
+                // The first two are all least and all most; the bits of the others are as good as thrown.
+                const bool most = mixture < 2 ? mixture == 1 : (quint32(mixture * 31 + i) * 2654435761u >> 16) & 1;
+                // Those that can be anything are held to what a room has, so
+                // that a board isn't thicker than the case it is in.
+                const double number = input.fitted(most ? std::min(input.most, input.value * 3) : std::max(input.least, input.value / 3));
+                given.numbers.insert(input.name, wholly.contains(name) ? (most ? input.most : input.least) : number);
+                what << QString("%1 = %2").arg(input.name).arg(given.numbers[input.name]);
+            }
+            QVERIFY2(good(what.join(", ")), qPrintable(what.join(", ")));
+        }
         // And every part of it can be shown.
         given.numbers.clear();
         for (const QString &node : recipe->shapes())
             QVERIFY2(makeRecipe(*recipe, given, node).ok(), qPrintable(node));
+    }
+
+    void theBuiltinOnesAreAsLargeAsTheySay_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QMap<QString, double>>("numbers");
+        QTest::addColumn<QVector3D>("size");
+        using Numbers = QMap<QString, double>;
+        QTest::newRow("sofa") << "sofa" << Numbers{{"width", 2.4}, {"depth", 1}, {"arms", 2}} << QVector3D(2.4f, 0, 1);
+        QTest::newRow("armchair") << "sofa" << Numbers{{"width", 0.6}, {"seats", 1}, {"arms", 3}, {"legs", 0}} << QVector3D(0.6f, 0, 0.92f);
+        QTest::newRow("door") << "door" << Numbers{{"width", 1.1}, {"height", 2.3}} << QVector3D(1.1f, 2.3f, 0);
+        QTest::newRow("round table") << "table" << Numbers{{"width", 1.2}, {"depth", 1.2}, {"height", 0.7}, {"corner", 3}, {"legs", 2}} << QVector3D(1.2f, 0.7f, 1.2f);
+        QTest::newRow("steel table") << "table" << Numbers{{"width", 6}, {"depth", 3}, {"height", 1.3}, {"legs", 3}} << QVector3D(6, 1.3f, 3);
+    }
+    void theBuiltinOnesAreAsLargeAsTheySay() {
+        QFETCH(QString, name);
+        using Numbers = QMap<QString, double>;
+        QFETCH(Numbers, numbers);
+        QFETCH(QVector3D, size);
+        RecipeGiven given;
+        given.base = makePrimitive("cube");
+        for (auto it = numbers.cbegin(); it != numbers.cend(); ++it)
+            given.numbers.insert(it.key(), it.value());
+        const RecipeMade made = makeRecipe(*builtinrecipes::named(name), given);
+        QVERIFY2(made.ok(), qPrintable(made.trouble));
+        QVector3D low = made.mesh.vertices[0], high = low;
+        for (const QVector3D &v : made.mesh.vertices)
+            for (int a = 0; a < 3; ++a)
+                low[a] = std::min(low[a], v[a]), high[a] = std::max(high[a], v[a]);
+        // It stands on the floor, and where 0 is given nothing is promised.
+        QVERIFY2(std::abs(low.y()) < 1e-3f, qPrintable(QString::number(low.y())));
+        for (int a = 0; a < 3; ++a)
+            QVERIFY2(size[a] == 0 || std::abs(high[a] - low[a] - size[a]) < 0.02f, qPrintable(QString("%1: %2").arg(a).arg(high[a] - low[a])));
+    }
+
+    void scatteredKeepsOutOfAnArea() {
+        // How many of the copies, each a cube of 8 corners, stand within a half by a quarter of the middle.
+        const auto within = [](const char *inputs, bool round, int *all) {
+            Backend scene;
+            const QByteArray ops = "[{'op':'add','kind':'plane','name':'Lawn','scale':[10,1,10]},{'op':'add','kind':'cube','name':'S','modifiers':[{'type':'recipe',"
+                                   "'recipe':'builtin:scattered','inputs':{'surface':'Lawn','count':400,'size':0.001" + QByteArray(inputs) + "}}]}]";
+            apply(scene, ops.constData());
+            const PolyMesh mesh = evaluatedMesh(named(scene, "S"));
+            *all = int(mesh.vertices.size() / 8);
+            int count = 0;
+            for (qsizetype v = 0; v < mesh.vertices.size(); v += 8) {
+                const float x = std::abs(mesh.vertices[v].x() - 1) / 2, z = std::abs(mesh.vertices[v].z() + 1) / 1.5f;
+                count += round ? x * x + z * z < 0.98f : x < 0.99f && z < 0.99f;
+            }
+            return count;
+        };
+        int all = 0;
+        QVERIFY(within("", false, &all) > 20);
+        QCOMPARE(all, 400);
+        const char *const area = ",'clear_x':1,'clear_z':-1,'clear_width':4,'clear_depth':3";
+        QCOMPARE(within(area, false, &all), 0);
+        QVERIFY(all > 300);
+        // A round one lets them into the corners.
+        const QByteArray round = QByteArray(area) + ",'clear_round':1";
+        QCOMPARE(within(round.constData(), true, &all), 0);
+        QVERIFY(within(round.constData(), false, &all) > 0);
     }
 };
 
