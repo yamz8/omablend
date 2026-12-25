@@ -380,9 +380,8 @@ struct MovedSide {
     int from, to;
 };
 
-// The first two of these sides found to cross, or none. Sides that only
-// touch don't cross.
-QPair<int, int> crossing(const QVector<MovedSide> &sides) {
+// Those of these sides that cross another. Sides that only touch don't cross.
+QSet<int> crossing(const QVector<MovedSide> &sides) {
     QVector<int> order(sides.size());
     std::iota(order.begin(), order.end(), 0);
     const auto left = [&](int i) { return std::min(sides[i].x1, sides[i].x2); };
@@ -391,6 +390,7 @@ QPair<int, int> crossing(const QVector<MovedSide> &sides) {
         const double t = (s.x2 - s.x1) * (y - s.y1) - (s.y2 - s.y1) * (x - s.x1);
         return t > 0 ? 1 : t < 0 ? -1 : 0;
     };
+    QSet<int> found;
     for (qsizetype i = 0; i < order.size(); ++i) {
         const MovedSide &a = sides[order[i]];
         const double right = std::max(a.x1, a.x2), low = std::min(a.y1, a.y2), high = std::max(a.y1, a.y2);
@@ -399,10 +399,10 @@ QPair<int, int> crossing(const QVector<MovedSide> &sides) {
             if (std::min(b.y1, b.y2) > high || std::max(b.y1, b.y2) < low)
                 continue;
             if (turn(a, b.x1, b.y1) * turn(a, b.x2, b.y2) < 0 && turn(b, a.x1, a.y1) * turn(b, a.x2, a.y2) < 0)
-                return {order[i], order[j]};
+                found << order[i] << order[j];
         }
     }
-    return {-1, -1};
+    return found;
 }
 
 } // namespace
@@ -631,16 +631,20 @@ BevelCut bevelCut(const BevelAsk &ask) {
                     return all;
                 };
                 const QVector<MovedSide> now = sidesNow(width);
-                const auto [a, b] = crossing(now);
-                if (a < 0)
+                const QSet<int> tangled = crossing(now);
+                if (tangled.isEmpty())
                     continue;
-                if (crossing(sidesNow(0)).first >= 0) {
+                if (!crossing(sidesNow(0)).isEmpty()) {
                     hopeless.insert(region);
                     continue;
                 }
-                QSet<int> four{now[a].from, now[a].to, now[b].from, now[b].to};
-                for (int fan : std::as_const(four))
-                    giveWay(fan, 0.85);
+                // Each by as much, once a round, so that a long side beside
+                // many short ones doesn't do all the giving.
+                QSet<int> theirs;
+                for (int side : tangled)
+                    theirs << now[side].from << now[side].to;
+                for (int fan : std::as_const(theirs))
+                    giveWay(fan, 0.93);
             }
             QSet<int> again;
             for (int fan : std::as_const(moved))

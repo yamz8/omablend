@@ -151,6 +151,12 @@ public:
                 m_edges = meshEdges(mesh);
     }
 
+    // The corners that got less than the width in what run() made, and how much
+    // of the bevel is missing for it, as a length of edge with none at all.
+    const QHash<int, float> &held() const { return m_held; }
+    double lost() const { return lostBy(m_held); }
+    const QHash<MeshEdge, float> &shares() const { return m_shares; }
+
     EdgeResult run() {
         EdgeResult result;
         result.mesh = m_mesh;
@@ -196,7 +202,7 @@ public:
                 if (!dropAlong(best) && !joined)
                     break;
                 Try next;
-                if (!attemptAt(segments, &next) || next.lost() > best.lost() * 0.98) {
+                if (!attemptAt(segments, &next) || lostBy(next.cut.held) > lostBy(best.cut.held) * 0.98) {
                     m_up = before, m_gone = gone, m_shares = shares;
                     break;
                 }
@@ -207,7 +213,7 @@ public:
                 result.least = std::min(result.least, held);
             if (segments < m_options.segments)
                 result.came = EdgeResult::TooMany;
-            carryByPlace({&m_mesh}, &result.mesh);
+            m_held = best.cut.held;
             return result;
         }
         result.came = EdgeResult::Failed;
@@ -219,13 +225,20 @@ private:
         BevelCut cut;
         PolyMesh mesh, outlines;
         bool blockedMore = false;
-        double lost() const {
-            double sum = 0;
-            for (float held : cut.held)
-                sum += 1 - double(held);
-            return sum;
-        }
     };
+
+    double lostBy(const QHash<int, float> &held) const {
+        double sum = 0;
+        for (auto it = held.isEmpty() ? m_shares.cend() : m_shares.cbegin(); it != m_shares.cend(); ++it) {
+            // One that a point dropped from it has taken the place of is gone.
+            const auto [a, b] = it.key();
+            if (m_gone[size_t(a)] || m_gone[size_t(b)])
+                continue;
+            const double less = 2 - double(held.value(a, 1)) - double(held.value(b, 1));
+            sum += less * length(Vec(m_mesh.vertices[a]) - Vec(m_mesh.vertices[b])) / 2;
+        }
+        return sum;
+    }
 
     Vec point(int side) const { return Vec(m_mesh.vertices[m_weave.from[size_t(side)]]); }
     int faceOf(int side) const { return m_weave.faceOf[size_t(side)]; }
@@ -665,14 +678,239 @@ private:
     std::vector<char> m_chosen;
     std::vector<char> m_gone; // The vertices left out.
     QHash<MeshEdge, float> m_shares;
+    QHash<int, float> m_held;
 };
+
+// The mesh with each of the short edges by these corners drawn together into
+// one point, but for those whose faces would turn over or fall in on
+// themselves. A cut leaves such crumbs wherever it passes near a corner, and
+// a bevel that has to go round one has no room there. False when there are none.
+bool withoutCrumbs(PolyMesh *mesh, const QHash<int, float> &by, double most, const BevelOptions &options) {
+    const Weave weave(*mesh);
+    const auto at = [&](int v) { return Vec(std::as_const(mesh->vertices)[v]); };
+    QHash<int, QVector<int>> sidesOf; // Leaving each point, of those near enough to matter.
+    QSet<int> near;
+    for (int s = 0; s < weave.count(); ++s)
+        if (by.contains(weave.from[size_t(s)]))
+            for (int i = weave.first[size_t(weave.faceOf[size_t(s)])]; i < weave.first[size_t(weave.faceOf[size_t(s)]) + 1]; ++i)
+                near.insert(weave.from[size_t(i)]);
+    std::vector<int> shorts;
+    for (int s = 0; s < weave.count(); ++s) {
+        const int a = weave.from[size_t(s)], b = weave.to(s);
+        if (near.contains(a))
+            sidesOf[a] << s;
+        if (weave.twin[size_t(s)] > s && (by.contains(a) || by.contains(b)) && length(at(b) - at(a)) < most)
+            shorts.push_back(s);
+    }
+    std::sort(shorts.begin(), shorts.end(), [&](int a, int b) {
+        const double x = length(at(weave.to(a)) - at(weave.from[size_t(a)])), y = length(at(weave.to(b)) - at(weave.from[size_t(b)]));
+        return x != y ? x < y : a < b;
+    });
+    const std::vector<Vec> areas = [&] {
+        std::vector<Vec> all;
+        for (int f = 0; f < weave.faces(); ++f)
+            all.push_back(areaOf(*mesh, weave, f));
+        return all;
+    }();
+    // How much of a corner a point is: how many of its edges are sharp, and
+    // how far from straight on two of them are.
+    const double limit = std::cos(double(options.angle) * 3.14159265358979323846 / 180);
+    const auto cornered = [&](int v) {
+        double sharp = 0;
+        Vec sum;
+        for (int s : std::as_const(sidesOf)[v]) {
+            const int t = weave.twin[size_t(s)];
+            if (t < 0)
+                return 1e9;
+            if (dot(unit(areas[size_t(weave.faceOf[size_t(s)])]), unit(areas[size_t(weave.faceOf[size_t(t)])])) < limit)
+                sharp += 1, sum = sum + unit(at(weave.to(s)) - at(v));
+        }
+        return sharp == 2 ? 2 + length(sum) / 2.1 : sharp;
+    };
+    QHash<int, int> into;
+    QSet<int> locked;
+    for (int s : shorts) {
+        int gone = weave.from[size_t(s)], kept = weave.to(s);
+        if (locked.contains(gone) || locked.contains(kept))
+            continue;
+        const auto beside = [&](int v) {
+            QSet<int> all;
+            for (int side : std::as_const(sidesOf)[v])
+                all << weave.to(side) << weave.from[size_t(weave.previous(side))];
+            return all;
+        };
+        const QSet<int> a = beside(gone), b = beside(kept);
+        // What both are beside may only be the third corner of a triangle
+        // between them, or two faces would be left lying on each other.
+        int thirds = 0;
+        for (int side : {s, weave.twin[size_t(s)]})
+            thirds += weave.next(weave.next(weave.next(side))) == side;
+        if (QSet<int>(a).intersect(b).size() != thirds)
+            continue;
+        if (cornered(gone) > cornered(kept))
+            std::swap(gone, kept);
+        const auto holds = [&](int gone, int kept) {
+            for (int side : std::as_const(sidesOf)[gone]) {
+                const int f = weave.faceOf[size_t(side)];
+                QVector<Vec> corners;
+                for (int i = weave.first[size_t(f)]; i < weave.first[size_t(f) + 1]; ++i) {
+                    const int v = weave.from[size_t(i)];
+                    if (v != gone)
+                        corners << at(v);
+                    else if (weave.to(i) != kept && weave.from[size_t(weave.previous(i))] != kept)
+                        corners << at(kept);
+                }
+                if (corners.size() < 3)
+                    continue;
+                Vec area;
+                for (qsizetype i = 1; i + 1 < corners.size(); ++i)
+                    area = area + cross(corners[i] - corners[0], corners[i + 1] - corners[0]);
+                double longest = 0;
+                longestOf(*mesh, weave, f, &longest);
+                if (length(areas[size_t(f)]) > 1e-3 * longest && dot(unit(area), unit(areas[size_t(f)])) < 0.8)
+                    return false;
+            }
+            return true;
+        };
+        if (!holds(gone, kept)) {
+            if (cornered(gone) < cornered(kept) - 0.2 || !holds(kept, gone))
+                continue;
+            std::swap(gone, kept);
+        }
+        into.insert(gone, kept);
+        locked += a;
+        locked += b;
+        locked << gone << kept;
+    }
+    if (into.isEmpty())
+        return false;
+    PolyMesh out;
+    out.vertices = mesh->vertices;
+    std::vector<int> corners, faces;
+    for (int f = 0; f < weave.faces(); ++f) {
+        QVector<int> face;
+        std::vector<int> own;
+        for (int i = weave.first[size_t(f)]; i < weave.first[size_t(f) + 1]; ++i) {
+            const int v = weave.from[size_t(i)], now = into.value(v, v);
+            if (!face.isEmpty() && face.last() == now)
+                continue;
+            face << now, own.push_back(i);
+        }
+        if (face.size() > 1 && face.first() == face.last())
+            face.removeLast(), own.pop_back();
+        if (face.size() < 3)
+            continue;
+        out.faces << face;
+        faces.push_back(f);
+        corners.insert(corners.end(), own.begin(), own.end());
+    }
+    if (out.isEmpty() || !isValidMesh(out))
+        return false;
+    // Each keeps what it had, and an edge the most of what became it. The
+    // points that went stay in the list, where no face uses them.
+    const QVector<MeshEdge> before = mesh->attributes.isEmpty() ? QVector<MeshEdge>() : meshEdges(*mesh),
+                            after = mesh->attributes.isEmpty() ? QVector<MeshEdge>() : meshEdges(out);
+    for (const Attribute &old : std::as_const(mesh->attributes)) {
+        Attribute now{old.name, old.on, old.type, {}};
+        const int width = old.width();
+        const auto take = [&](const std::vector<int> &from) {
+            for (int one : from)
+                for (int c = 0; c < width; ++c)
+                    now.values << old.values[qsizetype(one) * width + c];
+        };
+        if (old.on == AttributeOn::Point) {
+            now.values = old.values;
+        } else if (old.on == AttributeOn::Face) {
+            take(faces);
+        } else if (old.on == AttributeOn::Corner) {
+            take(corners);
+        } else {
+            now.values.fill(0, after.size() * width);
+            for (qsizetype e = 0; e < before.size(); ++e) {
+                const qsizetype to = edgeNumber(after, makeEdge(into.value(before[e].a, before[e].a), into.value(before[e].b, before[e].b)));
+                for (int c = 0; to >= 0 && c < width; ++c)
+                    now.values[to * width + c] = std::max(now.values[to * width + c], old.values[e * width + c]);
+            }
+        }
+        out.attributes << now;
+    }
+    *mesh = out;
+    return true;
+}
+
+// The mesh with a point put in the middle of each long bevelled edge that has
+// an end with no room, so that what is in the way of the one end narrows the
+// bevel there and not all along it. False when there are none.
+bool withHalves(PolyMesh *mesh, const QHash<int, float> &held, const QHash<MeshEdge, float> &shares, double least) {
+    QVector<MeshEdge> edges;
+    for (auto it = shares.cbegin(); it != shares.cend(); ++it)
+        if ((held.value(it.key().a, 1) < 0.95f || held.value(it.key().b, 1) < 0.95f)
+            && length(Vec(mesh->vertices.at(it.key().a)) - Vec(mesh->vertices.at(it.key().b))) > least)
+            edges << it.key();
+    if (edges.isEmpty())
+        return false;
+    std::sort(edges.begin(), edges.end(), [](const MeshEdge &x, const MeshEdge &y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    const PolyMesh before = *mesh;
+    Origins origins = Origins::same(before);
+    QHash<MeshEdge, int> middle;
+    for (const MeshEdge &edge : std::as_const(edges)) {
+        middle.insert(edge, int(mesh->vertices.size()));
+        mesh->vertices << (before.vertices[edge.a] + before.vertices[edge.b]) / 2;
+        if (!before.attributes.isEmpty())
+            origins.addVertexAmong({edge.a, edge.b});
+    }
+    FaceList faces;
+    for (const Face face : before.faces) {
+        QVector<int> corners;
+        for (qsizetype i = 0; i < face.size(); ++i) {
+            corners << face[i];
+            if (const int point = middle.value(makeEdge(face[i], face[(i + 1) % face.size()]), -1); point >= 0)
+                corners << point;
+        }
+        faces << corners;
+    }
+    mesh->faces = faces;
+    carry(before, mesh, origins);
+    return true;
+}
 
 } // namespace
 
 EdgeResult bevelled(const PolyMesh &mesh, const BevelOptions &options) {
-    EdgeResult result = Beveller(mesh, options).run();
+    Beveller first(mesh, options);
+    EdgeResult result = first.run();
     if (result.came == EdgeResult::Failed || result.came == EdgeResult::NoEdges || result.came == EdgeResult::NoMarks)
         return result;
+    // Where there was no room, what is tiny beside the width is put out of the
+    // way, larger things each time, as long as that helps.
+    QHash<int, float> held = first.held();
+    QHash<MeshEdge, float> shares = first.shares();
+    double lost = first.lost();
+    PolyMesh tidy = mesh;
+    // How often it may begin again, fewer times the longer each one takes.
+    qint64 tries = std::clamp<qint64>(500000 / std::max<qint64>(1, mesh.faces.size()), 2, 24);
+    const auto tryWith = [&](const PolyMesh &next, double enough) {
+        --tries;
+        Beveller again(next, options);
+        const EdgeResult better = again.run();
+        if ((better.came != EdgeResult::Made && better.came != result.came) || again.lost() > lost * enough || !isValidMesh(better.mesh)
+            || (isClosedMesh(mesh) && !isClosedMesh(better.mesh)))
+            return false;
+        tidy = next, result = better, held = again.held(), shares = again.shares(), lost = again.lost();
+        return true;
+    };
+    for (double share = 0.1; share < 1 && !held.isEmpty() && tries > 1;) {
+        PolyMesh next = tidy;
+        if (!withoutCrumbs(&next, held, share * double(options.width), options) || !tryWith(next, 0.999))
+            share *= 2;
+    }
+    while (!held.isEmpty() && tries > 0) {
+        PolyMesh next = tidy;
+        if (!withHalves(&next, held, shares, 3 * double(options.width)) || !tryWith(next, 0.95))
+            break;
+    }
+    if (result.came != EdgeResult::TooMany || result.mesh != mesh)
+        carryByPlace({&mesh}, &result.mesh);
     if (!isValidMesh(result.mesh) || (isClosedMesh(mesh) && !isClosedMesh(result.mesh))) {
         result.mesh = mesh;
         result.least = 1;
