@@ -529,6 +529,49 @@ private slots:
         QVERIFY2(open.warnings.isEmpty(), qPrintable(open.warnings.join('\n')));
     }
 
+    // The recipe on the board changed from the command line meanwhile: the board
+    // follows, and what was chosen on it stays unless it is gone.
+    void theRecipeBoardFollowsAnEdit() {
+        const QString path = m_dir->filePath("board.omablend");
+        {
+            Backend made;
+            made.add("cube", {0, 0.5f, 0});
+            QVERIFY(made.saveAs(path));
+        }
+        const auto change = [&](const char *operations) {
+            Run run({"edit", path}, json(operations));
+            const int code = run.finish();
+            if (code)
+                qWarning() << run.err << run.out;
+            return code == 0;
+        };
+        QVERIFY(change("[{'op': 'set', 'object': 0, 'modifiers': [{'type': 'recipe', 'recipe': {'name': 'Slabs', 'nodes': {'a': {'node': 'cube'},"
+                       "'b': {'node': 'move', 'of': 'a', 'by': [1, 0, 0]}}, 'result': 'b'}}]}]"));
+        Open open(path);
+        QVERIFY(open.ready);
+        open.backend.select(open.backend.storedObjects()[0].id);
+        QTest::qWait(50);
+        QTest::keyClick(open.window, Qt::Key_N);
+        auto *board = open.window->findChild<QQuickItem *>("recipeBoard");
+        QVERIFY(board);
+        QTRY_VERIFY(board->isVisible());
+        const auto nodes = [&] { return board->property("nodes").toList().size(); };
+        const auto before = nodes();
+        board->setProperty("chosen", "b");
+        QVERIFY(change("[{'op': 'recipe', 'recipe': {'name': 'Slabs', 'nodes': {'a': {'node': 'cube'}, 'b': {'node': 'move', 'of': 'a', 'by': [2, 0, 0]},"
+                       "'c': {'node': 'move', 'of': 'b', 'by': [0, 1, 0]}}, 'result': 'c'}}]"));
+        QTRY_COMPARE(nodes(), before + 1);
+        QVERIFY(board->isVisible());
+        QCOMPARE(board->property("chosen").toString(), QString("b"));
+        QVERIFY(change("[{'op': 'recipe', 'recipe': {'name': 'Slabs', 'nodes': {'a': {'node': 'cube'}}, 'result': 'a'}}]"));
+        QTRY_COMPARE(nodes(), before - 1);
+        QCOMPARE(board->property("chosen").toString(), QString());
+        // Taken off the object, there is nothing for the board to show.
+        QVERIFY(change("[{'op': 'set', 'object': 0, 'modifiers': []}]"));
+        QTRY_VERIFY(!board->isVisible());
+        QVERIFY2(open.warnings.isEmpty(), qPrintable(open.warnings.join('\n')));
+    }
+
     void anEditKeepsThePersonsUnsavedWork() {
         const QString file = scene({"A"});
         Open open(file);
