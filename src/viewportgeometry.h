@@ -181,7 +181,7 @@ private:
     void place();
     void drawCurve(const Curve &curve);
     void putPieces(const QVector<QVector3D> &places, const QVector<MeshEdge> &edges, const QVector<int> &squares, QByteArray *corners,
-                   QByteArray *indices) const;
+                   QByteArray *indices, const QVector<float> &rooms = {}) const;
 
     QPointer<Backend> m_backend;
     QString m_part = "wire";
@@ -194,6 +194,9 @@ private:
     QSet<MeshEdge> m_edges;
     bool m_empty = true;
     bool m_compact = false;
+    // How far each vertex of m_roomsOf is from its nearest neighbour.
+    PolyMesh m_roomsOf;
+    QVector<float> m_rooms;
 };
 
 // A light's or camera's gizmo, the lines gizmoLines() gives (see lights.h),
