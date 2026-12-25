@@ -2,8 +2,13 @@
 
 #include <QHash>
 
+#include <algorithm>
+
+#include "attributes.h"
 #include "cuts.h"
+#include "materialparts.h"
 #include "shownscene.h"
+#include "texcoords.h"
 
 QString namedShort(const QStringList &names) {
     constexpr int most = 3;
@@ -43,3 +48,65 @@ QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
     }
     return cut;
 }
+
+bool changesOverTime(const SceneObject &object, Channel channel, bool animated) {
+    return trackFor(object.tracks, channel) || std::any_of(object.rig.drives.cbegin(), object.rig.drives.cend(), [&](const RigDrive &drive) {
+               return drive.target.channel == channel && (drive.formula.uses("frame") || (animated && !drive.formula.isConstant()));
+           });
+}
+
+namespace {
+QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &format, bool materials) {
+    QStringList staged, hidden, moving, inner, sheens, untinted, attributes;
+    const QVector<bool> animated = animatedRows(objects);
+    for (int row = 0; row < objects.size(); ++row) {
+        const SceneObject &object = objects[row];
+        if (!object.wanted || object.tool)
+            continue;
+        if (object.isLight() || object.isCamera()) {
+            staged << object.name;
+            continue;
+        }
+        if (animated[row])
+            moving << object.name;
+        // At rest is what the file has, whatever keys say of when it is seen.
+        if (!object.inWindow())
+            hidden << object.name;
+        if (!materials)
+            continue;
+        const QVector<WornMaterial> worn = wornMaterials(object).list;
+        if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.layers.subsurface > 0; }))
+            inner << object.name;
+        if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) {
+                const MaterialLayers &layers = one.material.layers;
+                return layers.sheen > 0 && (layers.sheenColor != QColor(255, 255, 255) || layers.sheenRoughness != MaterialLayers::defaultSheenRoughness);
+            }))
+            sheens << object.name;
+        if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) {
+                return one.material.texture.isSet() && (one.color.rgb() & 0xffffff) != 0xffffff;
+            }))
+            untinted << object.name;
+        const bool parted = !shownParts(object).isEmpty();
+        for (const Attribute &attribute : object.mesh.attributes)
+            if (attribute.name != uvName && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
+                attributes << attribute.name;
+    }
+    QStringList said;
+    const auto say = [&](const QStringList &names, const QString &sentence) {
+        if (!names.isEmpty())
+            said << sentence.arg(format, namedShort(names));
+    };
+    say(staged, QStringLiteral("%1 has no lights or cameras, so these are left out: %2."));
+    say(moving, QStringLiteral("%1 can't move; these are as they are at rest: %2."));
+    say(hidden, QStringLiteral("Hidden objects are in the %1, where nothing hides them: %2."));
+    say(inner, QStringLiteral("%1's materials have no subsurface, which is left out: %2."));
+    say(sheens, QStringLiteral("%1 says how much sheen there is but not its colour or roughness, which are left out: %2."));
+    say(untinted, QStringLiteral("An image is multiplied by the colour in %1 as here, but some programs, Blender among them, show it untinted: %2."));
+    say(attributes, QStringLiteral("%1 has no attributes other than uv; these are left out: %2."));
+    return said;
+}
+} // namespace
+
+QStringList objLeftOut(const QVector<SceneObject> &objects) { return shapesLeftOut(objects, QStringLiteral("OBJ"), true); }
+
+QStringList stlLeftOut(const QVector<SceneObject> &objects) { return shapesLeftOut(objects, QStringLiteral("STL"), false); }

@@ -17,6 +17,7 @@
 #include "meshes.h"
 #include "objexport.h"
 #include "objimport.h"
+#include "leftout.h"
 #include "sceneimage.h"
 #include "shownscene.h"
 #include "stlexport.h"
@@ -52,6 +53,7 @@ bool Backend::exportObj(const QString &path) {
         return false;
     }
     clearError();
+    m_leftOut = objLeftOut(m_objects);
     return true;
 }
 
@@ -78,7 +80,12 @@ bool Backend::exportGltf(const QString &path) {
     return true;
 }
 
-bool Backend::exportStl(const QString &path) { return exportWith(path, writeStl); }
+bool Backend::exportStl(const QString &path) {
+    if (!exportWith(path, writeStl))
+        return false;
+    m_leftOut = stlLeftOut(m_objects);
+    return true;
+}
 
 bool Backend::exportUsd(const QString &path) {
     // Given the whole scene, as a mesh's parents place it and what is left
