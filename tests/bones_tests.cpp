@@ -800,7 +800,7 @@ private slots:
         QTemporaryDir folder;
         Backend backend;
         apply(backend, arm);
-        apply(backend, "[{'op': 'transform', 'object': 'Upper', 'rotation': [10, 20, 0]}, {'op': 'skeleton', 'parent': 'Lower', 'bones': [{'name': 'Tip', 'head': [0.4, 2.2, 0], 'tail': [0.4, 2.2, 0.4]}]},"
+        apply(backend, "[{'op': 'set', 'object': 'Upper', 'rotation': [10, 20, 0]}, {'op': 'skeleton', 'parent': 'Lower', 'bones': [{'name': 'Tip', 'head': [0.4, 2.2, 0], 'tail': [0.4, 2.2, 0.4]}]},"
                        "{'op': 'skin', 'object': 'Arm', 'root': 'Upper'}]");
         const QString path = folder.filePath("arm.glb");
         const auto write = [&](const QByteArray &bytes) {
