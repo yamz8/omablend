@@ -158,6 +158,10 @@ private slots:
         QCOMPARE(option.code, 1);
         QVERIFY(option.err.contains("--frobnicate"));
         QVERIFY(option.out.isEmpty());
+        const Result typo = run({"staus"});
+        QCOMPARE(typo.code, 1);
+        QVERIFY(typo.err.contains("no command \"staus\""));
+        QVERIFY(run({"chek", "a.omablend"}).err.contains("no command \"chek\""));
         const Result two = run({"a.omablend", "b.omablend"});
         QCOMPARE(two.code, 1);
         QVERIFY(!two.err.isEmpty());
@@ -605,6 +609,13 @@ private slots:
         const Result exported = run({"export", "lit.omablend", "lit.stl", "--json"});
         QCOMPARE(exported.code, 0);
         QCOMPARE(exported.json().value("objects").toInt(), 2);
+        // And say what they don't.
+        for (const char *name : {"lit.stl", "lit.obj"}) {
+            const Result lacking = run({"export", "lit.omablend", name, "--json"});
+            const QString said = lacking.json().value("leftOut")[0].toString();
+            QVERIFY2(said.contains("no lights or cameras"), qPrintable(said));
+            QVERIFY(lacking.err.contains(said.toUtf8()));
+        }
         const Result plain = run({"export", "scene.omablend", "plain.stl", "--json"});
         QCOMPARE(exported.json().value("triangles").toInt(), plain.json().value("triangles").toInt());
     }

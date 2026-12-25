@@ -70,7 +70,7 @@ QString help() {
            "after side by side, framed on what changed, with --dry-run too; it needs a GPU. --camera NAME has it show what that\n"
            "camera sees instead, and --region x,y,w,h that part of it (shares of the picture, 0 to 1). Exits 0, or 1 with the reason on\n"
            "stderr (and as JSON with --json).\n\n"
-           "Operations and their fields (omablend edit --ops-help lathe for one's types, ranges and example, --ops-help for all):\n"
+           "Operations and their fields (omablend edit --ops-help for what each does, --ops-help lathe for one's types, ranges and example):\n"
          + opsSummary()
          + "\n\nAn object is its index (a whole number, as the list stands at that point in the batch) or its name.\n"
            "A channel with keys needs \"frame\": n (sets a key there) or \"rest\": true (the value under the keys).\n\n"
@@ -102,7 +102,7 @@ int editCommand(const QStringList &arguments) {
         return 0;
     }
     if (rest.contains("--ops-help")) {
-        // What follows it names the parts wanted, all of them without.
+        // What follows it names the parts wanted; without, it says what there is.
         QStringList parts;
         for (const QString &part : arguments.mid(arguments.indexOf("--ops-help") + 1))
             if (!part.startsWith('-'))
@@ -118,7 +118,7 @@ int editCommand(const QStringList &arguments) {
     parser.addOption({"new", "Start from an empty scene; the file must not exist yet"});
     parser.addOption({"dry-run", "Apply and report, but write nothing"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.addOption({"ops-help", "Print the operations' fields, types and ranges, or only those named after it"});
+    parser.addOption({"ops-help", "Say what operations there are, or all that those named after it take"});
     parser.addOption({"picture", "Draw the scene before and after, side by side", "out.png"});
     parser.addOption({"camera", "Have the picture show what this camera sees, by its index or name after the edit", "ref"});
     parser.addOption({"region", "Have the picture show this part of what the camera sees", "x,y,w,h"});
@@ -196,6 +196,10 @@ int editCommand(const QStringList &arguments) {
             if (const QJsonArray gone = one.value("removedWithIt").toArray(); !gone.isEmpty())
                 line += "  and removed " + QVariant(gone.toVariantList()).toStringList().join(", ") + ", which only made it";
             print(stdout, line);
+            if (const QJsonArray baked = one.value("modifiersApplied").toArray(); !baked.isEmpty())
+                print(stdout, "  applied its modifiers first (" + QVariant(baked.toVariantList()).toStringList().join(", ") + "), as it is cut the way it is seen");
+            for (const QJsonValue &name : one.value("noLongerShares").toArray())
+                print(stdout, "  \"" + name.toString() + "\" has a mesh of its own now, as others share its shape and not its material");
             if (one.contains("closed"))
                 print(stdout, "  " + one.value("closed").toString());
             for (const QJsonValue &name : one.value("noLongerCurve").toArray())
@@ -204,6 +208,8 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer text");
             for (const QString &said : retimeText(one.value("retimed").toObject()))
                 print(stdout, "  " + said);
+            for (const QJsonValue &sentence : one.value("said").toArray())
+                print(stdout, "  " + sentence.toString());
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }
@@ -287,9 +293,12 @@ int editCommand(const QStringList &arguments) {
                         {{"failedAt", QJsonValue()}, {"op", QJsonValue()}});
     const QJsonArray ops = document.array();
 
-    const QString target = parser.isSet("out") ? parser.value("out") : path;
+    // --out may name the scene itself, in whatever way: that is saving it over
+    // itself, with the same care for others who are changing it.
+    const bool elsewhere = parser.isSet("out") && !sameSceneFile(parser.value("out"), path);
+    const QString target = elsewhere ? parser.value("out") : path;
     const bool write = !parser.isSet("dry-run");
-    const bool inPlace = write && !parser.isSet("out");
+    const bool inPlace = write && !elsewhere;
     if (inWindow && inPlace) {
         // Long enough for the person to finish a drag or answer a dialog,
         // and said on stderr, so whoever waits knows what for.

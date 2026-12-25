@@ -133,6 +133,25 @@ private slots:
         }
     }
 
+    void numbersAreReadAsTheyAreTyped() {
+        QString why;
+        const auto recipe = of("{'out': {'node': 'cube', 'size': 2}}", "{}");
+        const auto size = [&](const char *typed) {
+            why.clear();
+            const auto made = recipegraph::withField(*recipe, "out", "size", {typed}, &why);
+            return made ? made->node("out")->written.value("size") : QJsonValue();
+        };
+        QCOMPARE(size("0.5"), QJsonValue(0.5));
+        // As Danish writes it; three with commas between them are three.
+        QCOMPARE(size("0,5"), QJsonValue(0.5));
+        QCOMPARE(size("1, 2, 3"), QJsonValue(QJsonArray{1, 2, 3}));
+        // What Qt takes for a number and a file can't hold is refused, and said.
+        for (const char *bad : {"nan", "inf", "-inf", "1e999", "2 +"}) {
+            QVERIFY2(size(bad).isNull(), bad);
+            QVERIFY2(!why.isEmpty(), bad);
+        }
+    }
+
     void namesAreChangedWhereverTheyAre() {
         QString why;
         const auto was = stairsRecipe();

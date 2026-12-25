@@ -236,6 +236,7 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     c.number("changed the lens of", "fov", a.fieldOfView, b.fieldOfView);
     c.number("changed the lens of", "focus", a.focus, b.focus);
     c.number("changed the lens of", "blur", a.blur, b.blur);
+    c.number("reshaped", "length", a.length, b.length);
     c.flag("changed the lens of", "active", a.activeCamera, b.activeCamera);
     // By lasting id, as the running numbers differ from file to file.
     if (namesA.keys.value(a.parent) != namesB.keys.value(b.parent))
@@ -267,6 +268,8 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
                     rigA.value(name, QJsonValue::Null), rigB.value(name, QJsonValue::Null));
     if (!(a.rig.follow == b.rig.follow))
         c.note("changed the path of");
+    if (!(a.rig.reach == b.rig.reach))
+        c.note("changed the reach of");
     if (a.rig.along != b.rig.along)
         c.field("moved", "along", a.rig.along, b.rig.along);
     if (a.extra != b.extra)

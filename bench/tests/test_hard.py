@@ -26,7 +26,7 @@ HARD = os.path.join(TESTS, "scenes", "hard")
 OMABLEND = os.environ.get("OMABLEND", score.DEFAULT_OMABLEND)
 HARD_TASKS = sorted(t for t in os.listdir(os.path.join(BENCH, "tasks"))
                     if os.path.exists(os.path.join(BENCH, "tasks", t, "checks.json"))
-                    and (score.load_task(t).get("tier") == "hard" or "start" in score.load_task(t)))
+                    and score.load_task(t).get("tier") == "hard")
 _cache = {}
 full = unittest.skipUnless(os.environ.get("BENCH_FULL"), "slow: set BENCH_FULL=1 to score the hard scenes")
 
@@ -36,7 +36,7 @@ def result(task_id, path):
     if key not in _cache:
         if not os.path.isabs(path):
             path = os.path.join(HARD, path)
-        _cache[key] = score.score(score.load_task(task_id), score.Describer(path, OMABLEND))
+        _cache[key] = score.score(score.load_task(task_id), score.reader(score.load_task(task_id), path, OMABLEND))
     return _cache[key]
 
 

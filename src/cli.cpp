@@ -23,6 +23,7 @@
 #include "environment.h"
 #include "envprobe.h"
 #include "gltfexport.h"
+#include "leftout.h"
 #include "objexport.h"
 #include "objimport.h"
 #include "agentcommands.h"
@@ -64,7 +65,7 @@ QString usage() {
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
-           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
+           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX, USD or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
            "  recipe [<name>|<file>]       Shapes made from numbers: the ones there are, the nodes, or one of them whole\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
@@ -103,6 +104,7 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("how", booleanName(modifier.how));
             entry.insert("with", modifier.with);
             entry.insert("keep", modifier.keep);
+            entry.insert("wears", modifier.bringsLooks() ? "other" : "own");
             break;
         case Modifier::Recipe: {
             entry.insert("recipe", modifier.recipe->name);
@@ -113,6 +115,14 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
                 inputs.insert(it.key(), it.value());
             entry.insert("inputs", inputs);
             entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
+            break;
+        }
+        case Modifier::Skin: {
+            entry.insert("method", skinMethodName(modifier.method));
+            QJsonArray bones;
+            for (const SkinBone &one : modifier.bones)
+                bones << QJsonObject{{"bone", one.bone}, {"weights", one.weights}};
+            entry.insert("bones", bones);
             break;
         }
         }
@@ -149,6 +159,9 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Recipe:
             part = QString("recipe \"%1\"").arg(modifier.recipe->name);
+            break;
+        case Modifier::Skin:
+            part = QString("skin on %1 %2").arg(modifier.bones.size()).arg(modifier.bones.size() == 1 ? "bone" : "bones");
             break;
         }
         if (!modifier.enabled)
@@ -272,6 +285,8 @@ int check(const QStringList &arguments) {
                                                    {"focus", toJson(object.focus)},
                                                    {"blur", toJson(object.blur)},
                                                    {"active", object.id == backend.activeCameraId()}});
+            } else if (object.isBone()) {
+                entry.insert("length", toJson(object.length));
             }
             // The base mesh's counts above; with modifiers, what they make
             // of it too, as drawn and exported.
@@ -361,6 +376,8 @@ int check(const QStringList &arguments) {
                 line += QString("  blur %1  focus %2").arg(object.blur).arg(object.focus > 0 ? QString::number(object.focus) : "not set");
             if (object.id == backend.activeCameraId())
                 line += "  renders";
+        } else if (object.isBone()) {
+            line += QString("  length %1").arg(object.length);
         } else {
             line += QString("  scale %1  %2  %3 vertices, %4 faces")
                         .arg(toText(object.scale), object.color.name())
@@ -421,8 +438,8 @@ int exportScene(const QStringList &arguments) {
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node under its parent's; "
                     "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
                     "its images in a textures folder beside it or, as .usdz, all in one file; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. Only USD has the lights and "
-                    "cameras, and none the environment. A .glb of an animated scene carries what moves, baked a key per frame over "
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. glTF and USD have the lights and "
+                    "cameras, and none the environment; what a file lacks is said on stderr and as leftOut in the JSON. A .glb of an animated scene carries what moves, baked a key per frame over "
                     "the scene's range, and USD all its animation; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
@@ -546,11 +563,12 @@ int exportScene(const QStringList &arguments) {
         if (glb) {
             sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
             triangles = counts.triangles;
-            for (const QString &leftOut : backend.leftOut())
-                print(stderr, leftOut);
         } else {
             stlBytes(printed, &triangles, scale, &size);
         }
+        const QStringList leftOut = glb ? backend.leftOut() : stlLeftOut(backend.storedObjects());
+        for (const QString &one : leftOut)
+            print(stderr, one);
         if (command.parser.isSet("json")) {
             QJsonObject result{{"ok", true},
                                {"format", format},
@@ -562,13 +580,13 @@ int exportScene(const QStringList &arguments) {
                 result.insert("materials", counts.materials);
                 result.insert("lights", counts.lights);
                 result.insert("cameras", counts.cameras);
-                result.insert("leftOut", QJsonArray::fromStringList(backend.leftOut()));
                 // What moves, baked a key per frame; absent when nothing does.
                 if (counts.animated > 0)
                     result.insert("animation", QJsonObject{{"animatedObjects", counts.animated},
                                                            {"frames", counts.frames},
                                                            {"fps", backend.timing().fps}});
             }
+            result.insert("leftOut", QJsonArray::fromStringList(leftOut));
             if (!glb) {
                 result.insert("scale", double(scale));
                 result.insert("size", QJsonArray{size.x(), size.y(), size.z()});
@@ -596,10 +614,13 @@ int exportScene(const QStringList &arguments) {
             print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
         return fail(backend.error());
     }
+    for (const QString &leftOut : backend.leftOut())
+        print(stderr, leftOut);
     const ObjCounts counts = countObj(exported);
     if (command.parser.isSet("json")) {
         print(noteEnvironment({{"ok", true},
                                {"format", "obj"},
+                               {"leftOut", QJsonArray::fromStringList(backend.leftOut())},
                                {"obj", QFileInfo(output).absoluteFilePath()},
                                {"mtl", QFileInfo(mtlPathFor(output)).absoluteFilePath()},
                                {"objects", int(exported.size())},
@@ -615,14 +636,15 @@ int exportScene(const QStringList &arguments) {
 
 int importModel(const QStringList &arguments) {
     Command command("import",
-                    "Turn a glTF (.glb, .gltf), an FBX or a Wavefront OBJ into a new scene. From glTF and FBX come each node's mesh, "
+                    "Turn a glTF (.glb, .gltf), an FBX, a USD (.usda, .usdc, .usdz) or a Wavefront OBJ into a new scene. From the first three come each node's mesh, "
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
-                    "skins and animation are left out, and it says so. An FBX also brings which object each is parented to, "
-                    "and is turned to Y up and measured in metres. The images are written into a folder \"textures\" "
-                    "beside the scene. From an OBJ, each o or g group becomes an object, coloured by its "
-                    "material's Kd when the .mtl is beside it, with its texture coordinates. Normals, lines and "
+                    "a glTF also brings bones and skins, which are left out of the others, and it says so. An FBX or a USD also brings which object each is parented to, "
+                    "and is turned to Y up and measured in metres. A USD brings its files beside it, and what moves as keys; "
+                    "other animation is left out. The images are written into a folder \"textures\" "
+                    "beside the scene. From an OBJ, each o or g group becomes an object, with its "
+                    "materials and their images when the .mtl is beside it, and its texture coordinates. Normals, lines and "
                     "curves are left out.");
-    command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx or .obj file", "<in>");
+    command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx, .usd, .usda, .usdc, .usdz or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
     command.parser.addOption({"force", "Replace the output file if it exists"});
@@ -635,7 +657,7 @@ int importModel(const QStringList &arguments) {
         return fail(message);
     };
     if (input.isEmpty())
-        return fail("Name a .glb, .gltf, .fbx or .obj file to import.");
+        return fail("Name a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj file to import.");
     if (QFileInfo(output).suffix() != "omablend")
         return fail("Name an output scene ending in .omablend.");
     // A scene is someone's work: replaced only when asked to.
@@ -1363,10 +1385,17 @@ int help(const QStringList &arguments) {
     print(stdout, usage());
     return 0;
 }
+
+// A bare word that names no file is a command mistyped, not a scene: a scene
+// that isn't there yet has an ending or a folder.
+bool isMistyped(const QString &word) {
+    return !word.isEmpty() && !word.startsWith('-') && word != "open" && !commands.contains(word) && !word.contains('.') && !word.contains('/')
+        && !QFileInfo::exists(word);
+}
 } // namespace
 
 bool wantsWindow(const QStringList &arguments) {
-    if (!arguments.isEmpty() && commands.contains(arguments.first()))
+    if (!arguments.isEmpty() && (commands.contains(arguments.first()) || isMistyped(arguments.first())))
         return false;
     QStringList rest = arguments;
     if (!rest.isEmpty() && rest.first() == "open")
@@ -1424,5 +1453,7 @@ int runCli(const QStringList &arguments) {
         if (argument.startsWith('-'))
             return fail("Unknown option " + argument + ".\n\n" + usage());
     }
+    if (isMistyped(command))
+        return fail(QString("There is no command \"%1\", and no file of that name.\n\n").arg(command) + usage());
     return fail("Open one scene at a time.\n\n" + usage());
 }

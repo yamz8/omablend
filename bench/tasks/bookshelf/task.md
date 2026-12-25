@@ -1,8 +1,8 @@
 # Bookshelf
 
-Make a bookshelf standing on the floor (y = 0), with Y up, centred on the
-origin. It may face +Z, -Z, +X or -X; the numbers below are for one facing
-+Z or -Z, where its width runs along X.
+Make a bookshelf standing on the floor ([[y = 0|z = 0]]), with [[Y up|Z up]], centred on the
+origin. It may face [[+Z, -Z|-Y, +Y]], +X or -X; the numbers below are for one facing
+[[+Z or -Z|-Y or +Y]], where its width runs along X.
 
 - Two side panels, each 0.04 thick, 1.8 tall and 0.3 deep, standing on the
   floor with 0.92 of clear space between them (so their centres are at

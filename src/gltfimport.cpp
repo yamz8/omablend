@@ -1,10 +1,13 @@
 #include "gltfimport.h"
 
 #include "attributes.h"
+#include "bones.h"
 #include "gltflayers.h"
 #include "gltfstage.h"
 #include "importimages.h"
 #include "importparts.h"
+#include "sceneindex.h"
+#include "skin.h"
 #include "texcoords.h"
 
 #include <QColor>
@@ -15,7 +18,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
+#include <QMatrix4x4>
+#include <QQuaternion>
 #include <QScopeGuard>
+#include <QSet>
 #include <QUrl>
 #include <QtEndian>
 #include <QtMath>
@@ -37,6 +44,8 @@ constexpr qint64 maxPrimitives = 200 * 1000;
 // Corners and sparse values read in all. Pieces of a small file can be named
 // over and over, so what is read is counted, not only what the file weighs.
 constexpr qint64 maxElements = 8 * maxGltfFaces;
+// Of the weights of one mesh, a number for each point and joint that holds any.
+constexpr qint64 maxHeld = 64ll * 1024 * 1024;
 
 // glTF's numbers for the types of an accessor's parts.
 enum Component { Byte = 5120, UnsignedByte = 5121, Short = 5122, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126 };
@@ -151,6 +160,9 @@ struct Surface {
 // place yet, and no faces when none of it could be read.
 struct Model {
     SceneObject object;
+    // The joints that hold any of it, by their place in the skin; the weights of
+    // each are in an attribute named for that number until a skin says what it is.
+    QVector<int> joints;
     bool crowded = false; // It has more materials than an object may.
 };
 
@@ -202,8 +214,12 @@ private:
     bool readMesh(int index, const Model **out);
     const Surface &surface(int index);
     bool local(const QJsonObject &node, const QString &where, Place *place, Vector *signs);
+    bool spreadInstances();
     bool placeNodes(QVector<int> *order);
     bool skinPlace(int skin, Place *place);
+    const Accessor *cornersOf(const QJsonObject &attributes, const QString &key, qint64 count);
+    bool findBones(const QVector<int> &order);
+    void addBone(int index, const QString &name);
     bool addMesh(int node, const QString &where);
     bool addCamera(const QJsonObject &camera, const QString &name, const Place &place);
     void addLight(const QJsonObject &light, const QString &name, const Place &place);
@@ -229,6 +245,13 @@ private:
     std::unordered_map<int, Surface> m_surfaces;
     QHash<int, Place> m_places; // Where each node reached is in the world.
     QHash<int, Vector> m_signs;
+    // The bone each joint becomes: as it stood when the mesh was bound to it.
+    struct Joint {
+        QString key, name;
+        QVector3D position, rotation;
+        float length = 1;
+    };
+    QHash<int, Joint> m_joints;
     QVector<QPair<int, double>> m_intensities; // A light's row, and its strength in the file.
 
     struct {
@@ -238,7 +261,7 @@ private:
         QStringList maps;     // Kinds of image a surface here has none of.
         QStringList crowded;  // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
-        bool colors = false, skins = false, morphs = false, animation = false, compressed = false,
+        bool colors = false, skins = false, weights = false, morphs = false, animation = false, compressed = false,
              lines = false, orthographic = false;
         QStringList extensions;
     } m_left;
@@ -296,7 +319,7 @@ bool Reader::read(const QString &path) {
     for (const QJsonValue &value : root.value("extensionsRequired").toArray()) {
         const QString name = value.toString();
         static const QStringList known{"KHR_lights_punctual", "KHR_mesh_quantization", "KHR_draco_mesh_compression",
-                                       "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_animation_pointer"};
+                                       "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_animation_pointer", "EXT_mesh_gpu_instancing"};
         if (m_left.extensions.size() < 5 && !name.isEmpty() && !known.contains(name) && !name.startsWith("KHR_materials_")
             && !name.startsWith("KHR_texture_") && !name.startsWith("EXT_texture_"))
             m_left.extensions << name.left(60);
@@ -310,6 +333,8 @@ bool Reader::read(const QString &path) {
         return false;
     if (m_nodes.size() > maxNodes)
         return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
+    if (!spreadInstances())
+        return false;
     QVector<int> order;
     if (scenes.isEmpty()) {
         QVector<bool> below(m_nodes.size(), false);
@@ -331,6 +356,8 @@ bool Reader::read(const QString &path) {
     if (!placeNodes(&order))
         return false;
 
+    if (!findBones(order))
+        return false;
     QHash<int, int> firstOf; // The first object each node with any became.
     QVector<int> nodeOf;     // And each object's node.
     for (int index : std::as_const(order)) {
@@ -343,6 +370,8 @@ bool Reader::read(const QString &path) {
         const QJsonObject node = m_nodes[index].toObject();
         const QString where = QString("its node %1").arg(index);
         const QString name = node.value("name").toString().trimmed();
+        if (m_joints.contains(index))
+            addBone(index, name);
         if (node.contains("mesh") && !addMesh(index, where))
             return false;
         int camera = -1, light = -1;
@@ -372,6 +401,11 @@ bool Reader::read(const QString &path) {
         for (const QJsonValue &child : m_nodes[index].toObject().value("children").toArray())
             above.insert(child.toInt(-1), index);
     for (qsizetype row = 0; row < objects.size(); ++row) {
+        // What a joint shows itself hangs from its bone.
+        if (m_joints.contains(nodeOf[row]) && row != firstOf.value(nodeOf[row])) {
+            objects[row].parent = firstOf.value(nodeOf[row]) + 1;
+            continue;
+        }
         int up = above.value(nodeOf[row], -1);
         for (qsizetype steps = 0; up >= 0 && !firstOf.contains(up) && steps <= order.size(); ++steps)
             up = above.value(up, -1);
@@ -565,7 +599,7 @@ bool Reader::accessor(int index, const char *type, const Accessor **out) {
         *out = &found->second;
         return true;
     }
-    const int parts = qstrcmp(type, "SCALAR") == 0 ? 1 : qstrcmp(type, "VEC2") == 0 ? 2 : qstrcmp(type, "VEC3") == 0 ? 3 : 16;
+    const int parts = qstrcmp(type, "SCALAR") == 0 ? 1 : qstrcmp(type, "VEC2") == 0 ? 2 : qstrcmp(type, "VEC3") == 0 ? 3 : qstrcmp(type, "VEC4") == 0 ? 4 : 16;
     Accessor read;
     qint64 component = 0, offset = 0;
     int from = -1;
@@ -725,6 +759,21 @@ const Accessor *Reader::textureCoordinatesOf(const QJsonObject &primitive, int s
     return uvs;
 }
 
+// The four numbers each corner has of a joint or a weight, or null where there are
+// none that fit.
+const Accessor *Reader::cornersOf(const QJsonObject &attributes, const QString &key, qint64 count) {
+    const double at = attributes.value(key).toDouble(-1);
+    if (!(at >= 0 && at < double(m_accessors.size())) || isCompressed(int(at)))
+        return nullptr;
+    const SceneError before = error;
+    const Accessor *found = nullptr;
+    if (!accessor(int(at), "VEC4", &found) || found->count < count) {
+        error = before;
+        return nullptr;
+    }
+    return found;
+}
+
 bool Reader::readMesh(int index, const Model **out) {
     if (auto found = m_meshData.find(index); found != m_meshData.end()) {
         *out = &found->second;
@@ -743,6 +792,7 @@ bool Reader::readMesh(int index, const Model **out) {
     // any of them.
     QVector<float> uv;
     bool hasUv = false;
+    QVector<QVector<QPair<int, float>>> held; // What holds each vertex, for a skin.
     // The materials in the order they are met, whether the file says where the
     // images of each lie, and which of them each face has.
     QVector<int> materials, ofFaces;
@@ -770,6 +820,16 @@ bool Reader::readMesh(int index, const Model **out) {
         const int look = lookOf.value(material);
         if (!triangles.isEmpty())
             laid[look] = laid[look] || uvs;
+        QVector<QPair<const Accessor *, const Accessor *>> holds;
+        const QJsonObject corners = primitives[p].toObject().value("attributes").toObject();
+        for (int set = 0; positions && set < 4 && corners.contains(QString("JOINTS_%1").arg(set)); ++set) {
+            const Accessor *joints = cornersOf(corners, QString("JOINTS_%1").arg(set), positions->count);
+            const Accessor *weights = cornersOf(corners, QString("WEIGHTS_%1").arg(set), positions->count);
+            if (joints && weights)
+                holds << qMakePair(joints, weights);
+            else
+                m_left.weights = true;
+        }
         QHash<quint32, int> vertexOf;
         for (const std::array<quint32, 3> &triangle : std::as_const(triangles)) {
             QVector<int> face;
@@ -786,6 +846,13 @@ bool Reader::readMesh(int index, const Model **out) {
                     if (at == vertexAt.constEnd()) {
                         at = vertexAt.insert(spot, int(mesh.vertices.size()));
                         mesh.vertices << QVector3D(spot.x, spot.y, spot.z);
+                        for (const auto &[joints, weights] : std::as_const(holds))
+                            for (int c = 0; c < 4; ++c)
+                                if (const double weight = weights->part(corner, c), joint = joints->part(corner, c);
+                                    weight > 0 && weight <= farthest && joint >= 0 && joint < maxNodes) {
+                                    held.resize(mesh.vertices.size());
+                                    held.last() << qMakePair(int(joint), float(weight));
+                                }
                     }
                     known = vertexOf.insert(corner, *at);
                 }
@@ -811,6 +878,26 @@ bool Reader::readMesh(int index, const Model **out) {
     }
     if (hasUv && !mesh.isEmpty())
         mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, uv};
+    if (!held.isEmpty()) {
+        held.resize(mesh.vertices.size());
+        QMap<int, QVector<float>> ofJoint;
+        for (qsizetype vertex = 0; vertex < held.size(); ++vertex)
+            for (const auto &[joint, weight] : std::as_const(held[vertex])) {
+                QVector<float> &values = ofJoint[joint];
+                if (values.isEmpty()) {
+                    // A number for each point and joint: a few thousand of both is more
+                    // than any figure has, and all that memory holds.
+                    if (qint64(ofJoint.size()) * held.size() > maxHeld)
+                        return refuse(QString("its mesh %1 is held by too many joints.").arg(index));
+                    values.fill(0, held.size());
+                }
+                values[vertex] += weight;
+            }
+        for (auto it = ofJoint.cbegin(); it != ofJoint.cend(); ++it) {
+            model.joints << it.key();
+            mesh.attributes << Attribute{weightPrefix + QString::number(it.key()), AttributeOn::Point, AttributeType::Number, it.value()};
+        }
+    }
     // A corner only of faces left out belongs to none.
     mesh = withoutUnusedVertices(mesh);
     if (!mesh.isEmpty()) {
@@ -1157,6 +1244,64 @@ bool Reader::local(const QJsonObject &node, const QString &where, Place *place, 
 // Puts every node under the ones given in the world, and order in the order
 // they are met. glTF's nodes make trees, so meeting one twice is a loop or a
 // node with two parents.
+// A node with EXT_mesh_gpu_instancing shows its mesh many times, each at a place
+// of its own below the node's. Blender writes one for what an empty holds many
+// of. Each becomes a node of its own.
+bool Reader::spreadInstances() {
+    const qsizetype count = m_nodes.size();
+    for (int i = 0; i < count; ++i) {
+        QJsonObject node = m_nodes[i].toObject();
+        const QJsonObject places = node.value("extensions").toObject().value("EXT_mesh_gpu_instancing").toObject().value("attributes").toObject();
+        if (places.isEmpty() || !node.contains("mesh") || node.contains("skin"))
+            continue;
+        const QString where = QString("its node %1's instances").arg(i);
+        struct Part {
+            const char *key, *type, *field;
+            const Accessor *values = nullptr;
+        };
+        Part parts[] = {{"TRANSLATION", "VEC3", "translation"}, {"ROTATION", "VEC4", "rotation"}, {"SCALE", "VEC3", "scale"}};
+        qint64 copies = -1;
+        for (Part &part : parts) {
+            int at = -1;
+            if (!place(places, part.key, m_accessors, &at, where))
+                return false;
+            if (at < 0)
+                continue;
+            if (!accessor(at, part.type, &part.values))
+                return false;
+            if (copies >= 0 && part.values->count != copies)
+                return refuse(where + " have more of one part than of another.");
+            copies = part.values->count;
+        }
+        if (copies < 0)
+            continue;
+        if (copies > maxNodes - m_nodes.size())
+            return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
+        if (!spend(copies))
+            return false;
+        QJsonArray children = node.value("children").toArray();
+        for (qint64 copy = 0; copy < copies; ++copy) {
+            QJsonObject one{{"mesh", node.value("mesh")}};
+            if (const QString name = node.value("name").toString(); !name.isEmpty())
+                one.insert("name", copies == 1 ? name : QString("%1 %2").arg(name).arg(copy + 1));
+            for (const Part &part : parts) {
+                if (!part.values)
+                    continue;
+                QJsonArray numbers;
+                for (int c = 0; c < (qstrcmp(part.type, "VEC4") == 0 ? 4 : 3); ++c)
+                    numbers << part.values->part(copy, c);
+                one.insert(QLatin1StringView(part.field), numbers);
+            }
+            children << int(m_nodes.size());
+            m_nodes << one;
+        }
+        node.remove("mesh");
+        node.insert("children", children);
+        m_nodes[i] = node;
+    }
+    return true;
+}
+
 bool Reader::placeNodes(QVector<int> *order) {
     struct Waiting {
         int node;
@@ -1229,6 +1374,126 @@ bool Reader::skinPlace(int skin, Place *out) {
     return true;
 }
 
+// The joints of every skin a mesh is seen with, as they stood when it was bound.
+// That is how it is at rest here, whatever pose the file's nodes are in.
+bool Reader::findBones(const QVector<int> &order) {
+    QHash<int, Place> bound;
+    for (int index : order) {
+        const QJsonObject node = m_nodes[index].toObject();
+        const double at = node.value("skin").toDouble(-1);
+        if (!node.contains("mesh") || !(at >= 0 && at < double(m_skins.size())))
+            continue;
+        const QJsonObject skin = m_skins[int(at)].toObject();
+        Place mesh;
+        if (!skinPlace(int(at), &mesh))
+            return false;
+        const QJsonArray joints = skin.value("joints").toArray();
+        const double inverse = skin.value("inverseBindMatrices").toDouble(-1);
+        const Accessor *matrices = nullptr;
+        if (inverse >= 0 && !isCompressed(int(inverse)) && !accessor(int(inverse), "MAT4", &matrices))
+            return false;
+        for (qsizetype i = 0; i < joints.size(); ++i) {
+            const int joint = joints[i].toInt(-1);
+            if (!m_places.contains(joint) || bound.contains(joint))
+                continue;
+            Place place = m_places.value(joint);
+            if (matrices && i < matrices->count) {
+                QMatrix4x4 bind;
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        bind(r, c) = float(matrices->part(i, 4 * c + r));
+                bool invertible = false;
+                const QMatrix4x4 back = bind.inverted(&invertible);
+                Place own;
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 3; ++c)
+                        own.m[r][c] = back(r, c);
+                    own.at[r] = back(r, 3);
+                }
+                if (invertible)
+                    place = mesh * own;
+            }
+            if (!place.isWithinReach())
+                return refuse(QString("its node %1 is too far away or too large.").arg(joint));
+            bound.insert(joint, place);
+        }
+    }
+    if (bound.isEmpty())
+        return true;
+
+    // Those that hang from each, through whatever nodes lie between.
+    QHash<int, int> above;
+    QHash<int, QVector<int>> below;
+    for (int index : order) {
+        const int from = bound.contains(index) ? index : above.value(index, -1);
+        for (const QJsonValue &child : m_nodes[index].toObject().value("children").toArray())
+            above.insert(child.toInt(-1), from);
+        if (bound.contains(index) && above.value(index, -1) >= 0)
+            below[above.value(index)] << index;
+    }
+    // glTF doesn't say which way a bone points or how long it is. Where a joint's own Y
+    // leads to one that hangs from it, as from Blender, that is it. Any
+    // other is turned to point there: how a bone is turned at rest is nothing to the mesh.
+    QSet<QString> names;
+    for (int index : order) {
+        if (!bound.contains(index))
+            continue;
+        const Place &place = bound[index];
+        Joint joint;
+        joint.key = freshId();
+        joint.position = positionOf(place);
+        QVector3D scale;
+        Place square = place;
+        const bool whole = split(square, {1, 1, 1}, &joint.rotation, &scale);
+        const QVector3D along = QVector3D(float(place.m[0][1]), float(place.m[1][1]), float(place.m[2][1])).normalized();
+        QVector3D way;
+        for (int child : below.value(index)) {
+            const QVector3D to = positionOf(bound[child]) - joint.position;
+            if (to.length() >= minBoneLength && (way.isNull() || QVector3D::dotProduct(to.normalized(), along) > QVector3D::dotProduct(way.normalized(), along)))
+                way = to;
+        }
+        const Joint parent = m_joints.value(above.value(index, -1));
+        const bool leaf = way.isNull();
+        if (leaf) {
+            // The last of a finger goes on as the one before it.
+            const QVector3D from = parent.key.isEmpty() ? QVector3D() : joint.position - parent.position;
+            const QVector3D before = parent.key.isEmpty() ? along : QQuaternion::fromEulerAngles(parent.rotation).rotatedVector({0, 1, 0});
+            way = before * (from.isNull() ? 0.1f : from.length() / 2);
+        }
+        joint.length = way.length();
+        if (!whole || QVector3D::dotProduct(way.normalized(), along) < (leaf ? 0.5f : 0.98f))
+            joint.rotation = boneRotation(way);
+        const QJsonObject node = m_nodes[index].toObject();
+        // One of our own says how long it is.
+        if (const double length = node.value("extras").toObject().value("omablend").toObject().value("length").toDouble();
+            whole && length >= minBoneLength && length <= maxBoneLength) {
+            split(square, {1, 1, 1}, &joint.rotation, &scale);
+            joint.length = float(length);
+        }
+        joint.length = std::clamp(joint.length, minBoneLength, maxBoneLength);
+        // The weights are named for their bone, so no two may have one name.
+        const QString name = node.value("name").toString().trimmed().left(60);
+        joint.name = name.isEmpty() ? QStringLiteral("Bone") : name;
+        for (int i = 2; names.contains(joint.name); ++i)
+            joint.name = QString("%1 %2").arg(name.isEmpty() ? QStringLiteral("Bone") : name).arg(i);
+        names << joint.name;
+        m_joints.insert(index, joint);
+    }
+    return true;
+}
+
+void Reader::addBone(int index, const QString &) {
+    const Joint joint = m_joints.value(index);
+    SceneObject object;
+    object.kind = boneKind;
+    object.key = joint.key;
+    object.name = joint.name;
+    object.position = joint.position;
+    object.rotation = joint.rotation;
+    object.length = joint.length;
+    objects << object;
+}
+
 bool Reader::addMesh(int index, const QString &where) {
     const QJsonObject node = m_nodes[index].toObject();
     int mesh = -1, skin = -1;
@@ -1236,7 +1501,6 @@ bool Reader::addMesh(int index, const QString &where) {
         return false;
     Place at = m_places.value(index);
     if (skin >= 0) {
-        m_left.skins = true;
         if (!skinPlace(skin, &at))
             return false;
     }
@@ -1260,6 +1524,31 @@ bool Reader::addMesh(int index, const QString &where) {
         return tooManyFaces();
     SceneObject object = model->object;
     object.kind = importedKind;
+    // The weights are told which bones they are of, or go where there are none.
+    Modifier bends;
+    bends.type = Modifier::Skin;
+    const QJsonArray joints = skin < 0 ? QJsonArray() : m_skins[skin].toObject().value("joints").toArray();
+    for (int number : model->joints) {
+        const QString was = weightPrefix + QString::number(number);
+        const auto found = std::find_if(object.mesh.attributes.begin(), object.mesh.attributes.end(), [&](const Attribute &one) { return one.name == was; });
+        const auto joint = number < joints.size() ? m_joints.constFind(joints[number].toInt(-1)) : m_joints.cend();
+        if (found == object.mesh.attributes.end())
+            continue;
+        if (joint == m_joints.cend()) {
+            object.mesh.attributes.erase(found);
+            continue;
+        }
+        // Told apart from the numbers still to come, whatever the bone is called.
+        found->name = QChar(1) + weightPrefix + joint->name;
+        bends.bones << SkinBone{joint->key, weightPrefix + joint->name};
+    }
+    for (Attribute &one : object.mesh.attributes)
+        if (one.name.startsWith(QChar(1)))
+            one.name.remove(0, 1);
+    if (!bends.bones.isEmpty())
+        object.modifiers << bends;
+    else if (skin >= 0)
+        m_left.skins = true;
     object.name = name;
     object.position = positionOf(at);
     if (whole) {
@@ -1357,7 +1646,9 @@ QStringList Reader::leftOut() const {
     if (m_left.colors)
         out << "Vertex colours were left out.";
     if (m_left.skins)
-        out << "Skins were left out; skinned meshes stand unbent.";
+        out << "Skins that hold nothing were left out; their meshes follow no bones.";
+    if (m_left.weights)
+        out << "Some of the weights of skins couldn't be read and were left out.";
     if (m_left.morphs)
         out << "Morph targets were left out; shapes are as they are without them.";
     if (m_left.animation)

@@ -152,6 +152,16 @@ void Backend::setSpotAngle(const QList<int> &ids, double degrees) {
     });
 }
 
+void Backend::setBoneLength(const QList<int> &ids, double length) {
+    editObjects(ids, length, [](SceneObject &object, const SceneObject &, double value, int) {
+        const float clamped = qBound(minBoneLength, float(value), maxBoneLength);
+        if (!object.isBone() || object.length == clamped)
+            return false;
+        object.length = clamped;
+        return true;
+    });
+}
+
 namespace {
 // Puts one of an area light's measures into it, and says if that changes it.
 bool putSize(SceneObject *object, float LightPanel::*side, double value) {

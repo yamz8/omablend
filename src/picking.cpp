@@ -103,7 +103,7 @@ SceneObject carried(const SceneObject &start, const SceneObject &before, const S
     // Moving and turning keep every length, so the scale stays as it was
     // unless the ancestor's own scale changed. A light or a camera keeps its
     // own scale whatever happens.
-    if (scaled && start.hasMesh()) {
+    if (scaled && start.hasScale()) {
         QVector3D stretched = start.scale;
         for (int i = 0; i < 3; ++i) {
             QVector3D axis;
@@ -222,11 +222,16 @@ QMatrix4x4 gizmoTransform(const SceneObject &object, const OrbitCamera &camera) 
     QMatrix4x4 matrix;
     matrix.translate(object.position);
     matrix.rotate(QQuaternion::fromEulerAngles(object.rotation));
-    matrix.scale(float(gizmoScale(object.kind, camera.unitsPerPixel(object.position))));
+    if (object.isBone())
+        matrix.scale(object.scale * object.length); // As large as it is.
+    else
+        matrix.scale(float(gizmoScale(object.kind, camera.unitsPerPixel(object.position))));
     return matrix;
 }
 
 namespace {
+// As SceneGizmos.qml draws them: this much of the way to the eye.
+constexpr float boneLift = 0.5f;
 double distanceToSegment(const QPointF &p, const QPointF &a, const QPointF &b);
 bool segmentCrossesRect(const QPointF &a, const QPointF &b, const QRectF &rect);
 
@@ -273,7 +278,8 @@ int pickObject(const QVector<SceneObject> &objects, const OrbitCamera &camera, c
     for (const SceneObject &object : objects) {
         if (!gizmoUnder(object, camera, pixel, aspect))
             continue;
-        const float distance = (object.position - camera.position()).length();
+        // A bone is inside what it shapes, and drawn in front of it.
+        const float distance = (object.position - camera.position()).length() * (object.isBone() ? 1 - boneLift : 1);
         if (nearest < 0 || distance < nearest)
             nearest = distance, picked = object.id;
     }

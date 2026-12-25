@@ -12,6 +12,7 @@
 //   "within": [0, 90, 0],
 //   "follow": {"path": "<id>", "behind": "<id>", "gap": 2, "offset": [0, 0.1, 0],
 //              "face": false, "turn": [0, 90, 0]},
+//   "reach": {"target": "<id>", "pole": "<id>", "bones": 3, "stretch": true, "turn": true},
 //   "along": 3.5
 //
 // A formula is text, and what it comes to isn't written.
@@ -34,6 +35,16 @@ void rigToJson(const Rig &rig, QJsonObject *entry) {
         entry->insert("within", toArray(rig.within));
     if (rig.along != 0)
         entry->insert("along", rig.along);
+    if (rig.reach.isSet()) {
+        QJsonObject reach{{"target", rig.reach.target}, {"bones", rig.reach.bones}};
+        if (!rig.reach.pole.isEmpty())
+            reach.insert("pole", rig.reach.pole);
+        if (rig.reach.stretch)
+            reach.insert("stretch", true);
+        if (rig.reach.turn)
+            reach.insert("turn", true);
+        entry->insert("reach", reach);
+    }
     if (!rig.follow.isSet())
         return;
     QJsonObject follow{{"path", rig.follow.path}};
@@ -82,6 +93,23 @@ bool rigFromJson(const QJsonObject &entry, Rig *rig, QString *field) {
     if (entry.contains("along") && (!entry.value("along").isDouble() || std::abs(entry.value("along").toDouble()) > maxAlong))
         return bad("along");
     rig->along = entry.value("along").toDouble();
+    if (entry.contains("reach")) {
+        const QJsonObject reach = entry.value("reach").toObject();
+        rig->reach.target = reach.value("target").toString();
+        rig->reach.pole = reach.value("pole").toString();
+        rig->reach.bones = reach.value("bones").toInt();
+        rig->reach.stretch = reach.value("stretch").toBool();
+        rig->reach.turn = reach.value("turn").toBool();
+        if (rig->reach.target.isEmpty())
+            return bad("reach.target");
+        if (reach.contains("pole") && rig->reach.pole.isEmpty())
+            return bad("reach.pole");
+        if (rig->reach.bones < 1 || rig->reach.bones > maxReachBones)
+            return bad("reach.bones");
+        for (const char *name : {"stretch", "turn"})
+            if (reach.contains(name) && !reach.value(name).isBool())
+                return bad(QString("reach.") + name);
+    }
     if (!entry.contains("follow"))
         return true;
     const QJsonObject follow = entry.value("follow").toObject();

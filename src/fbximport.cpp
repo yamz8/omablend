@@ -82,21 +82,6 @@ Place lightTurn() {
     return turn;
 }
 
-// Whether an image is a normal map: mostly the blue of a surface that faces
-// straight out. FBX has one slot that tools put both kinds of bumps into.
-bool looksLikeNormals(const QImage &pixels) {
-    const QImage small = pixels.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                             .convertToFormat(QImage::Format_RGB32);
-    qint64 red = 0, green = 0, blue = 0;
-    for (int y = 0; y < small.height(); ++y) {
-        const QRgb *line = reinterpret_cast<const QRgb *>(small.constScanLine(y));
-        for (int x = 0; x < small.width(); ++x)
-            red += qRed(line[x]), green += qGreen(line[x]), blue += qBlue(line[x]);
-    }
-    const double count = std::max(1, small.width() * small.height());
-    return blue / count > 180 && std::abs(red / count - 128) < 40 && std::abs(green / count - 128) < 40;
-}
-
 // Which of a mesh's texture coordinates an image lies by, and how it is moved
 // there.
 struct Laying {
@@ -116,6 +101,23 @@ struct Laying {
         *v = m[1][0] * x + m[1][1] * y + m[1][2];
     }
 };
+
+// How Blender's exporter means what it writes of a moved image. The numbers are
+// those of its Mapping node, which stretches, then turns, then moves; FBX has it
+// the other way about and in degrees, where Blender writes radians.
+void blenderLaying(const ufbx_props *props, Laying *laying) {
+    const ufbx_vec3 none = {{{0, 0, 0}}}, one = {{{1, 1, 1}}};
+    const ufbx_vec3 move = ufbx_find_vec3(props, "Translation", none), turn = ufbx_find_vec3(props, "Rotation", none),
+                    size = ufbx_find_vec3(props, "Scaling", one);
+    // What it writes for a stretch of nothing is 1, so 0 isn't one of its own.
+    const double u = size.x != 0 ? 1 / size.x : 1, v = size.y != 0 ? 1 / size.y : 1;
+    const double sine = std::sin(-turn.z), cosine = std::cos(-turn.z);
+    const double rows[6] = {cosine * u, -sine * v, move.x, sine * u, cosine * v, move.y};
+    if (std::all_of(rows, rows + 6, [](double part) { return std::abs(part) <= farthest; })) {
+        laying->moved = true;
+        std::copy(rows, rows + 6, &laying->m[0][0]);
+    }
+}
 
 struct Surface {
     QColor color;
@@ -182,6 +184,7 @@ private:
     qint64 m_elements = 0;
     qint64 m_facesRead = 0;
     qint64 m_facesPlaced = 0;
+    bool m_blender = false; // Whether Blender's own exporter wrote it.
     double m_inShapes = 1; // How much of the unit goes into the shapes.
     // This hands out its entries, which adding another never moves.
     std::unordered_map<const ufbx_material *, Surface> m_surfaces;
@@ -195,7 +198,7 @@ private:
         QStringList crowded; // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
         bool colors = false, skins = false, morphs = false, animation = false, lines = false, curves = false,
-             orthographic = false, areas = false, levels = false, groups = false, subdivision = false;
+             orthographic = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
     } m_left;
 };
 
@@ -257,6 +260,7 @@ bool Reader::read(const QString &path) {
     }
     if (m_scene->nodes.count > maxNodes)
         return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
+    m_blender = m_scene->metadata.exporter == UFBX_EXPORTER_BLENDER_BINARY;
     m_left.animation = m_scene->anim_curves.count > 0;
     settleUnit();
 
@@ -560,7 +564,16 @@ void Reader::addCamera(const ufbx_node *node, int above) {
     object.parent = above;
     object.position = positionOf(place);
     object.rotation = facing(place);
-    const double angle = within(camera->field_of_view_deg.y, minFieldOfView, maxFieldOfView, object.fieldOfView);
+    double degrees = camera->field_of_view_deg.y;
+    if (m_blender && camera->focal_length_mm > 0) {
+        // Blender says every camera's film goes by the picture's width. Unless it
+        // is told otherwise it is the longer side that does, which in a tall
+        // picture is the height. The file doesn't tell which it was.
+        if (camera->aspect_ratio < 1)
+            degrees = qRadiansToDegrees(2 * std::atan(camera->film_size_inch.x * 25.4 / 2 / camera->focal_length_mm));
+        m_left.fits = true;
+    }
+    const double angle = within(degrees, minFieldOfView, maxFieldOfView, object.fieldOfView);
     object.fieldOfView = float(std::round(angle * 1e4) / 1e4);
     objects << object;
 }
@@ -675,6 +688,8 @@ Picture Reader::picture(const ufbx_texture *texture, Surface *surface, bool *lai
             std::copy(&rows[0][0], &rows[0][0] + 6, &laying.m[0][0]);
         }
     }
+    if (m_blender && texture->has_uv_transform)
+        blenderLaying(&texture->props, &laying);
     laying.repeats[0] = texture->wrap_u == UFBX_WRAP_REPEAT;
     laying.repeats[1] = texture->wrap_v == UFBX_WRAP_REPEAT;
     if (*laid && !laying.isLike(surface->laying)) {
@@ -940,6 +955,10 @@ QStringList Reader::leftOut() const {
         out << "Orthographic and stereo cameras were left out.";
     if (m_left.areas)
         out << "Area and volume lights were left out.";
+    if (m_left.fits)
+        out << "Blender's FBX doesn't say which side of the picture a camera's sensor is fitted to, so one that isn't on Auto may see more or less than it did.";
+    if (m_blender)
+        out << "Blender's FBX names only objects disabled in viewports as hidden, so ones hidden with H or in renders alone are visible.";
     if (!m_intensities.isEmpty())
         out << "Lights were given Omablend's own strengths, in the file's proportions.";
     return out;

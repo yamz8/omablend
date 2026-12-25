@@ -215,6 +215,7 @@ private slots:
     void imagesAreNeverMirrored();
     void wrapsMeetAtTheirSeam();
     void untexturedGeometryIsUnchanged();
+    void coordinatesFarApartGiveNumbers();
     void builtinsTileAndHaveTheirMaps();
     void builtinsAreCachedOnDisk();
     void sceneImageTextureLoads();
@@ -611,6 +612,19 @@ void TextureTests::untexturedGeometryIsUnchanged() {
     }
 }
 
+void TextureTests::coordinatesFarApartGiveNumbers() {
+    // As files from elsewhere may have them: their area is too large to count.
+    const PolyMesh mesh = makePrimitive("plane");
+    const QVector<QVector2D> corners{{2e30f, 1e30f}, {1e30f, 2e30f}, {3e30f, 3e30f}, {0, 0}};
+    QVector<QVector<QVector2D>> uvs;
+    for (const auto &face : mesh.faces)
+        uvs << corners.first(face.size());
+    const Mesh drawn = triangulate(mesh, Shading::Auto, uvs);
+    QVERIFY(!drawn.tangents.isEmpty());
+    for (const QVector3D &v : drawn.tangents + drawn.binormals)
+        QVERIFY(std::abs(v.length() - 1) < 1e-3f);
+}
+
 void TextureTests::builtinsTileAndHaveTheirMaps() {
     const QStringList names = builtinimages::names();
     QCOMPARE(names, (QStringList{"wood", "planks", "brick", "tile", "concrete", "fabric", "checker"}));
@@ -742,9 +756,11 @@ void TextureTests::editSetsAndRemovesTextures() {
     QCOMPARE(backend.storedObjects()[0].material.texture.rotation, 90.0f);
     QCOMPARE(backend.storedObjects()[1].material.texture.image, QString("builtin:wood"));
     // The reference lists the field and the builtins.
-    QVERIFY(opsReference().contains("texture"));
+    QString none;
+    const QString all = opsReference({"all"}, &none);
+    QVERIFY(all.contains("texture"));
     for (const QString &name : builtinimages::names())
-        QVERIFY(opsReference().contains("builtin:" + name));
+        QVERIFY(all.contains("builtin:" + name));
 }
 
 void TextureTests::describeAndCheckSayWhatEachHas() {

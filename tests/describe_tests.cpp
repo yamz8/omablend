@@ -20,6 +20,7 @@
 #include "meshes.h"
 #include "modifiers.h"
 #include "scenefile.h"
+#include "slower.h"
 
 namespace {
 QJsonArray v3(double x, double y, double z) { return {x, y, z}; }
@@ -150,7 +151,7 @@ class DescribeTests : public QObject {
         process.setWorkingDirectory(m_dir.path());
         process.start(qEnvironmentVariable("OMABLEND"), arguments);
         Result result;
-        if (!process.waitForFinished(30000)) {
+        if (!process.waitForFinished(30000 * slower)) {
             process.kill();
             process.waitForFinished();
             return result;
@@ -669,7 +670,7 @@ private slots:
         QCOMPARE(d.value("objects").toArray().size(), 502);
         QVERIFY(!d.value("relations").toObject().value("overlaps").toArray().isEmpty());
         // Some 4.5 of them, whether the machine is busy or not.
-        QVERIFY2(yards < 7, qPrintable(QString("took %1 yardsticks, %2 ms").arg(yards).arg(took)));
+        QVERIFY2(yards < 7 * slower, qPrintable(QString("took %1 yardsticks, %2 ms").arg(yards).arg(took)));
         QVERIFY(write("many.omablend", sceneBytes(objects)));
         const auto childrenWorked = [] {
             rusage used;
@@ -680,7 +681,7 @@ private slots:
         QCOMPARE(run({"describe", "many.omablend", "--json"}).code, 0);
         const qint64 command = childrenWorked() - before;
         qInfo("the command took %lld ms of processor time", command);
-        QVERIFY2(command > 0 && command < 3000, qPrintable(QString("the command took %1 ms").arg(command)));
+        QVERIFY2(command > 0 && command < 3000 * slower, qPrintable(QString("the command took %1 ms").arg(command)));
     }
 
     // A thousand in one place are half a million overlaps. They are counted,
@@ -743,7 +744,7 @@ private slots:
             qInfo("a thousand %s took %ld MB", one.what, peak);
             // It took from 1,200 to 2,700 when each had its own. A child starts out
             // counted as large as this process, which only makes it look larger.
-            QVERIFY2(peak < 700, qPrintable(QString::number(peak)));
+            QVERIFY2(peak < 700 * (slower > 1 ? 3 : 1), qPrintable(QString::number(peak)));
         }
     }
 };

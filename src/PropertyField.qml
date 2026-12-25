@@ -17,6 +17,10 @@ TextField {
     // in the list or the viewport can move the selection while the field
     // still has it, and the edit belongs to the object it started on.
     property int editId: -1
+    // What of it the field edits, for one whose place on the panel can come to
+    // stand for something else while it is typed in; taken at the same time.
+    property var subject
+    property var editSubject
     // Every object selected then, for a field that edits them all.
     property var editIds: []
     // The text when editing started. Only a text the user changed commits, so
@@ -45,6 +49,10 @@ TextField {
     color: formula !== "" ? theme.accent : theme.foreground
     selectionColor: theme.accent
     selectedTextColor: theme.accentForeground
+    // Shown while it is empty and nobody types: Material would lift its own
+    // placeholder onto the border of a field this low.
+    property string emptyText
+    placeholderText: text === "" && !activeFocus ? emptyText : ""
     placeholderTextColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.5)
 
     // A compact box of its own: Material's field is 56 pixels tall, and the
@@ -62,6 +70,7 @@ TextField {
     onActiveFocusChanged: {
         if (activeFocus) {
             editId = backend.selectedId
+            editSubject = subject
             // A copy, so it stays the selection editing began with.
             editIds = Array.from(backend.selectedIds)
             if (formula !== "")

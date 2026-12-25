@@ -1,0 +1,709 @@
+// The window as a person has it before them: what the viewport draws, on the
+// graphics card where there is one; the recipe board while others change the
+// same recipe; and the panel at its smallest and with thousands of objects.
+
+#include "flow.h"
+
+#include <QOpenGLContext>
+#include <QElapsedTimer>
+#include <QQuickItemGrabResult>
+
+#include "builtinrecipes.h"
+#include "gpu.h"
+#include "offscreenrender.h"
+#include "recipe.h"
+#include "sceneops.h"
+#include "viewportgeometry.h"
+#include "windowmemory.h"
+
+namespace {
+// Where to leave the pictures compared, for looking at them.
+QString s_out;
+bool s_draws = false;
+}
+
+namespace {
+// A flight of stairs on the board, with the keyboard there.
+bool openBoard(Flow &w) {
+    w.window->resize(1100, 900);
+    w.backend.addBuiltinRecipe(w.backend.add("cube", {0, 0.5f, 0}), "stairs");
+    QTest::qWait(50);
+    w.key(Qt::Key_N);
+    QTest::qWait(50);
+    return w.item("recipeBoard")->isVisible() && w.item("recipeBoardCanvas")->hasActiveFocus();
+}
+} // namespace
+
+class WindowTests : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        s_out = qEnvironmentVariable("WINDOW_OUT");
+    }
+
+    // The keys on Ctrl go on working with the keyboard on the board.
+    void undoAndSaveReachTheBoard() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(openBoard(w));
+        const auto nodes = [&] { return w.backend.storedObjects().last().modifiers[0].recipe->nodes.size(); };
+        w.item("recipeBoard")->setProperty("chosen", "treads");
+        const auto before = nodes();
+        w.key(Qt::Key_Delete);
+        QCOMPARE(nodes(), before - 1);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(nodes(), before);
+        w.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(nodes(), before - 1);
+        w.key(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(w.picker.asked, QStringList{"save"});
+        w.picker.dismiss();
+        QVERIFY(w.clean());
+    }
+
+    // Another object selected while a node's number is typed: it goes to the
+    // recipe it was typed for, though the other has a node of that name too.
+    void aNumberGoesToTheRecipeItWasTypedFor() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(openBoard(w));
+        const int a = w.backend.selectedId(), b = w.backend.add("cube", {3, 0.5f, 0});
+        QJsonObject other = w.backend.storedObjects()[0].modifiers[0].recipe->toJson();
+        other.insert("name", "Other");
+        QString why;
+        w.backend.addRecipe(b, Recipe::read(other, &why));
+        w.backend.select(a);
+        w.item("recipeBoard")->setProperty("chosen", "treads");
+        QTRY_VERIFY(w.item("recipeField_size_x"));
+        QTest::qWait(100);
+        // The keyboard brings it into view, below the others as it is.
+        auto *field = w.item("recipeField_size_x");
+        field->forceActiveFocus();
+        QVERIFY(field->hasActiveFocus());
+        auto *sheet = w.item("recipeBoardSheet");
+        const double top = field->mapToItem(sheet, QPointF()).y();
+        QVERIFY2(top >= 0 && top + field->height() <= sheet->height(), qPrintable(QString::number(top)));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("7");
+        w.backend.select(b);
+        const auto size = [&](int row) { return w.backend.storedObjects()[row].modifiers[0].recipe->node("treads")->written.value("size").toArray(); };
+        QCOMPARE(size(0)[0].toDouble(), 7.0);
+        QCOMPARE(size(1), other.value("nodes").toObject().value("treads").toObject().value("size").toArray());
+        QVERIFY(w.clean());
+    }
+
+    void theBoardFollowsWhatOthersDoToTheRecipe() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(openBoard(w));
+        const int cube = w.backend.selectedId();
+        auto *board = w.item("recipeBoard");
+        board->setProperty("chosen", "slab");
+        QTRY_VERIFY(w.item("recipeField_at_x"));
+        QTest::qWait(100);
+        w.click(w.item("recipeField_at_x"));
+        w.type("5");
+        // The node goes while a number of it is typed.
+        QVERIFY(w.backend.changeRecipe(cube, 0, {{"do", "rename"}, {"node", "slab"}, {"to", "board"}}).value("trouble").toString().isEmpty());
+        QTest::qWait(50);
+        QCOMPARE(board->property("chosen").toString(), QString());
+        QVERIFY(w.item("recipeNode_board"));
+        // Another recipe altogether, then none, then all of it taken back.
+        w.backend.setRecipe(cube, 0, builtinrecipes::named("gear"));
+        QTRY_COMPARE(w.text("recipeBoardName"), builtinrecipes::named("gear")->name);
+        w.backend.removeModifier(cube, 0);
+        QTRY_VERIFY(!board->property("any").toBool());
+        QVERIFY(!w.item("recipeNode_board"));
+        w.backend.undo();
+        w.backend.undo();
+        QTRY_VERIFY(w.item("recipeNode_board"));
+        w.backend.removeSelected();
+        QTRY_VERIFY(!board->property("any").toBool());
+        w.backend.newScene();
+        QTest::qWait(50);
+        QVERIFY(w.clean());
+    }
+
+    // Moving the object is no change of its recipe: the cards stay the same ones.
+    void theBoardIsLeftAloneWhileTheObjectMoves() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(openBoard(w));
+        QPointer<QQuickItem> card = w.item("recipeNode_slab");
+        QVERIFY(card);
+        w.backend.setTransform(w.backend.selectedId(), {2, 1, 0}, {}, {1, 1, 1});
+        QTest::qWait(50);
+        QVERIFY(card);
+        QCOMPARE(w.item("recipeNode_slab"), card.data());
+        QVERIFY(w.clean());
+    }
+
+    // The numbers of a transform go up and down with the arrows, as the help says.
+    void theArrowsNudgeATransform() {
+        Flow w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        const int start = undoSteps(w.backend);
+        QTest::qWait(50);
+        w.click(w.item("positionX"));
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Up);
+        w.key(Qt::Key_Down);
+        w.key(Qt::Key_Return);
+        QCOMPARE(position(w.backend, cube).x(), 0.1f);
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        QVERIFY(w.clean());
+    }
+
+    void theAddMenuFitsTheSmallestWindow() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->minimumSize());
+        QTest::qWait(50);
+        w.key(Qt::Key_Space);
+        QTRY_VERIFY(w.item("add_camera"));
+        QTest::qWait(300);
+        auto *last = w.item("add_camera");
+        QVERIFY(last->mapToScene({0, last->height()}).y() <= w.window->height());
+        QVERIFY(w.clean());
+    }
+
+    // As many nodes as a recipe can have: choosing one after another, and moving
+    // the object, take no notice of how many there are.
+    void aLargeRecipeAnswersAtOnce() {
+        const int count = Recipe::maxNodes - 1;
+        QJsonObject nodes;
+        QJsonArray of;
+        for (int i = 0; i < count; ++i) {
+            const QString name = QString("n%1").arg(i);
+            if (i % 5 == 0) {
+                nodes.insert(name, QJsonObject{{"node", "cube"}});
+                of << name;
+            } else {
+                nodes.insert(name, QJsonObject{{"node", "move"}, {"of", QString("n%1").arg(i - 1)}, {"by", QJsonArray{i, 0, 0}}});
+                of.last() = name;
+            }
+        }
+        nodes.insert("all", QJsonObject{{"node", "join"}, {"of", of}});
+        QString why;
+        const auto recipe = Recipe::read(QJsonObject{{"name", "Big"}, {"nodes", nodes}, {"result", "all"}}, &why);
+        QVERIFY2(recipe, qPrintable(why));
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1100, 900);
+        const int id = w.backend.add("cube", {0, 0.5f, 0});
+        w.backend.addRecipe(id, recipe);
+        QTest::qWait(50);
+        QElapsedTimer time;
+        time.start();
+        w.key(Qt::Key_N);
+        QTRY_VERIFY(w.item("recipeNode_all"));
+        const auto opened = time.restart();
+        for (int i = 0; i < 10; ++i) {
+            w.item("recipeBoard")->setProperty("chosen", QString("n%1").arg(i * 5 + 1));
+            QCoreApplication::processEvents();
+            QCOMPARE(w.text("recipeNodeName"), QString("n%1").arg(i * 5 + 1));
+        }
+        const auto chosen = time.restart();
+        for (int i = 0; i < 10; ++i) {
+            w.backend.setTransform(id, {float(i), 1, 0}, {}, {1, 1, 1});
+            QCoreApplication::processEvents();
+        }
+        const auto moved = time.restart();
+        qInfo() << "opened in" << opened << "ms, ten chosen in" << chosen << "ms, ten moves in" << moved << "ms";
+        // It was over five seconds, with every choice of every field made each time.
+        QVERIFY(chosen < 2000);
+        QVERIFY(w.clean());
+    }
+
+    void thousandsOfObjectsStayQuick() {
+        const int count = 5000;
+        Flow w;
+        QVERIFY(w.load());
+        QJsonArray objects;
+        const char *kinds[] = {"cube", "sphere", "cylinder", "torus", "cone"};
+        for (int i = 0; i < count; ++i)
+            objects << QJsonObject{{"name", QString("o%1").arg(i)}, {"kind", kinds[i % 5]}, {"position", QJsonArray{(i % 70) * 1.5, 0.5, (i / 70) * 1.5}},
+                                   {"rotation", QJsonArray{0, 0, 0}}, {"scale", QJsonArray{0.5, 0.5, 0.5}}, {"color", QColor::fromHsv(i % 360, 150, 200).name()}};
+        QVERIFY(write(w.path("many.omablend"), QJsonDocument(QJsonObject{{"format", "omablend"}, {"version", 2}, {"objects", objects}}).toJson()));
+        QVERIFY(w.backend.open(w.path("many.omablend")));
+        w.key(Qt::Key_Home);
+        w.window->grabWindow();
+        // From the key or the pointer until it is drawn, the slowest of three.
+        const auto slowest = [&](const char *what, const std::function<void()> &go) {
+            qint64 most = 0;
+            for (int i = 0; i < 3; ++i) {
+                QElapsedTimer time;
+                time.start();
+                go();
+                QCoreApplication::processEvents();
+                w.window->grabWindow();
+                most = std::max(most, time.elapsed());
+            }
+            qInfo() << what << most << "ms";
+            return most < 1500;
+        };
+        const auto id = [&](int row) { return w.backend.storedObjects()[row].id; };
+        w.backend.select(id(count / 2));
+        QVERIFY(slowest("select", [&] { w.key(Qt::Key_Down); }));
+        const int one = w.backend.selectedId();
+        const QVector3D from = position(w.backend, one);
+        QPoint at(300, 300);
+        const auto step = [&] { QTest::mouseMove(w.window, at += QPoint(9, 3)); };
+        step();
+        w.key(Qt::Key_G);
+        QVERIFY(slowest("drag one", step));
+        w.key(Qt::Key_Return);
+        QVERIFY(position(w.backend, one) != from);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(position(w.backend, one), from);
+        w.key(Qt::Key_A);
+        w.key(Qt::Key_G);
+        QVERIFY(slowest("drag all", step));
+        w.key(Qt::Key_Return);
+        QVERIFY(position(w.backend, id(7)) != QVector3D(7 * 1.5f, 0.5f, 0));
+        bool back = false;
+        QVERIFY(slowest("undo and redo all", [&] { (back = !back) ? w.backend.undo() : w.backend.redo(); }));
+        QCOMPARE(position(w.backend, id(7)), QVector3D(7 * 1.5f, 0.5f, 0));
+        QVERIFY(w.clean());
+    }
+
+    // Every field on the panel, whatever is selected: Escape takes back what was
+    // typed and gives the keyboard to the viewport, and what makes no sense never
+    // leaves a scene that can't be saved and opened again.
+    void fieldsBearWhatIsTyped_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *kind : {"cube", "stairs", "text", "curve", "point", "camera"})
+            QTest::newRow(kind) << kind;
+    }
+    void fieldsBearWhatIsTyped() {
+        QFETCH(QString, kind);
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1100, 1400);
+        const int id = w.backend.add(kind == "stairs" ? "cube" : kind, {0, 0.5f, 0});
+        QVERIFY(id >= 0);
+        if (kind == "stairs")
+            w.backend.addBuiltinRecipe(id, "stairs");
+        QTest::qWait(100);
+        const auto fields = [&] {
+            QList<QPointer<QQuickItem>> found;
+            const std::function<void(QQuickItem *)> look = [&](QQuickItem *from) {
+                if (from->property("startText").isValid() && from->isVisible() && from->isEnabled())
+                    found << from;
+                for (auto *child : from->childItems())
+                    look(child);
+            };
+            look(w.window->contentItem());
+            return found;
+        };
+        const int steps = undoSteps(w.backend);
+        const auto all = fields();
+        QVERIFY(all.size() >= 5);
+        for (const auto &field : all) {
+            QVERIFY(field);
+            const QString before = field->property("text").toString();
+            field->forceActiveFocus();
+            w.type("7x");
+            w.key(Qt::Key_Escape);
+            QVERIFY2(!field->hasActiveFocus(), qPrintable(field->objectName()));
+            QVERIFY2(w.viewport()->hasActiveFocus(), qPrintable(field->objectName()));
+            QCOMPARE(field->property("text").toString(), before);
+        }
+        QCOMPARE(undoSteps(w.backend), steps);
+        const auto count = all.size();
+        QStringList bad;
+        for (qsizetype i = 0; i < count; ++i)
+            for (const char *typed : {"nan", "inf", "-1e999", "1e300", "1e30", "-5", "=", "= 1 /", "", "a b"}) {
+                const auto now = fields();
+                if (i >= now.size())
+                    break;
+                const QString what = now[i]->objectName() + " given " + typed;
+                now[i]->forceActiveFocus();
+                w.key(Qt::Key_A, Qt::ControlModifier);
+                w.key(Qt::Key_Backspace);
+                w.type(typed);
+                w.key(Qt::Key_Return);
+                QCoreApplication::processEvents();
+                Backend again;
+                if (!w.backend.saveAs(w.path("typed.omablend")) || !again.open(w.path("typed.omablend")))
+                    bad << what + ": " + again.error();
+                else if (!again.saveAs(w.path("again.omablend")) || read(w.path("again.omablend")) != read(w.path("typed.omablend")))
+                    bad << what + ": another scene when opened";
+                else
+                    continue;
+                w.backend.undo();
+            }
+        QVERIFY2(bad.isEmpty(), qPrintable("\n" + bad.join('\n')));
+        QVERIFY(w.clean());
+    }
+
+    // Each button does what its key does, with a click and from the keyboard.
+    void theToolbarRunsTheKeys() {
+        Flow w;
+        QVERIFY(w.load());
+        w.click(w.item("toolAdd"));
+        QTRY_VERIFY(w.window->findChild<QObject *>("addMenu")->property("opened").toBool());
+        w.key(Qt::Key_1);
+        QTRY_COMPARE(w.backend.count(), 1);
+        QTRY_VERIFY(!w.window->findChild<QObject *>("addMenu")->property("visible").toBool());
+        const int cube = w.backend.selectedId();
+        const QVector3D from = position(w.backend, cube);
+        w.click(w.item("toolGrab"));
+        QCOMPARE(w.mode(), QString("grab"));
+        QVERIFY(w.item("toolGrab")->property("on").toBool());
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        QTest::mouseMove(w.window, w.center(w.viewport()) + QPoint(60, 0));
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.center(w.viewport()) + QPoint(60, 0));
+        QCOMPARE(w.mode(), QString());
+        QVERIFY(position(w.backend, cube) != from);
+        for (const auto &[tool, mode] : {std::pair{"toolRotate", "rotate"}, std::pair{"toolScale", "scale"}}) {
+            w.click(w.item(tool));
+            QCOMPARE(w.mode(), QString(mode));
+            w.key(Qt::Key_Escape);
+        }
+        w.click(w.item("toolEdit"));
+        QVERIFY(w.backend.editing());
+        QVERIFY(!w.item("toolAdd")->isEnabled());
+        w.click(w.item("toolEdit"));
+        QVERIFY(!w.backend.editing());
+        w.click(w.item("toolView_material"));
+        QCOMPARE(w.viewport()->property("viewMode").toString(), QString("material"));
+        QVERIFY(w.viewport()->hasActiveFocus());
+
+        // With the keyboard: along the buttons and back.
+        w.key(Qt::Key_F10);
+        QVERIFY(w.item("toolMenu")->hasActiveFocus());
+        w.key(Qt::Key_Right);
+        w.key(Qt::Key_Right);
+        QVERIFY(w.item("toolGrab")->hasActiveFocus());
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.mode(), QString("grab"));
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_F10);
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.viewport()->hasActiveFocus());
+
+        // Nothing selected leaves nothing to move.
+        w.key(Qt::Key_Escape);
+        QVERIFY(!w.item("toolGrab")->isEnabled());
+
+        // T puts it away, and the viewport has its room.
+        const double high = w.viewport()->height();
+        w.key(Qt::Key_T);
+        QTRY_VERIFY(w.viewport()->height() > high);
+        QVERIFY(!w.item("toolbar")->isVisible());
+        w.key(Qt::Key_F10);
+        QTRY_VERIFY(w.window->findChild<QObject *>("mainMenu")->property("opened").toBool());
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.window->findChild<QObject *>("mainMenu")->property("visible").toBool());
+        QTRY_VERIFY(w.viewport()->hasActiveFocus() && w.idle());
+        w.key(Qt::Key_T);
+        QVERIFY(w.item("toolbar")->isVisible());
+        QVERIFY(w.clean());
+    }
+
+    // The menu names each key as it is, and choosing runs it.
+    void theMenuRunsTheKeys() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(640, 460);
+        QTest::qWait(50);
+        w.backend.add("cube", {0, 0.5f, 0});
+        auto *menu = w.window->findChild<QObject *>("mainMenu");
+        const auto entries = menu->property("entries").toList();
+        int named = 0;
+        for (const QVariant &one : entries) {
+            const QVariantMap entry = one.toMap();
+            if (entry.isEmpty())
+                continue;
+            ++named;
+            auto *shortcut = entry.value("shortcut").value<QObject *>();
+            QVERIFY(shortcut);
+            QStringList sequences{QKeySequence(shortcut->property("sequence").toString()).toString()};
+            for (const QVariant &each : shortcut->property("sequences").toList())
+                for (const QKeySequence &bound : each.typeId() == QMetaType::Int ? QKeySequence::keyBindings(QKeySequence::StandardKey(each.toInt()))
+                                                                                 : QList{QKeySequence(each.toString())})
+                    sequences << bound.toString();
+            QVERIFY2(sequences.contains(entry.value("key").toString()), qPrintable(entry.value("name").toString() + sequences.join(' ')));
+        }
+        QCOMPARE(named, 12);
+        const auto open = [&] {
+            // Until it, or another menu, has faded it takes the clicks.
+            if (!QTest::qWaitFor([&] { return w.idle() && !menu->property("visible").toBool(); }))
+                return false;
+            w.click(w.item("toolMenu"));
+            return QTest::qWaitFor([&] { return menu->property("opened").toBool(); });
+        };
+        QVERIFY(open());
+        if (!s_out.isEmpty())
+            w.window->grabWindow().save(s_out + "/menu-640.png");
+        // All of it is in the smallest window.
+        auto *last = w.item("menu_?");
+        QVERIFY(last->mapToScene({0, last->height()}).y() <= w.window->height());
+        w.click(w.item("menu_Ctrl+Z"));
+        QTRY_COMPARE(w.backend.count(), 0);
+        QVERIFY(open());
+        w.click(w.item("menu_Ctrl+Shift+Z"));
+        QTRY_COMPARE(w.backend.count(), 1);
+        QVERIFY(open());
+        // New, Open, Import, Save, with the keyboard; what can't be done is passed by.
+        for (int i = 0; i < 3; ++i)
+            w.key(Qt::Key_Down);
+        w.key(Qt::Key_Return);
+        QTRY_COMPARE(w.picker.asked, QStringList{"save"});
+        w.picker.dismiss();
+        QVERIFY(open());
+        w.click(w.item("menu_Ctrl+E"));
+        QTRY_VERIFY(w.window->findChild<QObject *>("exportMenu")->property("opened").toBool());
+        // Its last format has a digit too, and the keyboard stays with it.
+        w.key(Qt::Key_5);
+        QTRY_COMPARE(w.picker.last(), QString("export"));
+        QVERIFY(w.picker.suggested.last().endsWith("usdz"));
+        w.picker.dismiss();
+        QTRY_VERIFY(w.idle());
+        QVERIFY(w.clean());
+    }
+
+    // In the smallest window the board and the properties are both there, and
+    // the board takes turns between its nodes and their fields.
+    void theBoardLeavesTheProperties() {
+        Flow w;
+        QVERIFY(w.load());
+        QVERIFY(openBoard(w));
+        auto *board = w.item("recipeBoard"), *properties = w.item("properties");
+        const auto beside = [&] {
+            return board->mapToScene({board->width(), 0}).x() <= properties->mapToScene({}).x() && properties->isVisible();
+        };
+        QVERIFY(beside());
+        w.window->resize(640, 460);
+        QTest::qWait(100);
+        QVERIFY(beside());
+        QVERIFY(w.viewport()->height() >= 90);
+        QVERIFY(properties->parentItem()->parentItem()->parentItem()->height() >= 90);
+        QVERIFY(board->property("narrow").toBool());
+        board->setProperty("chosen", "treads");
+        QVERIFY(!w.item("recipeBoardSheet")->isVisible());
+        w.key(Qt::Key_Return);
+        QVERIFY(w.item("recipeBoardSheet")->isVisible());
+        QVERIFY(!w.item("recipeBoardCanvas")->isVisible());
+        QVERIFY(w.item("recipeBoardBack")->hasActiveFocus());
+        w.item("recipeField_size_x")->forceActiveFocus();
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        if (!s_out.isEmpty())
+            w.window->grabWindow().save(s_out + "/fields-640.png");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.storedObjects()[0].modifiers[0].recipe->node("treads")->written.value("size").toArray()[0].toDouble(), 3.0);
+        QVERIFY(w.item("recipeBoardBack")->hasActiveFocus());
+        w.key(Qt::Key_Escape);
+        QVERIFY(w.item("recipeBoardCanvas")->hasActiveFocus());
+
+        // Higher by dragging its top, and by the keys; as high next time.
+        w.window->resize(1100, 900);
+        QTest::qWait(100);
+        const double high = board->height();
+        const QPoint grip = board->mapToScene({200, 1}).toPoint();
+        QTest::mousePress(w.window, Qt::LeftButton, {}, grip);
+        for (int i = 1; i <= 6; ++i)
+            QTest::mouseMove(w.window, grip - QPoint(0, 10 * i));
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, grip - QPoint(0, 60));
+        QTRY_VERIFY(std::abs(board->height() - high - 60) <= 2);
+        w.key(Qt::Key_Down, Qt::ControlModifier);
+        QTRY_VERIFY(std::abs(board->height() - high - 36) <= 2);
+        QCOMPARE(w.window->findChild<QObject *>("windowMemory")->property("boardHeight").toInt(), qRound(board->height()));
+        QVERIFY(w.clean());
+    }
+
+    // Eight small curves say little: the status line names the one pointed at, or
+    // the selected key's own.
+    void theEaseHasAName() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube", {0, 0.5f, 0});
+        w.key(Qt::Key_I);
+        QCOMPARE(w.text("statusQuiet"), QString());
+        const int frame = w.backend.currentFrame();
+        w.window->setProperty("keySelection", QVariantList{frame});
+        w.backend.setKeyEase({frame}, "linear");
+        QTRY_COMPARE_WITH_TIMEOUT(w.text("statusQuiet"), QString("Between keys: Linear"), 2000);
+        // A platform without a screen has no hovering unless asked for.
+        w.item("timelineEase-bounce")->setProperty("hoverEnabled", true);
+        QTest::mouseMove(w.window, w.center(w.item("timelineEase-bounce")));
+        QTRY_COMPARE(w.text("statusQuiet"), QString("Between keys: Bounce"));
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        QTRY_COMPARE(w.text("statusQuiet"), QString("Between keys: Linear"));
+        QVERIFY(w.clean());
+    }
+
+    // Each vertex's square is told how near its nearest neighbour is, so that it
+    // is drawn smaller where they are dense.
+    void editPointsKnowTheirRoom() {
+        Backend backend;
+        backend.add("cube");
+        const int cube = backend.selectedId();
+        EditOverlayGeometry wire;
+        wire.setPart("wire");
+        wire.setScene(&backend);
+        const auto rooms = [&] {
+            QSet<int> found;
+            const QByteArray data = wire.vertexData();
+            const auto *at = reinterpret_cast<const float *>(data.constData());
+            for (qsizetype i = 0; i + 8 <= data.size() / qsizetype(sizeof(float)); i += 8)
+                if (at[i + 6] >= 2)
+                    found << qRound(at[i + 7] * 1000);
+            return found;
+        };
+        backend.setEditing(true);
+        QCOMPARE(rooms(), QSet<int>{1000});
+        backend.selectAllElements();
+        backend.subdivideElements();
+        QCOMPARE(backend.get(cube).value("name").toString(), QString("Cube"));
+        QCOMPARE(rooms(), QSet<int>{500});
+    }
+
+    void theWindowRemembers() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("state/window.json");
+        WindowMemory::keepIn(file);
+        {
+            WindowMemory memory;
+            QVERIFY(memory.toolbar());
+            QCOMPARE(memory.boardHeight(), 0);
+            memory.setToolbar(false);
+            memory.setBoardHeight(320);
+        }
+        WindowMemory again;
+        QVERIFY(!again.toolbar());
+        QCOMPARE(again.boardHeight(), 320);
+        QVERIFY(write(file, "{ not json"));
+        WindowMemory broken;
+        QVERIFY(broken.toolbar());
+        WindowMemory::keepIn({});
+    }
+
+    // An empty scene has nothing to act on: every key is harmless there.
+    void keysInAnEmptySceneAreHarmless() {
+        Flow w;
+        QVERIFY(w.load());
+        for (const Qt::Key key : {Qt::Key_G, Qt::Key_R, Qt::Key_S, Qt::Key_X, Qt::Key_Delete, Qt::Key_Tab, Qt::Key_A, Qt::Key_H, Qt::Key_M, Qt::Key_K, Qt::Key_N,
+                                  Qt::Key_V, Qt::Key_B, Qt::Key_I, Qt::Key_P, Qt::Key_P, Qt::Key_Up, Qt::Key_Down, Qt::Key_F2, Qt::Key_Home, Qt::Key_Period, Qt::Key_0,
+                                  Qt::Key_1, Qt::Key_3, Qt::Key_7, Qt::Key_Escape}) {
+            w.key(key);
+            QTRY_VERIFY2(w.idle(), QKeySequence(key).toString().toUtf8());
+        }
+        for (const Qt::Key key : {Qt::Key_P, Qt::Key_Minus, Qt::Key_Z, Qt::Key_0})
+            w.key(key, Qt::ControlModifier);
+        QCOMPARE(w.backend.count(), 0);
+        QVERIFY(!w.backend.dirty());
+        QVERIFY(w.clean());
+    }
+
+    void everyKeyInTheHelpIsAShortcut() {
+        Flow w;
+        QVERIFY(w.load());
+        QSet<QString> live;
+        for (QObject *one : w.window->findChildren<QObject *>()) {
+            if (!QByteArrayView(one->metaObject()->className()).startsWith("QQuickShortcut"))
+                continue;
+            QVariantList all = one->property("sequences").toList();
+            all << one->property("sequence");
+            for (const QVariant &key : std::as_const(all)) {
+                const auto sequences = key.typeId() == QMetaType::Int ? QKeySequence::keyBindings(QKeySequence::StandardKey(key.toInt()))
+                                                                      : QList<QKeySequence>{QKeySequence(key.toString())};
+                for (const QKeySequence &sequence : sequences)
+                    live << sequence.toString();
+            }
+        }
+        int checked = 0;
+        for (const QVariant &group : w.window->findChild<QObject *>("help")->property("groups").toList())
+            for (const QVariant &line : group.toMap().value("keys").toList()) {
+                const QString keys = line.toMap().value("keys").toString();
+                static const QRegularExpression between(",? +"), mouse("click|drag|wheel|key", QRegularExpression::CaseInsensitiveOption);
+                if (keys.contains(mouse) || keys == "Ctrl" || keys.contains(QChar(0x2013)))
+                    continue; // The mouse's, one that is held, and a range.
+                for (QString key : keys.split(between, Qt::SkipEmptyParts)) {
+                    key.replace("↓", "Down").replace("↑", "Up").replace("←", "Left").replace("→", "Right");
+                    QVERIFY2(live.contains(QKeySequence(key).toString()), qPrintable(keys));
+                    ++checked;
+                }
+            }
+        QVERIFY(checked > 80);
+    }
+
+    // The material preview through the camera is what a render will be. The floor
+    // fills the picture, so neither the grid nor the background is in it. A render
+    // darkens creases, and the floor a little, which the view does without.
+    void theViewportDrawsWhatARenderDraws() {
+        if (!s_draws)
+            SKIP_WITHOUT_GPU("No GPU renderer here, so the viewport isn't drawn.");
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1240, 700);
+        QByteArray ops = "[{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [60, 1, 60], 'color': '#6f7f6a'},"
+                         "{'op': 'add', 'kind': 'cube', 'position': [-1.4, 0.5, 0], 'color': '#c04030'},"
+                         "{'op': 'add', 'kind': 'sphere', 'position': [0.4, 0.5, 0.4], 'color': '#3060c0', 'roughness': 0.3},"
+                         "{'op': 'add', 'kind': 'cylinder', 'position': [2, 0.5, -0.6], 'color': '#d0b040', 'metallic': 0.8},"
+                         "{'op': 'add', 'kind': 'sun', 'position': [4, 6, 3], 'rotation': [-55, 35, 0], 'strength': 2},"
+                         "{'op': 'add', 'kind': 'camera', 'position': [0, 6, 6], 'lookAt': [0, 0, 0]},"
+                         "{'op': 'scene', 'width': 960, 'height': 540}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        w.backend.select(-1);
+        w.key(Qt::Key_0);
+        QVERIFY(w.orbit()->lookingThrough());
+
+        SceneError::Kind problem = SceneError::None;
+        const QImage render = renderOffscreen(&w.backend, &problem, &error);
+        QVERIFY2(!render.isNull(), qPrintable(error));
+        const QRect frame = w.orbit()->property("frameRect").toRect();
+        // The mean difference of a channel, 0 to 255, over cells large enough that
+        // an edge a pixel off doesn't count, inside the frame's own line and words.
+        const auto apart = [&](const QString &mode) -> double {
+            w.viewport()->setProperty("viewMode", mode);
+            QTest::qWait(400);
+            // The viewport by itself, into a picture of its own: with Mesa's software
+            // driver a window without a screen comes out blank.
+            const auto grab = w.viewport()->grabToImage();
+            if (!grab || !QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000))
+                return 255.0;
+            const QImage view = grab->image().copy(frame);
+            const QSize cells(48, 27);
+            const QImage a = view.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+            const QImage b = render.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+            double sum = 0;
+            int count = 0;
+            for (int y = 3; y < cells.height() - 1; ++y)
+                for (int x = 1; x < cells.width() - 1; ++x, ++count) {
+                    const QColor one = a.pixelColor(x, y), other = b.pixelColor(x, y);
+                    sum += (std::abs(one.red() - other.red()) + std::abs(one.green() - other.green()) + std::abs(one.blue() - other.blue())) / 3.0;
+                }
+            if (!s_out.isEmpty()) {
+                view.save(s_out + "/view-" + mode + ".png");
+                render.save(s_out + "/render.png");
+            }
+            return sum / count;
+        };
+        const double material = apart("material"), solid = apart("solid");
+        QVERIFY2(material < 10, qPrintable(QString::number(material)));
+        QVERIFY2(solid > 3 * material, qPrintable(QString::number(solid)));
+        QVERIFY(w.clean());
+    }
+};
+
+// Its own, as Qt Quick has to be told what to draw with before the first window:
+// on the card, offscreen as everything here is, or else with its software
+// renderer, on which the 3D view is empty and the rest is as ever.
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
+    QOpenGLContext context;
+    s_draws = context.create();
+    qputenv("QT_QUICK_BACKEND", s_draws ? "rhi" : "software");
+    WindowTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "window_tests.moc"

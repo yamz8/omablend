@@ -329,6 +329,15 @@ private slots:
         QVERIFY(error.contains("top-down"));
         QVERIFY(PanoramaFile::readHdr("#?RADIANCE\n\n-Y 0 +X 2\n", &error).isNull());
         QVERIFY(PanoramaFile::readHdr("GIF89a", &error).isNull());
+        // Runs one after another each count for more, but the sixth isn't
+        // the second again.
+        const QByteArray pixel("\x80\x40\x20\x81", 4), none("\1\1\1\0", 4), one("\1\1\1\1", 4);
+        QVERIFY(!PanoramaFile::readHdr("#?RADIANCE\n\n-Y 1 +X 300\n" + pixel + none + one + pixel.repeated(43), &error).isNull());
+        QVERIFY(PanoramaFile::readHdr("#?RADIANCE\n\n-Y 1 +X 300\n" + pixel + none.repeated(5) + one + pixel.repeated(43), &error).isNull());
+        // A high one is halved too, or a few bytes could ask for gigabytes.
+        const Panorama high = PanoramaFile::readHdr("#?RADIANCE\n\n-Y 8192 +X 8\n" + pixel.repeated(8 * 8192), &error);
+        QCOMPARE(high.height, PanoramaFile::maxWidth);
+        QCOMPARE(high.width, 2);
         // A wide file is halved as it is read, keeping its mean.
         const Panorama wide = PanoramaFile::readHdr(
             hdrFile(PanoramaFile::maxWidth * 2, 4, [](int x, int) { return QVector3D(x % 2 ? 2 : 0, 1, 1); }, true),
@@ -590,7 +599,8 @@ private slots:
         QCOMPARE(backend->environment(), Environment());
         QVERIFY(backend->save());
         QVERIFY(!read(scene).contains("environment"));
-        QVERIFY(opsReference().contains("environment"));
+        QString none;
+        QVERIFY(opsReference({"scene"}, &none).contains("environment"));
     }
 
     // The window's way: each change a step, undone and redone.

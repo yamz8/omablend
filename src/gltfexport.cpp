@@ -15,6 +15,8 @@
 #include "gltflayers.h"
 #include "gltfnest.h"
 #include "gltfstage.h"
+#include "leftout.h"
+#include "picking.h"
 #include "likemeshes.h"
 #include "sceneimage.h"
 #include "textureexport.h"
@@ -84,6 +86,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     QJsonArray nodes, meshes, accessors, views, materials, roots, images, textures, lights, cameras;
     // One material for each distinct colour and material together.
     QHash<QString, int> materialOf;
+    const QVector<bool> animated = animatedRows(objects);
     bool emissiveStrength = false;
     bool glass = false;
     QJsonArray layerExtensions;
@@ -280,6 +283,65 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         return *found;
     };
 
+    // The nodes are the objects in their order, so a bone's row is its node's.
+    QHash<QString, int> boneNodes;
+    for (int row = 0; row < objects.size(); ++row)
+        if (objects[row].isBone() && objects[row].scale.x() != 0 && objects[row].scale.y() != 0 && objects[row].scale.z() != 0)
+            boneNodes.insert(objects[row].key, row);
+    QJsonArray skins;
+    // Which of the bones that are in the file hold each point, and their nodes.
+    const auto holds = [&](const SceneObject &object, const PolyMesh &shape, int nodeOf, QVector<int> *joints) {
+        QVector<SkinBone> bones;
+        for (const Modifier &modifier : object.modifiers)
+            if (modifier.enabled && modifier.type == Modifier::Skin)
+                for (const SkinBone &one : modifier.bones)
+                    if (const int bone = boneNodes.value(one.bone, -1); bone >= 0)
+                        bones << one, *joints << bone;
+        int loose = 0;
+        SkinWeights weights = skinWeights(shape, bones, &loose);
+        if (bones.isEmpty() || loose == shape.vertices.size()) {
+            joints->clear();
+            return SkinWeights();
+        }
+        // glTF has no point that nothing holds: the object's own node is a
+        // joint too, for what stays with it.
+        if (loose > 0) {
+            const quint16 own = quint16(joints->size());
+            *joints << nodeOf;
+            for (qsizetype p = 0; p < weights.size(); ++p)
+                if (!(weights.weights[p][0] > 0))
+                    weights.bones[p] = {own, 0, 0, 0}, weights.weights[p] = {1, 0, 0, 0};
+        }
+        return weights;
+    };
+    const auto writeWeights = [&](const PolyMesh &shape, const Mesh &drawn, const SkinWeights &held, QJsonObject *attributes) {
+        // Which point each drawn vertex is: that of its face in its place.
+        QVector<int> pointOf(drawn.positions.size(), -1);
+        for (qsizetype i = 0; i < drawn.indices.size(); ++i) {
+            int &point = pointOf[drawn.indices[i]];
+            if (point >= 0)
+                continue;
+            for (int v : shape.faces[drawn.faceOf[i / 3]])
+                if (shape.vertices[v] == drawn.positions[drawn.indices[i]])
+                    point = v;
+        }
+        qsizetype from = bin.size();
+        for (int point : std::as_const(pointOf))
+            for (int i = 0; i < mostInfluences; ++i) {
+                const quint16 joint = point < 0 ? 0 : held.bones[point][size_t(i)];
+                bin += char(joint & 0xff), bin += char(joint >> 8);
+            }
+        accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", 5123}, {"count", int(pointOf.size())}, {"type", "VEC4"}};
+        attributes->insert("JOINTS_0", int(accessors.size() - 1));
+        from = bin.size();
+        for (int point : std::as_const(pointOf)) {
+            for (int i = 0; i < mostInfluences; ++i)
+                append(&bin, point < 0 ? (i == 0 ? 1.f : 0.f) : held.weights[point][size_t(i)]);
+        }
+        accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float}, {"count", int(pointOf.size())}, {"type", "VEC4"}};
+        attributes->insert("WEIGHTS_0", int(accessors.size() - 1));
+    };
+
     for (const SceneObject &object : objects) {
         // Qt's quaternion is scalar first; glTF's puts it last.
         const QQuaternion rotation = QQuaternion::fromEulerAngles(object.rotation).normalized();
@@ -288,11 +350,19 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                          {"rotation", QJsonArray{double(rotation.x()), double(rotation.y()), double(rotation.z()),
                                                  double(rotation.scalar())}},
                          {"scale", toArray(object.scale)}};
+        // A joint is a node like any other; what makes it one is the skin.
+        // How long a bone is, glTF has no word for.
+        if (object.isBone()) {
+            node.insert("extras", QJsonObject{{"omablend", QJsonObject{{"length", double(object.length)}}}});
+            roots << int(nodes.size());
+            nodes << node;
+            continue;
+        }
         // Neither has a shape: the node says where it is, and which it is.
         if (object.isLight() || object.isCamera()) {
             if (object.isLight()) {
                 node.insert("extensions", QJsonObject{{"KHR_lights_punctual", QJsonObject{{"light", int(lights.size())}}}});
-                lights << gltfLight(object);
+                lights << gltfLight(object, changesOverTime(object, Channel::Visible, animated[int(&object - objects.constData())]));
             } else {
                 node.insert("camera", int(cameras.size()));
                 cameras << gltfCamera(object, aspect);
@@ -309,6 +379,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         // for the next program to use, and as they are when it has none.
         const PolyMesh shape = evaluatedMesh(object);
         const WornMaterials worn = wornMaterials(object);
+        // The mesh is written as it is at rest, and how the bones hold it: a
+        // viewer has each point where the bones take it, wherever the node is.
+        QVector<int> joints;
+        const SkinWeights held = object.hasSkin() ? holds(object, shape, int(nodes.size()), &joints) : SkinWeights();
         // One primitive for each material, all of one mesh, so that it is one
         // object in the next program too.
         QHash<int, Mesh> whole;
@@ -350,6 +424,14 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
             QJsonObject attributes{{"POSITION", geometry->positions}, {"NORMAL", geometry->normals}};
             if (geometry->texcoords >= 0)
                 attributes.insert("TEXCOORD_0", geometry->texcoords);
+            if (!held.isEmpty()) {
+                // Not there yet when another object's points were as good.
+                if (!whole.contains(kind))
+                    whole.insert(kind, mapping ? triangulateTextured(shape, drawnShading(object), *mapping) : triangulate(shape, drawnShading(object)));
+                const Mesh drawn = trianglesOfPart(whole.value(kind), worn.ofFaces, one.part);
+                writeWeights(shape, drawn, held, &attributes);
+                key << QPair<int, int>(attributes.value("JOINTS_0").toInt(), -1);
+            }
             primitives << QJsonObject{{"attributes", attributes},
                                       {"indices", geometry->indices},
                                       {"material", material},
@@ -365,6 +447,23 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                 made = meshOf.insert(key, int(meshes.size() - 1));
             }
             node.insert("mesh", *made);
+            if (!held.isEmpty()) {
+                const qsizetype from = bin.size();
+                const QMatrix4x4 place = objectTransform(object);
+                QJsonArray names;
+                for (int joint : std::as_const(joints)) {
+                    names << joint;
+                    QMatrix4x4 bind = objectTransform(objects[joint]).inverted() * place;
+                    // It is told to the last digit to be a matrix that keeps
+                    // straight lines straight, which rounding may leave it not.
+                    bind.setRow(3, {0, 0, 0, 1});
+                    for (int i = 0; i < 16; ++i)
+                        append(&bin, bind.constData()[i]);
+                }
+                accessors << QJsonObject{{"bufferView", view(from, 0)}, {"componentType", Float}, {"count", int(joints.size())}, {"type", "MAT4"}};
+                node.insert("skin", int(skins.size()));
+                skins << QJsonObject{{"name", object.name}, {"joints", names}, {"inverseBindMatrices", int(accessors.size() - 1)}};
+            }
         }
         roots << int(nodes.size());
         nodes << node;
@@ -387,6 +486,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     put("nodes", nodes);
     put("cameras", cameras);
     put("meshes", meshes);
+    put("skins", skins);
     put("materials", materials);
     put("textures", textures);
     put("images", images);
@@ -415,7 +515,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
 // glTF has no light that shines from a surface, so an area light has no node:
 // a point light in its place would light the scene otherwise than here.
 bool hasNode(const SceneObject &object) {
-    return object.isExported() || (object.wanted && ((object.isLight() && object.kind != u"area") || object.isCamera()));
+    return object.isExported() || (object.wanted && ((object.isLight() && object.kind != u"area") || object.isCamera() || object.isBone()));
 }
 
 QByteArray packGlb(const QJsonObject &root, QByteArray bin) {

@@ -38,7 +38,8 @@ QVariantMap shown(const Recipe &recipe, const QString &shows);
 // with why it can't be, in the words an agent would be told.
 using Changed = std::shared_ptr<const Recipe>;
 // A field as typed: a text for each of its numbers. All empty is what it is when
-// left out.
+// left out. texts() is what it has now, or is by itself.
+QStringList texts(const Recipe &recipe, const QString &node, const QString &field);
 Changed withField(const Recipe &recipe, const QString &node, const QString &field, const QStringList &texts, QString *why);
 // A new one of a kind, made of `from` where it can be; name says what it is called.
 Changed withNode(const Recipe &recipe, const QString &kind, const QString &from, QString *name, QString *why);

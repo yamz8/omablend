@@ -175,7 +175,7 @@ namespace backendparts {
 // rest pose (see Backend::setTransform()), and only rest moves carry
 // descendants (see carryDescendants()).
 QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
-                                  int frame, Turns turns) {
+                                  int frame, Turns turns, const QSet<int> &posed) {
     QVector<SceneObject> scene = start;
     QHash<int, int> rows;
     for (int row = 0; row < start.size(); ++row)
@@ -184,13 +184,13 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
     for (const ObjectPlacement &placement : placements)
         if (rows.contains(placement.id))
             placed.insert(placement.id);
-    if (!isAnimated(start)) {
+    if (!isAnimated(start) && !posed.intersects(placed)) {
         for (const ObjectPlacement &placement : placements) {
             if (!rows.contains(placement.id))
                 continue;
             SceneObject &object = scene[rows.value(placement.id)];
             // Scale means nothing to a light or a camera, which keeps its own.
-            const QVector3D scale = object.hasMesh() ? placement.scale : object.scale;
+            const QVector3D scale = object.hasScale() ? placement.scale : object.scale;
             object.position = placement.position;
             object.rotation = placement.rotation;
             object.scale = scale;
@@ -221,7 +221,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
             SceneObject &object = scene[row];
             const SceneObject &was = shownStart[row];
             const QVector3D target[3] = {placement.position, placement.rotation,
-                                         object.hasMesh() ? placement.scale : was.scale};
+                                         object.hasScale() ? placement.scale : was.scale};
             const QVector3D shown[3] = {was.position, was.rotation, was.scale};
             bool changed[3], any = false;
             // One aimed again at the same thing may still have been keyed the
@@ -265,7 +265,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
                 }
                 if (!identity && nearly(value, current, channel == Channel::Rotation && !track))
                     continue;
-                if (track) {
+                if (track || posed.contains(placement.id)) {
                     setKey(&object.tracks, channel, frame, value, easeFor(object.tracks, channel, frame));
                 } else if (channel == Channel::Position) {
                     object.position = value;
@@ -279,6 +279,61 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
         carryDescendants(&scene, start, placed);
     }
     return scene;
+}
+
+QSet<int> posedObjects(const QVector<SceneObject> &objects) {
+    QSet<QString> keys;
+    for (const SceneObject &object : objects) {
+        for (const Modifier &modifier : object.modifiers)
+            if (modifier.type == Modifier::Skin && modifier.enabled)
+                for (const SkinBone &bone : modifier.bones)
+                    keys << bone.bone;
+        if (object.rig.reach.isSet())
+            keys << object.rig.reach.target << object.rig.reach.pole;
+    }
+    QSet<int> ids;
+    // Most scenes have neither, and this is asked at every step of a drag.
+    if (keys.isEmpty())
+        return ids;
+    for (const SceneObject &object : objects)
+        if (keys.contains(object.key))
+            ids << object.id;
+    return ids;
+}
+
+QVector<ObjectPlacement> reachingPlacements(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown,
+                                            const QVector<ObjectPlacement> &placements) {
+    QVector<ObjectPlacement> all = placements;
+    if (std::none_of(stored.cbegin(), stored.cend(), [](const SceneObject &one) { return one.rig.reach.isSet(); }))
+        return all;
+    const QVector<RigNode> nodes = rigNodes(stored);
+    for (const ObjectPlacement &placement : placements) {
+        const auto found = std::find_if(shown.cbegin(), shown.cend(), [&](const SceneObject &one) { return one.id == placement.id; });
+        const int row = int(found - shown.cbegin());
+        if (found == shown.cend() || nodes[row].target < 0 || nodes[row].limb.isEmpty())
+            continue;
+        const SceneObject &target = shown[nodes[row].target];
+        // Taken along already, it is where it is put.
+        if (std::any_of(placements.cbegin(), placements.cend(), [&](const ObjectPlacement &one) { return one.id == target.id; }))
+            continue;
+        SceneObject to = *found;
+        to.position = placement.position;
+        // Its own turn is its own where it goes about with its limb.
+        const bool turns = stored[row].rig.reach.turn;
+        if (turns)
+            to.rotation = placement.rotation;
+        if (to.position == found->position && to.rotation == found->rotation)
+            continue;
+        const SceneObject moved = carried(target, *found, to);
+        all << ObjectPlacement{target.id, moved.position, moved.rotation, target.scale};
+        for (ObjectPlacement &one : all)
+            if (one.id == placement.id) {
+                one.position = found->position;
+                if (turns)
+                    one.rotation = found->rotation;
+            }
+    }
+    return all;
 }
 
 } // namespace backendparts
@@ -414,6 +469,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case PanelDiscRole: return object.panel.disc;
     case CastsShadowRole: return object.castsShadow;
     case FieldOfViewRole: return object.fieldOfView;
+    case BoneLengthRole: return object.length;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
     case ParentRole: return parentOf(object.id);
     case TextureRole: return textureMap(object.material.texture);
@@ -437,7 +493,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ShadingRole, "itemShading"},
             {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
-            {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
+            {FieldOfViewRole, "itemFieldOfView"}, {BoneLengthRole, "itemLength"}, {ActiveCameraRole, "itemActiveCamera"},
             {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {PartsRole, "itemParts"},
             {OutlinedRole, "itemOutlined"}};
 }
@@ -464,10 +520,12 @@ QString Backend::error() const {
     case SceneError::SceneBusy: return tr("Another program is still changing %1. Try again.").arg(arg(0));
     case SceneError::NotSolid: return tr("%1 isn't solid: its surface has an open edge, so it has no inside to cut or join.").arg(arg(0));
     case SceneError::NothingLeft: return tr("Nothing would be left of %1.").arg(arg(0));
+    case SceneError::ModifiersStay: return tr("%1's modifiers can't be applied, which it needs first: %2").arg(arg(0), arg(1));
     case SceneError::CutLoop: return tr("%1 is itself shaped by %2, so it can't shape it in turn.").arg(arg(0), arg(1));
     case SceneError::ManyCuts: return tr("%1 can have %2 modifiers at most.").arg(arg(0), arg(1));
+    case SceneError::ManyMaterials: return tr("Together they have more than %2 materials, the most %1 can have.").arg(arg(0), arg(1));
     case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
-    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.").arg(arg(0));
+    case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX, USD and OBJ.").arg(arg(0));
     case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
     case SceneError::ExportFailed: return tr("Could not export %1: %2").arg(arg(0), arg(1));
     case SceneError::ExportOverScene: return tr("Export to a file other than the scene %1.").arg(arg(0));
@@ -595,6 +653,7 @@ QVariantMap Backend::toMap(int row) const {
                     {"fieldOfView", object.fieldOfView},
                     {"focus", object.focus},
                     {"blur", object.blur},
+                    {"length", object.length},
                     {"activeCamera", object.id == m_stage.activeCamera},
                     {"parentId", parentOf(object.id)},
                     {"parentName", rowOf(object.parent) >= 0 ? m_objects[rowOf(object.parent)].name : QString()}};
@@ -616,7 +675,10 @@ QVariantMap Backend::toMap(int row) const {
                                      {"how", booleanName(modifier.how)},
                                      {"withId", modifier.with.isEmpty() ? -1 : withKey(modifier.with)},
                                      {"withName", rowOf(withKey(modifier.with)) < 0 ? QString() : m_objects[rowOf(withKey(modifier.with))].name},
-                                     {"keep", modifier.keep}};
+                                     {"keep", modifier.keep},
+                                     {"brings", modifier.bringsLooks()},
+                                     {"bones", int(modifier.bones.size())},
+                                     {"method", skinMethodName(modifier.method)}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
@@ -724,7 +786,9 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::OtherOpen: return tr("%1 has an open edge, so it has no inside to cut or join with.").arg(with);
     case ModifierTrouble::Missed: return tr("%1 doesn't reach into this object.").arg(with);
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
+    case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
+    case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};
@@ -912,8 +976,9 @@ void Backend::insert(int row, QVector<SceneObject> objects) {
     settleStage();
 }
 
-// Undo keeps whole scenes. They are small, and a whole scene can't be put
-// back subtly wrong the way a list of inverse edits can.
+// Undo keeps whole scenes. They share all that a step didn't change, and a
+// whole scene can't be put back subtly wrong the way a list of inverse edits
+// can. How many there may be goes by what they do keep: see backendhistory.cpp.
 Backend::Snapshot Backend::whole() const {
     return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing, m_collections, m_rules};
 }
@@ -922,9 +987,12 @@ Backend::Snapshot Backend::whole() const {
 void Backend::record(const Snapshot &before) {
     // A notice is about the change before this one.
     setNotice(0, {});
-    if (m_keepsHistory)
-        m_undo << before;
     m_redo.clear();
+    if (m_keepsHistory) {
+        m_undo << before;
+        weigh(&m_undo.last(), m_objects);
+        trimUndo();
+    }
     dismissChange();
     emit undoChanged();
     updateDirty();
@@ -1092,23 +1160,26 @@ void Backend::restore(const Snapshot &target) {
     }
     bool inOrder = runs <= manyRuns;
     bool regrouped = false;
-    for (int row = 0; row < target.objects.size() && inOrder; ++row) {
-        const SceneObject &object = target.objects[row];
-        if (row < count() && m_objects[row].id == object.id) {
-            if (!(m_objects[row] == object)) {
-                regrouped |= m_objects[row].collection != object.collection;
-                m_objects[row] = object;
-                changed(row);
+    // What is said of the selection is said once, however many are changed.
+    tellMany([&] {
+        for (int row = 0; row < target.objects.size() && inOrder; ++row) {
+            const SceneObject &object = target.objects[row];
+            if (row < count() && m_objects[row].id == object.id) {
+                if (!(m_objects[row] == object)) {
+                    regrouped |= m_objects[row].collection != object.collection;
+                    m_objects[row] = object;
+                    changed(row);
+                }
+            } else if (!present.contains(object.id)) {
+                QVector<SceneObject> back{object};
+                while (row + 1 < target.objects.size() && !present.contains(target.objects[row + 1].id))
+                    back << target.objects[++row];
+                insert(row + 1 - int(back.size()), back);
+            } else {
+                inOrder = false;
             }
-        } else if (!present.contains(object.id)) {
-            QVector<SceneObject> back{object};
-            while (row + 1 < target.objects.size() && !present.contains(target.objects[row + 1].id))
-                back << target.objects[++row];
-            insert(row + 1 - int(back.size()), back);
-        } else {
-            inOrder = false;
         }
-    }
+    });
     if (!inOrder || count() != target.objects.size())
         replaceAll(target.objects);
     if (count() != countBefore)
@@ -1214,7 +1285,7 @@ void Backend::clearError() {
 
 int Backend::add(const QString &kind, const QVector3D &position) {
     const bool staged = isLightKind(kind) || isCameraKind(kind);
-    if (!meshKinds().contains(kind) && !staged && kind != "curve" && kind != "text")
+    if (!meshKinds().contains(kind) && !staged && !isBoneKind(kind) && kind != "curve" && kind != "text")
         return -1;
     finishDrag();
     const Snapshot before = snapshot();
@@ -1247,6 +1318,33 @@ int Backend::add(const QString &kind, const QVector3D &position) {
         object.color = Qt::white;
         object.strength = initialStrength(kind);
     }
+    // It stands on the ground, as its place is its lower end.
+    if (isBoneKind(kind))
+        object.position.setY(object.position.y() - 0.5f);
+    insert(count(), object);
+    emit countChanged();
+    record(before);
+    select(object.id);
+    return object.id;
+}
+
+int Backend::addBoneAfter(int id) {
+    const int row = rowOf(id);
+    if (row < 0 || !m_objects[row].isBone())
+        return -1;
+    finishDrag();
+    const Snapshot before = snapshot();
+    const SceneObject &from = m_objects[row];
+    SceneObject object;
+    object.id = m_nextId++;
+    object.kind = boneKind;
+    object.name = copyName(from.name);
+    object.position = boneTail(from.position, from.rotation, from.scale, from.length);
+    object.rotation = from.rotation;
+    object.scale = from.scale;
+    object.length = from.length;
+    object.collection = from.collection;
+    object.parent = from.id;
     insert(count(), object);
     emit countChanged();
     record(before);
@@ -1482,17 +1580,17 @@ void Backend::showAll() {
         if (!shown[row].inWindow())
             rows << row;
     // Those a collection hides too, all as one step.
-    const qsizetype steps = m_undo.size();
+    const qsizetype steps = stepsMade();
     if (Collections all = m_collections; m_anyWithheld) {
         for (Collection &collection : all)
             collection.visible = true;
         setCollections(all);
         rows.removeIf([&](int row) { return objects()[row].inWindow(); });
     }
-    const bool shownAny = m_undo.size() > steps;
+    const bool shownAny = stepsMade() > steps;
     if (!rows.isEmpty())
         setVisibility(rows, true);
-    if (shownAny && m_undo.size() > steps + 1)
+    if (shownAny && stepsMade() > steps + 1 && m_undo.size() > 1)
         m_undo.removeLast();
 }
 
@@ -1607,8 +1705,9 @@ void Backend::redo() {
     if (!m_dragIds.isEmpty() || m_redo.isEmpty())
         return;
     setNotice(0, {});
-    m_undo << snapshot();
     const Snapshot target = m_redo.takeLast();
+    m_undo << snapshot();
+    weigh(&m_undo.last(), target.objects);
     restore(target);
     followChange();
     emit undoChanged();

@@ -30,8 +30,9 @@
 // shadows, and a camera's focus, its blur and that it is the one renders use.
 
 // The light or the camera of an object, as an entry of the file's list of
-// them. A light hidden for good gives none.
-QJsonObject gltfLight(const SceneObject &light);
+// them. One hidden for good gives no light; switches says that this one is seen
+// at some time, as changesOverTime() has it.
+QJsonObject gltfLight(const SceneObject &light, bool switches);
 QJsonObject gltfCamera(const SceneObject &camera, float aspect);
 
 // What our own export kept of a light or a camera, taken from its entry;

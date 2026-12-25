@@ -17,6 +17,7 @@
 #include "meshes.h"
 #include "objexport.h"
 #include "objimport.h"
+#include "leftout.h"
 #include "sceneimage.h"
 #include "shownscene.h"
 #include "stlexport.h"
@@ -25,6 +26,12 @@
 // Backend's exports and imports, and the dialogs that choose their files.
 
 using namespace backendparts;
+
+namespace {
+bool hasKeys(const QVector<SceneObject> &objects) {
+    return std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return !object.tracks.isEmpty(); });
+}
+} // namespace
 
 void Backend::exportOnly(const QSet<int> &ids) {
     for (SceneObject &object : m_objects) {
@@ -52,6 +59,7 @@ bool Backend::exportObj(const QString &path) {
         return false;
     }
     clearError();
+    m_leftOut = objLeftOut(m_objects);
     return true;
 }
 
@@ -78,7 +86,12 @@ bool Backend::exportGltf(const QString &path) {
     return true;
 }
 
-bool Backend::exportStl(const QString &path) { return exportWith(path, writeStl); }
+bool Backend::exportStl(const QString &path) {
+    if (!exportWith(path, writeStl))
+        return false;
+    m_leftOut = stlLeftOut(m_objects);
+    return true;
+}
 
 bool Backend::exportUsd(const QString &path) {
     // Given the whole scene, as a mesh's parents place it and what is left
@@ -150,18 +163,19 @@ bool Backend::applyImport(const ObjImport &result) {
         setError(result.error.kind, result.error.args);
         return false;
     }
-    addObjects(result.objects);
+    const QStringList leftOut = leftOutOf(result);
+    addObjects(result.objects, result.keyed ? &result.timing : nullptr);
     clearError();
     // Set once the objects are in, as the step they make clears it.
     setNotice(result.droppedFaces, result.file);
-    m_leftOut = result.leftOut;
+    m_leftOut = leftOut;
     if (!m_leftOut.isEmpty() && result.droppedFaces == 0)
         setFileNotice(FileNotice::LeftOut);
     return true;
 }
 
 // Objects from elsewhere, added at the end as one step, the last selected.
-void Backend::addObjects(QVector<SceneObject> objects) {
+void Backend::addObjects(QVector<SceneObject> objects, const Timing *timing) {
     if (objects.isEmpty())
         return;
     finishDrag();
@@ -176,10 +190,19 @@ void Backend::addObjects(QVector<SceneObject> objects) {
         // The scene goes on looking through its own camera, if it has one.
         object.activeCamera = object.activeCamera && !hasCamera;
     }
+    if (timing && !hasKeys(m_objects))
+        restoreTiming(clamped(*timing));
     insert(count(), objects);
     emit countChanged();
     record(before);
     select(objects.last().id);
+}
+
+QStringList Backend::leftOutOf(const ObjImport &model) const {
+    QStringList out = model.leftOut;
+    if (model.keyed && hasKeys(m_objects) && model.timing.fps != m_timing.fps)
+        out << QString("The file's motion is at %1 frames a second and plays at this scene's %2.").arg(model.timing.fps).arg(m_timing.fps);
+    return out;
 }
 
 // Where a dialog starts: beside the scene, or in Documents for a new one.

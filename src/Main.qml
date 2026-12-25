@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Omablend
 
 ApplicationWindow {
     id: win
@@ -30,9 +31,10 @@ ApplicationWindow {
     // A control that takes single keys itself (the shading choice) says so
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
-    readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
-        || recoveryDialog.active || exportMenu.active
+    readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem) || occupied
+    // Something is open over the window, or held in the panel.
+    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
+        || recoveryDialog.active || exportMenu.active || mainMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
@@ -40,7 +42,18 @@ ApplicationWindow {
     // And while a save through the file dialog is out, so nothing replaces
     // what waits on it, or an open, which would replace what was made
     // meanwhile; the same for an export's dialog and a render's.
-    readonly property bool idle: !typing && viewport.mode === "" && !awaitingDialog && !renderAnimation.busy
+    readonly property bool idle: !typing && free
+    readonly property bool free: viewport.mode === "" && !awaitingDialog && !renderAnimation.busy
+    // Undo, saving and the like are on Ctrl, which no button, choice or board that
+    // holds the keyboard has a use for, so they go on working there: a node deleted
+    // on the board comes back with Ctrl+Z. A field undoes its own typing, and saving
+    // takes in what is typed, as leaving the field would.
+    readonly property bool writing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
+    readonly property bool commands: free && !occupied && !writing
+    readonly property bool saves: free && !occupied
+    function finishTyping() { if (writing) viewport.forceActiveFocus() }
+
+    WindowMemory { id: memory; objectName: "windowMemory" }
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -48,12 +61,30 @@ ApplicationWindow {
     // line waits for it, and is told which it is (see livesession.h).
     readonly property string sceneHolder: renderAnimation.busy ? "render"
         : awaitingDialog || renderAnimation.active || unsavedDialog.active || diskDialog.active || recoveryDialog.active ? "dialog" : ""
+    // Material's tooltips are grey whatever the theme, and in a light one their
+    // words were as dark. All of them are one, so it is dressed here.
+    Component {
+        id: tipGround
+        Rectangle {
+            color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08))
+            border.color: theme.colors.selection
+            radius: Math.min(4, theme.radius)
+        }
+    }
+    Component.onCompleted: {
+        const tip = viewport.ToolTip.toolTip
+        tip.background = tipGround.createObject(win.contentItem)
+        tip.font.pixelSize = 12
+        tip.padding = 6
+        tip.leftPadding = 10
+        tip.rightPadding = 10
+    }
     function drawsIn(view) { return view.canRender !== false }
 
     // In edit mode the viewport owns Delete, Backspace and Escape, which act
     // on the mesh's elements, and adding or duplicating objects waits. Tab
     // is the viewport's too, entering and leaving edit mode.
-    Shortcut { sequence: "Space"; enabled: win.idle && !backend.editing; onActivated: win.openAddMenu() }
+    Shortcut { id: addKey; sequence: "Space"; enabled: win.idle && !backend.editing; onActivated: win.openAddMenu() }
     Shortcut {
         sequences: ["Delete", "Backspace"]
         enabled: win.idle && backend.selectedId >= 0 && !backend.editing
@@ -98,8 +129,8 @@ ApplicationWindow {
     Shortcut { sequence: "Up"; enabled: win.idle; onActivated: objectList.step(-1) }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
     Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: win.idle; onActivated: backend.redo() }
+    Shortcut { id: undoKey; sequences: [StandardKey.Undo]; enabled: win.commands; onActivated: backend.undo() }
+    Shortcut { id: redoKey; sequences: [StandardKey.Redo]; enabled: win.commands; onActivated: backend.redo() }
     // The agent works on the scene's file, through the window, so a scene
     // that has none is saved first.
     Shortcut {
@@ -107,20 +138,24 @@ ApplicationWindow {
         enabled: win.idle
         onActivated: backend.filePath === "" ? win.save(() => askDialog.open()) : askDialog.open()
     }
-    Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }
-    Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
-    Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: { win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
-    Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: exportMenu.openMenu() }
+    Shortcut { id: newKey; sequence: "Ctrl+N"; enabled: win.commands; onActivated: win.whenSaved(() => backend.newScene()) }
+    Shortcut { id: openKey; sequence: "Ctrl+O"; enabled: win.commands; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
+    Shortcut { id: saveKey; sequence: "Ctrl+S"; enabled: win.saves; onActivated: { win.finishTyping(); win.save(null) } }
+    Shortcut { id: saveAsKey; sequence: "Ctrl+Shift+S"; enabled: win.saves; onActivated: { win.finishTyping(); win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
+    Shortcut { id: exportKey; sequence: "Ctrl+E"; enabled: win.idle; onActivated: exportMenu.openMenu() }
     // An import waits on its dialog and then on reading the file, as an open
     // does, and adds to the scene, so there is nothing to ask first.
-    Shortcut { sequence: "Ctrl+I"; enabled: win.idle; onActivated: { win.awaitingOpen = true; backend.chooseImportObj() } }
-    Shortcut { sequence: "?"; enabled: win.idle; onActivated: help.open() }
+    Shortcut { id: importKey; sequence: "Ctrl+I"; enabled: win.idle; onActivated: { win.awaitingOpen = true; backend.chooseImportObj() } }
+    Shortcut { id: helpKey; sequence: "?"; enabled: win.idle; onActivated: help.open() }
     Shortcut { sequence: "Q"; enabled: win.idle; onActivated: win.close() }
     // F12 renders the active camera's view and asks where to save it.
-    Shortcut { sequence: "F12"; enabled: win.idle; onActivated: win.awaitingRender = renderJob.start(win.canRender) }
+    Shortcut { id: renderKey; sequence: "F12"; enabled: win.idle; onActivated: win.awaitingRender = renderJob.start(win.canRender) }
     // Ctrl+F12 renders the whole frame range, to a video or a PNG per frame.
-    Shortcut { sequence: "Ctrl+F12"; enabled: win.idle; onActivated: renderAnimation.open() }
+    Shortcut { id: animationKey; sequence: "Ctrl+F12"; enabled: win.idle; onActivated: renderAnimation.open() }
+    // The toolbar is there for whoever hasn't the keys by heart; T puts it away.
+    Shortcut { id: toolbarKey; sequence: "T"; enabled: win.idle; onActivated: memory.toolbar = !memory.toolbar }
+    // The keyboard to the toolbar, or, with that away, straight to the menu.
+    Shortcut { sequence: "F10"; enabled: win.commands; onActivated: memory.toolbar ? toolbar.takeKeyboard() : win.openMainMenu() }
 
     // The animation keys. Edit mode holds the frame still, as the timeline
     // does, so they wait there; none of them is one of edit mode's own.
@@ -206,6 +241,8 @@ ApplicationWindow {
         say(backend.removeKey() ? qsTr("Keys removed at frame %1").arg(frameText())
                                 : qsTr("No key at frame %1 to remove").arg(frameText()))
     }
+
+    function openMainMenu() { mainMenu.openUnder(memory.toolbar ? toolbar.menuItem : null) }
 
     // Three rows of the object list stay visible however short the window.
     readonly property int listMinimum: 104
@@ -373,101 +410,134 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 spacing: 0
 
-                Item {
+                ColumnLayout {
+                    id: viewColumn
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    spacing: 0
 
-                    // The animation's frames are drawn here too, and its dialog
-                    // is asked for with Ctrl+F12.
-                    RenderAnimation {
-                        id: renderAnimation
-                        objectName: "renderAnimation"
-                        anchors.fill: parent
-                        scene: backend
-                        render: animationRender
-                        canRender: win.canRender
-                        blocked: renderJob.busy
-                        rightToLeft: win.rightToLeft
-                    }
-
-                    // Under the viewport, out of sight.
-                    RenderJob {
-                        id: renderJob
-                        objectName: "renderJob"
-                        anchors.fill: parent
-                    }
-
-                    Viewport {
-                        id: viewport
-                        objectName: "viewport"
-                        anchors.fill: parent
-                        focus: true
-                        onWordsWanted: properties.editText()
-                        onRefused: mode => win.say(mode === "inset" ? qsTr("Select faces with an edge around them to inset")
-                            : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
-                            : mode === "extend" ? qsTr("Select an end of an open curve to extend it")
-                            : mode === "remove" ? qsTr("A curve needs at least two points, or three when it is closed")
-                            : qsTr("Point at an edge between four-sided faces to cut across it"))
-                        // Nor while any dialog is out (a save, an open or
-                        // import, an export, a render): a save or an export
-                        // would write an object halfway through a grab, an
-                        // open drop it, and a render show it.
-                        keysEnabled: !win.typing && !win.awaitingDialog
-                        // The 3D view is the same in every language: only
-                        // the panels around it mirror.
-                        LayoutMirroring.enabled: false
-                        LayoutMirroring.childrenInherit: true
-
-                        // Where the pointer is, for the add menu.
-                        HoverHandler { id: pointer }
-                    }
-
-                    // A press in the view takes the keyboard back from a
-                    // field, so G, R and S answer. It sits above the viewport
-                    // and only watches: the viewport still gets the press.
-                    Item {
-                        anchors.fill: viewport
-                        PointHandler {
-                            acceptedButtons: Qt.AllButtons
-                            onActiveChanged: if (active && !viewport.activeFocus) viewport.forceActiveFocus()
-                        }
-                    }
-
-                    ChangeCard {
-                        objectName: "changeCard"
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.margins: 12
+                    ViewToolbar {
+                        id: toolbar
+                        objectName: "toolbar"
+                        Layout.fillWidth: true
+                        visible: memory.toolbar
                         keyHome: viewport
+                        view: viewport
+                        keys: ({add: addKey})
+                        onMenuAsked: win.openMainMenu()
                     }
 
-                    // Say plainly when there is nothing to see and why.
-                    Rectangle {
-                        objectName: "noRenderer"
-                        anchors.fill: parent
-                        visible: !win.canRender
-                        color: theme.background
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
 
-                        ColumnLayout {
-                            anchors.centerIn: parent
-                            width: Math.min(parent.width - 48, 420)
-                            spacing: 8
-                            Label {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.Wrap
-                                text: qsTr("3D needs a GPU renderer")
-                                font.pixelSize: 18
-                                font.bold: true
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.Wrap
-                                text: qsTr("This display draws with Qt's software renderer, which can't show the scene. You can still add, edit, save and export objects.")
-                                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+                        // The animation's frames are drawn here too, and its dialog
+                        // is asked for with Ctrl+F12.
+                        RenderAnimation {
+                            id: renderAnimation
+                            objectName: "renderAnimation"
+                            anchors.fill: parent
+                            scene: backend
+                            render: animationRender
+                            canRender: win.canRender
+                            blocked: renderJob.busy
+                            rightToLeft: win.rightToLeft
+                        }
+
+                        // Under the viewport, out of sight.
+                        RenderJob {
+                            id: renderJob
+                            objectName: "renderJob"
+                            anchors.fill: parent
+                        }
+
+                        Viewport {
+                            id: viewport
+                            objectName: "viewport"
+                            anchors.fill: parent
+                            focus: true
+                            onWordsWanted: properties.editText()
+                            onRefused: mode => win.say(mode === "inset" ? qsTr("Select faces with an edge around them to inset")
+                                : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
+                                : mode === "extend" ? qsTr("Select an end of an open curve to extend it")
+                                : mode === "remove" ? qsTr("A curve needs at least two points, or three when it is closed")
+                                : qsTr("Point at an edge between four-sided faces to cut across it"))
+                            // Nor while any dialog is out (a save, an open or
+                            // import, an export, a render): a save or an export
+                            // would write an object halfway through a grab, an
+                            // open drop it, and a render show it.
+                            keysEnabled: !win.typing && !win.awaitingDialog
+                            // The 3D view is the same in every language: only
+                            // the panels around it mirror.
+                            LayoutMirroring.enabled: false
+                            LayoutMirroring.childrenInherit: true
+
+                            // Where the pointer is, for the add menu.
+                            HoverHandler { id: pointer }
+                        }
+
+                        // A press in the view takes the keyboard back from a
+                        // field, so G, R and S answer. It sits above the viewport
+                        // and only watches: the viewport still gets the press.
+                        Item {
+                            anchors.fill: viewport
+                            PointHandler {
+                                acceptedButtons: Qt.AllButtons
+                                onActiveChanged: if (active && !viewport.activeFocus) viewport.forceActiveFocus()
                             }
                         }
+
+                        ChangeCard {
+                            objectName: "changeCard"
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.margins: 12
+                            keyHome: viewport
+                        }
+
+                        // Say plainly when there is nothing to see and why.
+                        Rectangle {
+                            objectName: "noRenderer"
+                            anchors.fill: parent
+                            visible: !win.canRender
+                            color: theme.background
+
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 48, 420)
+                                spacing: 8
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("3D needs a GPU renderer")
+                                    font.pixelSize: 18
+                                    font.bold: true
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("This display draws with Qt's software renderer, which can't show the scene. You can still add, edit, save and export objects.")
+                                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+                                }
+                            }
+                        }
+                    }
+
+                    // Under the viewport alone, so the side panel keeps its height.
+                    RecipeBoard {
+                        id: recipeBoard
+                        objectName: "recipeBoard"
+                        Layout.fillWidth: true
+                        // Some of the viewport is always left to see what it makes.
+                        readonly property int most: viewColumn.height - (toolbar.visible ? toolbar.height : 0) - 96
+                        readonly property int least: 132
+                        Layout.preferredHeight: Math.max(least, Math.min(most, wantedHeight > 0 ? wantedHeight : Math.round(viewColumn.height * 0.5)))
+                        enabled: !backend.editing
+                        keyHome: viewport
+                        keptHeight: memory.boardHeight
+                        onHeightChosen: chosen => memory.boardHeight = Math.max(least, Math.min(most, chosen))
                     }
                 }
 
@@ -567,15 +637,6 @@ ApplicationWindow {
                 }
             }
 
-            RecipeBoard {
-                id: recipeBoard
-                objectName: "recipeBoard"
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.round(win.height * 0.42)
-                enabled: !backend.editing
-                keyHome: viewport
-            }
-
             // The timeline across the whole window, which mirrors its blocks
             // in a right-to-left language but keeps time running left to
             // right. Edit mode holds the frame still, so it is off then.
@@ -611,6 +672,7 @@ ApplicationWindow {
             StatusLine {
                 Layout.fillWidth: true
                 message: win.keyMessage
+                hint: timeline.easeHint
                 mode: viewport.mode
                 axis: viewport.axis
                 typed: viewport.typed
@@ -628,7 +690,11 @@ ApplicationWindow {
         rightToLeft: win.rightToLeft
         property bool wantsWords: false
         onChosen: kind => {
-            backend.add(kind, win.addPoint)
+            // With a bone chosen, the next goes on from its end.
+            if (kind === "bone" && backend.selected.kind === "bone")
+                backend.addBoneAfter(backend.selectedId)
+            else
+                backend.add(kind, win.addPoint)
             wantsWords = kind === "text"
         }
         // New text is there to be typed over.
@@ -666,6 +732,33 @@ ApplicationWindow {
                 backend.chooseExportObj()
         }
         onClosed: viewport.forceActiveFocus()
+    }
+
+    MainMenu {
+        id: mainMenu
+        objectName: "mainMenu"
+        rightToLeft: win.rightToLeft
+        keyHome: viewport
+        entries: [
+            { name: qsTr("New"), key: "Ctrl+N", shortcut: newKey, can: true },
+            { name: qsTr("Open…"), key: "Ctrl+O", shortcut: openKey, can: true },
+            { name: qsTr("Import…"), key: "Ctrl+I", shortcut: importKey, can: true },
+            {},
+            { name: qsTr("Save"), key: "Ctrl+S", shortcut: saveKey, can: true },
+            { name: qsTr("Save as…"), key: "Ctrl+Shift+S", shortcut: saveAsKey, can: true },
+            { name: qsTr("Export…"), key: "Ctrl+E", shortcut: exportKey, can: true },
+            {},
+            { name: qsTr("Render the picture…"), key: "F12", shortcut: renderKey, can: true },
+            { name: qsTr("Render the animation…"), key: "Ctrl+F12", shortcut: animationKey, can: true },
+            {},
+            { name: qsTr("Undo"), key: "Ctrl+Z", shortcut: undoKey, can: backend.canUndo },
+            { name: qsTr("Redo"), key: "Ctrl+Shift+Z", shortcut: redoKey, can: backend.canRedo },
+            {},
+            { name: memory.toolbar ? qsTr("Hide the toolbar") : qsTr("Show the toolbar"), key: "T", shortcut: toolbarKey, can: true },
+            { name: qsTr("Keys and mouse"), key: "?", shortcut: helpKey, can: true }
+        ]
+        // Closing can hand the keyboard to a button of a toolbar that is hidden.
+        onLeft: if (!win.occupied) viewport.forceActiveFocus()
     }
 
     HelpOverlay {

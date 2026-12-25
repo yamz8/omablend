@@ -195,6 +195,10 @@ void TransformTool::frameObjects(const QVector<SceneObject> &objects) {
         // light or a camera as a little more, so there is room around it
         // to see which way it points.
         const auto [center, radius] = boundingSphere(object);
+        if (object.isBone()) {
+            const QVector3D along = boneTail(object.position, object.rotation, object.scale, object.length) - object.position;
+            return qMakePair(object.position + along / 2, qMax(along.length() / 2, 0.05f));
+        }
         return qMakePair(center, qMax(radius, object.hasMesh() ? 0.25f : 1.0f));
     };
     if (objects.isEmpty()) {
@@ -289,7 +293,7 @@ bool TransformTool::begin(const QString &mode, const QPointF &pointer, bool poin
     // inert, and among meshes they only keep their distance.
     if (mode == "scale" && !edit && std::none_of(ids.cbegin(), ids.cend(), [this](int selected) {
             const SceneObject *o = findObject(m_backend, selected);
-            return o && o->hasMesh();
+            return o && o->hasScale();
         }))
         return false;
 

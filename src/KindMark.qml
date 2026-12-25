@@ -1,6 +1,6 @@
 import QtQuick
 
-// A small outline of a primitive, a light or a camera, so the list and the
+// A small outline of a primitive, a light, a camera or a bone, so the list and the
 // add menu tell a cube from a cylinder, or a sun from a spot, at a glance
 // without words.
 Canvas {
@@ -116,6 +116,11 @@ Canvas {
             g.moveTo(w * .66, h * .6)
             g.arc(w / 2, h * .6, w * .16, 0, Math.PI * 2)
             g.moveTo(w * .3, h * .32); g.lineTo(w * .38, h * .16); g.lineTo(w * .62, h * .16); g.lineTo(w * .7, h * .32)
+        } else if (kind === "bone") {
+            // Slim and long, thickest near its head.
+            g.moveTo(w * .2, h * .9); g.lineTo(w * .22, h * .56); g.lineTo(w * .86, h * .1); g.lineTo(w * .5, h * .82)
+            g.closePath()
+            g.moveTo(w * .22, h * .56); g.lineTo(w * .5, h * .82)
         } else {
             g.rect(w * .2, h * .2, w * .6, h * .6)
         }

@@ -46,16 +46,29 @@ bool Backend::paint(int id, const QString &name, const std::function<void(Materi
         return false;
     finishDrag();
     SceneObject object = m_objects[row];
+    // The faces' numbers are the mesh's and what they mean is the material's,
+    // so those that share the one and not the other are strangers here.
+    const QSet<int> users = known().usersOfMaterial(object.materialId) + QSet<int>{id};
+    const QSet<int> strangers = known().usersOfMesh(object.meshId) - users;
     int number = 0;
     if (!name.isEmpty()) {
         if (!partNameProblem(name).isEmpty())
             return false;
+        // One that comes with a joined solid is that object's to change.
+        if (!cameFrom(object, name).isEmpty())
+            return false;
+        const qsizetype had = object.parts.size();
         MaterialPart part = partToEdit(object, name);
         if (edit)
             edit(part);
         number = putPart(&object, part);
         if (number == 0)
             return false;
+        // In a mesh it shares, faces may have this number already for what it
+        // is to another: they aren't what was asked to be painted.
+        if (number > had && !faces.isEmpty() && !strangers.isEmpty()
+            && std::any_of(strangers.cbegin(), strangers.cend(), [&](int other) { return std::as_const(m_objects)[rowOf(other)].parts.size() >= number; }))
+            renumberParts(&object.mesh, [had](int each) { return each > had ? 0 : each; });
     }
     if (!faces.isEmpty()) {
         setPartOfFaces(&object.mesh, faces, number);
@@ -67,8 +80,22 @@ bool Backend::paint(int id, const QString &name, const std::function<void(Materi
     if (object.parts == m_objects[row].parts && object.mesh == m_objects[row].mesh)
         return true;
     const Snapshot before = snapshot();
+    QVector<int> rows{row};
+    // Its faces now wear what the strangers' shouldn't, so the mesh is parted
+    // from theirs, and stays shared among those that wear the same.
+    if (object.mesh != m_objects[row].mesh && !strangers.isEmpty()) {
+        const QSet<int> together = known().usersOfMesh(object.meshId) & users;
+        object.meshId = freshId();
+        for (int user : together)
+            if (user != id) {
+                m_objects[rowOf(user)].mesh = object.mesh;
+                m_objects[rowOf(user)].meshId = object.meshId;
+                rows << rowOf(user);
+            }
+    }
     m_objects[row] = object;
-    changed(row);
+    for (int each : std::as_const(rows))
+        changed(each);
     record(before);
     return true;
 }
@@ -130,13 +157,17 @@ bool Backend::renamePart(int id, const QString &name, const QString &to) {
 // so with several selected, or another, it is that object's own again.
 QString Backend::materialPart() const {
     const int row = rowOf(m_partOf);
-    if (m_part.isEmpty() || row < 0 || m_selectedId != m_partOf || m_selected.size() != 1 || partNamed(shownParts(m_objects[row]), m_part) < 0)
+    if (m_part.isEmpty() || row < 0 || m_selectedId != m_partOf || m_selected.size() != 1 || partNamed(shownParts(m_objects[row]), m_part) < 0
+        || !cameFrom(m_objects[row], m_part).isEmpty())
         return {};
     return m_part;
 }
 
 void Backend::setMaterialPart(const QString &name) {
     if (name == materialPart())
+        return;
+    // What a joined solid brings is chosen, and changed, on that object.
+    if (const int row = rowOf(m_selectedId); row >= 0 && !name.isEmpty() && !cameFrom(m_objects[row], name).isEmpty())
         return;
     // A slider's drag is of the one it began on.
     if (m_materialDrag)
@@ -184,8 +215,11 @@ void Backend::addPartsTo(QVariantMap *map, const SceneObject &object) const {
         ++faces[part];
     map->insert("ownFaces", worn.isEmpty() ? int(mesh.faces.size()) : faces[0]);
     QVariantList list;
-    for (qsizetype i = 0; i < shown.size(); ++i)
-        list << QVariantMap{{"name", shown[i].name}, {"color", shown[i].color}, {"faces", faces[i + 1]}, {"fromRecipe", i >= object.parts.size()}};
+    for (qsizetype i = 0; i < shown.size(); ++i) {
+        const QString from = cameFrom(object, shown[i].name);
+        list << QVariantMap{{"name", shown[i].name}, {"color", shown[i].color}, {"faces", faces[i + 1]},
+                            {"fromRecipe", i >= object.parts.size() && from.isEmpty()}, {"joinedId", from.isEmpty() ? -1 : withKey(from)}};
+    }
     map->insert("parts", list);
     const int at = partNamed(shown, materialPart());
     if (at < 0)

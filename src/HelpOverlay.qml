@@ -197,6 +197,19 @@ Popup {
             ]
         },
         {
+            title: qsTr("A recipe's nodes"),
+            keys: [
+                { keys: "←  →  ↑  ↓", action: qsTr("Choose a node") },
+                { keys: "Return", action: qsTr("Its fields, where the board is narrow") },
+                { keys: "Ctrl+↑, Ctrl+↓", action: qsTr("A higher or lower board") },
+                { keys: "A", action: qsTr("Add a node") },
+                { keys: "Delete", action: qsTr("Remove the node") },
+                { keys: "Home", action: qsTr("Show them all") },
+                { keys: qsTr("Ctrl+wheel"), action: qsTr("Zoom") },
+                { keys: qsTr("N, Esc"), action: qsTr("Close them") }
+            ]
+        },
+        {
             title: qsTr("Scene"),
             keys: [
                 { keys: "Ctrl+Z", action: qsTr("Undo") },
@@ -206,10 +219,18 @@ Popup {
                 { keys: "Ctrl+S", action: qsTr("Save") },
                 { keys: "Ctrl+Shift+S", action: qsTr("Save as") },
                 { keys: "Ctrl+E", action: qsTr("Export as OBJ, glTF, STL, USD, or USDZ") },
-                { keys: "Ctrl+I", action: qsTr("Import a glTF, FBX or OBJ") },
+                { keys: "Ctrl+I", action: qsTr("Import a glTF, FBX, USD or OBJ") },
                 { keys: "/", action: qsTr("Ask your agent to change the scene") },
                 { keys: "?", action: qsTr("Show or hide the shortcuts") },
                 { keys: "Q", action: qsTr("Quit") }
+            ]
+        },
+        {
+            title: qsTr("Toolbar and menu"),
+            keys: [
+                { keys: "T", action: qsTr("Hide or show the toolbar") },
+                { keys: "F10", action: qsTr("To the toolbar, or the menu when it is hidden") },
+                { keys: "←  →", action: qsTr("Along the toolbar") }
             ]
         }
     ]

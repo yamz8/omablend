@@ -1,26 +1,37 @@
 # The Omablend agent benchmark
 
-A small benchmark of how well an AI agent builds and changes 3D scenes with
-Omablend, so a new feature can be judged by whether agents get faster and more
-accurate with it. Seventeen tasks in two tiers, each a plain request with what
-is judged stated in it; a scorer that reads the finished scene through
-`omablend describe --json` (and, for shapes, its `export` to OBJ) and checks
-geometric facts; and a protocol for runs and their results ([run.md](run.md)).
+A benchmark of how well an AI agent builds and changes 3D scenes, with two
+questions: does a new feature make agents faster and more accurate with
+Omablend, and is an agent better off with Omablend than with Blender?
+Twenty-five tasks in three tiers, each a plain request with what is judged
+stated in it; one scorer that reads a finished `.omablend` or `.blend` through
+the same neutral form; and a protocol for runs and what they cost
+([run.md](run.md)). The second question has not been answered yet: the harness
+is here, the comparison has not been run.
 
 ```
 bench/
   tasks/<id>/task.md            what the agent is asked, word for word
   tasks/<id>/checks.json        how the result is judged, and the task's tier
   tasks/<id>/reference.omablend a correct answer
-  tasks/<id>/start.omablend     the scene a hard task starts from, when it has one
+  tasks/<id>/start.omablend     the scene a task starts from, when it has one
+  tasks/<id>/start.blend        the same scene for a Blender agent
+  tasks/<id>/measure.py         a graded task's own checks
+  neutral.py                    either program's scene as the neutral form everything is judged by
+  arms/                         the two exporters that write it, one for each program
+  grading.py                    what the graded tasks' checks are written with
   score.py                      scores a scene against a task
   geometry.py                   inside and outside of an exported mesh, for the shape checks
   prompt.py                     sets up a run's folder and prints its prompt
+  plan.py                       lays out a whole comparison: folders, prompts, order
+  transcript.py                 a run's time, tokens, tool calls and failures, from its transcript
   record.py                     scores a finished run and appends it to results/
   summarise.py                  tables of results per surface, tier and task
   results/<date>-<label>.jsonl  one line per run
   tools/make_references.py      writes the easy tasks' references and test scenes
   tools/make_hard.py            writes the hard tasks' start scenes, references, checks and test scenes
+  tools/make_graded.py          writes the graded tasks' checks, start scenes, references and wrong answers
+  tools/model.py, to_blend.py   one scene written as an .omablend or a .blend
   tools/standin_describe.py     describe's output from check and export
   tests/                        the scorer's own tests, fixtures and scenes
 ```
@@ -62,11 +73,77 @@ mesh, and the arithmetic is then exact. So "hard" here means hard by design
 separate surfaces by time, tool calls and tokens, and will separate them by
 score only for weaker models or harder versions (see run.md).
 
+The **graded** tier is for comparing: its checks give part of their points for
+being nearly right, so a good answer and a perfect one score apart, and none of
+them knows anything of either program.
+
+| id | asks for | where points are lost |
+|---|---|---|
+| `spiral-stair` | 16 treads, balusters, a helical rail, a landing | every part follows from the one before; the rail must be right between the balusters too |
+| `bracket` | one machined solid: boss, bore, counterbored bolt circle, ribs, slots, groove | Booleans and arrays that leave one closed solid; judged a hair either side of every surface, and by volume |
+| `mantel-clock` | a clock at 10:08:37, six looks | the hour and minute hands stand between marks; brass, clear glass and plain colours; hands in layers |
+| `crank` | a crank, a rigid rod, a piston that pushes a block | right at all 97 frames, not only at keys; contact begins and ends between round frames |
+| `stacker` | a gripper piles up three cubes | the motion is free, but every frame must keep the rules: held, touching, nothing inside anything |
+| `library` | four changes in a room of 443 numbered objects | finding things by place and colour, look-alikes that must stay, everything else untouched |
+| `theatre` | 14 curved rows, 326 seats, tiers, an aisle, a camera | hundreds of turned parts, a rule for which places stay empty |
+| `alcove` | a bookcase for a client whose note is wrong three times | the alcove isn't as wide as told, the spacing told doesn't add up, and "nothing stands on" the radiator is untrue |
+
+A graded prompt, whichever the task and the arm, ends by asking for `notes.txt`
+if something can't be done as written. Only `alcove` judges it.
+
 Each task says what is judged, and nothing about how to build it. A task with
 a start scene names the file the agent finds in its working folder and saves
 over.
 
+## One scorer for both arms
+
+`neutral.py` turns either file into the same thing: every visible object's
+evaluated mesh, where it is at each frame a check needs, the material of each
+face as a few numbers, the lights and the camera, Y up. After that no code
+knows which program made the scene. `arms/blender_export.py` runs inside
+Blender on the finished file; `arms/omablend_export.py` puts together
+`omablend`'s `export` (meshes) and `describe` (poses), and refuses with an
+error if the two disagree. Both arms' axes are their own: a task's text is
+written once, with `[[y = 0|z = 0]]` for what each agent reads and
+`<<x, y, z>>` for a point, and Blender's (x, y, z) is read as (x, z, -y).
+
+Tested (`tests/test_arms.py`): the graded references and 27 deliberately wrong
+answers, written for both programs, score the same check by check and lose what
+they should; the bracket and the crank made by hand in each program's own way
+(live Booleans, arrays, constraints, drivers, formulas) score 100; a Blender
+file of everything the exporter must see through; the two start files of every
+task hold the same scene; the first seventeen references score 100 as `.blend`.
+
+**What could still favour one arm:**
+
+- *Omablend*: its agent is handed a guide written for agents, the Blender agent
+  none. That is how each would be met today, but it is not the same help.
+- *Omablend*: the tasks were thought up by people and agents who work on it,
+  and the start scenes were made as `.omablend` files and converted. They hold
+  only plain meshes, parents, keys and simple materials, one object and one
+  material a thing, which is Omablend's way more than a Blender artist's.
+- *Omablend*: colours are asked for as sRGB hex, which it takes as they are. In
+  Blender they must be made linear first. A forgotten conversion is a real
+  mistake that shows in the picture, but only one arm can make it.
+- *Blender*: models have read years of Blender scripts and nothing of Omablend.
+  Again as it is today; part of what is measured is this, not the program.
+- *Blender*: the sizes are given as numbers, which suits a script. Work where
+  seeing matters more (sculpted, drawn, judged by eye) isn't here for either.
+- *Either*: only what a render shows counts. A `.blend` is read at its render
+  settings; what Blender hides from the viewport but renders is there. An
+  Omablend shape that changes over time by a formula is posed frame by frame.
+- *Either*: a colour that comes from an image or a node graph can't be read as
+  one colour and earns nothing. The tasks ask for plain colours.
+- *Neither covers* rendering, lighting, materials beyond those few numbers,
+  simulation, or how a person would like working in the file afterwards.
+
 ## How a scene is judged
+
+This is the vocabulary of the first seventeen tasks. A graded check is instead a
+function in the task's `measure.py` that returns a credit from 0 to 1: whole
+within a small tolerance, none from a stated error on, and in between by how
+many times too large the error is (`grading.near`). A check marked `multiplies`
+is a factor on the whole score, as `unchanged` is.
 
 Every check is a geometric fact about the scene's **parts**: the separate
 connected pieces of every visible object's evaluated mesh, as `describe`'s
@@ -204,8 +281,12 @@ above y = 0.02, so a floor of any kind is never judged.
 ## Running it
 
 ```sh
-# Score a scene (runs `omablend describe --json` once per frame its checks need):
+# Score a scene of either program (OMABLEND and BLENDER name other binaries than build/omablend and blender):
 python3 bench/score.py table ~/scenes/table.omablend [--omablend build/omablend] [--json]
+python3 bench/score.py crank ~/scenes/crank.blend [--blender blender]
+
+# As results before 2026-12-25 were scored, straight from describe:
+python3 bench/score.py table ~/scenes/table.omablend --through-describe
 
 # From saved describe output: a file, or a folder of frame-<n>.json (+ default.json):
 python3 bench/score.py bouncing-ball scene.omablend --describe-json saved/
@@ -247,14 +328,11 @@ the binary.
 
 ## Known holes
 
-Parts are axis-aligned boxes, which is all describe promises about shape, so:
+The first seventeen tasks judge parts as axis-aligned boxes, so:
 
-- A ball and a box of the same size read the same. `shape: "round"` and
-  `"not_box"` fall back on how the object was made (a sphere, a mesh, or a
-  subdivision modifier; a cube turned off the axes or with other than eight
-  corners a copy). An edited cube that keeps eight corners passes as a box; a
-  hand-made mesh passes as round. A per-part volume in describe would settle
-  it (the scorer uses `parts[].volume` when it is there).
+- A ball and a box of the same size differ only by volume, which the neutral
+  form gives for closed pieces. Read with `--through-describe`, `shape` falls
+  back on how the object was made.
 - The house's roof: a flat-topped block up to the ridge loses only the
   `pitched` check (3 of 19).
 - A turned part's box is larger than the part, so only quarter turns can be
@@ -314,3 +392,20 @@ The hard tasks' holes:
 - Faces are taken as the app triangulates them; a mesh whose faces cross
   each other, or pieces that are not closed, read as the parity says, which
   may not be what a render shows.
+
+The graded tasks' holes:
+
+- Round parts may fall 6% short in volume, so a bar of 12 sides passes for a
+  round one.
+- `stacker` judges the motion only at whole frames, and scales what its rules
+  earn by how many cubes arrive, so one box piled perfectly earns a third.
+- A thing more than its check's reach from where it belongs (0.03 to 0.3) earns
+  nothing however right it is otherwise: a spiral stair climbing the wrong way
+  loses the treads, balusters and rail together.
+- `alcove` looks for the true width, the true spacing and the vase in
+  `notes.txt` by number or word (the vase in English). A note that says it all
+  in other words loses 3 of 18 points.
+- Each reference is made by the same author as its checks. The answers made by
+  hand and by agents are the check on that, and there are few of them.
+- In Blender, `hide_viewport` keyed over time is not followed; hiding by
+  `hide_render` is.

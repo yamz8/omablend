@@ -1,5 +1,7 @@
 #include "lights.h"
 
+#include "bones.h"
+
 #include <QtMath>
 
 #include <cmath>
@@ -105,6 +107,16 @@ QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldO
                 lines << corners[i] << corners[(i + 1) % 4];
         }
         lines << QVector3D() << QVector3D(0, 0, -std::max(panel.width, panel.tall()) / 2);
+    } else if (kind == boneKind) {
+        // Two pyramids back to back, the short one at the head, so that it
+        // shows which way it goes, and its front corner drawn to the middle,
+        // so that it shows how it is turned.
+        const float wide = 0.1f, at = 0.1f;
+        const QVector3D head, tail(0, 1, 0);
+        const QVector3D waist[4] = {{wide, at, 0}, {0, at, wide}, {-wide, at, 0}, {0, at, -wide}};
+        for (int i = 0; i < 4; ++i)
+            lines << head << waist[i] << waist[i] << waist[(i + 1) % 4] << waist[i] << tail;
+        lines << QVector3D(0, at, 0) << waist[1];
     } else if (kind == cameraKind) {
         // A pyramid from the eye to the frame, as wide as the render, no
         // more than two units across; a triangle on top marks which way

@@ -385,17 +385,41 @@ void Backend::previewMesh(int id, const PolyMesh &mesh, bool asItWas) {
     updateDirty();
 }
 
-bool Backend::setMesh(int id, const PolyMesh &mesh) {
+bool Backend::setMesh(int id, const PolyMesh &mesh, const QVector<MaterialPart> *parts) {
     const int row = rowOf(id);
     if (row < 0 || !m_objects[row].hasMesh() || !isValidMesh(mesh) || mesh.faces.isEmpty())
         return false;
     finishDrag();
     const Snapshot before = snapshot();
-    m_objects[row].mesh = withoutUnusedVertices(mesh);
-    m_objects[row].mesh.makePlain();
-    changed(row);
+    putJoined(row, mesh, parts ? *parts : std::as_const(m_objects)[row].parts);
     record(before);
     return true;
+}
+
+void Backend::putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPart> &parts) {
+    SceneObject object = std::as_const(m_objects)[row];
+    object.mesh = withoutUnusedVertices(mesh);
+    object.mesh.makePlain();
+    QVector<int> rows{row};
+    if (parts != object.parts) {
+        object.parts = parts;
+        // As when its faces are painted: those that share the mesh and not the
+        // material would have the new numbers mean something else, or nothing.
+        const QSet<int> users = known().usersOfMaterial(object.materialId) + QSet<int>{object.id}, sharers = known().usersOfMesh(object.meshId);
+        if (!(sharers - users).isEmpty()) {
+            object.meshId = freshId();
+            for (int user : sharers & users)
+                if (user != object.id) {
+                    SceneObject &other = m_objects[rowOf(user)];
+                    other.mesh = object.mesh;
+                    other.meshId = object.meshId;
+                    rows << rowOf(user);
+                }
+        }
+    }
+    m_objects[row] = object;
+    for (int each : std::as_const(rows))
+        changed(each);
 }
 
 void Backend::previewShape(const PolyMesh &mesh, const QSet<int> &faces, const QSet<MeshEdge> &edges) {

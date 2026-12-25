@@ -9,6 +9,26 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# A build that finds memory errors and undefined behaviour while the tests run
+# (OMABLEND_SANITIZE=address,undefined), or data races (thread). Everything
+# compiled here is built with it, ufbx too, as it reads files from strangers.
+# Lightly optimised, or the tests that time themselves would take minutes; the
+# debug info is only lines, as the whole of it takes more memory to link than
+# a laptop has. tests/sanitize/run.sh runs the tests with what each needs.
+set(OMABLEND_SANITIZE "" CACHE STRING "Sanitizers to build with: address,undefined or thread")
+if(OMABLEND_SANITIZE)
+  add_compile_options(-fsanitize=${OMABLEND_SANITIZE} -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer -O1 -g1)
+  add_link_options(-fsanitize=${OMABLEND_SANITIZE})
+  # A number too large for the type it is turned into isn't among them, and an
+  # index past the end of a list, but within what it has reserved, isn't seen
+  # by any but the lists' own checks.
+  if(OMABLEND_SANITIZE MATCHES undefined)
+    add_compile_options(-fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow)
+  endif()
+  add_compile_definitions(QT_FORCE_ASSERTS _GLIBCXX_ASSERTIONS)
+endif()
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Quick3D DBus Test)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
@@ -42,7 +62,8 @@ if(OMABLEND_PCH)
   target_precompile_headers(omablend_core PRIVATE
     <QtCore/QtCore> <QtGui/QtGui> <QtQuick/QtQuick> <algorithm> <cmath> <functional> <memory> <optional> <vector>)
 endif()
-target_compile_options(omablend_core PUBLIC -Wall -Wextra)
+# A new kind of something has to be seen to wherever kinds are told apart.
+target_compile_options(omablend_core PUBLIC -Wall -Wextra -Werror=switch)
 # Traced renders (pathtrace.h): Embree finds what a ray meets and Open Image
 # Denoise cleans the grain. Without them the app builds and says so.
 find_package(embree 4 CONFIG QUIET)
@@ -81,6 +102,13 @@ foreach(test omablend_tests scene_tests viewport_tests flow_tests stage_tests)
   add_test(NAME ${test} COMMAND ${test})
   set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endforeach()
+
+# The window as it is drawn: the viewport's own picture beside a render's, the
+# recipe board while others edit, and very large scenes and recipes.
+add_executable(window_tests tests/window_tests.cpp src/resources.qrc)
+target_link_libraries(window_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME window_tests COMMAND window_tests)
+set_tests_properties(window_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # The environment: its field, the probes baked for a sky or an image and
 # their cache, and the field through edit, describe and the window.
@@ -145,10 +173,23 @@ add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Recipes as objects wear them, and those Omablend comes with.
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME physics_tests COMMAND physics_tests)
+set_tests_properties(physics_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+add_executable(bones_tests tests/bones_tests.cpp)
+target_link_libraries(bones_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME bones_tests COMMAND bones_tests)
+set_tests_properties(bones_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 add_executable(rig_tests tests/rig_tests.cpp)
 target_link_libraries(rig_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME rig_tests COMMAND rig_tests)
 set_tests_properties(rig_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+add_executable(sculpt_tests tests/sculpt_tests.cpp)
+target_link_libraries(sculpt_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME sculpt_tests COMMAND sculpt_tests)
+set_tests_properties(sculpt_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 add_executable(materials_tests tests/materials_tests.cpp)
 target_link_libraries(materials_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME materials_tests COMMAND materials_tests)
@@ -223,6 +264,12 @@ target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME unwrap_tests COMMAND unwrap_tests)
 set_tests_properties(unwrap_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Skinning: weights found from bones, and points moved by them.
+add_executable(skinning_tests tests/skinning_tests.cpp)
+target_link_libraries(skinning_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME skinning_tests COMMAND skinning_tests)
+set_tests_properties(skinning_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Interchange: OBJ import, glTF and STL export, and the window's keys for them.
 add_executable(interchange_tests tests/interchange_tests.cpp src/resources.qrc)
 target_link_libraries(interchange_tests PRIVATE omablend_core Qt6::Test)
@@ -244,6 +291,21 @@ add_dependencies(fbximport_tests omablend)
 add_test(NAME fbximport_tests COMMAND fbximport_tests)
 set_tests_properties(fbximport_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
+# USD import: text, crate and package, made by the test itself, what Omablend
+# exports read back, and broken ones.
+add_executable(usdimport_tests tests/usdimport_tests.cpp)
+target_link_libraries(usdimport_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(usdimport_tests omablend)
+add_test(NAME usdimport_tests COMMAND usdimport_tests)
+set_tests_properties(usdimport_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
+# Every kind of file there is to read, damaged at random.
+add_executable(badinput_tests tests/badinput_tests.cpp)
+target_link_libraries(badinput_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME badinput_tests COMMAND badinput_tests)
+set_tests_properties(badinput_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # The images an imported model brings: out of a glTF in every way one can
 # hold them, held until the scene is saved, and put beside it then.

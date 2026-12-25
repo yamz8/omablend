@@ -155,6 +155,7 @@ Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs
         if (const auto one = merger.pick(driveOf(base, drive.target), driveOf(mine, drive.target), driveOf(theirs, drive.target), "formulas"))
             merged.drives << *one;
     merged.follow = merger.pick(base.follow, mine.follow, theirs.follow, "follow");
+    merged.reach = merger.pick(base.reach, mine.reach, theirs.reach, "reach");
     merged.along = merged.follow.behind.isEmpty() && !merged.drivesChannel(Channel::Along) ? merger.pick(base.along, mine.along, theirs.along, "along") : mine.along;
     merged.within = merger.pick(base.within, mine.within, theirs.within, "rotation");
     return merged;
@@ -186,6 +187,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.fieldOfView = merger.pick(b.fieldOfView, m.fieldOfView, t.fieldOfView, "fov");
     o.focus = merger.pick(b.focus, m.focus, t.focus, "focus");
     o.blur = merger.pick(b.blur, m.blur, t.blur, "blur");
+    o.length = merger.pick(b.length, m.length, t.length, "length");
     o.collection = merger.pick(b.collection, m.collection, t.collection, "collection");
     o.modifiers = merger.pick(b.modifiers, m.modifiers, t.modifiers, "modifiers");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);

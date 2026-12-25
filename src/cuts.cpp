@@ -137,8 +137,12 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
             piece.name = list[other].name;
             if (!placeWithin(list[row], list[other], &piece.into))
                 continue;
-            // Its materials are numbered by its own parts, which mean nothing here.
+            // Its materials are numbered by its own parts, which mean nothing here:
+            // a boolean they come along with is told of them beside it.
             piece.mesh = withoutParts(evaluatedMesh(list[other]));
+            if (std::any_of(list[row].modifiers.cbegin(), list[row].modifiers.cend(),
+                            [&](const Modifier &modifier) { return modifier.enabled && modifier.bringsLooks() && modifier.with == key; }))
+                piece.brought = broughtBy(list[other]);
             // A recipe can follow the curve itself, whatever is done to its mesh.
             piece.mesh.curve = list[other].mesh.curve;
             pieces << piece;
@@ -190,8 +194,11 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects) {
     QVector<int> rows;
     if (!hasCuts(*objects))
         return rows;
-    QSet<QString> solids;
+    QSet<QString> solids, bones;
     for (const SceneObject &object : std::as_const(*objects))
+        if (object.isBone())
+            bones.insert(object.key);
+        else
         if (object.hasMesh())
             solids.insert(object.key);
     QHash<QString, QVector<QString>> uses = usesOf(*objects);
@@ -202,6 +209,12 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects) {
         for (Modifier modifier : object.modifiers) {
             if (isCut(modifier) && lost(modifier.with))
                 continue;
+            if (modifier.type == Modifier::Skin) {
+                // What the bones that are left hold is shared among them.
+                modifier.bones.removeIf([&](const SkinBone &one) { return !bones.contains(one.bone); });
+                if (modifier.bones.isEmpty())
+                    continue;
+            }
             modifier.objects.removeIf([&](const auto &entry) { return lost(entry.value()); });
             kept << modifier;
         }

@@ -2,10 +2,12 @@
 
 #include <QJsonObject>
 #include <cmath>
+#include <tuple>
 
 #include "backend.h"
 #include "gltfanim.h"
 #include "picking.h"
+#include "reach.h"
 #include "rig.h"
 #include "sceneops.h"
 #include "shownscene.h"
@@ -170,7 +172,7 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
                 *error = QString("drives: %1 has no formula on %2").arg(nameOf(object), it.key());
                 return false;
             }
-            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()) || (channel == Channel::Scale && !object.hasMesh()))
+            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()) || (channel == Channel::Scale && !object.hasScale()))
                 *error = QString("drives: %1 is %2, which has no %3").arg(nameOf(object), kindOf(object), channelName(channel));
             else if (isPlace(channel, object.rig))
                 *error = QString("drives: %1 follows a path, which says its %2").arg(nameOf(object), channelName(channel));
@@ -242,6 +244,97 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
     return true;
 }
 
+bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    outcome->ids = ids;
+    if (op.value("target").isNull() && op.contains("target")) {
+        if (op.size() > 3) {
+            *error = "target: null has it reach for nothing, so the rest says nothing";
+            return false;
+        }
+        backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [](SceneObject &one) {
+            const bool did = one.rig.reach.isSet();
+            one.rig.reach = {};
+            return did;
+        });
+        return true;
+    }
+    int target = -1, pole = -1;
+    if (op.contains("target") && (target = run.resolve(op.value("target"), "target", error)) < 0)
+        return false;
+    if (op.contains("pole") && !op.value("pole").isNull() && (pole = run.resolve(op.value("pole"), "pole", error)) < 0)
+        return false;
+    QStringList straight;
+    for (int id : ids) {
+        const SceneObject object = run.object(id);
+        if (!object.isBone()) {
+            *error = QString("%1 is no bone: the one that reaches is the bone at the end of a limb, as a foot or a hand").arg(nameOf(object));
+            return false;
+        }
+        if (target < 0 && !object.rig.reach.isSet()) {
+            *error = QString("%1 reaches for nothing yet: give target").arg(nameOf(object));
+            return false;
+        }
+        if (object.rig.follow.isSet() || object.rig.drivesChannel(Channel::Position) || object.rig.drivesChannel(Channel::Rotation)) {
+            *error = QString("%1's place has %2, which the reach would overrule: remove that first")
+                         .arg(nameOf(object), object.rig.follow.isSet() ? "a path" : "formulas");
+            return false;
+        }
+        RigReach reach = object.rig.reach;
+        if (target > 0)
+            reach.target = run.object(target).key;
+        if (op.contains("pole"))
+            reach.pole = pole > 0 ? run.object(pole).key : QString();
+        reach.bones = op.value("bones").toInt(reach.bones);
+        reach.stretch = op.value("stretch").toBool(reach.stretch);
+        reach.turn = op.value("turn").toBool(reach.turn);
+
+        // Tried on a copy, since whether it can be done hangs on every other limb.
+        QVector<SceneObject> tried = run.stored();
+        const int row = run.rowOf(id);
+        tried[row].rig.reach = reach;
+        const QVector<RigNode> asked = rigNodes(tried);
+        QVector<RigNode> nodes = asked;
+        rigOrder(&nodes);
+        const RigNode &node = asked[row];
+        if (node.limb.size() < reach.bones) {
+            const int above = node.limb.isEmpty() ? node.parent : asked[node.limb.first()].parent;
+            *error = above >= 0 && tried[above].isBone()
+                ? QString("bones: %1 is bent by another reach already, so %2 has only %3 above it").arg(nameOf(tried[above]), nameOf(object)).arg(node.limb.size())
+                : QString("bones: %1 has only %2 above it to bend, not %3").arg(nameOf(object)).arg(node.limb.size()).arg(reach.bones);
+            return false;
+        }
+        for (const auto &[field, row, key] : {std::tuple("target", node.target, reach.target), std::tuple("pole", node.pole, reach.pole)})
+            if (row < 0 && !key.isEmpty()) {
+                *error = QString("%1: %2 goes where %3 and its limb go, so it would lead back to itself; one with no parent, or the figure's own, will do")
+                             .arg(field, nameOf(run.object(backend.withKey(key))), nameOf(object));
+                return false;
+            }
+        for (qsizetype one = 0; one < nodes.size(); ++one)
+            if (nodes[one].target != asked[one].target || nodes[one].pole != asked[one].pole || nodes[one].parent != asked[one].parent
+                || nodes[one].after != asked[one].after) {
+                *error = QString("target: %1 and %2 would wait for each other").arg(nameOf(object), nameOf(tried[one]));
+                return false;
+            }
+        QVector<QVector3D> joints;
+        for (int bone : node.limb)
+            joints << tried[bone].position;
+        joints << object.position;
+        if (reach.pole.isEmpty() && standsStraight(joints))
+            straight << nameOf(object);
+        backend.editRigs({id}, [&](SceneObject &one) {
+            const bool changes = !(one.rig.reach == reach);
+            one.rig.reach = reach;
+            return changes;
+        });
+    }
+    if (!straight.isEmpty())
+        outcome->extra.insert("note", QString("The limb of %1 stands straight at rest, so it bends to the front of its first bone; bend it a little at "
+                                              "rest, or give a pole, for another way.").arg(straight.join(" and ")));
+    reportTroubles(run, ids, outcome);
+    return true;
+}
+
 bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     outcome->ids = ids;
@@ -286,6 +379,10 @@ bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outco
         const SceneObject object = run.object(id);
         if (path < 0 && !object.rig.follow.isSet()) {
             *error = QString("%1 follows no path yet: give path, a curve").arg(nameOf(object));
+            return false;
+        }
+        if (object.rig.reach.isSet()) {
+            *error = QString("%1 reaches for another, which a path would overrule: stop that with reach first").arg(nameOf(object));
             return false;
         }
         const QString pathKey = path > 0 ? run.object(path).key : object.rig.follow.path;
