@@ -208,6 +208,8 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  \"" + name.toString() + "\" is a plain mesh now, no longer text");
             for (const QString &said : retimeText(one.value("retimed").toObject()))
                 print(stdout, "  " + said);
+            for (const QJsonValue &sentence : one.value("said").toArray())
+                print(stdout, "  " + sentence.toString());
             for (const QJsonValue &trouble : one.value("trouble").toArray())
                 print(stdout, "  " + trouble.toString());
         }

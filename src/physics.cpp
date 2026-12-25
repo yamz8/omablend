@@ -52,6 +52,8 @@ struct Thing {
 
     bool fixed() const { return !body.moves; }
     bool still() const { return !body.moves || asleep; }
+    // Whether it neither falls nor is taken anywhere: two that lie can't come to touch.
+    bool lies() const { return asleep || (!body.moves && length(v) + length(w) < 1e-9); }
     double slack() const { return still() ? 0 : lightness; }
     // How freely it turns about an axis.
     double freely(const Vec &axis) const {
@@ -262,7 +264,7 @@ void World::State::findNear() {
 // other what was found last still holds, which is most of the time.
 void World::State::look(Near *one, double h) const {
     const Thing &a = things[size_t(one->a)], &b = things[size_t(one->b)];
-    if (a.still() && b.still())
+    if (a.lies() && b.lies())
         return;
     const Vec at = b.m.back(a.x - b.x);
     const Quat turn = b.q.inverse() * a.q;
@@ -330,7 +332,7 @@ void World::State::findContacts(double h) {
         const Thing &a = things[size_t(near[i].a)], &b = things[size_t(near[i].b)];
         const size_t first = i;
         i = end;
-        if (a.still() && b.still())
+        if (a.lies() && b.lies())
             continue;
         if (!surface || end == first + 1) {
             const Near &one = near[first];

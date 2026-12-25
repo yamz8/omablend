@@ -193,8 +193,10 @@ void addShapes(const SceneObject &object, const QMatrix4x4 &place, Shapes *shape
         const bool sound = own.volume > 1e-3 * full.volume && own.volume < 1.05 * full.volume;
         shapes->pieces.push_back(piece);
         shapes->solids.push_back(sound ? own : full);
-        // A bowl's inside, or the notch of an L: corners well inside the hull.
-        if (piece.kind == physics::Convex::Hull)
+        // The notch of an L is seen by how much less of it there is; a bowl's
+        // inside, where it is open, by its corners well inside the hull.
+        shapes->filled |= sound && own.volume < 0.92 * full.volume;
+        if (piece.kind == physics::Convex::Hull && !sound)
             for (const physics::Vec &p : *it) {
                 double deep = 1e300;
                 for (size_t f = 0; f < piece.faces.size(); ++f)
@@ -302,6 +304,17 @@ void list(QJsonObject *into, const QString &name, const QJsonArray &all) {
     into->insert(name, first);
     if (all.size() > most)
         into->insert(name + "More", int(all.size() - most));
+}
+
+// "Ball, Crate and 3 more".
+QString someOf(const QJsonArray &all, const QString &field = {}) {
+    QStringList names;
+    for (qsizetype i = 0; i < std::min<qsizetype>(all.size(), 5); ++i)
+        names << (field.isEmpty() ? all[i] : all[i].toObject().value(field)).toString();
+    if (all.size() > 5)
+        names << QString("%1 more").arg(all.size() - 5);
+    const QString last = names.takeLast();
+    return names.isEmpty() ? last : names.join(", ") + " and " + last;
 }
 
 double rounded(double value) { return std::round(value * 1000) / 1000; }
@@ -586,6 +599,25 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     list(&said, "neverMoved", unmoved);
     list(&said, "hollowsFilled", filled);
     outcome->extra.insert("simulated", said);
+
+    // The same in words, with what to do about it.
+    QJsonArray words;
+    words << QString("%1 of %2 at rest at frame %3%4, in %5 keys").arg(resting).arg(movers.size()).arg(to)
+                 .arg(restsFrom >= 0 ? QString(", all of them from frame %1").arg(restsFrom) : QString()).arg(keys);
+    if (!going.isEmpty())
+        words << QString("still moving at the end: %1; a later to gives them time").arg(someOf(going, "object"));
+    if (!fell.isEmpty())
+        words << QString("fell past everything: %1; there was nothing under them").arg(someOf(fell));
+    if (!overlapped.isEmpty()) {
+        const QJsonObject first = overlapped[0].toObject();
+        words << QString("in each other from the start, and pushed apart: %1 in %2 by %3%4").arg(first.value("object").toString(), first.value("with").toString(), number(first.value("depth").toDouble()),
+                                                                                                  overlapped.size() > 1 ? QString(", and %1 more").arg(overlapped.size() - 1) : QString());
+    }
+    if (!unmoved.isEmpty())
+        words << QString("never moved: %1").arg(someOf(unmoved));
+    if (!filled.isEmpty())
+        words << QString("hit things as if their hollows were filled: %1; what stands still has its true shape, and so has what is made of parts that don't join").arg(someOf(filled));
+    outcome->extra.insert("said", words);
     outcome->ids = movers;
     return true;
 }
@@ -603,7 +635,7 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         }
         fabric = &*found;
     }
-    QJsonArray all;
+    QJsonArray all, words;
     // One after another, each over those before.
     for (int id : ids) {
         const QVector<SceneObject> shown = shownScene(run.stored(), frame);
@@ -707,6 +739,9 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             mesh.vertices[i] = back.map(p);
         }
         mesh.makePlain();
+        // Folds are round, however sharp they look at this many points.
+        if (object.material.shading == Shading::Auto)
+            backend.setShading({id}, shadingName(Shading::Smooth));
         if (!backend.setMesh(id, mesh)) {
             *error = QString("%1 came to a shape that can't be kept").arg(nameOf(object));
             return false;
@@ -722,8 +757,18 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         if (settled.crossed > 0)
             said.insert("throughItself", settled.crossed);
         all << said;
+        words << QString("%1 lies still after %2 seconds, from %3 to %4 high").arg(object.name, number(rounded(settled.seconds)), number(rounded(double(bottom))), number(rounded(double(top))));
+        if (!settled.rests)
+            words.replace(words.size() - 1, QString("%1 still moves after %2 seconds, and is kept as it was then: drape it again to go on").arg(object.name, number(rounded(settled.seconds))));
+        if (bottom < -100 * size)
+            words << QString("nothing stopped %1: put it over something").arg(object.name);
+        if (settled.through > 0)
+            words << QString("it goes through what it lies on in %1 places: begin with it clear of everything, or give a higher detail").arg(settled.through);
+        if (settled.crossed > 0)
+            words << QString("it goes through itself in %1 places").arg(settled.crossed);
     }
     outcome->extra.insert("draped", all);
+    outcome->extra.insert("said", words);
     outcome->ids = ids;
     return true;
 }
