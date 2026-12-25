@@ -369,7 +369,7 @@ const QVector<OpSpec> &specs() {
                        {"width", Type::Number, 0, maxModifierWidth, "bevel: from each edge, in scene units; default 0.05; less where there is no room, told in trouble"},
                        {"segments", Type::Whole, 1, maxBevelSegments, "bevel: 1 (default) is flat, 3 or more is round"},
                        {"angle", Type::Number, 0, 180, "bevel: takes the edges whose faces turn by more degrees than this; default 30"},
-                       {"marks", Type::Text, 0, 0, "bevel: instead of angle, the name of an attribute on the edges: takes those above 0, which scale the width; \"\" goes back to the angle"},
+                       {"marks", Type::Text, 0, 0, "bevel: instead of angle, the name of an attribute on the edges: takes those above 0, which scale the width; giving angle goes back to that"},
                        {"thickness", Type::Number, 0, maxModifierWidth, "solidify: of the wall, in scene units; default 0.05"},
                        {"side", Type::Number, -1, 1, "solidify: where the wall is, -1 behind the surface (default, so the outside stays), 1 in front, 0 half each"},
                        {"rims", Type::Bool, 0, 0, "solidify: close the open edges, making a solid; default true"},

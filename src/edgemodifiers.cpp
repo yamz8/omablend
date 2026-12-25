@@ -773,6 +773,10 @@ bool withoutCrumbs(PolyMesh *mesh, const QHash<int, float> &by, double most, con
             thirds += weave.next(weave.next(weave.next(side))) == side;
         if (QSet<int>(a).intersect(b).size() != thirds)
             continue;
+        // Two corners in their own right are what the shape is: drawn
+        // together, a thin plate would be none.
+        if (std::min(cornered(gone), cornered(kept)) >= 3)
+            continue;
         if (cornered(gone) > cornered(kept))
             std::swap(gone, kept);
         const auto holds = [&](int gone, int kept) {
@@ -799,7 +803,7 @@ bool withoutCrumbs(PolyMesh *mesh, const QHash<int, float> &by, double most, con
             return true;
         };
         if (!holds(gone, kept)) {
-            if (cornered(gone) < cornered(kept) - 0.2 || !holds(kept, gone))
+            if (cornered(kept) >= 3 || !holds(kept, gone))
                 continue;
             std::swap(gone, kept);
         }

@@ -228,6 +228,19 @@ private slots:
         QVERIFY(bevelEdges(mesh, all, 0.08f).used < 0.04f);
     }
 
+    // What is put out of a bevel's way is never the shape itself.
+    void aThinPlateStaysAPlate() {
+        for (float thick : {0.02f, 0.002f})
+            for (float width : {0.05f, 0.4f}) {
+                BevelOptions options;
+                options.width = width, options.segments = 2;
+                const EdgeResult result = bevelled(box({1, thick, 1}), options);
+                QCOMPARE(problemWith(result.mesh), QString());
+                QVERIFY(result.least < 0.5f);
+                QVERIFY(meshVolume(result.mesh) > 0.9 * double(thick));
+            }
+    }
+
     void aFineFlatGridIsKeptWhereItIsNotInTheWay() {
         QSet<int> all{0, 1, 2, 3, 4, 5};
         PolyMesh cube = makePrimitive("cube");
@@ -452,7 +465,7 @@ private slots:
             low = std::min(low, v.y());
         QVERIFY(std::abs(low * 3 + 0.1f) < 1e-5f);
         // And stay so when it is stretched further.
-        QCOMPARE(run(backend, "[{'op':'transform','object':'Sheet','scale':[4,1,2]}]"), QString());
+        QCOMPARE(run(backend, "[{'op':'set','object':'Sheet','scale':[4,1,2]}]"), QString());
         low = 0;
         for (const QVector3D &v : evaluatedMesh(named(backend, "Sheet")).vertices)
             low = std::min(low, v.y());
@@ -470,7 +483,7 @@ private slots:
         const PolyMesh before = shown();
         QCOMPARE(problemWith(before), QString());
         QVERIFY(before.faces.size() > 50);
-        QCOMPARE(run(backend, "[{'op':'transform','object':'Window','position':[0.5,0,0]}]"), QString());
+        QCOMPARE(run(backend, "[{'op':'set','object':'Window','position':[0.5,0,0]}]"), QString());
         QVERIFY(shown() != before);
         QCOMPARE(problemWith(shown()), QString());
         backend.undo();
@@ -490,7 +503,7 @@ private slots:
         // With no such marks it does nothing, says so, and has nothing to bake.
         QVERIFY(run(backend, "[{'op':'modifier','object':'Box','index':0,'apply':true}]").contains("soft"));
         QCOMPARE(named(backend, "Box").modifiers.size(), 1);
-        QCOMPARE(run(backend, "[{'op':'modifier','object':'Box','index':0,'marks':''},"
+        QCOMPARE(run(backend, "[{'op':'modifier','object':'Box','index':0,'angle':30},"
                               "{'op':'modifier','object':'Box','type':'solidify','thickness':0.02,'side':0.5,'rims':false,'even':false}]"),
                  QString());
         const Modifier wall = named(backend, "Box").modifiers[1];
