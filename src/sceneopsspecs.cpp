@@ -492,7 +492,7 @@ const QVector<OpSpec> &specs() {
                        {"over", Type::Refs, 0, 0, "what it falls on; default every other mesh seen. Begin with it just above and clear of them"},
                        {"pins", Type::Pins, 0, 0, "points that stay where they are, as a curtain's upper corners: by their numbers before it is cut finer, or the nearest to a place in the scene"},
                        {"made", Type::Text, 0, 0, "cotton (default), silk, wool, denim, leather or rubber: how heavy, stiff and rough it is"},
-                       {"detail", Type::Whole, 2, 240, "how many pieces along its longest side it is cut into at least, as cloth folds only where it has points; default 60, some 10 seconds of work; twice as many take some 8 times as long"},
+                       {"detail", Type::Whole, 2, 240, "about how many pieces its longest side is cut into, as cloth folds only where it has points; default 60, some 10 seconds of work; twice as many take some 8 times as long"},
                        {"thickness", Type::Number, 0, 100, "how far it stays from what it lies on and from itself, in scene units; default 1/200 of its longest side"},
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "the frame the others are taken as they are at; default the scene's first"}},
                       "{\"op\": \"drape\", \"object\": \"Tablecloth\", \"over\": [\"Table\"], \"made\": \"silk\"}"};
