@@ -1,5 +1,6 @@
 #include "backendparts.h"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
 #include <cmath>
@@ -522,6 +523,21 @@ void Backend::setRecipe(int id, int index, const std::shared_ptr<const Recipe> &
 // The board of a recipe's nodes (see recipegraph.h). A recipe is one thing by its
 // name, so a change is to all that wear it, in one step.
 
+int Backend::recipeStamp(int id, int index) const {
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || !m_objects[row].modifiers[index].recipe)
+        return 0;
+    const Modifier &modifier = m_objects[row].modifiers[index];
+    // The one last asked about is held, so that no other can have its address.
+    const bool same = m_stamped && modifier.shows == m_stampedShows
+        && (modifier.recipe == m_stamped || modifier.recipe->toJson() == m_stamped->toJson());
+    if (!same)
+        ++m_stamp;
+    m_stamped = modifier.recipe;
+    m_stampedShows = modifier.shows;
+    return m_stamp;
+}
+
 QVariantMap Backend::recipeGraph(int id, int index) const {
     const int row = rowOf(id);
     if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || !m_objects[row].modifiers[index].recipe)
@@ -546,9 +562,23 @@ QVariantMap Backend::changeRecipe(int id, int index, const QVariantMap &change) 
     const QString what = change.value("do").toString(), node = change.value("node").toString(), to = change.value("to").toString();
     QString why, name = node;
     recipegraph::Changed made;
-    if (what == "field")
-        made = recipegraph::withField(*was, node, change.value("field").toString(), change.value("texts").toStringList(), &why);
-    else if (what == "add")
+    if (what == "field") {
+        const QString field = change.value("field").toString();
+        QStringList texts = change.value("texts").toStringList();
+        if (change.contains("at")) {
+            // One of its texts typed, beside what the others are now.
+            texts = recipegraph::texts(*was, node, field);
+            const QString text = change.value("text").toString();
+            const int at = change.value("at").toInt();
+            if (text.trimmed().isEmpty())
+                texts.fill(QString());
+            else if (at >= 0 && at < texts.size()) {
+                texts[at] = text;
+                texts.replaceInStrings(QRegularExpression("^\\s*$"), "0");
+            }
+        }
+        made = recipegraph::withField(*was, node, field, texts, &why);
+    } else if (what == "add")
         made = recipegraph::withNode(*was, change.value("kind").toString(), node, &name, &why);
     else if (what == "remove")
         made = recipegraph::withoutNode(*was, node, &why);

@@ -21,15 +21,25 @@ FocusScope {
     readonly property var modifiers: backend.selected.modifiers || []
     readonly property int index: modifiers[wanted] !== undefined && modifiers[wanted].type === "recipe" ? wanted
         : modifiers.findIndex(modifier => modifier.type === "recipe")
-    readonly property var graph: {
+    readonly property int stamp: {
         void modifiers
+        return open && index >= 0 ? backend.recipeStamp(backend.selectedId, index) : 0
+    }
+    readonly property var graph: {
+        void stamp
         return open && index >= 0 ? backend.recipeGraph(backend.selectedId, index) : ({})
     }
     readonly property bool any: graph.nodes !== undefined
     readonly property var nodes: graph.nodes || []
     readonly property var lines: graph.lines || []
     property string chosen
-    readonly property var node: nodes.find(one => one.name === chosen && !one.input) || null
+    readonly property var byName: {
+        const all = Object.create(null)
+        for (const one of nodes)
+            all[one.name] = one
+        return all
+    }
+    readonly property var node: byName[chosen] !== undefined && !byName[chosen].input ? byName[chosen] : null
     property string trouble
     // Whether the person has zoomed; until then it all stays in view.
     property bool zoomed: false
@@ -42,7 +52,8 @@ FocusScope {
 
     visible: open
     onNodesChanged: {
-        if (chosen !== "" && !node)
+        // From the nodes themselves: `node` may not have followed them yet.
+        if (chosen !== "" && !nodes.some(one => one.name === chosen && !one.input))
             chosen = ""
         Qt.callLater(fit)
     }
@@ -61,15 +72,21 @@ FocusScope {
         open = false
         keyHome.forceActiveFocus()
     }
-    function change(what) {
-        const result = backend.changeRecipe(backend.selectedId, index, what)
+    // What a field here is typed for: by the time it is done, the board can show
+    // another object's recipe, or another node, and `change` is told which it was.
+    function subject(name) { return {"id": backend.selectedId, "index": index, "name": name} }
+    function change(what, on) {
+        const id = on ? on.id : backend.selectedId, at = on ? on.index : index
+        const result = backend.changeRecipe(id, at, what)
+        if (id !== backend.selectedId || at !== index)
+            return !result.trouble
         trouble = result.trouble || ""
         if (trouble === "" && (what.do === "add" || what.do === "rename") && result.name)
             chosen = result.name
         return trouble === ""
     }
     function placeOf(name) {
-        const one = nodes.find(each => each.name === name)
+        const one = byName[name]
         return one ? Qt.point(20 + one.column * across, 16 + one.row * down) : Qt.point(0, 0)
     }
     function colorOf(makes) {
@@ -79,7 +96,7 @@ FocusScope {
     function fit() {
         if (zoomed || !open)
             return
-        canvas.zoom = Math.max(0.55, Math.min(1, (canvas.width - 8) / canvas.wide, (canvas.height - 8) / canvas.high))
+        canvas.zoom = Math.max(0.8, Math.min(1, (canvas.width - 8) / canvas.wide, (canvas.height - 8) / canvas.high))
         canvas.contentX = Math.max(0, canvas.wide * canvas.zoom - canvas.width)
         canvas.contentY = 0
     }
@@ -92,7 +109,7 @@ FocusScope {
     }
     // To the nearest card that way; from nowhere, to what the recipe makes.
     function step(columns, rows) {
-        const from = nodes.find(each => each.name === chosen)
+        const from = byName[chosen]
         if (!from) {
             chosen = graph.result || ""
             reveal()
@@ -232,6 +249,12 @@ FocusScope {
                     if (event.key === Qt.Key_A && event.modifiers === Qt.NoModifier) {
                         kindMenu.popup(addButton, 0, addButton.height)
                         event.accepted = true
+                    } else if (event.key === Qt.Key_Backspace && board.node) {
+                        board.change({"do": "remove", "node": board.chosen})
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_N && event.modifiers === Qt.NoModifier) {
+                        board.close()
+                        event.accepted = true
                     } else if (event.key === Qt.Key_Home) {
                         board.zoomed = false
                         board.fit()
@@ -266,7 +289,7 @@ FocusScope {
                             required property var modelData
                             readonly property point from: board.placeOf(modelData.from)
                             readonly property point to: board.placeOf(modelData.to)
-                            readonly property var source: board.nodes.find(one => one.name === modelData.from)
+                            readonly property var source: board.byName[modelData.from]
                             readonly property bool lit: board.chosen !== "" && (modelData.from === board.chosen || modelData.to === board.chosen)
                             readonly property real startX: from.x + board.cardWidth
                             readonly property real startY: from.y + board.cardHeight / 2
@@ -361,6 +384,18 @@ FocusScope {
 
             Flickable {
                 id: sheet
+                objectName: "recipeBoardSheet"
+                // What the keyboard moves to by Tab comes into view.
+                readonly property Item focused: Window.activeFocusItem
+                onFocusedChanged: {
+                    let up = focused
+                    while (up && up !== pages)
+                        up = up.parent
+                    if (!up)
+                        return
+                    const top = focused.mapToItem(pages, 0, 0).y
+                    contentY = Math.max(0, Math.min(contentHeight - height, top - 8, Math.max(contentY, top + focused.height + 8 - height)))
+                }
                 Layout.preferredWidth: 288
                 Layout.fillHeight: true
                 visible: board.any

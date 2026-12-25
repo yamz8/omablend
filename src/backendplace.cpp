@@ -1,6 +1,7 @@
 #include "backendparts.h"
 
 #include <QSet>
+#include <cmath>
 #include <utility>
 
 #include "backend.h"
@@ -39,6 +40,10 @@ void Backend::place(int id, const QVector3D &position, const QVector3D &rotation
     const int row = rowOf(id);
     if (row < 0)
         return;
+    // "inf" and 1e300 read as numbers, and a scene saved with one can't be opened.
+    for (const QVector3D &typed : {position, rotation, scale})
+        if (!std::isfinite(typed.x()) || !std::isfinite(typed.y()) || !std::isfinite(typed.z()))
+            return;
     finishDrag();
     // With nothing to carry and no key to set, only this object is touched.
     if (!known().animated() && known().childrenOf(id).isEmpty()) {
