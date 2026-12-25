@@ -13,10 +13,12 @@ import json
 import math
 import os
 import random
+import subprocess
 import sys
 
 BENCH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [BENCH, os.path.join(BENCH, "tools")]
+import neutral  # noqa: E402
 from model import Model, box, cylinder, lathe, sphere, upright, prism, from_omablend  # noqa: E402
 
 WEIGHTS = {
@@ -439,6 +441,13 @@ def main():
             f.write("\n")
         if task in VARIANTS:
             variant(task).write(os.path.join(folder, "reference.omablend"))
+        else:
+            # The bracket is cut by Omablend's own Booleans.
+            path = os.path.join(folder, "reference.omablend")
+            if os.path.exists(path):
+                os.remove(path)
+            ops = subprocess.run([sys.executable, os.path.join(BENCH, "tests", "native", task + ".py")], capture_output=True, check=True)
+            subprocess.run([neutral.DEFAULT_OMABLEND, "edit", path, "--new", "--ops", "-"], input=ops.stdout, check=True, capture_output=True)
         print(task)
 
 

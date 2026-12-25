@@ -11,7 +11,8 @@ written on several lines that all carry its usage, so each message counts once, 
     cacheWrite     input written to the cache; cacheRead: input read from it
     outputTokens   what the model wrote, its thinking included
     toolCalls      every tool use; toolFailures: those whose result was an error (a command that exits non-zero is one)
-    seconds        from the first line's time to the last's
+                   (the call by which a subagent hands back its answer is the harness's, and is left out)
+    seconds        from the prompt to the last line
     models         every model that answered
 """
 
@@ -34,7 +35,8 @@ def count(path):
                 continue
             if not isinstance(row, dict):
                 continue
-            if row.get("timestamp"):
+            # Lines before the prompt can carry the time of something older that the agent was handed.
+            if row.get("timestamp") and (times or row.get("type") in ("user", "assistant")):
                 times.append(when(row["timestamp"]))
             if row.get("type") == "result" and row.get("duration_ms"):
                 duration = row["duration_ms"] / 1000
@@ -48,7 +50,7 @@ def count(path):
                     usage[key] = message["usage"]
                 if message.get("model") and not message["model"].startswith("<"):
                     models.add(message["model"])
-                tools.update(b["id"] for b in content if b.get("type") == "tool_use")
+                tools.update(b["id"] for b in content if b.get("type") == "tool_use" and b.get("name") != "SubagentHandback")
             else:
                 failed.update(b.get("tool_use_id") for b in content if b.get("type") == "tool_result" and b.get("is_error"))
 

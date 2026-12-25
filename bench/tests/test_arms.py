@@ -88,10 +88,10 @@ class Transcripts(Folder):
             return {"type": "assistant", "timestamp": "2026-01-01T00:00:%02dZ" % at, "message": {
                 "id": "m%d" % (at // 10), "model": "claude-x", "content": list(blocks),
                 "usage": {"input_tokens": 5, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": out}}}
-        rows = [reply(0, 1, {"type": "text", "text": "hi"}), reply(1, 40, {"type": "tool_use", "id": "a"}, {"type": "tool_use", "id": "b"}),
+        rows = [{"type": "attachment", "timestamp": "2025-12-31T23:00:00Z"}, reply(0, 1, {"type": "text", "text": "hi"}), reply(1, 40, {"type": "tool_use", "id": "a", "name": "Bash"}, {"type": "tool_use", "id": "b", "name": "Read"}),
                 {"type": "user", "timestamp": "2026-01-01T00:00:05Z", "message": {"content": [
                     {"type": "tool_result", "tool_use_id": "a", "is_error": True}, {"type": "tool_result", "tool_use_id": "b"}]}},
-                reply(10, 7, {"type": "text", "text": "DONE"})]
+                reply(10, 7, {"type": "tool_use", "id": "c", "name": "SubagentHandback"})]
         with open(self.path("t.jsonl"), "w") as f:
             f.write("\n".join(map(json.dumps, rows)))
         self.assertEqual(transcript.count(self.path("t.jsonl")), {
@@ -116,6 +116,7 @@ class OmablendArm(unittest.TestCase):
                 continue
             with self.subTest(task=t):
                 r = scored(t, os.path.join(BENCH, "tasks", t, "reference.omablend"))
+                self.assertNotIn("error", r)
                 # The notes are the one thing no scene file holds.
                 lost = {k: v for k, v in credits(r).items() if v < 0.999 and k != "notes"}
                 self.assertEqual(lost, {}, r)

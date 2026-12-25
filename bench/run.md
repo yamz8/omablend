@@ -56,6 +56,15 @@ all three (score, time, tokens), whichever way they point: an arm may win one
 and lose another. To say something about agents and not about one model, do it
 again with a second, weaker one.
 
+**What it costs.** The four runs that proved the harness (alcove and crank,
+once on each arm, Opus 5.6) took 45 to 141 seconds each and ended
+with 73,000 to 109,000 tokens in the context; they are no evidence for either
+arm. Eighty like them are 7 million such tokens and, two at a time, an hour or
+two with the recording; the larger tasks will take more. Score a first round
+before going on: a task on which both arms score 100 every time measures only
+time and tokens with that model, and its remaining runs are better spent on the
+tasks that vary, or on a weaker model.
+
 **What it can't say.** That an arm is better at anything the eight tasks don't
 ask for. README.md lists what could still favour one of them; name those beside
 any result.
