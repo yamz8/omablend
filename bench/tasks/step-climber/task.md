@@ -26,7 +26,8 @@ At every frame:
 
 - The animal is one single closed skin, with no other parts. The skin only
   bends: it has the same points and faces at every frame, and what it encloses
-  changes by no more than 12%.
+  changes by no more than 12%. It has at most 5,000 points, as rendered: a skin
+  with many more can't be read, and earns nothing.
 - A foot either stands or is in the air. It stands whenever any of its sole is
   within 0.01 of the floor or the step under it; then all of its sole is, and it
   stays where it is, moving no more than 0.004 to the next frame at which it

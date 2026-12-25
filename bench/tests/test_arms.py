@@ -160,6 +160,15 @@ class Bending(Folder):
         for got, want in zip(lean, (6.1, 6.6, 7.1)):
             self.assertAlmostEqual(got, want, 4)
 
+    def test_too_many_points_are_refused(self):
+        edited("bends.py", self.path("a.omablend"))
+        was, omablend_export.MOST_BENDING = omablend_export.MOST_BENDING, 100
+        try:
+            with self.assertRaisesRegex(neutral.Unreadable, "too many points"):
+                neutral.read(self.path("a.omablend"), range(1, 12))
+        finally:
+            omablend_export.MOST_BENDING = was
+
     @blender
     def test_blender_shape_keys_and_bones(self):
         ran_in_blender("bends_blender.py", self.path("a.blend"))

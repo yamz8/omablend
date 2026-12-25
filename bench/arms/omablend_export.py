@@ -20,6 +20,11 @@ from concurrent.futures import ThreadPoolExecutor
 AGREE = 0.002
 
 
+# A mesh that bends is written anew for every frame. More points than this in all would not fit the scorer's memory,
+# and are refused with a sentence rather than by the system (blender_export.py has the same limit).
+MOST_BENDING = 2500000
+
+
 class ExportError(Exception):
     pass
 
@@ -386,6 +391,7 @@ def export(scene_path, frames, omablend):
         return base if f == base.get("frame", first) else json.loads(run([omablend, "describe", scene_path, "--json", "--frame", str(f)]))
     with ThreadPoolExecutor(2) as pool:
         poses = dict(zip(wanted, pool.map(described, wanted)))
+    bending = 0
     for f in wanted:
         now = poses[f]
         meshes = shared
@@ -414,6 +420,9 @@ def export(scene_path, frames, omablend):
                 # A mesh that only bends has the same faces all along, which are named rather than written again.
                 like = known.setdefault(("faces", o["index"], faced), len(data["meshes"]))
                 known[key] = len(data["meshes"])
+                bending += like != known[key] and len(mesh["vertices"])
+                if bending > MOST_BENDING:
+                    raise ExportError("%r bends with too many points to be read at every frame" % o["name"])
                 data["meshes"].append(mesh if like == known[key] else {"vertices": mesh["vertices"], "like": like})
             objects.append({"name": o["name"], "place": o["index"], "mesh": known[key], "matrix": matrix, "materials": materials_of(o)})
         lights = [{"name": l["name"], "place": l["index"], "kind": l["kind"], "position": l["position"], "direction": l.get("direction"),
