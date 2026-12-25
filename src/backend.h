@@ -662,6 +662,14 @@ public:
     Q_INVOKABLE void setRecipeNumber(int id, int index, const QString &input, double number);
     Q_INVOKABLE bool setRecipeObject(int id, int index, const QString &input, int other);
     Q_INVOKABLE void setRecipeShows(int id, int index, const QString &node);
+    // A recipe as a board of nodes, and a change to it: see recipegraph.h. The
+    // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
+    // "removeInput", "node", ...}, and what comes back has "trouble", in English as
+    // everything about a recipe is, and the "name" of what was changed.
+    Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
+    Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
+    Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
+    QVariantList recipeNodeKinds() const;
     // The recipe of this name that an object of the scene wears, or null.
     std::shared_ptr<const Recipe> recipeNamed(const QString &name) const;
     Q_INVOKABLE void removeModifier(int id, int index);

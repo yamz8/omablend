@@ -236,6 +236,79 @@ private slots:
         COMPARE_PLACE(named(scene.objects(), "Fan").rotation, 0, 120, 0);
     }
 
+    void numbersHaveKeys() {
+        Backend scene;
+        apply(scene, sofa);
+        QVERIFY(!apply(scene, "[{'op':'add','kind':'cube','name':'Row','parent':'Sofa','modifiers':[{'type':'recipe','recipe':"
+                              "{'name':'Row','inputs':{'count':{'value':3,'least':0,'most':50,'whole':true}},'nodes':{'at':{'node':'places','count':'count','at':['index*2',0,0]},"
+                              "'row':{'node':'copy','of':'base','on':'at'}},'result':'row'},'inputs':{'count':'width'}}]},"
+                              "{'op':'key','object':'Sofa','channel':'number.width','ease':'linear','keys':[{'frame':1,'value':2},{'frame':21,'value':4}]}]").isEmpty());
+        // At rest it is what it was, and at a frame all that is made of it goes along.
+        COMPARE_PLACE(named(scene, "Left").position, 0.1f, 0.5f, 0);
+        const QVector<SceneObject> half = shownScene(scene.storedObjects(), 11), end = shownScene(scene.storedObjects(), 30);
+        COMPARE_PLACE(named(half, "Left").position, -0.35f, 0.5f, 0);
+        COMPARE_PLACE(named(end, "Left").position, -0.8f, 0.5f, 0);
+        QCOMPARE(named(half, "Sofa").rig.numbers.value("width").value, 3.0);
+        QCOMPARE(named(half, "Sofa").rig.numbers.value("arm").value, 0.3);
+        QCOMPARE(int(evaluatedMesh(named(half, "Row")).faces.size()), 18);
+        QCOMPARE(int(evaluatedMesh(named(end, "Row")).faces.size()), 24);
+        const QVector<bool> moves = animatedRows(scene.storedObjects());
+        QCOMPARE(moves, QVector<bool>(4, true));
+
+        // Kept in the file, and told of.
+        const QByteArray written = sceneToJson(scene.storedObjects());
+        QVERIFY(written.contains("\"number.width\""));
+        QVERIFY(sameScene(reread(written), scene.storedObjects()));
+        // Its value can't be set under the keys, and only a number there is can have them.
+        QString why;
+        for (const auto &[op, says] : {qMakePair("[{'op':'number','object':'Sofa','numbers':{'width':3}}]", "has keys"),
+                                       qMakePair("[{'op':'key','object':'Sofa','channel':'number.arm','frame':1}]", "is a formula"),
+                                       qMakePair("[{'op':'key','object':'Sofa','channel':'number.depth','frame':1,'value':1}]", "only arm, width"),
+                                       qMakePair("[{'op':'key','object':'Left','channel':'number.width','frame':1,'value':1}]", "of its own"),
+                                       qMakePair("[{'op':'key','object':'Sofa','channel':'widht','frame':1,'value':1}]", "number.width")}) {
+            QVERIFY2(apply(scene, op, &why).isEmpty(), op);
+            QVERIFY2(why.contains(says), qPrintable(why));
+        }
+        // Retimed, copied and taken away as any other.
+        QVERIFY(!apply(scene, "[{'op':'retime','from':1,'to':21,'length':40},{'op':'duplicate','objects':['Sofa']}]").isEmpty());
+        QCOMPARE(keyFrames(named(scene, "Sofa").tracks), (QVector<int>{1, 41}));
+        QCOMPARE(keyFrames(named(scene, "Sofa 2").tracks), (QVector<int>{1, 41}));
+        QVERIFY(!apply(scene, "[{'op':'unkey','object':'Sofa','channel':'number.width','frame':41},{'op':'number','object':'Sofa 2','numbers':{'width':null,'arm':null}}]").isEmpty());
+        QCOMPARE(keyFrames(named(scene, "Sofa").tracks), QVector<int>{1});
+        QVERIFY(named(scene, "Sofa 2").tracks.isEmpty());
+    }
+
+    void theWindowKeysNumbers() {
+        Backend scene;
+        apply(scene, sofa);
+        const int id = named(scene, "Sofa").id;
+        scene.select(id);
+        QCOMPARE(scene.channelKeys().value("number.width").toString(), QString());
+        QVERIFY(scene.channelKeys().contains("number.width"));
+        QVERIFY(!scene.channelKeys().contains("number.arm")); // A formula says it.
+        QVERIFY(scene.insertKey("number.width"));
+        QCOMPARE(scene.channelKeys().value("number.width").toString(), QString("keyed"));
+        scene.setCurrentFrame(21);
+        QCOMPARE(scene.channelKeys().value("number.width").toString(), QString("animated"));
+        QVERIFY(scene.setNumber(id, "width", 4));
+        COMPARE_PLACE(named(scene.objects(), "Right").position, 2.8f, 0.5f, 0);
+        COMPARE_PLACE(named(scene, "Right").position, 1.9f, 0.5f, 0);
+        const auto shown = [&](const QString &name) {
+            for (const QVariant &number : scene.get(id).value("numbers").toList())
+                if (number.toMap().value("name") == name)
+                    return number.toMap().value("value").toDouble();
+            return -1.0;
+        };
+        QCOMPARE(shown("width"), 4.0);
+        QCOMPARE(shown("arm"), 0.4);
+        scene.setCurrentFrame(1);
+        QCOMPARE(shown("width"), 2.0);
+        QVERIFY(scene.removeKey("number.width"));
+        COMPARE_PLACE(named(scene.objects(), "Right").position, 2.8f, 0.5f, 0);
+        scene.undo();
+        COMPARE_PLACE(named(scene.objects(), "Right").position, 1.9f, 0.5f, 0);
+    }
+
     void recipesTakeFormulas() {
         Backend scene;
         apply(scene, sofa);

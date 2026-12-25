@@ -13,7 +13,7 @@ AbstractButton {
     id: marker
 
     // "position", "rotation", "scale", "color", "metallic", "roughness",
-    // "emission", "strength", "fov", "focus", "blur", "visible" or "active".
+    // "emission", "strength", "fov", "focus", "blur", "visible" or "active", or "number.width" and the like.
     property string channel
     property Item keyHome
 

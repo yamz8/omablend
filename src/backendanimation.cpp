@@ -133,17 +133,19 @@ void Backend::updateKeys() {
         if (!m_selected.contains(object.id))
             continue;
         for (const Track &track : object.tracks)
-            keyed |= hasKey(object.tracks, track.channel, m_frame);
+            keyed |= hasKey(object.tracks, track.of(), m_frame);
         if (object.id != m_selectedId)
             continue;
-        for (int c = int(Channel::Position); c <= int(Channel::Along); ++c) {
-            const Channel channel = Channel(c);
-            if (channel == Channel::Along && !object.rig.follow.isSet())
-                continue;
-            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()))
+        QVector<Keyed> all;
+        for (int c = int(Channel::Position); c <= int(Channel::Along); ++c)
+            all << Channel(c);
+        for (auto it = object.rig.numbers.cbegin(); it != object.rig.numbers.cend(); ++it)
+            all << Keyed(Channel::Number, it.key());
+        for (const Keyed &channel : std::as_const(all)) {
+            if (!canKey(object, channel) || (channel == Channel::Along && !object.rig.follow.isSet()))
                 continue;
             const bool track = trackFor(object.tracks, channel);
-            channels.insert(channelName(channel), hasKey(object.tracks, channel, m_frame) ? QStringLiteral("keyed")
+            channels.insert(keyedName(channel), hasKey(object.tracks, channel, m_frame) ? QStringLiteral("keyed")
                                                   : track                                   ? QStringLiteral("animated")
                                                                                             : QString());
         }
@@ -301,10 +303,10 @@ bool Backend::editSelectedTracks(const std::function<bool(SceneObject &object)> 
 }
 
 bool Backend::insertKey(const QString &channel) {
-    QVector<Channel> channels{Channel::Position, Channel::Rotation, Channel::Scale};
+    QVector<Keyed> channels{Channel::Position, Channel::Rotation, Channel::Scale};
     if (!channel.isEmpty()) {
-        Channel named;
-        if (!channelFromName(channel, &named))
+        Keyed named;
+        if (!keyedFromName(channel, &named))
             return false;
         channels = {named};
     }
@@ -313,13 +315,14 @@ bool Backend::insertKey(const QString &channel) {
         // parent's carry, exactly, with no matrices in between.
         const Pose own = ownPose(object, m_frame);
         bool any = false;
-        for (Channel c : std::as_const(channels)) {
-            if (!channelFits(c, object.hasMesh(), object.isLight(), object.isCamera()))
+        for (const Keyed &c : std::as_const(channels)) {
+            if (!canKey(object, c))
                 continue;
             // A light's or a camera's scale is never used.
             if (channel.isEmpty() && c == Channel::Scale && !object.hasMesh())
                 continue;
-            QVector3D value = channelValue(own, c);
+            QVector3D value = c.channel == Channel::Number ? QVector3D(float(objects()[rowOf(object.id)].rig.numbers.value(c.number).value), 0, 0)
+                                                   : channelValue(own, c.channel);
             // A camera with no focus set keys the one it renders with.
             if (c == Channel::Focus && value.x() < minFocus)
                 value.setX(float(autoFocus(objects(), objects()[rowOf(object.id)])));
@@ -330,8 +333,8 @@ bool Backend::insertKey(const QString &channel) {
 }
 
 bool Backend::removeKey(const QString &channel) {
-    Channel named = Channel::Position;
-    if (!channel.isEmpty() && !channelFromName(channel, &named))
+    Keyed named;
+    if (!channel.isEmpty() && !keyedFromName(channel, &named))
         return false;
     return editSelectedTracks([&](SceneObject &object) {
         return channel.isEmpty() ? removeKeysAt(&object.tracks, m_frame) : ::removeKey(&object.tracks, named, m_frame);
@@ -508,15 +511,15 @@ bool Backend::clearAnimation() {
 namespace {
 
 // The channel a name names, if the object can have it.
-bool fittingChannel(const SceneObject &object, const QString &name, Channel *channel) {
-    return channelFromName(name, channel) && channelFits(*channel, object.hasMesh(), object.isLight(), object.isCamera());
+bool fittingChannel(const SceneObject &object, const QString &name, Keyed *channel) {
+    return keyedFromName(name, channel) && canKey(object, *channel);
 }
 
 } // namespace
 
 bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3D &value, const QString &ease) {
     const int row = rowOf(id);
-    Channel named;
+    Keyed named;
     Ease how = Ease::Smooth;
     if (row < 0 || !fittingChannel(m_objects[row], channel, &named) || (!ease.isEmpty() && !easeFromName(ease, &how)))
         return false;
@@ -535,7 +538,7 @@ bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3
 
 bool Backend::removeKeyAt(int id, const QString &channel, int frame) {
     const int row = rowOf(id);
-    Channel named;
+    Keyed named;
     if (row < 0 || !fittingChannel(m_objects[row], channel, &named))
         return false;
     finishDrag();
@@ -551,9 +554,10 @@ bool Backend::removeKeyAt(int id, const QString &channel, int frame) {
 
 bool Backend::setRestValue(int id, const QString &channel, const QVector3D &value) {
     const int row = rowOf(id);
-    Channel named;
-    if (row < 0 || !fittingChannel(m_objects[row], channel, &named))
+    Keyed keyed;
+    if (row < 0 || !fittingChannel(m_objects[row], channel, &keyed) || keyed.channel == Channel::Number)
         return false;
+    const Channel named = keyed.channel;
     for (int i = 0; i < 3; ++i)
         if (!std::isfinite(value[i]))
             return false;

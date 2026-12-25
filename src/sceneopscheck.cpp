@@ -157,7 +157,7 @@ bool parseMesh(const QJsonValue &value, PolyMesh *out, QString *why) {
 
 // A key's value for a channel, from what an operation gives.
 bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString *why) {
-    const QString name = channelName(channel);
+    const QString name = channel == Channel::Number ? QString("a number") : channelName(channel);
     switch (channel) {
     case Channel::Position:
     case Channel::Rotation:
@@ -205,7 +205,7 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
             low = minFocus, high = maxFocus;
         else if (channel == Channel::Blur)
             high = maxBlur;
-        else if (channel == Channel::Along)
+        else if (channel == Channel::Along || channel == Channel::Number)
             low = -maxAlong, high = maxAlong;
         if (isFinite(value) && value.toDouble() >= low && value.toDouble() <= high) {
             if (out)
@@ -369,8 +369,8 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (value.isString() && shadingFromName(value.toString(), &shading)) || fail("auto, flat or smooth");
     }
     case Type::Channel: {
-        Channel channel;
-        if (value.isString() && channelFromName(value.toString(), &channel))
+        Keyed channel;
+        if (value.isString() && keyedFromName(value.toString(), &channel))
             return true;
         // What an operation sets but no key holds: a guess at a channel's name
         // would only mislead.
@@ -383,7 +383,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             (*why)[0] = why->at(0).toUpper();
             return false;
         }
-        *why = QString("channel must be one of %1, not %2.%3")
+        *why = QString("channel must be one of %1, or number and the name of a number of the object's, like \"number.width\", not %2.%3")
                    .arg(channelNames().join(", "), shown(value), didYouMean(value.toString(), channelNames()));
         return false;
     }
@@ -867,8 +867,9 @@ bool checkShape(QJsonObject *op, QString *why) {
             *why = "key needs a channel: " + channelNames().join(", ");
             return false;
         }
-        Channel channel;
-        channelFromName(op->value("channel").toString(), &channel);
+        Keyed named;
+        keyedFromName(op->value("channel").toString(), &named);
+        const Channel channel = named.channel;
         if (!op->contains("frame") && !op->contains("keys")) {
             *why = "key needs \"frame\" (with \"value\" and \"ease\" if you like), or \"keys\": [{\"frame\": 1, \"value\": ...}, ...]";
             return false;

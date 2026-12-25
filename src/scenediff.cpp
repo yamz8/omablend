@@ -156,7 +156,7 @@ QJsonObject trackChanges(const Track &before, const Track &after) {
     std::sort(rest.begin(), rest.end());
     for (int frame : std::as_const(rest))
         added << frame;
-    QJsonObject json{{"channel", channelName(after.keys.isEmpty() ? before.channel : after.channel)}};
+    QJsonObject json{{"channel", keyedName(after.keys.isEmpty() ? before.of() : after.of())}};
     for (const auto &[name, list] : {qMakePair(QString("moved"), moved), qMakePair(QString("added"), added), qMakePair(QString("removed"), removed),
                                      qMakePair(QString("changed"), changed)})
         if (!list.isEmpty())
@@ -166,9 +166,16 @@ QJsonObject trackChanges(const Track &before, const Track &after) {
 
 QJsonArray animationChanges(const QVector<Track> &before, const QVector<Track> &after) {
     QJsonArray channels;
-    for (int c = int(Channel::Position); c <= int(Channel::Along); ++c) {
-        const Track none{Channel(c), {}};
-        const Track *a = trackFor(before, Channel(c)), *b = trackFor(after, Channel(c));
+    QVector<Keyed> all;
+    for (int c = int(Channel::Position); c <= int(Channel::Along); ++c)
+        all << Channel(c);
+    for (const QVector<Track> *tracks : {&before, &after})
+        for (const Track &track : *tracks)
+            if (track.channel == Channel::Number && !all.contains(track.of()))
+                all << track.of();
+    for (const Keyed &one : std::as_const(all)) {
+        const Track none{one.channel, {}, one.number};
+        const Track *a = trackFor(before, one), *b = trackFor(after, one);
         if ((a || b) && !(a && b && *a == *b))
             channels << trackChanges(a ? *a : none, b ? *b : none);
     }

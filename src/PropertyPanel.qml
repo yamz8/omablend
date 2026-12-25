@@ -14,6 +14,7 @@ Item {
     id: panel
 
     property Item keyHome
+    signal nodesAsked(int index)
     readonly property var selected: backend.selected
     // Of the material chosen in the list, or the object's own.
     readonly property color shownColor: backend.materialPart !== "" ? backend.selectedMaterial.color : selected.color || "transparent"
@@ -373,6 +374,7 @@ Item {
         }
 
         ModifierSection {
+            onNodesAsked: index => panel.nodesAsked(index)
             objectName: "modifierSection"
             Layout.fillWidth: true
             Layout.topMargin: 4
