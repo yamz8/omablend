@@ -1,0 +1,83 @@
+{
+ "task": "carved-bird",
+ "tier": "graded",
+ "pictures": [
+  "side.png",
+  "head-on.png",
+  "above.png",
+  "corner.png",
+  "behind.png"
+ ],
+ "checks": [
+  {
+   "id": "whole",
+   "type": "measure",
+   "fn": "whole",
+   "weight": 5,
+   "says": "The space it fills is the bird's."
+  },
+  {
+   "id": "head",
+   "type": "measure",
+   "fn": "head",
+   "weight": 2,
+   "says": "The head, with its crest and beak, on its own."
+  },
+  {
+   "id": "tail",
+   "type": "measure",
+   "fn": "tail",
+   "weight": 1,
+   "says": "The tail on its own."
+  },
+  {
+   "id": "wing",
+   "type": "measure",
+   "fn": "wing",
+   "weight": 3,
+   "says": "The open wing on its own."
+  },
+  {
+   "id": "leg",
+   "type": "measure",
+   "fn": "leg",
+   "weight": 1,
+   "says": "The leg and the foot on their own."
+  },
+  {
+   "id": "pictured",
+   "type": "measure",
+   "fn": "pictured",
+   "weight": 2,
+   "says": "Its outline from the side, head-on and from above."
+  },
+  {
+   "id": "others",
+   "type": "measure",
+   "fn": "others",
+   "weight": 3,
+   "says": "Its outline from three sides not pictured."
+  },
+  {
+   "id": "close",
+   "type": "measure",
+   "fn": "close",
+   "weight": 2,
+   "says": "Its surface lies where the bird's does."
+  },
+  {
+   "id": "facing",
+   "type": "measure",
+   "fn": "facing",
+   "weight": 2,
+   "says": "Its surface faces as the bird's does."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}
