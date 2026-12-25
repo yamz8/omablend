@@ -1892,7 +1892,7 @@ private slots:
         QVERIFY((placed(6) - other - QPoint(0, 20)).manhattanLength() <= 3);
         QTest::mouseClick(w.window, Qt::LeftButton, {}, placed(6));
         QCOMPARE(chosen(), QSet<int>{6}); // The one clicked, of the two.
-        QTest::mouseClick(w.window, Qt::LeftButton, {}, QPoint(20, 20));
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, w.item("viewport")->mapToScene({20, 20}).toPoint());
         QVERIFY(chosen().isEmpty());
 
         // Ctrl+click: on the path, and past its end.

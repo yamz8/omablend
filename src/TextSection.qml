@@ -161,7 +161,7 @@ ColumnLayout {
         Layout.fillWidth: true
         keyHome: section.keyHome
         shown: section.text.font || ""
-        placeholderText: qsTr("Omablend's own")
+        emptyText: qsTr("Omablend's own")
         onCommit: (id, text) => backend.setTextValue(id, "font", text)
     }
     Label {
@@ -174,11 +174,13 @@ ColumnLayout {
         color: theme.colors.orange
         text: qsTr("This font isn't installed, so Omablend's own is shown.")
     }
-    Flow {
-        Layout.fillWidth: true
+    RowLayout {
         spacing: 6
         Toggle { field: "bold"; value: true; text: qsTr("Bold"); onActivated: backend.setTextValue(backend.selectedId, "bold", !on) }
         Toggle { field: "italic"; value: true; text: qsTr("Italic"); onActivated: backend.setTextValue(backend.selectedId, "italic", !on) }
+    }
+    RowLayout {
+        spacing: 6
         Toggle { field: "align"; value: "left"; text: qsTr("Left"); onActivated: backend.setTextValue(backend.selectedId, "align", value) }
         Toggle { field: "align"; value: "center"; text: qsTr("Center"); onActivated: backend.setTextValue(backend.selectedId, "align", value) }
         Toggle { field: "align"; value: "right"; text: qsTr("Right"); onActivated: backend.setTextValue(backend.selectedId, "align", value) }

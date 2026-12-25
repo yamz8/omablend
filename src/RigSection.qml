@@ -96,7 +96,7 @@ ColumnLayout {
         Layout.fillWidth: true
         keyHome: section.keyHome
         shown: ""
-        placeholderText: qsTr("Add one: width = 2.1")
+        emptyText: qsTr("Add one: width = 2.1")
         onCommit: (id, typed) => {
             const parts = typed.match(/^\s*([^=\s]+)\s*=\s*(.+)$/)
             if (!parts)

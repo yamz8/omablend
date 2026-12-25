@@ -129,7 +129,15 @@ ColumnLayout {
                     Layout.fillWidth: true
                     keyHome: sheet.keyHome
                     shown: row.field.texts[index] || ""
-                    placeholderText: row.field.texts.length > 1 ? "xyz"[index] : ""
+                    leftPadding: row.field.texts.length > 1 ? 22 : 8
+                    Label {
+                        visible: row.field.texts.length > 1
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "xyz"[index] || ""
+                        font.pixelSize: 12
+                        color: sheet.board.muted
+                    }
                     opacity: row.field.given || activeFocus ? 1 : 0.6
                     subject: sheet.board.subject(sheet.node.name)
                     // One of its texts, the others as they are by then. Emptied, the
