@@ -1104,7 +1104,8 @@ WeightResult automaticWeights(const PolyMesh &mesh, const QVector<BoneSegment> &
             if (at < 0 || !(each.seen || howOf(each.point) == ByDistance))
                 continue;
             const double away = double(distance[size_t(each.point)]);
-            const double by = heat * area[size_t(each.point)] / (away * away);
+            // Four times what the paper has, which is what Blender's comes to.
+            const double by = 4 * heat * area[size_t(each.point)] / (away * away);
             hold[size_t(at)] += by;
             warmed[size_t(each.bone)].push_back({at, float(by)});
         }
