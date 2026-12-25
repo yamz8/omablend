@@ -50,4 +50,5 @@ jobs:
         run: su tester -c bin/build
 
       - name: Test
-        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
+        # As many suites at once as the machine has processors: each has its own program and its own temporary folders.
+        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test -j"$(nproc)"'
