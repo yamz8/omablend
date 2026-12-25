@@ -9,6 +9,7 @@
 
 #include "attributejson.h"
 #include "attributes.h"
+#include "shownscene.h"
 #include "heldimages.h"
 #include "importimages.h"
 #include "modelling.h"
@@ -16,6 +17,7 @@
 #include "materialparts.h"
 #include "picking.h"
 #include "sceneopsparts.h"
+#include "shownscene.h"
 
 namespace {
 bool isPoints(const QJsonValue &value, int numbers, int atLeast) {
@@ -314,9 +316,18 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
     QStringList names;
     for (const MaterialPart &part : shown)
         names << part.name;
+    // Where it is another object's, which is joined in and stays editable.
+    const auto joinedFrom = [&]() -> QString {
+        const QString key = cameFrom(object, name);
+        const int row = key.isEmpty() ? -1 : backend.rowOf(backend.withKey(key));
+        return row < 0 ? QString()
+                       : quoted(name) + " comes from " + quoted(backend.storedObjects()[row].name) + ", which is joined to it: change it there, or apply the boolean first";
+    };
     if (op.contains("remove")) {
         if (backend.removePart(object.id, name))
             return true;
+        if (const QString joined = joinedFrom(); !joined.isEmpty())
+            return fail(joined);
         if (names.contains(name))
             return fail(quoted(name) + " comes from its recipe, so it can be changed but not removed");
         return fail(names.isEmpty() ? QString("it has no material but its own") : QString("it has no material %1; it has %2").arg(quoted(name), names.join(", ")));
@@ -324,6 +335,8 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
     QSet<int> faces;
     if (op.contains("faces") && !chosenFaces(object, op.value("faces"), &faces, error))
         return false;
+    if (const QString joined = joinedFrom(); !joined.isEmpty())
+        return fail(joined);
     if (!name.isEmpty() && partNamed(object.parts, name) < 0 && object.parts.size() >= maxMaterialParts)
         return fail(QString("it has %1 materials, and that is the most one object can have").arg(maxMaterialParts));
     const QStringList layers = layerFields();
@@ -373,11 +386,11 @@ bool unwrapObject(Backend &backend, const SceneObject &object, const QJsonObject
     return backend.setMesh(object.id, result.mesh);
 }
 
-bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how,
+bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how, const QString &wears,
                     QString *error) {
     BooleanKind kind = BooleanKind::Difference;
     booleanFromName(how, &kind);
-    if (!isClosedMesh(object.mesh)) {
+    if (!isClosedMesh(modifiersCanStay(object, kind) ? object.mesh : evaluatedMesh(object))) {
         *error = QString("%1 has an open border, so it has no inside to cut or join; a boolean needs solids").arg(quoted(object.name));
         return false;
     }
@@ -387,12 +400,34 @@ bool combineObjects(Backend &backend, const SceneObject &object, const QVector<S
             return false;
         }
     }
-    const ShapeResult result = combined(object, others, kind);
+    Modifier::Wears worn = Modifier::Wears::Usual;
+    wearsFromName(wears, &worn);
+    QVector<MaterialPart> parts;
+    const ShapeResult result = combined(object, others, kind, worn, &parts);
     if (!result.ok()) {
         *error = quoted(object.name) + ": " + result.error;
         return false;
     }
-    return backend.setMesh(object.id, result.mesh);
+    return backend.setMesh(object.id, result.mesh, &parts);
+}
+
+static Track turnedTrack(const Track &track, const QQuaternion &turn) {
+    Track out = track;
+    if (track.keys.isEmpty())
+        return out;
+    const int first = track.keys.first().frame, last = track.keys.last().frame;
+    if (last - first < maxKeysPerTrack) {
+        out.keys.clear();
+        for (int frame = first; frame <= last; ++frame) {
+            QVector3D angles;
+            valueAt(track, frame, &angles);
+            out.keys << Key{frame, angles, Ease::Linear};
+        }
+    }
+    QVector3D before = out.keys.first().value;
+    for (Key &key : out.keys)
+        key.value = before = nearestSameTurn(tidyAngles((turn * QQuaternion::fromEulerAngles(key.value)).toEulerAngles()), before);
+    return out;
 }
 
 bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStringList *leftOut, QString *error) {
@@ -408,7 +443,7 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
             error->chop(1);
         return false;
     }
-    *leftOut = model.leftOut;
+    *leftOut = backend.leftOutOf(model);
     // Moved, turned and sized as one thing, about the file's own origin.
     const auto vector = [&](const char *field) {
         const QJsonArray v = op.value(field).toArray();
@@ -421,11 +456,23 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
         object.position = vector("position") + turn.rotatedVector(object.position * scale);
         if (turned)
             object.rotation = tidyAngles((turn * QQuaternion::fromEulerAngles(object.rotation)).toEulerAngles());
-        if (object.hasMesh())
+        if (object.hasScale())
             object.scale *= scale;
+        for (Track &track : object.tracks) {
+            // Angles that go straight from one to the next don't once they are
+            // turned, so each frame between has a key.
+            if (track.channel == Channel::Rotation && turned)
+                track = turnedTrack(track, turn);
+            for (Key &key : track.keys) {
+                if (track.channel == Channel::Position)
+                    key.value = vector("position") + turn.rotatedVector(key.value * scale);
+                else if (track.channel == Channel::Scale)
+                    key.value *= scale;
+            }
+        }
     }
     const int before = backend.count();
-    backend.addObjects(model.objects);
+    backend.addObjects(model.objects, model.keyed ? &model.timing : nullptr);
     for (int row = before; row < backend.count(); ++row)
         *ids << backend.storedObjects()[row].id;
     if (op.contains("name")) {

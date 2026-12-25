@@ -135,8 +135,9 @@ void Backend::setEditing(bool editing) {
     if (editing && (rowOf(m_selectedId) < 0 || !objects()[rowOf(m_selectedId)].inWindow()
                     || !m_objects[rowOf(m_selectedId)].hasMesh()))
         editing = false;
-    if (editing == m_editing)
+    if (editing == m_editing && !m_sculpting)
         return;
+    const int sculpted = rowOf(sculptId());
     // Playback would move the mesh being edited along under the pointer.
     if (editing)
         setPlaying(false);
@@ -144,9 +145,100 @@ void Backend::setEditing(bool editing) {
     // that mode is taken back rather than kept half done.
     cancelDrag();
     m_editing = editing;
+    m_sculpting = false;
+    m_sculptShape.clear();
+    m_sculptFrom = m_sculptMesh = {};
     m_elements = {};
+    if (sculpted >= 0)
+        emit dataChanged(index(sculpted), index(sculpted), {MeshRole, TextureRole, PartsRole});
     emit editingChanged();
     emit elementsChanged();
+}
+
+void Backend::setSculpting(bool sculpting) {
+    if (sculpting == m_sculpting)
+        return;
+    setEditing(sculpting);
+    if (!sculpting || !m_editing)
+        return;
+    m_sculpting = true;
+    m_elements = {};
+    const int row = rowOf(sculptId());
+    emit dataChanged(index(row), index(row), {MeshRole, TextureRole, PartsRole});
+    emit editingChanged();
+    emit elementsChanged();
+}
+
+const SceneObject *Backend::sculptedObject() const {
+    const int row = rowOf(sculptId());
+    return row < 0 ? nullptr : &objects()[row];
+}
+
+const SceneObject *Backend::sculptedStored() const {
+    const int row = rowOf(sculptId());
+    return row < 0 ? nullptr : &m_objects[row];
+}
+
+void Backend::beginStroke() {
+    if (m_sculpting)
+        beginDrag({m_selectedId});
+}
+
+void Backend::endStroke(const PolyMesh &mesh) {
+    const int row = rowOf(sculptId());
+    if (row < 0 || !m_dragIds.contains(m_selectedId))
+        return;
+    PolyMesh &stored = m_objects[row].mesh;
+    const QString into = sculptShape();
+    if (into.isEmpty()) {
+        // Its shapes say how far a point goes from here, and go along.
+        stored.vertices = mesh.vertices;
+    } else {
+        QVector<QVector3D> moves(mesh.vertices.size());
+        for (qsizetype i = 0; i < moves.size(); ++i)
+            moves[i] = mesh.vertices.at(i) - stored.vertices.at(i);
+        putShape(&stored, shapeKeyOf(into, moves));
+    }
+    stored.attributes = mesh.attributes;
+    stored.makePlain();
+    changed(row);
+    finishDrag();
+}
+
+QString Backend::sculptShape() const {
+    // One that is taken away meanwhile leaves the mesh itself.
+    const SceneObject *object = sculptedStored();
+    return object && shapeNamed(object->mesh, m_sculptShape) ? m_sculptShape : QString();
+}
+
+void Backend::setSculptShape(const QString &name) {
+    if (!m_sculpting || name == sculptShape())
+        return;
+    cancelDrag();
+    m_sculptShape = name;
+    const int row = rowOf(sculptId());
+    emit dataChanged(index(row), index(row), {MeshRole});
+    emit selectedChanged();
+}
+
+const PolyMesh &Backend::sculptMesh() const {
+    static const PolyMesh none;
+    const SceneObject *object = sculptedStored();
+    if (!object)
+        return none;
+    const PolyMesh &mesh = object->mesh;
+    const QString into = sculptShape();
+    // Asked for whenever it is drawn, and mostly the same.
+    if (m_sculptMade != into || m_sculptFrom.vertices.constData() != mesh.vertices.constData() || m_sculptFrom != mesh) {
+        QVector<float> only;
+        if (!into.isEmpty())
+            for (const ShapeKey &shape : mesh.shapes)
+                only << (shape.name == into ? 1 : 0);
+        m_sculptFrom = mesh;
+        m_sculptMade = into;
+        m_sculptMesh = shapedBy(mesh, only);
+    }
+    return m_sculptMesh;
 }
 
 void Backend::setElementMode(const QString &mode) {
@@ -385,17 +477,42 @@ void Backend::previewMesh(int id, const PolyMesh &mesh, bool asItWas) {
     updateDirty();
 }
 
-bool Backend::setMesh(int id, const PolyMesh &mesh) {
+bool Backend::setMesh(int id, const PolyMesh &mesh, const QVector<MaterialPart> *parts) {
     const int row = rowOf(id);
     if (row < 0 || !m_objects[row].hasMesh() || !isValidMesh(mesh) || mesh.faces.isEmpty())
         return false;
     finishDrag();
     const Snapshot before = snapshot();
-    m_objects[row].mesh = withoutUnusedVertices(mesh);
-    m_objects[row].mesh.makePlain();
-    changed(row);
+    putJoined(row, mesh, parts ? *parts : std::as_const(m_objects)[row].parts);
     record(before);
     return true;
+}
+
+void Backend::putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPart> &parts) {
+    SceneObject object = std::as_const(m_objects)[row];
+    object.mesh = withoutUnusedVertices(mesh);
+    object.mesh.makePlain();
+    dropLostShapes(&object);
+    QVector<int> rows{row};
+    if (parts != object.parts) {
+        object.parts = parts;
+        // As when its faces are painted: those that share the mesh and not the
+        // material would have the new numbers mean something else, or nothing.
+        const QSet<int> users = known().usersOfMaterial(object.materialId) + QSet<int>{object.id}, sharers = known().usersOfMesh(object.meshId);
+        if (!(sharers - users).isEmpty()) {
+            object.meshId = freshId();
+            for (int user : sharers & users)
+                if (user != object.id) {
+                    SceneObject &other = m_objects[rowOf(user)];
+                    other.mesh = object.mesh;
+                    other.meshId = object.meshId;
+                    rows << rowOf(user);
+                }
+        }
+    }
+    m_objects[row] = object;
+    for (int each : std::as_const(rows))
+        changed(each);
 }
 
 void Backend::previewShape(const PolyMesh &mesh, const QSet<int> &faces, const QSet<MeshEdge> &edges) {

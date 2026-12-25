@@ -4,9 +4,14 @@
 #include <QJsonObject>
 #include <cmath>
 
+#include "backendparts.h"
 #include "curve.h"
 #include "rig.h"
 #include "sceneops.h"
+#include "shapekeys.h"
+#include "shownscene.h"
+
+using namespace backendparts;
 
 // Numbers, formulas and paths from the window (see rig.h). Each goes the way an
 // agent's would, so what can be asked for and what is refused are the same.
@@ -50,6 +55,11 @@ bool Backend::setFormula(int id, const QString &target, const QString &text) {
     const QJsonValue given = text.trimmed().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text.trimmed());
     if (first == "number")
         return applyRigOp(id, {{"op", "number"}, {"numbers", QJsonObject{{rest, given}}}});
+    if (first == "shape") {
+        // Without its formula it stays as much as the formula had it.
+        const int row = rowOf(id);
+        return row >= 0 && applyRigOp(id, {{"op", "shape"}, {"name", rest}, {"weight", given.isNull() ? QJsonValue(objects()[row].rig.shapes.value(rest).value) : given}});
+    }
     if (first == "modifier")
         return applyRigOp(id, {{"op", "modifier"}, {"index", rest.section('.', 0, 0).toInt()}, {"inputs", QJsonObject{{rest.section('.', 1), given}}}});
     return applyRigOp(id, {{"op", "drive"}, {"drives", QJsonObject{{target, given}}}});
@@ -59,6 +69,63 @@ bool Backend::setNumber(int id, const QString &name, double value) {
     if (const int row = rowOf(id); row >= 0 && std::isfinite(value) && trackFor(m_objects[row].tracks, {Channel::Number, name}))
         return setKeyAt(id, "number." + name, m_frame, {float(std::clamp(value, -maxAlong, maxAlong)), 0, 0});
     return std::isfinite(value) && applyRigOp(id, {{"op", "number"}, {"numbers", QJsonObject{{name, value}}}});
+}
+
+bool Backend::setShapeWeight(int id, const QString &name, double value) {
+    const int row = rowOf(id);
+    if (row < 0 || !std::isfinite(value) || !shapeNamed(m_objects[row].mesh, name))
+        return false;
+    value = std::clamp(value, -maxShapeWeight, maxShapeWeight);
+    if (trackFor(m_objects[row].tracks, {Channel::Shape, name}))
+        return setKeyAt(id, "shape." + name, m_frame, {float(value), 0, 0});
+    return applyRigOp(id, {{"op", "shape"}, {"name", name}, {"weight", value}});
+}
+
+void Backend::previewShapeWeight(int id, const QString &name, double value) {
+    const int row = rowOf(id);
+    if (row < 0 || !std::isfinite(value) || !shapeNamed(m_objects[row].mesh, name))
+        return;
+    beginDrag({id}, true, isAnimated(m_objects));
+    SceneObject object = m_pendingDrag ? m_dragStart.objects[row] : m_objects[row];
+    keyOrRest(&object, {Channel::Shape, name}, m_frame, {float(std::clamp(value, -maxShapeWeight, maxShapeWeight)), 0, 0}, [&] {
+        RigShape &shape = object.rig.shapes[name];
+        shape.value = std::clamp(value, -maxShapeWeight, maxShapeWeight);
+        if (shape.value == 0 && shape.text.isEmpty())
+            object.rig.shapes.remove(name);
+    });
+    if (m_pendingDrag) {
+        m_pending = m_dragStart.objects;
+        m_pending[row] = object;
+        m_shownValid = false;
+    } else {
+        putRows({{row, object}});
+    }
+    updateDirty();
+}
+
+bool Backend::removeShape(int id, const QString &name) { return applyRigOp(id, {{"op", "shape"}, {"name", name}, {"remove", true}}); }
+
+int Backend::shapeToTake(const QList<int> &) const {
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || !m_objects[row].hasMesh())
+        return -1;
+    for (const SceneObject &object : m_objects)
+        if (object.id != m_selectedId && m_selected.contains(object.id) && object.hasMesh() && object.meshId != m_objects[row].meshId
+            && object.mesh.vertices.size() == m_objects[row].mesh.vertices.size())
+            return object.id;
+    return -1;
+}
+
+bool Backend::takeShape() {
+    const int from = shapeToTake({});
+    if (from < 0)
+        return false;
+    const SceneObject &other = m_objects[rowOf(from)];
+    // Called what the other is, or that and a number.
+    QString name = other.name.trimmed().left(maxShapeName - 10);
+    for (int i = 2; shapeNamed(m_objects[rowOf(m_selectedId)].mesh, name); ++i)
+        name = QString("%1 %2").arg(other.name.trimmed().left(maxShapeName - 10)).arg(i);
+    return applyRigOp(m_selectedId, {{"op", "shape"}, {"name", name}, {"from", '#' + other.key}, {"weight", 1}});
 }
 
 int Backend::pathToFollow(const QList<int> &) const {
@@ -108,6 +175,12 @@ void Backend::addRigTo(QVariantMap *map, int row) const {
     QVariantMap drives;
     for (const RigDrive &drive : object.rig.drives)
         drives.insert(rigTargetName(drive.target), drive.text);
+    QVariantList shapes;
+    for (const ShapeKey &shape : object.mesh.shapes) {
+        const RigShape weight = object.rig.shapes.value(shape.name);
+        shapes << QVariantMap{{"name", shape.name}, {"value", weight.value}, {"formula", weight.text}};
+    }
+    map->insert("shapes", shapes);
     map->insert("numbers", numbers);
     map->insert("drives", drives);
     if (!object.rig.follow.isSet())

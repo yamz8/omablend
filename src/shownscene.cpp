@@ -52,7 +52,7 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
     nodes.reserve(objects.size());
     for (qsizetype row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
-        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasMesh(), object.rig, -1, -1, nullptr};
+        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasScale(), object.rig, -1, -1, nullptr, object.isBone()};
     }
     if (hasRigs(objects)) {
         const QVector<RigNode> rigs = rigNodes(objects);
@@ -60,6 +60,10 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
             nodes[row].path = rigs[row].path;
             nodes[row].behind = rigs[row].behind;
             nodes[row].measured = rigs[row].measured;
+            nodes[row].target = rigs[row].target;
+            nodes[row].pole = rigs[row].pole;
+            nodes[row].limb = rigs[row].limb;
+            nodes[row].after = rigs[row].after;
         }
     }
     return nodes;
@@ -75,7 +79,12 @@ QVector<bool> animatedRows(const QVector<SceneObject> &objects) {
     for (const int row : rigOrder(&nodes)) {
         const RigNode &node = nodes[row];
         const auto moves = [&](int other) { return other >= 0 && rows[other]; };
-        rows[row] = changesWithFrame(objects[row]) || moves(node.parent) || moves(node.path) || moves(node.behind);
+        rows[row] = changesWithFrame(objects[row]) || moves(node.parent) || moves(node.path) || moves(node.behind) || moves(node.target)
+            || moves(node.pole);
+        // A limb moves with what its end reaches for.
+        if (rows[row] && node.target >= 0)
+            for (int bone : node.limb)
+                rows[bone] = true;
     }
     return rows;
 }
@@ -114,13 +123,17 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
             if (animated[row])
                 setPose(&shown[row], poses[row]);
         settleInputs(&shown, alongs, frame);
+        settleShapes(objects, &shown, alongs, frame);
         if (const int camera = cameraAt(objects, frame); camera >= 0)
             for (qsizetype row = 0; row < shown.size(); ++row)
                 if (std::as_const(shown)[row].activeCamera != (row == camera))
                     shown[row].activeCamera = row == camera;
     }
-    if (hasCuts(objects))
+    // Bent first, as what is bent may cut.
+    if (hasCuts(objects)) {
+        settleSkins(objects, &shown);
         settleCuts(&shown);
+    }
     // Written to only where something is hidden, as the list may be shared.
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = std::as_const(shown)[row];

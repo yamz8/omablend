@@ -66,12 +66,14 @@ is one text file written whole.
   and several materials per object, and tracing in the viewport are here; next, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
-- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes (here), bevel, solidify,
-  knife, bridge, sculpting, remeshing.
-- **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,
-  constraints, rigid bodies (Jolt), then cloth, hair and particles.
-- **Exchange:** textures from and to glTF, FBX import, and USD export with lights,
-  cameras and keys (here); reading USD, skins from glTF and FBX, `.blend` through an installed Blender.
+- **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, sculpting and
+  remeshing, with brushes in the window, bevels and walls as modifiers (here), knife, bridge, brushes that
+  make faces as they go.
+- **Motion:** a graph of the keys' curves, bones, skinning, limbs that reach, shape keys, rigid
+  bodies and cloth that comes to rest (here), constraints, cloth that moves, hair
+  and particles.
+- **Exchange:** textures from and to glTF, FBX import, and USD export and import with lights,
+  cameras and keys (here); skins from USD, `.blend` through an installed Blender.
 
 ## 3. What Blender with an agent bolted on can't do well
 

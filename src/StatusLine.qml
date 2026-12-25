@@ -24,9 +24,14 @@ Rectangle {
     // "traced", and how far the last has come (a TracedView).
     property string viewMode: "solid"
     property var traced: null
+    // The viewport's SculptTool, and what its brushes are called.
+    property var sculpt: null
+    property Brushes brushes
     // What a key action just did ("Key set at frame 12"), for a moment;
     // the window clears it.
     property string message: ""
+    // Said quietly while there is nothing else to say: a key's ease.
+    property string hint: ""
 
     implicitHeight: 28
     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05)
@@ -75,6 +80,8 @@ Rectangle {
     readonly property string modeText: {
         if (!backend.editing)
             return qsTr("Object mode")
+        if (backend.sculpting)
+            return qsTr("Sculpt mode: %1").arg(sculpt && brushes ? brushes.of(sculpt.working).name : "")
         if (curved)
             return qsTr("Edit mode: curve")
         if (backend.elementMode === "edge")
@@ -98,7 +105,10 @@ Rectangle {
     readonly property bool lightUnseen: (viewMode === "solid" || viewMode === "wireframe")
                                         && ["sun", "point", "spot", "area"].includes(backend.selected.kind)
     // A key action's message is the newest thing to say, so it comes first.
-    readonly property string noticeText: backend.importing ? qsTr("Reading the file…")
+    readonly property string adjustText: !sculpt || sculpt.adjusting === "" ? ""
+        : sculpt.adjusting === "size" ? qsTr("Brush size %1 · Click or Return keeps it · Escape puts it back").arg(Number(sculpt.size).toLocaleString(Qt.locale(), "f", 0))
+        : qsTr("Brush strength %1 · Click or Return keeps it · Escape puts it back").arg(Number(sculpt.strength).toLocaleString(Qt.locale(), "f", 2))
+    readonly property string noticeText: adjustText !== "" ? adjustText : backend.importing ? qsTr("Reading the file…")
                                        : message !== "" ? message
                                        : backend.notice !== "" ? backend.notice
                                        : lightUnseen ? qsTr("Lights shine in the material preview: Z changes the view") : ""
@@ -186,15 +196,22 @@ Rectangle {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText === "" && backend.editing
-            text: status.curved ? qsTr("Drag points and handles · Ctrl+click adds a point · E extend · W split · V corner · C close · Tab done")
+            text: backend.sculpting ? qsTr("Drag to sculpt · Ctrl turns the brush round · Shift smooths · F size · Shift+F strength · Tab done")
+                : status.curved ? qsTr("Drag points and handles · Ctrl+click adds a point · E extend · W split · V corner · C close · Tab done")
                 : qsTr("1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done")
             elide: Text.ElideRight
             font.pixelSize: 12
             color: status.muted
         }
-        Item {
+        Label {
+            objectName: "statusQuiet"
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText === "" && !backend.editing
+            text: status.hint
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            color: status.muted
         }
         Label {
             visible: status.mode === ""

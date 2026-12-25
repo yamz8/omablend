@@ -7,8 +7,10 @@
 #include <QMutex>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "backend.h"
+#include "edgemodifiers.h"
 
 QString modifierTypeName(Modifier::Type type) {
     switch (type) {
@@ -16,6 +18,9 @@ QString modifierTypeName(Modifier::Type type) {
     case Modifier::Subdivision: return QStringLiteral("subdivision");
     case Modifier::Boolean: return QStringLiteral("boolean");
     case Modifier::Recipe: return QStringLiteral("recipe");
+    case Modifier::Skin: return QStringLiteral("skin");
+    case Modifier::Bevel: return QStringLiteral("bevel");
+    case Modifier::Solidify: return QStringLiteral("solidify");
     case Modifier::Mirror: break;
     }
     return QStringLiteral("mirror");
@@ -32,6 +37,12 @@ bool modifierTypeFromName(const QString &name, Modifier::Type *type) {
         *type = Modifier::Boolean;
     else if (name == "recipe")
         *type = Modifier::Recipe;
+    else if (name == "skin")
+        *type = Modifier::Skin;
+    else if (name == "bevel")
+        *type = Modifier::Bevel;
+    else if (name == "solidify")
+        *type = Modifier::Solidify;
     else
         return false;
     return true;
@@ -45,6 +56,8 @@ QVector<QString> Modifier::uses() const {
         for (const QString &key : objects)
             if (!keys.contains(key))
                 keys << key;
+    for (const SkinBone &bone : bones)
+        keys << bone.bone;
     return keys;
 }
 
@@ -53,6 +66,17 @@ void Modifier::exchange(const QHash<QString, QString> &keys) {
         with = keys.value(with, with);
     for (QString &key : objects)
         key = keys.value(key, key);
+    for (SkinBone &bone : bones)
+        bone.bone = keys.value(bone.bone, bone.bone);
+}
+
+QString skinMethodName(SkinMethod method) { return method == SkinMethod::Linear ? QStringLiteral("linear") : QStringLiteral("volume"); }
+
+bool skinMethodFromName(const QString &name, SkinMethod *method) {
+    if (name != "linear" && name != "volume")
+        return false;
+    *method = name == "linear" ? SkinMethod::Linear : SkinMethod::DualQuaternion;
+    return true;
 }
 
 QString booleanName(BooleanKind kind) {
@@ -62,6 +86,25 @@ QString booleanName(BooleanKind kind) {
     case BooleanKind::Difference: break;
     }
     return QStringLiteral("difference");
+}
+
+QString wearsName(Modifier::Wears wears) {
+    switch (wears) {
+    case Modifier::Wears::Own: return QStringLiteral("own");
+    case Modifier::Wears::Other: return QStringLiteral("other");
+    case Modifier::Wears::Usual: break;
+    }
+    return {};
+}
+
+bool wearsFromName(const QString &name, Modifier::Wears *wears) {
+    if (name == "own")
+        *wears = Modifier::Wears::Own;
+    else if (name == "other")
+        *wears = Modifier::Wears::Other;
+    else
+        return false;
+    return true;
 }
 
 QString troubleText(ModifierTrouble trouble, const QString &with) {
@@ -75,7 +118,13 @@ QString troubleText(ModifierTrouble trouble, const QString &with) {
     case ModifierTrouble::Missed: return other + QStringLiteral(" doesn't reach into it");
     case ModifierTrouble::NothingLeft: return QStringLiteral("nothing would be left of it");
     case ModifierTrouble::Failed: return QStringLiteral("it meets %1 in a way that couldn't be worked out; move one a little").arg(other);
+    case ModifierTrouble::Crowded: return QStringLiteral("it and %1 have more than %2 materials, the most one object can have").arg(other).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return QStringLiteral("it can't be made");
+    case ModifierTrouble::Unheld: return QStringLiteral("none of its points has a weight for any of its bones");
+    case ModifierTrouble::Narrow: return QStringLiteral("part of it is narrower than was asked for, as there is no room for more");
+    case ModifierTrouble::Unmarked: return QStringLiteral("no attribute on its edges is called %1").arg(other);
+    case ModifierTrouble::Blunt: return QStringLiteral("it has no such edges to bevel");
+    case ModifierTrouble::Unbevelled: return QStringLiteral("its edges meet in a way that couldn't be bevelled; a smaller width may do");
     }
     return {};
 }
@@ -129,6 +178,8 @@ void mirror(PolyMesh *mesh, int axis, bool *cut) {
     mesh->vertices += added;
     mesh->faces += faces;
     carry(before, mesh, origins);
+    if (axis == 0)
+        swapSides(mesh, vertexCount);
 }
 
 // The mesh and count - 1 copies of it, each a step further along.
@@ -187,7 +238,8 @@ void subdivide(PolyMesh *mesh, int levels, bool *cut, bool *subdividedOut) {
 }
 
 // The mesh cut by, joined with or kept within the piece.
-ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces) {
+ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, const QVector3D &scale, Looks *looks,
+                        Joining *joining) {
     const auto piece = std::find_if(pieces.cbegin(), pieces.cend(), [&](const ModifierPiece &one) { return one.key == modifier.with; });
     if (piece == pieces.cend() || piece->mesh.isEmpty())
         return ModifierTrouble::Lost;
@@ -213,9 +265,13 @@ ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<
         return ModifierTrouble::Missed;
     if (apart && modifier.how == BooleanKind::Intersection)
         return ModifierTrouble::NothingLeft;
-    const ShapeResult result = meshBoolean(*mesh, other, modifier.how);
+    // Within a recipe the two are numbered alike, and nothing is brought.
+    const bool brings = modifier.bringsLooks() && !piece->brought.looks.isEmpty();
+    QVector<MaterialPart> parts = looks->parts;
+    const ShapeResult result = brings ? joinWithLooks(*mesh, other, modifier.how, piece->brought, scale, looks->own, &parts, joining)
+                                      : meshBoolean(*mesh, other, modifier.how);
     if (!result.ok())
-        return result.nothing ? ModifierTrouble::NothingLeft : ModifierTrouble::Failed;
+        return result.crowded ? ModifierTrouble::Crowded : result.nothing ? ModifierTrouble::NothingLeft : ModifierTrouble::Failed;
     if (result.mesh.faces.size() > maxEvaluatedFaces || result.mesh.vertices.size() > maxEvaluatedVertices)
         return ModifierTrouble::Short;
     // One that only touches it takes nothing off.
@@ -225,11 +281,14 @@ ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<
             return ModifierTrouble::Missed;
     }
     *mesh = result.mesh;
+    looks->parts = parts;
+    while (looks->from.size() < parts.size())
+        looks->from << modifier.with;
     return ModifierTrouble::None;
 }
 
 // The recipe's shape, made with its own numbers and the pieces it names.
-ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said, QVector<MaterialPart> *parts) {
+ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said, Looks *looks, QVector<MaterialPart> *brought) {
     if (!modifier.recipe) {
         *said = QStringLiteral("it has no recipe");
         return ModifierTrouble::Unmade;
@@ -237,7 +296,7 @@ ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<Mod
     RecipeGiven given;
     given.numbers = modifier.numbers;
     given.base = *mesh;
-    given.parts = *parts;
+    given.parts = looks->parts;
     for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
         for (const ModifierPiece &piece : pieces)
             if (piece.key == it.value())
@@ -247,8 +306,76 @@ ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<Mod
     if (!made.ok())
         return ModifierTrouble::Unmade;
     *mesh = made.mesh;
-    *parts = made.parts;
+    *brought = made.parts.mid(looks->parts.size());
+    looks->parts = made.parts;
+    looks->from.resize(made.parts.size());
     return ModifierTrouble::None;
+}
+
+// Does what it is given to a mesh the size it has in the scene, and leaves
+// it in its own again.
+EdgeResult atScale(const PolyMesh &mesh, const QVector3D &scale, const std::function<EdgeResult(const PolyMesh &)> &shape) {
+    QVector3D size;
+    for (int axis = 0; axis < 3; ++axis)
+        size[axis] = std::abs(scale[axis]) < 1e-6f ? 1 : std::abs(scale[axis]);
+    if (size == QVector3D(1, 1, 1))
+        return shape(mesh);
+    PolyMesh sized = mesh;
+    for (QVector3D &vertex : sized.vertices)
+        vertex *= size;
+    EdgeResult result = shape(sized);
+    for (qsizetype i = 0; i < result.mesh.vertices.size(); ++i) {
+        // One left where it was goes back exactly, not nearly.
+        QVector3D &vertex = result.mesh.vertices[i];
+        vertex = i < sized.vertices.size() && vertex == std::as_const(sized).vertices[i] ? mesh.vertices[i] : vertex / size;
+    }
+    return result;
+}
+
+ModifierTrouble bevel(PolyMesh *mesh, const Modifier &modifier, const QVector3D &scale, float *least) {
+    BevelOptions options;
+    options.width = modifier.width, options.segments = modifier.segments;
+    options.angle = modifier.angle, options.marks = modifier.marks;
+    options.mostFaces = maxEvaluatedFaces, options.mostVertices = maxEvaluatedVertices;
+    const EdgeResult result = atScale(*mesh, scale, [&](const PolyMesh &sized) { return bevelled(sized, options); });
+    switch (result.came) {
+    case EdgeResult::NoEdges: return ModifierTrouble::Blunt;
+    case EdgeResult::NoMarks: return ModifierTrouble::Unmarked;
+    case EdgeResult::Failed: return ModifierTrouble::Unbevelled;
+    case EdgeResult::TooMany:
+    case EdgeResult::Made: break;
+    }
+    *mesh = result.mesh;
+    *least = result.least * modifier.width;
+    return result.came == EdgeResult::TooMany ? ModifierTrouble::Short : result.least < 0.999f ? ModifierTrouble::Narrow : ModifierTrouble::None;
+}
+
+ModifierTrouble solidify(PolyMesh *mesh, const Modifier &modifier, const QVector3D &scale, float *least) {
+    // The walls, and a rim for every side of a face at the most.
+    qint64 rims = 0;
+    if (modifier.rims)
+        for (const Face face : std::as_const(mesh->faces))
+            rims += face.size();
+    if (!fits(*mesh, mesh->vertices.size(), mesh->faces.size() + rims)) {
+        // Then how many there are is worth finding out.
+        rims = 0;
+        QHash<MeshEdge, int> along;
+        for (const Face face : std::as_const(mesh->faces))
+            for (qsizetype c = 0; c < face.size(); ++c)
+                ++along[makeEdge(face[c], face[(c + 1) % face.size()])];
+        for (int faces : std::as_const(along))
+            rims += modifier.rims && faces != 2 ? faces : 0;
+        if (!fits(*mesh, mesh->vertices.size(), mesh->faces.size() + rims))
+            return ModifierTrouble::Short;
+    }
+    SolidifyOptions options;
+    options.thickness = modifier.thickness, options.side = modifier.side;
+    options.rims = modifier.rims, options.even = modifier.even;
+    const EdgeResult result = atScale(*mesh, scale, [&](const PolyMesh &sized) { return solidified(sized, options); });
+    *mesh = result.mesh;
+    *least = result.least * modifier.thickness;
+    // Facets drawn together round a curve lose a hair of it, which is nothing.
+    return result.least < 0.95f ? ModifierTrouble::Narrow : ModifierTrouble::None;
 }
 
 bool anyEnabled(const QVector<Modifier> &modifiers) {
@@ -257,21 +384,17 @@ bool anyEnabled(const QVector<Modifier> &modifiers) {
 
 } // namespace
 
-PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
-                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said,
-                        QVector<MaterialPart> *parts) {
-    QVector<MaterialPart> none;
-    if (!parts)
-        parts = &none;
-    bool stopped = false, smoothed = false;
-    PolyMesh mesh = base;
-    QVector<ModifierTrouble> came(modifiers.size(), ModifierTrouble::None);
-    QStringList why(modifiers.size());
-    for (qsizetype i = 0; i < modifiers.size(); ++i) {
+namespace {
+// Applies the modifiers from the first to before the last to what `made` has.
+void applySome(SkinBase *made, const QVector<Modifier> &modifiers, qsizetype first, qsizetype last, const QVector3D &scale,
+               const QVector<ModifierPiece> &pieces) {
+    PolyMesh &mesh = made->mesh;
+    for (qsizetype i = first; i < last; ++i) {
         const Modifier &modifier = modifiers[i];
         if (!modifier.enabled)
             continue;
-        const bool before = std::exchange(stopped, false);
+        ModifierTrouble &came = made->troubles[i];
+        bool stopped = false;
         switch (modifier.type) {
         case Modifier::Mirror:
             for (int axis = 0; axis < 3; ++axis)
@@ -282,32 +405,104 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
             array(&mesh, modifier, scale, &stopped);
             break;
         case Modifier::Subdivision:
-            subdivide(&mesh, modifier.levels, &stopped, &smoothed);
+            subdivide(&mesh, modifier.levels, &stopped, &made->subdivided);
             break;
         case Modifier::Boolean:
-            came[i] = combine(&mesh, modifier, pieces);
-            stopped = came[i] == ModifierTrouble::Short;
+            came = combine(&mesh, modifier, pieces, scale, &made->looks, &made->looks.joinings[i]);
+            stopped = came == ModifierTrouble::Short;
             // Drawn smooth throughout, the edge of a cut would be too.
-            smoothed = smoothed && came[i] != ModifierTrouble::None;
+            made->subdivided = made->subdivided && came != ModifierTrouble::None;
             break;
         case Modifier::Recipe:
-            came[i] = cook(&mesh, modifier, pieces, &why[i], parts);
-            smoothed = smoothed && came[i] != ModifierTrouble::None;
+            came = cook(&mesh, modifier, pieces, &made->said[i], &made->looks, &made->looks.recipes[i]);
+            made->subdivided = made->subdivided && came != ModifierTrouble::None;
             break;
+        case Modifier::Bevel:
+            came = bevel(&mesh, modifier, scale, &made->leasts[i]);
+            stopped = came == ModifierTrouble::Short;
+            break;
+        case Modifier::Solidify:
+            came = solidify(&mesh, modifier, scale, &made->leasts[i]);
+            stopped = came == ModifierTrouble::Short;
+            break;
+        case Modifier::Skin:
+            break; // Between two of these: see below.
         }
         if (stopped)
-            came[i] = ModifierTrouble::Short;
-        stopped |= before;
+            came = ModifierTrouble::Short;
+        made->cut |= stopped;
     }
+}
+
+qsizetype skinAt(const QVector<Modifier> &modifiers) {
+    for (qsizetype i = 0; i < modifiers.size(); ++i)
+        if (modifiers[i].enabled && modifiers[i].type == Modifier::Skin)
+            return i;
+    return -1;
+}
+
+SkinBase startOf(const PolyMesh &base, const QVector<Modifier> &modifiers, const Looks &looks) {
+    SkinBase made;
+    made.mesh = base;
+    made.troubles = QVector<ModifierTrouble>(modifiers.size(), ModifierTrouble::None);
+    made.said = QStringList(modifiers.size());
+    made.leasts = QVector<float>(modifiers.size(), 0);
+    made.looks = looks;
+    made.looks.from.resize(looks.parts.size());
+    made.looks.joinings.resize(modifiers.size());
+    made.looks.recipes.resize(modifiers.size());
+    return made;
+}
+
+// The mesh as it comes to the skin that is the modifier in this place.
+std::shared_ptr<const SkinBase> skinBaseOf(const PolyMesh &base, const QVector<Modifier> &modifiers, qsizetype skin, const QVector3D &scale,
+                                           const QVector<ModifierPiece> &pieces, const Looks &looks, const SkinBase *held = nullptr) {
+    auto made = std::make_shared<SkinBase>(startOf(base, modifiers, looks));
+    applySome(made.get(), modifiers, 0, skin, scale, pieces);
+    if (held)
+        made->weights = held->weights, made->loose = held->loose;
+    else
+        made->weights = skinWeights(made->mesh, modifiers[skin].bones, &made->loose);
+    if (made->loose == made->mesh.vertices.size())
+        made->troubles[skin] = ModifierTrouble::Unheld;
+    return made;
+}
+
+// The rest of it, from there on, the bones being where they are.
+SkinBase fromSkin(const SkinBase &base, const QVector<Modifier> &modifiers, qsizetype skin, const QVector3D &scale,
+                  const QVector<ModifierPiece> &pieces, const QVector<QMatrix4x4> &posed) {
+    SkinBase made = base;
+    if (!posed.isEmpty())
+        made.mesh.vertices = skinned(base.mesh.vertices, base.weights, posed, modifiers[skin].method, scale);
+    applySome(&made, modifiers, skin + 1, modifiers.size(), scale, pieces);
+    return made;
+}
+} // namespace
+
+PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
+                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said,
+                        Looks *looks, const QVector<QMatrix4x4> &posed, QVector<float> *leasts) {
+    const Looks own = looks ? *looks : Looks();
+    SkinBase made;
+    if (const qsizetype skin = skinAt(modifiers); skin >= 0) {
+        made = fromSkin(*skinBaseOf(base, modifiers, skin, scale, pieces, own), modifiers, skin, scale, pieces, posed);
+    } else {
+        made = startOf(base, modifiers, own);
+        applySome(&made, modifiers, 0, modifiers.size(), scale, pieces);
+    }
+    if (looks)
+        *looks = made.looks;
     if (troubles)
-        *troubles = came;
+        *troubles = made.troubles;
     if (said)
-        *said = why;
+        *said = made.said;
+    if (leasts)
+        *leasts = made.leasts;
     if (cut)
-        *cut = stopped;
+        *cut = made.cut;
     if (subdividedOut)
-        *subdividedOut = smoothed;
-    return mesh;
+        *subdividedOut = made.subdivided;
+    return made.mesh;
 }
 
 namespace {
@@ -345,28 +540,127 @@ void keep(const std::shared_ptr<const EvaluatedMeshCache> &made) {
 }
 } // namespace
 
+Looks Looks::of(const SceneObject &object) {
+    Looks looks;
+    looks.own = ownLook(object);
+    looks.parts = object.parts;
+    return looks;
+}
+
+namespace {
+bool bringsLooks(const QVector<Modifier> &modifiers) {
+    return std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled && m.bringsLooks(); });
+}
+bool sameTextures(const QVector<MaterialPart> &a, const QVector<MaterialPart> &b) {
+    return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(),
+                      [](const MaterialPart &one, const MaterialPart &other) { return one.material.texture == other.material.texture; });
+}
+
+// The mesh before the skin, as any that is alike but for its pose has it.
+std::shared_ptr<const SkinBase> skinLike(const SceneObject &object) {
+    if (object.evaluated && object.evaluated->skin && object.evaluated->isLike(object))
+        return object.evaluated->skin;
+    Lately &all = lately();
+    const QMutexLocker lock(&all.mutex);
+    const void *base = object.mesh.vertices.constData();
+    for (auto it = all.results.constFind(base); it != all.results.constEnd() && it.key() == base; ++it)
+        if (const auto kept = it.value().lock(); kept && kept->skin && kept->isLike(object))
+            return kept->skin;
+    return nullptr;
+}
+
+// What its bones hold is the same whatever its shapes do, as long as nothing
+// comes between those and the skin, so a face that talks isn't asked again at
+// every frame which bone holds what.
+const SkinBase *heldAlike(const SceneObject &object, qsizetype skin) {
+    const auto &kept = object.evaluated;
+    const bool first = std::none_of(object.modifiers.cbegin(), object.modifiers.cbegin() + skin, [](const Modifier &m) { return m.enabled; });
+    return first && kept && kept->skin && kept->modifiers == object.modifiers && kept->base == object.mesh ? kept->skin.get() : nullptr;
+}
+} // namespace
+
 // Comparing with a mesh that shares its data is instant, so a cache that still
 // holds costs next to nothing to confirm.
-bool EvaluatedMeshCache::holdsFor(const SceneObject &object) const {
-    if (modifiers != object.modifiers || base != object.mesh)
+// Whether it is of the same mesh and modifiers, wherever the bones are and
+// whatever its colours.
+bool EvaluatedMeshCache::sameButPosed(const SceneObject &object) const {
+    if (modifiers != object.modifiers || base != object.mesh || shapes != shapeWeights(object))
         return false;
-    // Only an array's step is measured in the scene.
+    // Only some measure anything in the scene.
     if (scale != object.scale
-        && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled && m.type == Modifier::Array; }))
+        && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled && m.heedsScale(); }))
         return false;
     // A recipe's materials are told from the object's by name.
-    if (partNames.size() != object.parts.size())
+    if (given.parts.size() != object.parts.size())
         return false;
-    for (qsizetype i = 0; i < partNames.size(); ++i)
-        if (partNames[i] != object.parts[i].name)
+    for (qsizetype i = 0; i < given.parts.size(); ++i)
+        if (given.parts[i].name != object.parts[i].name)
             return false;
-    return pieces == object.pieces;
+    return std::equal(pieces.cbegin(), pieces.cend(), object.pieces.cbegin(), object.pieces.cend(),
+                      [](const ModifierPiece &a, const ModifierPiece &b) { return a.sameShape(b); });
+}
+
+bool EvaluatedMeshCache::sameShapeFor(const SceneObject &object) const { return posed == object.posed && sameButPosed(object); }
+
+bool EvaluatedMeshCache::holdsFor(const SceneObject &object) const { return posed == object.posed && isLike(object); }
+
+bool EvaluatedMeshCache::isLike(const SceneObject &object) const {
+    if (!sameButPosed(object))
+        return false;
+    // What is joined in wears the object's own where it looks the same.
+    return !bringsLooks(modifiers) || (given.own == ownLook(object) && given.parts == object.parts && pieces == object.pieces);
+}
+
+std::shared_ptr<const EvaluatedMeshCache> EvaluatedMeshCache::again(const SceneObject &object) const {
+    Looks now = Looks::of(object);
+    const Looks start = now;
+    now.from.resize(now.parts.size());
+    now.joinings = looks.joinings;
+    now.recipes = looks.recipes;
+    for (qsizetype i = 0; i < modifiers.size(); ++i) {
+        const Modifier &modifier = modifiers[i];
+        if (!modifier.enabled || troubles.value(i) != ModifierTrouble::None)
+            continue;
+        now.parts += looks.recipes[i];
+        now.from.resize(now.parts.size());
+        if (!modifier.bringsLooks())
+            continue;
+        const auto isIt = [&](const ModifierPiece &one) { return one.key == modifier.with; };
+        const auto piece = std::find_if(object.pieces.cbegin(), object.pieces.cend(), isIt), old = std::find_if(pieces.cbegin(), pieces.cend(), isIt);
+        if (piece == object.pieces.cend() || old == pieces.cend())
+            return nullptr;
+        const Joining &was = looks.joinings[i];
+        QVector<int> numbers;
+        if (piece->brought.looks.size() != was.seen.size()
+            || !takeLooks(now.own, piece->brought.looks, was.seen, &now.parts, &numbers) || numbers != was.numbers)
+            return nullptr;
+        // Coordinates laid for a texture are for that one.
+        if (was.laid && (now.own.material.texture != given.own.material.texture || !sameTextures(start.parts, given.parts)
+                         || !sameTextures(piece->brought.looks, old->brought.looks)))
+            return nullptr;
+        while (now.from.size() < now.parts.size())
+            now.from << modifier.with;
+    }
+    // A recipe's are told from those there were by name.
+    if (now.parts.size() != looks.parts.size())
+        return nullptr;
+    if (std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled && m.type == Modifier::Recipe; }))
+        for (qsizetype i = 0; i < now.parts.size(); ++i)
+            if (now.parts[i].name != looks.parts[i].name)
+                return nullptr;
+    auto fresh = std::make_shared<EvaluatedMeshCache>(*this);
+    fresh->pieces = object.pieces;
+    fresh->given = start;
+    fresh->looks = now;
+    fresh->took = 0;
+    return fresh;
 }
 
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
     if (cut)
         *cut = false;
-    if (!object.hasMesh() || !anyEnabled(object.modifiers))
+    const QVector<float> shapes = shapeWeights(object);
+    if (!object.hasMesh() || (shapes.isEmpty() && !anyEnabled(object.modifiers)))
         return object.mesh;
     const std::shared_ptr<const EvaluatedMeshCache> &kept = object.evaluated;
     if (!kept || !kept->holdsFor(object)) {
@@ -376,19 +670,40 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
                 *cut = like->cut;
             return like->result;
         }
+        // What a skin starts from has its looks too, and is made with them anew.
+        if (kept && !kept->skin && kept->sameShapeFor(object))
+            if (auto again = kept->again(object)) {
+                object.evaluated = again;
+                keep(again);
+                if (cut)
+                    *cut = again->cut;
+                return again->result;
+            }
         QElapsedTimer timer;
         timer.start();
         auto fresh = std::make_shared<EvaluatedMeshCache>();
         fresh->base = object.mesh;
+        fresh->shapes = shapes;
+        const PolyMesh start = shapedBy(object.mesh, shapes);
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
         fresh->pieces = object.pieces;
-        for (const MaterialPart &part : object.parts)
-            fresh->partNames << part.name;
-        QVector<MaterialPart> parts = object.parts;
-        fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
-                                       &fresh->troubles, &fresh->said, &parts);
-        fresh->parts = parts.mid(object.parts.size());
+        fresh->posed = object.posed;
+        fresh->given = fresh->looks = Looks::of(object);
+        if (const qsizetype skin = skinAt(object.modifiers); skin >= 0) {
+            fresh->skin = skinLike(object);
+            if (!fresh->skin)
+                fresh->skin = skinBaseOf(start, object.modifiers, skin, object.scale, object.pieces, fresh->given, heldAlike(object, skin));
+            const SkinBase made = fromSkin(*fresh->skin, object.modifiers, skin, object.scale, object.pieces, object.posed);
+            fresh->result = made.mesh;
+            fresh->cut = made.cut, fresh->subdivided = made.subdivided;
+            fresh->troubles = made.troubles, fresh->said = made.said;
+            fresh->leasts = made.leasts;
+            fresh->looks = made.looks;
+        } else {
+            fresh->result = applyModifiers(start, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
+                                           &fresh->troubles, &fresh->said, &fresh->looks, {}, &fresh->leasts);
+        }
         fresh->took = timer.elapsed();
         object.evaluated = fresh;
         keep(fresh);
@@ -404,6 +719,30 @@ QVector<ModifierTrouble> modifierTroubles(const SceneObject &object) {
         return object.evaluated->troubles;
     }
     return QVector<ModifierTrouble>(object.modifiers.size(), ModifierTrouble::None);
+}
+
+QStringList edgeTroubles(const SceneObject &object) {
+    QStringList list(object.modifiers.size());
+    if (std::none_of(object.modifiers.cbegin(), object.modifiers.cend(),
+                     [](const Modifier &m) { return m.enabled && (m.type == Modifier::Bevel || m.type == Modifier::Solidify); }))
+        return list;
+    const QVector<ModifierTrouble> troubles = modifierTroubles(object);
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        const Modifier &modifier = object.modifiers[i];
+        if (!modifier.enabled || (modifier.type != Modifier::Bevel && modifier.type != Modifier::Solidify))
+            continue;
+        const bool wall = modifier.type == Modifier::Solidify;
+        if (troubles.value(i) == ModifierTrouble::Narrow)
+            list[i] = QStringLiteral("there is no room for all of its %1 everywhere: at the least it is %2, not %3")
+                          .arg(wall ? QStringLiteral("thickness") : QStringLiteral("width"), QString::number(object.evaluated->leasts.value(i), 'g', 3),
+                               QString::number(wall ? modifier.thickness : modifier.width));
+        else if (troubles.value(i) == ModifierTrouble::Blunt)
+            list[i] = modifier.marks.isEmpty() ? QStringLiteral("no edge between two faces turns by more than its angle of %1 degrees").arg(modifier.angle)
+                                               : QStringLiteral("its attribute \"%1\" is above 0 on no edge between two faces").arg(modifier.marks);
+        else
+            list[i] = troubleText(troubles.value(i), modifier.marks);
+    }
+    return list;
 }
 
 QStringList recipeTroubles(const SceneObject &object) {

@@ -15,6 +15,7 @@
 #include "lightlevel.h"
 #include "modelling.h"
 #include "sceneops.h"
+#include "sculpt.h"
 
 using namespace sceneops;
 
@@ -53,6 +54,7 @@ QVector<Field> lookFields() {
         {"width", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light, in scene units (a disc's from edge to edge), default 1; larger is softer, not brighter"},
         {"height", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light that is a rectangle, default 1"},
         {"shadows", Type::Bool, 0, 0, "light; default true"},
+        {"length", Type::Number, minBoneLength, maxBoneLength, "bone: how far it goes along its own Y axis, default 1"},
         {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
         {"active", Type::True, 0, 0, "camera: the one renders come from"},
         {"focus", Type::Focus, minFocus, maxFocus,
@@ -87,6 +89,12 @@ const QVector<OpSpec> &specs() {
             {"scale", Type::Scale, 0, 0, "mesh; one number or [x, y, z]"},
         };
         add += lookFields();
+        const QVector<Field> ends{
+            {"head", Type::Vec3, 0, 0, "bone: where it starts; or give position"},
+            {"tail", Type::Vec3, 0, 0, "bone: where it ends, instead of rotation and length; its front is then as near +Z as it can be"},
+            {"roll", Type::Number, -360, 360, "bone given by its tail: degrees turned about its own length"},
+        };
+        add += ends;
         add += {
             {"parent", Type::Ref, 0, 0, "link it to a parent"},
             {"collection", Type::Group, 0, 0, "the collection it goes in"},
@@ -100,7 +108,7 @@ const QVector<OpSpec> &specs() {
         // The operations that make a shape take what add does as well.
         const auto making = [&add](QVector<Field> own) {
             for (const Field &field : std::as_const(add))
-                if (field.name != "kind" && field.name != "mesh")
+                if (field.name != "kind" && field.name != "mesh" && field.name != "head" && field.name != "tail" && field.name != "roll")
                     own << field;
             return own;
         };
@@ -181,7 +189,7 @@ const QVector<OpSpec> &specs() {
                        {"letterSpacing", Type::Number, -1, 10, "more between letters, as a share of the size; default 0"},
                        {"steps", Type::Whole, 1, Text::maxSteps, "pieces each bend is drawn with; default 6"}},
                       "{\"op\": \"editText\", \"object\": \"Sign\", \"string\": \"CLOSED\"}"};
-        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX or OBJ file holds.",
+        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX, USD or OBJ file holds.",
                       {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
                        {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
                        {"position", Type::Vec3, 0, 0, "where the file's origin goes, default [0, 0, 0]"},
@@ -211,10 +219,48 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Refs, 0, 0, "required: the other objects, as a list; they are removed unless keep is given"},
                        {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
                        {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"},
+                       {"wears", Type::Wears, 0, 0,
+                        "whose materials the faces that come from the others have: their own (other), the default for union, or object's (own), the "
+                        "default for the rest"},
                        {"live", Type::Bool, 0, 0,
                         "stay editable: a boolean modifier for each of the others, which stay in the scene undrawn (drawn with keep) and "
                         "linked to object; move or change one and the cut follows; default false"}},
                       "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"], \"live\": true}"};
+
+        ops << OpSpec{"sculpt", "Push, smooth or roughen a surface by strokes. It moves points and makes none: remesh first.",
+                      {objectField(), objectsField(),
+                       {"strokes", Type::Strokes, 0, 0,
+                        "required, large shapes first",
+                        "brush: " + brushNames().join(", ") + ". at: a place, or several for a line through them, each [x, y, z] in the scene, "
+                        "[\"front\", right, up] as a look from that side shows it, from the object's position, or [\"toward\", x, y, z], the way out from its "
+                        "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units. amount: how far out, or in below 0, for draw, inflate, "
+                        "crease, rough; a share, 0 to 1, for smooth, flatten, pinch, mask (below 0 undoes the last two). move: [x, y, z], for grab. falloff: " + falloffNames().join(", ")
+                        + ". pressure: how much of the amount at each place, 0 to 1"},
+                       {"mirror", Type::MirrorAxes, 0, 0, "do each stroke on both sides, across the object's own axis"},
+                       {"shape", Type::Text, 0, 0, "into this shape", "The strokes go on the mesh with all of that shape, and what they move is the shape's alone; made if "
+                        "it has none of that name"}},
+                      "{\"op\": \"sculpt\", \"object\": \"Head\", \"mirror\": \"x\", \"strokes\": [{\"brush\": \"draw\", \"at\": [[\"front\", 0, 0.1], "
+                      "[\"front\", 0, -0.1]], \"radius\": 0.1, \"amount\": 0.08}, {\"brush\": \"smooth\", \"at\": \"all\", \"radius\": 0.05}]}"};
+        ops << OpSpec{"shape", "Keep another shape a mesh can take, as a smile, and set how much of it shows; key it as \"shape.smile\".",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "required: what it is called, as smile or blink.L; one that is there already is changed"},
+                       {"from", Type::Ref, 0, 0, "take its form from this one", "An object with the same points, as a duplicate that was edited: what counts is where "
+                        "each point is in its own space, with the shapes it shows and before its modifiers. The object itself keeps what its shapes add up to now. "
+                        "Left out, a new shape moves nothing yet, for sculpt with shape to work on"},
+                       {"weight", Type::Weight, 0, 0, "0 to 1, or a formula", "0 is none of it and 1 all, and it can go past both. A formula knows what those of drive do, "
+                        "and with bone also bend, how many degrees that bone is bent from rest, and bendX, bendY and bendZ, how far about each of its own axes: "
+                        "\"min(bend / 90, 1)\" fills an elbow out as it bends"},
+                       {"bone", Type::RefOrNull, 0, 0, "whose bend the formula goes by"},
+                       {"rename", Type::Text, 0, 0, "a new name"},
+                       {"remove", Type::True, 0, 0, "remove it, with its keys"}},
+                      "{\"op\": \"shape\", \"object\": \"Head\", \"name\": \"smile\", \"from\": \"Head smiling\", \"weight\": 0.5}"};
+        ops << OpSpec{"remesh", "Make a solid's faces anew as even quads, to sculpt; parts that overlap become one skin.",
+                      {objectField(), objectsField(),
+                       {"size", Type::Number, 0.00001, 10000, "a face's side in scene units, a fifth of the smallest brush; default its longest side / 80"}},
+                      "{\"op\": \"remesh\", \"object\": \"Head\", \"size\": 0.02}"};
+        ops << OpSpec{"simplify", "Make do with fewer faces, as triangles.",
+                      {objectField(), objectsField(), {"faces", Type::Whole, 4, 10000000, "required: how many"}},
+                      "{\"op\": \"simplify\", \"object\": \"Rock\", \"faces\": 2000}"};
 
         ops << OpSpec{"attribute",
                       "Keep a named value on a mesh's points, edges, faces or corners; edits and modifiers carry it along. "
@@ -336,9 +382,19 @@ const QVector<OpSpec> &specs() {
                        {"offset", Type::Vec3, -maxArrayOffset, maxArrayOffset,
                         "array: step between copies along the object's own axes in scene units; default one object-width along X"},
                        {"levels", Type::Whole, 1, maxSubdivisionLevel, "subdivision: default 1"},
+                       {"width", Type::Number, 0, maxModifierWidth, "bevel: from each edge, in scene units; default 0.05; less where there is no room, told in trouble"},
+                       {"segments", Type::Whole, 1, maxBevelSegments, "bevel: 1 (default) is flat, 3 or more is round"},
+                       {"angle", Type::Number, 0, 180, "bevel: takes the edges whose faces turn by more degrees than this; default 30"},
+                       {"marks", Type::Text, 0, 0, "bevel: instead of angle, the name of an attribute on the edges: takes those above 0, which scale the width; giving angle goes back to that"},
+                       {"thickness", Type::Number, 0, maxModifierWidth, "solidify: of the wall, in scene units; default 0.05"},
+                       {"side", Type::Number, -1, 1, "solidify: where the wall is, -1 behind the surface (default, so the outside stays), 1 in front, 0 half each"},
+                       {"rims", Type::Bool, 0, 0, "solidify: close the open edges, making a solid; default true"},
+                       {"even", Type::Bool, 0, 0, "solidify: as thick at corners as between them; default true"},
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
+                       {"wears", Type::Wears, 0, 0, "boolean: whose materials the faces from the other object have; default other for union, own for the rest"},
+                       {"method", Type::Text, 0, 0, "skin: linear or volume; a skin is added by the skin operation"},
                        {"recipe", Type::Recipe, 0, 0,
                         "recipe: required, what makes the shape: \"builtin:stairs\", the name of one the scene has, or a whole one (omablend recipe)"},
                        {"inputs", Type::Inputs, 0, 0, "recipe: its numbers and objects, {\"steps\": 12, \"curve\": \"Path\"}; a number can be a formula, as drive takes; null puts one back"},
@@ -373,6 +429,42 @@ const QVector<OpSpec> &specs() {
                        {"face", Type::Bool, 0, 0, "turn with the path, +Z ahead (a camera or a light looks ahead); default true"},
                        {"turn", Type::Vec3, 0, 0, "turned this much more, for one built facing another way: [0, 90, 0] has its -X ahead"}},
                       "{\"op\": \"follow\", \"objects\": [\"Loco\", \"Wagon 1\", \"Wagon 2\"], \"path\": \"Track\", \"along\": 6, \"gap\": 2.4}"};
+        ops << OpSpec{"reach", "Have a foot or hand bone go with an object, its limb bending to bring it there.",
+                      {objectField(), objectsField(),
+                       {"target", Type::RefOrNull, 0, 0,
+                        "what it goes with; null to stop"},
+                       {"bones", Type::Whole, 1, maxReachBones, "how many above it bend; default 2"},
+                       {"pole", Type::RefOrNull, 0, 0, "to bend towards"},
+                       {"stretch", Type::Bool, 0, 0, "to what is too far off"},
+                       {"turn", Type::Bool, 0, 0, "with the target, as a planted foot"}},
+                      "{\"op\": \"reach\", \"object\": \"Foot.L\", \"target\": \"Foot target.L\", \"turn\": true}"};
+        ops << OpSpec{"skeleton", "Add a whole tree of bones at once, to shape a mesh with: see the skill's Characters.",
+                      {{"bones", Type::Bones, 0, 0,
+                        "required: name and tail of each, head unless it goes on from its parent's tail, parent by name, and roll about its length"},
+                       {"mirror", Type::True, 0, 0, "a .R across x = 0 for every .L that has none, and the other way"},
+                       {"parent", Type::Ref, 0, 0, "what those without a parent of their own hang from"},
+                       {"collection", Type::Group, 0, 0, "the collection they go in"}},
+                      "{\"op\": \"skeleton\", \"mirror\": true, \"bones\": [{\"name\": \"Hips\", \"head\": [0, 1, 0], \"tail\": [0, 1.15, 0]}, "
+                      "{\"name\": \"Thigh.L\", \"parent\": \"Hips\", \"head\": [0.1, 1, 0], \"tail\": [0.1, 0.52, 0.02]}, "
+                      "{\"name\": \"Shin.L\", \"parent\": \"Thigh.L\", \"tail\": [0.1, 0.08, 0]}]}"};
+        ops << OpSpec{"skin", "Have a mesh follow bones: a Skin modifier, and how much each bone holds each point. Again finds it anew.",
+                      {objectField(), objectsField(),
+                       {"root", Type::Ref, 0, 0, "a bone: it and all bones under it are followed"},
+                       {"bones", Type::Refs, 0, 0, "or these"},
+                       {"weights", Type::Text, 0, 0,
+                        "automatic (default), from where the bones lie at rest, or keep, the mesh's attributes \"weight:Bone name\""},
+                       {"method", Type::Text, 0, 0, "linear (default), or volume, which keeps twisted joints full"}},
+                      "{\"op\": \"skin\", \"object\": \"Body\", \"root\": \"Hips\"}"};
+        ops << OpSpec{"pose", "Set keys on many bones at once at a frame, said as turns from how they lie at rest.",
+                      {{"bones", Type::Turns, 0, 0,
+                        "by name: degrees about the bone's own axes, X bending it with its end going to the front, Y twisting it, Z to the side; "
+                        "or turn and move, scene units along the scene's axes; null as at rest"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the scene's first"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "begin with the pose the keyed bones have at this frame"},
+                       {"flip", Type::True, 0, 0, "from: left for right, by the names' .L and .R"},
+                       {"root", Type::Ref, 0, 0, "from: only this bone and those under it; default all"},
+                       {"ease", Type::Ease, 0, 0, "how they go on to the next key"}},
+                      "{\"op\": \"pose\", \"frame\": 13, \"from\": 1, \"flip\": true}"};
         ops << OpSpec{"key", "Set keys on one channel; this is what starts a channel's animation.",
                       {objectField(), objectsField(),
                        {"channel", Type::Channel, 0, 0, "required"},
@@ -406,6 +498,28 @@ const QVector<OpSpec> &specs() {
                       {objectField(), objectsField(),
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the first frame"}},
                       "{\"op\": \"clearAnimation\", \"object\": \"Ball\", \"frame\": 24}"};
+        ops << OpSpec{"simulate", "Let solid objects fall, collide, stack and roll until they lie still; what they do becomes ordinary keys.",
+                      {objectField(), objectsField(),
+                       {"still", Type::Refs, 0, 0, "what they hit, in its true shape: it stands still, or goes where its own keys take it and pushes them; "
+                        "default every other mesh seen. Something must be under them, or they fall for ever"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "the frame it begins at, with everything where it is then; default the scene's first. Their position and rotation keys from there on are replaced, earlier ones kept"},
+                       {"to", Type::Whole, Timing::minFrame, lastFrame, "the frame it ends at; default the scene's last. The result says what still moves then: give it more"},
+                       {"made", Type::Made, 0, 0, "wood (default), metal, stone, glass, plastic, rubber, ice, foam, or numbers of your own: {\"density\": 600, \"friction\": 0.5, \"bounce\": 0.25}, "
+                        "density in kilograms a cubic unit, bounce 0 to 1. One for all, or one each by the name of an object or a collection, "
+                        "still ones too, with \"all\" for the others: {\"Ball\": \"rubber\", \"all\": \"wood\"}"},
+                       {"speed", Type::Speeds, 0, 0, "how fast each goes at the start, by its name or its collection's: units a second, {\"Ball\": [5, 0, 0]}, or with a spin in degrees a second about the scene's axes, "
+                        "{\"Ball\": {\"move\": [5, 0, 0], \"turn\": [0, 90, 0]}}; left out, one with keys before from goes on as they had it going, and others start at rest"},
+                       {"gravity", Type::Vec3, 0, 0, "units a second, each second; default [0, -9.81, 0], for a scene in metres"}},
+                      "{\"op\": \"simulate\", \"objects\": [{\"collection\": \"Blocks\"}, \"Ball\"], \"made\": {\"Ball\": \"metal\"}, \"speed\": {\"Ball\": [6, 0, 0]}}"};
+        ops << OpSpec{"drape", "Let a mesh, most often a plane, fall over things as cloth until it lies still, and keep that shape: tablecloths, blankets, curtains.",
+                      {objectField(), objectsField(),
+                       {"over", Type::Refs, 0, 0, "what it falls on; default every other mesh seen. Begin with it just above and clear of them"},
+                       {"pins", Type::Pins, 0, 0, "points that stay where they are, as a curtain's upper corners: by their numbers before it is cut finer, or the nearest to a place in the scene"},
+                       {"made", Type::Text, 0, 0, "cotton (default), silk, wool, denim, leather or rubber: how heavy, stiff and rough it is"},
+                       {"detail", Type::Whole, 2, 240, "about how many pieces its longest side is cut into, as cloth folds only where it has points; default 60, some 10 seconds of work; twice as many take some 8 times as long"},
+                       {"thickness", Type::Number, 0, 100, "how far it stays from what it lies on and from itself, in scene units; default 1/200 of its longest side"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "the frame the others are taken as they are at; default the scene's first"}},
+                      "{\"op\": \"drape\", \"object\": \"Tablecloth\", \"over\": [\"Table\"], \"made\": \"silk\"}"};
         ops << OpSpec{"scene", "The render settings, the camera renders come from, and the frame range.",
                       {{"width", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "render width, default 1920"},
                        {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
@@ -463,17 +577,18 @@ const QHash<QString, QString> &aliases() {
 
 namespace sceneops {
 
-QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
+QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds() + QStringList{boneKind}; }
 
 QStringList channelNames() {
     return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
 }
 
-QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
+QStringList modifierNames() { return {"mirror", "array", "subdivision", "bevel", "solidify", "boolean", "recipe"}; }
 
 QString number(double value) { return QString::number(value, 'g', 10); }
 
-QString rangeText(const Field &field) { return QString("%1 to %2").arg(number(field.min), number(field.max)); }
+// To seven digits, as some limits are floats: 0.001 isn't to read 0.001000000047.
+QString rangeText(const Field &field) { return QString("%1 to %2").arg(QString::number(field.min, 'g', 7), QString::number(field.max, 'g', 7)); }
 
 // What a type accepts, as the reference and the errors say it.
 QString typeText(const Field &field) {
@@ -516,6 +631,8 @@ QString typeText(const Field &field) {
     case Type::Points3: return "[[x, y, z], ...]";
     case Type::FontName: return "\"family\"";
     case Type::TextAlign: return "left, center or right";
+    case Type::Turns: return "{\"Thigh.L\": [30, 0, 0], \"Hips\": {\"turn\": [0, 5, 0], \"move\": [0, -0.02, 0]}}";
+    case Type::Bones: return "[{\"name\", \"head\", \"tail\", \"parent\", \"roll\"}, ...]";
     case Type::CurvePoints: return "[[x, y, z] or {\"at\", \"corner\", \"in\", \"out\", \"size\", \"tilt\"}, ...]";
     case Type::Outlines: return "[[[x, y], ...], ...]";
     case Type::Sizes: return "[number, ...]";
@@ -523,10 +640,17 @@ QString typeText(const Field &field) {
     case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
     case Type::Share: return "both|mesh|material";
     case Type::Combine: return "difference|union|intersection";
+    case Type::Wears: return "own|other";
     case Type::AttributeOn: return "point|edge|face|corner";
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
     case Type::Values: return "[value, ...]";
     case Type::Points: return "[point, ...]";
+    case Type::Made: return "material or {object: material}";
+    case Type::Speeds: return "{object: [x, y, z] or {\"move\", \"turn\"}}";
+    case Type::Pins: return "[point or [x, y, z], ...]";
+    case Type::Strokes: return "[{\"brush\", \"at\", \"radius\", \"amount\", \"falloff\", \"move\"}, ...]";
+    case Type::Weight: return "a number or a formula";
+    case Type::MirrorAxes: return "x, y, z or several, like \"xz\"";
     }
     return {};
 }
@@ -565,7 +689,7 @@ const QVector<QPair<QString, QString>> &clashes() {
         {"object", "objects"}, {"position", "move"}, {"rotation", "rotate"}, {"rotation", "lookAt"},
         {"rotate", "lookAt"},  {"scale", "scaleBy"}, {"restOn", "onFloor"},  {"frame", "rest"},
         {"frame", "keys"},     {"value", "keys"},    {"frame", "frames"},    {"remove", "apply"},
-        {"strength", "brightness"}, {"radius", "profile"},
+        {"strength", "brightness"}, {"radius", "profile"},   {"position", "head"}, {"rotation", "tail"}, {"length", "tail"},
     };
     return pairs;
 }
@@ -597,7 +721,7 @@ bool normalise(QJsonObject *op, QString *why) {
 
 bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text"; }
 
-bool needsObjects(const QString &op) { return op != "add" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "retime" && op != "recipe" && !makesShape(op); }
+bool needsObjects(const QString &op) { return op != "add" && op != "skeleton" && op != "pose" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "retime" && op != "recipe" && !makesShape(op); }
 
 } // namespace sceneops
 
@@ -650,22 +774,28 @@ OwnFields ownFields(const OpSpec &spec) {
 }
 
 // One operation: what it does, its fields and an example.
+// By itself an operation has its example, and its fields in columns. Among all
+// the others it has neither, as an agent's shell cuts off what is too long.
 QStringList opLines(const OpSpec &spec) {
-    QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
     const OwnFields fields = ownFields(spec);
+    QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
     for (const Field &field : fields.own) {
         QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
         if (!field.help.isEmpty())
             line += "; " + field.help;
+        if (!field.more.isEmpty())
+            line += ". " + field.more;
         lines << line;
     }
     if (!fields.also.isEmpty())
         lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
-    return lines << "  e.g. " + spec.example;
+    lines << "  e.g. " + spec.example;
+    return lines;
 }
 
 // What the notes at the end are asked for as.
 const QString notesPart = "notes";
+const QString allParts = "all";
 } // namespace
 
 QString opsSummary() {
@@ -683,11 +813,17 @@ QString opsSummary() {
 }
 
 QString opsReference(const QStringList &parts, QString *error) {
-    QStringList names{notesPart};
+    QStringList names{notesPart, allParts};
     for (const OpSpec &spec : specs())
         names << spec.name;
     QStringList said;
     for (const QString &part : parts) {
+        if (part == allParts) {
+            for (const OpSpec &spec : specs())
+                said << opLines(spec).join("\n");
+            said << opsNotes();
+            continue;
+        }
         if (!names.contains(part)) {
             *error = QString("There is no operation %1.%2 --ops-help takes %3.").arg(quoted(part), didYouMean(part, names), names.join(", "));
             return {};
@@ -697,31 +833,32 @@ QString opsReference(const QStringList &parts, QString *error) {
     return said.join("\n\n");
 }
 
+// What there is, to choose from: an agent that has read it asks for the few
+// operations it needs, instead of reading every field of all of them.
 QString opsReference() {
     QStringList lines{
         "omablend edit: operations, a JSON array applied in order, all or none.",
+        "What one takes, with its types, ranges and an example: --ops-help lathe, or several names at once.",
+        "--ops-help notes has the values of keys, eases and textures. --ops-help all prints everything, which",
+        "is long: send it to a file.",
+        "",
         "An object is named by its index in the list (as it stands at that point in the batch) or by its",
-        "name; \"objects\" takes a list of them. Numbers are scene units (Y up), angles degrees.",
+        "name; \"objects\" takes a list of them, or {\"collection\": name}. Numbers are scene units (Y up), angles degrees.",
         "Values go in as given (the rest pose the file stores); with \"frame\" they are keys, as shown there.",
         "A channel with keys needs \"frame\" (sets a key there) or \"rest\": true (the value under the keys);",
         "only \"key\" starts keys.",
         "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
-        "",
-        "Said once for all that take them:",
-        "  object      " + typeText(objectField()) + "; " + objectField().help,
-        "  objects     " + typeText(objectsField()) + "; several, instead of object",
-        "One part at a time: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
         ""};
     for (const OpSpec &spec : specs())
-        lines << opLines(spec) << "";
-    return lines.join("\n") + "\n" + opsNotes();
+        lines << QString("  %1  %2").arg(spec.name, -14).arg(spec.summary);
+    return lines.join("\n");
 }
 
 QString opsNotes() {
     QStringList lines;
     lines << "Key values: position, rotation, scale [x, y, z]; color \"#rrggbb\" or [r, g, b]; metallic, roughness 0 to 1;"
           << "emission, strength 0 to 1000; fov 5 to 150; visible true or false; active true, a cut to that camera, which holds"
-          << "until another has one. Channels by kind: position, rotation, visible on all; scale, color, metallic, roughness,"
+          << "until another has one. Channels by kind: position, rotation, visible on all; scale on meshes and bones; color, metallic, roughness,"
           << "emission on meshes; color, strength on lights; fov, focus, blur, active on cameras."
           << "Eases, from a key to the next: smooth starts and stops; through passes keys without stopping or overshooting;"
           << "easeIn starts slowly, easeOut ends slowly; overshoot goes a tenth past and back; bounce lands and bounces;"
@@ -736,6 +873,6 @@ QString opsNotes() {
           << "which needs no file and brings its own normal and roughness maps:";
     for (const QString &name : builtinimages::names())
         lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
-    lines << "  e.g. {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";
+    lines << "  Like {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";
     return lines.join("\n");
 }

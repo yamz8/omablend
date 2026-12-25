@@ -474,7 +474,8 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
                         const Collections &collections, const Rules &rules) {
     finishDrag();
     // It adds to a change that is still being shown.
-    const qsizetype steps = m_undo.size(), from = m_changeTo == steps ? m_changeFrom : steps;
+    const qsizetype steps = stepsMade();
+    const qsizetype from = m_stepsGone + (m_changeTo == m_undo.size() ? m_changeFrom : m_undo.size());
     const Snapshot before = snapshot();
     const QSet<int> selected = m_selected;
     const int active = m_selectedId;
@@ -492,8 +493,10 @@ void Backend::takeScene(const QVector<SceneObject> &objects, const RenderSetting
     if (!sameScene(before.objects, m_objects) || before.render != m_render || before.timing != m_timing
         || before.collections != m_collections || before.rules != m_rules)
         record(before);
-    if (m_undo.size() > steps)
-        noteChange(from);
+    // The step a long change began with may be let go: then it is shown from
+    // the oldest there still is.
+    if (stepsMade() > steps)
+        noteChange(std::max<qsizetype>(0, from - m_stepsGone));
 }
 
 void Backend::startFrom(const Backend &other) {

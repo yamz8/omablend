@@ -71,6 +71,7 @@ Popup {
     Shortcut { sequence: "2"; enabled: menu.active; onActivated: menu.choose(1) }
     Shortcut { sequence: "3"; enabled: menu.active; onActivated: menu.choose(2) }
     Shortcut { sequence: "4"; enabled: menu.active; onActivated: menu.choose(3) }
+    Shortcut { sequence: "5"; enabled: menu.active; onActivated: menu.choose(4) }
 
     ColumnLayout {
         spacing: 2

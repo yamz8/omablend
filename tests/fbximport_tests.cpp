@@ -10,7 +10,12 @@
 #include "backend.h"
 #include "fbximport.h"
 #include "importimages.h"
+#include "importmotion.h"
+#include "modifiers.h"
+#include "picking.h"
 #include "sceneops.h"
+#include "shapekeys.h"
+#include "shownscene.h"
 #include "texcoords.h"
 
 // FBX import. The files are written here, as text, the way the exporters of
@@ -19,6 +24,7 @@
 namespace {
 // A file being put together.
 struct Fbx {
+    QByteArray creator = "a test";
     double unit = 100; // Centimetres to one of the file's units: metres.
     int up = 1, upSign = 1, front = 2, frontSign = 1, side = 0, sideSign = 1;
     QByteArray objects, connections;
@@ -79,7 +85,7 @@ struct Fbx {
     }
     QByteArray bytes() const {
         auto number = [](const char *name, const char *type, double value) { return prop(name, type, QByteArray::number(value, 'g', 17)); };
-        return "; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXHeaderVersion: 1003\nFBXVersion: 7400\nCreator: \"a test\"\n}\n"
+        return "; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXHeaderVersion: 1003\nFBXVersion: 7400\nCreator: \"" + creator + "\"\n}\n"
                "GlobalSettings: {\nVersion: 1000\nProperties70: {\n"
             + number("UpAxis", "int", up) + number("UpAxisSign", "int", upSign) + number("FrontAxis", "int", front)
             + number("FrontAxisSign", "int", frontSign) + number("CoordAxis", "int", side) + number("CoordAxisSign", "int", sideSign)
@@ -161,6 +167,61 @@ private:
     }
     static QImage imageOf(const ObjImport &model, const QString &mark) {
         return QImage::fromData(model.images.value(mark.section('/', -1).toInt()).bytes);
+    }
+
+    // A square whose right side a second bone holds and turns, while it smiles.
+    static Fbx figure() {
+        Fbx fbx;
+        fbx.node(10, "Body", "Mesh", 0, move(0, 7, 0)); // Where the node is says nothing of where it was bound.
+        fbx.square(20, 10);
+        fbx.node(11, "Hip", "LimbNode", 0);
+        fbx.attribute(21, "LimbNode", 11, {});
+        fbx.node(12, "Knee", "LimbNode", 11, move(1, 0, 0));
+        fbx.attribute(22, "LimbNode", 12, {});
+        fbx.node(13, "Toe", "LimbNode", 12, move(0, 0.5, 0)); // Holds nothing.
+        fbx.attribute(23, "LimbNode", 13, {});
+        const auto cluster = [&](int id, int bone, const QByteArray &points, const QByteArray &weights, int x) {
+            fbx.objects += "Deformer: " + QByteArray::number(id) + ", \"SubDeformer::\", \"Cluster\" {\nVersion: 100\n" + Fbx::list("Indexes", points)
+                + Fbx::list("Weights", weights) + Fbx::list("Transform", "1,0,0,0,0,1,0,0,0,0,1,0," + QByteArray::number(-x) + ",0,0,1")
+                + Fbx::list("TransformLink", "1,0,0,0,0,1,0,0,0,0,1,0," + QByteArray::number(x) + ",0,0,1") + "}\n";
+            fbx.connect(id, 40);
+            fbx.connect(bone, id);
+        };
+        fbx.objects += "Deformer: 40, \"Deformer::\", \"Skin\" {\nVersion: 101\n}\n";
+        fbx.connect(40, 20);
+        cluster(41, 11, "0,3", "1,1", 0);
+        cluster(42, 12, "1,2", "1,1", 1);
+        fbx.objects += "Geometry: 43, \"Geometry::Smile\", \"Shape\" {\nVersion: 100\n" + Fbx::list("Indexes", "0") + Fbx::list("Vertices", "0,2,0") + "}\n"
+                       "Deformer: 44, \"SubDeformer::Smile\", \"BlendShapeChannel\" {\nVersion: 100\nDeformPercent: 0\n" + Fbx::list("FullWeights", "100") + "}\n"
+                       "Deformer: 45, \"Deformer::Shapes\", \"BlendShape\" {\nVersion: 100\n}\n";
+        fbx.connect(43, 44);
+        fbx.connect(44, 45);
+        fbx.connect(45, 20);
+        const auto stack = [&](int id, const QByteArray &name) {
+            fbx.objects += "AnimationStack: " + QByteArray::number(id) + ", \"AnimStack::" + name + "\", \"\" {\nProperties70: {\n"
+                "P: \"LocalStop\", \"KTime\", \"Time\", \"\",46186158000\n}\n}\nAnimationLayer: " + QByteArray::number(id + 1) + ", \"AnimLayer::Base\", \"\" {\n}\n";
+            fbx.connect(id + 1, id);
+        };
+        const auto curve = [&](int id, int layer, int of, const char *what, const char *channel, const QByteArray &values) {
+            fbx.objects += "AnimationCurveNode: " + QByteArray::number(id) + ", \"AnimCurveNode::T\", \"\" {\nProperties70: {\n" + number(channel, 0) + "}\n}\n"
+                "AnimationCurve: " + QByteArray::number(id + 1) + ", \"AnimCurve::\", \"\" {\nDefault: 0\nKeyVer: 4008\n" + Fbx::list("KeyTime", "0,46186158000")
+                + Fbx::list("KeyValueFloat", values) + Fbx::list("KeyAttrFlags", "4") + Fbx::list("KeyAttrDataFloat", "0,0,0,0")
+                + Fbx::list("KeyAttrRefCount", "2") + "}\n";
+            fbx.connect(id, layer);
+            fbx.connect(id, of, what);
+            fbx.connect(id + 1, id, channel);
+        };
+        // The one that moves the most isn't the first, and one is of another thing.
+        stack(52, "Other");
+        curve(64, 53, 12, "Lcl Rotation", "d|X", "0,10");
+        stack(50, "Bend");
+        curve(60, 51, 12, "Lcl Rotation", "d|X", "0,90");
+        curve(62, 51, 44, "DeformPercent", "d|DeformPercent", "0,50");
+        fbx.node(14, "Crate", "Mesh", 0);
+        fbx.square(24, 14);
+        stack(54, "Slide");
+        curve(66, 55, 14, "Lcl Translation", "d|X", "0,3");
+        return fbx;
     }
 
 private slots:
@@ -559,6 +620,56 @@ private slots:
         QCOMPARE(std::abs(uv[2] - uv[0]), .5f);
     }
 
+    // Blender writes a turn in radians, and what its Mapping node does the other
+    // way about from FBX; told by the file's maker.
+    void blendersImagesLieAsInBlender() {
+        QVERIFY(!write(png(picture(Qt::red, Qt::blue)), "oak.png").isEmpty());
+        const auto laid = [&](const char *creator) {
+            Fbx fbx;
+            fbx.creator = creator;
+            fbx.node(10, "Tile", "Mesh", 0);
+            fbx.square(20, 10);
+            fbx.material(30, "Paint", 10, {});
+            // A quarter turn, twice as often across, moved by .25 and .5.
+            fbx.texture(40, 30, "DiffuseColor", "oak.png", "C:\\\\oak.png",
+                        Fbx::prop("Translation", "Vector", "0.25,0.5,0") + Fbx::prop("Rotation", "Vector", "0,0,-1.5707963267948966")
+                            + vec("Scaling", "Vector", .5, 1, 1));
+            const ObjImport model = import(fbx);
+            return model.ok() ? ownTextureCoordinates(model.objects[0].mesh)->values : QVector<float>();
+        };
+        const QVector<float> uv = laid("Blender (stable FBX IO) - 5.3.1 - 5.13.4"), wanted{.25f, .5f, .25f, 2.5f, -.75f, 2.5f, -.75f, .5f};
+        QCOMPARE(uv.size(), wanted.size());
+        for (int i = 0; i < uv.size(); ++i)
+            QVERIFY2(std::abs(uv[i] - wanted[i]) < 1e-5f, qPrintable(QString("%1: %2").arg(i).arg(uv[i])));
+        // Anyone else's 1.57 is degrees.
+        const QVector<float> others = laid("Some Tool");
+        QVERIFY(std::abs(others[2] - others[0]) > 1.9f);
+    }
+
+    void blendersCamerasInATallPicture() {
+        const auto angle = [&](const char *creator, double width, double height, bool *said) {
+            Fbx fbx;
+            fbx.creator = creator;
+            fbx.node(10, "Tile", "Mesh", 0);
+            fbx.square(20, 10);
+            fbx.node(11, "View", "Camera", 0);
+            fbx.attribute(21, "Camera", 11, Fbx::prop("ApertureMode", "enum", "3") + Fbx::prop("GateFit", "enum", "2") + number("FocalLength", 50)
+                          + Fbx::prop("FilmWidth", "double", "1.4173228346456692") + Fbx::prop("FilmHeight", "double", "0.9448818897637795")
+                          + Fbx::prop("AspectRatioMode", "enum", "2") + number("AspectWidth", width) + number("AspectHeight", height));
+            const ObjImport model = import(fbx);
+            *said = says(model, "fitted to") && says(model, "hidden with H");
+            return model.ok() ? model.objects.last().fieldOfView : 0;
+        };
+        const char *blender = "Blender (stable FBX IO) - 5.3.1 - 5.13.4";
+        bool said = false;
+        // 36 mm of film before a lens of 50, along the longer side.
+        QVERIFY(std::abs(angle(blender, 1080, 1920, &said) - 39.5978f) < 1e-3f);
+        QVERIFY(said);
+        QVERIFY(std::abs(angle(blender, 1920, 1080, &said) - 22.8952f) < 1e-3f);
+        QVERIFY(std::abs(angle("Some Tool", 1080, 1920, &said) - 65.2385f) < 1e-3f);
+        QVERIFY(!said);
+    }
+
     void lightsAndCameras() {
         Fbx fbx;
         fbx.node(10, "Tile", "Mesh", 0);
@@ -597,6 +708,115 @@ private slots:
         QVERIFY(says(model, "own strengths"));
     }
 
+    void bonesShapesAndMotion() {
+        const ObjImport model = import(figure());
+        QVERIFY2(model.ok(), qPrintable(model.error.args.join(' ')));
+        QCOMPARE(model.objects.size(), 5);
+        const auto row = [&](const QString &name) {
+            for (int i = 0; i < model.objects.size(); ++i)
+                if (model.objects[i].name == name)
+                    return i;
+            return -1;
+        };
+        const SceneObject &body = model.objects[row("Body")], &knee = model.objects[row("Knee")];
+        QVERIFY(knee.isBone());
+        QCOMPARE(knee.position, QVector3D(1, 0, 0));
+        QCOMPARE(knee.parent, row("Hip") + 1);
+        QCOMPARE(knee.length, 0.5f); // To the toe.
+        QCOMPARE(model.objects[row("Toe")].position, QVector3D(1, 0.5f, 0));
+        QVERIFY(body.hasSkin());
+        QCOMPARE(body.modifiers.last().bones.size(), 2);
+        QCOMPARE(body.position, QVector3D(0, 0, 0));
+        QCOMPARE(body.mesh.shapes.size(), 1);
+        QCOMPARE(body.mesh.shapes[0].name, QString("Smile"));
+        QVERIFY(model.keyed);
+        QCOMPARE(model.timing.last, model.timing.fps + 1);
+        QVERIFY(says(model, "Other") && says(model, "\"Bend\" came in") && !says(model, "Slide"));
+        QVERIFY(near(shownScene(model.objects, model.timing.last)[row("Crate")].position, {3, 0, 0}, 1e-3f));
+        const auto points = [&](double frame) {
+            const SceneObject shown = shownScene(model.objects, frame)[row("Body")];
+            QVector<QVector3D> out;
+            for (const QVector3D &v : evaluatedMesh(shown).vertices)
+                out << objectTransform(shown).map(v);
+            return out;
+        };
+        const QVector<QVector3D> start = points(1), end = points(model.timing.last);
+        QVERIFY(near(start[1], {1, 0, 1}));
+        // Turned a quarter about X at the knee, and half a smile.
+        QVERIFY2(near(end[1], {1, -1, 0}, 1e-3f), qPrintable(QString("%1 %2 %3").arg(end[1].x()).arg(end[1].y()).arg(end[1].z())));
+        QVERIFY(near(end[2], {1, 1, 0}, 1e-3f));
+        QVERIFY(near(end[3], {-1, 0, -1}, 1e-3f));
+        QVERIFY(near(end[0], {-1, 1, 1}, 1e-3f));
+    }
+
+    // A small file can ask for a weight for each of thousands of shapes on many
+    // objects at every frame, which would fill the memory.
+    void weightsAreHeldToALimit() {
+        const int objects = 50;
+        Fbx fbx;
+        fbx.mesh(20, "0,0,0, 1,0,0, 0,1,0", "0,1,-3");
+        for (int i = 0; i < objects; ++i) {
+            fbx.node(100 + i, "Face", "Mesh", 0);
+            fbx.connect(20, 100 + i);
+        }
+        fbx.objects += "Deformer: 45, \"Deformer::Shapes\", \"BlendShape\" {\nVersion: 100\n}\n"
+                       "Geometry: 43, \"Geometry::Smile\", \"Shape\" {\nVersion: 100\n" + Fbx::list("Indexes", "0") + Fbx::list("Vertices", "0,0,1") + "}\n"
+                       "AnimationStack: 50, \"AnimStack::Long\", \"\" {\nProperties70: {\nP: \"LocalStop\", \"KTime\", \"Time\", \"\",9237231600000\n}\n}\n"
+                       "AnimationLayer: 51, \"AnimLayer::Base\", \"\" {\n}\n"
+                       "AnimationCurveNode: 60, \"AnimCurveNode::T\", \"\" {\nProperties70: {\n" + number("d|DeformPercent", 0) + "}\n}\n"
+                       "AnimationCurve: 61, \"AnimCurve::\", \"\" {\nDefault: 0\nKeyVer: 4008\n" + Fbx::list("KeyTime", "0,9237231600000")
+            + Fbx::list("KeyValueFloat", "0,100") + Fbx::list("KeyAttrFlags", "4") + Fbx::list("KeyAttrDataFloat", "0,0,0,0") + Fbx::list("KeyAttrRefCount", "2") + "}\n";
+        fbx.connect(45, 20);
+        fbx.connect(51, 50);
+        fbx.connect(60, 51);
+        fbx.connect(61, 60, "d|DeformPercent");
+        // All of one name, and moved by one curve.
+        for (int i = 0; i < maxShapeKeys; ++i) {
+            fbx.objects += "Deformer: " + QByteArray::number(1000 + i) + ", \"SubDeformer::Smile\", \"BlendShapeChannel\" {\nVersion: 100\nDeformPercent: 0\n"
+                + Fbx::list("FullWeights", "100") + "}\n";
+            fbx.connect(43, 1000 + i);
+            fbx.connect(1000 + i, 45);
+            fbx.connect(60, 1000 + i, "DeformPercent");
+        }
+        const ObjImport model = import(fbx);
+        QVERIFY2(model.ok(), qPrintable(model.error.args.join(' ')));
+        QCOMPARE(model.objects.size(), objects);
+        const SceneObject &last = model.objects.last();
+        QCOMPARE(last.mesh.shapes.size(), maxShapeKeys);
+        QCOMPARE(last.mesh.shapes[2].name, "Smile 3");
+        QCOMPARE(last.tracks.size(), maxShapeKeys);
+        QVERIFY2(says(model, "longer than Omablend takes"), qPrintable(model.leftOut.join(' ')));
+        QCOMPARE(qint64(model.timing.last), maxWeighings / (objects * maxShapeKeys));
+    }
+
+    // The same with its numbers changed at random: read or refused, whatever they say.
+    void brokenFiguresAreReadOrRefused() {
+        const QByteArray whole = figure().bytes();
+        const qsizetype from = whole.indexOf("Objects: {");
+        QVector<qsizetype> digits;
+        for (qsizetype i = from; i < whole.size(); ++i)
+            if (whole[i] >= '0' && whole[i] <= '9')
+                digits << i;
+        quint32 seed = 3;
+        const auto next = [&seed](qsizetype below) { return qsizetype((seed = seed * 1664525u + 1013904223u) >> 8) % below; };
+        int read = 0;
+        for (int i = 0; i < 1000; ++i) {
+            QByteArray broken = whole;
+            for (int k = 0; k <= i % 3; ++k)
+                broken[digits[next(digits.size())]] = i % 11 == 0 ? '-' : char('0' + next(10));
+            const ObjImport model = readModel(write(broken, "broken.fbx"));
+            if (!model.ok())
+                continue;
+            ++read;
+            for (const SceneObject &object : model.objects) {
+                QVERIFY(shapesFit(object.mesh));
+                QVERIFY(std::isfinite(object.position.x()) && std::isfinite(object.length));
+            }
+            shownScene(model.objects, 5);
+        }
+        QVERIFY(read > 100);
+    }
+
     void whatDoesntComeInIsSaid() {
         Fbx fbx;
         fbx.node(10, "Body", "Mesh", 0);
@@ -619,10 +839,10 @@ private slots:
         fbx.connect(53, 52, "d|X");
         const ObjImport model = import(fbx);
         QVERIFY(model.ok());
-        QCOMPARE(model.objects.size(), 1);
+        // Its curve lacks what every key must say, which is no reason to refuse the rest.
+        QVERIFY(says(model, "Animation was left out"));
+        QCOMPARE(model.objects.size(), 2);
         QCOMPARE(model.objects[0].position, QVector3D());
-        QVERIFY(says(model, "Bones and skins"));
-        QVERIFY(says(model, "Animation"));
     }
 
     void onlyTheFinestLevelOfDetail() {

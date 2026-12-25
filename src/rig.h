@@ -6,7 +6,9 @@
 #include <QStringList>
 #include <QVector>
 #include <QVector3D>
+#include <array>
 #include <memory>
+#include <optional>
 
 #include "animation.h"
 #include "formula.h"
@@ -57,6 +59,16 @@ struct RigNumber {
     }
 };
 
+// How much of a shape its mesh shows (see shapekeys.h). Its formula can say how
+// far a bone is bent from rest, for a shape that mends a joint as it bends:
+// "bend" is the whole of the turn in degrees, never below 0, and "bendX", "bendY"
+// and "bendZ" how far it is turned about each of the bone's own ways.
+struct RigShape : RigNumber {
+    QString bone; // Its lasting id, or empty.
+    bool operator==(const RigShape &other) const { return RigNumber::operator==(other) && bone == other.bone; }
+};
+inline const QStringList bendNames{"bend", "bendX", "bendY", "bendZ"};
+
 // What a formula sets.
 struct RigTarget {
     Channel channel = Channel::Position;
@@ -88,25 +100,42 @@ struct RigFollow {
     }
 };
 
+// What the end of a limb of bones reaches for (see reach.h).
+struct RigReach {
+    QString target;       // The lasting id of what it reaches for, or empty for none.
+    QString pole;         // That of what the limb bends towards, or empty.
+    int bones = 2;        // How many bones above it bend.
+    bool stretch = false; // Whether they grow to reach what is too far off.
+    bool turn = false;    // Whether the end turns with the target, and not with the limb.
+    bool isSet() const { return !target.isEmpty(); }
+    bool operator==(const RigReach &other) const {
+        return target == other.target && pole == other.pole && bones == other.bones && stretch == other.stretch && turn == other.turn;
+    }
+};
+inline constexpr int maxReachBones = 64;
+
 struct Rig {
     QMap<QString, RigNumber> numbers;
+    QMap<QString, RigShape> shapes; // Those of its mesh that weigh anything, by name.
     QVector<RigDrive> drives; // At most one to a target.
     RigFollow follow;
+    RigReach reach;
     double along = 0;
     // With a formula on any axis of the rotation, all three as measured from
     // the parent. They can't be had back from the object's own rotation, as
     // the same turn can be said by other angles.
     QVector3D within;
 
-    bool isEmpty() const { return numbers.isEmpty() && drives.isEmpty() && !follow.isSet() && along == 0; }
-    // Whether it can put the object elsewhere, or change it.
+    bool isEmpty() const { return numbers.isEmpty() && shapes.isEmpty() && drives.isEmpty() && !follow.isSet() && !reach.isSet() && along == 0; }
+    // Whether it can put the object elsewhere at rest, or change it there, which a
+    // reach never does.
     bool acts() const { return !drives.isEmpty() || follow.isSet(); }
     bool drivesChannel(Channel channel) const;
     const RigDrive *drive(const RigTarget &target) const;
     // Whether anything in it depends on the frame by itself.
     bool usesFrame() const;
     bool operator==(const Rig &other) const {
-        return numbers == other.numbers && drives == other.drives && follow == other.follow && along == other.along
+        return numbers == other.numbers && shapes == other.shapes && drives == other.drives && follow == other.follow && reach == other.reach && along == other.along
             && (within == other.within || !drivesChannel(Channel::Rotation));
     }
     bool operator!=(const Rig &other) const { return !(*this == other); }
@@ -138,6 +167,11 @@ struct RigNode {
     bool looksBack = false; // A camera or a light, which faces along -Z.
     // The keys its numbers may have, or null for them as they are at rest.
     const QVector<Track> *tracks = nullptr;
+    // What it reaches for, the pole, and the bones that bend, from the top.
+    int target = -1, pole = -1;
+    QVector<int> limb;
+    // The ends of limbs to be worked out first, as this one goes by a bone of theirs.
+    QVector<int> after;
 };
 
 // The numbers known to a row, looked up from it upward.
@@ -146,6 +180,8 @@ public:
     // alongs has how far each row has come, for those worked out so far.
     RigScope(const QVector<RigNode> &nodes, const QVector<double> &alongs, double frame)
         : m_nodes(nodes), m_alongs(alongs), m_frame(frame) {}
+    // The words of bendNames, for the formula of a shape that goes by a bone.
+    void setBend(const std::optional<std::array<double, 4>> &bend) { m_bend = bend; }
     // What a formula comes to for a row; not finite, with why, when it can't be
     // worked out: a name nothing has, or one that leads back to itself.
     double value(const Formula &formula, int row, double present, QString *why = nullptr) const;
@@ -153,13 +189,17 @@ public:
     bool number(const QString &name, int row, double *result, QString *why = nullptr) const;
 
 private:
+    // What the numbers met on the way came to, by whose they are and their
+    // name; nothing yet for those still being worked out.
+    using Found = QHash<QPair<int, QString>, std::optional<double>>;
     // own is the number whose formula it is: by its own name it means the one
     // further up.
-    double value(const Formula &formula, int row, const QString &own, double present, int depth, int *lookups, QString *why) const;
-    bool number(const QString &name, int row, bool aboveOnly, int depth, int *lookups, double *result, QString *why) const;
+    double value(const Formula &formula, int row, const QString &own, double present, int depth, Found *known, QString *why) const;
+    bool number(const QString &name, int row, bool aboveOnly, int depth, Found *known, double *result, QString *why) const;
     const QVector<RigNode> &m_nodes;
     const QVector<double> &m_alongs;
     double m_frame;
+    std::optional<std::array<double, 4>> m_bend;
 };
 
 // What a row's rig makes of a pose: its formulas, with the parent as it is at
@@ -171,8 +211,8 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
 // How far a row has come: by its keys or at rest, by its formula, or behind.
 double rigAlong(const QVector<RigNode> &nodes, const RigScope &scope, int row, double present, const QVector<double> &alongs);
 
-// The order to work rows out in: each after its parent, its path and the one it
-// keeps behind, and a link that leads back counts for nothing and is cut.
+// The order to work rows out in: each after its parent, its path, the one it
+// keeps behind and what it reaches for, and a link that leads back counts for nothing and is cut.
 QVector<int> rigOrder(QVector<RigNode> *nodes);
 
 QVector<RigNode> rigNodes(const QVector<SceneObject> &objects);
@@ -189,11 +229,17 @@ QVector<int> settleRigs(QVector<SceneObject> *objects);
 // are then and how far along they are.
 void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, double frame);
 
-// Has them go without a path or one to keep behind that is gone, standing where
+// How much of their shapes they show at a frame, for objects already posed: by keys,
+// or by formulas, which may go by bones that have moved since rest.
+void settleShapes(const QVector<SceneObject> &rest, QVector<SceneObject> *shown, const QVector<double> &alongs, double frame);
+// The weight of a shape at a frame, by its keys if it has any.
+double shapeAt(const SceneObject &object, const QString &name, double frame);
+
+// Has them go without a path, one to keep behind or one to reach for that is gone, standing where
 // they are, and says which did.
 QVector<int> dropLostPaths(QVector<SceneObject> *objects);
-// Whether the object can have keys on it: a channel of its kind, or a number of
-// its own that is no formula.
+// Whether the object can have keys on it: a channel of its kind, or a number or
+// a shape of its own that is no formula.
 bool canKey(const SceneObject &object, const Keyed &channel);
 // What a number of its own is at a frame, by its keys if it has any.
 double numberAt(const SceneObject &object, const QString &name, double frame);

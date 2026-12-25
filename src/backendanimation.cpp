@@ -46,7 +46,11 @@ void Backend::syncShown() {
         const int at = aligned ? row : toldRow.value(shown[row].id, -1);
         if (at >= 0 && !sameShown(told[at], shown[row]))
             rows << row;
-        if (at >= 0 && told[at].pieces != shown[row].pieces)
+        // One joined to it wears its own colour while they look alike.
+        const bool recoloured = at >= 0 && told[at].color != shown[row].color
+            && std::any_of(shown[row].modifiers.cbegin(), shown[row].modifiers.cend(), [](const Modifier &m) { return m.bringsLooks(); });
+        if (at >= 0 && (recoloured || told[at].pieces != shown[row].pieces || told[at].posed != shown[row].posed
+                        || shapeWeights(told[at]) != shapeWeights(shown[row])))
             cut << row;
     }
     // Kept before telling anyone, as what they do on hearing may ask again.
@@ -141,6 +145,8 @@ void Backend::updateKeys() {
             all << Channel(c);
         for (auto it = object.rig.numbers.cbegin(); it != object.rig.numbers.cend(); ++it)
             all << Keyed(Channel::Number, it.key());
+        for (const ShapeKey &shape : object.mesh.shapes)
+            all << Keyed(Channel::Shape, shape.name);
         for (const Keyed &channel : std::as_const(all)) {
             if (!canKey(object, channel) || (channel == Channel::Along && !object.rig.follow.isSet()))
                 continue;
@@ -319,9 +325,10 @@ bool Backend::insertKey(const QString &channel) {
             if (!canKey(object, c))
                 continue;
             // A light's or a camera's scale is never used.
-            if (channel.isEmpty() && c == Channel::Scale && !object.hasMesh())
+            if (channel.isEmpty() && c == Channel::Scale && !object.hasScale())
                 continue;
             QVector3D value = c.channel == Channel::Number ? QVector3D(float(objects()[rowOf(object.id)].rig.numbers.value(c.number).value), 0, 0)
+                : c.channel == Channel::Shape ? QVector3D(float(shapeAt(object, c.number, m_frame)), 0, 0)
                                                    : channelValue(own, c.channel);
             // A camera with no focus set keys the one it renders with.
             if (c == Channel::Focus && value.x() < minFocus)
@@ -555,14 +562,14 @@ bool Backend::removeKeyAt(int id, const QString &channel, int frame) {
 bool Backend::setRestValue(int id, const QString &channel, const QVector3D &value) {
     const int row = rowOf(id);
     Keyed keyed;
-    if (row < 0 || !fittingChannel(m_objects[row], channel, &keyed) || keyed.channel == Channel::Number)
+    if (row < 0 || !fittingChannel(m_objects[row], channel, &keyed) || keyed.channel == Channel::Number || keyed.channel == Channel::Shape)
         return false;
     const Channel named = keyed.channel;
     for (int i = 0; i < 3; ++i)
         if (!std::isfinite(value[i]))
             return false;
     // A light's or a camera's scale is never used, and stays as it is.
-    if (named == Channel::Scale && !m_objects[row].hasMesh())
+    if (named == Channel::Scale && !m_objects[row].hasScale())
         return false;
     finishDrag();
     SceneObject object = m_objects[row];

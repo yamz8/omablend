@@ -277,6 +277,31 @@ private slots:
         QVERIFY2(said[1].contains("isn't in the file") && said[1].endsWith(": \"Dust\"."), qPrintable(said[1]));
     }
 
+    // What a formula changes is baked or said as what keys change is.
+    void formulasAreAsKeys() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'scene', 'first': 1, 'last': 4},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Late'},"
+                              "{'op': 'drive', 'object': 'Late', 'drives': {'visible': 'frame > 2'}},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Pulse'},"
+                              "{'op': 'drive', 'object': 'Pulse', 'drives': {'emission': 'frame / 4'}},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Slider'},"
+                              "{'op': 'drive', 'object': 'Slider', 'drives': {'position.x': 'frame'}},"
+                              "{'op': 'add', 'kind': 'point', 'name': 'Beacon'},"
+                              "{'op': 'drive', 'object': 'Beacon', 'drives': {'visible': 'frame > 2'}}]"), QString());
+        QStringList leftOut;
+        const Glb glb(sceneGlbBytes(backend.storedObjects(), backend.timing(), nullptr, 1.5f, &leftOut));
+        const auto size = [&](int frame) { return glb.shown(glb.node("Late"), frame).map(QVector3D(1, 1, 1)).length(); };
+        QVERIFY(size(0) < 1e-6f && size(1) < 1e-6f);
+        QVERIFY(size(2) > 1 && size(3) > 1);
+        const QString said = leftOut.join('\n');
+        QVERIFY2(said.contains("\"Pulse (emission)\""), qPrintable(said));
+        QVERIFY2(said.contains("always on: \"Beacon\""), qPrintable(said));
+        QVERIFY2(!said.contains("Late") && !said.contains("Slider") && !said.contains("no light"), qPrintable(said));
+        const QJsonObject lamp = glb.json.value("extensions").toObject().value("KHR_lights_punctual").toObject().value("lights").toArray()[0].toObject();
+        QVERIFY(lamp.value("intensity").toDouble() > 0);
+    }
+
     void aMirroredParentFacesOut() {
         Backend backend;
         QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Up', 'scale': [-2, 1, 1]},"

@@ -617,6 +617,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             if (object.blur > 0)
                 camera.insert("blur", typed(object.blur));
             entry.insert("camera", camera);
+        } else if (object.isBone()) {
+            entry.insert("bone", QJsonObject{{"length", typed(object.length)},
+                                             {"tail", vec(boneTail(object.position, object.rotation, object.scale, object.length))}});
         }
         objects << entry;
     }
@@ -897,6 +900,12 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (stored[row].mesh.text)
             if (const QString wrong = textWarning(*stored[row].mesh.text); !wrong.isEmpty())
                 warnings << warning("text", QString("%1's text: %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
+        const QStringList edges = edgeTroubles(shown[row]);
+        for (qsizetype i = 0; i < edges.size(); ++i)
+            if (!edges[i].isEmpty() && didNothing(modifierTroubles(shown[row]).value(i)))
+                warnings << warning("modifier", QString("%1's modifier %2, a %3, does nothing: %4.")
+                                                    .arg(refPlain(stored, row)).arg(i).arg(modifierTypeName(stored[row].modifiers[i].type), edges[i]),
+                                    QJsonArray{ref(stored, row)});
         const QStringList said = recipeTroubles(shown[row]);
         for (qsizetype i = 0; i < said.size(); ++i)
             if (!said[i].isEmpty())
@@ -908,6 +917,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
             for (qsizetype i = 0; i < troubles.size(); ++i) {
                 const Modifier &modifier = stored[row].modifiers[i];
+                if (troubles[i] == ModifierTrouble::Unheld)
+                    warnings << warning("skin", QString("%1's modifier %2, a skin, does nothing: %3.").arg(refPlain(stored, row)).arg(i).arg(troubleText(troubles[i], {})),
+                                        QJsonArray{ref(stored, row)});
                 if (modifier.type != Modifier::Boolean || troubles[i] == ModifierTrouble::None || troubles[i] == ModifierTrouble::Short)
                     continue;
                 const int with = rowWith(stored, modifier.with);

@@ -119,7 +119,7 @@ Item {
                 required property var itemParts
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
-                         && itemKind !== "camera"
+                         && itemKind !== "camera" && itemKind !== "bone"
                 geometry: MeshGeometry { mesh: itemParts.length ? undefined : itemMesh; shading: itemShading }
                 ObjectParts {
                     parts: itemParts

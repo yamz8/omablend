@@ -38,7 +38,14 @@
 // missing, too large, or somewhere it may not be is left out and said to be,
 // as the shape is still worth having.
 //
-// A skinned mesh stands where its first joint holds it, unbent.
+// A skinned mesh stands where its first joint holds it, unbent, and its joints
+// become bones that stand as they did when it was bound, with a Skin modifier and
+// the weights (see skin.h). glTF doesn't say which way a bone points nor how
+// long it is, so each goes to the next; one of our own says.
+//
+// Morph targets become shapes (see shapekeys.h). Motion becomes keys, of places,
+// turns, sizes and how much of each shape shows: the first animation and any of
+// other nodes, with only as many keys as it takes (see importmotion.h).
 //
 // Refused, with nothing read: a file that can't be read or isn't glTF 2, one
 // past the limits below, any number, index or size in it that points outside

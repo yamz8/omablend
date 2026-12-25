@@ -12,6 +12,8 @@
         <file alias="Viewport.qml">Viewport.qml</file>
         <file alias="AddMenu.qml">AddMenu.qml</file>
         <file alias="EditInfo.qml">EditInfo.qml</file>
+        <file alias="Brushes.qml">Brushes.qml</file>
+        <file alias="SculptInfo.qml">SculptInfo.qml</file>
         <file alias="RigSection.qml">RigSection.qml</file>
         <file alias="CurveSection.qml">CurveSection.qml</file>
         <file alias="TextSection.qml">TextSection.qml</file>
@@ -21,6 +23,9 @@
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="KeyMarker.qml">KeyMarker.qml</file>
         <file alias="KindMark.qml">KindMark.qml</file>
+        <file alias="MainMenu.qml">MainMenu.qml</file>
+        <file alias="ToolMark.qml">ToolMark.qml</file>
+        <file alias="ViewToolbar.qml">ViewToolbar.qml</file>
         <file alias="MaterialSection.qml">MaterialSection.qml</file>
         <file alias="ModifierSection.qml">ModifierSection.qml</file>
         <file alias="TextureSection.qml">TextureSection.qml</file>

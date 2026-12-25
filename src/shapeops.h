@@ -25,7 +25,7 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
 // An unwrap operation on one object; report gets how it came out.
 bool unwrapObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QJsonObject *report, QString *error);
 // Joins objects into the first, or cuts it by them.
-bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how,
+bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how, const QString &wears,
                     QString *error);
 // The ids of the objects a file added.
 bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStringList *leftOut, QString *error);

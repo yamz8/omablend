@@ -141,6 +141,18 @@ Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs
         else
             merged.numbers.remove(name);
     }
+    names = base.shapes.keys() + mine.shapes.keys() + theirs.shapes.keys();
+    names.removeDuplicates();
+    const auto shapeOf = [](const Rig &rig, const QString &name) {
+        const auto found = rig.shapes.constFind(name);
+        return found == rig.shapes.cend() ? std::optional<RigShape>() : std::optional<RigShape>(*found);
+    };
+    for (const QString &name : std::as_const(names)) {
+        if (const auto one = merger.pick(shapeOf(base, name), shapeOf(mine, name), shapeOf(theirs, name), "shapes"))
+            merged.shapes.insert(name, *one);
+        else
+            merged.shapes.remove(name);
+    }
     QVector<RigDrive> all = mine.drives;
     for (const Rig *rig : {&theirs, &base})
         for (const RigDrive &drive : rig->drives)
@@ -155,6 +167,7 @@ Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs
         if (const auto one = merger.pick(driveOf(base, drive.target), driveOf(mine, drive.target), driveOf(theirs, drive.target), "formulas"))
             merged.drives << *one;
     merged.follow = merger.pick(base.follow, mine.follow, theirs.follow, "follow");
+    merged.reach = merger.pick(base.reach, mine.reach, theirs.reach, "reach");
     merged.along = merged.follow.behind.isEmpty() && !merged.drivesChannel(Channel::Along) ? merger.pick(base.along, mine.along, theirs.along, "along") : mine.along;
     merged.within = merger.pick(base.within, mine.within, theirs.within, "rotation");
     return merged;
@@ -186,6 +199,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.fieldOfView = merger.pick(b.fieldOfView, m.fieldOfView, t.fieldOfView, "fov");
     o.focus = merger.pick(b.focus, m.focus, t.focus, "focus");
     o.blur = merger.pick(b.blur, m.blur, t.blur, "blur");
+    o.length = merger.pick(b.length, m.length, t.length, "length");
     o.collection = merger.pick(b.collection, m.collection, t.collection, "collection");
     o.modifiers = merger.pick(b.modifiers, m.modifiers, t.modifiers, "modifiers");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);
@@ -503,6 +517,8 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
         merger.at(object.key, object.name);
         merger.conflict("modifiers");
     }
+    for (SceneObject &object : result.scene.objects)
+        dropLostShapes(&object);
     dropLostPaths(&result.scene.objects);
     settleRigs(&result.scene.objects);
     settleCuts(&result.scene.objects);

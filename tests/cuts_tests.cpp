@@ -441,6 +441,58 @@ private slots:
             QVERIFY(made > 0);
         }
     }
+
+    // A baked boolean works on the object as it is seen, whatever its
+    // modifiers make of it.
+    void bakedOnesSeeTheModifiers() {
+        const char *two = "[{'op':'add','kind':'cube','name':'A','modifiers':[{'type':'array','count':2,'offset':[2,0,0]}]},"
+                          " {'op':'add','kind':'cube','name':'B','position':[2.5,0,0],'scale':[1,0.5,0.5]},"
+                          " {'op':'boolean','object':'A','with':['B'],'how':'%1'}]";
+        for (const auto &[how, left] : {std::pair{"difference", 2 - 0.125}, {"union", 2 + 0.125}, {"intersection", 0.125}}) {
+            Backend scene;
+            QString error;
+            const QJsonArray done = apply(scene, qPrintable(QString(two).arg(how)), &error);
+            QVERIFY2(!done.isEmpty(), qPrintable(error));
+            QCOMPARE(done.last().toObject().value("modifiersApplied").toArray(), QJsonArray{"array"});
+            QVERIFY(named(scene, "A").modifiers.isEmpty());
+            QVERIFY2(qAbs(volume(named(scene, "A")) - left) < 1e-3, qPrintable(QString("%1: %2").arg(how).arg(volume(named(scene, "A")))));
+        }
+        // In the window the same, as one step.
+        Backend window;
+        apply(window, "[{'op':'add','kind':'cube','name':'A','modifiers':[{'type':'array','count':2,'offset':[2,0,0]}]},"
+                      " {'op':'add','kind':'cube','name':'B','position':[2.5,0,0],'scale':[1,0.5,0.5]}]");
+        const QVector<SceneObject> before = window.storedObjects();
+        window.select(before[0].id);
+        window.selectObjects({before[1].id, before[0].id});
+        QVERIFY2(window.combineSelected("difference"), qPrintable(window.error()));
+        QCOMPARE(window.count(), 1);
+        QVERIFY(qAbs(volume(window.storedObjects()[0]) - (2 - 0.125)) < 1e-3);
+        window.undo();
+        QCOMPARE(window.storedObjects(), before);
+
+        // Linked ones keep their own modifiers and shape.
+        Backend linked;
+        apply(linked, "[{'op':'add','kind':'cube','name':'A','modifiers':[{'type':'array','count':2,'offset':[2,0,0]}]},"
+                      " {'op':'duplicate','object':'A','offset':[0,5,0],'linked':true,'name':'L'},"
+                      " {'op':'add','kind':'cube','name':'B','position':[2.5,0,0],'scale':[1,0.5,0.5]},"
+                      " {'op':'boolean','object':'A','with':['B']}]");
+        QVERIFY(qAbs(volume(named(linked, "L")) - 2) < 1e-3);
+        QCOMPARE(named(linked, "L").modifiers.size(), 1);
+    }
+
+    // A live cut comes to the same before another cut as after, so it stays.
+    void aLiveCutStaysThroughABakedOne() {
+        Backend scene;
+        const QJsonArray done = apply(scene, "[{'op':'add','kind':'cube','name':'Wall','scale':[4,2,0.2]},"
+                                             " {'op':'add','kind':'cube','name':'Window','position':[-1,0,0],'scale':0.5},"
+                                             " {'op':'add','kind':'cube','name':'Door','position':[1,0,0],'scale':0.5},"
+                                             " {'op':'boolean','object':'Wall','with':['Window'],'live':true},"
+                                             " {'op':'boolean','object':'Wall','with':['Door']}]");
+        QVERIFY(!done.isEmpty() && !done.last().toObject().contains("modifiersApplied"));
+        QCOMPARE(named(scene, "Wall").modifiers.size(), 1);
+        QCOMPARE(scene.count(), 2);
+        QVERIFY(qAbs(volume(named(scene, "Wall")) - (1.6 - 2 * 0.05)) < 1e-3);
+    }
 };
 
 QTEST_GUILESS_MAIN(CutsTests)

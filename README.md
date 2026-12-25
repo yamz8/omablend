@@ -37,8 +37,9 @@ It does:
   hidden, selected, exported or looked at together.
 - Rules: what the scene is to keep, such as a cup resting on its tray, checked
   after every change, yours or an agent's.
-- Mirror, Array, Subdivision and Boolean modifiers, which repeat, smooth, cut
-  or join a mesh without changing it: move a window and its hole goes along.
+- Mirror, Array, Subdivision, Bevel, Thickness and Boolean modifiers, which
+  repeat, smooth, round, wall, cut or join a mesh without changing it: move a
+  window and its hole goes along, its rounded rim too.
 - Recipes: stairs, fences, bookshelves, brick walls, things scattered over the
   ground or set along a curve, each made from a few numbers you can change at
   any time, and new ones from nodes and formulas that you or an agent write.
@@ -69,7 +70,7 @@ It does:
 - Render passes, `--traced --passes`: the light, albedo, normals, position,
   depth, and which object and material each pixel shows, in one OpenEXR file
   that Blender and compositing tools read.
-- glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
+- glTF (`.glb`, `.gltf`), FBX, USD and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`), USD (`.usda`, `.usdz`) and STL. A glTF or FBX brings its textures, and an
   export takes them along; a USD file also holds the parents, attributes,
   lights, cameras and keyframes.
@@ -77,9 +78,15 @@ It does:
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
+- Sculpting with brushes that draw, inflate, crease, grab, smooth, flatten,
+  pinch, roughen and mask, mirrored if you like and by a pen's pressure; a remesh
+  to even quads, and a simplify to fewer faces. An agent draws the same strokes
+  in `omablend edit`.
+- Bones that bend a mesh, with the weights found for you; poses with keys, and
+  feet and hands that stay where they are planted. Characters come in from glTF
+  and go out to it.
 
-It doesn't do bevels as modifiers, skeletal animation or sculpting, and
-traced renders are saved from the command line only. Where it is going is in
+Traced renders are saved from the command line only. Where it is going is in
 [docs/roadmap.md](docs/roadmap.md).
 
 ## Lights and the views
@@ -177,7 +184,7 @@ changes before your eyes.
 ## Modifiers
 
 The properties panel's Modifiers part adds a Mirror, an Array, a
-Subdivision, a Boolean or a Recipe to the active object, and shows each as a card,
+Subdivision, a Bevel, a Thickness, a Boolean or a Recipe to the active object, and shows each as a card,
 applied first to last. They change what is drawn, picked, rendered and exported, not the
 object's own mesh, which edit mode goes on editing: an edit shows in every
 copy at once.
@@ -193,6 +200,14 @@ copy at once.
 - **Subdivision** smooths the mesh by Catmull-Clark, 1 to 4 levels, each
   splitting every face into quads, so a cube rounds into a ball; with Auto
   shading the result is drawn smooth, and applying it sets the object Smooth.
+- **Bevel** cuts back the edges sharper than an angle, 30° to start with, flat
+  or in up to 32 segments. After a Boolean it rounds the rim of the hole too,
+  wherever the hole goes. The width is in scene units, and narrows just where
+  there is no room for it; the card says so. "Or marked by" names an attribute
+  on the edges to go by instead, whose numbers scale the width.
+- **Thickness** (`solidify` in files and for agents) turns a sheet into a
+  closed solid and hollows out a closed mesh. Side says where the wall goes:
+  -1 inside, 1 outside, 0 half each.
 - **Boolean** cuts the other selected objects out of the active one, joins
   them into it or keeps what they have in common, as `Ctrl+-`, `Ctrl++` and
   `Ctrl+*` do. The others stay, drawn as outlines: move, turn or reshape one
@@ -273,6 +288,7 @@ edit mode, which holds the frame still.
 | `Delete` | Remove the selection |
 | `↓` / `↑` | Select the next / previous object |
 | `Tab` | Edit the active object's mesh |
+| `Ctrl+Tab` | Sculpt the active object with brushes |
 | `F2` | Rename the active object |
 | Click / Shift+click | Select an object / add or remove one |
 | Drag / Shift+drag | Select / add what a box takes in |
@@ -366,6 +382,36 @@ edit mode, which holds the frame still.
 | `W` | Subdivide the selected faces |
 | `X`, `Delete` | Delete the selection |
 
+### Sculpt mode
+
+`Ctrl+Tab`, the brush on the toolbar or the menu. The circle on the surface is
+what the brush reaches; beside the object a drag turns the view. The panel has the
+brush's size and strength, the axes it works across, and a remesh and a simplify,
+each with a number: a brush only moves the points there are, so a shape as coarse
+as a new cube is remeshed first. While you sculpt an object its modifiers are
+hidden, and one with bones is as it is before they move it. One with shapes asks in
+the panel which to sculpt: strokes go into that alone, or into the mesh they all
+start from. A stroke is one undo step.
+
+| Key | Does |
+| --- | --- |
+| Drag | Draw with the brush |
+| `Ctrl`+drag | The brush turned round: carve in |
+| `Shift`+drag | Smooth it out |
+| `F` | Change the brush's size: move, then click, or `Esc` |
+| `Shift+F` | Change its strength |
+| `X` | Draw |
+| `I` | Inflate |
+| `Shift+C` | Crease |
+| `G` | Grab |
+| `S` | Smooth |
+| `Shift+T` | Flatten |
+| `P` | Pinch |
+| `R` | Rough |
+| `M` | Mask: hold it still for the other brushes |
+| `Esc` | Take back the stroke being drawn |
+| `Tab`, `Ctrl+Tab` | Back to object mode |
+
 ### Editing a curve
 
 `Space`, then `C`, adds one, and `Tab` edits its points.
@@ -400,7 +446,9 @@ back. The font, size, thickness and spacing are in the panel under the words.
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` | Export as OBJ, glTF, STL, USD, or USDZ |
-| `Ctrl+I` | Import a glTF, FBX or OBJ |
+| `F10` | To the toolbar, then `←` `→` and `Return`; the menu when it is hidden |
+| `T` | Hide or show the toolbar |
+| `Ctrl+I` | Import a glTF, FBX, USD or OBJ |
 | `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
@@ -414,7 +462,7 @@ omablend edit scene.omablend --ops ops.json    # change it by a JSON list of ope
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb, .usda, .usdz or .stl
-omablend import model.glb model.omablend       # a glTF, FBX or OBJ as a new scene
+omablend import model.glb model.omablend       # a glTF, FBX, USD or OBJ as a new scene
 omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
@@ -474,13 +522,14 @@ primitive, a `GeomSubset` or a `usemtl` for each, and a part's material is named
 after the part. An import does the same the other way: the first material of a mesh is
 the object's own, and the others its parts.
 
-Importing a glTF or an FBX brings each material's colour, normal and roughness images.
+Importing a glTF, an FBX or a USD brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so
 the two can be moved together. In a window whose scene isn't saved yet they
 wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
-undone first leaves nothing behind. An FBX comes in Y up and in metres, with
-its objects parented as they were; its animation, bones and skins are left
-out, and the import says so.
+undone first leaves nothing behind. A glTF or an FBX brings
+its bones, skins, shapes (morph targets) and one animation. An FBX comes in Y up and in metres, with
+its objects parented as they were. So does a USD, whose objects keep their motion as
+keys; its bones and skins are left out, and the import says so. It may refer to other files in its folder or below, and to no others.
 
 ## Building and testing
 
@@ -513,7 +562,7 @@ they check the scene, the window and its keys rather than pixels.
   desktop), so `DISPLAY` must be set, and it fails rather than write a blank
   picture.
 - A render is at most 4096 pixels on a side.
-- An OBJ import is at most 64 MiB, and a glTF or FBX 256 MiB with its images
+- An OBJ import is at most 64 MiB, and a glTF, FBX or USD 256 MiB with its images
   and a million faces.
 - Translations are English and Danish.
 

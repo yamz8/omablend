@@ -83,8 +83,13 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
             entry.insert("ior", typed(m.ior));
         if (m.texture.isSet())
             entry.insert("texture", textureReport(m.texture, folder));
-        if (i >= object.parts.size())
+        if (const QString key = cameFrom(object, shown[i].name); !key.isEmpty()) {
+            for (const ModifierPiece &piece : object.pieces)
+                if (piece.key == key)
+                    entry.insert("joinedFrom", piece.name);
+        } else if (i >= object.parts.size()) {
             entry.insert("fromRecipe", true);
+        }
         list << entry;
     }
     return list;
@@ -93,7 +98,7 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
     const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
-    const QStringList said = recipeTroubles(object);
+    const QStringList said = recipeTroubles(object), edges = edgeTroubles(object);
     for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
         const Modifier &modifier = object.modifiers[i];
         QJsonObject entry{{"type", modifierTypeName(modifier.type)}, {"enabled", modifier.enabled}};
@@ -113,10 +118,38 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             const int with = rowWith(stored, modifier.with);
             entry.insert("with", with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
             entry.insert("keep", modifier.keep);
+            entry.insert("wears", modifier.bringsLooks() ? "other" : "own");
             if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
                 entry.insert("trouble", trouble);
             break;
         }
+        case Modifier::Skin: {
+            entry.insert("method", skinMethodName(modifier.method));
+            QJsonArray bones;
+            for (const SkinBone &one : modifier.bones)
+                if (const int bone = rowWith(stored, one.bone); bone >= 0)
+                    bones << stored[bone].name;
+            entry.insert("bones", bones);
+            if (modifier.enabled && object.evaluated && object.evaluated->skin)
+                entry.insert("looseVertices", object.evaluated->skin->loose);
+            if (const QString trouble = troubleText(troubles.value(i), {}); !trouble.isEmpty())
+                entry.insert("trouble", trouble);
+            break;
+        }
+        case Modifier::Bevel:
+            entry.insert("width", typed(modifier.width));
+            entry.insert("segments", modifier.segments);
+            if (modifier.marks.isEmpty())
+                entry.insert("angle", typed(modifier.angle));
+            else
+                entry.insert("marks", modifier.marks);
+            break;
+        case Modifier::Solidify:
+            entry.insert("thickness", typed(modifier.thickness));
+            entry.insert("side", typed(modifier.side));
+            entry.insert("rims", modifier.rims);
+            entry.insert("even", modifier.even);
+            break;
         case Modifier::Recipe: {
             entry.insert("recipe", modifier.recipe->name);
             // Every input, as what it isn't given is what it can be given.
@@ -141,6 +174,8 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             break;
         }
         }
+        if (!edges[i].isEmpty())
+            entry.insert("trouble", edges[i]);
         list << entry;
     }
     return list;
@@ -156,6 +191,19 @@ void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &t
         drives.insert(rigTargetName(drive.target), drive.text);
     if (!numbers.isEmpty())
         entry->insert("numbers", numbers);
+    // Every shape its mesh has, as one that doesn't show is easily forgotten.
+    QJsonObject shapes;
+    for (const ShapeKey &shape : stored[row].mesh.shapes) {
+        const RigShape weight = rig.shapes.value(shape.name);
+        QJsonObject one{{"weight", std::round(weight.value * 1e4) / 1e4}, {"moves", movedBy(shape)}};
+        if (!weight.text.isEmpty())
+            one.insert("formula", weight.text);
+        if (const int bone = weight.bone.isEmpty() ? -1 : rowWith(stored, weight.bone); bone >= 0)
+            one.insert("bone", ref(stored, bone));
+        shapes.insert(shape.name, one);
+    }
+    if (!shapes.isEmpty())
+        entry->insert("shapes", shapes);
     if (!drives.isEmpty())
         entry->insert("drives", drives);
     if (rig.follow.isSet()) {
@@ -172,6 +220,14 @@ void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &t
         if (!rig.follow.turn.isNull())
             follow.insert("turn", typedVec(rig.follow.turn));
         entry->insert("follow", follow);
+    }
+    if (rig.reach.isSet()) {
+        const int target = rowWith(stored, rig.reach.target), pole = rowWith(stored, rig.reach.pole);
+        QJsonObject reach{{"target", target < 0 ? QJsonValue() : QJsonValue(ref(stored, target))}, {"bones", rig.reach.bones},
+                          {"stretch", rig.reach.stretch}, {"turn", rig.reach.turn}};
+        if (pole >= 0)
+            reach.insert("pole", ref(stored, pole));
+        entry->insert("reach", reach);
     }
     if (!troubles.isEmpty())
         entry->insert("trouble", QJsonArray::fromStringList(troubles));

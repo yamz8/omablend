@@ -247,6 +247,24 @@ PolyMesh subdivided(const PolyMesh &mesh, int levels) {
     levels = clampLevels(levels);
     if (levels == 0)
         return mesh;
+    if (!mesh.shapes.isEmpty()) {
+        // Smoothing adds up, so what a shape does to the smooth mesh is the
+        // smoothed shape less the smoothed mesh.
+        PolyMesh result = subdivided(withoutShapes(mesh), levels);
+        const PolyMesh bare = withoutAttributes(withoutShapes(mesh)), smooth = subdivided(bare, levels);
+        for (const ShapeKey &shape : mesh.shapes) {
+            PolyMesh moved = bare;
+            const QVector<QVector3D> far = movesOf(shape, bare.vertices.size());
+            for (qsizetype i = 0; i < far.size(); ++i)
+                moved.vertices[i] += far[i];
+            moved = subdivided(moved, levels);
+            QVector<QVector3D> moves(smooth.vertices.size());
+            for (qsizetype i = 0; i < moves.size() && i < moved.vertices.size(); ++i)
+                moves[i] = moved.vertices[i] - smooth.vertices[i];
+            result.shapes << shapeKeyOf(shape.name, moves);
+        }
+        return result;
+    }
     if (mesh.attributes.isEmpty()) {
         PolyMesh result = subdivideOnce(mesh.vertices, keptFaces(mesh));
         for (int level = 1; level < levels; ++level)

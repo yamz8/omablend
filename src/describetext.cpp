@@ -213,7 +213,10 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += QString("  at %1").arg(vecText(o.value("position")));
             if (o.value("bounds").isNull() && o.value("material").isObject())
                 line += "  no faces";
-            if (!toVector(o.value("rotation")).isNull())
+            // Where a bone ends says more than how it is turned.
+            if (o.value("bone").isObject())
+                line += QString("  to %1").arg(vecText(o.value("bone").toObject().value("tail")));
+            else if (!toVector(o.value("rotation")).isNull())
                 line += QString("  turned %1").arg(vecText(o.value("rotation")));
             if (o.value("light").isObject()) {
                 const QJsonObject l = o.value("light").toObject();
@@ -241,6 +244,11 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += "  parent " + refText(o.value("parent"));
         if (const QJsonObject follow = o.value("follow").toObject(); !follow.isEmpty())
             line += QString("  follows %1 at %2 of %3").arg(refText(follow.value("path"))).arg(follow.value("along").toDouble()).arg(follow.value("length").toDouble());
+        if (const QJsonObject reach = o.value("reach").toObject(); !reach.isEmpty()) {
+            line += QString("  reaches for %1 with %2 bones").arg(refText(reach.value("target"))).arg(reach.value("bones").toInt());
+            if (reach.contains("pole"))
+                line += ", bent towards " + refText(reach.value("pole"));
+        }
         const auto named = [](const QJsonObject &all) {
             QStringList said;
             for (auto it = all.begin(); it != all.end(); ++it) {
@@ -252,6 +260,14 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
         };
         if (o.contains("numbers"))
             line += "  numbers " + named(o.value("numbers").toObject());
+        if (const QJsonObject shapes = o.value("shapes").toObject(); !shapes.isEmpty()) {
+            QStringList said;
+            for (auto it = shapes.begin(); it != shapes.end(); ++it) {
+                const QJsonObject one = it.value().toObject();
+                said << it.key() + ' ' + QString::number(one.value("weight").toDouble()) + (one.contains("formula") ? " = " + one.value("formula").toString() : QString());
+            }
+            line += "  shapes " + said.join(", ");
+        }
         if (o.contains("drives"))
             line += "  driven " + named(o.value("drives").toObject());
         for (const QJsonValue &wrong : o.value("trouble").toArray())
@@ -346,6 +362,13 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                     text += QString(" \"%1\" (%2)").arg(mod.value("recipe").toString(), given.join(", "));
                     if (mod.contains("trouble"))
                         text += " (does nothing: " + mod.value("trouble").toString() + ")";
+                }
+                else if (text == "bevel" || text == "solidify") {
+                    text += ' ' + num(mod.value(text == "bevel" ? "width" : "thickness").toDouble());
+                    if (mod.value("segments").toInt() > 1)
+                        text += QString(" in %1 segments").arg(mod.value("segments").toInt());
+                    if (mod.contains("trouble"))
+                        text += " (" + mod.value("trouble").toString() + ")";
                 }
                 else if (text == "mirror") {
                     const QJsonArray axes = mod.value("axes").toArray();

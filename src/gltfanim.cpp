@@ -8,6 +8,7 @@
 
 #include "lights.h"
 #include "picking.h"
+#include "reach.h"
 
 namespace {
 // glTF's number for a float component.
@@ -57,10 +58,17 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
     SceneObject start, before, after;
     const QString meshKind = QStringLiteral("cube");
     QVector<RigNode> rigs(count);
+    bool reaching = false;
     for (qsizetype i = 0; i < count; ++i) {
         const auto link = [&](int row) { return row >= 0 && row < count ? row : -1; };
-        rigs[i] = {&nodes[i].rig, link(nodes[i].parent), link(nodes[i].path), link(nodes[i].behind), nodes[i].measured, !nodes[i].hasMesh, &nodes[i].tracks};
+        rigs[i] = {&nodes[i].rig, link(nodes[i].parent), link(nodes[i].path), link(nodes[i].behind), nodes[i].measured, !nodes[i].hasMesh, &nodes[i].tracks,
+                   link(nodes[i].target), link(nodes[i].pole), nodes[i].limb, nodes[i].after};
+        reaching |= !nodes[i].limb.isEmpty();
     }
+    QVector<Pose> rests;
+    if (reaching)
+        for (const AnimatedNode &node : nodes)
+            rests << node.rest;
     QVector<double> come(count, 0);
     const RigScope scope(rigs, come, frame);
     // Parents first, and so on up; a link that closes a loop counts for nothing.
@@ -76,6 +84,12 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
         if (node.rig.acts())
             applyRig(rigs, scope, index, rig.parent >= 0 ? &nodes[rig.parent].rest : nullptr, rig.path >= 0 ? &poses[rig.path] : nullptr,
                      come[index], &pose);
+        // One that reaches is put on its limb first, whatever keys its place has,
+        // and is then taken with the limb to where they have it.
+        const bool reaches = rig.target >= 0 && !rig.limb.isEmpty();
+        const Pose own = pose;
+        if (reaches)
+            pose.position = node.rest.position;
         if (rig.parent >= 0 && !follows) {
             const Pose &parentRest = nodes[rig.parent].rest;
             Pose parentShown = poses[rig.parent];
@@ -100,6 +114,8 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
             }
         }
         poses[index] = pose;
+        if (reaches)
+            applyReach(rigs, index, rests, own, &poses);
     }
     if (alongs)
         *alongs = come;
@@ -124,7 +140,8 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
             const Pose &pose = poses[i];
             const Pose &rest = nodes[i].rest;
             Baked &node = baked[i];
-            if (nodes[i].hasMesh && trackFor(nodes[i].tracks, Channel::Visible)) {
+            // A hidden bone still shapes what it did, so it isn't shrunk.
+            if (nodes[i].hasMesh && !nodes[i].bone && (trackFor(nodes[i].tracks, Channel::Visible) || nodes[i].rig.drivesChannel(Channel::Visible))) {
                 node.hidden << !pose.visible;
                 node.blinks = node.blinks || !pose.visible;
             }

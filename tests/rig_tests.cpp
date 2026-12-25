@@ -471,6 +471,28 @@ private slots:
             QCOMPARE(moves[row], name == "A" || name == "B" || name == "C");
         }
     }
+
+    // Numbers that lead to one another are worked out however many ways there
+    // are through them, and only a real loop is called one.
+    void longChainsAreNoLoops() {
+        QJsonObject numbers{{"n0", 1}, {"n1", 1}};
+        for (int i = 2; i < 40; ++i)
+            numbers.insert(QString("n%1").arg(i), QString("n%1 + n%2").arg(i - 1).arg(i - 2));
+        Backend scene;
+        apply(scene, "[{'op':'add','kind':'cube','name':'C'}]");
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        const QJsonArray ops{QJsonObject{{"op", "number"}, {"object", "C"}, {"numbers", numbers}},
+                             QJsonObject{{"op", "drive"}, {"object", "C"}, {"drives", QJsonObject{{"position.x", "n39 / 1000000"}}}}};
+        QVERIFY2(applyOps(scene, ops, &results, &error, &failedAt), qPrintable(error));
+        const QString said = QString::fromUtf8(QJsonDocument(results).toJson());
+        QVERIFY2(!said.contains("leads"), qPrintable(said));
+        QVERIFY(near(named(scene.objects(), "C").position, {102.334155f, 0, 0}, 0.01f));
+        // Closed, by the first of them being led by the last, it is one.
+        QVERIFY(applyOps(scene, {QJsonObject{{"op", "number"}, {"object", "C"}, {"numbers", QJsonObject{{"n1", "n39"}}}}}, &results, &error, &failedAt));
+        QVERIFY(QString::fromUtf8(QJsonDocument(results).toJson()).contains("leads back to itself"));
+    }
 };
 
 QTEST_MAIN(RigTests)

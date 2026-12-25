@@ -1,5 +1,6 @@
 #include "backendparts.h"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
 #include <cmath>
@@ -46,7 +47,7 @@ void Backend::settleRigs() {
             climbed << up;
             ids << up;
         }
-        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind})
+        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole})
             if (const int other = key.isEmpty() ? -1 : index.withKey(key); other >= 0)
                 ids << other;
         if (object.rig.acts())
@@ -123,6 +124,10 @@ void Backend::settleCuts() {
     ++m_cutRound; // One still being made is of no more use.
     m_anyCuts = known().cuts();
     const QVector<int> rows = ::settleCuts(&m_objects, [this](const QString &key) { return rowOf(withKey(key)); });
+    // A skinned mesh is kept as it comes to its bones, for every frame to start from.
+    for (int id : known().cut())
+        if (const SceneObject &object = std::as_const(m_objects)[rowOf(id)]; object.hasSkin())
+            evaluatedMesh(object);
     if (rows.isEmpty())
         return;
     // What each took is kept with it, as one made before is only looked up.
@@ -229,8 +234,8 @@ bool Backend::editModifiers(int id, const std::function<bool(SceneObject &)> &ed
 
 int Backend::addModifier(int id, const QString &type) {
     Modifier modifier;
-    // A boolean is with another object: addBoolean(). A recipe is a recipe's: addRecipe().
-    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean || modifier.type == Modifier::Recipe)
+    // A boolean is with another object: addBoolean(). A recipe is a recipe's: addRecipe(). A skin has bones: setSkin().
+    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean || modifier.type == Modifier::Recipe || modifier.type == Modifier::Skin)
         return -1;
     int index = -1;
     editModifiers(id, [&](SceneObject &object) {
@@ -327,6 +332,49 @@ void Backend::setSubdivisionLevels(int id, int index, int levels) {
     });
 }
 
+void Backend::setModifierNumber(int id, int index, const QString &field, double value) {
+    if (!std::isfinite(value))
+        return;
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size())
+            return false;
+        Modifier &modifier = object.modifiers[index];
+        const auto within = [&](double low, double high) { return float(std::clamp(value, low, high)); };
+        if (modifier.type == Modifier::Bevel && field == "width")
+            modifier.width = within(0, maxModifierWidth);
+        else if (modifier.type == Modifier::Bevel && field == "segments")
+            modifier.segments = int(std::lround(within(1, maxBevelSegments)));
+        else if (modifier.type == Modifier::Bevel && field == "angle")
+            modifier.angle = within(0, 180), modifier.marks.clear();
+        else if (modifier.type == Modifier::Solidify && field == "thickness")
+            modifier.thickness = within(0, maxModifierWidth);
+        else if (modifier.type == Modifier::Solidify && field == "side")
+            modifier.side = within(-1, 1);
+        else
+            return false;
+        return true;
+    });
+}
+
+void Backend::setSolidifySwitch(int id, int index, const QString &field, bool on) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Solidify
+            || (field != "rims" && field != "even"))
+            return false;
+        (field == "rims" ? object.modifiers[index].rims : object.modifiers[index].even) = on;
+        return true;
+    });
+}
+
+void Backend::setBevelMarks(int id, int index, const QString &name) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Bevel)
+            return false;
+        object.modifiers[index].marks = name.trimmed();
+        return true;
+    });
+}
+
 bool Backend::canCut(int id, int other) const {
     const int row = rowOf(id), with = rowOf(other);
     return row >= 0 && with >= 0 && m_objects[row].hasMesh() && m_objects[with].hasMesh()
@@ -376,6 +424,72 @@ void Backend::setBooleanKeep(int id, int index, bool keep) {
         object.modifiers[index].keep = keep;
         return true;
     });
+}
+
+void Backend::setBooleanWears(int id, int index, Modifier::Wears wears) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Boolean)
+            return false;
+        object.modifiers[index].wears = wears;
+        return true;
+    });
+}
+
+void Backend::setBooleanBrings(int id, int index, bool brings) {
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size())
+        return;
+    // As is usual is said by not saying it.
+    const bool usual = Modifier::broughtFor(m_objects[row].modifiers[index].how, Modifier::Wears::Usual);
+    setBooleanWears(id, index, brings == usual ? Modifier::Wears::Usual : brings ? Modifier::Wears::Other : Modifier::Wears::Own);
+}
+
+bool Backend::setSkin(int id, const std::function<bool(SceneObject &)> &weigh, const QVector<SkinBone> &bones, SkinMethod method) {
+    return editModifiers(id, [&](SceneObject &object) {
+        const auto at = std::find_if(object.modifiers.begin(), object.modifiers.end(), [](const Modifier &one) { return one.type == Modifier::Skin; });
+        if (at == object.modifiers.end() && object.modifiers.size() >= maxModifiers)
+            return false;
+        Modifier modifier;
+        modifier.type = Modifier::Skin;
+        modifier.bones = bones;
+        modifier.method = method;
+        if (at == object.modifiers.end())
+            object.modifiers << modifier;
+        else
+            modifier.enabled = at->enabled, *at = modifier;
+        return !weigh || weigh(object);
+    });
+}
+
+void Backend::setSkinMethod(int id, int index, const QString &name) {
+    editModifiers(id, [&](SceneObject &object) {
+        return index >= 0 && index < object.modifiers.size() && object.modifiers[index].type == Modifier::Skin
+            && skinMethodFromName(name, &object.modifiers[index].method);
+    });
+}
+
+bool Backend::skinSelected() {
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || m_editing || !m_objects[row].hasMesh())
+        return false;
+    QList<int> chosen;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (object.isBone() && m_selected.contains(object.id))
+            chosen << object.id;
+    // With a bone all that hang from it, so that one stands for a skeleton.
+    for (const int child : descendantsOf(QSet<int>(chosen.cbegin(), chosen.cend())))
+        if (!chosen.contains(child))
+            chosen << child;
+    QVector<const SceneObject *> bones;
+    QVector<SkinBone> skin;
+    const QVector<SceneObject> all = m_objects;
+    for (const SceneObject &object : all)
+        if (object.isBone() && chosen.contains(object.id))
+            bones << &object, skin << SkinBone{object.key, weightPrefix + object.name};
+    if (bones.isEmpty())
+        return false;
+    QString why;
+    return setSkin(m_selectedId, [&](SceneObject &object) { return setAutomaticWeights(&object, bones, skin, nullptr, &why); }, skin, SkinMethod::Linear);
 }
 
 int Backend::addRecipe(int id, const std::shared_ptr<const Recipe> &recipe) {
@@ -452,6 +566,21 @@ void Backend::setRecipe(int id, int index, const std::shared_ptr<const Recipe> &
 // The board of a recipe's nodes (see recipegraph.h). A recipe is one thing by its
 // name, so a change is to all that wear it, in one step.
 
+int Backend::recipeStamp(int id, int index) const {
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || !m_objects[row].modifiers[index].recipe)
+        return 0;
+    const Modifier &modifier = m_objects[row].modifiers[index];
+    // The one last asked about is held, so that no other can have its address.
+    const bool same = m_stamped && modifier.shows == m_stampedShows
+        && (modifier.recipe == m_stamped || modifier.recipe->toJson() == m_stamped->toJson());
+    if (!same)
+        ++m_stamp;
+    m_stamped = modifier.recipe;
+    m_stampedShows = modifier.shows;
+    return m_stamp;
+}
+
 QVariantMap Backend::recipeGraph(int id, int index) const {
     const int row = rowOf(id);
     if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || !m_objects[row].modifiers[index].recipe)
@@ -476,9 +605,23 @@ QVariantMap Backend::changeRecipe(int id, int index, const QVariantMap &change) 
     const QString what = change.value("do").toString(), node = change.value("node").toString(), to = change.value("to").toString();
     QString why, name = node;
     recipegraph::Changed made;
-    if (what == "field")
-        made = recipegraph::withField(*was, node, change.value("field").toString(), change.value("texts").toStringList(), &why);
-    else if (what == "add")
+    if (what == "field") {
+        const QString field = change.value("field").toString();
+        QStringList texts = change.value("texts").toStringList();
+        if (change.contains("at")) {
+            // One of its texts typed, beside what the others are now.
+            texts = recipegraph::texts(*was, node, field);
+            const QString text = change.value("text").toString();
+            const int at = change.value("at").toInt();
+            if (text.trimmed().isEmpty())
+                texts.fill(QString());
+            else if (at >= 0 && at < texts.size()) {
+                texts[at] = text;
+                texts.replaceInStrings(QRegularExpression("^\\s*$"), "0");
+            }
+        }
+        made = recipegraph::withField(*was, node, field, texts, &why);
+    } else if (what == "add")
         made = recipegraph::withNode(*was, change.value("kind").toString(), node, &name, &why);
     else if (what == "remove")
         made = recipegraph::withoutNode(*was, node, &why);
@@ -594,7 +737,14 @@ bool Backend::applyModifier(int id, int index) {
     QSet<QString> used;
     for (int i = 0; i <= index; ++i) {
         const Modifier &modifier = std::as_const(m_objects)[row].modifiers[i];
-        if ((modifier.type != Modifier::Boolean && modifier.type != Modifier::Recipe) || !modifier.enabled)
+        // It stands at rest here, where a skin does nothing.
+        if (modifier.type == Modifier::Skin)
+            return false;
+        if (!modifier.enabled)
+            continue;
+        if (modifier.type == Modifier::Bevel && didNothing(troubles.value(i)))
+            return false;
+        if (modifier.type != Modifier::Boolean && modifier.type != Modifier::Recipe)
             continue;
         if (troubles.value(i) != ModifierTrouble::None)
             return false;
@@ -627,12 +777,18 @@ bool Backend::bakeModifier(int id, int index) {
         if (meshUsers(id) > 1)
             object.meshId = freshId();
         bool smoothed = false;
-        QVector<MaterialPart> parts = object.parts;
-        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &parts);
+        Looks looks = Looks::of(object);
+        PolyMesh made;
+        QVector<ShapeKey> shapes;
+        QString why;
+        if (!object.mesh.shapes.isEmpty() && !shapesThrough(object, index + 1, &made, &shapes, &why))
+            return false;
+        object.mesh = applyModifiers(withoutShapes(object.mesh), object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &looks);
+        object.mesh.shapes = shapes;
         object.mesh.makePlain();
-        // What a recipe brought is now the object's own.
-        if (parts != object.parts) {
-            object.parts = parts;
+        // What a recipe or another solid brought is now the object's own.
+        if (looks.parts != object.parts) {
+            object.parts = looks.parts;
             if (materialUsers(id) > 1)
                 object.materialId = freshId();
         }
@@ -714,14 +870,17 @@ bool Backend::combineSelected(const QString &how) {
     if (!object.hasMesh() || others.isEmpty())
         return false;
     for (const SceneObject &solid : QVector<SceneObject>{object} + others) {
-        if (!isClosedMesh(solid.id == object.id ? solid.mesh : evaluatedMesh(solid))) {
+        if (!isClosedMesh(solid.id == object.id && modifiersCanStay(solid, kind) ? solid.mesh : evaluatedMesh(solid))) {
             setError(SceneError::NotSolid, {solid.name});
             return false;
         }
     }
-    const ShapeResult result = combined(object, others, kind);
+    QVector<MaterialPart> parts;
+    const ShapeResult result = combined(object, others, kind, Modifier::Wears::Usual, &parts);
     if (!result.ok()) {
-        if (result.missed.isEmpty())
+        if (result.crowded)
+            setError(SceneError::ManyMaterials, {object.name, QString::number(maxMaterialParts)});
+        else if (result.missed.isEmpty())
             setError(SceneError::NothingLeft, {object.name});
         else
             setError(SceneError::CutMissed, {result.missed, object.name});
@@ -732,9 +891,18 @@ bool Backend::combineSelected(const QString &how) {
     // of the one step, so it is made by hand from before both.
     const Snapshot before = snapshot();
     const QVector<Snapshot> undone = m_undo;
-    m_objects[row].mesh = withoutUnusedVertices(result.mesh);
-    m_objects[row].mesh.makePlain();
-    changed(row);
+    // What its modifiers make is in the result already.
+    if (!modifiersCanStay(object, kind)) {
+        if (!applyModifier(object.id, lastToBake(object))) {
+            const QVector<ModifierTrouble> troubles = modifierTroubles(object);
+            const auto trouble = std::find_if(troubles.cbegin(), troubles.cend(), didNothing);
+            const Modifier *stuck = trouble == troubles.cend() ? nullptr : &object.modifiers[int(trouble - troubles.cbegin())];
+            const int with = stuck ? rowOf(withKey(stuck->with)) : -1;
+            setError(SceneError::ModifiersStay, {object.name, stuck ? troubleOf(*trouble, with < 0 ? stuck->marks : m_objects[with].name) : QString()});
+            return false;
+        }
+    }
+    putJoined(rowOf(object.id), result.mesh, parts);
     for (const SceneObject &other : std::as_const(others))
         remove(other.id);
     m_undo = undone;

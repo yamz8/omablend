@@ -209,7 +209,7 @@ Q3D.View3D {
             // Lights and cameras have no surface: SceneLights makes the
             // lights, and the camera is the eye.
             visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
-                     && itemKind !== "camera"
+                     && itemKind !== "camera" && itemKind !== "bone"
             ObjectParts {
                 parts: itemParts
                 mesh: itemMesh

@@ -144,8 +144,8 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
     // scene to load its meshes; Qt Quick 3D draws a whole frame at once,
     // shadows and all. After, two for the frame just shown to be drawn.
     const int wanted = w.frames + (starting ? 3 : 2);
-    // Several renders at once, as agents run them, can keep each other
-    // waiting for the graphics card far longer than one takes.
+    // Several renders at once, as agents run them, share one graphics card
+    // and take far longer than one does alone.
     constexpr int patience = 120000;
     const QString late = "No frame was drawn within two minutes; the computer may be busy with other renders.";
     const auto drawsInSoftware = [&] {

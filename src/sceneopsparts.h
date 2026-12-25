@@ -58,6 +58,8 @@ enum class Type {
     Texture,      // A texture field as the file has it, or null for none.
     Points2,      // [[x, y], ...], at least min of them.
     Points3,      // [[x, y, z], ...], at least min of them.
+    Bones,        // A list of bones to make: {"name", "head", "tail", "parent", "roll"}.
+    Turns,        // How a pose turns bones: {"Thigh.L": [30, 0, 0], ...}.
     CurvePoints,  // A curve's points, as curve.h has them.
     Outlines,     // A list of those, for holes.
     Sizes,        // [number, ...], none below 0.
@@ -65,10 +67,17 @@ enum class Type {
     Edges,        // "sharp", a side's name, or a list of [a, b].
     Share,        // mesh, material or both.
     Combine,      // union, difference or intersection.
+    Wears,        // own or other.
     AttributeOn,  // point, edge, face or corner.
     AttributeType,
     Values,       // An attribute's values, checked with its type and mesh.
     Points,       // A list of vertex numbers.
+    Made,         // What things are made of: a name, or one by object.
+    Speeds,       // {"Ball": [5, 0, 0]}.
+    Pins,         // Vertex numbers or places.
+    Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
+    MirrorAxes,   // "x", or several of x, y and z.
+    Weight,       // How much of a shape: a number, or a formula.
 };
 
 struct Field {
@@ -76,6 +85,8 @@ struct Field {
     Type type;
     double min = 0, max = 0;
     QString help;
+    // The rest of it, told only where the operation is asked for by itself.
+    QString more = {};
 };
 
 struct OpSpec {
@@ -291,6 +302,8 @@ QString setUndone(const SceneObject &object, const QVector3D &asked);
 // The number and drive operations, and follow.
 bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyShapeOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
@@ -299,6 +312,27 @@ bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
 bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyClear(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// A bone's place, turn and length for the head, the tail and the roll it is given by.
+void placeBone(QJsonObject *fields);
+// What is wrong with a skeleton's list of bones, or empty.
+QString bonesProblem(const QJsonValue &bones);
+bool applySkeleton(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+// What is wrong with the bones a pose turns, or empty.
+QString poseProblem(const QJsonValue &bones);
+bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// What is wrong with what simulate and drape are given, or empty.
+QString madeProblem(const QJsonValue &made);
+QString speedProblem(const QJsonValue &speeds);
+QString pinsProblem(const QJsonValue &pins);
+bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+// What is wrong with a sculpt's strokes, or empty.
+QString strokesProblem(const QJsonValue &strokes);
+// The sculpt, remesh and simplify operations.
+bool applySculpting(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

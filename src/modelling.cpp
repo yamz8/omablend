@@ -1,6 +1,7 @@
 #include "modelling.h"
 
 #include <QtMath>
+#include <algorithm>
 #include <cmath>
 
 #include "meshes.h"
@@ -43,7 +44,17 @@ ShapeResult shapedAtScale(const SceneObject &object, const std::function<ShapeRe
     PolyMesh sized = object.mesh;
     for (QVector3D &vertex : sized.vertices)
         vertex *= scale;
+    if (!sized.shapes.isEmpty()) {
+        QMatrix4x4 larger;
+        larger.scale(scale);
+        transformShapes(&sized, larger);
+    }
     ShapeResult result = shape(sized);
+    if (!result.mesh.shapes.isEmpty()) {
+        QMatrix4x4 smaller;
+        smaller.scale(QVector3D(1, 1, 1) / scale);
+        transformShapes(&result.mesh, smaller);
+    }
     for (qsizetype i = 0; i < result.mesh.vertices.size(); ++i) {
         // A vertex left where it was goes back exactly, not nearly.
         QVector3D &vertex = result.mesh.vertices[i];
@@ -103,7 +114,22 @@ QSet<int> facesToward(const SceneObject &object, const QString &side) {
     return faces;
 }
 
-ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind) {
+int lastToBake(const SceneObject &object) {
+    int last = int(object.modifiers.size()) - 1;
+    while (last >= 0 && (!object.modifiers[last].enabled || object.modifiers[last].type == Modifier::Skin))
+        --last;
+    return last;
+}
+
+bool modifiersCanStay(const SceneObject &object, BooleanKind kind) {
+    return std::all_of(object.modifiers.cbegin(), object.modifiers.cend(), [kind](const Modifier &one) {
+        // A skin does nothing at rest, which is where this is worked out.
+        return !one.enabled || one.type == Modifier::Skin || (kind != BooleanKind::Union && one.type == Modifier::Boolean && one.how != BooleanKind::Union);
+    });
+}
+
+ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind, Modifier::Wears wears,
+                     QVector<MaterialPart> *parts) {
     ShapeResult result;
     bool invertible = false;
     const QMatrix4x4 back = objectTransform(object).inverted(&invertible);
@@ -111,15 +137,19 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
         result.error = object.name + "'s scale is 0 along an axis, which leaves it no inside";
         return result;
     }
-    result.mesh = object.mesh;
+    const bool stay = modifiersCanStay(object, kind);
+    result.mesh = stay ? object.mesh : evaluatedMesh(object);
+    *parts = stay ? object.parts : shownParts(object);
     for (const SceneObject &other : others) {
         const QMatrix4x4 into = back * objectTransform(other);
         // Its numbers name its own materials, not this object's.
-        PolyMesh mesh = withoutParts(evaluatedMesh(other));
+        PolyMesh mesh = withoutShapes(withoutParts(evaluatedMesh(other)));
         for (QVector3D &vertex : mesh.vertices)
             vertex = into.map(vertex);
         const PolyMesh before = result.mesh;
-        result = meshBoolean(before, mesh, kind);
+        result = Modifier::broughtFor(kind, wears)
+            ? joinWithLooks(before, mesh, kind, broughtBy(other), object.scale, ownLook(object), parts)
+            : meshBoolean(before, mesh, kind);
         if (!result.ok())
             return result;
         // A cutter that never reaches the solid, or only touches a face of

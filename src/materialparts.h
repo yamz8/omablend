@@ -79,8 +79,12 @@ QString partNameProblem(const QString &name);
 // The place of the part of this name, from 0, or -1.
 int partNamed(const QVector<MaterialPart> &parts, const QString &name);
 
-// What the object is shown with: its own parts, then those its recipes bring.
+// What the object is shown with: its own parts, then those its recipes bring
+// and those of the solids joined into it (see joinparts.h).
 QVector<MaterialPart> shownParts(const SceneObject &object);
+// The lasting id of the object that brings the part, which is where to change
+// it, or empty for one of the object's own or a recipe's.
+QString cameFrom(const SceneObject &object, const QString &name);
 
 // One material as it is worn: what to draw, trace or export an object in, a
 // piece for each. Every one of them but the first is a part's.
@@ -115,6 +119,8 @@ QVector<int> partOfFaces(const PolyMesh &mesh, qsizetype count);
 int highestPart(const PolyMesh &mesh);
 // Has these faces wear a part, by its number.
 void setPartOfFaces(PolyMesh *mesh, const QVector<int> &faces, int part);
+// Has every face wear the part said for it, one number for each face.
+void wearParts(PolyMesh *mesh, const QVector<int> &ofFaces);
 // Every number in the mesh's "material" given another, by `to`.
 void renumberParts(PolyMesh *mesh, const std::function<int(int)> &to);
 // The mesh without its "material".

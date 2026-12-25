@@ -38,6 +38,8 @@ struct ShapeResult {
     QString missed;
     // Whether the only thing wrong is that nothing would be left.
     bool nothing = false;
+    // Whether it is that there would be more materials than one object can have.
+    bool crowded = false;
 
     bool ok() const { return error.isEmpty(); }
 };

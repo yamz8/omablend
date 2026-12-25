@@ -118,8 +118,10 @@ ColumnLayout {
             event.accepted = false
             return
         }
-        const typed = parse(field.text)
-        const from = isNaN(typed) ? 0 : typed
+        const from = parse(field.text)
+        // A formula being typed, say, is left as it is.
+        if (isNaN(from))
+            return
         field.text = format(Math.round((from + direction * nudgeStep) * 100) / 100, translator.language)
     }
 
@@ -135,8 +137,8 @@ ColumnLayout {
             return
         const old = object[which]
         const changed = Qt.vector3d(axis === 0 ? number : old.x, axis === 1 ? number : old.y, axis === 2 ? number : old.z)
-        backend.setTransform(id, which === "position" ? changed : object.position,
-                             which === "rotation" ? changed : object.rotation,
-                             which === "scale" ? changed : object.scale)
+        backend.typeTransform(id, which === "position" ? changed : object.position,
+                              which === "rotation" ? changed : object.rotation,
+                              which === "scale" ? changed : object.scale)
     }
 }

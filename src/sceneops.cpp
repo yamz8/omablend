@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "curveops.h"
+#include "modelling.h"
 #include "textops.h"
 #include "agentcommands.h"
 #include "backend.h"
@@ -53,13 +54,17 @@ namespace {
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> layers(layerFields().cbegin(), layerFields().cend());
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
-    if ((meshOnly.contains(field) || layers.contains(field)) && !object.hasMesh())
+    if ((field == "scale" || field == "scaleBy") && !object.hasScale())
+        wants = "objects with a mesh and bones";
+    else if ((meshOnly.contains(field) || layers.contains(field)) && !object.hasMesh())
         wants = "objects with a mesh";
+    else if (field == "length" && !object.isBone())
+        wants = "bones";
     else if (lightOnly.contains(field) && !object.isLight())
         wants = "lights";
     else if (field == "angle" && object.kind != "spot")
@@ -68,7 +73,7 @@ QString misfit(const QString &field, const SceneObject &object) {
         wants = "area lights";
     else if (cameraOnly.contains(field) && !object.isCamera())
         wants = "cameras";
-    else if (field == "color" && object.isCamera())
+    else if (field == "color" && (object.isCamera() || object.isBone()))
         wants = "objects with a mesh and lights";
     if (wants.isEmpty())
         return {};
@@ -582,6 +587,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     // Paths relative to the scene's folder, as the file has them.
     if (op.contains("texture"))
         backend.setTexture(list, newTexture(op.value("texture")).toVariant());
+    if (op.contains("length"))
+        backend.setBoneLength(list, op.value("length").toDouble());
     if (op.contains("angle"))
         backend.setSpotAngle(list, op.value("angle").toDouble());
     if (op.contains("shape"))
@@ -652,6 +659,8 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     if (made == "text")
         for (const QString &field : textFields())
             fields.remove(field);
+    if (isBoneKind(kind))
+        placeBone(&fields);
     for (const char *field : {"restOn", "onFloor"})
         if (fields.contains(field))
             resting.insert(field, fields.take(field));
@@ -716,7 +725,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
         const SceneObject object = run.object(copy);
-        if (object.parent > 0 || object.rig.follow.isSet())
+        if (object.parent > 0 || object.rig.follow.isSet() || object.rig.reach.isSet())
             for (const QHash<QString, QString> &made : std::as_const(copies)) {
                 if (std::find(made.cbegin(), made.cend(), object.key) == made.cend())
                     continue;
@@ -742,6 +751,14 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
                 for (auto it = modifiers[i].objects.cbegin(); it != modifiers[i].objects.cend(); ++it)
                     if (const QString key = made.value(it.value()); !key.isEmpty())
                         backend.setRecipeObject(copy, i, it.key(), backend.withKey(key));
+            // A character copied with its bones follows the new ones.
+            for (Modifier modifier : modifiers)
+                if (modifier.type == Modifier::Skin) {
+                    const QVector<SkinBone> had = modifier.bones;
+                    modifier.exchange(made);
+                    if (!(modifier.bones == had))
+                        backend.setSkin(copy, nullptr, modifier.bones, modifier.method);
+                }
         }
     }
     return true;
@@ -810,6 +827,12 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             outcome->extra.insert("leftOut", QJsonArray::fromStringList(leftOut));
         return true;
     }
+    if (name == "skeleton")
+        return applySkeleton(run, op, outcome, error);
+    if (name == "skin")
+        return applySkin(run, op, outcome, error);
+    if (name == "pose")
+        return applyPose(run, op, outcome, error);
     if (name == "scene")
         return applyScene(run, op, outcome, error);
     if (name == "recipe")
@@ -833,6 +856,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return ids.isEmpty() || applySet(run, ids, op, error);
     }
     const CurveWatch watch(run, ids, outcome);
+    if (name == "sculpt" || name == "remesh" || name == "simplify")
+        return applySculpting(run, ids, op, outcome, error);
     if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap" || name == "paint") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
@@ -843,9 +868,16 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         // Objects that share a mesh are changed together by the first of them.
         // Each on its own: they may share a mesh and not their materials.
         if (name == "paint") {
-            for (int id : std::as_const(ids))
+            QJsonArray parted;
+            for (int id : std::as_const(ids)) {
+                const QString mesh = run.object(id).meshId;
                 if (!paintObject(backend, run.object(id), op, error))
                     return false;
+                if (run.object(id).meshId != mesh)
+                    parted << run.object(id).name;
+            }
+            if (!parted.isEmpty())
+                outcome->extra.insert("noLongerShares", parted);
             return true;
         }
         QHash<QString, QJsonObject> done;
@@ -891,8 +923,10 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             for (int other : std::as_const(others)) {
                 if (!canCutBy(run, object, other, error))
                     return false;
-                const QJsonObject fields{{"type", "boolean"}, {"with", '#' + run.object(other).key},
+                QJsonObject fields{{"type", "boolean"}, {"with", '#' + run.object(other).key},
                                          {"how", op.value("how").toString("difference")}, {"keep", op.value("keep").toBool()}};
+                if (op.contains("wears"))
+                    fields.insert("wears", op.value("wears"));
                 if (addModifier(run, object, fields, error) < 0)
                     return false;
                 backend.hangOn(other, object);
@@ -900,8 +934,28 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             reportTroubles(run, ids, outcome);
             return true;
         }
-        if (!combineObjects(backend, SceneObject(run.object(object)), solids, op.value("how").toString("difference"), error))
+        const QString how = op.value("how").toString("difference");
+        BooleanKind kind = BooleanKind::Difference;
+        booleanFromName(how, &kind);
+        if (!modifiersCanStay(run.object(object), kind)) {
+            // It is cut as it is seen, so what its modifiers make is baked.
+            const QVector<Modifier> modifiers = run.object(object).modifiers;
+            const int last = lastToBake(run.object(object));
+            if (!applyModifierOp(run, {object}, {{"index", last}, {"apply", true}}, outcome, error))
+                return false;
+            outcome->extra.remove("modifiers");
+            QJsonArray baked;
+            for (int i = 0; i <= last; ++i)
+                if (modifiers[i].enabled)
+                    baked << modifierTypeName(modifiers[i].type);
+            outcome->extra.insert("modifiersApplied", baked);
+        }
+        const QString mesh = run.object(object).meshId;
+        const int shared = backend.meshUsers(object);
+        if (!combineObjects(backend, SceneObject(run.object(object)), solids, how, op.value("wears").toString(), error))
             return false;
+        if (shared > 1 && run.object(object).meshId != mesh)
+            outcome->extra.insert("noLongerShares", QJsonArray{run.object(object).name});
         if (!op.value("keep").toBool())
             for (int other : std::as_const(others))
                 backend.remove(other);
@@ -959,12 +1013,20 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyModifierOp(run, ids, op, outcome, error);
     if (name == "number" || name == "drive")
         return applyFormulas(run, ids, op, outcome, error);
+    if (name == "shape")
+        return applyShapeOp(run, ids, op, outcome, error);
+    if (name == "reach")
+        return applyReachOp(run, ids, op, outcome, error);
     if (name == "follow")
         return applyFollow(run, ids, op, outcome, error);
     if (name == "key")
         return applyKey(run, ids, op, outcome, error);
     if (name == "unkey")
         return applyUnkey(run, ids, op, outcome, error);
+    if (name == "simulate")
+        return applySimulate(run, ids, op, outcome, error);
+    if (name == "drape")
+        return applyDrape(run, ids, op, outcome, error);
     if (name == "clearAnimation")
         return applyClear(run, ids, op, outcome, error);
     *error = "there is no operation " + quoted(name);
@@ -974,7 +1036,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // How many objects the operation changed beyond those it names, for sharing
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
-    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap"};
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape"};
     static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
@@ -1063,7 +1125,25 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
     for (qsizetype i = 0; i < checked.size(); ++i) {
         Outcome outcome;
         QString why;
-        if (!applyOne(run, checked[i], &outcome, &why)) {
+        // Few operations can't take shapes along; one that would leave a mesh
+        // without them says so, as work is easily lost and not missed for long.
+        QHash<int, QVector<ShapeKey>> shapes;
+        if (const QString name = checked[i].value("op").toString(); name != "shape" && name != "link")
+            for (const SceneObject &object : run.stored())
+                if (!object.mesh.shapes.isEmpty())
+                    shapes.insert(object.id, object.mesh.shapes);
+        const auto keptShapes = [&] {
+            for (auto it = shapes.cbegin(); it != shapes.cend(); ++it)
+                if (run.rowOf(it.key()) >= 0)
+                    for (const ShapeKey &shape : *it)
+                        if (const SceneObject &object = run.object(it.key()); !shapeNamed(object.mesh, shape.name)) {
+                            why = QString("%1 has a shape \"%2\", which this can't take along: remove its shapes first with the shape operation, or do this before making them")
+                                      .arg(nameOf(object), shape.name);
+                            return false;
+                        }
+            return true;
+        };
+        if (!applyOne(run, checked[i], &outcome, &why) || !keptShapes()) {
             *failedAt = int(i);
             *error = opLabel(int(i), ops[i]) + ": " + sentence(why);
             return false;
