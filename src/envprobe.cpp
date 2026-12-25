@@ -475,7 +475,11 @@ bool readScanline(const QByteArray &data, qsizetype *at, int width, uchar *line)
             if (pixel[0] == 1 && pixel[1] == 1 && pixel[2] == 1) {
                 if (x == 0)
                     return false;
-                const int count = pixel[3] << shift;
+                // Each such run right after another counts 256 times as much,
+                // and from the third on that is more than any row has.
+                if (shift > 8 && pixel[3])
+                    return false;
+                const int count = shift > 8 ? 0 : pixel[3] << shift;
                 if (x + count > width)
                     return false;
                 for (int i = 0; i < count; ++i, ++x)
@@ -538,7 +542,7 @@ Panorama readHdr(const QByteArray &data, QString *error, int widest) {
     // Read a row at a time, and halved in both directions as it goes until
     // it fits, so memory stays small whatever the file.
     int factor = 1;
-    while (width / factor > widest)
+    while (width / factor > widest || height / factor > widest)
         factor *= 2;
     result.width = std::max(1, width / factor);
     result.height = std::max(1, height / factor);
