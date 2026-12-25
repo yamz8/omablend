@@ -6,7 +6,8 @@ One JSON object, Y up, in scene units (a Blender unit and an Omablend unit are b
 
     first, last, fps, render {width, height}, source (which program wrote it), notes
     meshes   [{vertices, faces, slots}]: each different evaluated mesh in its object's own space,
-             modifiers applied; slots says which of the object's materials each face wears
+             modifiers applied; slots says which of the object's materials each face wears. A mesh that bends
+             is one for each frame, and those after its first are {vertices, like}, with that mesh's faces
     frames   {"<n>": {objects, lights, camera}} for each frame asked for, and the first:
       objects  [{name, mesh, matrix (3 rows of 4), materials}], only those a render shows
                materials [{name, color (sRGB 0 to 1), metallic, roughness, transmission, emission, textured}]
@@ -133,14 +134,35 @@ class Shape:
         self.points = [vertices[v] for v in used]
         self.faces = [[local[v] for v in faces[i]] for i in group]
         self.slots = [slots[i] if i < len(slots) else 0 for i in group]
-        self.triangles, self.owner = [], []
-        for n, f in enumerate(self.faces):
-            for a, b, c in geometry.ear_clip([self.points[v] for v in f]):
-                self.triangles.append((f[a], f[b], f[c]))
-                self.owner.append(n)
-        welded = {}
-        same = [welded.setdefault(tuple(int(round(c / geometry.WELD)) for c in p), len(welded)) for p in self.points]
-        self.closed = closed([[same[v] for v in f] for f in self.faces], range(len(self.faces)))
+        self._cut = self._closed = None
+
+    # A mesh that bends is a shape for every frame, and few checks need all of this of each.
+    def _triangulate(self):
+        if self._cut is None:
+            triangles, owner = [], []
+            for n, f in enumerate(self.faces):
+                for a, b, c in geometry.ear_clip([self.points[v] for v in f]):
+                    triangles.append((f[a], f[b], f[c]))
+                    owner.append(n)
+            self._cut = triangles, owner
+        return self._cut
+
+    @property
+    def triangles(self):
+        return self._triangulate()[0]
+
+    @property
+    def owner(self):
+        """The face each triangle is of."""
+        return self._triangulate()[1]
+
+    @property
+    def closed(self):
+        if self._closed is None:
+            welded = {}
+            same = [welded.setdefault(tuple(int(round(c / geometry.WELD)) for c in p), len(welded)) for p in self.points]
+            self._closed = closed([[same[v] for v in f] for f in self.faces], range(len(self.faces)))
+        return self._closed
 
 
 class Piece:
@@ -217,7 +239,10 @@ class Scene:
     def __init__(self, data):
         self.data = data
         self.first, self.last, self.fps = data["first"], data["last"], data["fps"]
-        self._shapes, self._pieces = {}, {}
+        self._shapes, self._pieces, self._whole = {}, {}, {}
+        for m in data["meshes"]:
+            if "like" in m:
+                m.update({k: data["meshes"][m["like"]][k] for k in ("faces", "slots")})
 
     def frame(self, n=None):
         n = self.first if n is None else n
@@ -229,7 +254,13 @@ class Scene:
     def shapes(self, mesh):
         if mesh not in self._shapes:
             m = self.data["meshes"][mesh]
-            self._shapes[mesh] = [Shape(m["vertices"], m["faces"], m["slots"], g) for g in split(m["vertices"], m["faces"])]
+            groups = self._whole.get(m.get("like"))
+            if groups is None:
+                groups = split(m["vertices"], m["faces"])
+                # Pieces that are closed by their faces alone are the same ones however the mesh bends.
+                if all(closed(m["faces"], g) for g in groups):
+                    self._whole[mesh] = groups
+            self._shapes[mesh] = [Shape(m["vertices"], m["faces"], m["slots"], g) for g in groups]
         return self._shapes[mesh]
 
     def pieces(self, n=None):

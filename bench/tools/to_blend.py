@@ -10,7 +10,7 @@ import math
 import sys
 
 import bpy
-from mathutils import Euler, Matrix
+from mathutils import Euler, Matrix, Vector
 
 
 def place(p):
@@ -75,6 +75,50 @@ def camera_of(o):
     return cam
 
 
+def skeleton_of(model, collection):
+    """The model's bones as one armature, and the bone's name for each one's place in the list."""
+    bones = {i: o for i, o in enumerate(model["objects"]) if o["kind"] == "bone"}
+    if not bones:
+        return None, {}
+
+    def stands(position, rotation):
+        return Matrix.Translation(place(position)) @ Euler(turn(rotation), "YXZ").to_matrix().to_4x4()
+    data = bpy.data.armatures.new("Skeleton")
+    ob = bpy.data.objects.new("Skeleton", data)
+    collection.objects.link(ob)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT")
+    names = {}
+    kinds = {kind for o in bones.values() for keys in o["keys"].values() for _, _, kind in keys}
+    if len(kinds) > 1 or kinds - {"linear", "constant"}:
+        raise ValueError("a skeleton's keys are all linear or all constant here, not %s" % sorted(kinds))
+    held = kinds == {"constant"}
+    for i, o in bones.items():
+        b, rest = data.edit_bones.new(o["name"]), stands(o["position"], o["rotation"])
+        b.head, b.tail = rest.translation, rest @ Vector((0, 0, o["length"]))
+        names[i] = b.name
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for i, o in bones.items():
+        b, back = ob.pose.bones[names[i]], stands(o["position"], o["rotation"]).inverted()
+        b.rotation_mode, before = "QUATERNION", None
+        at = {c: {f: v for f, v, _ in keys} for c, keys in o["keys"].items()}
+        for f in sorted(set().union(*at.values())):
+            # Both channels are keyed at the same frames, or one of them never.
+            now = stands(at.get("position", {}).get(f, o["position"]), at.get("rotation", {}).get(f, o["rotation"]))
+            b.matrix = now @ back @ b.bone.matrix_local
+            if before is not None:
+                b.rotation_quaternion.make_compatible(before)
+            before = b.rotation_quaternion.copy()
+            b.keyframe_insert("location", frame=f)
+            b.keyframe_insert("rotation_quaternion", frame=f)
+    if ob.animation_data:
+        for curve in curves_of(ob):
+            for p in curve.keyframe_points:
+                # Bones are posed at every frame or held from one key to the next; a smooth key would need its handles set.
+                p.interpolation = "CONSTANT" if held else "LINEAR"
+    return ob, names
+
+
 def curves_of(ob):
     """Every F-curve of an object's action."""
     out = []
@@ -112,8 +156,12 @@ def main():
     scene.frame_start, scene.frame_end, scene.render.fps = model["first"], model["last"], model["fps"]
     scene.render.resolution_x, scene.render.resolution_y = model["width"], model["height"]
     made, rests = [], []
+    skeleton, bones = skeleton_of(model, scene.collection)
     for o in model["objects"]:
         kind = o["kind"]
+        if kind == "bone":
+            made.append(skeleton)
+            continue
         data = camera_of(o) if kind == "camera" else light_of(o) if "watts" in o else mesh_of(o)
         ob = bpy.data.objects.new(o["name"], data)
         scene.collection.objects.link(ob)
@@ -137,6 +185,13 @@ def main():
             m.count = count
             m.use_relative_offset, m.use_constant_offset = False, True
             m.constant_offset_displace = [a / b for a, b in zip(place(offset), ob.scale)]
+        for b, weights in o.get("skin", []):
+            group = ob.vertex_groups.new(name=bones[b])
+            for v, w in enumerate(weights):
+                if w > 0:
+                    group.add([v], w, "REPLACE")
+        if o.get("skin"):
+            ob.modifiers.new("Armature", "ARMATURE").object = skeleton
         if kind == "camera":
             scene.camera = ob
         made.append(ob)
@@ -147,6 +202,8 @@ def main():
             ob.parent = made[o["parent"]]
             ob.matrix_parent_inverse = rests[o["parent"]].inverted()
     for o, ob in zip(model["objects"], made):
+        if o["kind"] == "bone":
+            continue
         for channel, keys in o["keys"].items():
             path = {"position": "location", "rotation": "rotation_euler", "scale": "scale"}[channel]
             as_here = {"position": place, "rotation": turn, "scale": size}[channel]

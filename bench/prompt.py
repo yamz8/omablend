@@ -11,7 +11,8 @@ is the program the agent is given: a wrapper that runs only the surface's
 commands and logs every call to <workdir>.bin/calls.log, which record.py
 counts. A task that starts from a given scene (a "start" in its checks.json)
 has bench/tasks/<id>/start.omablend copied into the folder under the name its
-task.md states, the same file for both surfaces. The prompt is the same for
+task.md states, the same file for both surfaces; so are the pictures a task
+shows ("pictures"), under their own names. The prompt is the same for
 both surfaces but for the one paragraph that lists the commands the agent may
 use. See bench/run.md.
 
@@ -208,6 +209,8 @@ def main():
         ext = ".blend" if args.surface == "blender" else ".omablend"
         shutil.copyfile(os.path.join(BENCH, "tasks", args.task, os.path.splitext(start["file"])[0] + ext),
                         os.path.join(workdir, os.path.splitext(start["as"])[0] + ext))
+    for name in checks.get("pictures", []):
+        shutil.copyfile(os.path.join(BENCH, "tasks", args.task, name), os.path.join(workdir, name))
     os.makedirs(bindir, exist_ok=True)
     with open(program, "w") as f:
         f.write(wrapper)

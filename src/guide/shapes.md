@@ -25,4 +25,5 @@ edit a duplicate and take it `from` that (the points must be the same ones):
   along as near as they can; what can't is refused, and says so.
 - `describe --json` tells an object's `shapes`, their weights and how many
   points each moves. glTF takes them out and in as morph targets, with their
-  keys; USD, OBJ and STL have the mesh as it is at rest.
+  keys; USD has the mesh change, a set of points for each frame, without the
+  shapes; OBJ and STL have it as it is at rest.
