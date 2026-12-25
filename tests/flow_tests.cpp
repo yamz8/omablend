@@ -28,6 +28,7 @@
 #include "variants.h"
 #include "animationrender.h"
 #include "backend.h"
+#include "materialparts.h"
 #include "curve.h"
 #include "filepicker.h"
 #include "modelling.h"
@@ -2908,6 +2909,74 @@ private slots:
     }
 
     // Where the two features meet.
+
+    // One of an object's materials chosen in the panel is what the fields
+    // there show and change.
+    void theMaterialListChoosesWhatThePanelEdits() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1500);
+        const int cube = w.backend.add("cube");
+        w.backend.select(cube);
+        w.backend.setMaterial({cube}, "roughness", 0.3);
+        w.backend.setColor(cube, QColor("#112233"));
+        QTest::qWait(50);
+        QVERIFY(!w.item("materialList")->isVisible());
+        w.click(w.item("addMaterial"));
+        QTest::qWait(50);
+        QVERIFY(w.item("materialList")->isVisible());
+        const QString name = w.backend.materialPart();
+        QVERIFY(!name.isEmpty());
+        // It starts as the object is, and is changed without it.
+        QCOMPARE(w.text("roughnessField"), QString("0.30"));
+        w.edit("roughnessField", "0.9");
+        w.edit("colorField", "#ff0000");
+        const auto object = [&]() -> const SceneObject & { return w.backend.objects().first(); };
+        QCOMPARE(object().parts.first().material.roughness, 0.9f);
+        QCOMPARE(object().parts.first().color, QColor("#ff0000"));
+        QCOMPARE(object().material.roughness, 0.3f);
+        QCOMPARE(object().color, QColor("#112233"));
+        w.backend.setTextureField({cube}, "image", "builtin:brick");
+        QCOMPARE(object().parts.first().material.texture.image, QString("builtin:brick"));
+        QVERIFY(!object().material.texture.isSet());
+        // A slider's drag is one step, and Escape's is none.
+        w.backend.previewMaterial({cube}, "metallic", 0.4);
+        w.backend.previewMaterial({cube}, "metallic", 0.7);
+        w.backend.commitMaterial();
+        QCOMPARE(object().parts.first().material.metallic, 0.7f);
+        w.backend.previewMaterial({cube}, "metallic", 0.1);
+        w.backend.cancelMaterial();
+        QCOMPARE(object().parts.first().material.metallic, 0.7f);
+        w.backend.undo();
+        QCOMPARE(object().parts.first().material.metallic, 0.0f);
+
+        // The selected faces are given it, and it is drawn on them alone.
+        QVERIFY(!w.item("paintFaces")->isVisible());
+        w.backend.setEditing(true);
+        w.backend.setElementMode("face");
+        w.backend.selectElement(4);
+        QTest::qWait(50);
+        QVERIFY(w.item("paintFaces")->isVisible());
+        w.click(w.item("paintFaces"));
+        QCOMPARE(partOfFaces(object().mesh, 1), (QVector<int>{0, 0, 0, 0, 1, 0}));
+        w.backend.setEditing(false);
+        QTest::qWait(50);
+        QCOMPARE(w.backend.index(0).data(Backend::PartsRole).toList().size(), 2);
+
+        // Named, unchosen and removed.
+        w.edit("materialName", "Lid");
+        QCOMPARE(w.backend.materialPart(), QString("Lid"));
+        w.click(w.item("materialRow0"));
+        QCOMPARE(w.backend.materialPart(), QString());
+        QTest::qWait(50);
+        QCOMPARE(w.text("roughnessField"), QString("0.30"));
+        w.click(w.item("materialRow1"));
+        QTest::qWait(50);
+        w.click(w.item("removeMaterial"));
+        QVERIFY(object().parts.isEmpty());
+        QVERIFY(partOfFaces(object().mesh, 1).isEmpty());
+        QVERIFY(w.clean());
+    }
 
     void theMaterialSectionIsTheMeshesAlone() {
         Flow w;

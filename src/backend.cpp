@@ -603,17 +603,8 @@ QVariantMap Backend::toMap(int row) const {
     if (object.hasMesh()) {
         map.insert("meshUsers", meshUsers(object.id));
         map.insert("materialUsers", materialUsers(object.id));
-        map.insert("metallic", object.material.metallic);
-        map.insert("roughness", object.material.roughness);
-        map.insert("emission", object.material.emission);
-        map.insert("transmission", object.material.transmission);
-        map.insert("ior", object.material.ior);
-        for (const LayerNumber &number : layerNumbers())
-            map.insert(number.name, object.material.layers.*number.value);
-        for (const LayerColor &color : layerColors())
-            map.insert(color.name, object.material.layers.*color.value);
+        addMaterialTo(&map, object.material);
         map.insert("shading", shadingName(object.material.shading));
-        map.insert("texture", textureStatus(object.material.texture));
         QVariantList modifiers;
         for (const Modifier &modifier : object.modifiers)
             modifiers << QVariantMap{{"type", modifierTypeName(modifier.type)},
@@ -691,7 +682,23 @@ int Backend::materialSourceId() const {
 
 QVariantMap Backend::selectedMaterial() const {
     const int id = materialSourceId();
-    return id < 0 ? QVariantMap() : get(id);
+    QVariantMap map = id < 0 ? QVariantMap() : get(id);
+    if (id >= 0)
+        addPartsTo(&map, objects()[rowOf(id)]);
+    return map;
+}
+
+void Backend::addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) const {
+    map->insert("metallic", material.metallic);
+    map->insert("roughness", material.roughness);
+    map->insert("emission", material.emission);
+    map->insert("transmission", material.transmission);
+    map->insert("ior", material.ior);
+    for (const LayerNumber &number : layerNumbers())
+        map->insert(number.name, material.layers.*number.value);
+    for (const LayerColor &color : layerColors())
+        map->insert(color.name, material.layers.*color.value);
+    map->insert("texture", textureStatus(material.texture));
 }
 
 QList<int> Backend::selectedIds() const {

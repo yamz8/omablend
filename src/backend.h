@@ -264,6 +264,10 @@ class Backend : public QAbstractListModel {
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
     // empty when the selection holds no mesh (only lights and cameras).
+    // Which of that object's materials it shows, and what the colour, the
+    // material and the texture set by the window change: one's name, or empty
+    // for the object's own.
+    Q_PROPERTY(QString materialPart READ materialPart WRITE setMaterialPart NOTIFY selectedMaterialChanged)
     Q_PROPERTY(QVariantMap selectedMaterial READ selectedMaterial NOTIFY selectedMaterialChanged)
     Q_PROPERTY(QStringList kinds READ kinds CONSTANT)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
@@ -432,6 +436,8 @@ public:
     bool isSelected(int id) const { return m_selected.contains(id); }
     QVariantMap selected() const;
     QVariantMap selectedMaterial() const;
+    QString materialPart() const;
+    void setMaterialPart(const QString &name);
     int materialSourceId() const;
     QStringList kinds() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
@@ -570,8 +576,12 @@ public:
     // again. Each of the three is one undo step, and false when it can't be.
     bool paint(int id, const QString &name, const std::function<void(MaterialPart &)> &edit, const QVector<int> &faces);
     // Its faces wear the object's own, or the recipe's of that name.
-    bool removePart(int id, const QString &name);
-    bool renamePart(int id, const QString &name, const QString &to);
+    Q_INVOKABLE bool removePart(int id, const QString &name);
+    Q_INVOKABLE bool renamePart(int id, const QString &name, const QString &to);
+    // One more for the selected object, as it looks itself, chosen and worn by
+    // the faces selected in edit mode; and the chosen one worn by those.
+    Q_INVOKABLE void addMaterialPart();
+    Q_INVOKABLE void paintSelectedFaces();
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
     Q_INVOKABLE void setMaterialColor(const QList<int> &ids, const QString &field, const QColor &color);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
@@ -1214,6 +1224,13 @@ private:
     void record(const Snapshot &before);
     void finishDrag();
     void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);
+    // The material chosen in the panel, and whose it is.
+    QString m_part;
+    int m_partOf = -1;
+    // Whether a change to these objects is one to that material.
+    bool changesPart(const QList<int> &ids) const;
+    void addPartsTo(QVariantMap *map, const SceneObject &object) const;
+    void addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) const;
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
     bool editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit);
     void setNotice(int droppedFaces, const QString &file);

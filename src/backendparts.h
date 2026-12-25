@@ -27,6 +27,13 @@ bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D 
 
 QVector3D colorValue(const QColor &color);
 
+// The object's own part of this name, to be changed. One that only a recipe
+// brings is taken over as the recipe has it, and one there is none of yet
+// starts plain.
+MaterialPart partToEdit(const SceneObject &object, const QString &name);
+// Has the object hold it: its number, from 1, or 0 when there is no room.
+int putPart(SceneObject *object, MaterialPart part);
+
 void takeMaterial(SceneObject *object, const SceneObject &from);
 
 // After the placed objects have been put where they go in `scene`, puts

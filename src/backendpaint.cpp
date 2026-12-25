@@ -6,14 +6,14 @@
 
 #include "backendparts.h"
 #include "materialparts.h"
+#include "modifiers.h"
 
 // Backend's several materials on one object (see materialparts.h).
 
 using namespace backendparts;
 
-namespace {
-// The object's own part of this name. One that only a recipe brings is taken
-// over as the recipe has it, and one there is none of yet starts plain.
+namespace backendparts {
+
 MaterialPart partToEdit(const SceneObject &object, const QString &name) {
     const QVector<MaterialPart> shown = shownParts(object);
     const int at = partNamed(shown, name);
@@ -23,7 +23,22 @@ MaterialPart partToEdit(const SceneObject &object, const QString &name) {
     part.name = name;
     return part;
 }
-} // namespace
+
+int putPart(SceneObject *object, MaterialPart part) {
+    // How it is shaded stays the object's to say.
+    part.material.shading = Shading::Auto;
+    int at = partNamed(object->parts, part.name);
+    if (at >= 0) {
+        object->parts[at] = part;
+        return at + 1;
+    }
+    if (object->parts.size() >= maxMaterialParts)
+        return 0;
+    object->parts << part;
+    return int(object->parts.size());
+}
+
+} // namespace backendparts
 
 bool Backend::paint(int id, const QString &name, const std::function<void(MaterialPart &)> &edit, const QVector<int> &faces) {
     const int row = rowOf(id);
@@ -38,18 +53,9 @@ bool Backend::paint(int id, const QString &name, const std::function<void(Materi
         MaterialPart part = partToEdit(object, name);
         if (edit)
             edit(part);
-        // How it is shaded stays the object's to say.
-        part.material.shading = Shading::Auto;
-        int at = partNamed(object.parts, name);
-        if (at < 0) {
-            if (object.parts.size() >= maxMaterialParts)
-                return false;
-            at = int(object.parts.size());
-            object.parts << part;
-        } else {
-            object.parts[at] = part;
-        }
-        number = at + 1;
+        number = putPart(&object, part);
+        if (number == 0)
+            return false;
     }
     if (!faces.isEmpty()) {
         setPartOfFaces(&object.mesh, faces, number);
@@ -113,7 +119,77 @@ bool Backend::renamePart(int id, const QString &name, const QString &to) {
     finishDrag();
     const Snapshot before = snapshot();
     m_objects[row].parts[at].name = to;
+    if (m_partOf == id && m_part == name)
+        m_part = to;
     changed(row);
     record(before);
     return true;
+}
+
+// The one the window's panel shows and changes. It is only ever one object's,
+// so with several selected, or another, it is that object's own again.
+QString Backend::materialPart() const {
+    const int row = rowOf(m_partOf);
+    if (m_part.isEmpty() || row < 0 || m_selectedId != m_partOf || m_selected.size() != 1 || partNamed(shownParts(m_objects[row]), m_part) < 0)
+        return {};
+    return m_part;
+}
+
+void Backend::setMaterialPart(const QString &name) {
+    if (name == materialPart())
+        return;
+    // A slider's drag is of the one it began on.
+    if (m_materialDrag)
+        finishDrag();
+    m_part = name;
+    m_partOf = m_selectedId;
+    emit selectedMaterialChanged();
+}
+
+bool Backend::changesPart(const QList<int> &ids) const {
+    return ids.size() == 1 && ids.first() == m_partOf && !materialPart().isEmpty();
+}
+
+void Backend::addMaterialPart() {
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || !m_objects[row].hasMesh())
+        return;
+    const QVector<MaterialPart> shown = shownParts(m_objects[row]);
+    QString name;
+    for (int i = 1; name.isEmpty() || partNamed(shown, name) >= 0; ++i)
+        name = tr("Material %1").arg(i);
+    // It starts as the object is, to be changed from there.
+    const SceneObject from = m_objects[row];
+    const QSet<int> faces = m_editing ? coveredFaces() : QSet<int>();
+    if (paint(from.id, name, [&](MaterialPart &part) { part.color = from.color, part.material = from.material; }, QVector<int>(faces.cbegin(), faces.cend())))
+        setMaterialPart(name);
+}
+
+void Backend::paintSelectedFaces() {
+    const QSet<int> faces = m_editing ? coveredFaces() : QSet<int>();
+    if (!faces.isEmpty())
+        paint(m_selectedId, materialPart(), {}, QVector<int>(faces.cbegin(), faces.cend()));
+}
+
+// What the panel shows of them: the chosen one in place of the object's own.
+void Backend::addPartsTo(QVariantMap *map, const SceneObject &object) const {
+    const QVector<MaterialPart> shown = shownParts(object);
+    map->insert("ownColor", object.color);
+    if (shown.isEmpty())
+        return;
+    const PolyMesh mesh = evaluatedMesh(object);
+    QVector<int> faces(shown.size() + 1, 0);
+    const QVector<int> worn = partOfFaces(mesh, shown.size());
+    for (int part : worn)
+        ++faces[part];
+    map->insert("ownFaces", worn.isEmpty() ? int(mesh.faces.size()) : faces[0]);
+    QVariantList list;
+    for (qsizetype i = 0; i < shown.size(); ++i)
+        list << QVariantMap{{"name", shown[i].name}, {"color", shown[i].color}, {"faces", faces[i + 1]}, {"fromRecipe", i >= object.parts.size()}};
+    map->insert("parts", list);
+    const int at = partNamed(shown, materialPart());
+    if (at < 0)
+        return;
+    map->insert("color", shown[at].color);
+    addMaterialTo(map, shown[at].material);
 }
