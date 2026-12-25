@@ -396,22 +396,20 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"reach\", \"object\": \"Foot.L\", \"target\": \"Foot target.L\", \"turn\": true}"};
         ops << OpSpec{"skeleton", "Add a whole tree of bones at once, to shape a mesh with: see the skill's Characters.",
                       {{"bones", Type::Bones, 0, 0,
-                        "required: name and tail of each, and head unless it goes on from its parent's tail; parent is a name in the list, "
-                        "before or after; roll turns it about its own length"},
-                       {"mirror", Type::True, 0, 0, "make a .R across x = 0 for every .L (or the other way) that has none in the list"},
+                        "required: name and tail of each, head unless it goes on from its parent's tail, parent by name, and roll about its length"},
+                       {"mirror", Type::True, 0, 0, "a .R across x = 0 for every .L that has none, and the other way"},
                        {"parent", Type::Ref, 0, 0, "what those without a parent of their own hang from"},
                        {"collection", Type::Group, 0, 0, "the collection they go in"}},
                       "{\"op\": \"skeleton\", \"mirror\": true, \"bones\": [{\"name\": \"Hips\", \"head\": [0, 1, 0], \"tail\": [0, 1.15, 0]}, "
                       "{\"name\": \"Thigh.L\", \"parent\": \"Hips\", \"head\": [0.1, 1, 0], \"tail\": [0.1, 0.52, 0.02]}, "
                       "{\"name\": \"Shin.L\", \"parent\": \"Thigh.L\", \"tail\": [0.1, 0.08, 0]}]}"};
-        ops << OpSpec{"skin", "Have a mesh follow bones: a Skin modifier, and how much each bone holds each point. Again puts the new in place of the old.",
+        ops << OpSpec{"skin", "Have a mesh follow bones: a Skin modifier, and how much each bone holds each point. Again finds it anew.",
                       {objectField(), objectsField(),
                        {"root", Type::Ref, 0, 0, "a bone: it and all bones under it are followed"},
                        {"bones", Type::Refs, 0, 0, "or these"},
                        {"weights", Type::Text, 0, 0,
-                        "automatic (default), found from where the bones lie at rest, or keep, those in the mesh's attributes \"weight:Bone name\", "
-                        "which the attribute operation sets"},
-                       {"method", Type::Text, 0, 0, "linear (default), as engines have it, or volume, which keeps twisted joints full"}},
+                        "automatic (default), from where the bones lie at rest, or keep, the mesh's attributes \"weight:Bone name\""},
+                       {"method", Type::Text, 0, 0, "linear (default), or volume, which keeps twisted joints full"}},
                       "{\"op\": \"skin\", \"object\": \"Body\", \"root\": \"Hips\"}"};
         ops << OpSpec{"pose", "Set keys on many bones at once at a frame, said as turns from how they lie at rest.",
                       {{"bones", Type::Turns, 0, 0,
@@ -419,7 +417,7 @@ const QVector<OpSpec> &specs() {
                         "or turn and move, scene units along the scene's axes; null as at rest"},
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the scene's first"},
                        {"from", Type::Whole, Timing::minFrame, lastFrame, "begin with the pose the keyed bones have at this frame"},
-                       {"flip", Type::True, 0, 0, "from: left for right, by the names' .L and .R, as the other step of a walk is"},
+                       {"flip", Type::True, 0, 0, "from: left for right, by the names' .L and .R"},
                        {"root", Type::Ref, 0, 0, "from: only this bone and those under it; default all"},
                        {"ease", Type::Ease, 0, 0, "how they go on to the next key"}},
                       "{\"op\": \"pose\", \"frame\": 13, \"from\": 1, \"flip\": true}"};
@@ -794,6 +792,6 @@ QString opsNotes() {
           << "which needs no file and brings its own normal and roughness maps:";
     for (const QString &name : builtinimages::names())
         lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
-    lines << "  e.g. {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";
+    lines << "  Like {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";
     return lines.join("\n");
 }
