@@ -1151,7 +1151,11 @@ public:
     Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
-    void addObjects(QVector<SceneObject> objects);
+    // The range and speed of their keys, if given, become the scene's when it
+    // has no keys of its own.
+    void addObjects(QVector<SceneObject> objects, const Timing *timing = nullptr);
+    // What an import will have to say once it is in this scene.
+    QStringList leftOutOf(const ObjImport &model) const;
     // Has a formula set one of an object's fields, or nothing any more when it
     // is empty: "position.x", "along", "number.width" for a number of its own, or
     // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.

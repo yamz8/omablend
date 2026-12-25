@@ -134,10 +134,18 @@ void PortalFilePicker::importModel(const QString &folder) {
                                   {{0, QStringLiteral("*.glb")},
                                    {0, QStringLiteral("*.gltf")},
                                    {0, QStringLiteral("*.fbx")},
+                                   {0, QStringLiteral("*.usd")},
+                                   {0, QStringLiteral("*.usda")},
+                                   {0, QStringLiteral("*.usdc")},
+                                   {0, QStringLiteral("*.usdz")},
                                    {0, QStringLiteral("*.obj")},
                                    {0, QStringLiteral("*.GLB")},
                                    {0, QStringLiteral("*.GLTF")},
                                    {0, QStringLiteral("*.FBX")},
+                                   {0, QStringLiteral("*.USD")},
+                                   {0, QStringLiteral("*.USDA")},
+                                   {0, QStringLiteral("*.USDC")},
+                                   {0, QStringLiteral("*.USDZ")},
                                    {0, QStringLiteral("*.OBJ")}}};
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Import"));

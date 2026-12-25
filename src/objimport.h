@@ -51,6 +51,10 @@ struct ObjImport {
     QVector<ImportedImage> images; // What its textures name by mark, until placeImages().
     QStringList leftOut;          // What else didn't come in, a sentence each, in English.
     QString file;                 // The file's name, for saying so.
+    // Whether some have keys, and the range and speed of the file's animation,
+    // for a scene that has none of its own.
+    bool keyed = false;
+    Timing timing;
     SceneError error;             // The file's name first, then the details.
     bool ok() const { return error.kind == SceneError::None; }
 };
@@ -59,6 +63,6 @@ struct ObjImport {
 // on any thread.
 ObjImport readObj(const QString &path, qint64 limit = maxObjBytes);
 // Any file Omablend imports, by its name: glTF (see gltfimport.h), FBX (see
-// fbximport.h), or else OBJ. One named as something else that turns out not to be an OBJ is refused
+// fbximport.h), USD (see usdimport.h), or else OBJ. One named as something else that turns out not to be an OBJ is refused
 // as a format Omablend doesn't read.
 ObjImport readModel(const QString &path);

@@ -1,6 +1,7 @@
 #include "objimport.h"
 
 #include "texcoords.h"
+#include "usdimport.h"
 
 #include "fbximport.h"
 #include "gltfimport.h"
@@ -811,6 +812,8 @@ ObjImport readModel(const QString &path) {
     }
     if (isFbxPath(path))
         return readFbx(path);
+    if (isUsdPath(path))
+        return readUsd(path);
     result = readObj(path);
     const bool named = QFileInfo(path).suffix().compare("obj", Qt::CaseInsensitive) == 0;
     if (!named && !result.ok() && result.error.kind != SceneError::ReadFailed)

@@ -1,7 +1,7 @@
 {
   "%1 %2; the object is drawn without it.": "%1 %2; the object is drawn without it.",
   "%1 has things Omablend doesn't hold, which were left out.": "%1 has things Omablend doesn't hold, which were left out.",
-  "%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.": "%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.",
+  "%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX, USD and OBJ.": "%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX, USD and OBJ.",
   "%1 isn't solid: its surface has an open edge, so it has no inside to cut or join.": "%1 isn't solid: its surface has an open edge, so it has no inside to cut or join.",
   "%1 of %2": "%1 of %2",
   "%1 was changed by another program": "%1 was changed by another program",
@@ -142,7 +142,7 @@
   "Image file…": "Image file…",
   "Image sequence (a PNG per frame)": "Image sequence (a PNG per frame)",
   "Images": "Images",
-  "Import a glTF, FBX or OBJ": "Import a glTF, FBX or OBJ",
+  "Import a glTF, FBX, USD or OBJ": "Import a glTF, FBX, USD or OBJ",
   "Import a model": "Import a model",
   "Inputs": "Inputs",
   "Inset the selected faces": "Inset the selected faces",

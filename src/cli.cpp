@@ -65,7 +65,7 @@ QString usage() {
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
-           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX or OBJ file into a scene\n"
+           "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX, USD or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
            "  recipe [<name>|<file>]       Shapes made from numbers: the ones there are, the nodes, or one of them whole\n"
            "  render <scene> <out.png>     Render the scene from its camera (needs a GPU)\n"
@@ -625,14 +625,15 @@ int exportScene(const QStringList &arguments) {
 
 int importModel(const QStringList &arguments) {
     Command command("import",
-                    "Turn a glTF (.glb, .gltf), an FBX or a Wavefront OBJ into a new scene. From glTF and FBX come each node's mesh, "
+                    "Turn a glTF (.glb, .gltf), an FBX, a USD (.usda, .usdc, .usdz) or a Wavefront OBJ into a new scene. From the first three come each node's mesh, "
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
-                    "skins and animation are left out, and it says so. An FBX also brings which object each is parented to, "
-                    "and is turned to Y up and measured in metres. The images are written into a folder \"textures\" "
+                    "skins are left out, and it says so. An FBX or a USD also brings which object each is parented to, "
+                    "and is turned to Y up and measured in metres. A USD brings its files beside it, and what moves as keys; "
+                    "other animation is left out. The images are written into a folder \"textures\" "
                     "beside the scene. From an OBJ, each o or g group becomes an object, with its "
                     "materials and their images when the .mtl is beside it, and its texture coordinates. Normals, lines and "
                     "curves are left out.");
-    command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx or .obj file", "<in>");
+    command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx, .usd, .usda, .usdc, .usdz or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
     command.json();
     command.parser.addOption({"force", "Replace the output file if it exists"});
@@ -645,7 +646,7 @@ int importModel(const QStringList &arguments) {
         return fail(message);
     };
     if (input.isEmpty())
-        return fail("Name a .glb, .gltf, .fbx or .obj file to import.");
+        return fail("Name a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj file to import.");
     if (QFileInfo(output).suffix() != "omablend")
         return fail("Name an output scene ending in .omablend.");
     // A scene is someone's work: replaced only when asked to.
