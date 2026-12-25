@@ -294,6 +294,11 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return isPoints2(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y]").arg(int(field.min)));
     case Type::Points3:
         return isPoints3(value, int(field.min)) || fail(QString("a list of at least %1 points [x, y, z]").arg(int(field.min)));
+    case Type::Bones: {
+        const QString problem = bonesProblem(value);
+        *why = "bones: " + problem;
+        return problem.isEmpty();
+    }
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
@@ -724,11 +729,20 @@ bool checkShape(QJsonObject *op, QString *why) {
                                         : QString("a mesh is given with kind mesh; a %1 is made from its own primitive").arg(kind);
             return false;
         }
+        for (const char *field : {"head", "tail", "roll"})
+            if (op->contains(field) && kind != boneKind) {
+                *why = QString("%1 is for a bone, and this is %2").arg(quoted(field), withArticle(kind));
+                return false;
+            }
+        if ((op->contains("roll") || op->contains("head")) && !op->contains("tail")) {
+            *why = "a bone goes from head to tail: give tail, or position, rotation and length instead of both";
+            return false;
+        }
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"text", "string"}, {"import", "file"},
              {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
-             {"recipe", "recipe"}, {"link", "to"}, {"collection", "name"}})
+             {"recipe", "recipe"}, {"skeleton", "bones"}, {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
             return false;

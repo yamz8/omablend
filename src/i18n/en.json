@@ -69,6 +69,7 @@
     "other": "Bevelling by %1, %Ln segments"
   },
   "Bold": "Bold",
+  "Bone": "Bone",
   "Brick": "Brick",
   "Bring back": "Bring back",
   "Bring back unsaved work?": "Bring back unsaved work?",
@@ -162,6 +163,7 @@
   "Keep what they have in common": "Keep what they have in common",
   "Later": "Later",
   "Left": "Left",
+  "Length": "Length",
   "Letter gap": "Letter gap",
   "Line gap": "Line gap",
   "Load the file's": "Load the file's",

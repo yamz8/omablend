@@ -22,6 +22,7 @@
 #include "collections.h"
 #include "rules.h"
 #include "animation.h"
+#include "bones.h"
 #include "lights.h"
 #include "meshedit.h"
 #include "materiallayers.h"
@@ -43,7 +44,8 @@ using SceneSink = std::function<bool(QByteArrayView)>;
 // The object's shape is its own mesh, in its own space, made from the
 // primitive its kind names when it is added and edited freely after; the
 // kind stays as a record of what it began as. A light or a camera (see
-// lights.h) has no mesh; its kind says which it is for good.
+// lights.h) has no mesh, nor has a bone (see bones.h); its kind says which it
+// is for good.
 struct SceneState;
 struct SceneObject {
     int id = 0;
@@ -51,7 +53,7 @@ struct SceneObject {
     // number for it (see sceneindex.h).
     QString key;
     QString name;
-    QString kind; // One of meshKinds(), importedKind, lightKinds() or cameraKind.
+    QString kind; // One of meshKinds(), importedKind, lightKinds(), cameraKind or boneKind.
     QVector3D position;
     QVector3D rotation;
     QVector3D scale{1, 1, 1};
@@ -75,6 +77,8 @@ struct SceneObject {
     // view that is sharp, 0 for none set, and the lens's width, 0 for off.
     float focus = 0;
     float blur = 0;
+    // How far a bone goes along its own Y axis.
+    float length = 1;
     // The camera chosen to render from; with none chosen, the first is.
     bool activeCamera = false;
     // The id of the object this one is parented to, or 0 for none (ids
@@ -84,7 +88,7 @@ struct SceneObject {
     // Which mesh and which material it uses, by lasting id. Objects with the
     // same id share it: `mesh` and `kind`, or `color`, `material` and `parts`, are the
     // same in each, and the Backend keeps them so when one is changed. Empty
-    // for a light or a camera.
+    // for what has no mesh.
     QString meshId, materialId;
     // The id of the collection it is in (see collections.h), or empty.
     QString collection;
@@ -127,9 +131,14 @@ struct SceneObject {
     // content: it is checked against the mesh, modifiers and scale on use.
     mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
 
-    bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind); }
+    // Whether it has a surface; what hasn't is a light, a camera or a bone,
+    // so never take one of them for another by what it isn't.
+    bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind) && !isBoneKind(kind); }
     bool isLight() const { return isLightKind(kind); }
     bool isCamera() const { return isCameraKind(kind); }
+    bool isBone() const { return isBoneKind(kind); }
+    // Whether its scale means anything, as it doesn't to a light or a camera.
+    bool hasScale() const { return !isLight() && !isCamera(); }
 
     // Everything but the ids, its own and those of what it uses: which objects
     // share is for sameScene() to compare, as only a whole list says. The parent is
@@ -139,7 +148,7 @@ struct SceneObject {
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
-            && blur == other.blur && activeCamera == other.activeCamera
+            && blur == other.blur && length == other.length && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
@@ -405,7 +414,7 @@ public:
 
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
-                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
+                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, BoneLengthRole, ActiveCameraRole,
                 ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
@@ -884,6 +893,10 @@ public:
     // nothing changes. A light's colour is set with setColors().
     Q_INVOKABLE void setStrength(const QList<int> &ids, double strength);
     Q_INVOKABLE void setSpotAngle(const QList<int> &ids, double degrees);
+    // How long bones are; their children stay where they are.
+    Q_INVOKABLE void setBoneLength(const QList<int> &ids, double length);
+    // A bone that goes on from the tail of this one, and is its child; its id.
+    Q_INVOKABLE int addBoneAfter(int id);
     // What area lights shine from (see lightpanel.h).
     Q_INVOKABLE void setPanelWidth(const QList<int> &ids, double width);
     Q_INVOKABLE void setPanelHeight(const QList<int> &ids, double height);

@@ -617,6 +617,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             if (object.blur > 0)
                 camera.insert("blur", typed(object.blur));
             entry.insert("camera", camera);
+        } else if (object.isBone()) {
+            entry.insert("bone", QJsonObject{{"length", typed(object.length)},
+                                             {"tail", vec(boneTail(object.position, object.rotation, object.scale, object.length))}});
         }
         objects << entry;
     }

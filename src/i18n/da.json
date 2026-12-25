@@ -69,6 +69,7 @@
     "other": "Affaser med %1, %Ln segmenter"
   },
   "Bold": "Fed",
+  "Bone": "Knogle",
   "Brick": "Mursten",
   "Bring back": "Hent tilbage",
   "Bring back unsaved work?": "Hent ikke-gemt arbejde tilbage?",
@@ -162,6 +163,7 @@
   "Keep what they have in common": "Behold det, de har til fælles",
   "Later": "Senere",
   "Left": "Venstre",
+  "Length": "Længde",
   "Letter gap": "Tegnafstand",
   "Line gap": "Linjeafstand",
   "Load the file's": "Indlæs filens",

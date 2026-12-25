@@ -319,7 +319,7 @@ bool Backend::insertKey(const QString &channel) {
             if (!canKey(object, c))
                 continue;
             // A light's or a camera's scale is never used.
-            if (channel.isEmpty() && c == Channel::Scale && !object.hasMesh())
+            if (channel.isEmpty() && c == Channel::Scale && !object.hasScale())
                 continue;
             QVector3D value = c.channel == Channel::Number ? QVector3D(float(objects()[rowOf(object.id)].rig.numbers.value(c.number).value), 0, 0)
                                                    : channelValue(own, c.channel);
@@ -562,7 +562,7 @@ bool Backend::setRestValue(int id, const QString &channel, const QVector3D &valu
         if (!std::isfinite(value[i]))
             return false;
     // A light's or a camera's scale is never used, and stays as it is.
-    if (named == Channel::Scale && !m_objects[row].hasMesh())
+    if (named == Channel::Scale && !m_objects[row].hasScale())
         return false;
     finishDrag();
     SceneObject object = m_objects[row];

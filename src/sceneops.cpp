@@ -54,13 +54,17 @@ namespace {
 
 // Why a field of set or add doesn't fit the object, or empty when it does.
 QString misfit(const QString &field, const SceneObject &object) {
-    static const QSet<QString> meshOnly{"scale", "scaleBy", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
+    static const QSet<QString> meshOnly{"metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "restOn", "onFloor", "modifiers"};
     static const QSet<QString> layers(layerFields().cbegin(), layerFields().cend());
     static const QSet<QString> lightOnly{"strength", "brightness", "shadows"};
     static const QSet<QString> cameraOnly{"fov", "active", "focus", "blur"};
     QString wants;
-    if ((meshOnly.contains(field) || layers.contains(field)) && !object.hasMesh())
+    if ((field == "scale" || field == "scaleBy") && !object.hasScale())
+        wants = "objects with a mesh and bones";
+    else if ((meshOnly.contains(field) || layers.contains(field)) && !object.hasMesh())
         wants = "objects with a mesh";
+    else if (field == "length" && !object.isBone())
+        wants = "bones";
     else if (lightOnly.contains(field) && !object.isLight())
         wants = "lights";
     else if (field == "angle" && object.kind != "spot")
@@ -69,7 +73,7 @@ QString misfit(const QString &field, const SceneObject &object) {
         wants = "area lights";
     else if (cameraOnly.contains(field) && !object.isCamera())
         wants = "cameras";
-    else if (field == "color" && object.isCamera())
+    else if (field == "color" && (object.isCamera() || object.isBone()))
         wants = "objects with a mesh and lights";
     if (wants.isEmpty())
         return {};
@@ -583,6 +587,8 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
     // Paths relative to the scene's folder, as the file has them.
     if (op.contains("texture"))
         backend.setTexture(list, newTexture(op.value("texture")).toVariant());
+    if (op.contains("length"))
+        backend.setBoneLength(list, op.value("length").toDouble());
     if (op.contains("angle"))
         backend.setSpotAngle(list, op.value("angle").toDouble());
     if (op.contains("shape"))
@@ -653,6 +659,8 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     if (made == "text")
         for (const QString &field : textFields())
             fields.remove(field);
+    if (isBoneKind(kind))
+        placeBone(&fields);
     for (const char *field : {"restOn", "onFloor"})
         if (fields.contains(field))
             resting.insert(field, fields.take(field));
@@ -811,6 +819,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             outcome->extra.insert("leftOut", QJsonArray::fromStringList(leftOut));
         return true;
     }
+    if (name == "skeleton")
+        return applySkeleton(run, op, outcome, error);
     if (name == "scene")
         return applyScene(run, op, outcome, error);
     if (name == "recipe")

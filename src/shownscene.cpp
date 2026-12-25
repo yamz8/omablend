@@ -52,7 +52,7 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
     nodes.reserve(objects.size());
     for (qsizetype row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
-        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasMesh(), object.rig, -1, -1, nullptr};
+        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasScale(), object.rig, -1, -1, nullptr, object.isBone()};
     }
     if (hasRigs(objects)) {
         const QVector<RigNode> rigs = rigNodes(objects);

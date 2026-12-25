@@ -421,7 +421,7 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
         object.position = vector("position") + turn.rotatedVector(object.position * scale);
         if (turned)
             object.rotation = tidyAngles((turn * QQuaternion::fromEulerAngles(object.rotation)).toEulerAngles());
-        if (object.hasMesh())
+        if (object.hasScale())
             object.scale *= scale;
     }
     const int before = backend.count();
