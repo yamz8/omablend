@@ -14,6 +14,7 @@
 #include "orbitcamera.h"
 #include "picking.h"
 #include "shadowfit.h"
+#include "slower.h"
 
 namespace {
 // The scene read plainly, against what would be drawn. No camera, so all of
@@ -392,7 +393,7 @@ private slots:
         QCOMPARE(drawn, 8192);
         // Well under a second here; ten times that says a cost is the number
         // of objects squared again.
-        QVERIFY2(timer.elapsed() < 10000, qPrintable(QString::number(timer.elapsed())));
+        QVERIFY2(timer.elapsed() < 10000 * slower, qPrintable(QString::number(timer.elapsed())));
         qInfo("%lld ms", timer.elapsed());
     }
 };

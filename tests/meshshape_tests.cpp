@@ -9,6 +9,7 @@
 
 #include "meshboolean.h"
 #include "meshshape.h"
+#include "slower.h"
 
 namespace {
 
@@ -1230,7 +1231,7 @@ private slots:
         const qint64 took = timer.elapsed();
         QVERIFY2(result.ok(), qPrintable(result.error));
         qInfo("%lld faces less %lld in %lld ms", qlonglong(a.faces.size()), qlonglong(b.faces.size()), qlonglong(took));
-        QVERIFY2(took < 5000, qPrintable(QString::number(took)));
+        QVERIFY2(took < 5000 * slower, qPrintable(QString::number(took)));
     }
 };
 

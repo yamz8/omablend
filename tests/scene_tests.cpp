@@ -24,6 +24,8 @@
 #include "modifiers.h"
 #include "objexport.h"
 #include "picking.h"
+#include "scenediff.h"
+#include "subdivision.h"
 #include "translator.h"
 
 namespace {
@@ -468,6 +470,112 @@ private slots:
         QVERIFY(!backend.canRedo());
         backend.undo();
         QCOMPARE(backend.count(), 0);
+    }
+
+    // A large mesh edited for long would fill the memory: the oldest steps go
+    // then, and the newest never does.
+    void undoKeepsToItsMemory() {
+        Backend backend;
+        const int id = backend.addMesh(subdivided(makePrimitive("cube"), 5));
+        const PolyMesh start = backend.storedObjects().last().mesh;
+        // Only the points differ, so that is all a step may be counted as.
+        const qint64 step = start.vertices.size() * qint64(sizeof(QVector3D));
+        const auto edit = [&](int to) {
+            PolyMesh mesh = backend.storedObjects().last().mesh;
+            mesh.vertices[0] = QVector3D(to, 0, 0);
+            QVERIFY(backend.setMesh(id, mesh));
+        };
+        const auto at = [&] { return int(backend.storedObjects().last().mesh.vertices[0].x()); };
+        const qint64 before = backend.undoBytes();
+        for (int i = 1; i <= 10; ++i)
+            edit(i);
+        const qint64 each = (backend.undoBytes() - before) / 10;
+        QVERIFY2(each >= step && each < 2 * step, qPrintable(QString("%1 for %2").arg(each).arg(step)));
+        // Many small steps are kept, whatever their number.
+        for (int i = 0; i < 300; ++i)
+            backend.rename(id, QString("Rock %1").arg(i));
+        for (int i = 0; i < 300; ++i)
+            backend.undo();
+        QCOMPARE(at(), 10);
+        backend.undo();
+        QCOMPARE(at(), 9);
+        backend.redo();
+
+        backend.setUndoLimit(5 * each + each / 2);
+        for (int i = 11; i <= 40; ++i) {
+            edit(i);
+            QVERIFY(backend.undoBytes() <= backend.undoLimit());
+        }
+        for (int i = 39; i >= 35; --i) {
+            QVERIFY(backend.canUndo());
+            backend.undo();
+            QCOMPARE(at(), i);
+        }
+        QVERIFY(!backend.canUndo());
+        for (int i = 36; i <= 40; ++i) {
+            backend.redo();
+            QCOMPARE(at(), i);
+        }
+        // Even one that is too much by itself can be taken back.
+        backend.setUndoLimit(0);
+        edit(41);
+        QVERIFY(backend.canUndo());
+        backend.undo();
+        QCOMPARE(at(), 40);
+        QVERIFY(!backend.canUndo());
+    }
+
+    // What modifiers made is let go before any step is, and made again when
+    // one goes back that far.
+    void undoGivesUpWhatCanBeMadeAgainFirst() {
+        Backend backend;
+        const int id = backend.addMesh(subdivided(makePrimitive("cube"), 3));
+        backend.addModifier(id, "subdivision");
+        const auto smooth = [&] { return evaluatedMesh(backend.objects().last()); };
+        const qsizetype faces = smooth().faces.size();
+        const auto edit = [&](int to) {
+            PolyMesh mesh = backend.storedObjects().last().mesh;
+            mesh.vertices[0] = QVector3D(to, 0, 0);
+            QVERIFY(backend.setMesh(id, mesh));
+            smooth();
+        };
+        for (int i = 1; i <= 4; ++i)
+            edit(i);
+        const qint64 full = backend.undoBytes();
+        backend.setUndoLimit(full / 2);
+        QVERIFY(backend.undoBytes() <= full / 2);
+        for (int i = 3; i >= 1; --i) {
+            QVERIFY(backend.canUndo());
+            backend.undo();
+            QCOMPARE(int(backend.storedObjects().last().mesh.vertices[0].x()), i);
+            QCOMPARE(smooth().faces.size(), faces);
+        }
+        QVERIFY(backend.canUndo());
+    }
+
+    // A change another program made is shown with its before, which is a step
+    // told by its place: that moves when older ones go.
+    void aChangeIsShownThoughStepsGo() {
+        Backend backend;
+        const int id = backend.addMesh(subdivided(makePrimitive("cube"), 5));
+        const auto edited = [&](int to) {
+            SceneState state = SceneState::of(backend);
+            state.objects.last().mesh.vertices[0] = QVector3D(to, 0, 0);
+            return state;
+        };
+        for (int i = 1; i <= 3; ++i)
+            QVERIFY(backend.setMesh(id, edited(i).objects.last().mesh));
+        backend.setUndoLimit(backend.undoBytes());
+        for (int i = 4; i <= 12; ++i) {
+            backend.takeState(edited(i));
+            QVERIFY(!backend.change().isEmpty());
+        }
+        const auto at = [&] { return int(backend.storedObjects().last().mesh.vertices[0].x()); };
+        QCOMPARE(at(), 12);
+        backend.toggleChange();
+        QVERIFY(at() < 12);
+        backend.toggleChange();
+        QCOMPARE(at(), 12);
     }
 
     void undoInADragTakesBackOnlyTheDrag() {
