@@ -2767,6 +2767,8 @@ private slots:
         QCOMPARE(w.backend.renderBackground(), QColor("#112233"));
         w.click(w.item("transparentSwitch"));
         QVERIFY(w.backend.renderTransparent());
+        w.edit("shutterField", "0.5");
+        QCOMPARE(w.backend.shutter(), 0.5);
         QVERIFY(w.text("activeCameraLabel").contains("this camera"));
         QVERIFY(w.clean());
     }

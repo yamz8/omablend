@@ -123,13 +123,60 @@ struct Form {
     Form &operator=(const Form &) = delete;
 };
 
-struct Body {
-    std::shared_ptr<const Form> form;
-    // A copy's place, for directions and for normals: columns.
+// A copy's place, for directions and for normals: columns.
+struct Stance {
     bool copy = false;
     V3 way[3], upright[3];
     V3 directed(V3 v) const { return copy ? way[0] * v.x + way[1] * v.y + way[2] * v.z : v; }
     V3 turned(V3 n) const { return copy ? unit(upright[0] * n.x + upright[1] * n.y + upright[2] * n.z) : n; }
+};
+
+// Where in so many steps a time is: the step before it, and how far on from
+// there to the next. Embree does the same with what it is given.
+struct Between {
+    size_t step;
+    float on;
+    Between(float time, size_t steps) {
+        const float at = time * float(steps - 1);
+        step = std::min(size_t(at), steps - 2);
+        on = at - float(step);
+    }
+};
+
+// A copy that moves, at one time while the shutter is open.
+struct MovedStance : Stance {
+    V3 place;
+    // How much larger the surface is that has this normal in the mesh, which
+    // is one long, than it is in the mesh.
+    float grown(V3 normal) const { return length(upright[0] * normal.x + upright[1] * normal.y + upright[2] * normal.z); }
+};
+
+struct Body : Stance {
+    std::shared_ptr<const Form> form;
+    // Where one that moves is, at evenly spread times: its columns and its
+    // place. It is always a copy.
+    struct Step {
+        V3 way[3], place;
+    };
+    std::vector<Step> during;
+    bool moves() const { return !during.empty(); }
+    MovedStance at(float time) const {
+        const Between now(time, during.size());
+        const Step &a = during[now.step], &b = during[now.step + 1];
+        MovedStance stance;
+        stance.copy = true;
+        for (int axis = 0; axis < 3; ++axis)
+            stance.way[axis] = mix(a.way[axis], b.way[axis], now.on);
+        stance.place = mix(a.place, b.place, now.on);
+        // What turns normals, times how much larger the whole becomes, which
+        // makes it what turns and stretches surfaces.
+        for (int axis = 0; axis < 3; ++axis)
+            stance.upright[axis] = cross(stance.way[(axis + 1) % 3], stance.way[(axis + 2) % 3]);
+        if (dot(stance.way[0], stance.upright[0]) < 0)
+            for (V3 &column : stance.upright)
+                column = -column;
+        return stance;
+    }
     V3 color, glow;
     float metallic = 0, roughness = 0.6f, transmission = 0, ior = 1.5f;
     // An open sheet of glass has no inside, so it doesn't bend light.
@@ -141,11 +188,14 @@ struct Body {
     int row = -1, material = 0;
     qsizetype from = 0; // Its place in the copy of the scene.
     // For what glows: the chance per unit of its area that the light picker
-    // takes a point there.
+    // takes a point there. Of its mesh's area for one that moves, as its own
+    // may change on the way.
     float glowDensity = 0;
     // One that glows with an image is brighter in some places than in others,
     // so its triangles are parted into cells, glowSteps to a side, each with
     // a chance of its own: those of the first triangle, then the second's.
+    // One that moves has a cell for each triangle at least.
+    bool pictured = false;
     int glowSteps = 0;
     std::vector<float> glowDensities;
     float glowDensityAt(unsigned triangle, float u, float v) const {
@@ -164,7 +214,8 @@ struct Body {
     }
 };
 
-// A triangle that gives light, or a cell of one.
+// A triangle that gives light, or a cell of one. In the mesh's own space where
+// its body moves.
 struct GlowTriangle {
     V3 a, ab, ac, normal;
     int body;
@@ -183,6 +234,12 @@ struct Lamp {
     V3 across, upward;
     float area = 0;
     float cosInner = -1, cosOuter = -1;
+    // Where one that moves is, at evenly spread times: its steps among those of
+    // all lamps, and how many.
+    size_t firstStep = 0, steps = 0;
+    struct Step {
+        V3 place, toward, across, upward;
+    };
 };
 
 // Half the width of a sun in the sky: soft enough to see, near a real one's.
@@ -269,6 +326,7 @@ private:
 // A surface where a ray met it.
 struct Hit {
     float distance = infinite;
+    float time = 0; // The ray's.
     int body = -1;
     unsigned triangle = 0;
     V3 point, flat, normal; // flat: the triangle's own normal; both toward the ray.
@@ -277,6 +335,7 @@ struct Hit {
     float metallic = 0, roughness = 0, transmission = 0, ior = 1.5f;
     bool inside = false; // The ray met it from within.
     float u = 0, v = 0;  // Where in the triangle.
+    float grown = 1;     // How much larger the surface is than its mesh's, where its body moves.
     // Where light leaves from: the point itself, or, over a triangle that
     // stands in for something round, a little above it (Tracer::raise).
     V3 start;
@@ -687,15 +746,13 @@ public:
         // A tent two pixels wide, which leaves smooth edges.
         const auto tent = [](float u) { return u < 0.5f ? std::sqrt(2 * u) - 1 : 1 - std::sqrt(2 - 2 * u); };
         const Sampler::Pair at = sampler.next(), lens = sampler.next();
-        const float px = across(x + 0.5f + tent(at.x)), py = upwards(y + 0.5f + tent(at.y));
-        const V3 straight = m_right * px + m_up * py + m_ahead;
-        V3 origin = m_eye, way = straight;
-        if (m_lensRadius > 0) {
-            const float r = m_lensRadius * std::sqrt(lens.x), a = 2 * pi * lens.y;
-            const V3 shift = m_right * (r * std::cos(a)) + m_up * (r * std::sin(a));
-            origin = m_eye + shift, way = straight * m_focus - shift;
-        }
-        follow(origin, unit(way), sampler, pixel);
+        // Where nothing moves no path asks for a time, so that the picture is
+        // the same to the last bit as with no shutter.
+        const float time = m_moving ? sampler.next().x : 0;
+        if (m_sights.empty())
+            see(m_sight, x + 0.5f + tent(at.x), y + 0.5f + tent(at.y), lens, time, sampler, pixel);
+        else
+            see(sightAt(time), x + 0.5f + tent(at.x), y + 0.5f + tent(at.y), lens, time, sampler, pixel);
     }
 
     // See PathTrace::roomLight(). Matte light is all that is followed, as
@@ -705,9 +762,10 @@ public:
         double wanted = 0, came = 0, bounced = 0;
         for (int y = 0; y < down; ++y)
             for (int x = 0; x < across; ++x) {
-                V3 way = unit(m_right * ((2 * (x + 0.5f) / across - 1) * m_halfWidth) + m_up * ((1 - 2 * (y + 0.5f) / down) * m_halfHeight) + m_ahead);
+                const Sight &eye = m_sight;
+                V3 way = unit(eye.right * ((2 * (x + 0.5f) / across - 1) * eye.halfWidth) + eye.up * ((1 - 2 * (y + 0.5f) / down) * eye.halfHeight) + eye.ahead);
                 V3 tinted{1, 1, 1};
-                const Hit seen = throughGlass(m_eye, way, &tinted);
+                const Hit seen = throughGlass(eye.place, way, theFrame, &tinted);
                 if (seen.body < 0)
                     continue;
                 for (int path = 0; path < paths; ++path) {
@@ -733,18 +791,19 @@ public:
         return found;
     }
 
-    // What the middle of a pixel shows, with no lens blur: the parts of the
-    // passes that can't be blended.
+    // What the middle of a pixel shows, with no lens blur and at the frame
+    // itself: the parts of the passes that can't be blended.
     void name(int x, int y, RenderPasses *passes) const {
-        const V3 way = unit(m_right * across(x + 0.5f) + m_up * upwards(y + 0.5f) + m_ahead);
-        const Hit hit = meet(m_eye, way);
+        const Sight eye = m_sights.empty() ? m_sight : sightAt(theFrame);
+        const V3 way = unit(eye.right * across(eye, x + 0.5f) + eye.up * upwards(eye, y + 0.5f) + eye.ahead);
+        const Hit hit = meet(eye.place, way, theFrame);
         if (hit.body < 0)
             return;
         const Body &body = m_bodies[size_t(hit.body)];
         const qsizetype at = qsizetype(y) * m_settings.size.width() + x;
         passes->object[at] = body.row + 1;
         passes->material[at] = body.material;
-        passes->depth[at] = hit.distance * dot(way, m_ahead);
+        passes->depth[at] = hit.distance * dot(way, eye.ahead);
         passes->position[3 * at] = hit.point.x, passes->position[3 * at + 1] = hit.point.y, passes->position[3 * at + 2] = hit.point.z;
     }
 
@@ -767,6 +826,34 @@ public:
     }
 
 private:
+    // The time of the frame the shutter opens around.
+    static constexpr float theFrame = 0.5f;
+
+    // From where the picture is taken at one time.
+    struct Sight {
+        V3 place, right, up, ahead;
+        float halfWidth = 1, halfHeight = 1, lensRadius = 0, focus = 1;
+    };
+    Sight sightAt(float time) const {
+        const Between now(time, m_sights.size());
+        const Sight &a = m_sights[now.step], &b = m_sights[now.step + 1];
+        const auto between = [&](float from, float to) { return from + (to - from) * now.on; };
+        // The steps are so close that this is a turn at an even speed.
+        return {mix(a.place, b.place, now.on), unit(mix(a.right, b.right, now.on)), unit(mix(a.up, b.up, now.on)), unit(mix(a.ahead, b.ahead, now.on)),
+                between(a.halfWidth, b.halfWidth), between(a.halfHeight, b.halfHeight), between(a.lensRadius, b.lensRadius), between(a.focus, b.focus)};
+    }
+    void see(const Sight &eye, float x, float y, Sampler::Pair lens, float time, Sampler &sampler, Pixel *pixel) const {
+        const float px = across(eye, x), py = upwards(eye, y);
+        const V3 straight = eye.right * px + eye.up * py + eye.ahead;
+        V3 origin = eye.place, way = straight;
+        if (eye.lensRadius > 0) {
+            const float r = eye.lensRadius * std::sqrt(lens.x), a = 2 * pi * lens.y;
+            const V3 shift = eye.right * (r * std::cos(a)) + eye.up * (r * std::sin(a));
+            origin = eye.place + shift, way = straight * eye.focus - shift;
+        }
+        follow(origin, unit(way), time, sampler, pixel);
+    }
+
     void addLamp(const SceneCopy::Lamp &object) {
         Lamp lamp;
         const QQuaternion turn = QQuaternion::fromEulerAngles(object.rotation);
@@ -790,8 +877,35 @@ private:
             lamp.light = lamp.light * float(LightLevel::panelBrightness(object.panel));
             m_panels = true;
         }
-        if (largest(lamp.light) > 0)
-            m_lamps.push_back(lamp);
+        if (largest(lamp.light) <= 0)
+            return;
+        lamp.firstStep = m_lampSteps.size(), lamp.steps = size_t(object.during.size());
+        for (const SceneCopy::Lamp::Step &step : object.during) {
+            const V3 back = from(step.rotation.rotatedVector({0, 0, 1}));
+            m_lampSteps.push_back({from(step.position), unit(lamp.sun ? back : -back), from(step.rotation.rotatedVector({1, 0, 0})) * length(lamp.across),
+                                   from(step.rotation.rotatedVector({0, 1, 0})) * length(lamp.upward)});
+            m_moving = true;
+        }
+        m_lamps.push_back(lamp);
+    }
+
+    // The lamp as it is at a time: itself where it stands still, or put in
+    // moved.
+    const Lamp &lampAt(const Lamp &lamp, float time, std::optional<Lamp> *moved) const {
+        return lamp.steps == 0 ? lamp : moved->emplace(movedLamp(lamp, time));
+    }
+    Lamp movedLamp(const Lamp &lamp, float time) const {
+        const Between now(time, lamp.steps);
+        const Lamp::Step &a = m_lampSteps[lamp.firstStep + now.step], &b = m_lampSteps[lamp.firstStep + now.step + 1];
+        Lamp moved = lamp;
+        moved.place = mix(a.place, b.place, now.on);
+        moved.toward = unit(mix(a.toward, b.toward, now.on));
+        if (lamp.panel) {
+            // As large as ever, so that its light is.
+            moved.across = unit(mix(a.across, b.across, now.on)) * length(a.across);
+            moved.upward = unit(mix(a.upward, b.upward, now.on)) * length(a.upward);
+        }
+        return moved;
     }
 
     int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object); }
@@ -877,7 +991,10 @@ private:
         const size_t like = size_t(likeOf(object));
         const float size = std::abs(dot(cross(body.way[0], body.way[1]), body.way[2]));
         const float full = length(body.way[0]) * length(body.way[1]) * length(body.way[2]);
-        const bool once = (m_live || (m_users[like] - 1) * mesh.vertices.size() >= manyCorners) && full > 0 && size > 1e-6f * full;
+        // One that moves is held once whatever its size, as it is the place
+        // that has steps then and not every corner.
+        const bool moves = !object.during.isEmpty();
+        const bool once = moves || ((m_live || (m_users[like] - 1) * mesh.vertices.size() >= manyCorners) && full > 0 && size > 1e-6f * full);
         std::shared_ptr<Form> form = once && m_forms[like] ? m_forms[like] : formOf(object, once ? nullptr : &place, body);
         if (!form)
             return;
@@ -898,8 +1015,16 @@ private:
             }
             geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE);
             rtcSetGeometryInstancedScene(geometry, form->tree);
-            rtcSetGeometryTimeStepCount(geometry, 1);
-            rtcSetGeometryTransform(geometry, 0, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, place.constData());
+            rtcSetGeometryTimeStepCount(geometry, moves ? unsigned(object.during.size()) : 1);
+            if (!moves)
+                rtcSetGeometryTransform(geometry, 0, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, place.constData());
+            for (qsizetype i = 0; i < object.during.size(); ++i) {
+                const QMatrix4x4 &then = object.during[i];
+                rtcSetGeometryTransform(geometry, unsigned(i), RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, then.constData());
+                const auto column = [&](int at) { return V3{then(0, at), then(1, at), then(2, at)}; };
+                body.during.push_back({{column(0), column(1), column(2)}, column(3)});
+                m_moving = true;
+            }
             rtcCommitGeometry(geometry);
         } else if (!(geometry = trianglesOf(*form))) {
             return;
@@ -944,9 +1069,11 @@ private:
         if (largest(body.glow) > 0) {
             const auto point = [&](size_t corner) {
                 const V3 p = form->points[form->indices[corner]];
-                return once ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
+                return once && !moves ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
             };
-            const bool pictured = body.image.isSet() && !form->texcoords.empty();
+            const bool pictured = body.pictured = body.image.isSet() && !form->texcoords.empty();
+            if (moves)
+                body.glowSteps = 1;
             if (pictured) {
                 constexpr double mostCells = 8192;
                 const double each = std::sqrt(mostCells / std::max<size_t>(1, form->indices.size() / 3));
@@ -960,13 +1087,20 @@ private:
                 const float area = length(square) / 2;
                 if (area > 0)
                     triangle.normal = square * (0.5f / area);
+                // One that grows on the way is picked by its size over all of
+                // it, so that there is always some chance of it. What the
+                // chance is per unit of its area is known for each time.
+                const float share = moves ? meanGrown(body, triangle.normal) : 1;
                 if (pictured) {
                     triangle.at = form->texcoords[form->indices[i]];
                     triangle.along = form->texcoords[form->indices[i + 1]] - triangle.at;
                     triangle.up = form->texcoords[form->indices[i + 2]] - triangle.at;
-                    addGlowCells(triangle, area, &body);
-                } else if (area > 0) {
-                    addGlow(triangle, area, luminance(body.glow));
+                    addGlowCells(triangle, area, share, &body);
+                } else {
+                    if (area > 0)
+                        addGlow(triangle, area, luminance(body.glow) * share);
+                    if (moves)
+                        body.glowDensities.push_back(luminance(body.glow) * share);
                 }
             }
         }
@@ -976,6 +1110,16 @@ private:
             std::vector<V3>().swap(form->points);
         body.form = std::move(form);
         m_bodies.push_back(std::move(body));
+    }
+
+    // How much larger than its mesh's a surface of one that moves is, on
+    // average.
+    static float meanGrown(const Body &body, V3 normal) {
+        constexpr int looks = 8;
+        float sum = 0;
+        for (int i = 0; i < looks; ++i)
+            sum += body.at((i + 0.5f) / looks).grown(normal);
+        return sum / looks;
     }
 
     // The light picker takes one as often as it gives light.
@@ -988,7 +1132,7 @@ private:
     // The same for each cell of a triangle that glows with an image, by how
     // bright the image is there. A cell that is black where it is looked at
     // is never picked, and what light it has is found by chance.
-    void addGlowCells(const GlowTriangle &whole, float area, Body *body) {
+    void addGlowCells(const GlowTriangle &whole, float area, float share, Body *body) {
         const int steps = body->glowSteps;
         const float step = 1.0f / steps;
         for (int row = 0; row < steps; ++row)
@@ -1005,31 +1149,50 @@ private:
                         const QVector2D at = part.at + part.along * ((i + 1 / 3.0f) / looks) + part.up * ((j + 1 / 3.0f) / looks);
                         sum += body->image.at(at.x(), at.y());
                     }
-                const float brightness = area > 0 ? luminance(body->glow * sum) * (2.0f / (looks * (looks + 1))) : 0;
+                const float brightness = area > 0 ? luminance(body->glow * sum) * (2.0f / (looks * (looks + 1))) * share : 0;
                 body->glowDensities.push_back(brightness);
                 if (brightness > 0)
                     addGlow(part, area * step * step, brightness);
             }
     }
     // Where a place in the picture is on the window a step ahead of the eye.
-    float across(float x) const { return (2 * (float(m_part.x()) + x / m_settings.size.width() * float(m_part.width())) - 1) * m_halfWidth; }
-    float upwards(float y) const { return (1 - 2 * (float(m_part.y()) + y / m_settings.size.height() * float(m_part.height()))) * m_halfHeight; }
+    float across(const Sight &eye, float x) const { return (2 * (float(m_part.x()) + x / m_settings.size.width() * float(m_part.width())) - 1) * eye.halfWidth; }
+    float upwards(const Sight &eye, float y) const { return (1 - 2 * (float(m_part.y()) + y / m_settings.size.height() * float(m_part.height()))) * eye.halfHeight; }
 
     void aim(const Eye &camera) {
-        const QQuaternion turn = camera.rotation;
-        m_eye = from(camera.position);
-        m_right = from(turn.rotatedVector({1, 0, 0}));
-        m_up = from(turn.rotatedVector({0, 1, 0}));
-        m_ahead = from(turn.rotatedVector({0, 0, -1}));
-        m_halfHeight = std::tan(camera.fieldOfView * pi / 360);
         m_part = camera.region;
-        m_halfWidth = float(m_halfHeight * m_settings.size.width() / m_settings.size.height() * m_part.height() / m_part.width());
-        m_lensRadius = camera.blur / 2;
-        m_focus = camera.focus;
-        if (m_lensRadius > 0 && m_focus <= 0) {
-            const Hit middle = meet(m_eye, m_ahead);
-            m_focus = middle.body >= 0 ? std::max(float(minFocus), middle.distance) : 5;
-        }
+        m_sight = sightOf(camera);
+        m_sights.clear();
+        for (const Eye &then : camera.during)
+            m_sights.push_back(sightOf(then));
+        m_moving = m_moving || !m_sights.empty();
+        // Focused on what is in the middle at the frame, all the while.
+        float focus = 0;
+        const auto focused = [&](Sight *eye) {
+            if (eye->lensRadius <= 0 || eye->focus > 0)
+                return;
+            if (focus <= 0) {
+                const Hit middle = meet(m_sight.place, m_sight.ahead, theFrame);
+                focus = middle.body >= 0 ? std::max(float(minFocus), middle.distance) : 5;
+            }
+            eye->focus = focus;
+        };
+        focused(&m_sight);
+        for (Sight &eye : m_sights)
+            focused(&eye);
+    }
+    Sight sightOf(const Eye &camera) const {
+        const QQuaternion turn = camera.rotation;
+        Sight eye;
+        eye.place = from(camera.position);
+        eye.right = from(turn.rotatedVector({1, 0, 0}));
+        eye.up = from(turn.rotatedVector({0, 1, 0}));
+        eye.ahead = from(turn.rotatedVector({0, 0, -1}));
+        eye.halfHeight = std::tan(camera.fieldOfView * pi / 360);
+        eye.halfWidth = float(eye.halfHeight * m_settings.size.width() / m_settings.size.height() * m_part.height() / m_part.width());
+        eye.lensRadius = camera.blur / 2;
+        eye.focus = camera.focus;
+        return eye;
     }
 
     // Far enough off a surface not to meet it again, and no farther than the
@@ -1048,8 +1211,10 @@ private:
     // shades itself triangle by triangle, in steps along the edge of its
     // shade. A flat face, or one that is hollow from this side, stays as it is.
     void raise(Hit *hit) const {
-        const Body &body = m_bodies[size_t(hit->body)];
-        const Form &form = *body.form;
+        const Body &shape = m_bodies[size_t(hit->body)];
+        std::optional<MovedStance> moved;
+        const Stance &body = stanceOf(shape, hit->time, &moved);
+        const Form &form = *shape.form;
         const quint32 *corner = &form.indices[3 * size_t(hit->triangle)];
         const float share[3] = {1 - hit->u - hit->v, hit->u, hit->v};
         V3 place[3], normal[3];
@@ -1079,17 +1244,22 @@ private:
         // Not through whatever touches the surface or lies close over it,
         // or light would come in from its far side.
         const V3 way = shift * (1 / far);
-        const Hit over = meet(lifted(hit->point, hit->flat, way), way, nullptr, -1, far);
+        const Hit over = meet(lifted(hit->point, hit->flat, way), way, hit->time, nullptr, -1, far);
         hit->start = hit->point + way * (over.body < 0 ? far : 0.5f * over.distance);
     }
 
-    // What the ray meets first, but for the triangle of past it went through,
+    // How a body stands at a time: as itself, or as put in moved.
+    static const Stance &stanceOf(const Body &body, float time, std::optional<MovedStance> *moved) {
+        return body.moves() ? moved->emplace(body.at(time)) : static_cast<const Stance &>(body);
+    }
+
+    // What the ray meets first at that time, but for the triangle of past it went through,
     // or, within a body, where it comes to its surface, no farther than reach.
-    Hit meet(V3 origin, V3 way, const Hit *past = nullptr, int within = -1, float reach = infinite) const {
+    Hit meet(V3 origin, V3 way, float time, const Hit *past = nullptr, int within = -1, float reach = infinite) const {
         RTCRayHit ray{};
         ray.ray.org_x = origin.x, ray.ray.org_y = origin.y, ray.ray.org_z = origin.z;
         ray.ray.dir_x = way.x, ray.ray.dir_y = way.y, ray.ray.dir_z = way.z;
-        ray.ray.tnear = 0, ray.ray.tfar = reach, ray.ray.mask = unsigned(-1);
+        ray.ray.tnear = 0, ray.ray.tfar = reach, ray.ray.time = time, ray.ray.mask = unsigned(-1);
         ray.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         ray.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
         if (past || within >= 0) {
@@ -1107,10 +1277,13 @@ private:
             rtcIntersect1(m_embree.scene, &ray);
         }
         Hit hit;
+        hit.time = time;
         if (ray.hit.geomID == RTC_INVALID_GEOMETRY_ID)
             return hit;
         const unsigned number = ray.hit.instID[0] == RTC_INVALID_GEOMETRY_ID ? ray.hit.geomID : ray.hit.instID[0];
         const Body &body = m_bodies[number];
+        std::optional<MovedStance> moved;
+        const Stance &stance = stanceOf(body, time, &moved);
         const Form &form = *body.form;
         hit.body = int(number);
         hit.triangle = ray.hit.primID;
@@ -1120,10 +1293,13 @@ private:
         const float u = ray.hit.u, v = ray.hit.v, w = 1 - u - v;
         hit.u = u, hit.v = v;
         // A copy's is in its object's space.
-        hit.flat = unit(body.turned({ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z}));
+        const V3 own{ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z};
+        hit.flat = unit(stance.turned(own));
+        if (moved)
+            hit.grown = moved->grown(unit(own));
         if (dot(hit.flat, way) > 0)
             hit.flat = -hit.flat;
-        hit.normal = unit(body.turned(form.normals[corner[0]]) * w + body.turned(form.normals[corner[1]]) * u + body.turned(form.normals[corner[2]]) * v);
+        hit.normal = unit(stance.turned(form.normals[corner[0]]) * w + stance.turned(form.normals[corner[1]]) * u + stance.turned(form.normals[corner[2]]) * v);
         hit.smooth = hit.normal;
         // Seen from behind, a surface faces the ray all the same.
         const bool behind = dot(hit.normal, hit.flat) < 0;
@@ -1141,8 +1317,8 @@ private:
                 hit.roughness *= body.rough.at(at.x(), at.y()).x;
             if (body.normal.isSet()) {
                 const V3 bump = body.normal.at(at.x(), at.y()) * 2 - V3{1, 1, 1};
-                const V3 t = body.directed(form.tangents[corner[0]] * w + form.tangents[corner[1]] * u + form.tangents[corner[2]] * v);
-                const V3 b = body.directed(form.binormals[corner[0]] * w + form.binormals[corner[1]] * u + form.binormals[corner[2]] * v);
+                const V3 t = stance.directed(form.tangents[corner[0]] * w + form.tangents[corner[1]] * u + form.tangents[corner[2]] * v);
+                const V3 b = stance.directed(form.binormals[corner[0]] * w + form.binormals[corner[1]] * u + form.binormals[corner[2]] * v);
                 if (dot(t, t) > 0 && dot(b, b) > 0)
                     hit.normal = unit(unit(t) * bump.x + unit(b) * bump.y + hit.normal * std::max(0.05f, bump.z));
             }
@@ -1159,11 +1335,11 @@ private:
         return hit;
     }
 
-    bool blocked(V3 origin, V3 way, float distance) const {
+    bool blocked(V3 origin, V3 way, float time, float distance) const {
         RTCRay ray{};
         ray.org_x = origin.x, ray.org_y = origin.y, ray.org_z = origin.z;
         ray.dir_x = way.x, ray.dir_y = way.y, ray.dir_z = way.z;
-        ray.tnear = 0, ray.tfar = distance, ray.mask = unsigned(-1);
+        ray.tnear = 0, ray.tfar = distance, ray.time = time, ray.mask = unsigned(-1);
         rtcOccluded1(m_embree.scene, &ray);
         return ray.tfar < 0;
     }
@@ -1183,14 +1359,14 @@ private:
     // How much light comes along here from so far away. Glass lets it through
     // tinted and unbent, where the surface lit says so: bent, it could only
     // be found by chance, and glass would cast a shadow as black as wood's.
-    V3 clear(V3 origin, V3 way, float distance, bool throughGlass) const {
+    V3 clear(V3 origin, V3 way, float time, float distance, bool throughGlass) const {
         if (!m_glass || !throughGlass)
-            return blocked(origin, way, distance) ? V3{} : V3{1, 1, 1};
+            return blocked(origin, way, time, distance) ? V3{} : V3{1, 1, 1};
         V3 left{1, 1, 1};
         Hit hit;
         for (int i = 0; i < 32; ++i) {
             const Hit past = hit;
-            hit = meet(origin, way, i ? &past : nullptr);
+            hit = meet(origin, way, time, i ? &past : nullptr);
             if (hit.body < 0 || hit.distance >= distance)
                 return left;
             if (hit.transmission <= 0)
@@ -1203,11 +1379,11 @@ private:
     }
 
     // The first thing this way that isn't glass.
-    Hit throughGlass(V3 origin, V3 way, V3 *carried) const {
+    Hit throughGlass(V3 origin, V3 way, float time, V3 *carried) const {
         Hit hit;
         for (int i = 0; i < 16; ++i) {
             const Hit past = hit;
-            hit = meet(origin, way, i ? &past : nullptr);
+            hit = meet(origin, way, time, i ? &past : nullptr);
             if (hit.body < 0 || hit.transmission < 0.5f)
                 break;
             *carried *= tint(hit);
@@ -1221,7 +1397,7 @@ private:
     void followMatte(V3 origin, V3 way, Sampler &sampler, double *around, double *bounced) const {
         V3 carried{1, 1, 1};
         for (int bounce = 0; bounce < 5; ++bounce) {
-            const Hit hit = throughGlass(origin, way, &carried);
+            const Hit hit = throughGlass(origin, way, theFrame, &carried);
             if (hit.body < 0) {
                 *around += luminance(carried * m_around->table.at(way));
                 return;
@@ -1263,15 +1439,17 @@ private:
         const V3 result = sent * lamp.light * (trust(chance, density) / chance);
         if (largest(result) <= 0 || !lamp.shadow)
             return result;
-        return result * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
+        return result * clear(leaving(hit, way), way, hit.time, distance * 0.9999f, throughGlass);
     }
 
     // The area lights a path meets before it has gone so far. They are only
     // light, so it goes on through them; one with no shadow shines through
     // what is in front of it too, as direct() has it.
-    V3 panelsAlong(V3 origin, V3 way, float distance, float travelled, float density) const {
+    V3 panelsAlong(V3 origin, V3 way, float time, float distance, float travelled, float density) const {
         V3 sum;
-        for (const Lamp &lamp : m_lamps) {
+        std::optional<Lamp> moved;
+        for (const Lamp &one : m_lamps) {
+            const Lamp &lamp = lampAt(one, time, &moved);
             const float leaning = lamp.panel ? -dot(way, lamp.toward) : 0;
             if (leaning <= 1e-4f)
                 continue;
@@ -1290,8 +1468,10 @@ private:
 
     // Light straight from one lamp.
     template <typename Kind>
-    V3 lampLight(const Lamp &lamp, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass,
+    V3 lampLight(const Lamp &one, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass,
                  Sampler::Pair u) const {
+        std::optional<Lamp> moved;
+        const Lamp &lamp = lampAt(one, hit.time, &moved);
         if (lamp.panel)
             return panelLight(lamp, hit, frame, surface, v, throughGlass, u);
         V3 way;
@@ -1324,7 +1504,7 @@ private:
         const V3 result = sent * light * (pi * weight);
         if (largest(result) <= 0 || !lamp.shadow)
             return result;
-        return result * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
+        return result * clear(leaving(hit, way), way, hit.time, distance * 0.9999f, throughGlass);
     }
 
     template <typename Kind>
@@ -1350,7 +1530,7 @@ private:
                 const V3 sent = surface.value(v, frame.in(way), &density);
                 const V3 light = sent * m_around->table.at(way) * (trust(chance, density) / chance);
                 if (largest(light) > 0)
-                    sum += light * clear(leaving(hit, way), way, infinite, throughGlass);
+                    sum += light * clear(leaving(hit, way), way, hit.time, infinite, throughGlass);
             }
         }
         if (!m_glows.empty()) {
@@ -1358,23 +1538,34 @@ private:
             const GlowTriangle &triangle = m_glows[size_t(m_glowPicker.pick(which.x))];
             const Body &body = m_bodies[size_t(triangle.body)];
             const float s = std::sqrt(at.x);
-            const V3 target = triangle.a + triangle.ab * (s * (1 - at.y)) + triangle.ac * (s * at.y) - hit.start;
+            V3 point = triangle.a + triangle.ab * (s * (1 - at.y)) + triangle.ac * (s * at.y), normal = triangle.normal;
+            float density = triangle.density;
+            if (body.moves()) {
+                // Put where it is when the light gets here. The chance of the
+                // triangle is the same at every time, and is spread over as
+                // large a surface as it has then.
+                const MovedStance now = body.at(hit.time);
+                point = now.place + now.directed(point);
+                density /= std::max(1e-20f, now.grown(normal));
+                normal = now.turned(normal);
+            }
+            const V3 target = point - hit.start;
             const float d2 = dot(target, target), distance = std::sqrt(d2);
             if (distance > 0) {
                 const V3 way = target * (1 / distance);
-                const float leaning = std::abs(dot(way, triangle.normal));
-                float density = 0;
+                const float leaning = std::abs(dot(way, normal));
+                float sentOn = 0;
                 if (leaning > 1e-4f && hit.opensTo(way)) {
-                    const float chance = triangle.density * d2 / leaning;
-                    const V3 sent = surface.value(v, frame.in(way), &density);
+                    const float chance = density * d2 / leaning;
+                    const V3 sent = surface.value(v, frame.in(way), &sentOn);
                     V3 glow = body.glow;
-                    if (body.glowSteps > 0) {
+                    if (body.pictured) {
                         const QVector2D there = triangle.at + triangle.along * (s * (1 - at.y)) + triangle.up * (s * at.y);
                         glow *= body.image.at(there.x(), there.y());
                     }
-                    const V3 light = sent * glow * (trust(chance, density) / chance);
+                    const V3 light = sent * glow * (trust(chance, sentOn) / chance);
                     if (largest(light) > 0)
-                        sum += light * clear(leaving(hit, way), way, distance * 0.9999f, throughGlass);
+                        sum += light * clear(leaving(hit, way), way, hit.time, distance * 0.9999f, throughGlass);
                 }
             }
         }
@@ -1387,13 +1578,15 @@ private:
     static float byChance(float density, float other) { return density < 0 ? 1 : trust(density, other); }
 
     // Light that a path met by chance, once it left the scene.
-    V3 beyond(V3 way, float density) const {
+    V3 beyond(V3 way, float time, float density) const {
         V3 sum = m_around->table.dark() ? V3{} : m_around->table.at(way) * byChance(density, m_around->table.density(way));
         // Bent through glass, a sun is so small it would only leave specks.
-        if (density >= 0)
+        if (density >= 0) {
+            std::optional<Lamp> moved;
             for (const Lamp &lamp : m_lamps)
-                if (lamp.sun && dot(way, lamp.toward) >= sunCos)
+                if (lamp.sun && dot(way, lampAt(lamp, time, &moved).toward) >= sunCos)
                     sum += lamp.light * (pi / sunSolidAngle * trust(density, 1 / sunSolidAngle));
+        }
         return sum;
     }
 
@@ -1425,7 +1618,7 @@ private:
             const Sampler::Pair u = sampler.next();
             const float path = u.x < chance.x ? layers.path.x : u.x < chance.x + chance.y ? layers.path.y : layers.path.z;
             const float far = -std::log(1 - u.y) * path;
-            const Hit end = meet(origin, way, nullptr, in.body, far);
+            const Hit end = meet(origin, way, in.time, nullptr, in.body, far);
             const bool leaves = end.body >= 0;
             const float gone = leaves ? end.distance : far;
             V3 share{std::exp(-gone / layers.path.x), std::exp(-gone / layers.path.y), std::exp(-gone / layers.path.z)};
@@ -1452,14 +1645,15 @@ private:
             const float up = 1 - 2 * turned.x, round = std::sqrt(std::max(0.0f, 1 - up * up)), a = 2 * pi * turned.y;
             way = {round * std::cos(a), round * std::sin(a), up};
         }
-        if (const Hit end = meet(origin, way, nullptr, in.body); end.body >= 0)
+        if (const Hit end = meet(origin, way, in.time, nullptr, in.body); end.body >= 0)
             return out(end);
         // It slipped out through a crack: it comes out where it went in.
         *carried *= weight;
         return in;
     }
 
-    void follow(V3 origin, V3 way, Sampler &sampler, Pixel *pixel) const {
+    // All of a path is at one time: light is quicker than any shutter.
+    void follow(V3 origin, V3 way, float time, Sampler &sampler, Pixel *pixel) const {
         V3 sum, carried{1, 1, 1};
         float density = unfound;
         // The surface scattered from, for as long as the path only goes
@@ -1475,7 +1669,7 @@ private:
         int scattered = 0;
         for (int step = 0; step < 64; ++step) {
             const Hit past = hit;
-            hit = meet(origin, way, passing ? &past : nullptr);
+            hit = meet(origin, way, time, passing ? &past : nullptr);
             passing = false;
             // The eye's own sight of a light is kept within what a pixel can
             // show, so the edge of a lamp stays smooth; light found by a rare
@@ -1489,10 +1683,10 @@ private:
             // The eye doesn't see an area light itself, not through a window
             // either; what shines or bends shows it.
             if (m_panels && (!seeing || bent))
-                add(panelsAlong(origin, way, hit.body < 0 ? infinite : hit.distance, travelled, density), false);
+                add(panelsAlong(origin, way, time, hit.body < 0 ? infinite : hit.distance, travelled, density), false);
             if (hit.body < 0) {
                 if (step > 0) {
-                    add(beyond(way, density), false);
+                    add(beyond(way, time, density), false);
                 } else if (m_backdropShown) {
                     add(from(m_around->sharp(m_around->table.own(way))) * m_around->strength, true);
                     pixel->alpha += 1;
@@ -1512,7 +1706,7 @@ private:
             }
             if (glows) {
                 const float leaning = std::max(1e-4f, std::abs(dot(hit.flat, way))), far = travelled + hit.distance;
-                const float picked = m_bodies[size_t(hit.body)].glowDensityAt(hit.triangle, hit.u, hit.v);
+                const float picked = m_bodies[size_t(hit.body)].glowDensityAt(hit.triangle, hit.u, hit.v) / hit.grown;
                 add(hit.glow * byChance(density, picked * far * far / leaning), seeing);
             }
             const Frame frame(hit.normal);
@@ -1645,6 +1839,7 @@ private:
     std::vector<int> m_users;
     std::vector<std::shared_ptr<Form>> m_forms;
     std::vector<Lamp> m_lamps;
+    std::vector<Lamp::Step> m_lampSteps;
     std::vector<GlowTriangle> m_glows;
     Picker m_glowPicker;
     std::shared_ptr<const Around> m_around;
@@ -1656,9 +1851,10 @@ private:
     // What the picture's exposure multiplies light by, and how much brighter
     // or darker than usual the light is that it can show.
     float m_gain = 1, m_most = 1;
-    V3 m_eye, m_right, m_up, m_ahead;
+    bool m_moving = false; // Whether anything moves while the shutter is open.
+    Sight m_sight;
+    std::vector<Sight> m_sights; // At evenly spread times, where the eye moves.
     QRectF m_part{0, 0, 1, 1}; // Of the whole picture, what is drawn.
-    float m_halfWidth = 1, m_halfHeight = 1, m_lensRadius = 0, m_focus = 1;
 };
 
 // Light as the picture shows it: as it is up to 0.6, and above that eased

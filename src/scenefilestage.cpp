@@ -136,6 +136,8 @@ QJsonObject renderToJson(const RenderSettings &render) {
         json.insert("view", viewName(true));
     if (render.view.whiteBalance != PictureView::neutral)
         json.insert("whiteBalance", render.view.whiteBalance);
+    if (render.shutter != 0)
+        json.insert("shutter", render.shutter);
     if (!render.environment.key.isEmpty())
         json.insert("studioKey", render.environment.key);
     return json;
@@ -183,7 +185,8 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
         return true;
     };
     if (!number("exposure", -PictureView::maxExposure, PictureView::maxExposure, &render->view.exposure)
-        || !number("whiteBalance", PictureView::coolest, PictureView::warmest, &render->view.whiteBalance))
+        || !number("whiteBalance", PictureView::coolest, PictureView::warmest, &render->view.whiteBalance)
+        || !number("shutter", 0, RenderSettings::maxShutter, &render->shutter))
         return false;
     if (json.contains("view") && !viewFromName(json.value("view").toString(), &render->view.filmic)) {
         *field = "view";
