@@ -64,11 +64,11 @@ const char *const legs = R"([{'op': 'skeleton', 'mirror': true, 'bones': [
     {'name': 'Thigh.L', 'parent': 'Hips', 'head': [0.1, 1, 0], 'tail': [0.1, 0.55, 0.02]}]}])";
 
 // A square column with a ring of points every quarter of a unit, two long.
-QByteArray column() {
+QByteArray column(double width = 1, double height = 1) {
     QByteArray points, faces = "[3,2,1,0]";
     for (int ring = 0; ring <= 8; ++ring)
-        for (const char *corner : {"-0.5,%,0.5", "0.5,%,0.5", "0.5,%,-0.5", "-0.5,%,-0.5"})
-            points += (points.isEmpty() ? "[" : ",[") + QByteArray(corner).replace("%", QByteArray::number(ring / 8.0 - 0.5)) + "]";
+        for (const auto &[x, z] : {std::pair(-0.5, 0.5), std::pair(0.5, 0.5), std::pair(0.5, -0.5), std::pair(-0.5, -0.5)})
+            points += QString("%1[%2,%3,%4]").arg(points.isEmpty() ? "" : ",").arg(x * width).arg((ring / 8.0 - 0.5) * height).arg(z * width).toLatin1();
     for (int ring = 0; ring < 8; ++ring)
         for (int side = 0; side < 4; ++side) {
             const int a = 4 * ring + side, b = 4 * ring + (side + 1) % 4;
@@ -467,6 +467,33 @@ private slots:
         QCOMPARE(shownParts(straight).first().color, QColor("#ff0000"));
         QCOMPARE(shownParts(bent).size(), 1);
         QCOMPARE(shownParts(bent).first().color, QColor("#0000ff"));
+    }
+
+    // How an object is stretched is no part of how it bends: one scaled as an
+    // arm is bends as one made that long.
+    void bendsAlikeHoweverItIsScaled_data() {
+        QTest::addColumn<QString>("method");
+        QTest::newRow("linear") << "linear";
+        QTest::newRow("volume") << "volume";
+    }
+    void bendsAlikeHoweverItIsScaled() {
+        QFETCH(QString, method);
+        const auto bent = [&](bool made) {
+            Backend backend;
+            apply(backend, made ? QByteArray(arm).replace(column(), column(0.3, 2)).replace("'scale': [0.3, 2, 0.3]", "'scale': [1, 1, 1]") : arm);
+            apply(backend, "[{'op': 'skin', 'object': 'Arm', 'root': 'Upper', 'method': '" + method.toLatin1() + "'},"
+                           "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [70, 0, 20]}}]");
+            const SceneObject shown = named(shownScene(backend.storedObjects(), 21), "Arm");
+            QVector<QVector3D> points = evaluatedMesh(shown).vertices;
+            for (QVector3D &point : points)
+                point = objectTransform(shown).map(point);
+            return points;
+        };
+        const QVector<QVector3D> scaled = bent(false), made = bent(true);
+        QCOMPARE(scaled.size(), made.size());
+        QVERIFY((made.last() - QVector3D(0, 2, 0)).length() > 0.5f); // It did bend.
+        for (int i = 0; i < made.size(); ++i)
+            QVERIFY2(near(scaled[i], made[i], 1e-3f), qPrintable(QString("point %1 is off by %2").arg(i).arg((scaled[i] - made[i]).length())));
     }
 
     // Cut for good, a mesh still follows its bones.
