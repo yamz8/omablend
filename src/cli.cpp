@@ -45,7 +45,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "guide", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "guide", "import", "look", "match", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -65,6 +65,7 @@ QString usage() {
            "  diff <before> [<after>]      Say what is different between two versions of a scene\n"
            "  edit <scene>                 Change a scene by a list of operations, all or none\n"
            "  look <scene> <out.png>       Draw the scene from several sides in one image (needs a GPU)\n"
+           "  match <scene> <picture>      Say how far a scene is from a picture of what it should be\n"
            "  export <scene> <out>         Export as .obj (with its .mtl beside it), .glb, .usda, .usdz or .stl\n"
            "  import <in> <out.omablend>   Turn a glTF (.glb, .gltf), FBX, USD or OBJ file into a scene\n"
            "  pixel <shot.exr> <X,Y>...    Say what is at a pixel of a traced render made with --passes\n"
@@ -1458,6 +1459,8 @@ int runCli(const QStringList &arguments) {
         return editCommand(arguments);
     if (command == "look")
         return lookCommand(arguments);
+    if (command == "match")
+        return matchCommand(arguments);
     if (command == "export")
         return exportScene(arguments);
     if (command == "import")
