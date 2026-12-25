@@ -55,7 +55,7 @@
     "tops": {"node": "copy", "of": "drawer_top", "on": "tops_at"},
     "larges_at": {"node": "places", "count": "2 * drawn", "at": ["(floor(index / 2) + 0.5) * one - width / 2", "kick + large * (index % 2 + 0.5)", "face"]},
     "larges": {"node": "copy", "of": "drawer", "on": "larges_at"},
-    "above_high": {"node": "number", "value": "0.7"},
+    "above_high": {"node": "number", "value": 0.7},
     "above_low": {"node": "number", "value": "height + 0.52"},
     "above_deep": {"node": "number", "value": "min(0.36, depth * 0.62)"},
     "above_box": {"node": "cube", "size": ["width", "above_high", "above_deep - 0.021"], "at": [0, "above_low + above_high / 2", "(above_deep - 0.021 - depth) / 2"]},
