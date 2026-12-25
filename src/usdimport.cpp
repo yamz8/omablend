@@ -926,10 +926,13 @@ void Reader::takeAttributes(int prim, const QVector<QByteArray> &taken, qint64 p
         QVector<int> order;
         AttributeOn on = AttributeOn::Point;
         bool fits = false;
-        if (known != types.constEnd() && called != uvName && called != materialAttribute && called != "crease" && mesh->attributes.size() < mostAttributes
+        // What a scene file couldn't say would leave one that doesn't open again.
+        const bool named = !called.isEmpty() && !attributeNamed(*mesh, called);
+        if (known != types.constEnd() && named && called != uvName && called != materialAttribute && called != "crease" && mesh->attributes.size() < mostAttributes
             && !spread(prim, name, usdWidth(type), points, faces, corners, &values, &order, &on, &fits))
             return;
-        fits = fits && std::all_of(values.numbers.cbegin(), values.numbers.cend(), [](double part) { return std::abs(part) <= farthest; });
+        const double most = type == "int[]" ? mostWhole : farthest;
+        fits = fits && std::all_of(values.numbers.cbegin(), values.numbers.cend(), [most](double part) { return std::abs(part) <= most; });
         if (!fits) {
             if (m_left.primvars.size() < 200 && !m_left.primvars.contains(called))
                 m_left.primvars << called;

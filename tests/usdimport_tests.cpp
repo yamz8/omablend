@@ -16,6 +16,7 @@
 
 #include "attributes.h"
 #include "backend.h"
+#include "scenefile.h"
 #include "sceneops.h"
 #include "slower.h"
 #include "texcoords.h"
@@ -571,6 +572,29 @@ private slots:
         QVERIFY(!attributeNamed(model.objects[0].mesh, uvName));
         QVERIFY(!attributeNamed(model.objects[0].mesh, "wear"));
         QVERIFY2(says(model, "wear"), qPrintable(model.leftOut.join('\n')));
+    }
+
+    // Each was taken as it is, and the scene couldn't be opened once saved.
+    void primvarsASceneCannotSay_data() {
+        QTest::addColumn<QByteArray>("primvars");
+        QTest::addColumn<int>("kept");
+        const auto primvar = [](const QByteArray &type, const QByteArray &name, const QByteArray &values) {
+            return type + "[] primvars:" + name + " = [" + values + "] (interpolation = \"vertex\")\n";
+        };
+        const QByteArray name(60, 'n');
+        QTest::newRow("whole numbers a float can't hold") << primvar("int", "id", "0, 1, 2, 16777218") + primvar("int", "small", "0, 1, 2, -16777216") << 1;
+        QTest::newRow("names alike once cut") << primvar("float", name + "A", "1, 2, 3, 4") + primvar("float", name + "B", "5, 6, 7, 8") << 1;
+        QTest::newRow("no name") << primvar("float", "", "1, 2, 3, 4") << 0;
+    }
+    void primvarsASceneCannotSay() {
+        QFETCH(QByteArray, primvars);
+        const ObjImport model = import(upright + square("Wall", primvars));
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        QVector<SceneObject> again;
+        SceneError error;
+        QVERIFY2(sceneFromJson(sceneToJson(model.objects), &again, &error), qPrintable(error.args.join(' ')));
+        QTEST(int(model.objects.constFirst().mesh.attributes.size()), "kept");
+        QVERIFY(says(model, "Primvars"));
     }
 
     void transforms_data() {
