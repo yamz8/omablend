@@ -69,7 +69,8 @@ is one text file written whole.
 - **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, sculpting and
   remeshing from the command line (here), bevel, solidify, knife, bridge, brushes in the window.
 - **Motion:** a graph of the keys' curves, bones, skinning, inverse kinematics, shape keys,
-  constraints, rigid bodies (Jolt), then cloth, hair and particles.
+  constraints; rigid bodies and cloth that comes to rest are here; next, cloth that moves (it needs
+  shape keys), hair and particles.
 - **Exchange:** textures from and to glTF, FBX import, and USD export with lights,
   cameras and keys (here); reading USD, skins from glTF and FBX, `.blend` through an installed Blender.
 

@@ -391,7 +391,8 @@ void World::State::findContacts(double h) {
     for (Contact &c : contacts)
         for (auto it = std::lower_bound(before.begin(), before.end(), std::make_tuple(c.a, c.b, -1)); it != before.end() && std::get<0>(*it) == c.a && std::get<1>(*it) == c.b; ++it) {
             Contact &old = had[size_t(std::get<2>(*it))];
-            if (dot(old.normal, c.normal) < 0.9)
+            // Nor is a blow what holds it: carried over, it would throw it a second time.
+            if (old.struck || dot(old.normal, c.normal) < 0.9)
                 continue;
             const double near = 0.05 * things[size_t(c.a)].size;
             for (int i = 0; i < c.count; ++i) {
@@ -634,7 +635,8 @@ void World::State::step(double h) {
         for (int i = 0; i < c.count; ++i) {
             Point &p = c.points[i];
             p.closing = dot(a.v + cross(a.w, a.m * p.a) - b.v - cross(b.w, b.m * p.b), c.normal);
-            if (p.closing < -slow(h) && dot(a.x + a.m * p.a - b.x - b.m * p.b, c.normal) < -p.closing * h)
+            // Two steps ahead, as the speeds are gone over again once all have moved.
+            if (p.closing < -slow(h) && dot(a.x + a.m * p.a - b.x - b.m * p.b, c.normal) < -2 * p.closing * h)
                 c.struck = true, hardest = std::max(hardest, -p.closing);
         }
     }
