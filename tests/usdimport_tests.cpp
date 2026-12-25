@@ -9,6 +9,7 @@
 #include <QQuaternion>
 #include <QTemporaryDir>
 #include <QtEndian>
+#include <QElapsedTimer>
 #include <QtTest>
 #include <cmath>
 #include <functional>
@@ -16,6 +17,7 @@
 #include "attributes.h"
 #include "backend.h"
 #include "sceneops.h"
+#include "slower.h"
 #include "texcoords.h"
 #include "usdexport.h"
 #include "usdimport.h"
@@ -276,6 +278,205 @@ struct Crate {
         return out.made();
     }
 };
+// Files that keep to the format and are made to take all the time or memory
+// there is, each a few megabytes at most.
+namespace Hostile {
+using Make = QByteArray (*)();
+QByteArray many(int count, const std::function<QByteArray(int)> &one) {
+    QByteArray out;
+    for (int i = 0; i < count; ++i)
+        out += one(i);
+    return out;
+}
+// So many prims that each refer to one class.
+QByteArray users(const QByteArray &inside, int count = 19000, const QByteArray &meta = {}) {
+    return upright + "class \"K\" (" + meta + ") {\n" + inside + "\n}\n"
+        + many(count, [](int i) { return "def \"p" + QByteArray::number(i) + "\" (references = </K>) {}\n"; }) + square("Tile");
+}
+QByteArray prim(const QByteArray &meta, const QByteArray &inside = {}) { return upright + "def \"P\" (\n" + meta + ") {\n" + inside + "}\n" + square("Tile"); }
+QByteArray one(const QByteArray &type, const QByteArray &name, const QByteArray &value) { return type + ' ' + name + " = " + value + '\n'; }
+
+QByteArray joinedReferences() {
+    return prim(many(200000, [](int) { return QByteArray("prepend references = </K>\n"); }));
+}
+QByteArray differentReferences() {
+    return prim("references = [" + many(300000, [](int i) { return "</a" + QByteArray::number(i) + ">,"; }) + "]\n");
+}
+QByteArray missingFiles() {
+    return prim("references = [" + many(300000, [](int i) { return "@./a" + QByteArray::number(i) + ".usda@,"; }) + "]\n");
+}
+QByteArray joinedTargets() {
+    return prim({}, many(300000, [](int) { return QByteArray("prepend rel to = </K>\n"); }));
+}
+QByteArray variantSets() {
+    return prim({}, many(200000, [](int i) { return "variantSet \"" + QByteArray::number(i) + "\" = { }\n"; }));
+}
+QByteArray deepNowhere() {
+    const QByteArray deep = QByteArray("/abc").repeated(990);
+    return prim("references = [" + many(4000, [&](int i) { return "</n" + QByteArray::number(i) + deep + ">,"; }) + "]\n");
+}
+QByteArray stepsUp() { return prim("references = <" + QByteArray("../").repeated(3000000) + "K>\n"); }
+QByteArray longParent() {
+    return upright + "class \"K\" {}\ndef \"" + QByteArray(2000000, 'a') + "\" {\n"
+        + many(19000, [](int i) { return "def \"p" + QByteArray::number(i) + "\" (references = </K>) {}\n"; }) + "}\n" + square("Tile");
+}
+QByteArray longDisplayName() { return users({}, 19000, "displayName = \"" + QByteArray(5000000, 'a') + "\""); }
+QByteArray longString() { return users(one("string", "userProperties:blender:object_name", '"' + QByteArray(5000000, 'a') + '"') + square("In")); }
+QByteArray longType() { return users("def " + QByteArray(5000000, 'a') + " \"In\" {}\n"); }
+QByteArray longChild() { return users("def \"" + QByteArray(5000000, 'a') + "\" {}\n"); }
+QByteArray properties() {
+    return users(many(10000, [](int i) { return one("int", "a" + QByteArray::number(i), "1"); }));
+}
+QByteArray targets() {
+    return users(one("rel", "material:binding", "[" + many(300000, [](int i) { return "</a" + QByteArray::number(i) + ">,"; }) + "]"));
+}
+QByteArray transforms() {
+    return users(one("double3", "xformOp:translate", "(0, 0, 0)")
+                 + one("uniform token[]", "xformOpOrder", "[" + QByteArray("\"xformOp:translate\",").repeated(1000) + "]"), 100000);
+}
+QByteArray zigzag() {
+    QByteArray in;
+    for (int i = 0; i < 9999; ++i)
+        in += QByteArray::number(i) + ": (" + QByteArray::number(i % 2 ? 10 - i / 2000.0 : 0) + ", 0, 0),";
+    return users(one("double3", "xformOp:translate.timeSamples", "{" + in + "}") + one("uniform token[]", "xformOpOrder", "[\"xformOp:translate\"]") + square("In"), 180);
+}
+// One mesh of parts, each with an image laid by a primvar of its own.
+QByteArray coordinates() {
+    constexpr int faces = 300000, parts = 1000;
+    QByteArray materials, subsets, primvars;
+    for (int i = 0; i < parts; ++i) {
+        const QByteArray n = QByteArray::number(i);
+        materials += "def Material \"m" + n + "\" { token outputs:surface.connect = </m" + n + "/S.outputs:surface>\n"
+            "def Shader \"S\" { uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor.connect = </m" + n + "/I.outputs:rgb> }\n"
+            "def Shader \"I\" { uniform token info:id = \"UsdUVTexture\"\n asset inputs:file = @p.png@\n float2 inputs:st.connect = </m" + n + "/R.outputs:result> }\n"
+            "def Shader \"R\" { uniform token info:id = \"UsdPrimvarReader_float2\"\n string inputs:varname = \"u" + n + "\" } }\n";
+        subsets += "def GeomSubset \"s" + n + "\" { int[] indices = [" + n + "]\n rel material:binding = </m" + n + "> }\n";
+        primvars += "texCoord2f[] primvars:u" + n + " = [(0, 0)] (interpolation = \"constant\")\n";
+    }
+    const QByteArray mesh = "def Mesh \"Big\" {\n int[] faceVertexCounts = [" + QByteArray("3,").repeated(faces) + "]\n int[] faceVertexIndices = ["
+        + QByteArray("0,1,2,").repeated(faces) + "]\n point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n" + primvars + subsets + "}\n";
+    return package({{"a.usda", upright + materials + mesh}, {"p.png", png(Qt::blue)}});
+}
+// A package whose files are all the same piece of it.
+QByteArray samePiece() {
+    constexpr int count = 3000;
+    const QByteArray big = "#usda 1.0\n" + QByteArray("# nothing\n").repeated(500000);
+    const QByteArray root = prim("references = [" + many(count, [](int i) { return "@f" + QByteArray::number(i) + ".usda@,"; }) + "]\n");
+    const auto head = [](const QByteArray &name, const QByteArray &data) {
+        return QByteArray(4, '\0') + bytes<quint32>(0) + bytes<quint32>(quint32(data.size())) + bytes<quint32>(quint32(data.size())) + bytes<quint16>(quint16(name.size()));
+    };
+    QByteArray out, list;
+    const auto entry = [&](const QByteArray &name, const QByteArray &data, quint32 at) {
+        list += QByteArray("PK\1\2\12\0\12\0\0\0\0\0", 12) + head(name, data) + QByteArray(12, '\0') + bytes(at) + name;
+    };
+    const auto store = [&](const QByteArray &data) {
+        const quint32 at = quint32(out.size());
+        out += QByteArray("PK\3\4\12\0\0\0\0\0", 10) + head({}, data) + bytes<quint16>(0) + data;
+        return at;
+    };
+    entry("root.usda", root, store(root));
+    const quint32 at = store(big);
+    for (int i = 0; i < count; ++i)
+        entry("f" + QByteArray::number(i) + ".usda", big, at);
+    const quint32 end = quint32(out.size());
+    return out + list + QByteArray("PK\5\6\0\0\0\0", 8) + bytes<quint16>(count + 1) + bytes<quint16>(count + 1) + bytes<quint32>(quint32(list.size())) + bytes(end) + bytes<quint16>(0);
+}
+QByteArray subLayers() {
+    constexpr int count = 90;
+    QVector<QPair<QByteArray, QByteArray>> files;
+    const auto name = [](int i) { return "l" + QByteArray::number(i) + ".usda"; };
+    files << qMakePair(QByteArray("root.usda"), prim("references = [" + many(count, [&](int i) { return '@' + name(i) + "@</P>,"; }) + "]\n"));
+    for (int i = 0; i < count; ++i)
+        files << qMakePair(name(i), "#usda 1.0\n(\n subLayers = [" + ('@' + name(std::min(i + 1, count - 1)) + "@,").repeated(5000) + "]\n)\ndef \"P\" {}\n");
+    return package(files);
+}
+
+// The same of crates, where what is said often is there once.
+Crate crate() {
+    Crate made;
+    made.specs << Crate::Spec{"/", Crate::Root, {{"metersPerUnit", made.put(9, bytes(1.0))}, {"upAxis", made.word("Y")}}};
+    return made;
+}
+QPair<QByteArray, quint64> isDef() { return {"specifier", Crate::rep(42, 0, Crate::inlined)}; }
+QByteArray sameLongFile() {
+    Crate made = crate();
+    made.strings << made.token(QByteArray(1000000, 'a'));
+    const QByteArray arc = bytes<quint32>(0) + bytes<quint32>(0) + bytes(0.0) + bytes(1.0) + bytes<quint64>(0);
+    made.specs << Crate::Spec{"/P", Crate::Prim, {isDef(), {"references", made.put(35, '\2' + bytes<quint64>(600000) + arc.repeated(600000))}}};
+    return made.made();
+}
+QByteArray notes() {
+    Crate made = crate();
+    made.strings << made.token("a.usda");
+    constexpr int count = 1000000;
+    const QByteArray arc = bytes<quint32>(0) + bytes<quint32>(0) + bytes(0.0) + bytes(1.0) + bytes<quint64>(count)
+        + (bytes<quint32>(0) + bytes<qint64>(8) + bytes<quint64>(0)).repeated(count);
+    const quint64 list = made.put(35, '\2' + bytes<quint64>(1) + arc);
+    for (int i = 0; i < 3000; ++i)
+        made.specs << Crate::Spec{"/p" + QByteArray::number(i), Crate::Prim, {isDef(), {"references", list}}};
+    return made.made();
+}
+QByteArray childNames() {
+    Crate made = crate();
+    constexpr int count = 1000000;
+    const quint64 list = made.put(41, bytes<quint64>(count) + bytes<quint32>(0).repeated(count));
+    for (int i = 0; i < 120; ++i)
+        made.specs << Crate::Spec{"/p" + QByteArray::number(i), Crate::Prim, {isDef(), {"primChildren", list}}};
+    return made.made();
+}
+QByteArray emptyTokens() {
+    Crate made = crate();
+    for (const Crate::Spec &spec : std::as_const(made.specs))
+        for (const auto &[name, value] : spec.fields)
+            made.token(name);
+    made.tokens += QVector<QByteArray>(3900000);
+    const QByteArray one = made.made();
+    QVector<QPair<QByteArray, QByteArray>> files{{"root.usda", prim("references = [" + many(24, [](int i) { return '@' + QByteArray::number(i) + ".usdc@</P>,"; }) + "]\n")}};
+    for (int i = 0; i < 24; ++i)
+        files << qMakePair(QByteArray::number(i) + ".usdc", one);
+    return package(files);
+}
+// Whole numbers that go up by one take a quarter of a byte before they are
+// packed, and next to nothing after.
+quint64 counting(Crate *made, quint64 count) {
+    const QByteArray data = Crate::packed(bytes<qint32>(1) + QByteArray(qsizetype((count + 3) / 4), '\0'));
+    return made->put(3, bytes<quint64>(count) + Crate::sized(data), Crate::array | Crate::small);
+}
+QByteArray holes() {
+    Crate made = crate();
+    made.specs << Crate::Spec{"/P", Crate::Prim, {isDef(), {"typeName", made.word("Mesh")}}};
+    made.specs << Crate::Spec{"/P.points", Crate::Attribute, {{"typeName", made.word("point3f[]")}, {"default", made.vectors({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}})}}};
+    made.specs << Crate::Spec{"/P.faceVertexCounts", Crate::Attribute, {{"typeName", made.word("int[]")}, {"default", made.wholes({3})}}};
+    made.specs << Crate::Spec{"/P.faceVertexIndices", Crate::Attribute, {{"typeName", made.word("int[]")}, {"default", made.wholes({0, 1, 2})}}};
+    made.specs << Crate::Spec{"/P.holeIndices", Crate::Attribute, {{"typeName", made.word("int[]")}, {"default", counting(&made, 90000000)}}};
+    return made.made();
+}
+QByteArray unseen() {
+    Crate made = crate();
+    made.specs << Crate::Spec{"/P", Crate::Prim, {isDef(), {"typeName", made.word("PointInstancer")}}};
+    made.specs << Crate::Spec{"/P.invisibleIds", Crate::Attribute, {{"typeName", made.word("int64[]")}, {"default", counting(&made, 90000000)}}};
+    return made.made();
+}
+QByteArray variantsInPath() {
+    Crate made = crate();
+    const QByteArray deep = "/P" + QByteArray("/{a=b}").repeated(900);
+    made.specs << Crate::Spec{"/P", Crate::Prim, {isDef()}};
+    // Of which the paths come in the order of how deep they are.
+    constexpr int count = 5000000;
+    made.specs << Crate::Spec{"/P.to", Crate::Relationship, {{"targetPaths", made.put(34, '\2' + bytes<quint64>(count) + bytes<quint32>(902).repeated(count))}}};
+    made.specs.insert(1, Crate::Spec{deep, 0, {}});
+    return made.made();
+}
+} // namespace Hostile
+
+qint64 peakMb() {
+    QFile status("/proc/self/status");
+    if (status.open(QIODevice::ReadOnly))
+        for (const QByteArray &line : status.readAll().split('\n'))
+            if (line.startsWith("VmHWM"))
+                return line.mid(6).simplified().split(' ').first().toLongLong() / 1024;
+    return 0;
+}
 } // namespace
 
 class UsdImportTests : public QObject {
@@ -682,6 +883,55 @@ private slots:
             QVERIFY(!model.ok());
             QVERIFY2(whyOf(model).contains("more than Omablend imports"), qPrintable(whyOf(model)));
         }
+    }
+
+    // Whatever it is made for, a file is read or refused soon, and without
+    // taking the memory of the computer.
+    void hostile_data() {
+        QTest::addColumn<Hostile::Make>("make");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("joinedReferences") << &Hostile::joinedReferences << "scene.usda";
+        QTest::newRow("differentReferences") << &Hostile::differentReferences << "scene.usda";
+        QTest::newRow("missingFiles") << &Hostile::missingFiles << "scene.usda";
+        QTest::newRow("joinedTargets") << &Hostile::joinedTargets << "scene.usda";
+        QTest::newRow("variantSets") << &Hostile::variantSets << "scene.usda";
+        QTest::newRow("deepNowhere") << &Hostile::deepNowhere << "scene.usda";
+        QTest::newRow("stepsUp") << &Hostile::stepsUp << "scene.usda";
+        QTest::newRow("longParent") << &Hostile::longParent << "scene.usda";
+        QTest::newRow("longDisplayName") << &Hostile::longDisplayName << "scene.usda";
+        QTest::newRow("longString") << &Hostile::longString << "scene.usda";
+        QTest::newRow("longType") << &Hostile::longType << "scene.usda";
+        QTest::newRow("longChild") << &Hostile::longChild << "scene.usda";
+        QTest::newRow("properties") << &Hostile::properties << "scene.usda";
+        QTest::newRow("targets") << &Hostile::targets << "scene.usda";
+        QTest::newRow("transforms") << &Hostile::transforms << "scene.usda";
+        QTest::newRow("zigzag") << &Hostile::zigzag << "scene.usda";
+        QTest::newRow("coordinates") << &Hostile::coordinates << "scene.usdz";
+        QTest::newRow("samePiece") << &Hostile::samePiece << "scene.usdz";
+        QTest::newRow("subLayers") << &Hostile::subLayers << "scene.usdz";
+        QTest::newRow("sameLongFile") << &Hostile::sameLongFile << "scene.usdc";
+        QTest::newRow("notes") << &Hostile::notes << "scene.usdc";
+        QTest::newRow("childNames") << &Hostile::childNames << "scene.usdc";
+        QTest::newRow("emptyTokens") << &Hostile::emptyTokens << "scene.usdz";
+        QTest::newRow("holes") << &Hostile::holes << "scene.usdc";
+        QTest::newRow("unseen") << &Hostile::unseen << "scene.usdc";
+        QTest::newRow("variantsInPath") << &Hostile::variantsInPath << "scene.usdc";
+    }
+    void hostile() {
+        QFETCH(Hostile::Make, make);
+        QFETCH(QString, name);
+        const QString path = write(make(), name);
+        QFile forget("/proc/self/clear_refs");
+        if (forget.open(QIODevice::WriteOnly))
+            forget.write("5"), forget.close();
+        const qint64 before = peakMb();
+        QElapsedTimer timer;
+        timer.start();
+        const ObjImport model = readUsd(path);
+        const qint64 took = timer.elapsed(), grown = peakMb() - before;
+        qInfo("%lld ms, %lld MB, a file of %lld KB: %s", took, grown, QFileInfo(path).size() / 1024, model.ok() ? "read" : qPrintable(whyOf(model).right(90)));
+        QVERIFY2(took < 20000 * slower, qPrintable(QString::number(took)));
+        QVERIFY2(grown < 1300 * (slower > 1 ? 3 : 1), qPrintable(QString::number(grown)));
     }
 
     void thereAndBack_data() {

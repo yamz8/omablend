@@ -22,6 +22,11 @@
 
 // What all the layers of one scene may come to together.
 struct UsdMeter {
+    // What a word or a path costs beside a number, and an item of a list that
+    // stands for something to go and look up. Each takes some 60 bytes or more
+    // to hold, where a file can say it in two or four.
+    static constexpr qint64 word = 8, arc = 4, target = 16;
+
     qint64 prims = 200 * 1000;
     qint64 properties = 2000 * 1000;
     // Numbers and words unpacked from values.

@@ -12,6 +12,8 @@ constexpr int maxLayers = 5000;
 constexpr int maxArcDepth = 64;
 constexpr int maxGroups = 5000;
 constexpr int mostMissing = 200;
+// As much of a name as is kept, in bytes.
+constexpr int longestName = 1000;
 
 bool isUnder(const QByteArray &path, const QByteArray &above) {
     return above == "/" || path == above || (path.startsWith(above) && path.size() > above.size() && path[above.size()] == '/');
@@ -47,11 +49,12 @@ QByteArray wholePath(const QByteArray &path, const QByteArray &from) {
     if (path.startsWith('/'))
         return path;
     QByteArray at = from;
-    QByteArray rest = path;
-    while (rest.startsWith("..")) {
-        at = parentPath(at);
-        rest = rest.mid(rest.startsWith("../") ? 3 : 2);
-    }
+    const char *text = path.constData(); // Which ends in a nought.
+    qsizetype gone = 0;
+    for (; text[gone] == '.' && text[gone + 1] == '.'; gone += text[gone + 2] == '/' ? 3 : 2)
+        if (at != "/")
+            at = parentPath(at);
+    const QByteArray rest = path.mid(gone);
     if (rest.isEmpty())
         return at;
     return rest.startsWith('.') ? at + rest : (at == "/" ? QByteArray() : at) + '/' + rest;
@@ -80,7 +83,7 @@ bool UsdScene::unpack(const QByteArray &bytes, Package *out, QString *why) {
         return false;
     }
     const qint64 count = half(end + 10);
-    qint64 at = word(end + 16);
+    qint64 at = word(end + 16), all = 0;
     for (qint64 i = 0; i < count; ++i) {
         if (at + 46 > bytes.size() || word(at) != 0x02014b50)
             return broken();
@@ -94,6 +97,9 @@ bool UsdScene::unpack(const QByteArray &bytes, Package *out, QString *why) {
         }
         const qint64 data = header + 30 + half(header + 26) + half(header + 28);
         if (data > bytes.size() || size > bytes.size() - data)
+            return broken();
+        // Files that are all the same piece of it would be read one by one.
+        if ((all += size) > bytes.size())
             return broken();
         const QString called = QDir::cleanPath(QString::fromUtf8(bytes.constData() + at + 46, name));
         if (!out->files.contains(called) && !bytes.mid(at + 46, name).endsWith('/')) {
@@ -291,6 +297,8 @@ int UsdScene::stackOf(int layer) {
         std::vector<Use> next;
         const QVector<UsdSubLayer> under = m_layers[size_t(use.layer)].layer->subLayers;
         for (const UsdSubLayer &one : under) {
+            if (!spend(4 + one.file.size() / 64))
+                break;
             Place place;
             QString why;
             int at = -1;
@@ -342,7 +350,7 @@ bool UsdScene::open(const QString &path) {
 // What the same layers say of the prim of this name in theirs.
 std::vector<UsdScene::Source> UsdScene::below(const std::vector<Source> &sources, const QByteArray &name) {
     std::vector<Source> out;
-    if (!spend(1 + qint64(sources.size()) / 8))
+    if (!spend((1 + qint64(sources.size()) / 8) * (1 + name.size() / 128)))
         return out;
     for (const Source &source : sources) {
         const int at = m_layers[size_t(source.layer)].layer->specs[size_t(source.spec)].childNamed.value(name, -1);
@@ -365,7 +373,12 @@ void UsdScene::flatten(const std::vector<Group> &groups, const std::vector<int> 
 }
 
 void UsdScene::addArc(std::vector<Group> *groups, int owner, const Source &by, Group::Kind kind, const UsdArc &arc) {
-    const Group from = (*groups)[size_t(owner)];
+    // Kept, as more groups move those there are.
+    const QByteArray within = (*groups)[size_t(owner)].path;
+    const int depth = (*groups)[size_t(owner)].depth;
+    // Finding a file asks the disk for it.
+    if (!spend((arc.file.isEmpty() ? 0 : 16) + (arc.file.size() + arc.prim.size()) / 64))
+        return;
     const QByteArray called = arc.file.isEmpty() ? '<' + arc.prim + '>' : arc.file;
     int stack = by.stack;
     QByteArray target = plainPath(arc.prim);
@@ -392,8 +405,8 @@ void UsdScene::addArc(std::vector<Group> *groups, int owner, const Source &by, G
         if (!target.startsWith('/'))
             target.prepend('/');
     }
-    target = wholePath(target, from.path);
-    bool loops = from.depth >= maxArcDepth || groups->size() >= size_t(maxGroups);
+    target = wholePath(target, within);
+    bool loops = depth >= maxArcDepth || groups->size() >= size_t(maxGroups);
     for (int at = owner; at >= 0 && !loops; at = (*groups)[size_t(at)].owner) {
         const Group &above = (*groups)[size_t(at)];
         loops = above.stack == stack && isUnder(above.path, target);
@@ -414,7 +427,7 @@ void UsdScene::addArc(std::vector<Group> *groups, int owner, const Source &by, G
     if (!spend(qint64(found.size())))
         return;
     const double speed = arc.file.isEmpty() ? 1 : speedOf(by.layer) / speedOf(root);
-    m_maps.push_back({target, from.path, arc.file.isEmpty(), by.offset + by.scale * arc.offset, by.scale * arc.scale * speed, by.map});
+    m_maps.push_back({target, within, arc.file.isEmpty(), by.offset + by.scale * arc.offset, by.scale * arc.scale * speed, by.map});
     const int outer = int(m_maps.size()) - 1;
     // What they are said by goes on through this one. They are few.
     QHash<int, int> remade{{-1, outer}};
@@ -441,9 +454,9 @@ void UsdScene::addArc(std::vector<Group> *groups, int owner, const Source &by, G
             return;
         made.kind = kind;
         made.owner = owner;
-        made.depth = from.depth + 1;
+        made.depth = depth + 1;
         made.stack = made.sources.front().stack;
-        made.path = m_layers[size_t(made.sources.front().layer)].layer->pathOf(made.sources.front().spec);
+        made.path = layerPath(made.sources.front());
         // After those of its own strength, before weaker ones.
         std::vector<int> &under = (*groups)[size_t(owner)].under;
         auto at = under.begin();
@@ -487,7 +500,7 @@ bool UsdScene::expand(std::vector<Source> *sources) {
         if (groups.empty() || groups.back().sources.back().group != source.group) {
             Group own;
             own.stack = source.stack;
-            own.path = m_layers[size_t(source.layer)].layer->pathOf(source.spec);
+            own.path = layerPath(source);
             roots.push_back(int(groups.size()));
             groups.push_back(own);
         }
@@ -504,12 +517,14 @@ bool UsdScene::expand(std::vector<Source> *sources) {
                 for (const Source &source : own) {
                     const auto &here = specOf(source).*edit;
                     for (const auto &item : here.items) {
-                        // Each is held against all those before it.
-                        if (!spend(1 + (met.size() + removed.size()) / 8))
+                        // Each is held against all those before it, letter by
+                        // letter where they are of one length.
+                        const UsdArc arc = arcOf(item);
+                        if (!spend(1 + (met.size() + removed.size()) / 8 + (arc.file.size() + arc.prim.size()) / 64))
                             return;
                         if (!removed.contains(item) && !met.contains(item)) {
                             met << item;
-                            addArc(&groups, int(done), source, kind, arcOf(item));
+                            addArc(&groups, int(done), source, kind, arc);
                         }
                         if (!error.isEmpty())
                             return;
@@ -539,7 +554,7 @@ bool UsdScene::expand(std::vector<Source> *sources) {
                     if (!sets.contains(set) && !groups[g].chosen.contains(set))
                         sets << set;
             for (const QByteArray &set : std::as_const(sets)) {
-                if (!spend(1 + qint64(flat.size()) / 8))
+                if (!spend(1 + qint64(flat.size() + size_t(sets.size())) / 8))
                     return false;
                 QByteArray choice;
                 for (const Source &source : flat)
@@ -589,6 +604,8 @@ const std::vector<UsdScene::Source> *UsdScene::composed(int stack, const QByteAr
     QVector<QByteArray> steps;
     for (QByteArray at = path; !m_composed.contains({stack, at}); at = parentPath(at)) {
         steps << at;
+        if (!spend(1 + at.size() / 64))
+            return nullptr;
         if (at == "/")
             break;
         if (steps.size() > maxUsdDepth)
@@ -619,6 +636,9 @@ const std::vector<UsdScene::Source> *UsdScene::composed(int stack, const QByteAr
                 return nullptr;
         }
         m_composed.insert(key, made);
+        // What isn't there has nothing in it, however far down is asked for.
+        if (made->empty())
+            return &none;
     }
     return m_composed.value({stack, path}).get();
 }
@@ -643,10 +663,11 @@ int UsdScene::make(int parent, const QByteArray &name) {
     signed char active = -1;
     QByteArray shown;
     bool isSaid = false;
+    // One word as long as the file may be the type or the name of every prim.
     for (const Source &source : made.sources) {
         const UsdSpec &spec = m_layers[size_t(source.layer)].layer->specs[size_t(source.spec)];
         if (made.type.isEmpty())
-            made.type = spec.type;
+            made.type = spec.type.left(longestName);
         if (active < 0)
             active = spec.active;
         if (shown.isEmpty())
@@ -659,7 +680,7 @@ int UsdScene::make(int parent, const QByteArray &name) {
         hasClips = hasClips || spec.clips;
     }
     made.isActive = active != 0;
-    made.displayName = QString::fromUtf8(shown);
+    made.displayName = QString::fromUtf8(shown.left(longestName));
     if (m_prims.size() > 400 * 1000) {
         refuse("its references bring more prims than Omablend imports.");
         return -1;
@@ -698,6 +719,8 @@ const QVector<int> *UsdScene::childrenOf(int at) {
 }
 
 int UsdScene::find(const QByteArray &path) {
+    if (!spend(path.size() / 64))
+        return -1;
     int at = top;
     for (const QByteArray &name : path.mid(1).split('/')) {
         if (name.isEmpty())
@@ -766,20 +789,40 @@ bool UsdScene::isSpline(int at, const QByteArray &name) const {
     return false;
 }
 
-QVector<QByteArray> UsdScene::propertiesOf(int at) const {
+QVector<QByteArray> UsdScene::propertiesOf(int at) {
+    // Asked for several times in a row for one prim.
+    if (at == m_listed)
+        return m_list;
     QVector<QByteArray> out;
-    QSet<QByteArray> met;
+    qint64 letters = 0;
     for (const Source &source : m_prims[size_t(at)].sources) {
         const auto &properties = m_layers[size_t(source.layer)].layer->specs[size_t(source.spec)].properties;
-        for (auto one = properties.constBegin(); one != properties.constEnd(); ++one)
-            if (!met.contains(one.key())) {
-                met.insert(one.key());
-                out << one.key();
-            }
+        // Each is sorted here, and then looked up a few times by who asks.
+        if (!spend(3 * properties.size()))
+            return {};
+        for (auto one = properties.constBegin(); one != properties.constEnd(); ++one) {
+            letters += one.key().size();
+            out << one.key();
+        }
     }
+    if (!spend(letters / 256))
+        return {};
     // As a hash has them in another order each time.
     std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    m_listed = at;
+    m_list = out;
     return out;
+}
+
+bool UsdScene::samplesOf(UsdLayer &layer, const UsdProperty &property) {
+    if (m_sampled == &property)
+        return m_meter.takeValues(4 * m_times.size()) || refuse(m_meter.exceeded);
+    m_sampled = nullptr;
+    if (!layer.readSamples(property.samples, &m_times, &m_raws))
+        return refuse(layer.error);
+    m_sampled = &property;
+    return true;
 }
 
 bool UsdScene::value(int at, const QByteArray &name, UsdValue *out) {
@@ -791,13 +834,11 @@ bool UsdScene::value(int at, const QByteArray &name, UsdValue *out) {
     UsdLayer &layer = *m_layers[size_t(from->layer)].layer;
     UsdRaw raw = found->value;
     if (!raw.given) {
-        QVector<double> times;
-        QVector<UsdRaw> raws;
-        if (!layer.readSamples(found->samples, &times, &raws))
-            return refuse(layer.error);
-        if (raws.isEmpty())
+        if (!samplesOf(layer, *found))
+            return false;
+        if (m_raws.isEmpty())
             return true;
-        raw = raws.first();
+        raw = m_raws.constFirst();
     }
     return layer.read(raw, found->type, out) || refuse(layer.error);
 }
@@ -825,8 +866,9 @@ bool UsdScene::samples(int at, const QByteArray &name, Samples *out) {
     if (!found || !found->samples.given)
         return true;
     UsdLayer &layer = *m_layers[size_t(from->layer)].layer;
-    if (!layer.readSamples(found->samples, &out->times, &out->raws))
-        return refuse(layer.error);
+    if (!samplesOf(layer, *found))
+        return false;
+    out->times = m_times, out->raws = m_raws;
     out->layer = from->layer;
     out->type = found->type;
     for (double &time : out->times) {
@@ -846,8 +888,8 @@ bool UsdScene::sampleAt(const Samples &samples, qsizetype at, UsdValue *out) {
     return layer.read(samples.raws[at], samples.type, out) || refuse(layer.error);
 }
 
-QByteArray UsdScene::mapped(const Source &source, QByteArray path) const {
-    path = wholePath(plainPath(path), m_layers[size_t(source.layer)].layer->pathOf(source.spec));
+QByteArray UsdScene::mapped(const Source &source, const QByteArray &from, QByteArray path) const {
+    path = wholePath(plainPath(path), from);
     qsizetype dot = path.indexOf('.', path.lastIndexOf('/') + 1);
     const QByteArray property = dot < 0 ? QByteArray() : path.mid(dot);
     if (dot >= 0)
@@ -862,13 +904,19 @@ QByteArray UsdScene::mapped(const Source &source, QByteArray path) const {
     return path + property;
 }
 
-QVector<QByteArray> UsdScene::targets(int at, const QByteArray &name) const {
+QVector<QByteArray> UsdScene::targets(int at, const QByteArray &name) {
     QVector<QByteArray> out;
     const Source *from = nullptr;
-    if (const UsdProperty *found = property(at, name, Targets, &from))
-        for (const QByteArray &target : found->targets)
-            if (const QByteArray path = mapped(*from, target); !path.isEmpty())
-                out << path;
+    const UsdProperty *found = property(at, name, Targets, &from);
+    if (!found)
+        return out;
+    const QByteArray within = layerPath(*from);
+    for (const QByteArray &target : found->targets) {
+        if (!spend(1 + (target.size() + within.size()) / 64))
+            return {};
+        if (const QByteArray path = mapped(*from, within, target); !path.isEmpty())
+            out << path;
+    }
     return out;
 }
 
