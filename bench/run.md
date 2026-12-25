@@ -7,7 +7,8 @@ on two surfaces with the same model and settings, summarised together.
 ## Omablend against Blender
 
 The comparison that answers "is an agent better off with Omablend than with
-Blender?". Not run yet. Two arms: `tools` (below) and `blender`, whose agent
+Blender?". Run once on 25 December 2026, one run a task: both arms average 99
+(`results/2026-12-25-blender-1.jsonl`). Two arms: `tools` (below) and `blender`, whose agent
 gets the same task in Blender's axes, Blender 5.3 behind a wrapper that only
 runs it in the background, and no guide.
 
