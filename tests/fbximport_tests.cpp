@@ -210,11 +210,16 @@ private:
             fbx.connect(id, of, what);
             fbx.connect(id + 1, id, channel);
         };
+        // The one that moves the most isn't the first, and one is of another thing.
+        stack(52, "Other");
+        curve(64, 53, 12, "Lcl Rotation", "d|X", "0,10");
         stack(50, "Bend");
         curve(60, 51, 12, "Lcl Rotation", "d|X", "0,90");
         curve(62, 51, 44, "DeformPercent", "d|DeformPercent", "0,50");
-        stack(52, "Other");
-        curve(64, 53, 12, "Lcl Rotation", "d|X", "0,10");
+        fbx.node(14, "Crate", "Mesh", 0);
+        fbx.square(24, 14);
+        stack(54, "Slide");
+        curve(66, 55, 14, "Lcl Translation", "d|X", "0,3");
         return fbx;
     }
 
@@ -705,7 +710,7 @@ private slots:
     void bonesShapesAndMotion() {
         const ObjImport model = import(figure());
         QVERIFY2(model.ok(), qPrintable(model.error.args.join(' ')));
-        QCOMPARE(model.objects.size(), 4);
+        QCOMPARE(model.objects.size(), 5);
         const auto row = [&](const QString &name) {
             for (int i = 0; i < model.objects.size(); ++i)
                 if (model.objects[i].name == name)
@@ -725,7 +730,8 @@ private slots:
         QCOMPARE(body.mesh.shapes[0].name, QString("Smile"));
         QVERIFY(model.keyed);
         QCOMPARE(model.timing.last, model.timing.fps + 1);
-        QVERIFY(says(model, "Other"));
+        QVERIFY(says(model, "Other") && says(model, "\"Bend\" came in") && !says(model, "Slide"));
+        QVERIFY(near(shownScene(model.objects, model.timing.last)[row("Crate")].position, {3, 0, 0}, 1e-3f));
         const auto points = [&](double frame) {
             const SceneObject shown = shownScene(model.objects, frame)[row("Body")];
             QVector<QVector3D> out;

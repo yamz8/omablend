@@ -423,8 +423,9 @@ bool Reader::readMotion() {
                 const QString what = text(prop.prop_name);
                 const bool node = prop.element->type == UFBX_ELEMENT_NODE && what.startsWith("Lcl ");
                 if (node ? !carries[prop.element->typed_id] : prop.element->type != UFBX_ELEMENT_BLEND_CHANNEL || what != "DeformPercent") {
-                    // Blender writes keys for a lens that stays as it is.
-                    take.others = take.others || (changes && !node);
+                    // Blender writes keys for a lens that stays as it is, and those
+                    // of a shape once more as a number of its mesh.
+                    take.others = take.others || (changes && !node && prop.element->type != UFBX_ELEMENT_MESH);
                     continue;
                 }
                 take.keyed.insert(prop.element);
