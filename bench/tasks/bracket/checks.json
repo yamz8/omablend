@@ -1,0 +1,69 @@
+{
+ "task": "bracket",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "one-solid",
+   "type": "measure",
+   "fn": "one_solid",
+   "weight": 2,
+   "says": "One single closed solid."
+  },
+  {
+   "id": "plate",
+   "type": "measure",
+   "fn": "plate",
+   "weight": 2,
+   "says": "The plate's size and place."
+  },
+  {
+   "id": "boss",
+   "type": "measure",
+   "fn": "boss",
+   "weight": 2,
+   "says": "The boss's width and height."
+  },
+  {
+   "id": "bore",
+   "type": "measure",
+   "fn": "bore",
+   "weight": 2,
+   "says": "The bore goes right through at its width."
+  },
+  {
+   "id": "holes",
+   "type": "measure",
+   "fn": "holes",
+   "weight": 3,
+   "says": "Six bolt holes on their circle, each with its counterbore."
+  },
+  {
+   "id": "ribs",
+   "type": "measure",
+   "fn": "ribs",
+   "weight": 2,
+   "says": "Two sloping ribs."
+  },
+  {
+   "id": "slots",
+   "type": "measure",
+   "fn": "slots",
+   "weight": 2,
+   "says": "Two rows of four slots."
+  },
+  {
+   "id": "groove",
+   "type": "measure",
+   "fn": "groove",
+   "weight": 2,
+   "says": "The groove under the plate."
+  },
+  {
+   "id": "volume",
+   "type": "measure",
+   "fn": "volume",
+   "weight": 2,
+   "says": "The solid's volume."
+  }
+ ]
+}

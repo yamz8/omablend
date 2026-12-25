@@ -885,9 +885,10 @@ private slots:
         objects[7].tracks << Track{Channel::Position, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
         settleCuts(&objects);
         QVERIFY(written(objects, &leftOut));
-        QCOMPARE(leftOut.size(), 5);
+        QCOMPARE(leftOut.size(), 6);
         QVERIFY(leftOut[0].startsWith("Lamps fade faster in USD") && leftOut[0].endsWith(": \"Lamp\"."));
         QCOMPARE(leftOut.mid(1), QStringList({"Cuts by or in what moves are as they are at rest: \"Shade\".",
+                                       "USD's surface has no glass, only see-through, so what is behind these isn't bent or blurred: \"Spoon\".",
                                        "USD's surface has no sheen; kept as custom properties, which other programs don't draw: \"Cup\".",
                                        "USD's surface has no subsurface; kept as custom properties, which other programs don't draw: \"Spoon\".",
                                        "USD has no place for values on edges but creases; attributes left out: \"wear\"."}));
@@ -1356,6 +1357,27 @@ private slots:
         const auto still = written(lit());
         QVERIFY(still);
         QVERIFY(std::none_of(still->metadata.cbegin(), still->metadata.cend(), [](const QString &said) { return said.contains("TimeCode"); }));
+    }
+
+    // A formula lights one of two alike, from no glow at all.
+    void formulasChangeMaterialsToo() {
+        QVector<SceneObject> objects{objectOf("Dark", "cube"), objectOf("Lit", "cube", {3, 0, 0})};
+        for (SceneObject &object : objects)
+            object.materialId = "shared";
+        RigDrive drive;
+        QString why;
+        drive.target.channel = Channel::Emission;
+        drive.text = "frame / 10";
+        QVERIFY2(Formula::read(drive.text, &drive.formula, &why), qPrintable(why));
+        objects[1].rig.drives << drive;
+        const auto stage = written(numbered(objects));
+        QVERIFY(stage);
+        const QVector<const Prim *> materials = stage->all("Shader");
+        QCOMPARE(materials.size(), 2);
+        int glowing = 0;
+        for (const Prim *shader : materials)
+            glowing += shader->fields.contains("inputs:emissiveColor.timeSamples");
+        QCOMPARE(glowing, 1);
     }
 
     void familiesMoveAsOne() {

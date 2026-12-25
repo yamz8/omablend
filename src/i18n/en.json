@@ -36,6 +36,7 @@
     "one": "%n face of %1 folds back on itself and was left out.",
     "other": "%n faces of %1 fold back on themselves and were left out."
   },
+  "+ Skin": "+ Skin",
   "1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done": "1 2 3 vertices, edges, faces · A all · E extrude · W subdivide · X delete · Tab done",
   "3D models": "3D models",
   "3D needs a GPU renderer": "3D needs a GPU renderer",
@@ -70,6 +71,8 @@
     "other": "Bevelling by %1, %Ln segments"
   },
   "Bold": "Bold",
+  "Bone": "Bone",
+  "Bones: %1": "Bones: %1",
   "Brick": "Brick",
   "Bring back": "Bring back",
   "Bring back unsaved work?": "Bring back unsaved work?",
@@ -163,9 +166,11 @@
   "Join the ends, or part them": "Join the ends, or part them",
   "Join the others into the active object": "Join the others into the active object",
   "Keep mine": "Keep mine",
+  "Keep volume": "Keep volume",
   "Keep what they have in common": "Keep what they have in common",
   "Later": "Later",
   "Left": "Left",
+  "Length": "Length",
   "Letter gap": "Letter gap",
   "Line gap": "Line gap",
   "Load the file's": "Load the file's",
@@ -187,6 +192,7 @@
   "No": "No",
   "Nodes": "Nodes",
   "None": "None",
+  "None of the points has a weight for any of the bones.": "None of the points has a weight for any of the bones.",
   "Normal": "Normal",
   "Nothing is selected, so it is about the whole scene.": "Nothing is selected, so it is about the whole scene.",
   "Nothing would be left of %1.": "Nothing would be left of %1.",
@@ -219,6 +225,7 @@
   "Sheen": "Sheen",
   "Show them all": "Show them all",
   "Show this alone": "Show this alone",
+  "Skin": "Skin",
   "Soft highlights (filmic)": "Soft highlights (filmic)",
   "Space, A": "Space, A",
   "Square tiles": "Square tiles",
@@ -697,5 +704,8 @@
   "Nothing would be left, so it is shown whole.": "Nothing would be left, so it is shown whole.",
   "These two meet in a way that couldn't be worked out. Move one a little.": "These two meet in a way that couldn't be worked out. Move one a little.",
   "%1 is itself shaped by %2, so it can't shape it in turn.": "%1 is itself shaped by %2, so it can't shape it in turn.",
-  "%1 can have %2 modifiers at most.": "%1 can have %2 modifiers at most."
+  "%1 can have %2 modifiers at most.": "%1 can have %2 modifiers at most.",
+  "With its materials": "With its materials",
+  "This object and %1 have more than %2 materials together, the most one can have.": "This object and %1 have more than %2 materials together, the most one can have.",
+  "Together they have more than %2 materials, the most %1 can have.": "Together they have more than %2 materials, the most %1 can have."
 }

@@ -202,6 +202,7 @@ private:
     bool readMesh(int index, const Model **out);
     const Surface &surface(int index);
     bool local(const QJsonObject &node, const QString &where, Place *place, Vector *signs);
+    bool spreadInstances();
     bool placeNodes(QVector<int> *order);
     bool skinPlace(int skin, Place *place);
     bool addMesh(int node, const QString &where);
@@ -296,7 +297,7 @@ bool Reader::read(const QString &path) {
     for (const QJsonValue &value : root.value("extensionsRequired").toArray()) {
         const QString name = value.toString();
         static const QStringList known{"KHR_lights_punctual", "KHR_mesh_quantization", "KHR_draco_mesh_compression",
-                                       "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_animation_pointer"};
+                                       "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_animation_pointer", "EXT_mesh_gpu_instancing"};
         if (m_left.extensions.size() < 5 && !name.isEmpty() && !known.contains(name) && !name.startsWith("KHR_materials_")
             && !name.startsWith("KHR_texture_") && !name.startsWith("EXT_texture_"))
             m_left.extensions << name.left(60);
@@ -310,6 +311,8 @@ bool Reader::read(const QString &path) {
         return false;
     if (m_nodes.size() > maxNodes)
         return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
+    if (!spreadInstances())
+        return false;
     QVector<int> order;
     if (scenes.isEmpty()) {
         QVector<bool> below(m_nodes.size(), false);
@@ -565,7 +568,7 @@ bool Reader::accessor(int index, const char *type, const Accessor **out) {
         *out = &found->second;
         return true;
     }
-    const int parts = qstrcmp(type, "SCALAR") == 0 ? 1 : qstrcmp(type, "VEC2") == 0 ? 2 : qstrcmp(type, "VEC3") == 0 ? 3 : 16;
+    const int parts = qstrcmp(type, "SCALAR") == 0 ? 1 : qstrcmp(type, "VEC2") == 0 ? 2 : qstrcmp(type, "VEC3") == 0 ? 3 : qstrcmp(type, "VEC4") == 0 ? 4 : 16;
     Accessor read;
     qint64 component = 0, offset = 0;
     int from = -1;
@@ -1157,6 +1160,64 @@ bool Reader::local(const QJsonObject &node, const QString &where, Place *place, 
 // Puts every node under the ones given in the world, and order in the order
 // they are met. glTF's nodes make trees, so meeting one twice is a loop or a
 // node with two parents.
+// A node with EXT_mesh_gpu_instancing shows its mesh many times, each at a place
+// of its own below the node's. Blender writes one for what an empty holds many
+// of. Each becomes a node of its own.
+bool Reader::spreadInstances() {
+    const qsizetype count = m_nodes.size();
+    for (int i = 0; i < count; ++i) {
+        QJsonObject node = m_nodes[i].toObject();
+        const QJsonObject places = node.value("extensions").toObject().value("EXT_mesh_gpu_instancing").toObject().value("attributes").toObject();
+        if (places.isEmpty() || !node.contains("mesh") || node.contains("skin"))
+            continue;
+        const QString where = QString("its node %1's instances").arg(i);
+        struct Part {
+            const char *key, *type, *field;
+            const Accessor *values = nullptr;
+        };
+        Part parts[] = {{"TRANSLATION", "VEC3", "translation"}, {"ROTATION", "VEC4", "rotation"}, {"SCALE", "VEC3", "scale"}};
+        qint64 copies = -1;
+        for (Part &part : parts) {
+            int at = -1;
+            if (!place(places, part.key, m_accessors, &at, where))
+                return false;
+            if (at < 0)
+                continue;
+            if (!accessor(at, part.type, &part.values))
+                return false;
+            if (copies >= 0 && part.values->count != copies)
+                return refuse(where + " have more of one part than of another.");
+            copies = part.values->count;
+        }
+        if (copies < 0)
+            continue;
+        if (copies > maxNodes - m_nodes.size())
+            return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
+        if (!spend(copies))
+            return false;
+        QJsonArray children = node.value("children").toArray();
+        for (qint64 copy = 0; copy < copies; ++copy) {
+            QJsonObject one{{"mesh", node.value("mesh")}};
+            if (const QString name = node.value("name").toString(); !name.isEmpty())
+                one.insert("name", copies == 1 ? name : QString("%1 %2").arg(name).arg(copy + 1));
+            for (const Part &part : parts) {
+                if (!part.values)
+                    continue;
+                QJsonArray numbers;
+                for (int c = 0; c < (qstrcmp(part.type, "VEC4") == 0 ? 4 : 3); ++c)
+                    numbers << part.values->part(copy, c);
+                one.insert(QLatin1StringView(part.field), numbers);
+            }
+            children << int(m_nodes.size());
+            m_nodes << one;
+        }
+        node.remove("mesh");
+        node.insert("children", children);
+        m_nodes[i] = node;
+    }
+    return true;
+}
+
 bool Reader::placeNodes(QVector<int> *order) {
     struct Waiting {
         int node;

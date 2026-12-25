@@ -635,7 +635,11 @@ ApplicationWindow {
         rightToLeft: win.rightToLeft
         property bool wantsWords: false
         onChosen: kind => {
-            backend.add(kind, win.addPoint)
+            // With a bone chosen, the next goes on from its end.
+            if (kind === "bone" && backend.selected.kind === "bone")
+                backend.addBoneAfter(backend.selectedId)
+            else
+                backend.add(kind, win.addPoint)
             wantsWords = kind === "text"
         }
         // New text is there to be typed over.

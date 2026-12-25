@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// The properties a light or a camera has instead of a mesh's. A light's
+// The properties a light, a camera or a bone has instead of a mesh's. A light's
 // strength, a spot's cone and whether it casts shadows, going to every
 // selected light; a camera's field of view, whether renders come from it,
 // and the render's own settings, which belong to the scene and are saved
@@ -18,7 +18,9 @@ ColumnLayout {
     readonly property bool camera: selected.kind === "camera"
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
-    visible: light || camera
+    readonly property bool bone: selected.kind === "bone"
+
+    visible: light || camera || bone
     spacing: 10
 
     // Numbers as the transform fields write and read them: in the user's
@@ -60,6 +62,26 @@ ColumnLayout {
             Layout.preferredHeight: 14
             channel: keyedCaption.channel
             keyHome: stage.keyHome
+        }
+    }
+
+    // How long a bone is.
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: stage.bone
+        spacing: 4
+        Caption { text: qsTr("Length") }
+        PropertyField {
+            id: boneLengthField
+            objectName: "boneLengthField"
+            Layout.fillWidth: true
+            keyHome: stage.keyHome
+            shown: stage.bone ? stage.format(stage.selected.length, 3, translator.language) : ""
+            onCommit: (id, text) => {
+                const number = stage.parse(text)
+                if (!isNaN(number))
+                    backend.setBoneLength(boneLengthField.editIds, number)
+            }
         }
     }
 

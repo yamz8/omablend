@@ -32,8 +32,13 @@ QVector<MaterialPart> shownParts(const SceneObject &object) {
         return parts;
     evaluatedMesh(object);
     if (object.evaluated && object.evaluated->holdsFor(object))
-        parts += object.evaluated->parts;
+        parts += object.evaluated->broughtParts();
     return parts;
+}
+
+QString cameFrom(const SceneObject &object, const QString &name) {
+    const int at = partNamed(shownParts(object), name);
+    return at < object.parts.size() || !object.evaluated ? QString() : object.evaluated->looks.from.value(at);
 }
 
 namespace {
@@ -153,6 +158,13 @@ void setPartOfFaces(PolyMesh *mesh, const QVector<int> &faces, int part) {
     // None at all is said by not saying it.
     if (std::all_of(one->values.cbegin(), one->values.cend(), [](float value) { return value == 0; }))
         *mesh = withoutParts(*mesh);
+}
+
+void wearParts(PolyMesh *mesh, const QVector<int> &ofFaces) {
+    mesh->attributes.removeIf([](const Attribute &one) { return one.name == materialAttribute; });
+    if (std::all_of(ofFaces.cbegin(), ofFaces.cend(), [](int part) { return part == 0; }))
+        return;
+    mesh->attributes << Attribute{materialAttribute, AttributeOn::Face, AttributeType::Whole, QVector<float>(ofFaces.cbegin(), ofFaces.cend())};
 }
 
 void renumberParts(PolyMesh *mesh, const std::function<int(int)> &to) {

@@ -36,7 +36,7 @@ void Backend::place(int id, const QVector3D &position, const QVector3D &rotation
         object.position = position;
         object.rotation = rotation;
         // Scale means nothing to a light or a camera, which keeps its own.
-        if (object.hasMesh())
+        if (object.hasScale())
             object.scale = scale;
         if (object == m_objects[row])
             return;
@@ -207,7 +207,7 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
                 if (row < 0)
                     continue;
                 const SceneObject &from = start[row], &now = std::as_const(m_objects)[row];
-                const QVector3D scale = from.hasMesh() ? placement.scale : from.scale;
+                const QVector3D scale = from.hasScale() ? placement.scale : from.scale;
                 if (now.position == placement.position && now.rotation == placement.rotation && now.scale == scale)
                     continue;
                 SceneObject &object = m_objects[row];

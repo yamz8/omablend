@@ -950,7 +950,9 @@ private slots:
         const Result reference = run({"edit", "--ops-help"});
         QCOMPARE(reference.code, 0);
         QVERIFY(reference.out.contains("lookAt"));
-        QVERIFY(reference.out.contains("e.g. {\"op\": \"add\""));
+        // The whole has no examples, to fit what an agent's shell shows; each by itself has.
+        QVERIFY(!reference.out.contains("e.g. {\"op\": \"add\""));
+        QVERIFY(run({"edit", "--ops-help", "add"}).out.contains("e.g. {\"op\": \"add\""));
         // Each by itself, those of the animation and the recipes too.
         for (const auto &[part, field] : {std::pair("recipe", "builtin:"), std::pair("retime", "stretch"), std::pair("modifier", "inputs"),
                                           std::pair("key", "easeIn"), std::pair("notes", "active")}) {

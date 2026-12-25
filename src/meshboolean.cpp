@@ -1,12 +1,15 @@
 #include "meshboolean.h"
 
 #include "attributes.h"
+#include "materialparts.h"
 
 #include <QHash>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <numeric>
 #include <vector>
 
@@ -22,6 +25,10 @@
 // so do two faces back to back with nothing between them. What is left is
 // the outline of each flat region, which is made into polygons. Adding up
 // edges can't open the surface either, whatever the numbers.
+//
+// Where faces of several materials (see materialparts.h) lie on one plane, the
+// pieces are added up for each material by itself, so that the seam between
+// them stays. However they are shared out, the surface closes up.
 
 namespace {
 
@@ -876,6 +883,7 @@ struct Region {
     bool ofB = false;
     bool flipped = false;                // Seen from behind its plane.
     int plane = -1;
+    int wears = 0;                       // The number of its material.
 };
 
 using Edge = QPair<int, int>;
@@ -1206,6 +1214,8 @@ std::vector<QVector<QVector<int>>> drawnTriangles(const PolyMesh &mesh) {
 
 struct Sheet {
     int solid = 0;
+    int wears = 0; // The number of its material.
+    int way = 1;   // -1 for one whose pieces are kept turned over.
     std::vector<int> corners; // The whole face's, or a bent one's triangle's.
     Vec normal;        // One long.
     double offset = 0;
@@ -1225,14 +1235,15 @@ struct Pieces {
     // 1 for a loop kept as it is, -1 for one turned over, 0 for one dropped.
     std::vector<int> kept;
     std::vector<QVector<int>> loopsOf; // Each face's loops.
+    std::vector<int> wears;            // Each face's material, empty when there is only one.
     double scale = 1;
 
-    bool assemble(double near, ShapeResult *result) const;
+    bool assemble(double near, bool parted, ShapeResult *result, QVector<int> *worn) const;
 };
 
 // The parts of a mesh thinner than what counts as touching, such as the
 // skin between two surfaces that nearly meet, taken out of it.
-void dropSkins(PolyMesh *mesh, QSet<int> *faces, double near) {
+void dropSkins(PolyMesh *mesh, QSet<int> *faces, QVector<int> *worn, double near) {
     Groups parts(mesh->vertices.size());
     for (const Face face : std::as_const(mesh->faces))
         for (int corner : face)
@@ -1256,6 +1267,7 @@ void dropSkins(PolyMesh *mesh, QSet<int> *faces, double near) {
     PolyMesh left;
     left.vertices = mesh->vertices;
     QSet<int> chosen;
+    QVector<int> wornLeft;
     for (int f = 0; f < mesh->faces.size(); ++f) {
         const Part part = known.value(parts.of(mesh->faces[f][0]));
         if (std::abs(part.volume) <= near * part.area / 2)
@@ -1263,16 +1275,19 @@ void dropSkins(PolyMesh *mesh, QSet<int> *faces, double near) {
         if (faces->contains(f))
             chosen.insert(int(left.faces.size()));
         left.faces << mesh->faces[f];
+        wornLeft << worn->at(f);
     }
     if (left.faces.size() == mesh->faces.size())
         return;
     *mesh = withoutUnusedVertices(left);
     *faces = chosen;
+    *worn = wornLeft;
 }
 
 // The pieces kept, tidied and made into polygons, taking points this near
-// to touch. False when they don't go together so.
-bool Pieces::assemble(double near, ShapeResult *result) const {
+// to touch, and keeping materials apart on a plane or not. False when they
+// don't go together so. `worn` is the material of each face made.
+bool Pieces::assemble(double near, bool parted, ShapeResult *result, QVector<int> *worn) const {
     // How far from a plane is still on it: less, so that points which stay
     // apart do so on the plane too.
     const double flat = near / 4;
@@ -1285,10 +1300,12 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
     const auto addSheet = [&](int face, std::vector<int> corners) {
         Sheet sheet;
         sheet.solid = face < facesOfA ? 0 : 1;
+        sheet.wears = wears.empty() ? 0 : wears[size_t(face)];
         sheet.corners = std::move(corners);
         sheets.push_back(sheet);
     };
     const auto addWalk = [&](std::vector<int> walk, int way) {
+        sheets.back().way = way;
         if (way < 0)
             std::reverse(walk.begin() + 1, walk.end());
         sheets.back().loops.push_back(int(walks.size()));
@@ -1370,20 +1387,16 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
 
     std::vector<Region> regions;
     std::vector<Drawing> drawings;
-    for (const std::vector<int> &together : members) {
-        if (together.empty())
-            continue;
-        const int largest = *std::max_element(together.begin(), together.end(),
-                                              [&](int s, int t) { return sheets[s].area < sheets[t].area; });
-        const Sheet &plane = sheets[largest];
+    // The regions that some of the faces on one plane come to, added to `made`.
+    const auto outline = [&](const std::vector<int> &together, const Sheet &plane, bool asTheyAre, std::vector<Region> *made) {
         const bool ofB = std::all_of(together.begin(), together.end(), [&](int s) { return sheets[s].solid == 1; });
-        if (together.size() == 1 && plane.whole) {
+        if (asTheyAre && together.size() == 1 && plane.whole) {
             const std::vector<int> &walk = walks[plane.loops[0]];
             if (walk.size() < 3)
-                continue;
+                return true;
             if (QSet<int>(walk.begin(), walk.end()).size() == qsizetype(walk.size())) {
-                regions.push_back({{walk}, ofB, false, -1});
-                continue;
+                made->push_back({{walk}, ofB, false, -1});
+                return true;
             }
         }
         // The edges left when those walked both ways are taken away.
@@ -1399,7 +1412,7 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
             if (it.value() != 0)
                 edges.push_back({it.key(), it.value()});
         if (edges.empty())
-            continue;
+            return true;
         std::sort(edges.begin(), edges.end());
         const Vec n = plane.normal;
         const View view({Wide(n.x * 1048576), Wide(n.y * 1048576), Wide(n.z * 1048576)});
@@ -1468,16 +1481,16 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
                     }
                 }
             }
-            const size_t first = regions.size();
+            const size_t first = made->size();
             for (const std::vector<int> &outline : outlines)
-                regions.push_back({{outline}, ofB, ways == &inward, int(drawings.size())});
+                made->push_back({{outline}, ofB, ways == &inward, int(drawings.size())});
             for (const std::vector<int> &hole : holes) {
                 // Within the smallest outline round it: tried by an edge's
                 // middle, as corners may touch.
                 int home = -1;
                 double smallest = 0;
-                for (size_t r = first; r < regions.size(); ++r) {
-                    const std::vector<int> &outline = regions[r].loops[0];
+                for (size_t r = first; r < made->size(); ++r) {
+                    const std::vector<int> &outline = (*made)[r].loops[0];
                     std::vector<std::pair<Edge, int>> round{{{hole[0], hole[1]}, 0}};
                     for (size_t i = 0; i < outline.size(); ++i)
                         round.push_back({{outline[i], outline[(i + 1) % outline.size()]}, 1});
@@ -1487,10 +1500,101 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
                 }
                 if (home < 0)
                     return false;
-                regions[home].loops.push_back(hole);
+                (*made)[size_t(home)].loops.push_back(hole);
             }
         }
         drawings.push_back(drawing);
+        return true;
+    };
+    const auto byArea = [&](int s, int t) { return sheets[s].area < sheets[t].area; };
+    for (const std::vector<int> &together : members) {
+        if (together.empty())
+            continue;
+        const Sheet &plane = sheets[*std::max_element(together.begin(), together.end(), byArea)];
+        std::vector<Region> joined;
+        if (!outline(together, plane, true, &joined))
+            return false;
+        // By which way they face in the result, and their materials.
+        std::map<int, std::vector<int>> up, down;
+        for (int s : together)
+            (dot(sheets[s].normal, plane.normal) * sheets[s].way > 0 ? up : down)[sheets[s].wears].push_back(s);
+        // A region is made of what the largest of those that face its way is.
+        const auto dress = [&](const std::vector<int> &of, std::vector<Region> *made) {
+            for (Region &region : *made) {
+                int from = -1;
+                for (int s : of)
+                    if ((dot(sheets[s].normal, plane.normal) * sheets[s].way < 0) == region.flipped && (from < 0 || byArea(from, s)))
+                        from = s;
+                region.wears = sheets[from < 0 ? *std::max_element(of.begin(), of.end(), byArea) : from].wears;
+            }
+        };
+        dress(together, &joined);
+        // A face as it was has no plane drawn for it: seen from behind or
+        // not, it is its own.
+        if (together.size() == 1)
+            for (Region &region : joined)
+                region.wears = plane.wears;
+        if (parted && (up.size() > 1 || down.size() > 1)) {
+            // Twice the area some of them come to, or less than 0.
+            const auto areaOf = [&](const std::vector<int> &some, std::vector<Region> *made) {
+                double area = 0;
+                if (!outline(some, plane, false, made))
+                    return -1.0;
+                for (const Region &region : *made)
+                    for (const std::vector<int> &loop : region.loops)
+                        area += drawings[size_t(region.plane)].area(loop);
+                return area;
+            };
+            double round = 0;
+            for (int s : together)
+                for (int walk : sheets[s].loops)
+                    for (size_t i = 0; i < walks[walk].size(); ++i)
+                        round += length(places[walks[walk][i]] - places[walks[walk][(i + 1) % walks[walk].size()]]);
+            const double close = 2 * near * round;
+            std::vector<std::vector<int>> groups;
+            for (const auto &[number, some] : up)
+                groups.push_back(some);
+            const size_t ups = groups.size();
+            // Two back to back take each other away, so one that faces the
+            // other way goes with what it lies on, if with anything.
+            for (const auto &[number, some] : down) {
+                std::vector<int> alone;
+                for (int s : some) {
+                    size_t on = ups;
+                    std::vector<Region> made;
+                    const double own = ups > 0 ? areaOf({s}, &made) : 0;
+                    for (size_t g = 0; g < ups && on == ups; ++g) {
+                        std::vector<int> both = groups[g];
+                        std::vector<Region> before, after;
+                        const double was = areaOf(both, &before);
+                        both.push_back(s);
+                        if (areaOf(both, &after) < was + own - close)
+                            on = g;
+                    }
+                    (on < ups ? groups[on] : alone).push_back(s);
+                }
+                if (!alone.empty())
+                    groups.push_back(alone);
+            }
+            // One that lies on several materials would be left in part. Then
+            // they come to more than all of them together do, and are
+            // better kept as one.
+            std::vector<Region> whole, apart;
+            const double all = areaOf(together, &whole);
+            double sum = 0;
+            bool worked = all >= 0;
+            for (const std::vector<int> &group : groups) {
+                std::vector<Region> made;
+                const double area = worked ? areaOf(group, &made) : -1;
+                worked = worked && area >= 0;
+                sum += area;
+                dress(group, &made);
+                apart.insert(apart.end(), made.begin(), made.end());
+            }
+            if (worked && std::abs(sum - all) <= close)
+                joined = apart;
+        }
+        regions.insert(regions.end(), joined.begin(), joined.end());
     }
 
     // Points left in the middle of a straight edge, with nothing else there,
@@ -1534,6 +1638,7 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
 
     PolyMesh mesh;
     QSet<int> facesOfB;
+    QVector<int> wearing;
     QHash<int, int> vertexOf;
     const auto vertex = [&](int point) {
         const auto known = vertexOf.constFind(point);
@@ -1565,10 +1670,11 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
             if (region.ofB)
                 facesOfB.insert(int(mesh.faces.size()));
             mesh.faces << polygon;
+            wearing << region.wears;
         }
     }
     separateTouchingEdges(&mesh);
-    dropSkins(&mesh, &facesOfB, near / scale);
+    dropSkins(&mesh, &facesOfB, &wearing, near / scale);
     if (!isValidMesh(mesh) || (!mesh.faces.isEmpty() && !isClosedMesh(mesh)))
         return false;
     // No surface has moved by more than what counts as touching, nor been
@@ -1588,6 +1694,7 @@ bool Pieces::assemble(double near, ShapeResult *result) const {
         return false;
     result->mesh = mesh;
     result->faces = facesOfB;
+    *worn = wearing;
     return true;
 }
 
@@ -1626,6 +1733,14 @@ ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind) 
     // The solids' triangles.
     Arrangement &cut = pieces.cut;
     pieces.facesOfA = int(a.faces.size());
+    constexpr int anyPart = std::numeric_limits<int>::max();
+    const QVector<int> wornByA = partOfFaces(a, anyPart), wornByB = partOfFaces(b, anyPart);
+    if (!wornByA.isEmpty() || !wornByB.isEmpty()) {
+        for (int f = 0; f < a.faces.size(); ++f)
+            pieces.wears.push_back(wornByA.value(f));
+        for (int f = 0; f < b.faces.size(); ++f)
+            pieces.wears.push_back(wornByB.value(f));
+    }
     for (int s = 0; s < 2; ++s) {
         const PolyMesh &mesh = *solids[s];
         const double volume = meshVolume(mesh);
@@ -1731,7 +1846,10 @@ ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind) 
         pieces.loopsOf[cut.triangles[loops[l].triangle].face] << l;
 
     ShapeResult result;
-    const bool done = std::any_of(std::begin(Nears), std::end(Nears), [&](double near) { return pieces.assemble(near, &result); });
+    QVector<int> worn;
+    const bool done = std::any_of(std::begin(Nears), std::end(Nears), [&](double near) {
+        return (!pieces.wears.empty() && pieces.assemble(near, true, &result, &worn)) || pieces.assemble(near, false, &result, &worn);
+    });
     if (!done)
         return failed("These solids meet in a way that couldn't be worked out. Move one a little.");
     if (result.mesh.faces.isEmpty()) {
@@ -1741,5 +1859,9 @@ ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind) 
         return result;
     }
     carryByPlace({&a, &b}, &result.mesh);
+    // Which face each came from is known here, where by place it can only be
+    // guessed for those of the two solids that lie flush.
+    if (!pieces.wears.empty())
+        wearParts(&result.mesh, worn);
     return result;
 }

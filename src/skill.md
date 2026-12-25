@@ -162,6 +162,14 @@ them in the `whole` attribute `material` on `face`: 1 for the first, 2 for the
 second, 0 for the object's own. Give a `mesh` that attribute and `paint` the
 names in that order to make a shape with its materials at once.
 
+An object joined into another brings its materials: its own is named after it
+("Knob"), unless the other looks the same or has one that does, and its parts
+keep their names, numbered where one that looks different has the name
+("Legs 2"). While the join is live they follow that object, so change them
+there: `describe` says `joinedFrom`. Once baked they are the object's, to
+`paint`. Together they can have 64. A texture that isn't laid by a `uv` is laid
+anew over the whole.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json
@@ -296,7 +304,9 @@ the `mesh` the file holds:
   isn't drawn, exported or rendered, unless `"keep": true`. Both must be
   solid (closed), and two objects can't cut each other, round any number of
   others either. One that can't be done leaves the object as it was, and
-  `describe` warns why.
+  `describe` warns why. `"wears"` says whose materials the faces that come of
+  the other have, `own` or `other`: left out, the other's for a union and this
+  object's own for the rest.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
 
@@ -326,10 +336,11 @@ to a mesh worked out in a script.
  {"op": "modifier", "object": "Stairs", "index": 0, "inputs": {"rail": 0}}]
 ```
 
-- `omablend recipe` lists those Omablend comes with and their inputs: stairs,
-  spiral stairs, fences, a bookcase, books, bricks, a curtain, cushions, a
-  window, gears and knurls, copies in a circle, marks round a
-  dial, things scattered over a surface or set along a curve.
+- `omablend recipe` lists those Omablend comes with and their inputs: a sofa or
+  armchair, table, bed, lamp, plant, bookcase, books, cushions, curtain,
+  kitchen, door, window, stairs, spiral stairs, fences, bricks, a softbox on
+  its stand, gears and knurls, copies in a circle, marks round a dial, things
+  scattered over a surface (or round an area of it) or set along a curve.
   `omablend recipe stairs` prints one whole, to start your own from.
 - `omablend recipe --nodes` lists every node, field and function. Read it
   before writing a recipe. `omablend recipe mine.json` checks yours.
@@ -831,8 +842,10 @@ You may write or edit the file directly. Then:
    in one collection alone:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
-     colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
-     `Ke`. An object of several materials is one group with a `usemtl` before
+     colours, the roughness and metallic as `Pr` and `Pm`, a glow as `Ke`,
+     and glass, coat and sheen as Blender reads them (`Ni`, `Tf`, `Pc`, `Ps`).
+     Its colours are as shown (sRGB), as three.js takes them; Blender takes them
+     as linear and shows them paler: send Blender a `.glb` instead. An object of several materials is one group with a `usemtl` before
      each run of faces, a part's material named after the part ("Legs", or
      "Legs_2" where that is taken). Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
@@ -861,13 +874,14 @@ You may write or edit the file directly. Then:
      translation, rotation and scale key per frame, in seconds from 0 at the
      scene's fps, measured from its parent, and none if it is only carried;
      the nodes themselves hold the rest pose. glTF can't animate
-     visibility, so an object with keys on `visible` has a scale of 0 while it
+     visibility, so an object with keys or a formula on `visible` has a scale of 0 while it
      is hidden, in steps. Colour, material, light and camera settings and cuts
      between cameras can't be animated in it.
      `leftOut` (and stderr) has a sentence for each kind of thing left out or
      changed, as for USD below: read it. `--json` reports `animation`
      (`animatedObjects`, `frames`, `fps`).
-     `.obj` and `.stl` hold the scene at rest.
+     `.obj` and `.stl` hold the scene at rest, with no lights or cameras;
+     their `leftOut` says so too.
    - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
      parent's, with its mesh (modifiers applied, polygons kept, normals as
      drawn) in a child prim of the same name. A prim's name is the object's in
@@ -1011,15 +1025,96 @@ by an object's own axes.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
-named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it, with a part for each further material its faces
-use, and with its texture coordinates as the `uv`
-attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
+named after it, centred on its own middle, with its material when the `.mtl` is
+beside it (colour, roughness, metal, glow, glass, coat, sheen, and the images
+beside that file), a part for each further material its faces
+use, and its texture coordinates as the `uv`
+attribute. Normals, lines and curves are left out; `leftOut` names what else is. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
 itself (fewer than three distinct corners) can't be kept: the import goes
 ahead without it, says how many on stderr, and reports `droppedFaces` in
 `--json`.
+
+### Characters: bones, skins and poses
+
+A `bone` is an object like any other, with a `length` in place of a mesh. It
+goes from its `position` along its own Y axis, is moved, parented, keyed and
+named as any object, and is never rendered. A `skin` modifier has one mesh
+follow bones: where a bone turns, the points it holds go with it, and those
+between two bones go part of the way with each. **How the scene stands at
+rest is how the mesh was made around the bones**, so moving a bone without a
+key only puts it elsewhere in the mesh; `pose` it to bend the mesh.
+
+This is a whole character, a body on two legs that walks a cycle of 24 frames:
+
+```json
+[{"op": "add", "kind": "mesh", "name": "Walker", "color": "#d98a5b", "mesh": {
+   "vertices": [
+     [0, 0.8, -0.16], [0.08, 0.8, -0.16], [0.08, 0.8, 0.14], [0, 0.8, 0.14], [0.08, 1.0, 0.14],
+     [0, 1.0, 0.14], [0, 1.0, -0.16], [0.08, 1.0, -0.16], [0, 1.35, -0.16], [0, 1.35, 0.14],
+     [0.08, 1.35, 0.14], [0.08, 1.35, -0.16], [0.28, 0, -0.16], [0.28, 0.12, -0.16], [0.28, 0.12, 0.14],
+     [0.28, 0, 0.14], [0.08, 0, -0.16], [0.08, 0, 0.14], [0.08, 0.12, 0.14], [0.08, 0.12, -0.16],
+     [0.28, 0.12, 0.34], [0.28, 0, 0.34], [0.08, 0, 0.34], [0.08, 0.12, 0.34], [0.28, 0.42, -0.16],
+     [0.28, 0.42, 0.14], [0.08, 0.42, 0.14], [0.08, 0.42, -0.16], [0.28, 0.52, -0.16], [0.28, 0.52, 0.14],
+     [0.08, 0.52, 0.14], [0.08, 0.52, -0.16], [0.28, 0.8, -0.16], [0.28, 0.8, 0.14], [0.28, 1.0, -0.16],
+     [0.28, 1.0, 0.14], [0.28, 1.35, -0.16], [0.28, 1.35, 0.14]],
+   "faces": [
+     [0, 1, 2, 3], [3, 2, 4, 5], [0, 6, 7, 1], [8, 9, 10, 11], [5, 4, 10, 9],
+     [6, 8, 11, 7], [12, 13, 14, 15], [16, 17, 18, 19], [16, 12, 15, 17], [16, 19, 13, 12],
+     [15, 14, 20, 21], [17, 22, 23, 18], [18, 23, 20, 14], [17, 15, 21, 22], [22, 21, 20, 23],
+     [13, 24, 25, 14], [19, 18, 26, 27], [18, 14, 25, 26], [19, 27, 24, 13], [24, 28, 29, 25],
+     [27, 26, 30, 31], [26, 25, 29, 30], [27, 31, 28, 24], [28, 32, 33, 29], [31, 30, 2, 1],
+     [30, 29, 33, 2], [31, 1, 32, 28], [32, 34, 35, 33], [2, 33, 35, 4], [1, 7, 34, 32],
+     [34, 36, 37, 35], [11, 10, 37, 36], [4, 35, 37, 10], [7, 11, 36, 34]]},
+  "modifiers": [{"type": "mirror"}, {"type": "subdivision", "levels": 2}]},
+ {"op": "skeleton", "mirror": true, "bones": [
+   {"name": "Hips", "head": [0, 0.8, 0], "tail": [0, 1.3, 0]},
+   {"name": "Thigh.L", "parent": "Hips", "head": [0.18, 0.84, 0], "tail": [0.18, 0.47, 0.02]},
+   {"name": "Shin.L", "parent": "Thigh.L", "tail": [0.18, 0.1, 0]},
+   {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]}]},
+ {"op": "skin", "object": "Walker", "root": "Hips"},
+ {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, 0, 0]},
+   "Thigh.L": [25, 0, 0], "Shin.L": [-5, 0, 0], "Foot.L": [5, 0, 0],
+   "Thigh.R": [-18, 0, 0], "Shin.R": [-18, 0, 0], "Foot.R": [12, 0, 0]}},
+ {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, 0, 0.3]},
+   "Thigh.L": [3, 0, 0], "Shin.L": [-6, 0, 0], "Foot.L": [3, 0, 0],
+   "Thigh.R": [20, 0, 0], "Shin.R": [-55, 0, 0], "Foot.R": [15, 0, 0]}},
+ {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.6]}}},
+ {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.9]}}},
+ {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, 0, 1.2]}}},
+ {"op": "add", "kind": "plane", "name": "Floor", "scale": [6, 1, 6], "color": "#8d949c"},
+ {"op": "add", "kind": "sun", "position": [3, 5, 2], "lookAt": [0, 0, 0]},
+ {"op": "add", "kind": "camera", "position": [3.4, 1.2, 2.4], "lookAt": [0, 0.65, 0.6], "fov": 32}]
+```
+
+- Model it standing straight, in one mesh, with an edge across each joint;
+  half of it and a `mirror` is enough. The skin goes last, after `mirror` and
+  `subdivision`: it is then quick to play, as only points are worked out again.
+- `skeleton` makes a tree of bones. Name the sides `.L` and `.R` (+X is a
+  character's left when it faces +Z): `mirror` makes the other side's bones.
+  `add` with `"kind": "bone"`, `head` and `tail` makes one.
+- `skin` finds how much each bone holds each point from where they lie.
+  `"method": "volume"` keeps twisted joints full; glTF bends the linear way.
+  To correct weights by hand, set the number attribute on points named
+  `weight:` and the bone's name with the `attribute` operation; they needn't
+  come to 1, and the four largest count. `skin` again finds them anew, but
+  with `"weights": "keep"`. `describe --json` tells `looseVertices`, those no
+  bone holds.
+- `pose` keys many bones at once, in degrees from how they lie at rest about
+  each bone's own axes: X swings its end to the front, or up where it points
+  to the front; Z swings it to the side, Y twists it. So a knee bends by a
+  negative X and a thigh swings forward by a positive one. `move` is in scene
+  units along the scene's axes. An arm made straight out to the left hangs
+  by `[0, 0, -80]`, and swings by its Y after that.
+- `from` takes a pose from another frame and `flip` turns it left for right:
+  the second step of a walk is the first one flipped, and its last frame is
+  its first.
+- Nothing holds a foot to the floor: check with `omablend look --frame N` from
+  the side at several frames, and set the hips' `move` and the joints until it
+  neither slides nor sinks.
+- glTF takes bones, skins and their motion along. USD, OBJ and STL have the
+  mesh as it is at rest. Motion blur doesn't blur a bend, only whole objects.
 
 ## Building and changing a scene: edit, describe, look
 
@@ -1045,7 +1140,7 @@ accepted.
 - `--dry-run` checks and reports without writing.
 - `omablend edit --ops-help lathe` (or several names) prints an operation's
   every field with its type, range and an example; without a name it prints them
-  all, some 6,000 tokens, so ask for the ones you need.
+  all, without examples: some 7,000 tokens, so ask for the ones you need.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
@@ -1120,7 +1215,10 @@ positions in scene units, Y up; angles in degrees):
   error, so nothing is lost when it is in the wrong place. The object is
   worked on as it is seen: a mirror, array, subdivision or recipe on it is
   baked first, told in `modifiersApplied` (live cuts stay live). What is
-  joined to it takes on its material. With `"live":
+  joined to it keeps its own materials, which become the object's (see
+  "Several materials on one object"); the walls of a cut and an overlap are in
+  the object's own. `"wears": "own"` or `"other"` asks for the one or the other:
+  `other` on a difference gives a hole the cutter's colour. With `"live":
   true` nothing is baked: each becomes a boolean modifier and a child of the
   object, so a window can be moved along its wall later. Prefer that for
   anything that may change; bake (`modifier` with `"apply": true`) before
@@ -1225,6 +1323,48 @@ needs a GPU; when it can't be drawn the edit is made all the same, and
 Edits made at the same moment by several agents wait for one another, and
 none is lost; but indexes may have moved in between, so name objects by `#id`
 or name when you don't work alone.
+
+### Sculpting: rocks, faces, anything soft
+
+`sculpt` pushes the points a mesh has and makes none, so give it enough first:
+`remesh` with a `size` about a fifth of the smallest brush you will use. Then
+one `sculpt` with a list of `strokes`, large shapes first and details last. A
+primitive's flat faces show through a remesh: for skin, begin with a `smooth`
+over all of it (`"at": "all"`, `radius` 0.2 of its size).
+
+A stroke says where it goes in the way a `look` at the object shows it, in
+scene units: `["front", 0.3, 0.1]` is 0.3 to the right of the object's position
+and 0.1 above it as seen from the front (the front's right is +X, the left
+side's is +Z), on whatever is met first there. `["toward", 1, 1, 0]` is where a
+line from its middle that way comes out, and `[x, y, z]` the nearest place on it
+to a point in the scene. A list of places is a smooth line through them.
+
+- `draw` raises by its `amount` (below 0 sinks), `crease` cuts a line in, or
+  raises one above 0; `inflate` swells; `grab` moves a part by `move`: use it
+  for proportions. For these `amount` is what you get: 0.05 is 0.05 high,
+  however the line runs or crosses itself.
+- `flatten` cuts facets, `pinch` sharpens an edge, `smooth` evens out what is
+  smaller than its `radius`, `rough` makes bumps about as wide as its `radius`
+  with `"at": "all"`, and `mask` holds places still for later strokes (amount
+  -1 takes it off).
+- `"mirror": "x"` does both sides alike, for faces and animals.
+
+```json
+[{"op": "add", "kind": "sphere", "name": "Rock", "scale": [1.6, 1.1, 1.3]},
+ {"op": "remesh", "object": "Rock", "size": 0.018},
+ {"op": "sculpt", "object": "Rock", "strokes": [
+   {"brush": "rough", "at": "all", "radius": 0.7, "amount": 0.18},
+   {"brush": "flatten", "at": ["toward", 0.7, 0.8, 0.6], "radius": 0.55},
+   {"brush": "crease", "at": [["front", -0.5, 0.35], ["front", 0.1, -0.2]], "radius": 0.09, "amount": -0.06},
+   {"brush": "rough", "at": "all", "radius": 0.16, "amount": 0.025}]}]
+```
+
+Look after every few strokes, from two sides at least, and mend with small ones.
+Pulled far, a surface gets long faces: `remesh` again. To grow a neck or a limb,
+join a solid with `boolean`, `remesh` the two into one skin and `smooth` where
+they met. `remesh` keeps materials, weights and texture coordinates as near as
+it can, but values on edges are lost (told in `lost`) and hard edges come out
+rounded. When the shape is done, `simplify` it to the `faces` it needs.
 
 ### omablend describe
 

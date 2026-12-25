@@ -52,7 +52,7 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
     nodes.reserve(objects.size());
     for (qsizetype row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
-        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasMesh(), object.rig, -1, -1, nullptr};
+        nodes << AnimatedNode{restPose(object), object.tracks, parents[row], object.hasScale(), object.rig, -1, -1, nullptr, object.isBone()};
     }
     if (hasRigs(objects)) {
         const QVector<RigNode> rigs = rigNodes(objects);
@@ -119,8 +119,11 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
                 if (std::as_const(shown)[row].activeCamera != (row == camera))
                     shown[row].activeCamera = row == camera;
     }
-    if (hasCuts(objects))
+    // Bent first, as what is bent may cut.
+    if (hasCuts(objects)) {
+        settleSkins(objects, &shown);
         settleCuts(&shown);
+    }
     // Written to only where something is hidden, as the list may be shared.
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = std::as_const(shown)[row];

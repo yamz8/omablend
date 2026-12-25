@@ -2194,7 +2194,7 @@ private slots:
         auto *menu = w.window->findChild<QObject *>("recipeMenu");
         QVERIFY(menu);
         QTRY_VERIFY(menu->property("opened").toBool());
-        QCOMPARE(menu->property("count").toInt(), 15);
+        QCOMPARE(menu->property("count").toInt(), int(w.backend.builtinRecipes().size()));
         QTRY_VERIFY(w.item("recipe_stairs"));
         w.click(w.item("recipe_stairs"));
         QTRY_VERIFY(!menu->property("visible").toBool());

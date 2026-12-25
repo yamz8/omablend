@@ -132,6 +132,13 @@ ColumnLayout {
             enabled: backend.selectedCount > 1
             onActivated: backend.cutSelected("difference")
         }
+        // Following the other selected objects that are bones.
+        PanelButton {
+            objectName: "addSkin"
+            text: qsTr("+ Skin")
+            enabled: backend.selectedCount > 1
+            onActivated: backend.skinSelected()
+        }
         PanelButton {
             objectName: "addRecipe"
             text: qsTr("+ Recipe")
@@ -167,6 +174,7 @@ ColumnLayout {
             readonly property bool subdivision: modifier.type === "subdivision"
             readonly property bool combines: modifier.type === "boolean"
             readonly property bool recipe: modifier.type === "recipe"
+            readonly property bool skin: modifier.type === "skin"
             readonly property string trouble: modifier.trouble !== undefined ? modifier.trouble : ""
             objectName: "modifier" + index
             Layout.fillWidth: true
@@ -199,7 +207,7 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         Layout.leftMargin: 2
-                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : card.recipe ? card.modifier.recipe : qsTr("Subdivision")
+                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : card.skin ? qsTr("Skin") : card.recipe ? card.modifier.recipe : qsTr("Subdivision")
                         elide: Text.ElideRight
                         font.pixelSize: 13
                         font.bold: true
@@ -211,6 +219,7 @@ ColumnLayout {
                         leftPadding: 6
                         rightPadding: 6
                         text: qsTr("Apply")
+                        visible: !card.skin
                         enabled: card.modifier.enabled === true && card.trouble === ""
                         onActivated: {
                             section.keyHome.forceActiveFocus()
@@ -228,6 +237,25 @@ ColumnLayout {
                             section.keyHome.forceActiveFocus()
                             backend.removeModifier(section.selected.id, card.index)
                         }
+                    }
+                }
+
+                // How many bones a skin follows, and how a point between them goes.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: card.skin
+                    spacing: 4
+                    Label {
+                        Layout.fillWidth: true
+                        text: card.skin ? qsTr("Bones: %1").arg(card.modifier.bones) : ""
+                        elide: Text.ElideRight
+                        font.pixelSize: 12
+                    }
+                    PanelButton {
+                        objectName: "modifier" + card.index + "Volume"
+                        on: card.modifier.method === "volume"
+                        text: qsTr("Keep volume")
+                        onActivated: backend.setSkinMethod(section.selected.id, card.index, on ? "linear" : "volume")
                     }
                 }
 
@@ -351,6 +379,14 @@ ColumnLayout {
                         on: card.modifier.keep === true
                         onActivated: backend.setBooleanKeep(section.selected.id, card.index, !on)
                     }
+                }
+                // Whether the other's materials come with it.
+                PanelButton {
+                    objectName: "modifier" + card.index + "Brings"
+                    visible: card.combines
+                    text: qsTr("With its materials")
+                    on: card.modifier.brings === true
+                    onActivated: backend.setBooleanBrings(section.selected.id, card.index, !on)
                 }
                 // The board of what it is made by.
                 PanelButton {

@@ -292,7 +292,7 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            visible: panel.selected.kind !== "camera"
+            visible: panel.selected.kind !== "camera" && panel.selected.kind !== "bone"
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true

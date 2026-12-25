@@ -58,6 +58,8 @@ enum class Type {
     Texture,      // A texture field as the file has it, or null for none.
     Points2,      // [[x, y], ...], at least min of them.
     Points3,      // [[x, y, z], ...], at least min of them.
+    Bones,        // A list of bones to make: {"name", "head", "tail", "parent", "roll"}.
+    Turns,        // How a pose turns bones: {"Thigh.L": [30, 0, 0], ...}.
     CurvePoints,  // A curve's points, as curve.h has them.
     Outlines,     // A list of those, for holes.
     Sizes,        // [number, ...], none below 0.
@@ -65,10 +67,13 @@ enum class Type {
     Edges,        // "sharp", a side's name, or a list of [a, b].
     Share,        // mesh, material or both.
     Combine,      // union, difference or intersection.
+    Wears,        // own or other.
     AttributeOn,  // point, edge, face or corner.
     AttributeType,
     Values,       // An attribute's values, checked with its type and mesh.
     Points,       // A list of vertex numbers.
+    Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
+    MirrorAxes,   // "x", or several of x, y and z.
 };
 
 struct Field {
@@ -76,6 +81,8 @@ struct Field {
     Type type;
     double min = 0, max = 0;
     QString help;
+    // The rest of it, told only where the operation is asked for by itself.
+    QString more = {};
 };
 
 struct OpSpec {
@@ -299,6 +306,21 @@ bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
 bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyClear(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// A bone's place, turn and length for the head, the tail and the roll it is given by.
+void placeBone(QJsonObject *fields);
+// What is wrong with a skeleton's list of bones, or empty.
+QString bonesProblem(const QJsonValue &bones);
+bool applySkeleton(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+// What is wrong with the bones a pose turns, or empty.
+QString poseProblem(const QJsonValue &bones);
+bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// What is wrong with a sculpt's strokes, or empty.
+QString strokesProblem(const QJsonValue &strokes);
+// The sculpt, remesh and simplify operations.
+bool applySculpting(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

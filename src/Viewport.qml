@@ -500,7 +500,7 @@ Item {
                 required property var itemParts
 
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
-                                                && itemKind !== "camera"
+                                                && itemKind !== "camera" && itemKind !== "bone"
 
                 // One that only cuts or joins another shows as its edges.
                 readonly property bool inLines: viewport.viewMode === "wireframe" || itemOutlined
