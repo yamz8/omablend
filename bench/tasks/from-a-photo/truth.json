@@ -1,0 +1,152 @@
+{
+ "camera": {
+  "right": [
+   0.789083223319961,
+   0.0,
+   -0.6142863067617417
+  ],
+  "up": [
+   -0.19753470917289673,
+   0.9468865488843794,
+   -0.2537437727586804
+  ],
+  "back": [
+   0.5816594410365569,
+   0.3215678210608607,
+   0.7471722901119999
+  ],
+  "position": [
+   1.18,
+   1.47,
+   1.52
+  ],
+  "fovY": 34.0
+ },
+ "sun": [
+  -0.547302702166401,
+  0.7503343497442594,
+  0.3707534434030458
+ ],
+ "things": [
+  {
+   "name": "red book",
+   "position": [
+    -0.42,
+    0.771,
+    -0.12
+   ],
+   "turn": 24,
+   "round": false
+  },
+  {
+   "name": "yellow book",
+   "position": [
+    -0.4,
+    0.807,
+    -0.125
+   ],
+   "turn": -17,
+   "round": false
+  },
+  {
+   "name": "teapot",
+   "position": [
+    0.0,
+    0.805,
+    -0.2
+   ],
+   "turn": 148,
+   "round": false
+  },
+  {
+   "name": "mug",
+   "position": [
+    0.27,
+    0.798,
+    0.1
+   ],
+   "turn": -62,
+   "round": false
+  },
+  {
+   "name": "bowl",
+   "position": [
+    -0.09,
+    0.75,
+    0.17
+   ],
+   "turn": 0,
+   "round": true
+  },
+  {
+   "name": "pear",
+   "position": [
+    -0.09,
+    0.762,
+    0.17
+   ],
+   "turn": 0,
+   "round": true
+  },
+  {
+   "name": "bottle",
+   "position": [
+    0.33,
+    0.75,
+    -0.24
+   ],
+   "turn": 0,
+   "round": true
+  },
+  {
+   "name": "candlestick",
+   "position": [
+    -0.2,
+    0.75,
+    -0.33
+   ],
+   "turn": 0,
+   "round": true
+  },
+  {
+   "name": "ball",
+   "position": [
+    0.17,
+    0.786,
+    -0.33
+   ],
+   "turn": 0,
+   "round": true
+  },
+  {
+   "name": "wedge",
+   "position": [
+    0.49,
+    0.75,
+    0.02
+   ],
+   "turn": 38,
+   "round": false
+  },
+  {
+   "name": "box",
+   "position": [
+    -0.6,
+    0.79,
+    0.2
+   ],
+   "turn": -52,
+   "round": false
+  },
+  {
+   "name": "eraser",
+   "position": [
+    0.12,
+    0.761,
+    0.31
+   ],
+   "turn": 71,
+   "round": false
+  }
+ ]
+}
