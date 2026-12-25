@@ -12,9 +12,9 @@
 
 namespace {
 constexpr double none = std::numeric_limits<double>::quiet_NaN();
-// How many numbers may lead to one another, and be looked up for one formula:
-// more is taken for one that leads back to itself.
-constexpr int maxDepth = 32, maxLookups = 2000;
+// How many numbers may lead to one another, one after the other: each takes
+// some of the stack.
+constexpr int maxDepth = 1000;
 
 QQuaternion turned(const QVector3D &angles) { return QQuaternion::fromEulerAngles(angles).normalized(); }
 
@@ -135,16 +135,16 @@ void RigPath::at(double along, QVector3D *place, double *heading, double *pitch)
 }
 
 double RigScope::value(const Formula &formula, int row, double present, QString *why) const {
-    int lookups = 0;
-    return value(formula, row, {}, present, 0, &lookups, why);
+    Found found;
+    return value(formula, row, {}, present, 0, &found, why);
 }
 
 bool RigScope::number(const QString &name, int row, double *result, QString *why) const {
-    int lookups = 0;
-    return number(name, row, false, 0, &lookups, result, why);
+    Found found;
+    return number(name, row, false, 0, &found, result, why);
 }
 
-double RigScope::value(const Formula &formula, int row, const QString &own, double present, int depth, int *lookups, QString *why) const {
+double RigScope::value(const Formula &formula, int row, const QString &own, double present, int depth, Found *known, QString *why) const {
     QVarLengthArray<double, 8> values;
     for (const QString &name : formula.names()) {
         double number = none;
@@ -160,7 +160,7 @@ double RigScope::value(const Formula &formula, int row, const QString &own, doub
                 number = m_alongs.value(at, none);
             else if (why && why->isEmpty())
                 *why = "\"along\" is how far it has come along a path, and neither it nor anything above it follows one";
-        } else if (!this->number(name, row, name == own, depth + 1, lookups, &number, why)) {
+        } else if (!this->number(name, row, name == own, depth + 1, known, &number, why)) {
             return none;
         }
         values << number;
@@ -171,10 +171,10 @@ double RigScope::value(const Formula &formula, int row, const QString &own, doub
     return result;
 }
 
-bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, int *lookups, double *result, QString *why) const {
-    if (depth > maxDepth || ++*lookups > maxLookups) {
+bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, Found *known, double *result, QString *why) const {
+    if (depth > maxDepth) {
         if (why && why->isEmpty())
-            *why = QString("\"%1\" leads back to itself").arg(name);
+            *why = QString("it leads through more than %1 numbers, one after the other").arg(maxDepth);
         return false;
     }
     int at = aboveOnly ? m_nodes[row].parent : row;
@@ -187,7 +187,22 @@ bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, i
             *result = keyed.x();
             return true;
         }
-        *result = found->text.isEmpty() ? found->value : value(found->formula, at, name, found->value, depth, lookups, why);
+        if (found->text.isEmpty()) {
+            *result = found->value;
+            return std::isfinite(*result);
+        }
+        // Many may lead to one number, so each is worked out once; met again
+        // while it is still being worked out, it leads back to itself.
+        const QPair<int, QString> which(at, name);
+        if (const auto before = known->constFind(which); before != known->constEnd()) {
+            if (!*before && why && why->isEmpty())
+                *why = QString("\"%1\" leads back to itself").arg(name);
+            *result = before->value_or(none);
+            return std::isfinite(*result);
+        }
+        known->insert(which, std::nullopt);
+        *result = value(found->formula, at, name, found->value, depth, known, why);
+        known->insert(which, *result);
         return std::isfinite(*result);
     }
     if (why && why->isEmpty())

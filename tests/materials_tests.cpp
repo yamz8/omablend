@@ -303,6 +303,38 @@ private slots:
         QCOMPARE(partOfFaces(evaluatedMesh(objects[0]), 1), QVector<int>());
     }
 
+    // The faces' numbers are the mesh's, which two of different materials may
+    // share: painting the one leaves the other as it was.
+    void paintingLeavesThoseThatShareTheMeshAlone() {
+        Backend scene;
+        const int c = scene.add("cube"), e = scene.add("cube"), twin = scene.add("cube");
+        const auto object = [&](int id) { return scene.storedObjects()[scene.rowOf(id)]; };
+        const auto red = [](MaterialPart &made) { made.color = QColor("#ff0000"); };
+        const auto blue = [](MaterialPart &made) { made.color = QColor("#0000ff"); };
+        QVERIFY(scene.paint(c, "Top", red, {4}));
+        scene.link({e}, c, true, false);
+        scene.link({twin}, e, true, true);
+        QCOMPARE(object(e).meshId, object(c).meshId);
+        QCOMPARE(object(twin).materialId, object(e).materialId);
+
+        QVERIFY(scene.paint(e, "Mine", blue, {0}));
+        QCOMPARE(partOfFaces(object(c).mesh, 6), (QVector<int>{0, 0, 0, 0, 1, 0}));
+        // Only what was asked for is blue: the red one's top is no part of it.
+        QCOMPARE(partOfFaces(object(e).mesh, 6), (QVector<int>{1, 0, 0, 0, 0, 0}));
+        QVERIFY(object(e).meshId != object(c).meshId);
+        // One that shares both goes with it.
+        QCOMPARE(object(twin).meshId, object(e).meshId);
+        QCOMPARE(object(twin).mesh, object(e).mesh);
+        QCOMPARE(object(twin).parts, object(e).parts);
+        scene.undo();
+        QCOMPARE(object(e).meshId, object(c).meshId);
+        QCOMPARE(partOfFaces(object(e).mesh, 6), (QVector<int>{0, 0, 0, 0, 1, 0}));
+
+        // Changing how a part looks touches no faces, and parts nothing.
+        QVERIFY(scene.paint(c, "Top", blue, {}));
+        QCOMPARE(object(e).meshId, object(c).meshId);
+    }
+
     void aBakedRecipeLeavesThem() {
         Backend scene;
         const int id = scene.add("cube", {0, 0, 0});

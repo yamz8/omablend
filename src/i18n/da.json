@@ -7,6 +7,7 @@
   "%1 was changed by another program": "%1 er blevet ændret af et andet program",
   "%1 was changed by another program since it was opened. Nothing was saved.": "%1 er blevet ændret af et andet program, siden den blev åbnet. Intet blev gemt.",
   "%1 — Omablend": "%1 — Omablend",
+  "%1's modifiers can't be applied, which it needs first: %2": "%1's modifikatorer kan ikke anvendes, hvilket skal ske først: %2",
   "%Ln objects": {
     "one": "%Ln objekt",
     "other": "%Ln objekter"

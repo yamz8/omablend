@@ -29,8 +29,13 @@ QSet<MeshEdge> sharpEdges(const SceneObject &object, float degrees = 30);
 const QStringList &sideNames();
 QSet<int> facesToward(const SceneObject &object, const QString &side);
 
-// The object's stored mesh joined with, cut by or kept only inside the
-// others, as they stand in the scene with their modifiers; its own modifiers
-// stay on it and work on the result. In the object's own space.
+// Whether the object's own modifiers may stay on it when it is combined, as
+// working on the result they come to the same: only cuts do, for a cut or for
+// keeping what is inside. A copy, a mirror or a smoothing would do to the
+// others' shapes what it does to its own, so those are baked first.
+bool modifiersCanStay(const SceneObject &object, BooleanKind kind);
+// The object joined with, cut by or kept only inside the others, all as they
+// stand in the scene with their modifiers; its own are left out where they can
+// stay on it. In the object's own space.
 ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind);
 bool booleanFromName(const QString &name, BooleanKind *kind);

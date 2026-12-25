@@ -6,18 +6,37 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+namespace {
+QString mine() { return "/omablend-" + QString::number(getuid()); }
+
+// The real path of a file; one that isn't there yet has none, but its folder has.
+QString realPath(const QString &path) {
+    const QFileInfo info(path);
+    const QString real = info.canonicalFilePath();
+    return real.isEmpty() ? QFileInfo(info.absolutePath()).canonicalFilePath() + '/' + info.fileName() : real;
+}
+} // namespace
+
+QString sceneRuntimePath(const QString &named, const QString &systems, const QString &temporary) {
+    if (!named.isEmpty() && QFileInfo(named).isDir())
+        return named + "/omablend";
+    if (const QFileInfo folder(systems); folder.isDir() && folder.ownerId() == getuid() && folder.isWritable())
+        return systems + "/omablend";
+    return temporary + mine();
+}
+
+bool sameSceneFile(const QString &one, const QString &other) { return realPath(one) == realPath(other); }
+
 QString sceneRuntimeFolder() {
     // Read here rather than from QStandardPaths, which warns on stderr when
     // the variable isn't set, as in a container.
-    const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    const QString mine = "/omablend-" + QString::number(getuid());
-    QString path = !runtime.isEmpty() && QFileInfo(runtime).isDir() ? runtime + "/omablend" : QDir::tempPath() + mine;
+    QString path = sceneRuntimePath(qEnvironmentVariable("XDG_RUNTIME_DIR"), "/run/user/" + QString::number(getuid()), QDir::tempPath());
     // A socket's whole path has to fit in 107 bytes, and one that didn't
     // would leave a window nobody can find. Of a longer folder's name only a
     // hash is kept, so programs still meet when they were told the same one.
     constexpr qsizetype longest = 60;
     if (QFile::encodeName(path).size() > longest)
-        path = "/tmp" + mine + '-' + QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
+        path = "/tmp" + mine() + '-' + QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
     const QByteArray name = QFile::encodeName(path);
     if (mkdir(name.constData(), 0700) != 0 && errno != EEXIST)
         return {};
@@ -33,12 +52,7 @@ QString sceneRuntimeFile(const QString &scenePath, const QString &ending) {
     const QString folder = sceneRuntimeFolder();
     if (folder.isEmpty())
         return {};
-    // A file that isn't there yet has no real path, but its folder has.
-    const QFileInfo info(scenePath);
-    QString real = info.canonicalFilePath();
-    if (real.isEmpty())
-        real = QFileInfo(info.absolutePath()).canonicalFilePath() + '/' + info.fileName();
-    const QByteArray hash = QCryptographicHash::hash(real.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+    const QByteArray hash = QCryptographicHash::hash(realPath(scenePath).toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
     return folder + '/' + QString::fromLatin1(hash) + '.' + ending;
 }
 

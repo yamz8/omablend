@@ -179,6 +179,7 @@ struct SceneError {
         SceneBusy,       // file: another program holds its lock.
         NotSolid,        // object: its surface is open, so it has no inside.
         NothingLeft,     // object: a boolean would leave nothing of it.
+        ModifiersStay,   // object, why: its modifiers can't be baked for a boolean.
         CutLoop,         // cutter, object: the one's shape depends on the other's.
         ManyCuts,        // object, the most modifiers it can have.
         CutMissed,       // cutter, object: the one doesn't reach into the other.

@@ -196,6 +196,10 @@ int editCommand(const QStringList &arguments) {
             if (const QJsonArray gone = one.value("removedWithIt").toArray(); !gone.isEmpty())
                 line += "  and removed " + QVariant(gone.toVariantList()).toStringList().join(", ") + ", which only made it";
             print(stdout, line);
+            if (const QJsonArray baked = one.value("modifiersApplied").toArray(); !baked.isEmpty())
+                print(stdout, "  applied its modifiers first (" + QVariant(baked.toVariantList()).toStringList().join(", ") + "), as it is cut the way it is seen");
+            for (const QJsonValue &name : one.value("noLongerShares").toArray())
+                print(stdout, "  \"" + name.toString() + "\" has a mesh of its own now, as others share its shape and not its material");
             if (one.contains("closed"))
                 print(stdout, "  " + one.value("closed").toString());
             for (const QJsonValue &name : one.value("noLongerCurve").toArray())
@@ -287,9 +291,12 @@ int editCommand(const QStringList &arguments) {
                         {{"failedAt", QJsonValue()}, {"op", QJsonValue()}});
     const QJsonArray ops = document.array();
 
-    const QString target = parser.isSet("out") ? parser.value("out") : path;
+    // --out may name the scene itself, in whatever way: that is saving it over
+    // itself, with the same care for others who are changing it.
+    const bool elsewhere = parser.isSet("out") && !sameSceneFile(parser.value("out"), path);
+    const QString target = elsewhere ? parser.value("out") : path;
     const bool write = !parser.isSet("dry-run");
-    const bool inPlace = write && !parser.isSet("out");
+    const bool inPlace = write && !elsewhere;
     if (inWindow && inPlace) {
         // Long enough for the person to finish a drag or answer a dialog,
         // and said on stderr, so whoever waits knows what for.

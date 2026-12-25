@@ -7,6 +7,7 @@
   "%1 was changed by another program": "%1 was changed by another program",
   "%1 was changed by another program since it was opened. Nothing was saved.": "%1 was changed by another program since it was opened. Nothing was saved.",
   "%1 — Omablend": "%1 — Omablend",
+  "%1's modifiers can't be applied, which it needs first: %2": "%1's modifiers can't be applied, which it needs first: %2",
   "%Ln objects": {
     "one": "%Ln object",
     "other": "%Ln objects"

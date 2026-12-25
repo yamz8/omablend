@@ -464,6 +464,7 @@ QString Backend::error() const {
     case SceneError::SceneBusy: return tr("Another program is still changing %1. Try again.").arg(arg(0));
     case SceneError::NotSolid: return tr("%1 isn't solid: its surface has an open edge, so it has no inside to cut or join.").arg(arg(0));
     case SceneError::NothingLeft: return tr("Nothing would be left of %1.").arg(arg(0));
+    case SceneError::ModifiersStay: return tr("%1's modifiers can't be applied, which it needs first: %2").arg(arg(0), arg(1));
     case SceneError::CutLoop: return tr("%1 is itself shaped by %2, so it can't shape it in turn.").arg(arg(0), arg(1));
     case SceneError::ManyCuts: return tr("%1 can have %2 modifiers at most.").arg(arg(0), arg(1));
     case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));

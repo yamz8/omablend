@@ -377,7 +377,7 @@ bool combineObjects(Backend &backend, const SceneObject &object, const QVector<S
                     QString *error) {
     BooleanKind kind = BooleanKind::Difference;
     booleanFromName(how, &kind);
-    if (!isClosedMesh(object.mesh)) {
+    if (!isClosedMesh(modifiersCanStay(object, kind) ? object.mesh : evaluatedMesh(object))) {
         *error = QString("%1 has an open border, so it has no inside to cut or join; a boolean needs solids").arg(quoted(object.name));
         return false;
     }

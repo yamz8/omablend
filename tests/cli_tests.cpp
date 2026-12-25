@@ -157,6 +157,10 @@ private slots:
         QCOMPARE(option.code, 1);
         QVERIFY(option.err.contains("--frobnicate"));
         QVERIFY(option.out.isEmpty());
+        const Result typo = run({"staus"});
+        QCOMPARE(typo.code, 1);
+        QVERIFY(typo.err.contains("no command \"staus\""));
+        QVERIFY(run({"chek", "a.omablend"}).err.contains("no command \"chek\""));
         const Result two = run({"a.omablend", "b.omablend"});
         QCOMPARE(two.code, 1);
         QVERIFY(!two.err.isEmpty());

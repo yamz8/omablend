@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "curveops.h"
+#include "modelling.h"
 #include "textops.h"
 #include "agentcommands.h"
 #include "backend.h"
@@ -843,9 +844,16 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         // Objects that share a mesh are changed together by the first of them.
         // Each on its own: they may share a mesh and not their materials.
         if (name == "paint") {
-            for (int id : std::as_const(ids))
+            QJsonArray parted;
+            for (int id : std::as_const(ids)) {
+                const QString mesh = run.object(id).meshId;
                 if (!paintObject(backend, run.object(id), op, error))
                     return false;
+                if (run.object(id).meshId != mesh)
+                    parted << run.object(id).name;
+            }
+            if (!parted.isEmpty())
+                outcome->extra.insert("noLongerShares", parted);
             return true;
         }
         QHash<QString, QJsonObject> done;
@@ -900,7 +908,25 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             reportTroubles(run, ids, outcome);
             return true;
         }
-        if (!combineObjects(backend, SceneObject(run.object(object)), solids, op.value("how").toString("difference"), error))
+        const QString how = op.value("how").toString("difference");
+        BooleanKind kind = BooleanKind::Difference;
+        booleanFromName(how, &kind);
+        if (!modifiersCanStay(run.object(object), kind)) {
+            // It is cut as it is seen, so what its modifiers make is baked.
+            const QVector<Modifier> modifiers = run.object(object).modifiers;
+            int last = int(modifiers.size()) - 1;
+            while (!modifiers[last].enabled)
+                --last;
+            if (!applyModifierOp(run, {object}, {{"index", last}, {"apply", true}}, outcome, error))
+                return false;
+            outcome->extra.remove("modifiers");
+            QJsonArray baked;
+            for (int i = 0; i <= last; ++i)
+                if (modifiers[i].enabled)
+                    baked << modifierTypeName(modifiers[i].type);
+            outcome->extra.insert("modifiersApplied", baked);
+        }
+        if (!combineObjects(backend, SceneObject(run.object(object)), solids, how, error))
             return false;
         if (!op.value("keep").toBool())
             for (int other : std::as_const(others))

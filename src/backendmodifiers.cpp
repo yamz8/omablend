@@ -714,7 +714,7 @@ bool Backend::combineSelected(const QString &how) {
     if (!object.hasMesh() || others.isEmpty())
         return false;
     for (const SceneObject &solid : QVector<SceneObject>{object} + others) {
-        if (!isClosedMesh(solid.id == object.id ? solid.mesh : evaluatedMesh(solid))) {
+        if (!isClosedMesh(solid.id == object.id && modifiersCanStay(solid, kind) ? solid.mesh : evaluatedMesh(solid))) {
             setError(SceneError::NotSolid, {solid.name});
             return false;
         }
@@ -732,9 +732,23 @@ bool Backend::combineSelected(const QString &how) {
     // of the one step, so it is made by hand from before both.
     const Snapshot before = snapshot();
     const QVector<Snapshot> undone = m_undo;
-    m_objects[row].mesh = withoutUnusedVertices(result.mesh);
-    m_objects[row].mesh.makePlain();
-    changed(row);
+    // What its modifiers make is in the result already.
+    if (!modifiersCanStay(object, kind)) {
+        int last = int(object.modifiers.size()) - 1;
+        while (!object.modifiers[last].enabled)
+            --last;
+        if (!applyModifier(object.id, last)) {
+            const QVector<ModifierTrouble> troubles = modifierTroubles(object);
+            const auto trouble = std::find_if(troubles.cbegin(), troubles.cend(), [](ModifierTrouble one) { return one != ModifierTrouble::None && one != ModifierTrouble::Short; });
+            const int with = trouble == troubles.cend() ? -1 : rowOf(withKey(object.modifiers[int(trouble - troubles.cbegin())].with));
+            setError(SceneError::ModifiersStay, {object.name, trouble == troubles.cend() ? QString() : troubleOf(*trouble, with < 0 ? QString() : m_objects[with].name)});
+            return false;
+        }
+    }
+    const int now = rowOf(object.id);
+    m_objects[now].mesh = withoutUnusedVertices(result.mesh);
+    m_objects[now].mesh.makePlain();
+    changed(now);
     for (const SceneObject &other : std::as_const(others))
         remove(other.id);
     m_undo = undone;

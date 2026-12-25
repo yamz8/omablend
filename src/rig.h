@@ -7,6 +7,7 @@
 #include <QVector>
 #include <QVector3D>
 #include <memory>
+#include <optional>
 
 #include "animation.h"
 #include "formula.h"
@@ -153,10 +154,13 @@ public:
     bool number(const QString &name, int row, double *result, QString *why = nullptr) const;
 
 private:
+    // What the numbers met on the way came to, by whose they are and their
+    // name; nothing yet for those still being worked out.
+    using Found = QHash<QPair<int, QString>, std::optional<double>>;
     // own is the number whose formula it is: by its own name it means the one
     // further up.
-    double value(const Formula &formula, int row, const QString &own, double present, int depth, int *lookups, QString *why) const;
-    bool number(const QString &name, int row, bool aboveOnly, int depth, int *lookups, double *result, QString *why) const;
+    double value(const Formula &formula, int row, const QString &own, double present, int depth, Found *known, QString *why) const;
+    bool number(const QString &name, int row, bool aboveOnly, int depth, Found *known, double *result, QString *why) const;
     const QVector<RigNode> &m_nodes;
     const QVector<double> &m_alongs;
     double m_frame;
