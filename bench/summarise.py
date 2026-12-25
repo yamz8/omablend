@@ -34,6 +34,12 @@ def median(values):
     return statistics.median(values) if values else None
 
 
+def tokens_in(row):
+    """Everything the model read, from the cache or not: what the run had to hold and look at."""
+    parts = [row.get(k) for k in ("inputTokens", "cacheWrite", "cacheRead")]
+    return None if None in parts else sum(parts)
+
+
 def summary(rows):
     return {
         "runs": len(rows),
@@ -41,6 +47,9 @@ def summary(rows):
         "medianSeconds": median([r["seconds"] for r in rows]),
         "medianToolCalls": median([r["toolCalls"] for r in rows]),
         "medianOutputTokens": median([r.get("outputTokens") for r in rows]),
+        "medianInputTokens": median([tokens_in(r) for r in rows]),
+        "medianFailures": median([r.get("toolFailures") for r in rows]),
+        "scoreSpread": round(statistics.stdev(r["score"] for r in rows), 1) if len(rows) > 1 else None,
         "loaded": sum(1 for r in rows if r["loads"]),
     }
 
@@ -52,8 +61,8 @@ def show(v):
 
 
 def table(title, keyed):
-    cols = ["runs", "meanScore", "medianSeconds", "medianToolCalls", "medianOutputTokens", "loaded"]
-    heads = ["runs", "mean score", "median s", "median calls", "median out tokens", "loaded"]
+    cols = ["runs", "meanScore", "medianSeconds", "medianToolCalls", "medianOutputTokens", "medianInputTokens", "medianFailures", "scoreSpread", "loaded"]
+    heads = ["runs", "mean score", "median s", "median calls", "median out tokens", "median in tokens", "failures", "score sd", "loaded"]
     width = max([len(title)] + [len(k) for k in keyed]) + 2
     lines = [title.ljust(width) + "  ".join(h.rjust(len(h)) for h in heads)]
     for key, s in keyed.items():
@@ -78,7 +87,7 @@ def main():
     for r in rows:
         r["tier"] = tier_of(r)
     by_tier = {}
-    for t in ("easy", "hard"):
+    for t in ("easy", "hard", "graded"):
         for s in surfaces:
             chosen = [r for r in rows if r["tier"] == t and r["surface"] == s]
             if chosen:

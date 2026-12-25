@@ -1,0 +1,55 @@
+{
+ "task": "spiral-stair",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "treads",
+   "type": "measure",
+   "fn": "treads",
+   "weight": 4,
+   "says": "Sixteen treads of the right size, each at its height and angle."
+  },
+  {
+   "id": "balusters",
+   "type": "measure",
+   "fn": "balusters",
+   "weight": 3,
+   "says": "A baluster on every tread, on its centre line, ending at the rail's centre."
+  },
+  {
+   "id": "rail",
+   "type": "measure",
+   "fn": "rail",
+   "weight": 4,
+   "says": "The handrail is a tube 0.06 across along the helix above the balusters, all the way."
+  },
+  {
+   "id": "ends",
+   "type": "measure",
+   "fn": "ends",
+   "weight": 1,
+   "says": "The handrail begins above the first baluster and ends above the last."
+  },
+  {
+   "id": "landing",
+   "type": "measure",
+   "fn": "landing",
+   "weight": 2,
+   "says": "The landing lies where a 17th tread would come, one rise up."
+  },
+  {
+   "id": "column",
+   "type": "measure",
+   "fn": "column",
+   "weight": 1,
+   "says": "The column."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}
