@@ -13,7 +13,9 @@
 #include "importimages.h"
 #include "modelling.h"
 #include "objimport.h"
+#include "materialparts.h"
 #include "picking.h"
+#include "sceneopsparts.h"
 
 namespace {
 bool isPoints(const QJsonValue &value, int numbers, int atLeast) {
@@ -300,6 +302,61 @@ bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObj
     else
         mesh.attributes << attribute;
     return backend.setMesh(object.id, mesh);
+}
+
+bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error) {
+    const QString name = op.value("material").toString();
+    const auto fail = [&](const QString &why) {
+        *error = quoted(object.name) + ": " + why;
+        return false;
+    };
+    const QVector<MaterialPart> shown = shownParts(object);
+    QStringList names;
+    for (const MaterialPart &part : shown)
+        names << part.name;
+    if (op.contains("remove")) {
+        if (backend.removePart(object.id, name))
+            return true;
+        if (names.contains(name))
+            return fail(quoted(name) + " comes from its recipe, so it can be changed but not removed");
+        return fail(names.isEmpty() ? QString("it has no material but its own") : QString("it has no material %1; it has %2").arg(quoted(name), names.join(", ")));
+    }
+    QSet<int> faces;
+    if (op.contains("faces") && !chosenFaces(object, op.value("faces"), &faces, error))
+        return false;
+    if (!name.isEmpty() && partNamed(object.parts, name) < 0 && object.parts.size() >= maxMaterialParts)
+        return fail(QString("it has %1 materials, and that is the most one object can have").arg(maxMaterialParts));
+    const QStringList layers = layerFields();
+    const auto look = [&](MaterialPart &part) {
+        SurfaceMaterial &m = part.material;
+        for (const auto &[field, value] : {std::pair{"metallic", &m.metallic}, {"roughness", &m.roughness}, {"emission", &m.emission},
+                                           {"transmission", &m.transmission}, {"ior", &m.ior}})
+            if (op.contains(field))
+                *value = float(op.value(field).toDouble());
+        const auto color = [&](const QString &field) {
+            QColor read;
+            sceneops::color(op.value(field), &read);
+            return read;
+        };
+        if (op.contains("color"))
+            part.color = color("color");
+        for (const QString &field : layers)
+            if (op.contains(field))
+                setLayer(&m.layers, field, op.value(field).isDouble() ? op.value(field).toVariant() : QVariant(color(field)));
+        if (op.contains("texture")) {
+            m.texture = SceneTexture();
+            if (!op.value("texture").isNull())
+                textureFromJson(newTexture(op.value("texture")), &m.texture);
+        }
+    };
+    if (!backend.paint(object.id, name, look, QVector<int>(faces.cbegin(), faces.cend())))
+        return fail("it couldn't be painted");
+    if (!op.contains("rename"))
+        return true;
+    const QString to = op.value("rename").toString().trimmed();
+    if (to != name && names.contains(to))
+        return fail("it has a material " + quoted(to) + " already");
+    return backend.renamePart(object.id, name, to) || fail(quoted(to) + " can't be its name: " + partNameProblem(to));
 }
 
 bool unwrapObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QJsonObject *report, QString *error) {

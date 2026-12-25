@@ -1,6 +1,13 @@
 {
   "name": "Window",
-  "about": "A window with panes, standing on y = 0 along X. Show \"frame\" or \"glass\" alone to give each a material of its own.",
+  "about": "A window with panes, standing on y = 0 along X. The frame is in the object's own colour, and the panes in the material \"Glass\".",
+  "materials": {
+    "Glass": {
+      "color": "#f4faff",
+      "roughness": 0.02,
+      "transmission": 1
+    }
+  },
   "inputs": {
     "width": {
       "value": 1.2,
@@ -167,11 +174,16 @@
         0
       ]
     },
+    "glass_painted": {
+      "node": "paint",
+      "of": "glass",
+      "material": "Glass"
+    },
     "window": {
       "node": "join",
       "of": [
         "frame",
-        "glass"
+        "glass_painted"
       ]
     }
   },

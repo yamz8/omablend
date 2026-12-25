@@ -207,6 +207,16 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     // Whatever else a material holds, as its texture.
     if (!(m == n) && !c.how.contains("changed the material of"))
         c.note("changed the texture of");
+    for (const MaterialPart &part : b.parts)
+        if (const int was = partNamed(a.parts, part.name); was < 0)
+            c.note("gave a material \"" + part.name + "\" to");
+        else if (a.parts[was] != part)
+            c.note("changed the material \"" + part.name + "\" of");
+    for (const MaterialPart &part : a.parts)
+        if (partNamed(b.parts, part.name) < 0)
+            c.note("took the material \"" + part.name + "\" from");
+    if (a.parts != b.parts && a.parts.size() == b.parts.size() && c.how.isEmpty())
+        c.note("reordered the materials of");
     if (a.visible != b.visible)
         c.field(b.visible ? "showed" : "hid", "visible", a.visible, b.visible);
     c.number("changed the light of", "strength", a.strength, b.strength);

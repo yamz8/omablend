@@ -1,6 +1,12 @@
 {
   "name": "Bookcase",
-  "about": "A bookcase with books on its shelves, its back toward -Z. Show \"case\" or \"books\" alone to give each a material of its own.",
+  "about": "A bookcase with books on its shelves, its back toward -Z. The case is in the object's own colour, and the books in the material \"Books\".",
+  "materials": {
+    "Books": {
+      "color": "#7c4a3c",
+      "roughness": 0.8
+    }
+  },
   "inputs": {
     "width": {
       "value": 0.9,
@@ -158,11 +164,16 @@
         "depth * (0.6 + 0.15 * random(y, x, seed))"
       ]
     },
+    "books_painted": {
+      "node": "paint",
+      "of": "books",
+      "material": "Books"
+    },
     "bookcase": {
       "node": "join",
       "of": [
         "case",
-        "books"
+        "books_painted"
       ]
     }
   },

@@ -19,6 +19,9 @@ bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject 
 // An attribute operation on one object: sets a named value on some or all of
 // its points, edges, faces or corners, or removes it.
 bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error);
+// A paint operation on one object: one of its materials made, changed, worn by
+// some faces, renamed or removed.
+bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error);
 // An unwrap operation on one object; report gets how it came out.
 bool unwrapObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QJsonObject *report, QString *error);
 // Joins objects into the first, or cuts it by them.

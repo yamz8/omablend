@@ -20,6 +20,7 @@ QString takesText(const RecipeField &field) {
     case RecipeTakes::Flag: return "true or false";
     case RecipeTakes::Word: return QString(field.words).replace(' ', '|');
     case RecipeTakes::Input: return "an input";
+    case RecipeTakes::Material: return "a material";
     }
     return {};
 }
@@ -40,6 +41,9 @@ QString recipeHelp() {
         "Nodes name one another in any order. What they make is a mesh, or places: points with a turn and a size, in an",
         "order, so they are a path too. \"base\" is the mesh of the object that wears it. Everything is in that object's own",
         "space, so leave its scale at 1 for sizes in scene units. Y is up; angles are in degrees.",
+        "",
+        "\"materials\": {\"Wood\": {\"color\": \"#8a5a3c\", \"roughness\": 0.5}} beside \"nodes\" names what it is made of, for \"paint\" to use.",
+        "An object that has a material of that name itself is shown with its own.",
         "",
         "Nodes (a field with no default is needed):"};
     for (const RecipeNodeKind &kind : recipeNodes()) {

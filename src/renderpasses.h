@@ -41,7 +41,7 @@ struct RenderPasses {
 
     struct SeenObject {
         int number = 0; // In the pass; its place in the scene's list is one less.
-        int material = 0;
+        int material = 0; // The first of its materials that is seen.
         QString name, key;
         qint64 pixels = 0;
         QRect box; // Of its pixels, from the picture's top left.
@@ -50,7 +50,8 @@ struct RenderPasses {
         int number = 0;
         QString key;
         QColor color;
-        QVector<int> objects; // The numbers of those seen that have it.
+        QVector<int> objects; // The numbers of those seen in it.
+        QString name;         // What an object of several materials calls it.
     };
 
     QSize size;

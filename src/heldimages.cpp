@@ -64,8 +64,9 @@ QHash<QString, QString> HeldImages::settle(const QVector<SceneObject> &objects, 
     QSet<QString> taken;
     const QString folder = texturesFolder(scenePath);
     for (const SceneObject &object : objects) {
-        const SceneTexture &texture = object.material.texture;
-        for (const QString &path : {texture.image, texture.normal, texture.roughness}) {
+        QStringList paths;
+        forEachTexture(object, [&](const SceneTexture &texture) { paths << texture.image << texture.normal << texture.roughness; });
+        for (const QString &path : std::as_const(paths)) {
             if (path.isEmpty() || moved.contains(path) || sceneimage::isBuiltin(path) || !holds(path) || !QFileInfo::exists(path))
                 continue;
             if (!QDir().mkpath(folder)) {
@@ -119,9 +120,10 @@ void movePaths(QVector<SceneObject> *objects, const QHash<QString, QString> &mov
     if (moved.isEmpty())
         return;
     for (SceneObject &object : *objects) {
-        SceneTexture &texture = object.material.texture;
-        for (QString *path : {&texture.image, &texture.normal, &texture.roughness})
-            if (const auto found = moved.constFind(*path); found != moved.constEnd())
-                *path = *found;
+        forEachTexture(&object, [&](SceneTexture &texture) {
+            for (QString *path : {&texture.image, &texture.normal, &texture.roughness})
+                if (const auto found = moved.constFind(*path); found != moved.constEnd())
+                    *path = *found;
+        });
     }
 }

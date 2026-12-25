@@ -540,8 +540,15 @@ bool Backend::bakeModifier(int id, int index) {
         if (meshUsers(id) > 1)
             object.meshId = freshId();
         bool smoothed = false;
-        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces);
+        QVector<MaterialPart> parts = object.parts;
+        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &parts);
         object.mesh.makePlain();
+        // What a recipe brought is now the object's own.
+        if (parts != object.parts) {
+            object.parts = parts;
+            if (materialUsers(id) > 1)
+                object.materialId = freshId();
+        }
         object.modifiers.remove(0, index + 1);
         // Auto draws a subdivided mesh smooth (drawnShading()); once baked
         // it is a plain mesh, so it is set smooth to go on looking the same.

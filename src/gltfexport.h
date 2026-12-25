@@ -13,7 +13,9 @@
 // carrying its translation, rotation and scale as they are (not baked into
 // the mesh), and a mesh per object with its positions, the normals the
 // viewport draws with (smooth or flat as the object's shading chooses), and
-// its triangles. Each distinct colour and material together is one glTF
+// its triangles. An object of several materials (see materialparts.h) is still
+// one mesh, of a primitive for each that some face wears, its own first; a
+// part's material is named after the part. Each distinct colour and material together is one glTF
 // material, with its metallic and roughness factors and its emission; a
 // glow stronger than 1 uses KHR_materials_emissive_strength, glass the
 // transmission extension, and a clear coat or a sheen theirs (gltflayers.h). A

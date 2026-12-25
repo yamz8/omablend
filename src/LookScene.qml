@@ -116,10 +116,18 @@ Item {
                 required property real itemTransmission
                 required property real itemIor
                 required property string itemShading
+                required property var itemParts
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                          && itemKind !== "camera"
-                geometry: MeshGeometry { mesh: itemMesh; shading: itemShading }
+                geometry: MeshGeometry { mesh: itemParts.length ? undefined : itemMesh; shading: itemShading }
+                ObjectParts {
+                    parts: itemParts
+                    mesh: itemMesh
+                    shading: itemShading
+                    textured: false
+                    glassClear: true
+                }
                 position: itemPosition
                 eulerRotation: itemRotation
                 scale: itemScale

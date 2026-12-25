@@ -61,8 +61,8 @@ is one text file written whole.
 
 ## 2. What people do in Blender
 
-- **Looks:** traced renders and their passes, glass, clear coat, sheen and skin, and
-  tracing in the viewport are here; next, shared and several materials per object, brushed
+- **Looks:** traced renders and their passes, glass, clear coat, sheen and skin, shared
+  and several materials per object, and tracing in the viewport are here; next, brushed
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
 - **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes (here), bevel, solidify,

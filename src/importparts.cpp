@@ -5,7 +5,9 @@
 #include <algorithm>
 
 #include "attributes.h"
+#include "leftout.h"
 #include "lights.h"
+#include "materialparts.h"
 
 namespace {
 double dot(const Vector &a, const Vector &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -183,6 +185,51 @@ QImage strengthened(const QImage &normals, double strength) {
         }
     }
     return image;
+}
+
+bool wearLooks(SceneObject *object, const QVector<ImportedLook> &looks, const QVector<int> &ofFaces, int own) {
+    if (own >= 0) {
+        object->color = looks[own].color;
+        object->material = looks[own].material;
+    }
+    QVector<int> worn(looks.size(), 0), places;
+    for (const int look : ofFaces)
+        ++worn[look];
+    for (int i = 0; i < looks.size(); ++i)
+        if (i != own && worn[i] > 0)
+            places << i;
+    const bool fits = places.size() <= maxMaterialParts;
+    if (!fits) {
+        std::stable_sort(places.begin(), places.end(), [&](int a, int b) { return worn[a] > worn[b]; });
+        places.resize(maxMaterialParts);
+        std::sort(places.begin(), places.end());
+    }
+    if (places.isEmpty())
+        return true;
+    QVector<int> partOf(looks.size(), 0);
+    for (const int place : std::as_const(places)) {
+        // Shorter than a name may be, to leave room for the number.
+        QString name = looks[place].name.trimmed().left(90).trimmed();
+        if (name.isEmpty())
+            name = QStringLiteral("Material %1").arg(place + 1);
+        QString free = name;
+        for (int n = 2; partNamed(object->parts, free) >= 0; ++n)
+            free = QStringLiteral("%1 %2").arg(name).arg(n);
+        object->parts << MaterialPart{free, looks[place].color, looks[place].material};
+        partOf[place] = int(object->parts.size());
+    }
+    Attribute wears{materialAttribute, AttributeOn::Face, AttributeType::Whole, {}};
+    wears.values.reserve(ofFaces.size());
+    for (const int look : ofFaces)
+        wears.values << float(partOf[look]);
+    object->mesh.attributes << wears;
+    return fits;
+}
+
+QString crowdedObjects(const QStringList &names) {
+    return QStringLiteral("An object has at most %1 materials beside its own; the least used of these were left out, and their faces have the object's own: %2.")
+        .arg(maxMaterialParts)
+        .arg(namedShort(names));
 }
 
 void balanceLights(QVector<SceneObject> *objects, const QVector<QPair<int, double>> &intensities) {

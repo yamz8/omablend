@@ -136,6 +136,32 @@ glass (`transmission` 1) shows none of the three. None can be keyed.
 Only objects with a mesh have a material: on a light or a camera these fields
 make the file fail to check.
 
+#### Several materials on one object
+
+A table's top and its legs, a window's frame and its pane: give the faces a
+material by name with the operation `paint`, rather than making an object of
+each.
+
+```json
+[{"op": "paint", "object": "Table", "material": "Top", "faces": "top", "texture": {"image": "builtin:wood"}},
+ {"op": "paint", "object": "Table", "material": "Top", "roughness": 0.3},
+ {"op": "paint", "object": "Table", "material": null, "faces": [7, 8]}]
+```
+
+The first makes "Top" and has faces wear it, the second changes it, and the
+third gives two faces back to the object's own material, which `set` changes.
+`rename` and `remove` do as they say. `faces` are the object's own, before its
+modifiers, which carry the materials along. Faces are smoothed across the
+seam. `shading` is the whole object's, and only its own material can be keyed.
+`describe` lists an object's `materials` with how many faces wear each, once
+it has any but its own.
+
+In the file they stand with the material as `"parts": [{"name": "Top",
+"color": "#aa5522", "roughness": 0.3}]`, and the mesh says which faces wear
+them in the `whole` attribute `material` on `face`: 1 for the first, 2 for the
+second, 0 for the object's own. Give a `mesh` that attribute and `paint` the
+names in that order to make a shape with its materials at once.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json
@@ -228,7 +254,8 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
 - `uv`, a `vector2` on corners, is where a texture lies: U along the image,
   V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
   laid by its shape, as above; remove it to go back to that. glTF and OBJ
-  bring it in and take it out. Omablend draws by no other attribute yet:
+  bring it in and take it out. `material` says which of the object's
+  materials a face wears. Omablend draws by no other attribute yet:
   the rest are kept for you to read, and go along in a USD file, where a
   `number` on edges named `crease`, 0 to 1, is USD's own crease.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
@@ -315,9 +342,14 @@ to a mesh worked out in a script.
   lie on, the curve a fence follows. Move or reshape that one, and the shape
   follows. It stays visible; hide it with `"visible": false` if it is only a
   guide.
-- One object has one material. To give parts of a recipe their own, have two
-  objects wear it with the same inputs and set `shows` to another node on
-  each: `"shows": "case"` and `"shows": "books"`.
+- A recipe can name `materials` and paint its parts with them (a node
+  `paint`): the window's panes are in its `Glass`, the bookcase's books in its
+  `Books`, a staircase's rail in its `Rail`, and the rest in the object's own.
+  `{"op": "paint", "object": "Stairs", "material": "Rail", "color": "#b08d57"}`
+  changes one on that object alone.
+- To place or hide a part by itself, have two objects wear the recipe with the
+  same inputs and set `shows` to another node on each: `"shows": "case"` and
+  `"shows": "books"`.
 - A recipe written whole in an operation belongs to the scene by its name.
   Another object wears it by that name, and the `recipe` operation changes it
   for all of them at once.
@@ -770,7 +802,9 @@ You may write or edit the file directly. Then:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
      colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
-     `Ke`. Normals follow each object's shading. `--json` reports the
+     `Ke`. An object of several materials is one group with a `usemtl` before
+     each run of faces, a part's material named after the part ("Legs", or
+     "Legs_2" where that is taken). Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
    - `.glb` writes binary glTF 2.0 in one file: a node per object under its
      parent's, with its position, rotation and scale (one with children has its
@@ -778,12 +812,14 @@ You may write or edit the file directly. Then:
      and one whose size is animated or that is hidden for a while passes its
      children on to the parent above, told in `leftOut`), triangles with normals as
      each object's shading has them, and a material per distinct colour and
-     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2), with its metallic, roughness and emissive factors (a glow over
+     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2, and a
+     part's after the part), with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
      use their glTF extensions; glTF has none for subsurface yet, so it is
      kept in the material's `extras`, which only Omablend reads. A texture's
      images are embedded, with the coordinates they are drawn by. Y up, metres,
-     as the scene is.
+     as the scene is. An object of several materials is one mesh with a
+     primitive for each, so it is one object in the next program too.
      Cameras go along, and lights but area lights as `KHR_lights_punctual`
      (`lights` and `cameras` in `--json` count them). Their strength suits viewers where a
      brightness of 1 is white, as three.js; lamps fade by the square of the
@@ -810,7 +846,9 @@ You may write or edit the file directly. Then:
      anew; `displayName` and `userProperties:omablend:name` and `:id` hold the
      name and id as they are. A mesh several objects share is written once and
      referred to. Attributes on points, faces and corners are primvars (`uv`
-     is `st`). A material is a `UsdPreviewSurface` with its colour, metallic,
+     is `st`). An object of several materials is one mesh with a `GeomSubset`
+     bound to each (`Part_0` is the object's own, `Part_1` its first part), and
+     `st` has every face as its own material's texture lies. A material is a `UsdPreviewSurface` with its colour, metallic,
      roughness, glow, ior and clear coat; `transmission` becomes a lower
      opacity. A hidden object is there, invisible, and doesn't hide its
      children. An object with children has its scale on its mesh, not on its
@@ -827,7 +865,8 @@ You may write or edit the file directly. Then:
      far off, so in a scene of small things turn them down there.
      `userProperties:omablend:strength` holds the strength as it was.
      Every key goes along too, a sample per frame where something changes: place,
-     turn, scale, visibility, colour, material, light and camera settings.
+     turn, scale, visibility, colour, material, light and camera settings. Keys
+     on colour and material are the object's own, not its parts'.
      Blender's import reads those of objects and cameras but not of lights,
      materials or visibility, keeps its own frame rate, and makes a USD sun
      four times too bright: divide its strength by 4 there. The environment
@@ -918,10 +957,10 @@ An image that can't be read is left out of an export: stderr says which, and
 `--json` lists them as `missingImages`.
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
-glTF into a new scene: an object for each mesh (one for each material, where a
-mesh has several), its perspective cameras and its lights (those of a `.glb`
+glTF into a new scene: an object for each mesh, its perspective cameras and its lights (those of a `.glb`
 of Omablend's own with their strength, shadows, focus and blur as they were).
-Its materials bring
+A mesh of several materials is one object: the first is its own, and the others
+are its `parts`, named as in the file, 64 at most. Materials bring
 their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
@@ -942,7 +981,8 @@ by an object's own axes.
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
 named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it, with its texture coordinates as the `uv`
+when the `.mtl` is beside it, with a part for each further material its faces
+use, and with its texture coordinates as the `uv`
 attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
@@ -1061,6 +1101,8 @@ positions in scene units, Y up; angles in degrees):
   3 left, 4 top, 5 bottom).
 - `attribute`: a named value on a mesh's points, edges, faces or corners
   (see "Attributes" above).
+- `paint`: gives some faces a material of their own by its name, or changes,
+  renames or removes one (see "Several materials on one object").
 - `unwrap`: lays the mesh out flat as its
   `uv` (see "Attributes"), so any shape takes a texture without stretching.
   The result's `unwrapped` gives `islands`, `coverage` (how much of the image

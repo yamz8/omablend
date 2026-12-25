@@ -98,10 +98,11 @@ struct Shape {
 struct Surface {
     QColor color;
     SurfaceMaterial material;
-    bool operator==(const Surface &o) const { return color == o.color && material == o.material; }
+    QVector<MaterialPart> parts;
+    bool operator==(const Surface &o) const { return color == o.color && material == o.material && parts == o.parts; }
 };
 Shape shapeOf(const SceneObject &object) { return {object.kind, object.mesh}; }
-Surface surfaceOf(const SceneObject &object) { return {object.color, object.material}; }
+Surface surfaceOf(const SceneObject &object) { return {object.color, object.material, object.parts}; }
 
 QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVector<Track> &mine, const QVector<Track> &theirs) {
     // Channel by channel, one without a track counting as an empty one.
@@ -176,6 +177,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.mesh = shape.mesh;
     o.color = merger.pick(b.color, m.color, t.color, "color");
     o.material = merger.pick(b.material, m.material, t.material, "material");
+    o.parts = merger.pick(b.parts, m.parts, t.parts, "parts");
     o.visible = merger.pick(b.visible, m.visible, t.visible, "visible");
     o.strength = merger.pick(b.strength, m.strength, t.strength, "strength");
     o.spotAngle = merger.pick(b.spotAngle, m.spotAngle, t.spotAngle, "angle");
@@ -447,7 +449,7 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
     settleShared<Shape>(&merged, order, shapes, fixed, &Entry::mesh, &SceneObject::meshId, shapeOf,
                         [](SceneObject *object, const Shape &shape) { object->kind = shape.kind, object->mesh = shape.mesh; });
     settleShared<Surface>(&merged, order, surfaces, fixed, &Entry::material, &SceneObject::materialId, surfaceOf,
-                          [](SceneObject *object, const Surface &surface) { object->color = surface.color, object->material = surface.material; });
+                          [](SceneObject *object, const Surface &surface) { object->color = surface.color, object->material = surface.material, object->parts = surface.parts; });
 
     // A parent that is gone is none, and one that would lead back to its
     // child, as when each side hung one of two on the other, is mine's.
