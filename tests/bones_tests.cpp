@@ -44,8 +44,8 @@ QJsonArray apply(Backend &backend, const char *ops, QString *error = nullptr) {
         backend.takeFrom(copy, int(document.array().size()));
     if (error)
         *error = why;
-    else if (!ok)
-        qWarning("%s", qPrintable(why));
+    else if (!ok) // A test that went on would check a scene nothing was done to.
+        qFatal("refused: %s", qPrintable(why));
     return ok ? results : QJsonArray();
 }
 const SceneObject &named(const QVector<SceneObject> &objects, const QString &name) {
@@ -408,6 +408,10 @@ private slots:
         Backend backend;
         apply(backend, arm);
         apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'volume'}]");
+        QCOMPARE(named(backend, "Arm").modifiers.first().method, SkinMethod::Volume);
+        QString why;
+        apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'round'}]", &why);
+        QVERIFY2(why.contains("linear, or volume"), qPrintable(why));
         const QByteArray file = sceneToJson(backend.storedObjects());
         QVector<SceneObject> read;
         SceneError error;
@@ -474,7 +478,7 @@ private slots:
         apply(backend, arm);
         const qsizetype before = named(backend, "Arm").mesh.faces.size();
         apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Hole', 'position': [0, 0.3, 0], 'scale': [0.1, 0.1, 5]},"
-                       "{'op': 'boolean', 'object': 'Arm', 'with': 'Hole', 'how': 'difference'},"
+                       "{'op': 'boolean', 'object': 'Arm', 'with': ['Hole'], 'how': 'difference'},"
                        "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [60, 0, 0]}}]");
         QVERIFY(named(backend, "Arm").mesh.faces.size() > before);
         QVERIFY(named(backend, "Arm").hasSkin());
@@ -861,8 +865,8 @@ private slots:
         apply(backend, arm);
         apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Lower': [90, 0, 0]}}]");
         const QString said = objLeftOut(backend.storedObjects()).join('\n');
-        QVERIFY2(said.contains("no bones, so these are left out: Upper, Lower"), qPrintable(said));
-        QVERIFY2(said.contains("at rest: Arm"), qPrintable(said));
+        QVERIFY2(said.contains("no bones, so these are left out: \"Upper\" and \"Lower\""), qPrintable(said));
+        QVERIFY2(said.contains("at rest: \"Arm\""), qPrintable(said));
         QVERIFY2(!said.contains("weight:"), qPrintable(said));
     }
 

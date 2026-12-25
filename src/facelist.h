@@ -201,6 +201,12 @@ public:
         return size() == other.size() && m_corners.constData() == other.m_corners.constData()
             && m_places.constData() == other.m_places.constData();
     }
+    // Tells of each array it is made of: where it is, and its size in bytes.
+    template <typename Visit>
+    void eachArray(const Visit &visit) const {
+        visit(m_corners.constData(), qint64(m_corners.capacity()) * qint64(sizeof(int)));
+        visit(m_places.constData(), qint64(m_places.capacity()) * qint64(sizeof(Place)));
+    }
     bool operator==(const FaceList &other) const {
         if (size() != other.size())
             return false;
