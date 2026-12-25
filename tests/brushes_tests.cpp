@@ -616,6 +616,23 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // From the menu too, which still fits the smallest window.
+    void theMenuHasIt() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(640, 460);
+        addBall(w.backend, 20);
+        w.click(w.item("toolMenu"));
+        auto *menu = w.window->findChild<QObject *>("mainMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(menu->property("y").toDouble() + menu->property("height").toDouble() <= 460);
+        if (!s_out.isEmpty())
+            w.window->grabWindow().save(s_out + "/11-menu.png");
+        w.click(w.item("menu_Ctrl+Tab"));
+        QTRY_VERIFY(w.backend.sculpting());
+        QVERIFY(w.clean());
+    }
+
     // A pen pressed lightly does less. Its events come as Qt hands them on: to
     // the window as a pen's, and as a mouse's when nobody has taken them.
     void aPenSaysHowHardItIsPressed() {
