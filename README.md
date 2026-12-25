@@ -44,7 +44,8 @@ It does:
   any time, and new ones from nodes and formulas that you or an agent write.
 - Materials: colour, metallic, roughness, emission, glass, a clear coat, the
   sheen of cloth, light under the surface as in skin and wax, and flat, smooth
-  or automatic shading.
+  or automatic shading; several on one object, each worn by the faces you
+  choose.
 - Solid, wireframe and material preview views.
 - Scenes of many thousands of objects: like ones are drawn together, and far
   ones with fewer triangles.

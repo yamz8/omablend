@@ -136,6 +136,32 @@ glass (`transmission` 1) shows none of the three. None can be keyed.
 Only objects with a mesh have a material: on a light or a camera these fields
 make the file fail to check.
 
+#### Several materials on one object
+
+A table's top and its legs, a window's frame and its pane: give the faces a
+material by name with the operation `paint`, rather than making an object of
+each.
+
+```json
+[{"op": "paint", "object": "Table", "material": "Top", "faces": "top", "texture": {"image": "builtin:wood"}},
+ {"op": "paint", "object": "Table", "material": "Top", "roughness": 0.3},
+ {"op": "paint", "object": "Table", "material": null, "faces": [7, 8]}]
+```
+
+The first makes "Top" and has faces wear it, the second changes it, and the
+third gives two faces back to the object's own material, which `set` changes.
+`rename` and `remove` do as they say. `faces` are the object's own, before its
+modifiers, which carry the materials along. Faces are smoothed across the
+seam. `shading` is the whole object's, and only its own material can be keyed.
+`describe` lists an object's `materials` with how many faces wear each, once
+it has any but its own.
+
+In the file they stand with the material as `"parts": [{"name": "Top",
+"color": "#aa5522", "roughness": 0.3}]`, and the mesh says which faces wear
+them in the `whole` attribute `material` on `face`: 1 for the first, 2 for the
+second, 0 for the object's own. Give a `mesh` that attribute and `paint` the
+names in that order to make a shape with its materials at once.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json
@@ -228,7 +254,8 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
 - `uv`, a `vector2` on corners, is where a texture lies: U along the image,
   V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
   laid by its shape, as above; remove it to go back to that. glTF and OBJ
-  bring it in and take it out. Omablend draws by no other attribute yet:
+  bring it in and take it out. `material` says which of the object's
+  materials a face wears. Omablend draws by no other attribute yet:
   the rest are kept for you to read, and go along in a USD file, where a
   `number` on edges named `crease`, 0 to 1, is USD's own crease.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
@@ -315,9 +342,14 @@ to a mesh worked out in a script.
   lie on, the curve a fence follows. Move or reshape that one, and the shape
   follows. It stays visible; hide it with `"visible": false` if it is only a
   guide.
-- One object has one material. To give parts of a recipe their own, have two
-  objects wear it with the same inputs and set `shows` to another node on
-  each: `"shows": "case"` and `"shows": "books"`.
+- A recipe can name `materials` and paint its parts with them (a node
+  `paint`): the window's panes are in its `Glass`, the bookcase's books in its
+  `Books`, a staircase's rail in its `Rail`, and the rest in the object's own.
+  `{"op": "paint", "object": "Stairs", "material": "Rail", "color": "#b08d57"}`
+  changes one on that object alone.
+- To place or hide a part by itself, have two objects wear the recipe with the
+  same inputs and set `shows` to another node on each: `"shows": "case"` and
+  `"shows": "books"`.
 - A recipe written whole in an operation belongs to the scene by its name.
   Another object wears it by that name, and the `recipe` operation changes it
   for all of them at once.
@@ -1061,6 +1093,8 @@ positions in scene units, Y up; angles in degrees):
   3 left, 4 top, 5 bottom).
 - `attribute`: a named value on a mesh's points, edges, faces or corners
   (see "Attributes" above).
+- `paint`: gives some faces a material of their own by its name, or changes,
+  renames or removes one (see "Several materials on one object").
 - `unwrap`: lays the mesh out flat as its
   `uv` (see "Attributes"), so any shape takes a texture without stretching.
   The result's `unwrapped` gives `islands`, `coverage` (how much of the image
