@@ -756,6 +756,12 @@ public:
     Q_INVOKABLE int addHair(int id);
     Q_INVOKABLE void removeHair(int id, int index);
     Q_INVOKABLE void setHairNumber(int id, int index, const QString &field, double value);
+    // What an object with a mesh gives off (see particles.h), in the same way:
+    // "rate", "count", "life", "speed" and "size", in `selected` as
+    // "particles". One out of its bounds changes nothing.
+    Q_INVOKABLE int addParticles(int id);
+    Q_INVOKABLE void removeParticles(int id, int index);
+    Q_INVOKABLE void setParticleNumber(int id, int index, const QString &field, double value);
     Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
     Q_INVOKABLE void setMirrorAxes(int id, int index, bool x, bool y, bool z);
     Q_INVOKABLE void setMirrorAxis(int id, int index, int axis, bool on);
@@ -1247,6 +1253,7 @@ public:
     QString formulaTrouble() const { return m_formulaTrouble; }
     // As `selected` has them.
     QVariantList hairsOf(const SceneObject &object) const;
+    QVariantList particlesOf(const SceneObject &object) const;
     // Changes the numbers, formulas or path of these as one step; edit says
     // whether it did. False when nothing changed.
     bool editRigs(const QList<int> &ids, const std::function<bool(SceneObject &)> &edit);

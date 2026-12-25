@@ -139,6 +139,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `modifiers`: mirror, array, subdivision, boolean, bevel, solidify; attributes
 - `materials`: textures, and several materials on one object
 - `hair`: fur, hair, grass, brushes: what grows on a surface
+- `particles`: sparks, rain, snow, dust, embers, confetti, leaves, smoke, swarms
 - `recipes`: shapes made from numbers, and writing your own
 - `formulas`: numbers and formulas: change one, and the rest follows
 - `follow`: things that go along a path
