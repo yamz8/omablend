@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 
 // Crate files, the binary form of USD, as the AOUSD core specification 1.1 has
 // them, and OpenUSD where that leaves something out: a list of blocks at the
@@ -276,6 +277,7 @@ private:
         bool isProperty = false, isThere = false;
     };
     std::vector<Path> m_paths;
+    std::unordered_map<int, QVector<QByteArray>> m_orders; // Of what is in each spec.
     int m_property = 0; // The path of the one being read.
 };
 
@@ -362,15 +364,17 @@ bool CrateLayer::loadPaths() {
     Cursor at{};
     if (!section("PATHS", &at))
         return broken();
-    const quint64 count = at.next<quint64>(), again = at.next<quint64>();
+    // There may be one more than are in the tree: the empty one, of what names
+    // a file and no prim in it.
+    const quint64 all = at.next<quint64>(), count = at.next<quint64>();
     QVector<qint32> places, names, jumps;
-    if (count > maxTableEntries || again != count)
+    if (all > maxTableEntries || count > all || all > count + 1)
         return broken();
     if (!packed(&at, count, &places) || !packed(&at, count, &names) || !packed(&at, count, &jumps))
         return broken();
     if (!meter->takeProperties(qint64(count)))
         return refuseLimit();
-    m_paths.resize(size_t(count));
+    m_paths.resize(size_t(all));
     struct Step {
         qint64 at;
         int parent;
@@ -385,7 +389,7 @@ bool CrateLayer::loadPaths() {
             if (step.at >= qint64(count))
                 return broken();
             const quint32 place = quint32(places[step.at]);
-            if (place >= count || m_paths[place].isThere)
+            if (place >= all || m_paths[place].isThere)
                 return broken();
             Path &path = m_paths[place];
             path.isThere = true;
@@ -587,6 +591,10 @@ bool CrateLayer::take(int specAt, int kind, quint32 set) {
             spec.type = wordOf(rep);
         } else if (name == "active") {
             spec.active = rep.payload() != 0;
+        } else if (name == "primChildren") {
+            // The specs go by their names, and these as the author had them.
+            if (rep.type() == TokenVector && !words(rep, &m_orders[specAt]))
+                return false;
         } else if (name == "displayName") {
             spec.displayName = wordOf(rep);
         } else if (name == "clips") {
@@ -725,6 +733,15 @@ bool CrateLayer::loadSpecs() {
         }
         if (mine < 0 || !take(mine, kind, quint32(sets[i])))
             return false;
+    }
+    for (const auto &[spec, names] : m_orders) {
+        UsdSpec &in = specs[size_t(spec)];
+        QHash<int, qsizetype> place;
+        for (const QByteArray &name : names)
+            if (const int child = in.childNamed.value(name, -1); child >= 0 && !place.contains(child))
+                place.insert(child, place.size());
+        std::stable_sort(in.children.begin(), in.children.end(),
+                         [&](int a, int b) { return place.value(a, names.size()) < place.value(b, names.size()); });
     }
     return true;
 }

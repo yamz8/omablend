@@ -195,7 +195,7 @@ struct Crate {
             const qsizetype mine = places.size();
             const QByteArray &path = paths[at];
             const QByteArray name = path == "/" ? QByteArray() : path.mid(aboveOf(path).size() + (aboveOf(path) == "/" ? 0 : 1));
-            places << at;
+            places << at + 1; // The first is the empty one.
             names << (path.contains('.') ? -1 : 1) * qint32(token(name));
             jumps << 0;
             QVector<int> under;
@@ -211,7 +211,7 @@ struct Crate {
         QVector<qint32> fieldNames, sets, specPaths, specSets, specKinds;
         QByteArray fieldValues;
         for (const Spec &spec : specs) {
-            specPaths << qint32(paths.indexOf(spec.path));
+            specPaths << qint32(paths.indexOf(spec.path)) + 1;
             specSets << qint32(sets.size());
             specKinds << spec.kind;
             for (const auto &[name, value] : spec.fields) {
@@ -233,7 +233,7 @@ struct Crate {
         sections << qMakePair("STRINGS", strung);
         sections << qMakePair("FIELDS", bytes<quint64>(quint64(fieldNames.size())) + list(fieldNames) + sized(packed(fieldValues)));
         sections << qMakePair("FIELDSETS", bytes<quint64>(quint64(sets.size())) + list(sets));
-        sections << qMakePair("PATHS", bytes<quint64>(quint64(paths.size())) + bytes<quint64>(quint64(paths.size())) + list(places) + list(names) + list(jumps));
+        sections << qMakePair("PATHS", bytes<quint64>(quint64(paths.size() + 1)) + bytes<quint64>(quint64(paths.size())) + list(places) + list(names) + list(jumps));
         sections << qMakePair("SPECS", bytes<quint64>(quint64(specs.size())) + list(specPaths) + list(specSets) + list(specKinds));
         QByteArray out = body, table = bytes<quint64>(quint64(sections.size()));
         for (const auto &[name, data] : std::as_const(sections)) {
@@ -576,7 +576,6 @@ private slots:
         QCOMPARE(body.tracks[0].keys[1].frame, 11);
         NEAR(body.tracks[0].keys[1].value, QVector3D(10, 0, 0));
         // It is carried, and only turns itself: twice round, not none.
-        for (const Track &track : wheel.tracks) qDebug() << int(track.channel) << track.keys.size() << track.keys.first().value << track.keys.last().value;
         QCOMPARE(wheel.tracks.size(), 1);
         QCOMPARE(wheel.tracks[0].channel, Channel::Rotation);
         QVector3D half;
@@ -636,6 +635,30 @@ private slots:
         // The same by its bytes, whatever its name ends in, and in a package.
         QVERIFY(import(Crate::grid(3), "grid.usd").ok());
         QVERIFY(import(package({{"grid.usdc", Crate::grid(3)}}), "grid.usdz").ok());
+    }
+
+    void crateOfReferences() {
+        // Each of a file with no prim in it said, and not in the order of
+        // their names.
+        Crate made;
+        const auto prim = [&](const QByteArray &path, const QByteArray &file) {
+            const quint32 string = quint32(made.strings.size());
+            made.strings << made.token(file);
+            const quint64 arc = made.put(35, '\2' + bytes<quint64>(1) + bytes(string) + bytes<quint32>(0) + bytes(0.0) + bytes(1.0) + bytes<quint64>(0));
+            made.specs << Crate::Spec{path, Crate::Prim, {{"specifier", Crate::rep(42, 0, Crate::inlined)}, {"references", arc}}};
+        };
+        const quint64 order = made.put(41, bytes<quint64>(2) + bytes(made.token("Second")) + bytes(made.token("First")));
+        made.specs << Crate::Spec{"/", Crate::Root, {{"metersPerUnit", made.put(9, bytes(1.0))}, {"upAxis", made.word("Y")}, {"primChildren", order}}};
+        prim("/First", "one.usda");
+        prim("/Second", "two.usda");
+        const QString path = write(made.made(), "all.usdc");
+        for (const QByteArray name : {"one", "two"})
+            write("#usda 1.0\n(\n defaultPrim = \"T\"\n)\ndef \"T\" { " + square(name) + " }\n", name + ".usda", true);
+        const ObjImport model = readUsd(path);
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        QCOMPARE(model.objects.size(), 2);
+        QCOMPARE(model.objects[0].name, "two");
+        QCOMPARE(model.objects[1].name, "one");
     }
 
     void thereAndBack_data() {

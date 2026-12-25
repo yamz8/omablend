@@ -562,17 +562,18 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
             m_left.kinds << QString::fromUtf8(prim.type).left(40);
         // An object with its shape in it, by its own word or by its name.
         const bool said = m_scene.has(next.prim, "userProperties:omablend:id") || m_scene.has(next.prim, "userProperties:blender:object_name");
-        int drawn = 0;
+        int drawn = 0, alone = -1;
         for (const int child : children) {
             const UsdScene::Prim &one = m_scene.prim(child);
             if (!one.isActive || !one.isDefined || !isDrawn(one.type))
                 continue;
             ++drawn;
-            if (said || one.name == prim.name)
+            alone = child;
+            if (one.name == prim.name)
                 merged = child;
         }
-        if (drawn != 1)
-            merged = -1;
+        if (merged < 0 && said && drawn == 1)
+            merged = alone;
         if (merged >= 0) {
             Visit shape = next;
             shape.prim = merged;
