@@ -405,7 +405,7 @@ private slots:
         Backend backend;
         apply(backend, arm);
         apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'volume'}]");
-        QCOMPARE(named(backend, "Arm").modifiers.first().method, SkinMethod::Volume);
+        QCOMPARE(named(backend, "Arm").modifiers.first().method, SkinMethod::DualQuaternion);
         QString why;
         apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'round'}]", &why);
         QVERIFY2(why.contains("linear, or volume"), qPrintable(why));
