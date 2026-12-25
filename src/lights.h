@@ -69,6 +69,12 @@ struct RenderSettings {
     QColor background{"#404040"};
     bool transparent = false;
     PictureView view;
+    // How long the shutter is open, as a share of a frame, half of it before
+    // the frame and half after: what moves meanwhile is smeared in a traced
+    // render (see pathmotion.h). 0 is a still of each frame, and 0.5 a film
+    // camera's usual.
+    double shutter = 0;
+    static constexpr double maxShutter = 1;
     // What lights the scene from all around: kept with the render settings
     // so it is undone, saved and compared with them, though the file has it
     // at its root (see environment.h).
@@ -76,7 +82,7 @@ struct RenderSettings {
 
     bool operator==(const RenderSettings &other) const {
         return width == other.width && height == other.height && background == other.background
-            && transparent == other.transparent && view == other.view && environment == other.environment;
+            && transparent == other.transparent && view == other.view && shutter == other.shutter && environment == other.environment;
     }
     // Those a new scene begins with. A file that leaves a setting out means
     // what it always did, so these are written, not taken for granted: light

@@ -52,6 +52,7 @@ struct DescribeOptions {
     Environment environment;
     // How its light becomes a picture, reported as "picture".
     PictureView view;
+    double shutter = 0;
     // A sentence for each field of the file that does nothing (see
     // scenefile.h), each a warning.
     QStringList unknownFields;

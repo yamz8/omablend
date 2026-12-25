@@ -417,6 +417,8 @@ const QVector<OpSpec> &specs() {
                         "filmic lets highlights roll off to white, as a new scene has it; standard ends at white, as an old one does"},
                        {"whiteBalance", Type::Number, PictureView::coolest, PictureView::warmest,
                         "the temperature in kelvin of the light that comes out white, 6500 (default) for daylight, 3200 for lamplight"},
+                       {"shutter", Type::Number, 0, RenderSettings::maxShutter,
+                        "motion blur, in traced renders: the share of a frame the shutter is open, around its middle; default 0 (none), 0.5 as on film"},
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
