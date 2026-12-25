@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 const float Pi = 3.14159265358979323846f;
@@ -159,6 +160,12 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
     QVector<QVector<QVector2D>> result(mesh.faces.size());
     if (mesh.vertices.isEmpty())
         return result;
+    // One that is bent has its texture where it is with nothing bending it.
+    if (!mesh.unbent.isEmpty() && mesh.unbent.size() == mesh.vertices.size()) {
+        PolyMesh still = mesh;
+        still.vertices = std::exchange(still.unbent, {});
+        return textureCoordinates(still, mapping);
+    }
     const QVector3D scale = safeScale(mapping.scale);
     const float size = mapping.size > 0 ? mapping.size : 1;
     const float turn = mapping.rotation * Pi / 180;

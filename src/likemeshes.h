@@ -43,7 +43,8 @@ private:
     };
     static bool same(const Kind &kind, const PolyMesh &mesh, Shading shading, const std::optional<TextureMapping> &mapping) {
         return kind.shading == shading && kind.mapping == mapping && kind.mesh.vertices.constData() == mesh.vertices.constData()
-            && kind.mesh.faces == mesh.faces && kind.mesh.attributes == mesh.attributes && kind.mesh.shapes == mesh.shapes;
+            && kind.mesh.faces == mesh.faces && kind.mesh.attributes == mesh.attributes && kind.mesh.shapes == mesh.shapes
+            && kind.mesh.unbent == mesh.unbent;
     }
     QVector<Kind> m_kinds;
     QHash<const void *, QVector<int>> m_byData;

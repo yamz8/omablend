@@ -262,6 +262,12 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
 // handed last (see cuts.h).
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut = nullptr);
 
+// The same with no bone turned and no shape added.
+PolyMesh unbentMesh(const SceneObject &object);
+// evaluatedMesh() for drawing: one that is bent has its unbent points along,
+// for a texture to be laid by, unless its faces aren't the same ones.
+PolyMesh drawnMesh(const SceneObject &object);
+
 // What came of each of the object's modifiers, one for one, and in English
 // what was wrong, for the command line: "\"Window\" doesn't reach into it".
 QVector<ModifierTrouble> modifierTroubles(const SceneObject &object);

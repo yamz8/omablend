@@ -63,6 +63,9 @@ An object with a mesh may carry a `"texture"`, an image on its surface:
   `fit` means, so scenes from before look as they did, and `describe` says
   when it squeezes a picture that isn't square.
 
+What bones, shapes or cloth bend carries its texture along: that is laid by the
+shape with nothing bending it.
+
 Coordinates are made from the shape: a sphere, and the side of a cylinder
 or cone, are wrapped; every other face takes the image straight on from the
 side it faces most. On a long object the image's horizontal runs along the

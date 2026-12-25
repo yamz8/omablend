@@ -26,7 +26,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
         if (!object.hasMesh())
             continue;
         Body body;
-        body.mesh = evaluatedMesh(object);
+        body.mesh = drawnMesh(object);
         if (body.mesh.isEmpty())
             continue;
         body.shading = drawnShading(object);

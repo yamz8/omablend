@@ -25,8 +25,10 @@
 #include "filepicker.h"
 #include "gltfexport.h"
 #include "meshes.h"
+#include "meshgeometry.h"
 #include "modifiers.h"
 #include "objexport.h"
+#include "pathscene.h"
 #include "sceneimage.h"
 #include "sceneimagetexture.h"
 #include "sceneops.h"
@@ -214,6 +216,8 @@ private slots:
     void grainRunsAlongTheLongestSide();
     void imagesAreNeverMirrored();
     void wrapsMeetAtTheirSeam();
+    void texturesStayWhereTheyAreOnWhatBends();
+    void theWindowFollowsATexturedBend();
     void untexturedGeometryIsUnchanged();
     void coordinatesFarApartGiveNumbers();
     void builtinsTileAndHaveTheirMaps();
@@ -600,6 +604,95 @@ void TextureTests::wrapsMeetAtTheirSeam() {
             }
         }
         QVERIFY(split);
+    }
+}
+
+// A limb that its bones bend and a sheet whose shape swells, both smoothed after.
+const char bending[] = R"([{"op": "add", "kind": "cylinder", "name": "Limb", "scale": [0.4, 2, 0.4], "position": [0, 1, 0],
+        "texture": {"image": "builtin:brick", "size": 0.3}},
+    {"op": "remesh", "object": "Limb", "size": 0.12},
+    {"op": "skeleton", "bones": [{"name": "Upper", "head": [0, 0, 0], "tail": [0, 1, 0]}, {"name": "Lower", "parent": "Upper", "tail": [0, 2, 0]}]},
+    {"op": "skin", "object": "Limb", "root": "Upper"},
+    {"op": "modifier", "object": "Limb", "type": "subdivision", "levels": 2},
+    {"op": "pose", "frame": 1, "bones": {"Lower": [0, 0, 0]}}, {"op": "pose", "frame": 11, "bones": {"Lower": [80, 0, 0]}},
+    {"op": "add", "kind": "plane", "name": "Sheet", "position": [3, 1, 0], "rotation": [90, 0, 0], "texture": {"image": "builtin:brick", "size": 0.2}},
+    {"op": "cloth", "object": "Sheet", "from": 1, "to": 11, "detail": 12, "pins": [[[2.5, 1.5, 0], [3.5, 1.5, 0]]], "wind": [0, 0, 6]}])";
+
+void TextureTests::texturesStayWhereTheyAreOnWhatBends() {
+    Backend backend;
+    QJsonArray results;
+    QString error;
+    int failedAt = -1;
+    QVERIFY2(applyOps(backend, QJsonDocument::fromJson(bending).array(), &results, &error, &failedAt), qPrintable(error));
+    for (const char *name : {"Limb", "Sheet"}) {
+        for (const bool fitted : {false, true}) {
+            QVector<QVector<QVector2D>> before;
+            QVector<QVector3D> points;
+            int bent = 0;
+            for (int frame = 1; frame <= 11; ++frame) {
+                const QVector<SceneObject> shown = backend.shownAt(frame);
+                const auto object = std::find_if(shown.cbegin(), shown.cend(), [&](const SceneObject &one) { return one.name == name; });
+                QVERIFY(object != shown.cend());
+                TextureMapping mapping = textureMapping(object->kind, object->scale, object->material.texture);
+                if (fitted)
+                    mapping.fit = TextureFit::Front;
+                // What the window is given and what is traced alike.
+                const PolyMesh mesh = drawnMesh(*object);
+                QCOMPARE(mesh.vertices, evaluatedMesh(*object).vertices);
+                const auto bodies = PathTrace::SceneCopy::of(shown, {}).bodies;
+                QVERIFY(std::any_of(bodies.cbegin(), bodies.cend(), [&](const auto &body) { return body.mesh == mesh; }));
+                const auto laid = textureCoordinates(mesh, mapping);
+                if (frame > 1)
+                    QCOMPARE(laid, before);
+                bent += frame > 1 && mesh.vertices != points;
+                before = laid, points = mesh.vertices;
+            }
+            QCOMPARE(bent, 10);
+        }
+    }
+}
+
+// A large mesh is followed and not made anew: it must come out just the same.
+void TextureTests::theWindowFollowsATexturedBend() {
+    Backend backend;
+    QJsonArray results;
+    QString error;
+    int failedAt = -1;
+    QVERIFY2(applyOps(backend, QJsonDocument::fromJson(bending).array(), &results, &error, &failedAt), qPrintable(error));
+    MeshGeometry followed;
+    const QVariantMap brick{{"size", 0.3}, {"rotation", 0}, {"upright", true}, {"proportion", 1}};
+    const auto dress = [&](MeshGeometry &geometry, const PolyMesh &mesh) {
+        geometry.setTexture(brick);
+        geometry.setMesh(QVariant::fromValue(mesh));
+    };
+    for (int frame = 1; frame <= 11; frame += 2) {
+        for (const SceneObject &object : backend.shownAt(frame)) {
+            if (object.name != "Limb")
+                continue;
+            const PolyMesh mesh = drawnMesh(object);
+            QVERIFY(mesh.faces.size() >= 1000);
+            dress(followed, mesh);
+            MeshGeometry whole;
+            dress(whole, mesh);
+            // Each triangle's corners: the place and the texture coordinate.
+            const auto corners = [](const MeshGeometry &geometry) {
+                QVector<float> all;
+                const QByteArray vertices = geometry.vertexData(), indices = geometry.indexData();
+                const auto *at = reinterpret_cast<const quint32 *>(indices.constData());
+                for (qsizetype i = 0; i < indices.size() / 4; ++i) {
+                    const auto *v = reinterpret_cast<const float *>(vertices.constData() + qsizetype(at[i]) * geometry.stride());
+                    all << v[0] << v[1] << v[2] << v[6] << v[7];
+                }
+                return all;
+            };
+            const QVector<float> a = corners(followed), b = corners(whole);
+            QVERIFY(!a.isEmpty());
+            QCOMPARE(a.size(), b.size());
+            float off = 0;
+            for (qsizetype i = 0; i < a.size(); ++i)
+                off = std::max(off, std::abs(a[i] - b[i]));
+            QVERIFY2(off < 1e-5f, qPrintable(QString("%1 at %2").arg(off).arg(frame)));
+        }
     }
 }
 
