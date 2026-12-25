@@ -66,9 +66,18 @@ WEIGHTS = {
         ("boards", 4, "Six boards evenly spaced up to 2.4."), ("paint", 1, "Its colour."),
         ("radiator", 2, "The radiator is gone."), ("vase", 3, "The vase that stood on it is still there and stands on something."),
         ("notes", 3, "The client is told what was wrong in the note."), ("rest", 0, "Everything else is as it was.")],
+    "step-climber": [
+        ("beginning", 1, "It stands at the start with its legs, feet, trunk and head where the brief has them."),
+        ("steps", 1, "The three steps."), ("one_skin", 5, "One closed skin that only bends, and nothing else."),
+        ("arrives", 3, "All four feet stand on the third step at the end."),
+        ("planted", 5, "A foot that stands is flat and stays where it is."), ("support", 2, "At least two feet stand at every frame."),
+        ("clear", 4, "Nothing of it goes into the floor or a step."), ("lengths", 4, "Shins and thighs keep their length."),
+        ("joints", 4, "No leg is pinched where it bends."), ("knees", 2, "Every knee bends."),
+        ("apart", 1, "No leg goes into another."), ("smooth", 4, "Nothing jumps."),
+        ("together", 8, "All of that at once: the frames at which no rule is broken.")],
 }
 START = {"library": "library.omablend", "alcove": "room.omablend"}
-FRAMES = {"crank": {"from": 1, "to": 97}, "stacker": {"from": 1, "to": 240}}
+FRAMES = {"crank": {"from": 1, "to": 97}, "stacker": {"from": 1, "to": 240}, "step-climber": {"from": 1, "to": 192}}
 
 
 def checks(task, subjects=None):

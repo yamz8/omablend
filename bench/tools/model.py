@@ -92,6 +92,17 @@ class Model:
                                                "emission": 0}, **material)})
         return len(self.objects) - 1
 
+    def bone(self, name, position, rotation=(0, 0, 0), length=0.2, keys=None):
+        """A bone along its own Y axis, with no parent: keys say where it is in the scene."""
+        self.objects.append({"name": name, "kind": "bone", "position": list(position), "rotation": list(rotation),
+                             "length": length, "parent": None, "keys": keys or {}})
+        return len(self.objects) - 1
+
+    def skin(self, mesh, held):
+        """Has a mesh follow bones: {bone's place in the list: how much it holds each point}, 1 in all at a point.
+        It is made round the bones as they are placed, and moves as their keys have them."""
+        self.objects[mesh]["skin"] = [[b, [round(w, 5) for w in weights]] for b, weights in held.items()]
+
     def light(self, name, kind, position, rotation=(0, 0, 0), strength=1.0, color="#ffffff", angle=45):
         self.objects.append({"name": name, "kind": kind, "position": list(position), "rotation": list(rotation),
                              "strength": strength, "color": color, "angle": angle, "parent": None, "keys": {}})
@@ -121,6 +132,8 @@ class Model:
                     out["light"]["angle"] = o["angle"]
             elif o["kind"] == "camera":
                 out.update(color="#ffffff", camera={"fov": o["fov"], "active": True})
+            elif o["kind"] == "bone":
+                out.update(color="#b8bcc4", length=o["length"], id="bone%04d" % i)
             else:
                 m = o["material"]
                 out["color"] = m["color"]
@@ -128,6 +141,11 @@ class Model:
                 if o["kind"] == "mesh":
                     meshes["bench%03d" % i] = {"vertices": [[round(c, 6) for c in v] for v in o["vertices"]], "faces": o["faces"]}
                     out["mesh"] = "bench%03d" % i
+                if o.get("skin"):
+                    meshes[out["mesh"]]["attributes"] = [{"name": "weight:%d" % b, "on": "point", "type": "number", "values": w}
+                                                         for b, w in o["skin"]]
+                    out["modifiers"] = [{"type": "skin", "method": "linear",
+                                         "bones": [{"bone": "bone%04d" % b, "weights": "weight:%d" % b} for b, _ in o["skin"]]}]
                 if o["arrays"]:
                     out["modifiers"] = [{"type": "array", "count": n, "offset": offset} for n, offset in o["arrays"]]
             if o["parent"] is not None:

@@ -408,10 +408,11 @@ def export(scene_path, frames, omablend):
             if not agrees(o, mesh, matrix):
                 raise ExportError("%r at frame %d is not where describe has it" % (o["name"], f))
             still = shared is not None and o["index"] not in skins
-            key = (o["index"], None if still else json.dumps(mesh["vertices"]), None if still else json.dumps([mesh["faces"], mesh["slots"]]))
+            faced = None if still else id(mesh["faces"]) if shared is not None else json.dumps([mesh["faces"], mesh["slots"]])
+            key = (o["index"], None if still else hash(tuple(map(tuple, mesh["vertices"]))), faced)
             if key not in known:
                 # A mesh that only bends has the same faces all along, which are named rather than written again.
-                like = known.setdefault(("faces", o["index"], key[2]), len(data["meshes"]))
+                like = known.setdefault(("faces", o["index"], faced), len(data["meshes"]))
                 known[key] = len(data["meshes"])
                 data["meshes"].append(mesh if like == known[key] else {"vertices": mesh["vertices"], "like": like})
             objects.append({"name": o["name"], "place": o["index"], "mesh": known[key], "matrix": matrix, "materials": materials_of(o)})
