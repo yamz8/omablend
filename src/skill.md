@@ -841,8 +841,10 @@ You may write or edit the file directly. Then:
    in one collection alone:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
-     colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
-     `Ke`. An object of several materials is one group with a `usemtl` before
+     colours, the roughness and metallic as `Pr` and `Pm`, a glow as `Ke`,
+     and glass, coat and sheen as Blender reads them (`Ni`, `Tf`, `Pc`, `Ps`).
+     Its colours are as shown (sRGB), as three.js takes them; Blender takes them
+     as linear and shows them paler: send Blender a `.glb` instead. An object of several materials is one group with a `usemtl` before
      each run of faces, a part's material named after the part ("Legs", or
      "Legs_2" where that is taken). Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
@@ -871,13 +873,14 @@ You may write or edit the file directly. Then:
      translation, rotation and scale key per frame, in seconds from 0 at the
      scene's fps, measured from its parent, and none if it is only carried;
      the nodes themselves hold the rest pose. glTF can't animate
-     visibility, so an object with keys on `visible` has a scale of 0 while it
+     visibility, so an object with keys or a formula on `visible` has a scale of 0 while it
      is hidden, in steps. Colour, material, light and camera settings and cuts
      between cameras can't be animated in it.
      `leftOut` (and stderr) has a sentence for each kind of thing left out or
      changed, as for USD below: read it. `--json` reports `animation`
      (`animatedObjects`, `frames`, `fps`).
-     `.obj` and `.stl` hold the scene at rest.
+     `.obj` and `.stl` hold the scene at rest, with no lights or cameras;
+     their `leftOut` says so too.
    - `.usda` writes USD as text, Y up, metres: each object an `Xform` under its
      parent's, with its mesh (modifiers applied, polygons kept, normals as
      drawn) in a child prim of the same name. A prim's name is the object's in
@@ -1021,10 +1024,11 @@ by an object's own axes.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
-named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it, with a part for each further material its faces
-use, and with its texture coordinates as the `uv`
-attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
+named after it, centred on its own middle, with its material when the `.mtl` is
+beside it (colour, roughness, metal, glow, glass, coat, sheen, and the images
+beside that file), a part for each further material its faces
+use, and its texture coordinates as the `uv`
+attribute. Normals, lines and curves are left out; `leftOut` names what else is. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
 itself (fewer than three distinct corners) can't be kept: the import goes

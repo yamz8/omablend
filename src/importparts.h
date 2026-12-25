@@ -67,6 +67,9 @@ QColor colorOf(const Vector &linear, double alpha = 1);
 void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);
 // A normal map with its strength worked into it.
 QImage strengthened(const QImage &normals, double strength);
+// Whether an image is a normal map: mostly the blue of a surface that faces
+// straight out. FBX has one slot that tools put both kinds of bumps into.
+bool looksLikeNormals(const QImage &pixels);
 // One of the materials a file's mesh wears.
 struct ImportedLook {
     QString name; // The file's, or empty.

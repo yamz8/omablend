@@ -19,6 +19,7 @@
 #include "cuts.h"
 #include "gltfexport.h"
 #include "gltfimport.h"
+#include "leftout.h"
 #include "materialparts.h"
 #include "meshes.h"
 #include "modifiers.h"
@@ -523,6 +524,72 @@ private slots:
         SceneObject box = cube();
         box.parts[1].material.texture.image = m_folder.filePath("gone.png");
         QCOMPARE(missingImages({box}, m_folder.path()), QStringList{"Box 1's part Oak's texture image gone.png is missing"});
+    }
+
+    // A backslash at the end of a line joins the next one to it, which left a
+    // file no program could read past that name.
+    void objNamesHoldTheirLines() {
+        SceneObject odd = cube(), hashed = cube(2), last = cube(3);
+        for (SceneObject *object : {&odd, &hashed, &last}) {
+            object->parts.clear();
+            object->mesh = makePrimitive("cube");
+        }
+        odd.name = "Back\\", hashed.name = "#1 of 2", last.name = "Part #2";
+        const auto [text, library] = obj({odd, hashed, last});
+        QVERIFY(!text.contains('\\') && !library.contains('\\'));
+        const ObjImport model = readObj(m_folder.filePath("out.obj"));
+        QVERIFY(model.ok());
+        QCOMPARE(model.objects.size(), 3);
+        QCOMPARE(model.objects[0].name, QString("Back_"));
+        QCOMPARE(model.objects[1].name, QString("_1_of_2"));
+        QCOMPARE(model.objects[2].name, QString("Part_#2"));
+        for (const SceneObject &object : model.objects)
+            QCOMPARE(object.mesh.faces.size(), 6);
+    }
+
+    void objMaterialsComeBack() {
+        SceneObject box = cube();
+        SurfaceMaterial &own = box.material;
+        own.roughness = 0.25f, own.metallic = 0.75f, own.emission = 2;
+        SurfaceMaterial &glass = box.parts[0].material;
+        glass.metallic = 0, glass.transmission = 0.5f, glass.ior = 1.33f, glass.roughness = 0.125f;
+        glass.layers.clearcoat = 0.5f, glass.layers.clearcoatRoughness = 0.25f, glass.layers.sheen = 0.75f;
+        obj({box});
+        const ObjImport model = readObj(m_folder.filePath("out.obj"));
+        QVERIFY(model.ok());
+        QCOMPARE(model.leftOut, QStringList());
+        const SceneObject &back = model.objects[0];
+        QCOMPARE(back.color, box.color);
+        QCOMPARE(back.material.roughness, 0.25f);
+        QCOMPARE(back.material.metallic, 0.75f);
+        QVERIFY(std::abs(back.material.emission - 2) < 0.001f);
+        QVERIFY(back.material.texture.isSet());
+        QCOMPARE(back.parts.size(), 2);
+        QCOMPARE(back.parts[0].color, box.parts[0].color);
+        QCOMPARE(back.parts[0].material, glass);
+        QVERIFY(back.parts[1].material.texture.isSet());
+        QCOMPARE(back.parts[1].color, box.parts[1].color);
+        QCOMPARE(model.images.size(), 2);
+    }
+
+    void whatObjAndStlLackIsSaid() {
+        SceneObject plain;
+        plain.name = "Plain", plain.kind = "cube", plain.mesh = makePrimitive("cube");
+        QCOMPARE(objLeftOut({plain}), QStringList());
+        QCOMPARE(stlLeftOut({plain}), QStringList());
+        SceneObject lamp, unseen = plain, moving = plain, tinted = cube();
+        lamp.name = "Lamp", lamp.kind = "point";
+        unseen.name = "Unseen", unseen.visible = false;
+        moving.name = "Moving";
+        moving.tracks << Track{Channel::Position, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
+        const QVector<SceneObject> all{plain, lamp, unseen, moving, tinted};
+        const QStringList stl = stlLeftOut(all), said = objLeftOut(all);
+        QCOMPARE(stl, QStringList({"STL has no lights or cameras, so these are left out: \"Lamp\".",
+                                   "STL can't move; these are as they are at rest: \"Moving\".",
+                                   "Hidden objects are in the STL, where nothing hides them: \"Unseen\"."}));
+        QCOMPARE(said.size(), 4);
+        QVERIFY(said[0].startsWith("OBJ has no lights"));
+        QVERIFY(said[3].contains("untinted") && said[3].endsWith(": \"Box 1\"."));
     }
 };
 

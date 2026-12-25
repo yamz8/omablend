@@ -15,6 +15,7 @@
 #include "gltflayers.h"
 #include "gltfnest.h"
 #include "gltfstage.h"
+#include "leftout.h"
 #include "picking.h"
 #include "likemeshes.h"
 #include "sceneimage.h"
@@ -85,6 +86,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     QJsonArray nodes, meshes, accessors, views, materials, roots, images, textures, lights, cameras;
     // One material for each distinct colour and material together.
     QHash<QString, int> materialOf;
+    const QVector<bool> animated = animatedRows(objects);
     bool emissiveStrength = false;
     bool glass = false;
     QJsonArray layerExtensions;
@@ -358,7 +360,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         if (object.isLight() || object.isCamera()) {
             if (object.isLight()) {
                 node.insert("extensions", QJsonObject{{"KHR_lights_punctual", QJsonObject{{"light", int(lights.size())}}}});
-                lights << gltfLight(object);
+                lights << gltfLight(object, changesOverTime(object, Channel::Visible, animated[int(&object - objects.constData())]));
             } else {
                 node.insert("camera", int(cameras.size()));
                 cameras << gltfCamera(object, aspect);

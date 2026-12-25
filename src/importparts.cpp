@@ -171,6 +171,19 @@ void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material) {
     }
 }
 
+bool looksLikeNormals(const QImage &pixels) {
+    const QImage small = pixels.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_RGB32);
+    qint64 red = 0, green = 0, blue = 0;
+    for (int y = 0; y < small.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(small.constScanLine(y));
+        for (int x = 0; x < small.width(); ++x)
+            red += qRed(line[x]), green += qGreen(line[x]), blue += qBlue(line[x]);
+    }
+    const double count = std::max(1, small.width() * small.height());
+    return blue / count > 180 && std::abs(red / count - 128) < 40 && std::abs(green / count - 128) < 40;
+}
+
 QImage strengthened(const QImage &normals, double strength) {
     QImage image = normals.convertToFormat(QImage::Format_RGB32);
     for (int y = 0; y < image.height(); ++y) {
