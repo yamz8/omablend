@@ -42,5 +42,11 @@ enum class SkinMethod {
 // all identities change nothing. A point nothing holds stays where it is, and
 // so do those past the end of the weights; a bone past the end of fromRest is
 // taken to be at rest.
+//
+// size is the scale the points are drawn with. In a space stretched along one
+// axis a turn is no turn any more, and the mean of motions means nothing, so
+// that mean is taken where the points are drawn. The linear mean is the same in
+// both.
 QVector<QVector3D> skinned(const QVector<QVector3D> &points, const SkinWeights &weights,
-                           const QVector<QMatrix4x4> &fromRest, SkinMethod method = SkinMethod::Linear);
+                           const QVector<QMatrix4x4> &fromRest, SkinMethod method = SkinMethod::Linear,
+                           const QVector3D &size = {1, 1, 1});

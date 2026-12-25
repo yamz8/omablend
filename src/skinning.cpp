@@ -182,7 +182,26 @@ Motion motionOf(const QMatrix4x4 &matrix, Columns *scale, bool *scales) {
 } // namespace
 
 QVector<QVector3D> skinned(const QVector<QVector3D> &points, const SkinWeights &weights, const QVector<QMatrix4x4> &fromRest,
-                           SkinMethod method) {
+                           SkinMethod method, const QVector3D &size) {
+    const bool even = qFuzzyCompare(size.x(), size.y()) && qFuzzyCompare(size.x(), size.z());
+    if (method != SkinMethod::Linear && !even && size.x() != 0 && size.y() != 0 && size.z() != 0) {
+        const QVector3D back(1 / size.x(), 1 / size.y(), 1 / size.z());
+        QVector<QVector3D> drawn = points;
+        for (QVector3D &point : drawn)
+            point *= size;
+        QVector<QMatrix4x4> motions = fromRest;
+        for (QMatrix4x4 &motion : motions) {
+            QMatrix4x4 there;
+            there.scale(size);
+            there *= motion;
+            there.scale(back);
+            motion = there;
+        }
+        drawn = skinned(drawn, weights, motions, method);
+        for (QVector3D &point : drawn)
+            point *= back;
+        return drawn;
+    }
     const qsizetype held = std::min({points.size(), weights.bones.size(), weights.weights.size()});
     if (held == 0 || fromRest.isEmpty())
         return points;
