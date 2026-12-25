@@ -41,14 +41,17 @@ QVector<Field> lookFields() {
         {"ior", Type::Number, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, "mesh; how strongly glass bends light: water 1.33, glass 1.5 (default), diamond 2.4"},
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
         {"texture", Type::Texture, 0, 0,
-         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\"}; "
+         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"}; "
          "null removes it"},
         {"visible", Type::Bool, 0, 0, "default true"},
-        {"strength", Type::Number, 0, maxStrength, "light; sun default 1, point and spot 4"},
+        {"strength", Type::Number, 0, maxStrength, "light; sun default 1, the others 4"},
         {"brightness", Type::Number, 0, 20,
          "light, instead of strength: the light it gives where it looks (1 turns a white surface facing it white); "
-         "a point or spot needs lookAt in the same operation"},
+         "any but a sun needs lookAt in the same operation"},
         {"angle", Type::Number, minSpotAngle, maxSpotAngle, "spot light's cone in degrees, default 45"},
+        {"shape", Type::LightShape, 0, 0, "area light: what it shines from, default rectangle"},
+        {"width", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light, in scene units (a disc's from edge to edge), default 1; larger is softer, not brighter"},
+        {"height", Type::Number, LightPanel::minSize, LightPanel::maxSize, "area light that is a rectangle, default 1"},
         {"shadows", Type::Bool, 0, 0, "light; default true"},
         {"fov", Type::Number, minFieldOfView, maxFieldOfView, "camera's vertical field of view, default 50"},
         {"active", Type::True, 0, 0, "camera: the one renders come from"},
@@ -392,6 +395,12 @@ const QVector<OpSpec> &specs() {
                        {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
                        {"background", Type::Color, 0, 0, "default #404040"},
                        {"transparent", Type::Bool, 0, 0, "default false"},
+                       {"exposure", Type::Number, -PictureView::maxExposure, PictureView::maxExposure,
+                        "stops brighter or darker, each a doubling or a halving of the light; default 0. render --exposure auto finds one"},
+                       {"view", Type::PictureViewName, 0, 0,
+                        "filmic lets highlights roll off to white, as a new scene has it; standard ends at white, as an old one does"},
+                       {"whiteBalance", Type::Number, PictureView::coolest, PictureView::warmest,
+                        "the temperature in kelvin of the light that comes out white, 6500 (default) for daylight, 3200 for lamplight"},
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
@@ -480,8 +489,10 @@ QString typeText(const Field &field) {
     case Type::Inputs: return "{\"name\": number, text or null, ...}";
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
+    case Type::LightShape: return "rectangle|disc";
+    case Type::PictureViewName: return "filmic|standard";
     case Type::Environment: return "{\"kind\": \"studio\"|\"sky\"|\"image\", ...} or null";
-    case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\"} or null";
+    case Type::Texture: return "{\"image\", \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"} or null";
     case Type::Points2: return "[[x, y], ...]";
     case Type::Points3: return "[[x, y, z], ...]";
     case Type::FontName: return "\"family\"";
@@ -504,8 +515,8 @@ QString typeText(const Field &field) {
 // What a texture takes, after why one was refused.
 QString textureHelp() {
     return QString(". A texture is {\"image\": \"builtin:wood\"} or {\"image\": \"photos/oak.png\"} (relative to the scene's "
-                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile) and \"rotation\" "
-                   "(degrees) optional; the builtins are %1")
+                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile), \"rotation\" "
+                   "(degrees) and \"fit\" (stretch, keep, face, front, top or side) optional; the builtins are %1")
         .arg(builtinimages::names().join(", "));
 }
 
@@ -696,7 +707,9 @@ QString opsNotes() {
           << "Textures: \"texture\": {\"image\": ..., \"normal\": ..., \"roughness\": ..., \"size\": 1, \"rotation\": 0} on add or set,"
           << "null removes it. The image multiplies the colour (set the colour \"#ffffff\" to see it as it is); size is the"
           << "scene units one tile covers, whatever the object's scale. A path is a local file, relative to the scene's"
-          << "folder; or a builtin pattern, which needs no file and brings its own normal and roughness maps:";
+          << "folder; its tiles keep its proportions (\"fit\": \"keep\"). \"fit\": \"face\" instead lays it exactly once over the"
+          << "object's broadest side, for a poster or a screen, and front, top or side name the side. Or a builtin pattern,"
+          << "which needs no file and brings its own normal and roughness maps:";
     for (const QString &name : builtinimages::names())
         lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
     lines << "  e.g. {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";

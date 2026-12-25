@@ -24,8 +24,11 @@ namespace EnvironmentFile {
 
 QStringList kinds() { return {"studio", "sky", "image"}; }
 
+QStringList keyChoices() { return {"auto", "on", "off"}; }
+
 QJsonObject toJson(const Environment &environment, const QString &folder) {
-    const Environment plain;
+    Environment plain;
+    plain.key = environment.key;
     if (environment == plain)
         return {};
     QJsonObject json{{"kind", environment.kind}};
@@ -47,7 +50,7 @@ bool fromJson(const QJsonValue &value, Environment *environment, QString *field)
     if (!value.isObject())
         return false;
     const QJsonObject json = value.toObject();
-    const QSet<QString> known{"kind", "image", "strength", "rotation", "visible", "sunHeight"};
+    const QSet<QString> known{"kind", "image", "strength", "rotation", "visible", "sunHeight", "key"};
     for (auto it = json.begin(); it != json.end(); ++it) {
         if (!known.contains(it.key())) {
             *field = "environment field " + it.key();
@@ -59,6 +62,13 @@ bool fromJson(const QJsonValue &value, Environment *environment, QString *field)
         read.kind = json.value("kind").toString();
         if (!kinds().contains(read.kind)) {
             *field = "environment kind (studio, sky or image)";
+            return false;
+        }
+    }
+    if (json.contains("key")) {
+        read.key = json.value("key").toString();
+        if (!keyChoices().contains(read.key)) {
+            *field = "environment key (auto, on or off)";
             return false;
         }
     }
@@ -162,6 +172,8 @@ QJsonObject describe(const Environment &environment) {
                      {"strength", tidy(environment.strength)},
                      {"rotation", tidy(environment.rotation)},
                      {"visible", environment.visible}};
+    if (!environment.key.isEmpty())
+        json.insert("key", environment.key);
     if (environment.isSky()) {
         json.insert("sunHeight", tidy(environment.sunHeight));
         // The sun as a light: the way it shines (as a light's direction in

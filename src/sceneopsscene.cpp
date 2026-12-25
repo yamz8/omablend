@@ -55,6 +55,12 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
         color(op.value("background"), &render.background);
     if (op.contains("transparent"))
         render.transparent = op.value("transparent").toBool();
+    if (op.contains("exposure"))
+        render.view.exposure = op.value("exposure").toDouble();
+    if (op.contains("whiteBalance"))
+        render.view.whiteBalance = op.value("whiteBalance").toDouble();
+    if (op.contains("view"))
+        viewFromName(op.value("view").toString(), &render.view.filmic);
     if (op.contains("environment")) {
         // The whole environment, as the file has it; its image read from
         // the scene's folder, and there now.
@@ -63,6 +69,10 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
         if (!op.value("environment").isNull())
             EnvironmentFile::fromJson(op.value("environment"), &environment, &field);
         const QString folder = backend.filePath().isEmpty() ? QString() : QFileInfo(backend.filePath()).absolutePath();
+        // Whether the key light shines isn't put back by leaving it out: a new
+        // scene that is given a sky and then the studio again is still new.
+        if (environment.key.isEmpty())
+            environment.key = render.environment.key;
         const QString given = environment.image;
         environment.image = EnvironmentFile::resolve(environment.image, folder);
         if (const QString problem = EnvironmentFile::imageProblem(environment); !problem.isEmpty()) {

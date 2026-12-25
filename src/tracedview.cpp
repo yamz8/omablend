@@ -101,6 +101,8 @@ LiveView TracedView::viewNow() const {
     const qreal scale = window() ? window()->effectiveDevicePixelRatio() : 1;
     view.size = (size() * scale).toSize();
     view.background = m_background;
+    if (m_scene)
+        view.picture = m_scene->renderSettings().view;
     // The free view is sharp all over; the camera's has its lens.
     if (m_scene && m_camera->lookingThrough())
         for (const SceneObject &object : m_scene->objects())

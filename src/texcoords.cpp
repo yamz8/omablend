@@ -63,6 +63,39 @@ int nearestAxis(const QVector3D &n) {
     return x + margin >= z ? 0 : 2;
 }
 
+// The axis an image fitted to a side is projected along. The broadest side is
+// the one along the thinnest of the object's three sizes: of equal ones the
+// front, then the top.
+int fittedAxis(TextureFit fit, const QVector3D &extent) {
+    if (fit != TextureFit::Face)
+        return fit == TextureFit::Front ? 2 : fit == TextureFit::Top ? 1 : 0;
+    int axis = 2;
+    for (const int other : {1, 0})
+        if (extent[other] < 0.999f * extent[axis])
+            axis = other;
+    return axis;
+}
+
+// The coordinates of an image laid once over a side.
+QVector<QVector<QVector2D>> fittedCoordinates(const PolyMesh &mesh, const QVector<QVector3D> &points, const QVector3D &scale,
+                                              const QVector3D &low, const QVector3D &extent, const TextureMapping &mapping) {
+    const int axis = fittedAxis(mapping.fit, extent);
+    const float turn = mapping.rotation * Pi / 180, cosTurn = std::cos(turn), sinTurn = std::sin(turn);
+    QVector<QVector<QVector2D>> result(mesh.faces.size());
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const float facing = faceNormal(mesh, f)[axis] / scale[axis];
+        const Frame frame = boxFrame(axis, facing < 0 ? -1.0f : 1.0f, extent, true);
+        for (const int corner : mesh.faces[f]) {
+            QVector3D p = points[corner] - low - extent / 2;
+            for (int i = 0; i < 3; ++i)
+                p[i] /= std::max(extent[i], 1e-6f);
+            const float u = QVector3D::dotProduct(p, frame.u), v = QVector3D::dotProduct(p, frame.v);
+            result[f] << QVector2D(u * cosTurn - v * sinTurn + 0.5f, u * sinTurn + v * cosTurn + 0.5f);
+        }
+    }
+    return result;
+}
+
 // An angle brought within half a turn of another.
 float near(float angle, float to) {
     while (angle - to > Pi)
@@ -131,9 +164,16 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
     const float turn = mapping.rotation * Pi / 180;
     const float cosTurn = std::cos(turn), sinTurn = std::sin(turn);
     auto rotate = [&](float u, float v) { return QVector2D(u * cosTurn - v * sinTurn, u * sinTurn + v * cosTurn); };
+    // A tile that keeps its image's proportions is lower than it is wide, or
+    // higher, once it is turned.
+    const float across = mapping.fit == TextureFit::Keep && mapping.proportion > 0 ? mapping.proportion : 1;
+    auto lay = [&](float u, float v) {
+        const QVector2D turned = rotate(u, v);
+        return QVector2D(turned.x(), turned.y() * across);
+    };
 
-    // Its own, when it has them: a size of 1 lays the image once over 0 to 1.
-    if (const Attribute *own = ownTextureCoordinates(mesh)) {
+    // Its own, when it has them, and nothing else is asked for: a size of 1 lays the image once over 0 to 1.
+    if (const Attribute *own = liesOnce(mapping.fit) ? nullptr : ownTextureCoordinates(mesh)) {
         const float *uv = own->values.constData();
         for (int f = 0; f < mesh.faces.size(); ++f)
             for (qsizetype c = 0; c < mesh.faces[f].size(); ++c, uv += 2)
@@ -152,6 +192,8 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
             low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
     }
     const QVector3D extent = high - low;
+    if (liesOnce(mapping.fit))
+        return fittedCoordinates(mesh, points, scale, low, extent, mapping);
     const QVector3D center = (low + high) / 2;
     QVector3D radii = extent / 2;
     for (int i = 0; i < 3; ++i)
@@ -200,7 +242,7 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
                     u = aroundU;
                     v = (points[face[c]].y() - low.y()) / size;
                 }
-                out[c] = rotate(u, v);
+                out[c] = lay(u, v);
             }
             continue;
         }
@@ -209,7 +251,7 @@ QVector<QVector<QVector2D>> textureCoordinates(const PolyMesh &mesh, const Textu
         const Frame frame = boxFrame(axis, normal[axis] < 0 ? -1.0f : 1.0f, extent, mapping.upright);
         for (qsizetype c = 0; c < face.size(); ++c) {
             const QVector3D p = points[face[c]] - low;
-            out[c] = rotate(QVector3D::dotProduct(p, frame.u) / size, QVector3D::dotProduct(p, frame.v) / size);
+            out[c] = lay(QVector3D::dotProduct(p, frame.u) / size, QVector3D::dotProduct(p, frame.v) / size);
         }
     }
     return result;

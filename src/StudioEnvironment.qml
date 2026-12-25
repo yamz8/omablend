@@ -15,9 +15,10 @@ Helpers.ExtendedSceneEnvironment {
 
     // The environment image and the glow are on.
     property bool preview: true
-    // The scene's own lights are on: the studio image is dimmer, so they set
-    // the mood and the image is mostly there for reflections. A sky or a
-    // panorama keeps its strength, as the scene's own light.
+    // The scene's own lights are on, and the studio's key light isn't (see
+    // studiokey.h): the studio image is dimmer, so they set the mood and
+    // the image is mostly there for reflections. A sky or a panorama keeps
+    // its strength, as the scene's own light.
     property bool sceneLit: false
     // The scene's environment, as Backend.environment has it; the studio
     // when not given.
@@ -25,6 +26,27 @@ Helpers.ExtendedSceneEnvironment {
     // The background when the environment isn't shown behind the scene: the
     // owner's colour, or clear.
     property bool transparent: false
+    // That colour, and how the light is made into a picture: a Backend's
+    // pictureView, or nothing for the light as it is. Without one the frame
+    // is drawn just as it was before there was a choice.
+    property color background: "#404040"
+    property var picture: ({plain: true})
+    property real exposureOffset: 0
+    // Glass bends what is behind it, so it must have the background there to
+    // bend; it is then drawn as the colour the view turns into the right one.
+    property bool glass: false
+    property color glassBackground: background
+    // What a room lets in of the light, for a render (see roomlight.h).
+    property real roomLight: 1
+    readonly property bool backdrop: preview && (setting.visible ?? false)
+    // The owner's behind, a BackdropEffect, draws what is behind the scene:
+    // an image, which the probe has too softly, or a sky a room dims, as
+    // Quick 3D draws what is seen of a probe by the light it gives.
+    readonly property bool backdropLaid: backdrop && !transparent && !studioLit && behind !== null
+                                         && (kind === "image" || roomLight !== 1)
+    readonly property bool developed: preview && (picture.plain === false || exposureOffset !== 0)
+    readonly property bool laidUnder: developed && !transparent && !backdrop && !glass
+    clearColor: developed && glass ? glassBackground : background
 
     readonly property string kind: setting.kind ?? "studio"
     readonly property real strength: setting.strength ?? 1
@@ -46,15 +68,15 @@ Helpers.ExtendedSceneEnvironment {
     }
 
     lightProbe: preview ? (studioLit ? studio : baked) : null
-    probeExposure: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength
+    probeExposure: (studioLit ? (sceneLit ? 0.35 : 0.55) : 1) * strength * roomLight
     // Turned about Y as an object turned by rotation is: Qt Quick 3D turns
     // the probe the other way to its nodes, as a probe of coloured sides
     // showed.
     probeOrientation: Qt.vector3d(0, -rotation, 0)
     // Shown behind the scene in place of the colour, but a clear
     // background stays clear.
-    backgroundMode: transparent ? Q3D.SceneEnvironment.Transparent
-                  : preview && (setting.visible ?? false) ? Q3D.SceneEnvironment.SkyBox
+    backgroundMode: transparent || laidUnder || (backdropLaid && !glass) ? Q3D.SceneEnvironment.Transparent
+                  : backdrop ? Q3D.SceneEnvironment.SkyBox
                   : Q3D.SceneEnvironment.Color
 
     // The glow: an EmissionGlow's effect, which the View3D makes and hands
@@ -62,7 +84,15 @@ Helpers.ExtendedSceneEnvironment {
     // off: it works from the finished picture, so it can't tell an
     // emissive object from a brightly lit one (see EmissionGlow.qml).
     property Q3D.Effect glow
-    effects: preview && glow ? [glow] : []
+    property Q3D.Effect behind: null
+    property Q3D.Effect develop: DevelopEffect {
+        picture: environment.picture
+        offset: environment.exposureOffset
+        background: environment.background
+        backed: environment.laidUnder
+    }
+    effects: (backdropLaid ? [behind] : [])
+             .concat(preview && glow ? [glow] : []).concat(developed ? [develop] : [])
 
     // The studio, baked once and shipped already prefiltered: Qt Quick 3D
     // would otherwise spend over a second of every render's start making a

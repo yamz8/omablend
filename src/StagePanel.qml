@@ -14,6 +14,7 @@ ColumnLayout {
     property Item keyHome
     readonly property var selected: backend.selected
     readonly property bool light: selected.kind === "sun" || selected.kind === "point" || selected.kind === "spot"
+                                  || selected.kind === "area"
     readonly property bool camera: selected.kind === "camera"
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
@@ -105,11 +106,62 @@ ColumnLayout {
             }
         }
     }
-    Switch {
-        objectName: "shadowSwitch"
+    // An area light: what it shines from.
+    RowLayout {
         Layout.fillWidth: true
+        visible: stage.selected.kind === "area"
+        spacing: 8
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            Caption { text: stage.selected.panelDisc === true ? qsTr("Diameter") : qsTr("Width") }
+            PropertyField {
+                id: panelWidthField
+                objectName: "panelWidthField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.light ? stage.format(stage.selected.panelWidth, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setPanelWidth(panelWidthField.editIds, number)
+                }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            spacing: 4
+            visible: stage.selected.panelDisc !== true
+            Caption { text: qsTr("Height") }
+            PropertyField {
+                id: panelHeightField
+                objectName: "panelHeightField"
+                Layout.fillWidth: true
+                keyHome: stage.keyHome
+                shown: stage.light ? stage.format(stage.selected.panelHeight, 2, translator.language) : ""
+                onCommit: (id, text) => {
+                    const number = stage.parse(text)
+                    if (!isNaN(number))
+                        backend.setPanelHeight(panelHeightField.editIds, number)
+                }
+            }
+        }
+    }
+    PanelSwitch {
+        objectName: "panelDiscSwitch"
+        visible: stage.selected.kind === "area"
+        text: qsTr("Round")
+        checked: stage.selected.panelDisc === true
+        onToggled: {
+            stage.keyHome.forceActiveFocus()
+            backend.setPanelDisc(backend.selectedIds, checked)
+        }
+    }
+    PanelSwitch {
+        objectName: "shadowSwitch"
         visible: stage.light
-        padding: 0
         text: qsTr("Casts shadows")
         checked: stage.light && stage.selected.castsShadow === true
         // The keyboard goes back to the viewport, so a key after a click
@@ -349,15 +401,61 @@ ColumnLayout {
                 }
             }
         }
-        Switch {
+        PanelSwitch {
             objectName: "transparentSwitch"
-            Layout.fillWidth: true
-            padding: 0
             text: qsTr("Transparent")
             checked: backend.renderTransparent
             onToggled: {
                 stage.keyHome.forceActiveFocus()
                 backend.setRenderTransparent(checked)
+            }
+        }
+        // How the light becomes a picture (see pictureview.h).
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                spacing: 4
+                Caption { text: qsTr("Exposure (stops)"); Layout.fillWidth: true; elide: Text.ElideRight }
+                PropertyField {
+                    objectName: "exposureField"
+                    Layout.fillWidth: true
+                    keyHome: stage.keyHome
+                    shown: stage.format(backend.pictureView.exposure, 2, translator.language)
+                    onCommit: (id, text) => {
+                        const number = stage.parse(text)
+                        if (!isNaN(number))
+                            backend.setPictureView({exposure: number})
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                spacing: 4
+                Caption { text: qsTr("White balance (K)"); Layout.fillWidth: true; elide: Text.ElideRight }
+                PropertyField {
+                    objectName: "whiteBalanceField"
+                    Layout.fillWidth: true
+                    keyHome: stage.keyHome
+                    shown: String(Math.round(backend.pictureView.whiteBalance))
+                    onCommit: (id, text) => {
+                        const number = stage.parse(text)
+                        if (!isNaN(number))
+                            backend.setPictureView({whiteBalance: number})
+                    }
+                }
+            }
+        }
+        PanelSwitch {
+            objectName: "filmicSwitch"
+            text: qsTr("Soft highlights (filmic)")
+            checked: backend.pictureView.filmic === true
+            onToggled: {
+                stage.keyHome.forceActiveFocus()
+                backend.setPictureView({view: checked ? "filmic" : "standard"})
             }
         }
         Caption {

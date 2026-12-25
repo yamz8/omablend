@@ -99,6 +99,7 @@ struct SceneObject {
     // scene; a hidden camera still renders, its gizmo only is hidden.
     float strength = 1;
     float spotAngle = 45;    // A spot's cone, edge to edge, in degrees.
+    LightPanel panel;        // What an area light shines from.
     bool castsShadow = true;
     float fieldOfView = 50;  // Vertical, in degrees.
     // A camera's depth of field (see depthoffield.h): the distance along its
@@ -167,7 +168,7 @@ struct SceneObject {
     bool sameContent(const SceneObject &other) const {
         return parent == other.parent && collection == other.collection && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
-            && material == other.material && strength == other.strength && spotAngle == other.spotAngle
+            && material == other.material && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;
@@ -335,9 +336,12 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(QStringList lightAndCameraKinds READ lightAndCameraKindList CONSTANT)
     Q_PROPERTY(int lightCount READ lightCount NOTIFY stageChanged)
     Q_PROPERTY(bool sceneLit READ sceneLit NOTIFY stageChanged)
+    // Whether the studio's key light shines as well (see studiokey.h).
+    Q_PROPERTY(bool studioKey READ studioKey NOTIFY stageChanged)
     // How shadows are drawn to suit the scene's size (see shadowfit.h):
     // "scale", "sun", and "lamps" by the light's id as text.
     Q_PROPERTY(QVariantMap shadowFit READ shadowFit NOTIFY shadowFitChanged)
+    Q_PROPERTY(bool showsGlass READ showsGlass NOTIFY sceneTouched)
     Q_PROPERTY(int cameraCount READ cameraCount NOTIFY stageChanged)
     Q_PROPERTY(int activeCameraId READ activeCameraId NOTIFY stageChanged)
     Q_PROPERTY(QVariantMap activeCamera READ activeCamera NOTIFY stageChanged)
@@ -346,6 +350,11 @@ class Backend : public QAbstractListModel {
     Q_PROPERTY(int renderHeight READ renderHeight NOTIFY renderSettingsChanged)
     Q_PROPERTY(QColor renderBackground READ renderBackground NOTIFY renderSettingsChanged)
     Q_PROPERTY(bool renderTransparent READ renderTransparent NOTIFY renderSettingsChanged)
+    // How the render's light becomes a picture (see pictureview.h): its
+    // "exposure", "view" and "whiteBalance", and for DevelopEffect.qml
+    // "plain" (nothing to do), "filmic", and the rows "red", "green" and
+    // "blue" of what the light is multiplied by.
+    Q_PROPERTY(QVariantMap pictureView READ pictureViewMap NOTIFY renderSettingsChanged)
     // The environment (environment.h) as a map of its fields, the image
     // absolute, for the window.
     Q_PROPERTY(QVariantMap environment READ environmentMap NOTIFY renderSettingsChanged)
@@ -420,7 +429,7 @@ public:
 
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
-                StrengthRole, SpotAngleRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
+                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
                 ParentRole, ParentNameRole, TextureRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
@@ -597,8 +606,8 @@ public:
     // one's texture: "image" (a path or builtin, or "" to remove the
     // texture), "normal" and "roughness" (a path or builtin, "" for none or
     // the builtin's own), "size" (scene units a tile, 0 for the image's own)
-    // or "rotation" (degrees); an object with no texture takes one only from
-    // its image. chooseTextureImage() asks for the field's image through the
+    // "rotation" (degrees) or "fit" (see texturefit.h); an object with no
+    // texture takes one only from its image. chooseTextureImage() asks for the field's image through the
     // file dialog and sets it on the selected meshes; it finishes as
     // "texture".
     Q_INVOKABLE bool setTexture(const QList<int> &ids, const QVariant &texture);
@@ -854,8 +863,14 @@ public:
     // solid and wireframe views always use the studio lighting (see
     // Viewport.qml's sceneLights). A hidden light doesn't count.
     bool sceneLit() const { return m_stage.lights > 0; }
+    bool studioKey() const { return m_stage.studioKey; }
     QVariantMap shadowFit() const;
     int cameraCount() const { return m_stage.cameras; }
+    // Whether anything in the scene is glass, drawn or hidden.
+    bool showsGlass() const;
+    // The light from all around where the render's camera is: "share",
+    // "reaches" and "shutIn" (see roomlight.h). Worked out each time it is asked.
+    Q_INVOKABLE QVariantMap roomLight() const;
     // The camera marked active, or else the first in the list, or -1.
     // The camera looked through at the frame shown.
     int activeCameraId() const { return m_stage.activeCamera; }
@@ -871,6 +886,10 @@ public:
     // nothing changes. A light's colour is set with setColors().
     Q_INVOKABLE void setStrength(const QList<int> &ids, double strength);
     Q_INVOKABLE void setSpotAngle(const QList<int> &ids, double degrees);
+    // What area lights shine from (see lightpanel.h).
+    Q_INVOKABLE void setPanelWidth(const QList<int> &ids, double width);
+    Q_INVOKABLE void setPanelHeight(const QList<int> &ids, double height);
+    Q_INVOKABLE void setPanelDisc(const QList<int> &ids, bool disc);
     Q_INVOKABLE void setCastsShadow(const QList<int> &ids, bool casts);
     Q_INVOKABLE void setFieldOfView(const QList<int> &ids, double degrees);
     // A camera's depth of field (see depthoffield.h and backendlens.cpp),
@@ -905,6 +924,12 @@ public:
     Q_INVOKABLE void setRenderBackground(const QColor &color);
     Q_INVOKABLE void setRenderTransparent(bool transparent);
     void setRenderSettings(const RenderSettings &settings);
+    QVariantMap pictureViewMap() const;
+    // Changes the fields given ("exposure", "view", "whiteBalance"), numbers
+    // clamped to their range, as a step.
+    Q_INVOKABLE void setPictureView(const QVariantMap &changes);
+    // The colour that the view turns into this one.
+    Q_INVOKABLE QColor beforeView(const QColor &color) const { return m_render.view.before(color); }
     // The environment: setEnvironment() changes the fields given (kind,
     // image, strength, rotation, visible, sunHeight), as a step, numbers
     // clamped to their range; an image path is resolved against the
@@ -1282,6 +1307,9 @@ private:
     void startImport(const QString &path);
     bool applyImport(const ObjImport &result);
     void updateStage();
+    // Says so when the studio's key light goes on or off by a change to
+    // anything but the lights, as to what glows.
+    void updateStudioKey();
     void settleStage();
     void restoreRender(const RenderSettings &render);
     // Changes the stored object, given what it shows and the current frame,
@@ -1374,11 +1402,12 @@ private:
     // What the lights and cameras add up to, kept so a change notifies once.
     struct Stage {
         int lights = 0;
+        bool studioKey = true;
         int cameras = 0;
         int activeCamera = -1;
         QVariantMap activeCameraMap;
         bool operator==(const Stage &other) const {
-            return lights == other.lights && cameras == other.cameras && activeCamera == other.activeCamera
+            return lights == other.lights && studioKey == other.studioKey && cameras == other.cameras && activeCamera == other.activeCamera
                 && activeCameraMap == other.activeCameraMap;
         }
     };

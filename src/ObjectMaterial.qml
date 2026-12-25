@@ -36,6 +36,8 @@ Q3D.PrincipledMaterial {
     function linear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
 
     readonly property bool textured: viewMode === "material" && texture !== undefined && texture.image !== undefined
+    // An image that lies once on its object isn't repeated past its edges.
+    readonly property bool once: textured && texture.once === true
     function mapOf(field) { return textured && texture[field] ? texture[field] : "" }
 
     baseColor: color
@@ -63,10 +65,15 @@ Q3D.PrincipledMaterial {
 
     // The colour image multiplies the colour, and is read as sRGB (Qt Quick
     // 3D makes a base colour map linear); the normal and roughness maps are
-    // read as they are. Each repeats, with mipmaps blended between levels
+    // read as they are. Each repeats, or lies once, with mipmaps blended between levels
     // so a floor seen far off doesn't shimmer. Qt Quick 3D has no
     // anisotropic filtering to turn on.
     baseColorMap: colorImage.ok ? colorMap : null
+    // What glows with an image glows as the image is, a screen its picture.
+    emissiveMap: colorImage.ok && emission > 0 ? colorMap : null
+    // Does nothing on an opaque material but tell the glow's pass, which
+    // can't see the image, that there is one (see emission.augment).
+    alphaCutoff: emissiveMap ? 0.25 : 0.5
     normalMap: normalImage.ok ? normalTexture : null
     roughnessMap: roughnessImage.ok ? roughnessTexture : null
     roughnessChannel: Q3D.Material.R
@@ -76,8 +83,8 @@ Q3D.PrincipledMaterial {
         mipFilter: Q3D.Texture.Linear
         minFilter: Q3D.Texture.Linear
         magFilter: Q3D.Texture.Linear
-        tilingModeHorizontal: Q3D.Texture.Repeat
-        tilingModeVertical: Q3D.Texture.Repeat
+        tilingModeHorizontal: material.once ? Q3D.Texture.ClampToEdge : Q3D.Texture.Repeat
+        tilingModeVertical: material.once ? Q3D.Texture.ClampToEdge : Q3D.Texture.Repeat
     }
 
     SceneImageTexture { id: colorImage; source: material.mapOf("image") }

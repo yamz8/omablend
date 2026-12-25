@@ -168,7 +168,7 @@ double warningWeight(const QString &code) {
         {"recipe", 100}, {"formula", 100}, {"camera-sees-nothing", 95}, {"camera-inside", 90}, {"missing-image", 90}, {"environment-image", 90}, {"boolean", 85},
         {"coincident", 85}, {"zero-size", 85}, {"nothing-in-focus", 80}, {"unknown-field", 80}, {"empty-mesh", 80},
         {"cut-short", 70}, {"below-floor", 65}, {"no-camera", 60}, {"flat", 60}, {"curve-folds", 60}, {"text", 60},
-        {"two-suns", 50}, {"duplicate-name", 45}, {"no-light", 30}, {"tiny", 30}, {"enormous", 20}};
+        {"studio-light-with-glow", 55}, {"two-suns", 50}, {"image-squeezed", 50}, {"duplicate-name", 45}, {"no-light", 30}, {"tiny", 30}, {"enormous", 20}};
     return weights.value(code, 50);
 }
 

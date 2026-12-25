@@ -222,7 +222,7 @@ QMatrix4x4 gizmoTransform(const SceneObject &object, const OrbitCamera &camera) 
     QMatrix4x4 matrix;
     matrix.translate(object.position);
     matrix.rotate(QQuaternion::fromEulerAngles(object.rotation));
-    matrix.scale(float(camera.unitsPerPixel(object.position) * gizmoPixels));
+    matrix.scale(float(gizmoScale(object.kind, camera.unitsPerPixel(object.position))));
     return matrix;
 }
 
@@ -233,7 +233,7 @@ bool segmentCrossesRect(const QPointF &a, const QPointF &b, const QRectF &rect);
 // The gizmo's lines on screen, those wholly in front of the camera.
 QVector<QLineF> gizmoOnScreen(const SceneObject &object, const OrbitCamera &camera, float aspect) {
     const QMatrix4x4 transform = gizmoTransform(object, camera);
-    const QVector<QVector3D> lines = gizmoLines(object.kind, object.spotAngle, object.fieldOfView, aspect);
+    const QVector<QVector3D> lines = gizmoLines(object.kind, object.spotAngle, object.fieldOfView, aspect, object.panel);
     QVector<QLineF> projected;
     for (qsizetype i = 0; i + 1 < lines.size(); i += 2) {
         bool a = false, b = false;

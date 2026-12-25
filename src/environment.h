@@ -27,6 +27,14 @@
 // the whole field only when it isn't the studio as it always was, so older
 // scenes are written byte for byte as before.
 //
+// "key" says whether the studio's key light shines: "on", "off", or "auto",
+// off once a light or a glowing object lights the scene (see studiokey.h). A
+// new scene has "auto"; without the field any light, but no glow, puts it
+// out, as it always was. The operations and describe have it with the
+// environment, where it belongs; the scene's file has it in "render" as
+// "studioKey", since an older Omablend refuses a file with an environment
+// field it doesn't know, and every new scene has this one.
+//
 // The image is a local file, written relative to the scene's folder where
 // it can be and read from there; in memory it is held as an absolute path,
 // so Save As to another folder keeps it. A URL (anything with a scheme) or
@@ -44,6 +52,7 @@ struct Environment {
     double rotation = 0;
     bool visible = false;
     double sunHeight = defaultSunHeight;
+    QString key; // "on", "off", "auto", or empty for a scene that doesn't say.
 
     bool isStudio() const { return kind == "studio"; }
     bool isSky() const { return kind == "sky"; }
@@ -51,7 +60,7 @@ struct Environment {
 
     bool operator==(const Environment &other) const {
         return kind == other.kind && image == other.image && strength == other.strength
-            && rotation == other.rotation && visible == other.visible && sunHeight == other.sunHeight;
+            && rotation == other.rotation && visible == other.visible && sunHeight == other.sunHeight && key == other.key;
     }
     bool operator!=(const Environment &other) const { return !(*this == other); }
 };
@@ -59,9 +68,12 @@ struct Environment {
 namespace EnvironmentFile {
 // The kinds, as the file names them.
 QStringList kinds();
+// What "key" may be.
+QStringList keyChoices();
 
 // The field as the file writes it, the image relative to folder where it
-// can be (folder empty: as held). Empty for the default.
+// can be (folder empty: as held). Empty for the default, and without "key",
+// which the file has elsewhere.
 QJsonObject toJson(const Environment &environment, const QString &folder = {});
 // Reads the field into environment, or returns false with the key that is
 // wrong in field. The image is kept as written: see resolve().

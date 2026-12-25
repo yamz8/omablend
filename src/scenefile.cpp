@@ -366,10 +366,12 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
     }
     if (root.contains("environment")) {
         QString field;
+        const QString key = settings.environment.key;
         if (!EnvironmentFile::fromJson(root.value("environment"), &settings.environment, &field)) {
             *error = {SceneError::BadRenderSetting, {field}};
             return false;
         }
+        settings.environment.key = key;
     }
 
     Timing frames;

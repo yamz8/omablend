@@ -51,6 +51,8 @@ enum class Type {
     Inputs,       // {"name": number or object}, a recipe's own.
     Axes,         // [bool, bool, bool]
     Index,        // A whole number, counting from the end when negative.
+    LightShape,      // "rectangle" or "disc" (see lightpanel.h).
+    PictureViewName, // "filmic" or "standard" (see pictureview.h).
     Environment,  // The scene's environment as the file has it, or null.
     Texture,      // A texture field as the file has it, or null for none.
     Points2,      // [[x, y], ...], at least min of them.

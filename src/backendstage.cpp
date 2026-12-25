@@ -1,5 +1,7 @@
 #include "backendparts.h"
+#include "roomlight.h"
 #include "shownscene.h"
+#include "studiokey.h"
 
 #include <QBuffer>
 #include <QEventLoopLocker>
@@ -34,12 +36,32 @@ QVariantMap Backend::shadowFit() const {
     return m_shadowFit;
 }
 
+QVariantMap Backend::roomLight() const {
+    RoomLight found;
+    if (const int row = rowOf(activeCameraId()); row >= 0)
+        found = roomLightAt(objects(), objects()[row], m_render.environment, double(m_render.width) / m_render.height);
+    return {{"share", found.share}, {"reaches", found.reaches}, {"shutIn", found.shutIn()}};
+}
+
+bool Backend::showsGlass() const {
+    return std::any_of(m_objects.cbegin(), m_objects.cend(),
+                       [](const SceneObject &object) { return object.hasMesh() && object.material.transmission > 0; });
+}
+
 // Called once rows have come or gone. The active camera may be another by it,
 // which is said of its row, and whoever is still to hear of the rows would
 // take that for a row they don't know.
 void Backend::settleStage() {
     if (std::exchange(m_restage, false))
         updateStage();
+}
+
+void Backend::updateStudioKey() {
+    if (m_stageStale || m_batch)
+        return;
+    const bool on = studioKeyOn(objects(), m_render.environment);
+    if (std::exchange(m_stage.studioKey, on) != on)
+        emit stageChanged();
 }
 
 void Backend::updateStage() {
@@ -60,6 +82,7 @@ void Backend::updateStage() {
                 marked = object.id;
         }
     }
+    stage.studioKey = studioKeyOn(objects(), m_render.environment);
     stage.activeCamera = marked >= 0 ? marked : first;
     if (const int row = rowOf(m_lookFrom); row >= 0 && m_objects[row].isCamera())
         stage.activeCamera = m_lookFrom;
@@ -125,6 +148,34 @@ void Backend::setSpotAngle(const QList<int> &ids, double degrees) {
         if (object.kind != "spot" || object.spotAngle == clamped)
             return false;
         object.spotAngle = clamped;
+        return true;
+    });
+}
+
+namespace {
+// Puts one of an area light's measures into it, and says if that changes it.
+bool putSize(SceneObject *object, float LightPanel::*side, double value) {
+    const float size = qBound(LightPanel::minSize, float(value), LightPanel::maxSize);
+    if (object->kind != "area" || object->panel.*side == size)
+        return false;
+    object->panel.*side = size;
+    return true;
+}
+} // namespace
+
+void Backend::setPanelWidth(const QList<int> &ids, double width) {
+    editObjects(ids, width, [](SceneObject &object, const SceneObject &, double value, int) { return putSize(&object, &LightPanel::width, value); });
+}
+
+void Backend::setPanelHeight(const QList<int> &ids, double height) {
+    editObjects(ids, height, [](SceneObject &object, const SceneObject &, double value, int) { return putSize(&object, &LightPanel::height, value); });
+}
+
+void Backend::setPanelDisc(const QList<int> &ids, bool disc) {
+    editObjects(ids, disc ? 1 : 0, [](SceneObject &object, const SceneObject &, double value, int) {
+        if (object.kind != "area" || object.panel.disc == (value != 0))
+            return false;
+        object.panel.disc = value != 0;
         return true;
     });
 }
@@ -229,10 +280,35 @@ void Backend::setRenderSettings(const RenderSettings &settings) {
     record(before);
 }
 
+QVariantMap Backend::pictureViewMap() const {
+    const PictureView &view = m_render.view;
+    const QMatrix3x3 balance = view.balance();
+    const auto row = [&](int at) { return QVector3D(balance(at, 0), balance(at, 1), balance(at, 2)); };
+    return {{"exposure", view.exposure}, {"view", viewName(view.filmic)}, {"whiteBalance", view.whiteBalance},
+            {"plain", view.isPlain()},   {"filmic", view.filmic},         {"red", row(0)},
+            {"green", row(1)},           {"blue", row(2)}};
+}
+
+void Backend::setPictureView(const QVariantMap &changes) {
+    RenderSettings next = m_render;
+    const auto number = [&](const char *key, double low, double high, double *to) {
+        bool ok = false;
+        const double value = changes.value(key).toDouble(&ok);
+        if (ok && std::isfinite(value))
+            *to = std::clamp(value, low, high);
+    };
+    number("exposure", -PictureView::maxExposure, PictureView::maxExposure, &next.view.exposure);
+    number("whiteBalance", PictureView::coolest, PictureView::warmest, &next.view.whiteBalance);
+    if (changes.contains("view"))
+        viewFromName(changes.value("view").toString(), &next.view.filmic);
+    setRenderSettings(next);
+}
+
 QVariantMap Backend::environmentMap() const {
     const Environment &e = m_render.environment;
     return {{"kind", e.kind},          {"image", e.image},         {"strength", e.strength},
             {"rotation", e.rotation},  {"visible", e.visible},     {"sunHeight", e.sunHeight},
+            {"key", e.key},
             {"imageName", QFileInfo(e.image).fileName()}};
 }
 
@@ -257,6 +333,8 @@ void Backend::setEnvironment(const QVariantMap &changes) {
     number("sunHeight", 0, 90, &e.sunHeight);
     if (changes.contains("visible"))
         e.visible = changes.value("visible").toBool();
+    if (changes.contains("key") && EnvironmentFile::keyChoices().contains(changes.value("key").toString()))
+        e.key = changes.value("key").toString();
     // An image environment with no image yet stays as it was until one is
     // chosen.
     if (e.isImage() && e.image.isEmpty())

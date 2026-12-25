@@ -19,6 +19,7 @@
 #include "modifiers.h"
 #include "scenefile.h"
 #include "shownscene.h"
+#include "studiokey.h"
 
 using namespace describing;
 
@@ -37,6 +38,15 @@ double clean(double value) {
 } // namespace describing
 
 namespace {
+// What an area light shines from.
+void addPanel(const SceneObject &object, QJsonObject *light) {
+    if (object.kind != "area")
+        return;
+    light->insert("shape", panelShapeName(object.panel.disc));
+    light->insert("width", double(object.panel.width));
+    light->insert("height", double(object.panel.tall()));
+}
+
 
 QJsonArray vec(const QVector3D &v) { return {clean(v.x()), clean(v.y()), clean(v.z())}; }
 
@@ -230,6 +240,7 @@ DescribeOptions describeOptions(const Backend &backend) {
     options.renderWidth = backend.renderWidth();
     options.renderHeight = backend.renderHeight();
     options.environment = backend.environment();
+    options.view = backend.renderSettings().view;
     options.collections = backend.collections();
     options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
     return options;
@@ -461,6 +472,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                 light.insert("direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1})));
             if (object.kind == "spot")
                 light.insert("angle", typed(object.spotAngle));
+            addPanel(object, &light);
             entry.insert("light", light);
         } else if (object.isCamera()) {
             QJsonObject camera{{"fieldOfView", typed(object.fieldOfView)},
@@ -587,6 +599,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             light.insert("direction", vec(QQuaternion::fromEulerAngles(object.rotation).rotatedVector({0, 0, -1})));
         if (object.kind == "spot")
             light.insert("angle", typed(object.spotAngle));
+        addPanel(object, &light);
         lights << light;
     }
 
@@ -627,9 +640,15 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     int suns = 0;
     for (const SceneObject &object : shown)
         suns += object.kind == "sun" && object.visible;
-    if (litBy == 0 && (environment.isStudio() || !imageProblem.isEmpty()))
-        warnings << warning("no-light", "The scene has no visible light: renders are lit by the built-in studio light "
-                                        "until it has one.");
+    if ((environment.isStudio() || !imageProblem.isEmpty()) && studioKeyOn(shown, environment)) {
+        if (environment.key.isEmpty() && litBy == 0 && glowingLight(shown) >= enoughGlow)
+            warnings << warning("studio-light-with-glow", "What glows in the scene lights it, and the built-in studio light shines on it "
+                                                          "as well. To light it by the glow alone: "
+                                                          "{\"op\": \"scene\", \"environment\": {\"key\": \"auto\"}}.");
+        else if (litBy == 0)
+            warnings << warning("no-light", "The scene has no visible light: renders are lit by the built-in studio light "
+                                            "until it has one.");
+    }
     if (!imageProblem.isEmpty())
         warnings << warning("environment-image", QString("The environment's image %1 is %2: renders are lit by the "
                                                          "studio in its place.").arg(environment.image, imageProblem));
@@ -676,6 +695,14 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                          missing.value("path").toString(), missing.value("status").toString()),
                                 QJsonArray{ref(stored, row)});
         }
+        const QJsonArray pixels = report.toObject().value("pixels").toArray();
+        const double shape = pixels.size() == 2 ? pixels[0].toDouble() / pixels[1].toDouble() : 1;
+        if (stored[row].material.texture.fit == TextureFit::Stretch && std::max(shape, 1 / shape) > 1.05)
+            warnings << warning("image-squeezed",
+                                QString("%1's image is %2 x %3 pixels and is drawn in square tiles. \"fit\" in its texture: \"face\" lays it "
+                                        "once over its broadest side, \"keep\" repeats it in its own proportions.")
+                                    .arg(refPlain(stored, row)).arg(pixels[0].toInt()).arg(pixels[1].toInt()),
+                                QJsonArray{ref(stored, row)});
     }
     QVector<float> largest;
     for (int row : std::as_const(meshRows)) {
@@ -808,6 +835,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         {"camera", cameraJson},
         {"lights", lights},
         {"environment", EnvironmentFile::describe(environment)},
+        {"picture", QJsonObject{{"exposure", options.view.exposure},
+                                {"view", viewName(options.view.filmic)},
+                                {"whiteBalance", options.view.whiteBalance}}},
         {"animation", QJsonObject{{"first", timing.first},
                                   {"last", timing.last},
                                   {"fps", timing.fps},

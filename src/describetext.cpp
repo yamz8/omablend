@@ -84,6 +84,11 @@ QStringList stageText(const QJsonObject &d) {
         }
         lines << "lights " + names.join(", ");
     }
+    if (const QJsonObject picture = d.value("picture").toObject(); picture.value("exposure").toDouble() != 0
+        || picture.value("view").toString() != "standard" || picture.value("whiteBalance").toDouble() != PictureView::neutral)
+        lines << QString("picture %1, exposure %2 stops, white balance %3 K")
+                     .arg(picture.value("view").toString(), num(picture.value("exposure").toDouble()),
+                          num(picture.value("whiteBalance").toDouble()));
     const QJsonObject environment = d.value("environment").toObject();
     if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
         || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {

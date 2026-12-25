@@ -1323,10 +1323,9 @@ private slots:
                 }
                 if (row == 9) {
                     const Prim *material = stage->at(target(leaf->fields.value("material:binding").value));
-                    const Prim *surface = material->child("Surface");
                     QVERIFY(near(material->child("Color"), "inputs:scale", linear(shown.color), 3));
                     QVERIFY(near(material->child("Roughness"), "inputs:scale", QVector3D(1, 1, 1) * shown.material.roughness, 3));
-                    QVERIFY(near(surface, "inputs:emissiveColor", linear(shown.color) * shown.material.emission, 3));
+                    QVERIFY(near(material->child("Glow"), "inputs:scale", linear(shown.color) * shown.material.emission, 3));
                 }
             }
         }

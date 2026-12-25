@@ -23,6 +23,14 @@ void writeStaging(const SceneObject &object, QJsonObject *entry) {
             light.insert("strength", shortest(object.strength));
         if (object.kind == "spot" && object.spotAngle != fresh.spotAngle)
             light.insert("angle", shortest(object.spotAngle));
+        if (object.kind == "area") {
+            if (object.panel.disc)
+                light.insert("shape", panelShapeName(true));
+            if (object.panel.width != fresh.panel.width)
+                light.insert("width", shortest(object.panel.width));
+            if (!object.panel.disc && object.panel.height != fresh.panel.height)
+                light.insert("height", shortest(object.panel.height));
+        }
         if (!object.castsShadow)
             light.insert("shadows", false);
         if (!light.isEmpty())
@@ -81,6 +89,14 @@ bool readStaging(const QJsonObject &entry, SceneObject *object, QString *field) 
         if (settings.contains("angle")
             && (object->kind != "spot" || !numberIn(settings.value("angle"), minSpotAngle, maxSpotAngle, &object->spotAngle)))
             return false;
+        for (const char *key : {"width", "height", "shape"})
+            if (settings.contains(key) && object->kind != "area")
+                return false;
+        LightPanel &panel = object->panel;
+        if ((settings.contains("width") && !numberIn(settings.value("width"), LightPanel::minSize, LightPanel::maxSize, &panel.width))
+            || (settings.contains("height") && !numberIn(settings.value("height"), LightPanel::minSize, LightPanel::maxSize, &panel.height))
+            || (settings.contains("shape") && !panelShapeFrom(settings.value("shape").toString(), &panel.disc)))
+            return false;
         if (settings.contains("shadows") && !settings.value("shadows").isBool())
             return false;
         object->castsShadow = settings.value("shadows").toBool(true);
@@ -114,6 +130,14 @@ QJsonObject renderToJson(const RenderSettings &render) {
         json.insert("background", colorName(render.background));
     if (render.transparent)
         json.insert("transparent", true);
+    if (render.view.exposure != 0)
+        json.insert("exposure", render.view.exposure);
+    if (render.view.filmic)
+        json.insert("view", viewName(true));
+    if (render.view.whiteBalance != PictureView::neutral)
+        json.insert("whiteBalance", render.view.whiteBalance);
+    if (!render.environment.key.isEmpty())
+        json.insert("studioKey", render.environment.key);
     return json;
 }
 
@@ -147,6 +171,30 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
             return false;
         }
         render->transparent = json.value("transparent").toBool();
+    }
+    const auto number = [&](const char *name, double low, double high, double *to) {
+        const QJsonValue given = json.value(QLatin1String(name));
+        if (given.isUndefined())
+            return true;
+        *field = name;
+        if (!given.isDouble() || !(given.toDouble() >= low && given.toDouble() <= high))
+            return false;
+        *to = given.toDouble();
+        return true;
+    };
+    if (!number("exposure", -PictureView::maxExposure, PictureView::maxExposure, &render->view.exposure)
+        || !number("whiteBalance", PictureView::coolest, PictureView::warmest, &render->view.whiteBalance))
+        return false;
+    if (json.contains("view") && !viewFromName(json.value("view").toString(), &render->view.filmic)) {
+        *field = "view";
+        return false;
+    }
+    if (json.contains("studioKey")) {
+        render->environment.key = json.value("studioKey").toString();
+        if (!EnvironmentFile::keyChoices().contains(render->environment.key)) {
+            *field = "studioKey";
+            return false;
+        }
     }
     return true;
 }

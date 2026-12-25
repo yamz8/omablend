@@ -96,7 +96,7 @@ Rectangle {
     // A light shines only in the material preview, so one selected in
     // another view says where to look, or it seems to do nothing.
     readonly property bool lightUnseen: (viewMode === "solid" || viewMode === "wireframe")
-                                        && ["sun", "point", "spot"].includes(backend.selected.kind)
+                                        && ["sun", "point", "spot", "area"].includes(backend.selected.kind)
     // A key action's message is the newest thing to say, so it comes first.
     readonly property string noticeText: backend.importing ? qsTr("Reading the file…")
                                        : message !== "" ? message

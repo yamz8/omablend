@@ -7,6 +7,9 @@
 #include "texcoords.h"
 
 namespace {
+// How a texture as QML has it (see textureMap()) lies.
+TextureFit textureFit(const QVariantMap &texture) { return TextureFit(texture.value("fit").toInt()); }
+
 // Many small blocks take longer to draw than a few, and a large one longer to
 // send: this is about the quickest of both.
 constexpr int trianglesInABlock = 40000;
@@ -173,7 +176,7 @@ void MeshGeometry::setMesh(const QVariant &value) {
     // A texture laid by the mesh's shape shifts as that does, all over; one
     // laid by its own coordinates goes with it.
     const bool stays = !textured()
-        || (ownTextureCoordinates(mesh) && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh));
+        || (laidByItsOwn(mesh, textureFit(m_texture)) && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh));
     const bool dragged = m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
         && mesh.faces == m_mesh.faces;
     m_mesh = mesh;
@@ -199,7 +202,8 @@ void MeshGeometry::setTexture(const QVariantMap &texture) {
     // material's.
     auto shape = [](const QVariantMap &map) {
         return map.isEmpty() ? QVariantList()
-                             : QVariantList{map.value("size"), map.value("rotation"), map.value("upright")};
+                             : QVariantList{map.value("size"), map.value("rotation"), map.value("upright"), map.value("fit"),
+                                            map.value("proportion")};
     };
     const bool same = shape(texture) == shape(m_texture);
     m_texture = texture;
@@ -275,6 +279,8 @@ Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &text
     mapping.size = texture.value("size").toFloat();
     mapping.rotation = texture.value("rotation").toFloat();
     mapping.upright = texture.value("upright").toBool();
+    mapping.fit = textureFit(texture);
+    mapping.proportion = texture.value("proportion", 1).toFloat();
     const QVector<QVector<QVector2D>> coordinates = textureCoordinates(mesh, mapping);
     if (laid)
         *laid = coordinates;
@@ -287,7 +293,7 @@ void MeshGeometry::rebuild() {
     QVector<QVector<QVector2D>> laid;
     const Mesh triangles = drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
     // Kept for a drag to go on from.
-    if (textured() && ownTextureCoordinates(m_mesh)) {
+    if (textured() && laidByItsOwn(m_mesh, textureFit(m_texture))) {
         m_uvs.reserve(m_mesh.faces.cornerCount());
         for (const QVector<QVector2D> &face : std::as_const(laid))
             m_uvs += face;

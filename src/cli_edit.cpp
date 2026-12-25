@@ -254,6 +254,7 @@ int editCommand(const QStringList &arguments) {
     if (fresh) {
         if (QFileInfo::exists(path))
             return failWith(QString("%1 exists already; leave out --new to edit it.").arg(path), {{"file", file}});
+        backend.newScene();
         // Image paths in the operations are relative to where the scene goes.
         backend.setImageFolder(QFileInfo(file).absolutePath());
     } else if (!QFileInfo::exists(path)) {

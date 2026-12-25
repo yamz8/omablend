@@ -8,6 +8,7 @@
 #include "objectgroups.h"
 #include "objecttree.h"
 #include "orbitcamera.h"
+#include "panoramatexture.h"
 #include "sceneimagetexture.h"
 #include "studioprobe.h"
 #include "tracedview.h"
@@ -37,5 +38,6 @@ void registerQmlTypes() {
     qmlRegisterType<TracedView>("Omablend", 1, 0, "TracedView");
     qmlRegisterType<LensRender>("Omablend", 1, 0, "LensRender");
     qmlRegisterType<VariantBoard>("Omablend", 1, 0, "VariantBoard");
+    qmlRegisterType<PanoramaTexture>("Omablend", 1, 0, "PanoramaTexture");
     qmlRegisterType<SceneImageTexture>("Omablend", 1, 0, "SceneImageTexture");
 }

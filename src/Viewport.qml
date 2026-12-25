@@ -16,7 +16,15 @@ import Omablend
 Item {
     // A colour as a shader draws with it. Qt's own conversion for a material's
     // colour property is a rough one, and near black visibly darker.
-    function linearColor(color: color, opacity: real): vector4d {
+    // What is drawn over the scene is to keep its colour, and the material
+    // preview's view (see DevelopEffect.qml) is of the whole frame: a colour
+    // it would change is given as the one it turns into the right one.
+    function ink(color: color): color {
+        void backend.pictureView
+        return viewEnvironment.developed ? backend.beforeView(color) : color
+    }
+    function linearColor(chosen: color, opacity: real): vector4d {
+        const color = ink(chosen)
         const linear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
         return Qt.vector4d(linear(color.r), linear(color.g), linear(color.b), opacity)
     }
@@ -338,7 +346,7 @@ Item {
         wires: viewport.viewMode === "wireframe"
         background: theme.background
         foreground: theme.foreground
-        accent: theme.accent
+        accent: viewport.ink(theme.accent)
     }
 
     readonly property ObjectGroups objectGroups: groups
@@ -367,7 +375,11 @@ Item {
         Binding { target: view.scene; property: "scale"; value: Qt.vector3d(view.unit, view.unit, view.unit) }
         environment: StudioEnvironment {
             id: viewEnvironment
-            clearColor: theme.background
+            background: theme.background
+            // The traced picture is one already.
+            picture: traced.shown ? ({plain: true}) : backend.pictureView
+            glass: backend.showsGlass
+            glassBackground: viewport.ink(theme.background)
             antialiasingMode: Q3D.SceneEnvironment.MSAA
             antialiasingQuality: Q3D.SceneEnvironment.High
             // The material preview lights the scene with the studio image
@@ -376,7 +388,7 @@ Item {
             // theme's unless the environment is shown behind the scene.
             preview: viewport.drawMode === "material"
             setting: backend.environment
-            sceneLit: viewport.sceneLights
+            sceneLit: !backend.studioKey
             // The traced picture has a glow of its own.
             glow: traced.shown ? null : (glowLoader.item as EmissionGlow)?.effect ?? null
             transparent: traced.shown
@@ -415,7 +427,7 @@ Item {
         // scene's own lights (see sceneLights above).
         StudioLight {
             objectName: "studioLight"
-            visible: viewport.drawMode !== "material" || (!viewport.sceneLights && viewEnvironment.studioLit)
+            visible: viewport.drawMode !== "material" || (backend.studioKey && viewEnvironment.studioLit)
             preview: viewport.drawMode === "material"
             strength: viewEnvironment.strength
             turn: viewEnvironment.rotation
@@ -441,10 +453,10 @@ Item {
             layers: Q3D.ContentLayer.Layer1
             castsShadows: false
             geometry: GroundGridGeometry {
-                foreground: theme.foreground
-                background: theme.background
-                xColor: theme.colors.red
-                zColor: theme.colors.blue
+                foreground: viewport.ink(theme.foreground)
+                background: viewport.ink(theme.background)
+                xColor: viewport.ink(theme.colors.red)
+                zColor: viewport.ink(theme.colors.blue)
             }
             // Pushed back along the line of sight, so a plane on the ground
             // hides it rather than fighting it: see grid.vert.
@@ -486,7 +498,7 @@ Item {
                 required property string itemShading
                 required property var itemTexture
 
-                readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot"
+                readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                                                 && itemKind !== "camera"
 
                 // One that only cuts or joins another shows as its edges.
@@ -555,8 +567,8 @@ Item {
                     geometry: SelectionBoxGeometry { mesh: itemMesh; objectScale: itemScale }
                     materials: Q3D.PrincipledMaterial {
                         lighting: Q3D.PrincipledMaterial.NoLighting
-                        baseColor: itemActive ? theme.accent
-                            : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45))
+                        baseColor: viewport.ink(itemActive ? theme.accent
+                            : Qt.tint(theme.accent, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.45)))
                     }
                 }
             }
@@ -606,8 +618,8 @@ Item {
                         geometry: SelectionBoxGeometry { unit: true }
                         materials: Q3D.PrincipledMaterial {
                             lighting: Q3D.PrincipledMaterial.NoLighting
-                            baseColor: index === 1 ? Qt.tint(theme.foreground, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.5))
-                                : changed.modelData.how === "added" ? "#9ece6a" : changed.modelData.how === "removed" ? "#f7768e" : "#e0af68"
+                            baseColor: viewport.ink(index === 1 ? Qt.tint(theme.foreground, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.5))
+                                : changed.modelData.how === "added" ? "#9ece6a" : changed.modelData.how === "removed" ? "#f7768e" : "#e0af68")
                         }
                     }
                 }
@@ -727,6 +739,7 @@ Item {
         SceneGizmos {
             camera: orbit
             aspect: viewport.renderAspect
+            ink: viewport.ink
         }
 
         Q3D.Model {
@@ -736,7 +749,7 @@ Item {
             geometry: AxisLineGeometry { direction: tool.axisDirection }
             materials: Q3D.PrincipledMaterial {
                 lighting: Q3D.PrincipledMaterial.NoLighting
-                baseColor: viewport.axisColor(tool.axis)
+                baseColor: viewport.ink(viewport.axisColor(tool.axis))
             }
         }
     }

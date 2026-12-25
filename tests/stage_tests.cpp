@@ -103,7 +103,7 @@ private slots:
     void lightsAndCamerasAreObjectsWithoutMeshes() {
         Backend backend;
         QSignalSpy stage(&backend, &Backend::stageChanged);
-        QCOMPARE(backend.lightAndCameraKindList(), (QStringList{"sun", "point", "spot", "camera"}));
+        QCOMPARE(backend.lightAndCameraKindList(), (QStringList{"sun", "point", "spot", "area", "camera"}));
         QVERIFY(!backend.sceneLit());
         QCOMPARE(backend.activeCameraId(), -1);
 
@@ -327,9 +327,9 @@ private slots:
         QVERIFY(!other.dirty());
         Q_UNUSED(first);
 
-        // A new scene starts with the render's defaults again.
+        // A new scene starts with a new one's settings again.
         other.newScene();
-        QCOMPARE(other.renderSettings(), RenderSettings());
+        QCOMPARE(other.renderSettings(), RenderSettings::forNewScene());
     }
 
     void aSceneWithoutThemSavesAsBefore() {

@@ -385,7 +385,8 @@ private slots:
         Model model;
         model.samplers = {QJsonObject{{"wrapS", 33071}, {"wrapT", 10497}}};
         model.put("baseColorTexture", model.embedded(encoded(leaf)));
-        model.material.insert("emissiveTexture", QJsonObject{{"index", 0}});
+        // A glow by the colour's own image is kept, by another is not.
+        model.material.insert("emissiveTexture", QJsonObject{{"index", model.embedded(encoded(quarters()))}});
         model.material.insert("extensions",
                               QJsonObject{{"KHR_materials_clearcoat", QJsonObject{{"clearcoatTexture", QJsonObject{{"index", 0}}}}}});
         QStringList leftOut;

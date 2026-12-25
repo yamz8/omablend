@@ -677,6 +677,22 @@ private slots:
         QCOMPARE(exposure.verdict(), QString("too dark"));
         QVERIFY(exposure.advice().startsWith("Too dark"));
 
+        // So is a picture where nothing is lit, though none of it is black,
+        // and it says by how much; a bright thing in the dark isn't.
+        image.fill(qRgb(26, 26, 26));
+        exposure = measureExposure(image, background, false);
+        QCOMPARE(exposure.black, 0.0);
+        QCOMPARE(exposure.verdict(), QString("too dark"));
+        QVERIFY(exposure.advice().contains("Exposure alone won't help"));
+        exposure.better = 2.5;
+        QVERIFY2(exposure.advice().contains("{\"op\": \"scene\", \"exposure\": 2.5}"), qPrintable(exposure.advice()));
+        for (int y = 0; y < 10; ++y)
+            for (int x = 0; x < 100; ++x)
+                image.setPixel(x, y, qRgb(200, 190, 180));
+        exposure = measureExposure(image, background, false);
+        QVERIFY(exposure.highlight > 0.7 && exposure.brightness < Exposure::dim);
+        QCOMPARE(exposure.verdict(), QString("ok"));
+
         // A clear background is what has no alpha.
         image.fill(Qt::transparent);
         image.setPixel(0, 0, qRgb(255, 255, 255));
@@ -715,7 +731,8 @@ private slots:
         const QJsonObject json = measureExposure(image, QColor("#404040"), false).toJson();
         QStringList keys = json.keys();
         keys.sort();
-        QCOMPARE(keys, QStringList({"advice", "black", "blownOut", "brightness", "counted", "glowLeftOut", "verdict"}));
+        QCOMPARE(keys, QStringList({"advice", "black", "blownOut", "brightness", "counted", "glowLeftOut", "highlight", "recommendedStops", "stops",
+                                    "verdict"}));
         QCOMPARE(json.value("blownOut").toDouble(), 1.0);
         QCOMPARE(json.value("verdict").toString(), QString("too bright"));
         QVERIFY(json.value("advice").toString().contains("Lighting that works the first time"));

@@ -211,6 +211,10 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.field(b.visible ? "showed" : "hid", "visible", a.visible, b.visible);
     c.number("changed the light of", "strength", a.strength, b.strength);
     c.number("changed the light of", "angle", a.spotAngle, b.spotAngle);
+    c.number("changed the light of", "width", a.panel.width, b.panel.width);
+    c.number("changed the light of", "height", a.panel.height, b.panel.height);
+    if (a.panel.disc != b.panel.disc)
+        c.field("changed the light of", "shape", panelShapeName(a.panel.disc), panelShapeName(b.panel.disc));
     c.flag("changed the light of", "shadows", a.castsShadow, b.castsShadow);
     c.number("changed the lens of", "fov", a.fieldOfView, b.fieldOfView);
     c.number("changed the lens of", "focus", a.focus, b.focus);
@@ -507,6 +511,9 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
     setting("height", before.render.height, after.render.height);
     setting("background", before.render.background.name(), after.render.background.name());
     setting("transparent", before.render.transparent, after.render.transparent);
+    setting("exposure", before.render.view.exposure, after.render.view.exposure);
+    setting("view", viewName(before.render.view.filmic), viewName(after.render.view.filmic));
+    setting("whiteBalance", before.render.view.whiteBalance, after.render.view.whiteBalance);
     if (!(before.render.environment == after.render.environment))
         scene.insert("environment", QJsonObject{{"from", before.render.environment.kind}, {"to", after.render.environment.kind}});
     setting("first", before.timing.first, after.timing.first);

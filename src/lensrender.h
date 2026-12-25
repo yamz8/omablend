@@ -66,6 +66,7 @@ private:
     LensPlan m_plan;
     QSize m_grabSize;
     LensAccumulator m_accumulator;
+    LensAccumulator m_blank; // As it begins for this scene.
     QSharedPointer<QQuickItemGrabResult> m_grab;
     QElapsedTimer m_timer;
     qint64 m_elapsed = 0;

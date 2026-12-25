@@ -14,8 +14,11 @@ bool LensRender::start(QQuickItem *view, QObject *scene, const QSize &grabSize, 
         return false;
     const QVector<SceneObject> &objects = backend->objects();
     for (const SceneObject &object : objects)
-        if (object.id == backend->activeCameraId())
+        if (object.id == backend->activeCameraId()) {
+            const RenderSettings settings = backend->renderSettings();
+            m_blank = LensAccumulator(settings.view.filmic, settings.background, settings.transparent);
             return start(view, lensPlan(objects, object, height), grabSize);
+        }
     return false;
 }
 
@@ -25,7 +28,7 @@ bool LensRender::start(QQuickItem *view, const LensPlan &plan, const QSize &grab
     m_view = view;
     m_plan = plan;
     m_grabSize = grabSize;
-    m_accumulator = LensAccumulator();
+    m_accumulator = m_blank;
     m_timer.start();
     view->setProperty("lensFocus", plan.focus);
     view->setProperty("lensOn", true);

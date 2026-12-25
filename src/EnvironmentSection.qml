@@ -115,6 +115,16 @@ ColumnLayout {
         }
     }
 
+    // The studio's key light, off by itself once the scene has light of its
+    // own when the switch is on "auto" or the scene doesn't say.
+    PanelSwitch {
+        objectName: "studioKeySwitch"
+        visible: section.kind === "studio"
+        text: qsTr("Studio light")
+        checked: backend.studioKey
+        onToggled: section.set("key", checked ? "on" : "off")
+    }
+
     // An image's file, and the button that picks another.
     RowLayout {
         Layout.fillWidth: true
@@ -217,11 +227,8 @@ ColumnLayout {
             }
         }
     }
-    Switch {
+    PanelSwitch {
         objectName: "environmentVisibleSwitch"
-        Layout.fillWidth: true
-        Layout.topMargin: 6
-        padding: 0
         text: qsTr("Show behind the scene")
         checked: section.environment.visible === true
         onToggled: section.set("visible", checked)

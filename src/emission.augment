@@ -2,7 +2,12 @@
 // pass: what it gives off by itself, its emission, and nothing of the light
 // that falls on it. Qt's EMISSIVE_LIGHT is meant to be this but stays black
 // in 6.12, so the material's own variable is read.
+//
+// Quick 3D leaves a material's images out of this pass. An object that glows
+// with one says so by its alpha cutoff, which does nothing else on an opaque
+// material (see ObjectMaterial.qml), and is marked here by an alpha of 0, so
+// glowdownsample.frag finds the image in the picture.
 void MAIN_FRAGMENT_AUGMENT()
 {
-    EMISSION = vec4(qt_global_emission, 1.0);
+    EMISSION = vec4(qt_global_emission, qt_material_properties3.y < 0.375 ? 0.0 : 1.0);
 }

@@ -518,8 +518,24 @@ void GizmoGeometry::setAspect(double aspect) {
     rebuild();
 }
 
+void GizmoGeometry::setPanelWidth(double width) {
+    if (std::exchange(m_panelWidth, width) != width)
+        rebuild();
+}
+
+void GizmoGeometry::setPanelHeight(double height) {
+    if (std::exchange(m_panelHeight, height) != height)
+        rebuild();
+}
+
+void GizmoGeometry::setPanelDisc(bool disc) {
+    if (std::exchange(m_panelDisc, disc) != disc)
+        rebuild();
+}
+
 void GizmoGeometry::rebuild() {
-    const QVector<QVector3D> lines = gizmoLines(m_kind, float(m_spotAngle), float(m_fieldOfView), float(m_aspect));
+    const QVector<QVector3D> lines = gizmoLines(m_kind, float(m_spotAngle), float(m_fieldOfView), float(m_aspect),
+                                                {float(m_panelWidth), float(m_panelHeight), m_panelDisc});
     setLines(this, lines);
     m_lines = int(lines.size() / 2);
     emit changed();

@@ -175,6 +175,7 @@ void Backend::showFrame(int frame) {
     m_frame = frame;
     m_shownValid = false;
     syncShown();
+    updateStudioKey();
     emit currentFrameChanged();
     updateKeys();
 }
