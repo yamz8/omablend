@@ -391,6 +391,23 @@ private slots:
         QVERIFY(QJsonDocument(describeScene(backend.storedObjects(), backend.timing(), 21, "x")).toJson().contains("elbow"));
     }
 
+    // What two agents did to one object: one its weight, the other its place.
+    void changesAreToldAndMerged() {
+        Backend base;
+        startPlates(base);
+        Backend mine, theirs;
+        mine.startFrom(base);
+        theirs.startFrom(base);
+        apply(mine, "[{'op':'set','object':'Flat','position':[0,3,0]}]");
+        apply(theirs, "[{'op':'shape','object':'Flat','name':'up','weight':0.5}]");
+        const QByteArray told = QJsonDocument(diffScenes(SceneState::of(base), SceneState::of(theirs))).toJson();
+        QVERIFY2(told.contains("shapes"), told.constData());
+        const MergeResult merged = mergeScenes(SceneState::of(base), SceneState::of(mine), SceneState::of(theirs));
+        QCOMPARE(merged.conflicts.size(), 0);
+        QCOMPARE(merged.scene.objects[0].position.y(), 3.0f);
+        QCOMPARE(merged.scene.objects[0].rig.shapes["up"].value, 0.5);
+    }
+
     // The steps to undo weigh what shapes keep.
     void undoCountsWhatShapesKeep() {
         Backend backend;
