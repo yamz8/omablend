@@ -335,6 +335,16 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (value.isArray() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isPoints2(one, 3); }))
             || fail("a list of outlines, each a list of at least 3 points [x, y]");
     }
+    case Type::Shares:
+    case Type::Colors: {
+        const QJsonArray list = value.toArray();
+        const bool colors = field.type == Type::Colors;
+        QColor rgb;
+        return value.isNull() || (!list.isEmpty() && std::all_of(list.begin(), list.end(), [&](const QJsonValue &one) { return colors ? color(one, &rgb) : isFinite(one) && one.toDouble() >= 0; }))
+            || fail(colors ? "a list of colours, or null for none" : "a list of numbers, none below 0, or null for none");
+    }
+    case Type::Settings:
+        return value.isNull() || value.isObject() || fail("settings of its own, {\"field\": value, ...}, or null for none");
     case Type::Sizes: {
         const QJsonArray list = value.toArray();
         return (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) { return isFinite(one) && one.toDouble() >= 0; }))

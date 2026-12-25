@@ -350,6 +350,12 @@ int check(const QStringList &arguments) {
                     hairs << hairToJson(hair);
                 entry.insert("hair", hairs);
             }
+            if (!object.particles.isEmpty()) {
+                QJsonArray sets;
+                for (const Particles &set : object.particles)
+                    sets << particlesToJson(set);
+                entry.insert("particles", sets);
+            }
             if (parents[row] >= 0)
                 entry.insert("parent", parents[row]);
             if (!object.collection.isEmpty())
@@ -448,6 +454,8 @@ int check(const QStringList &arguments) {
             }
             for (const Hair &hair : object.hairs)
                 line += QString("  hair \"%1\"").arg(hair.name);
+            for (const Particles &set : object.particles)
+                line += QString("  particles \"%1\"").arg(set.name);
             // The material only when it isn't the plain default, as the file does.
             const SurfaceMaterial &material = object.material;
             if (!material.isDefault())
@@ -469,6 +477,8 @@ int check(const QStringList &arguments) {
             line += "  hidden by its collection";
         else if (object.tool)
             line += "  only shapes others";
+        else if (onlyEmits(object))
+            line += "  only gives off particles";
         if (!object.collection.isEmpty())
             line += "  in " + collectionPath(backend.collections(), object.collection);
         if (!object.tracks.isEmpty())

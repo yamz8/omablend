@@ -50,6 +50,8 @@ public:
     // those that are.
     bool cuts() const { return !m_cut.isEmpty(); }
     const QSet<int> &cut() const { return m_cut; }
+    // Whether any object is there only to give off particles.
+    bool emits() const { return !m_emits.isEmpty(); }
     // Those that have numbers, formulas or a path (see rig.h).
     const QSet<int> &rigged() const { return m_rigged; }
     // base, or base and the first number from 2 that no object is named.
@@ -70,7 +72,7 @@ private:
     QMultiHash<QString, int> m_names;
     QHash<int, QSet<int>> m_children;
     QHash<QString, QSet<int>> m_meshes, m_materials;
-    QSet<int> m_animated, m_cut, m_rigged;
+    QSet<int> m_animated, m_cut, m_rigged, m_emits;
     // For each base a free name was asked of, a number below which none is
     // free, so thousands of copies don't each count from 2.
     mutable QHash<QString, int> m_from;

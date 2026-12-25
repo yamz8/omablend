@@ -21,6 +21,7 @@
 
 #include "collections.h"
 #include "hair.h"
+#include "particles.h"
 #include "rules.h"
 #include "animation.h"
 #include "bones.h"
@@ -111,7 +112,7 @@ struct SceneObject {
     // How far each bone of its skin is from rest, in the mesh's own space;
     // none while they are all at rest (see skin.h). No content either.
     QVector<QMatrix4x4> posed;
-    bool isExported() const { return hasMesh() && wanted && !tool; }
+    bool isExported() const { return hasMesh() && wanted && !tool && !onlyEmits(*this); }
     // Whether the window shows anything of it to take hold of.
     bool inWindow() const { return visible || outlined; }
     // The modifiers on its mesh, first to last (see modifiers.h); only an
@@ -123,6 +124,8 @@ struct SceneObject {
     // where that is `scale`.
     QVector<Hair> hairs;
     QVector3D hairScale;
+    // What it gives off (see particles.h).
+    QVector<Particles> particles;
     // The numbers it lends those under it, the formulas that drive it, and the
     // path it follows (see rig.h).
     Rig rig;
@@ -162,7 +165,7 @@ struct SceneObject {
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && length == other.length && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && hairs == other.hairs && tracks == other.tracks && rig == other.rig && extra == other.extra;
+            && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
         return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);

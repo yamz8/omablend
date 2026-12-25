@@ -154,8 +154,8 @@ void Backend::tellCut(const QVector<int> &rows) {
                 object.pieces = stored.pieces;
                 object.evaluated = stored.evaluated;
                 object.tool = stored.tool;
-                object.outlined = stored.tool && stored.visible && !stored.withheld;
-                object.visible = stored.visible && !stored.tool && !stored.withheld;
+                object.outlined = (stored.tool || onlyEmits(stored)) && stored.visible && !stored.withheld;
+                object.visible = stored.visible && !stored.tool && !onlyEmits(stored) && !stored.withheld;
             }
     } else {
         m_shownValid = false;

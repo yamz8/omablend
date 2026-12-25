@@ -1,0 +1,529 @@
+// Particles: that they go as physics has it, that a frame is the same however
+// it is come to, that nothing goes through what it hits, that only their
+// settings are in the file, and that both renderers draw them where they are.
+
+#include <QElapsedTimer>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cmath>
+#include <cstring>
+#include <map>
+
+#include "backend.h"
+#include "describe.h"
+#include "gpu.h"
+#include "leftout.h"
+#include "modifiers.h"
+#include "particles.h"
+#include "particlescene.h"
+#include "particlesim.h"
+#include "picking.h"
+#include "scenediff.h"
+#include "scenemerge.h"
+#include "sceneops.h"
+#include "shownscene.h"
+
+using particlesim::Grain;
+using particlesim::Setup;
+using particlesim::Sim;
+using particlesim::Stance;
+using particlesim::Stances;
+using particlesim::State;
+using particlesim::Thing;
+using particlesim::Vec;
+
+namespace {
+QJsonArray ops(const QString &text) {
+    QByteArray json = text.toUtf8();
+    json.replace('\'', '"');
+    const QJsonDocument document = QJsonDocument::fromJson(json);
+    if (!document.isArray())
+        qFatal("Bad test JSON: %s", json.constData());
+    return document.array();
+}
+bool apply(Backend &backend, const QString &text, QString *error = nullptr, QJsonArray *told = nullptr) {
+    QJsonArray results;
+    QString why;
+    int failedAt = -1;
+    const bool ok = applyOps(backend, ops(text), &results, &why, &failedAt);
+    if (error)
+        *error = why;
+    else if (!ok)
+        qWarning() << why;
+    if (told)
+        *told = results;
+    return ok;
+}
+int rowOf(const Backend &backend, const QString &name) {
+    for (int row = 0; row < backend.storedObjects().size(); ++row)
+        if (backend.storedObjects()[row].name == name)
+            return row;
+    qFatal("No object %s", qPrintable(name));
+}
+const SceneObject &named(const Backend &backend, const QString &name) { return backend.objects()[rowOf(backend, name)]; }
+std::vector<ParticleCloud> cloudsAt(const Backend &backend, double frame) {
+    std::vector<ParticleCloud> clouds;
+    if (!particleClouds(backend.storedObjects(), backend.shownAt(frame), backend.timing(), frame, &clouds))
+        qFatal("No clouds");
+    return clouds;
+}
+bool same(const State &a, const State &b) {
+    if (a.born != b.born || a.hit != b.hit)
+        return false;
+    for (int kind = 0; kind < particlesim::kinds; ++kind) {
+        if (a.grains[kind].size() != b.grains[kind].size())
+            return false;
+        for (size_t i = 0; i < a.grains[kind].size(); ++i) {
+            const Grain &one = a.grains[kind][i], &other = b.grains[kind][i];
+            if (std::memcmp(one.place, other.place, sizeof one.place) || std::memcmp(one.speed, other.speed, sizeof one.speed) || one.id != other.id
+                || one.born != other.born || one.life != other.life || one.hits != other.hits || one.turned != other.turned || one.on != other.on)
+                return false;
+        }
+    }
+    return true;
+}
+Thing square(double half) {
+    Thing thing;
+    thing.points = {{-half, 0, -half}, {half, 0, -half}, {half, 0, half}, {-half, 0, half}};
+    thing.triangles = {{0, 2, 1}, {0, 3, 2}};
+    return thing;
+}
+// One particle let go at a place, with a floor at 0 to hit.
+Setup dropped(double height, double radius, double bounce) {
+    Setup setup;
+    setup.things = {square(1), square(100)};
+    setup.emitFrom = particlesim::Emit::Point;
+    setup.over = {1};
+    setup.count = 1, setup.lasting = 0;
+    setup.frameSeconds = 1.0 / 240;
+    setup.at = [height](int) {
+        auto stances = std::make_shared<Stances>(2);
+        (*stances)[0].place.at = {0, height, 0};
+        return stances;
+    };
+    particlesim::Way &way = setup.ways[particlesim::Own];
+    way.used = true, way.life = 100, way.gravity = {0, -9.81, 0}, way.radius = radius, way.bounce = bounce;
+    return setup;
+}
+const QString box = "{'op': 'add', 'kind': 'cube', 'name': 'Box'}";
+const QString floorOp = "{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'position': [0, -2, 0], 'scale': [40, 1, 40]}";
+const QString eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
+} // namespace
+
+class ParticlesTests : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_folder;
+private slots:
+    void cleanup() { forgetParticles(); }
+
+    // Thrown in a vacuum, and through air that slows it: the curves of the books.
+    void aThrowGoesAsItShould() {
+        for (const double drag : {0.0, 2.0}) {
+            Setup setup = dropped(0, 0, 0);
+            setup.over.clear();
+            setup.frameSeconds = 1.0 / 24;
+            particlesim::Way &way = setup.ways[particlesim::Own];
+            way.normal = false, way.direction = {3, 4, 0}, way.speed = 5, way.drag = drag, way.wind = {0, 0, drag > 0 ? 1.0 : 0.0};
+            Sim sim(setup);
+            QVERIFY(sim.direct());
+            for (const int frame : {1, 7, 48}) {
+                const double t = frame / 24.0;
+                const Grain grain = sim.at(frame)->grains[0].at(0);
+                Vec p{3 * t, 4 * t - 9.81 * t * t / 2, 0};
+                if (drag > 0) {
+                    const double left = (1 - std::exp(-drag * t)) / drag, last = -9.81 / drag;
+                    p = {3 * left, last * t + (4 - last) * left, t - left};
+                }
+                const double off = length(Vec{double(grain.place[0]), double(grain.place[1]), double(grain.place[2])} - p);
+                QVERIFY2(off < 1e-5 * std::max(1.0, length(p)), qPrintable(QString("drag %1 frame %2 off by %3").arg(drag).arg(frame).arg(off)));
+            }
+        }
+    }
+
+    // In the end as fast as gravity over drag, and with the wind; also step by
+    // step, as with something to hit far below.
+    void itFallsNoFasterThanDragLets() {
+        Setup setup = dropped(0, 0.01, 0);
+        setup.things[1].points = {{-1, -900, -1}, {1, -900, -1}, {1, -900, 1}, {-1, -900, 1}};
+        setup.frameSeconds = 1.0 / 24;
+        particlesim::Way &way = setup.ways[particlesim::Own];
+        way.drag = 3, way.wind = {2, 0, 0};
+        Sim sim(setup);
+        QVERIFY(!sim.direct());
+        const Grain grain = sim.at(240)->grains[0].at(0);
+        QVERIFY2(std::abs(double(grain.speed[1]) + 9.81 / 3) < 1e-4, qPrintable(QString::number(double(grain.speed[1]))));
+        QVERIFY(std::abs(double(grain.speed[0]) - 2) < 1e-4);
+        const double left = (1 - std::exp(-30.0)) / 3;
+        QVERIFY(std::abs(double(grain.place[1]) - (-9.81 / 3 * 10 + 9.81 / 3 * left)) < 1e-3);
+    }
+
+    // Each time as high as before times the bounce squared, and at last still.
+    void itBouncesAsHighAsItShould() {
+        const double radius = 0.05, bounce = 0.7;
+        Sim sim(dropped(1 + radius, radius, bounce));
+        QVector<double> tops;
+        double before = 1, earlier = 0;
+        for (int frame = 1; frame < 240 * 8; ++frame) {
+            const double high = double(sim.at(frame)->grains[0].at(0).place[1]) - radius;
+            if (before > high && before >= earlier && frame > 2)
+                tops << before;
+            earlier = before, before = high;
+        }
+        QVERIFY(tops.size() >= 5);
+        for (int i = 0; i < 5; ++i) {
+            const double wanted = std::pow(bounce, 2 * (i + 1));
+            QVERIFY2(std::abs(tops[i] - wanted) < 0.01, qPrintable(QString("%1: %2, not %3").arg(i).arg(tops[i]).arg(wanted)));
+        }
+        QVERIFY2(std::abs(before) < 0.0015, qPrintable(QString::number(before)));
+        QVERIFY(length(Vec{0, double(sim.at(240 * 8 - 1)->grains[0].at(0).speed[1]), 0}) < 1e-6);
+    }
+
+    // A slope holds what its friction is enough for, and lets the rest slide.
+    void frictionHoldsOnASlope() {
+        for (const auto &[friction, holds] : {std::pair(0.8, true), std::pair(0.2, false)}) {
+            Setup setup = dropped(0.2, 0.02, 0);
+            // 30 degrees, of which the tangent is 0.577.
+            for (Vec &p : setup.things[1].points)
+                p.y = -p.x * std::tan(M_PI / 6);
+            setup.ways[particlesim::Own].friction = friction;
+            Sim sim(setup);
+            const Grain early = sim.at(240)->grains[0].at(0), late = sim.at(480)->grains[0].at(0);
+            const double along = double(late.place[0] - early.place[0]) / std::cos(M_PI / 6);
+            if (holds) {
+                QVERIFY2(std::abs(along) < 1e-3, qPrintable(QString::number(along)));
+            } else {
+                // As the books have a block: g (sin - friction cos).
+                const double pull = 9.81 * (0.5 - friction * std::cos(M_PI / 6)), wanted = double(early.speed[0]) / std::cos(M_PI / 6) + pull / 2;
+                QVERIFY2(std::abs(along - wanted) < 0.03 * wanted, qPrintable(QString("%1, not %2").arg(along).arg(wanted)));
+            }
+        }
+    }
+
+    // Air that swirls comes from nowhere and goes nowhere, and is about as
+    // fast as it is asked to be.
+    void theAirNeitherGathersNorThins() {
+        double sum = 0, worst = 0;
+        for (std::uint32_t i = 0; i < 20000; ++i) {
+            const Vec p{particlesim::chance(1, i, 1) * 90 - 45, particlesim::chance(1, i, 2) * 90 - 45, particlesim::chance(1, i, 3) * 90 - 45};
+            const Vec v = particlesim::swirl(p);
+            sum += dot(v, v);
+            const double e = 1e-4;
+            double spreads = 0;
+            for (int a = 0; a < 3; ++a) {
+                Vec off;
+                off[a] = e;
+                spreads += (particlesim::swirl(p + off)[a] - particlesim::swirl(p - off)[a]) / (2 * e);
+            }
+            worst = std::max(worst, std::abs(spreads));
+        }
+        QVERIFY2(worst < 1e-5, qPrintable(QString::number(worst)));
+        const double fast = std::sqrt(sum / 20000);
+        QVERIFY2(fast > 0.8 && fast < 1.25, qPrintable(QString::number(fast)));
+    }
+
+    // A wall flung through a cloud of them faster than any of them: all are
+    // pushed ahead of it, thin as it is.
+    void nothingGoesThroughAMovingWall() {
+        for (const bool bends : {false, true}) {
+            Setup setup;
+            Thing wall;
+            wall.points = {{0, -50, -50}, {0, 50, -50}, {0, 50, 50}, {0, -50, 50}};
+            wall.triangles = {{0, 1, 2}, {0, 2, 3}};
+            wall.goes = bends ? Thing::Bends : Thing::Moves;
+            Thing cube;
+            for (int i = 0; i < 8; ++i)
+                cube.points.push_back({i & 1 ? 1.0 : -1.0, i & 2 ? 1.0 : -1.0, i & 4 ? 1.0 : -1.0});
+            cube.triangles = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+            setup.things = {cube, wall};
+            setup.emitFrom = particlesim::Emit::Volume;
+            setup.over = {1};
+            setup.moves = true;
+            setup.count = 4000, setup.lasting = 0;
+            particlesim::Way &way = setup.ways[particlesim::Own];
+            way.used = true, way.life = 100, way.speed = 2, way.cone = M_PI, way.radius = 0.005, way.bounce = 0.5;
+            const auto wallAt = [](int frame) { return -4 + 2.5 * frame; };
+            setup.at = [=](int frame) {
+                auto stances = std::make_shared<Stances>(2);
+                (*stances)[1].place.at = {wallAt(frame), 0, 0};
+                auto points = std::make_shared<std::vector<Vec>>(wall.points);
+                for (Vec &p : *points)
+                    p.x += wallAt(frame);
+                (*stances)[1].points = points;
+                return stances;
+            };
+            Sim sim(setup);
+            for (int frame = 0; frame <= 12; ++frame) {
+                const auto state = sim.at(frame);
+                QCOMPARE(state->grains[0].size(), size_t(4000));
+                for (const Grain &grain : state->grains[0])
+                    QVERIFY2(double(grain.place[0]) > wallAt(frame) - 1e-3, qPrintable(QString("bends %1, frame %2: %3 is behind %4").arg(bends).arg(frame).arg(double(grain.place[0])).arg(wallAt(frame))));
+            }
+            QVERIFY(sim.at(12)->hit >= 4000);
+        }
+    }
+
+    // Whatever order the frames are asked for in, and however little may be
+    // kept, a frame is the same; and so on as many threads as there are as on one.
+    void aFrameIsTheSameHoweverItIsComeTo() {
+        const QString scene = "[" + box + ", " + floorOp + ", {'op': 'key', 'object': 'Box', 'channel': 'position', 'keys': [{'frame': 1, 'value': [-3, 0, 0]}, {'frame': 60, 'value': [3, 1, 0]}]},"
+            "{'op': 'particles', 'object': 'Box', 'rate': 4000, 'life': 1.5, 'speed': 2, 'cone': 40, 'inherit': 0.5, 'turbulence': 1, 'over': ['Floor', 'Box'],"
+            "'splash': {'count': 2, 'life': 0.3}, 'trail': {'rate': 10}, 'burst': {'count': 1}}]";
+        Backend backend;
+        QVERIFY(apply(backend, scene));
+        std::map<int, std::shared_ptr<const State>> forward;
+        for (int frame = 2; frame <= 60; ++frame)
+            forward[frame] = cloudsAt(backend, frame).at(0).state;
+        QVERIFY(forward[60]->alive() > 5000 && forward[60]->hit > 1000);
+        for (const particlesim::Kind kind : {particlesim::Splash, particlesim::Burst, particlesim::Trail})
+            QVERIFY(!forward[60]->grains[kind].empty());
+        forgetParticles();
+        for (const int frame : {60, 7, 33, 32, 34, 60, 2, 59})
+            QVERIFY2(same(*cloudsAt(backend, frame).at(0).state, *forward[frame]), qPrintable(QString::number(frame)));
+        // Another scene of the same things.
+        Backend other;
+        QVERIFY(apply(other, scene));
+        forgetParticles();
+        QVERIFY(same(*cloudsAt(other, 45).at(0).state, *forward[45]));
+    }
+
+    void littleMemoryOnlyTakesLonger() {
+        Setup setup = dropped(1, 0.01, 0.5);
+        setup.count = 0, setup.rate = 20000, setup.lasting = -1, setup.frameSeconds = 1.0 / 24;
+        setup.emitFrom = particlesim::Emit::Surface;
+        setup.ways[0].life = 1, setup.ways[0].speed = 1, setup.ways[0].cone = 1;
+        Sim roomy(setup), tight(setup, 3 << 20);
+        for (const int frame : {100, 50, 75, 99})
+            QVERIFY(same(*roomy.at(frame), *tight.at(frame)));
+        // The kept ones, and the one last asked for.
+        QVERIFY2(tight.bytes() < (3 << 20) + 2 * tight.at(99)->bytes(), qPrintable(QString::number(tight.bytes())));
+        QVERIFY(roomy.steps() < tight.steps());
+        // Broken off again and again it comes to the same.
+        Sim slow(setup);
+        int turns = 0;
+        std::shared_ptr<const State> state;
+        while (!(state = slow.at(100, [] { return true; })))
+            ++turns;
+        QVERIFY(turns > 50);
+        QVERIFY(same(*state, *roomy.at(100)));
+    }
+
+    // On a limb as a bone bends it: what sticks stays on the skin, and none
+    // is ever inside.
+    void theyHitWhatBends() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'cylinder', 'name': 'Limb', 'scale': [0.4, 2, 0.4], 'position': [0, 1, 0]}, {'op': 'remesh', 'object': 'Limb', 'size': 0.1},"
+                               "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
+                               "{'op': 'skin', 'object': 'Limb', 'root': 'Upper'},"
+                               "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [80, 0, 0]}},"
+                               "{'op': 'add', 'kind': 'plane', 'name': 'Cloud', 'position': [0, 4, 0], 'scale': [3, 1, 3]},"
+                               "{'op': 'particles', 'object': 'Cloud', 'rate': 5000, 'from': -20, 'speed': 4, 'direction': [0, -1, 0], 'life': 3, 'over': ['Limb'], 'onHit': 'stick', 'size': 0.02, 'sizeSpread': 0, 'showEmitter': false}]"));
+        // A face with four corners is folded along the diagonal it had at first.
+        const PolyMesh before = evaluatedMesh(backend.shownAt(-20)[rowOf(backend, "Limb")]);
+        qint64 stuck = 0;
+        for (int frame = 1; frame <= 21; frame += 4) {
+            const std::vector<ParticleCloud> clouds = cloudsAt(backend, frame);
+            const QVector<SceneObject> shown = backend.shownAt(frame);
+            const SceneObject &limb = shown[rowOf(backend, "Limb")];
+            const PolyMesh mesh = evaluatedMesh(limb);
+            const QMatrix4x4 place = objectTransform(limb);
+            for (const Grain &grain : clouds.at(0).grains()) {
+                if (!grain.on)
+                    continue;
+                ++stuck;
+                if (stuck % 5)
+                    continue;
+                // Off the one it is on by as much as it is large, wherever
+                // that has gone; another may be nearer where the skin folds.
+                const QVector3D p = QVector3D(grain.place[0], grain.place[1], grain.place[2]) - QVector3D(grain.up[0], grain.up[1], grain.up[2]) * 0.01f;
+                float best = 1e9f;
+                for (int f = 0; f < int(mesh.faces.size()); ++f)
+                    for (const std::array<int, 3> &t : faceTriangles(before, f)) {
+                        const QVector3D a = place.map(mesh.vertices[t[0]]), ab = place.map(mesh.vertices[t[1]]) - a, ac = place.map(mesh.vertices[t[2]]) - a, n = QVector3D::crossProduct(ab, ac);
+                        const float area = n.lengthSquared();
+                        const float v = QVector3D::dotProduct(QVector3D::crossProduct(p - a, ac), n) / area, w = QVector3D::dotProduct(QVector3D::crossProduct(ab, p - a), n) / area;
+                        if (v > -1e-2f && w > -1e-2f && v + w < 1.01f)
+                            best = std::min(best, std::abs(std::abs(QVector3D::dotProduct(p - a, n)) / std::sqrt(area)));
+                    }
+                QVERIFY2(best < 1e-3f, qPrintable(QString("frame %1: %2 off").arg(frame).arg(best)));
+            }
+        }
+        QVERIFY2(stuck > 500, qPrintable(QString::number(stuck)));
+    }
+
+    void theyLeaveWhereTheyAreTold() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", {'op': 'paint', 'object': 'Box', 'material': 'Top', 'faces': 'top', 'color': '#00ff00'},"
+                               "{'op': 'particles', 'object': 'Box', 'count': 500, 'part': 'Top', 'speed': 0, 'gravity': 0}]"));
+        float top = 0;
+        for (const QVector3D &vertex : named(backend, "Box").mesh.vertices)
+            top = std::max(top, vertex.y());
+        const std::vector<ParticleCloud> above = cloudsAt(backend, 1);
+        for (const Grain &grain : above.at(0).grains())
+            QVERIFY(std::abs(grain.place[1] - top) < 1e-5f);
+        // From inside, evenly.
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'part': null, 'emitFrom': 'volume'}]"));
+        const std::vector<ParticleCloud> inside = cloudsAt(backend, 1);
+        QCOMPARE(inside.at(0).grains().size(), size_t(500));
+        int left = 0;
+        for (const Grain &grain : inside[0].grains()) {
+            for (const float p : grain.place)
+                QVERIFY(std::abs(p) < top);
+            left += grain.place[0] < 0;
+        }
+        QVERIFY(left > 200 && left < 300);
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'emitFrom': 'point'}, {'op': 'set', 'object': 'Box', 'position': [1, 2, 3]}]"));
+        QCOMPARE(QVector3D(cloudsAt(backend, 1).at(0).grains()[0].place[0], cloudsAt(backend, 1).at(0).grains()[0].place[1], cloudsAt(backend, 1).at(0).grains()[0].place[2]), QVector3D(1, 2, 3));
+        // A part it hasn't is told of, and none come.
+        QJsonArray told;
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'emitFrom': 'surface', 'part': 'Bottom'}]", nullptr, &told));
+        QVERIFY2(QJsonDocument(told).toJson().contains("Bottom"), QJsonDocument(told).toJson().constData());
+        QVERIFY(cloudsAt(backend, 1).empty());
+    }
+
+    // As many as the rate and the life say, from the first frame to the last.
+    void asManyAreAliveAsShouldBe() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'rate': 1200, 'life': 1, 'lifeSpread': 0, 'from': 1, 'to': 49}]"));
+        const auto alive = [&](int frame) { return particleReport(backend.storedObjects(), 0, 0, backend.timing(), frame).alive; };
+        QCOMPARE(alive(0), 0);
+        QVERIFY(std::abs(alive(13) - 600) <= 2);
+        QVERIFY(std::abs(alive(49) - 1200) <= 2);
+        QVERIFY(std::abs(alive(61) - 600) <= 2);
+        QCOMPARE(alive(80), 0);
+        QCOMPARE(particleReport(backend.storedObjects(), 0, 0, backend.timing(), 80).born, 2400);
+        // Begun before the scene, the air is full at its first frame.
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'from': -30}]"));
+        QVERIFY(std::abs(alive(1) - 1200) <= 2);
+    }
+
+    void nonsenseIsRefusedWithASentence() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", " + eye + "]"));
+        for (const auto &[fields, says] : QVector<QPair<QString, QString>>{
+                 {"'object': 'Box', 'rate': 10, 'count': 5", "give one"}, {"'object': 'Box', 'rate': 1000000, 'life': 10", "1000000 is the most"}, {"'object': 'Box', 'count': 2000000", "count"},
+                 {"'object': 'Camera'", "mesh"}, {"'object': 'Box', 'remove': true", "no particles"}, {"'object': 'Box', 'look': 'blob'", "streak"}, {"'object': 'Box', 'from': 20, 'to': 10", "before"},
+                 {"'object': 'Box', 'over': ['Camera']", "surface"}, {"'object': 'Box', 'copies': 'Leaf'", "Leaf"}, {"'object': 'Box', 'splash': {'rate': 5}", "count"},
+                 {"'object': 'Box', 'splash': {'over': ['Box']}", "over"}, {"'object': 'Box', 'trail': {'fizz': 5}", "fizz"}, {"'object': 'Box', 'color': '#ffffff', 'colors': ['#ffffff']", "one of the three"},
+                 {"'object': 'Box', 'fizz': 2", "fizz"}}) {
+            QString error;
+            QVERIFY2(!apply(backend, "[{'op': 'particles', " + fields + "}]", &error), qPrintable(fields));
+            QVERIFY2(error.contains(says), qPrintable(fields + ": " + error));
+            QVERIFY(named(backend, "Box").particles.isEmpty());
+        }
+    }
+
+    void theyAreKeptUndoneCopiedAndTold() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", " + floorOp + ", {'op': 'add', 'kind': 'plane', 'name': 'Leaf'},"
+                               "{'op': 'particles', 'object': 'Box', 'name': 'Leaves', 'copies': 'Leaf', 'over': ['Floor'], 'rate': 50, 'from': -10, 'to': 90, 'life': 3, 'lifeSpread': 0.5, 'speed': 2,"
+                               "'speedSpread': 0.1, 'direction': [1, 1, 0], 'cone': 20, 'inherit': 0.5, 'gravity': 0.5, 'wind': [1, 0, 0.5], 'turbulence': 0.5, 'turbulenceSize': 2, 'drag': 3, 'onHit': 'stick',"
+                               "'bounce': 0.1, 'friction': 0.9, 'size': 0.1, 'sizeSpread': 0, 'sizeOverLife': [0, 1, 0.5], 'colors': ['#112233', [1, 0, 0]], 'glow': 2, 'glowOverLife': [1, 0], 'spin': 2,"
+                               "'roughness': 0.25, 'metallic': 1, 'seed': 9, 'showEmitter': false, 'burst': {'count': 3, 'copies': 'Box', 'speed': 3}, 'trail': {'rate': 5, 'look': 'puff', 'opacity': 0.5, 'opacityOverLife': [1, 0]}},"
+                               "{'op': 'particles', 'object': 'Box', 'name': 'Dust', 'emitFrom': 'volume', 'colorOverLife': ['#ffffff', '#000000'], 'streak': 0.5, 'look': 'streak', 'ahead': true}]"));
+        const QVector<Particles> sets = named(backend, "Box").particles;
+        QCOMPARE(sets.size(), 2);
+        QCOMPARE(sets[0].children.size(), 2);
+        const QString path = m_folder.filePath("box.omablend");
+        QVERIFY(backend.saveAs(path));
+        Backend read;
+        QVERIFY(read.open(path));
+        QCOMPARE(named(read, "Box").particles, sets);
+        // The settings alone are in it, not where any is.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.size() < 12000);
+
+        // Copied alone it hits the same floor; with the leaf, its copies are of
+        // the leaf's copy.
+        QVERIFY(apply(read, "[{'op': 'duplicate', 'object': 'Box', 'name': 'Lone'}, {'op': 'duplicate', 'objects': ['Box', 'Leaf']}]"));
+        QVector<Particles> lone = sets;
+        lone[0].children[0].copies = named(read, "Lone").key; // It was one of itself.
+        QCOMPARE(named(read, "Lone").particles, lone);
+        QCOMPARE(named(read, "Box 2").particles[0].copies, named(read, "Leaf 2").key);
+        QCOMPARE(named(read, "Box 2").particles[0].children[0].copies, named(read, "Box 2").key);
+        QCOMPARE(named(read, "Box 2").particles[0].over, sets[0].over);
+
+        QVERIFY(apply(read, "[{'op': 'particles', 'object': 'Box', 'name': 'Leaves', 'life': 1, 'trail': null, 'colors': null}]"));
+        QCOMPARE(named(read, "Box").particles[0].children.size(), 1);
+        QVERIFY(named(read, "Box").particles[0].colors.isEmpty());
+        read.undo();
+        QCOMPARE(named(read, "Box").particles, sets);
+        QVERIFY(apply(read, "[{'op': 'particles', 'object': 'Box', 'name': 'Dust', 'remove': true}, {'op': 'particles', 'object': 'Box', 'rename': 'Autumn'}]"));
+        QCOMPARE(named(read, "Box").particles.size(), 1);
+        QCOMPARE(named(read, "Box").particles[0].name, QString("Autumn"));
+    }
+
+    void theDiffAndTheDescriptionTellOfThem() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", " + floorOp + ", {'op': 'particles', 'object': 'Box', 'name': 'Rain', 'rate': 100, 'over': ['Floor']}]"));
+        const SceneState before = SceneState::of(backend);
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'rate': 300, 'over': ['Floor', 'Box']}, {'op': 'particles', 'object': 'Box', 'name': 'Mist', 'drag': 0, 'wind': [1, 0, 0]}]"));
+        const QString text = diffText(diffScenes(before, SceneState::of(backend), false));
+        QVERIFY2(text.contains("Changed the particles of 1") && text.contains("particles Rain rate 100 → 300") && text.contains("particles Mist"), qPrintable(text));
+        const QJsonObject told = describeScene(backend.storedObjects(), backend.timing(), 40, {}, describeOptions(backend));
+        const QJsonObject rain = told["objects"][0]["particles"][0].toObject();
+        QCOMPARE(rain["over"].toArray().at(0).toString(), QString("Floor"));
+        QVERIFY(rain["now"]["alive"].toInt() > 300 && rain["now"]["hits"].toInt() > 100);
+        const QString words = describeText(told);
+        QVERIFY2(words.contains("particles \"Rain\"") && words.contains("alive") && words.contains("drag of 0"), qPrintable(words));
+    }
+
+    // Merging takes one side's change of them, and asks where both have.
+    void aMergeTakesTheirChange() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'rate': 100}]"));
+        const SceneState base = SceneState::of(backend);
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Box', 'color': '#ff0000'}]"));
+        const SceneState mine = SceneState::of(backend);
+        backend.undo();
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'rate': 250}]"));
+        const MergeResult merged = mergeScenes(base, mine, SceneState::of(backend));
+        QCOMPARE(merged.scene.objects[0].particles[0].rate, 250.0);
+        QCOMPARE(merged.scene.objects[0].color, QColor("#ff0000"));
+    }
+
+    // What changes how they look leaves where they are alone; what changes
+    // where they go doesn't.
+    void onlyWhatMattersMakesThemAnew() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", " + floorOp + ", {'op': 'add', 'kind': 'cube', 'name': 'Other', 'position': [9, 0, 0]}, {'op': 'particles', 'object': 'Box', 'over': ['Floor']}]"));
+        // One that is kept is given again, so its being the same one says that
+        // nothing was made anew.
+        const auto now = [&] {
+            cloudsAt(backend, 5);
+            return cloudsAt(backend, 17).at(0).state.get();
+        };
+        now();
+        const State *first = now();
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'color': '#ff0000', 'glow': 3}, {'op': 'set', 'object': 'Other', 'position': [8, 0, 0]}, {'op': 'set', 'object': 'Floor', 'color': '#00ff00'}]"));
+        QCOMPARE(now(), first);
+        const std::shared_ptr<const State> kept = cloudsAt(backend, 20).at(0).state;
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Floor', 'position': [0, -0.6, 0]}]"));
+        QVERIFY(!same(*cloudsAt(backend, 20).at(0).state, *kept));
+    }
+
+    void aHiddenEmitterIsNotSeenNorExported() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", " + eye + "]"));
+        QVERIFY(named(backend, "Box").visible);
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'showEmitter': false}]"));
+        QVERIFY(!named(backend, "Box").visible && named(backend, "Box").outlined);
+        QVERIFY(!named(backend, "Box").isExported());
+        QCOMPARE(cloudsAt(backend, 10).size(), size_t(1));
+        QVERIFY2(objLeftOut(backend.objects()).join(' ').contains("particles"), qPrintable(objLeftOut(backend.objects()).join(' ')));
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Box', 'visible': false}]"));
+        QVERIFY(cloudsAt(backend, 10).empty());
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Box', 'visible': true}, {'op': 'particles', 'object': 'Box', 'showEmitter': true}]"));
+        QVERIFY(named(backend, "Box").visible);
+    }
+};
+
+QTEST_GUILESS_MAIN(ParticlesTests)
+#include "particles_tests.moc"
