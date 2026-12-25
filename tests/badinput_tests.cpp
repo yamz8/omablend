@@ -45,6 +45,7 @@
 #include "scenefile.h"
 #include "shownscene.h"
 #include "slower.h"
+#include "usdexport.h"
 
 namespace {
 constexpr qint64 mostMs = 5000 * slower;
@@ -218,6 +219,67 @@ QByteArray damagedJson(const QByteArray &text, Dice &dice, const QByteArray &oth
     return (value.isArray() ? QJsonDocument(value.toArray()) : QJsonDocument(value.toObject())).toJson(QJsonDocument::Compact);
 }
 
+// What puts a scene together out of others, which no export here writes.
+const QByteArray usdParts = R"(#usda 1.0
+(
+    defaultPrim = "Set"
+    metersPerUnit = 0.01
+    upAxis = "Z"
+    subLayers = [ @none.usda@ (offset = 2; scale = 3) ]
+)
+def Xform "Set" (
+    variants = { string size = "big" }
+    prepend variantSets = ["size"]
+) {
+    variantSet "size" = {
+        "big" (references = </Kind>) { over "Tile" { float3 xformOp:scale = (2, 2, 2) } }
+        "small" { }
+    }
+    def "Again" (prepend references = [</Kind> (offset = 1), </Set/Again/Inside>]) { }
+    def PointInstancer "Many" {
+        rel prototypes = [</Kind/Tile>, <../Again>]
+        int[] protoIndices = [0, 1, 0]
+        point3f[] positions = [(0, 0, 0), (100, 0, 0), (200, 0, 0)]
+        quath[] orientations = [(1, 0, 0, 0), (0.7, 0.7, 0, 0), (1, 0, 0, 0)]
+        float3[] scales = [(1, 1, 1), (2, 1, 1), (-1, 1, 1)]
+    }
+}
+class "Kind" (inherits = </Base>) {
+    double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 5: (0, 10, 0), 9: None }
+    uniform token[] xformOpOrder = ["xformOp:translate", "!invert!xformOp:rotateXYZ:a", "xformOp:rotateXYZ:a", "xformOp:transform"]
+    float3 xformOp:rotateXYZ:a = (10, 20, 30)
+    matrix4d xformOp:transform = ( (1, 0, 0, 0), (0.5, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+    def Mesh "Tile" {
+        int[] faceVertexCounts = [4, 3]
+        int[] faceVertexIndices = [0, 1, 2, 3, 0, 3, 4]
+        point3f[] points = [(-1, 0, 1), (1, 0, 1), (1, 0, -1), (-1, 0, -1), (0, 5, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1)] (interpolation = "faceVarying")
+        int[] primvars:st:indices = [0, 1, 2, 0, 1, 2, 2]
+        float[] primvars:wear = [0, 1, 2, 3, 4] (interpolation = "vertex")
+        uniform token orientation = "leftHanded"
+        int[] holeIndices = [1]
+        int[] creaseIndices = [0, 1, 2]
+        int[] creaseLengths = [3]
+        float[] creaseSharpnesses = [5]
+        rel material:binding = </Paint>
+        def GeomSubset "part" { int[] indices = [0]
+            rel material:binding = </Paint> }
+    }
+}
+class "Base" { def Camera "Eye" { float focalLength.timeSamples = { 1: 20, 4: 50 } } }
+def Material "Paint" {
+    token outputs:surface.connect = </Paint/Surface.outputs:surface>
+    def Shader "Surface" { uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </Paint/Image.outputs:rgb> }
+    def Shader "Image" { uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @picture.png@
+        float2 inputs:st.connect = </Paint/Place.outputs:result> }
+    def Shader "Place" { uniform token info:id = "UsdTransform2d"
+        float2 inputs:in.connect = </Paint/Place.outputs:result>
+        float inputs:rotation = 30 }
+}
+)";
+
 // The text of a .glb and its bytes, each damaged as what it is, with the
 // lengths put right again.
 QByteArray damagedGlb(const QByteArray &glb, Dice &dice, const QByteArray &other) {
@@ -327,7 +389,7 @@ private:
     using Samples = QList<QByteArray>;
     using Damage = QByteArray (*)(const QByteArray &, Dice &, const QByteArray &);
     QTemporaryDir m_folder;
-    QByteArray m_scene, m_plainScene, m_glb, m_obj, m_mtl, m_png;
+    QByteArray m_scene, m_plainScene, m_glb, m_obj, m_mtl, m_usda, m_usdz, m_png;
     int m_read = 0;
 
     static int number(const char *name, int otherwise) { return qEnvironmentVariableIsSet(name) ? qEnvironmentVariableIntValue(name) : otherwise; }
@@ -452,7 +514,10 @@ private slots:
         const QString obj = m_folder.filePath("sample.obj");
         QString why;
         QVERIFY2(writeObj(objects, obj, &why), qPrintable(why));
-        for (auto [name, bytes] : {std::pair("sample.obj", &m_obj), std::pair("sample.mtl", &m_mtl)}) {
+        for (const char *name : {"sample.usda", "sample.usdz"})
+            QVERIFY2(writeUsd(objects, {scene.timing()}, m_folder.filePath(name), &why), qPrintable(why));
+        for (auto [name, bytes] : {std::pair("sample.obj", &m_obj), std::pair("sample.mtl", &m_mtl), std::pair("sample.usda", &m_usda),
+                                   std::pair("sample.usdz", &m_usdz)}) {
             QFile file(m_folder.filePath(name));
             QVERIFY(file.open(QIODevice::ReadOnly));
             *bytes = file.readAll();
@@ -519,6 +584,17 @@ private slots:
     }
 
     void obj() { models("obj", 200, {m_obj, "o A\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1/1/1 2//2 -2\ng B\nusemtl Red\nf 1 2 3 4\n"}, damagedText); }
+
+    void usda() { models("usda", 200, {m_usda, usdParts}, damagedText); }
+
+    void usdz() { models("usdz", 120, {m_usdz}, damagedBytes); }
+
+    // None are written here: usdimport_tests damages one of its own, and
+    // OMABLEND_SAMPLES may hold others.
+    void usdc() {
+        if (!withOwn({}, "usdc").isEmpty())
+            models("usdc", 200, {}, damagedBytes);
+    }
 
     void mtl() {
         tryAll("mtl", 60, {m_mtl, "newmtl Red\nKd 1 0 0\nd 0.5\nNs 10\nmap_Kd -s 2 2 2 -o 0.1 0 0 picture.png\nmap_Bump -bm 2 picture.png\n"},
@@ -793,7 +869,7 @@ private:
             HeldImages held;
             const ObjImport model = readModelWithImages(path, &held);
             if (model.ok())
-                use(model.objects, {}, {});
+                use(model.objects, {}, model.timing);
             return model.ok();
         });
     }

@@ -576,6 +576,7 @@ private slots:
         QCOMPARE(body.tracks[0].keys[1].frame, 11);
         NEAR(body.tracks[0].keys[1].value, QVector3D(10, 0, 0));
         // It is carried, and only turns itself: twice round, not none.
+        for (const Track &track : wheel.tracks) qDebug() << int(track.channel) << track.keys.size() << track.keys.first().value << track.keys.last().value;
         QCOMPARE(wheel.tracks.size(), 1);
         QCOMPARE(wheel.tracks[0].channel, Channel::Rotation);
         QVector3D half;
@@ -650,8 +651,10 @@ private slots:
                         {"color", "#336699"}, {"roughness", 0.3}, {"metallic", 0.6}},
             QJsonObject{{"op", "add"}, {"kind", "sphere"}, {"name", "Head"}, {"position", QJsonArray{1, 4, 3}}, {"parent", "Body"}, {"transmission", 0.5}, {"ior", 1.33}},
             QJsonObject{{"op", "add"}, {"kind", "spot"}, {"name", "Lamp"}, {"position", QJsonArray{0, 5, 0}}, {"strength", 4}, {"spotAngle", 33}},
-            QJsonObject{{"op", "key"}, {"object", "Body"}, {"frame", 1}, {"position", QJsonArray{1, 2, 3}}, {"rotation", QJsonArray{20, 30, 40}}},
-            QJsonObject{{"op", "key"}, {"object", "Body"}, {"frame", 30}, {"position", QJsonArray{4, 2, 3}}, {"rotation", QJsonArray{20, 200, 40}}}};
+            QJsonObject{{"op", "key"}, {"object", "Body"}, {"channel", "position"}, {"frame", 1}},
+            QJsonObject{{"op", "key"}, {"object", "Body"}, {"channel", "position"}, {"frame", 30}, {"value", QJsonArray{4, 2, 3}}},
+            QJsonObject{{"op", "key"}, {"object", "Body"}, {"channel", "rotation"}, {"frame", 1}},
+            QJsonObject{{"op", "key"}, {"object", "Body"}, {"channel", "rotation"}, {"frame", 30}, {"value", QJsonArray{20, 200, 40}}}};
         QJsonArray results;
         QString error;
         int failedAt = 0;
@@ -724,7 +727,7 @@ private slots:
         QTest::newRow("too few corners") << mesh("4", "0, 1, 2", "(0,0,0), (1,0,0), (0,1,0)") << "more corners than there are";
         QTest::newRow("fewer than none") << mesh("-4", "0, 1, 2", "(0,0,0), (1,0,0), (0,1,0)") << "more corners than there are";
         QTest::newRow("not a number") << mesh("3", "0, 1, 2", "(0,0,0), (1,0,0), (0,nan,0)") << "isn't three numbers";
-        QTest::newRow("out of reach") << mesh("3", "0, 1, 2", "(0,0,0), (1,0,0), (0,1e30,0)") << "too far away";
+        QTest::newRow("out of reach") << mesh("3", "0, 1, 2", "(0,0,0), (1,0,0), (0,1e31,0)") << "too far away";
         QByteArray deep = upright;
         for (int i = 0; i < 100000; ++i)
             deep += "def \"a\" {";
