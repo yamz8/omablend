@@ -46,6 +46,24 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
             body.materialId = one.part == 0 || object.materialId.isEmpty() ? object.materialId : object.materialId + '/' + one.name;
             copy.bodies << body;
         }
+        for (qsizetype i = 0; i < object.hairs.size(); ++i) {
+            const Hair &hair = object.hairs[i];
+            Body grown;
+            grown.strands = hairStrands(object, int(i));
+            if (!grown.strands)
+                continue;
+            grown.place = hairPlace(object);
+            const QVector3D rest = object.hairScale.isNull() ? object.scale : object.hairScale;
+            const auto undone = [](float scale) { return scale == 0 ? 0 : 1 / scale; };
+            grown.unscaled = {undone(rest.x()), undone(rest.y()), undone(rest.z())};
+            grown.color = hair.color, grown.tip = hair.tip();
+            grown.material.roughness = hair.roughness;
+            grown.row = int(row);
+            grown.name = object.name, grown.key = object.key, grown.partName = hair.name;
+            if (!object.key.isEmpty())
+                grown.materialId = object.key + "/hair/" + hair.name;
+            copy.bodies << grown;
+        }
     }
     return copy;
 }
@@ -58,7 +76,8 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
            })
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
-                   && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh;
+                   && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh
+                   && a.strands == b.strands && a.tip == b.tip;
            });
 }
 

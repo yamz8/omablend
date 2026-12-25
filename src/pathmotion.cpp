@@ -259,6 +259,9 @@ void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, in
                 places = placesOf(course.steps());
         }
         body.during = places;
+        if (body.strands)
+            for (QMatrix4x4 &place : body.during)
+                place.scale(body.unscaled);
     }
     // What has no size of its own is judged by how far it goes.
     constexpr double point = 0.01;

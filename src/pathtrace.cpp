@@ -49,6 +49,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "envprobe.h"
 #include "likemeshes.h"
 #include "pathclean.h"
+#include "pathfibres.h"
 #include "pathlayers.h"
 #include "pathparts.h"
 #include "picking.h"
@@ -114,6 +115,11 @@ struct Form {
     const float *held = nullptr;
     // Whether it is open, so has no inside: -1 until it is asked.
     int open = -1;
+    // Of strands of hair instead: each one's points, x, y, z and half its
+    // width, with one more past either end for the curve to go by, and how
+    // many that is. `held` is them.
+    int fibre = 0;
+    std::shared_ptr<const HairStrands> strands;
     Form() = default;
     ~Form() {
         if (tree)
@@ -178,6 +184,7 @@ struct Body : Stance {
         return stance;
     }
     V3 color, glow;
+    V3 tip; // The colour at the tips, of strands.
     float metallic = 0, roughness = 0.6f, transmission = 0, ior = 1.5f;
     // An open sheet of glass has no inside, so it doesn't bend light.
     bool thin = false;
@@ -340,10 +347,15 @@ struct Hit {
     // stands in for something round, a little above it (Tracer::raise).
     V3 start;
     bool round = false;
+    // On a strand of hair: half its width there, above 0, the way it goes,
+    // and how far beside its middle it was met, from -1 to 1. Light goes on
+    // from it every way round.
+    float fibre = 0, aside = 0;
+    V3 along;
     // Whether light going this way leaves the surface or goes into it. A
     // round one is asked as it looks, not by the flat triangle, whose edges
     // would show where light ends and shade begins.
-    bool opensTo(V3 way) const { return dot(way, round ? smooth : flat) > 0; }
+    bool opensTo(V3 way) const { return fibre > 0 || dot(way, round ? smooth : flat) > 0; }
 };
 
 // How a surface sends light on: a matte layer under a clear or metal coat.
@@ -641,11 +653,15 @@ private:
 class LikeBodies {
 public:
     int numberOf(const SceneCopy::Body &body) {
-        const Of of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
+        const Of of = body.strands ? Of{strandsOf(body), -2} : Of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
         const auto found = m_numbers.constFind(of);
         return found != m_numbers.constEnd() ? *found : *m_numbers.insert(of, int(m_numbers.size()));
     }
     int find(const SceneCopy::Body &body) const {
+        if (body.strands) {
+            const qsizetype hair = m_hair.indexOf(body.strands);
+            return hair < 0 ? -1 : m_numbers.value({int(hair), -2}, -1);
+        }
         const int mesh = m_meshes.find(body.mesh, body.shading, body.mapping);
         return mesh < 0 ? -1 : m_numbers.value({mesh, partOf(body)}, -1);
     }
@@ -654,7 +670,14 @@ private:
     using Of = QPair<int, int>;
     // How many parts there are decides which numbers of the mesh name one.
     static int partOf(const SceneCopy::Body &body) { return body.part < 0 ? -1 : body.partCount * 100000 + body.part; }
+    // Alike strands are one list (see hairStrands()).
+    int strandsOf(const SceneCopy::Body &body) {
+        if (!m_hair.contains(body.strands))
+            m_hair << body.strands;
+        return int(m_hair.indexOf(body.strands));
+    }
     LikeMeshes m_meshes;
+    QVector<std::shared_ptr<const HairStrands>> m_hair;
     QHash<Of, int> m_numbers;
 };
 
@@ -908,6 +931,10 @@ private:
         return moved;
     }
 
+    // Each takes some 150 bytes with its place in the tree, so this many take
+    // under two gigabytes.
+    static constexpr qint64 mostHairSegments = 12000000;
+
     int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object); }
 
     // How many objects have each mesh, to know which is worth holding once.
@@ -972,7 +999,123 @@ private:
         return geometry;
     }
 
+    // The strands as curves for Embree, moved to where place puts them, or
+    // null without the memory for them. Flat ones that turn to the ray: a
+    // strand is so thin that the light it sends on is worked out from where
+    // across it the ray went, and a round one takes longer to meet.
+    RTCGeometry curvesOf(const HairStrands &strands, const QMatrix4x4 *place, Form &form) {
+        const size_t each = size_t(strands.each), held = each + 2, count = size_t(strands.count);
+        RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_FLAT_CATMULL_ROM_CURVE);
+        auto *points = geometry ? static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4, 4 * sizeof(float), held * count)) : nullptr;
+        auto *firsts = points ? static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT, sizeof(quint32), (each - 1) * count)) : nullptr;
+        if (!firsts) {
+            if (geometry)
+                rtcReleaseGeometry(geometry);
+            problem = "There wasn't enough memory for the scene's hair.";
+            return nullptr;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            const float *from = strands.strand(int(i));
+            float *to = points + i * held * 4;
+            for (size_t k = 0; k < each; ++k) {
+                QVector3D p(from[4 * k], from[4 * k + 1], from[4 * k + 2]);
+                if (place)
+                    p = place->map(p);
+                float *out = to + 4 * (k + 1);
+                out[0] = p.x(), out[1] = p.y(), out[2] = p.z(), out[3] = from[4 * k + 3];
+            }
+            for (int a = 0; a < 4; ++a) {
+                const float *first = to + 4, *last = to + 4 * each;
+                to[a] = a < 3 ? 2 * first[a] - first[a + 4] : first[3];
+                to[4 * (each + 1) + size_t(a)] = a < 3 ? 2 * last[a] - last[a - 4] : last[3];
+            }
+            for (size_t k = 0; k + 1 < each; ++k)
+                *firsts++ = quint32(i * held + k);
+        }
+        form.held = points;
+        form.fibre = int(held);
+        rtcCommitGeometry(geometry);
+        return geometry;
+    }
+
+    void addHair(const SceneCopy::Body &object, qsizetype at) {
+        const HairStrands &strands = *object.strands;
+        m_segments += qint64(strands.count) * (strands.each - 1);
+        if (m_segments > mostHairSegments) {
+            if (problem.isEmpty())
+                problem = QString("There is more hair than can be traced at once, over %1 million pieces of strands: grow fewer strands, or with fewer turns.").arg(mostHairSegments / 1000000);
+            return;
+        }
+        const QMatrix4x4 &place = object.place;
+        Body body;
+        const QMatrix3x3 upright = place.normalMatrix();
+        for (int axis = 0; axis < 3; ++axis) {
+            body.way[axis] = {place(0, axis), place(1, axis), place(2, axis)};
+            body.upright[axis] = {upright(0, axis), upright(1, axis), upright(2, axis)};
+        }
+        const auto whole = [](V3 v) { return std::abs(length(v) - 1) < 1e-4f; };
+        const bool moves = !object.during.isEmpty();
+        const size_t like = size_t(likeOf(object));
+        const bool once = moves || m_live || m_users[like] > 1 || !whole(body.way[0]) || !whole(body.way[1]) || !whole(body.way[2]);
+        std::shared_ptr<Form> form = once ? m_forms[like] : nullptr;
+        RTCGeometry geometry = nullptr;
+        if (!form) {
+            form = std::make_shared<Form>();
+            geometry = curvesOf(strands, once ? nullptr : &place, *form);
+            if (!geometry)
+                return;
+            form->strands = object.strands;
+        }
+        if (once) {
+            if (geometry) {
+                form->tree = rtcNewScene(m_embree.device);
+                rtcAttachGeometry(form->tree, geometry);
+                rtcReleaseGeometry(geometry);
+                if (!commit(m_embree.device, form->tree, m_settings.stopped)) {
+                    stopped = true;
+                    return;
+                }
+                m_forms[like] = form;
+            }
+            geometry = instanceOf(*form, object, &body);
+        }
+        body.copy = once;
+        body.row = object.row;
+        body.from = at;
+        body.color = linear(object.color), body.tip = linear(object.tip);
+        body.roughness = object.material.roughness;
+        body.form = std::move(form);
+        rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
+        rtcReleaseGeometry(geometry);
+        m_bodies.push_back(std::move(body));
+        m_places.push_back(object.place);
+    }
+
+    // What is held once, put where one of those that have it is, and the
+    // steps it takes there given to the body.
+    RTCGeometry instanceOf(const Form &form, const SceneCopy::Body &object, Body *body) {
+        const bool moves = !object.during.isEmpty();
+        RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE);
+        rtcSetGeometryInstancedScene(geometry, form.tree);
+        rtcSetGeometryTimeStepCount(geometry, moves ? unsigned(object.during.size()) : 1);
+        if (!moves)
+            rtcSetGeometryTransform(geometry, 0, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, object.place.constData());
+        for (qsizetype i = 0; i < object.during.size(); ++i) {
+            const QMatrix4x4 &then = object.during[i];
+            rtcSetGeometryTransform(geometry, unsigned(i), RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, then.constData());
+            const auto column = [&](int at) { return V3{then(0, at), then(1, at), then(2, at)}; };
+            body->during.push_back({{column(0), column(1), column(2)}, column(3)});
+            m_moving = true;
+        }
+        rtcCommitGeometry(geometry);
+        return geometry;
+    }
+
     void addBody(const SceneCopy::Body &object, qsizetype at) {
+        if (object.strands) {
+            addHair(object, at);
+            return;
+        }
         const PolyMesh &mesh = object.mesh;
         const SceneTexture &texture = object.material.texture;
         const QMatrix4x4 &place = object.place;
@@ -1013,19 +1156,7 @@ private:
                 }
                 m_forms[like] = form;
             }
-            geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE);
-            rtcSetGeometryInstancedScene(geometry, form->tree);
-            rtcSetGeometryTimeStepCount(geometry, moves ? unsigned(object.during.size()) : 1);
-            if (!moves)
-                rtcSetGeometryTransform(geometry, 0, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, place.constData());
-            for (qsizetype i = 0; i < object.during.size(); ++i) {
-                const QMatrix4x4 &then = object.during[i];
-                rtcSetGeometryTransform(geometry, unsigned(i), RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, then.constData());
-                const auto column = [&](int at) { return V3{then(0, at), then(1, at), then(2, at)}; };
-                body.during.push_back({{column(0), column(1), column(2)}, column(3)});
-                m_moving = true;
-            }
-            rtcCommitGeometry(geometry);
+            geometry = instanceOf(*form, object, &body);
         } else if (!(geometry = trianglesOf(*form))) {
             return;
         }
@@ -1110,6 +1241,7 @@ private:
             std::vector<V3>().swap(form->points);
         body.form = std::move(form);
         m_bodies.push_back(std::move(body));
+        m_places.push_back(object.place);
     }
 
     // How much larger than its mesh's a surface of one that moves is, on
@@ -1203,7 +1335,16 @@ private:
     }
 
     // Where a ray that leaves the surface this way starts.
-    static V3 leaving(const Hit &hit, V3 way) { return lifted(hit.start, hit.flat, hit.round ? hit.flat : way); }
+    static V3 leaving(const Hit &hit, V3 way) {
+        if (hit.fibre > 0) {
+            // Off the strand's far side, as it goes through it.
+            const V3 across = way - hit.along * dot(way, hit.along);
+            const float far = length(across);
+            const V3 out = far > 1e-5f ? across * (1 / far) : hit.normal;
+            return lifted(hit.start + out * (1.05f * hit.fibre), out, out);
+        }
+        return lifted(hit.start, hit.flat, hit.round ? hit.flat : way);
+    }
 
     // Moves where light leaves from off the flat triangle and onto the round
     // surface its corners' normals describe (Hanika, "Hacking the Shadow
@@ -1289,6 +1430,10 @@ private:
         hit.triangle = ray.hit.primID;
         hit.distance = ray.ray.tfar;
         hit.point = hit.start = origin + way * ray.ray.tfar;
+        if (form.fibre > 0) {
+            meetFibre(body, stance, moved ? &*moved : nullptr, ray, way, &hit);
+            return hit;
+        }
         const quint32 *corner = &form.indices[3 * size_t(ray.hit.primID)];
         const float u = ray.hit.u, v = ray.hit.v, w = 1 - u - v;
         hit.u = u, hit.v = v;
@@ -1333,6 +1478,45 @@ private:
         };
         hit.normal = eased(hit.normal), hit.smooth = eased(hit.smooth);
         return hit;
+    }
+
+    // The strand a ray met, and how it lies there.
+    void meetFibre(const Body &body, const Stance &stance, const MovedStance *moved, const RTCRayHit &ray, V3 way, Hit *hit) const {
+        const Form &form = *body.form;
+        const int pieces = form.fibre - 3, strand = int(ray.hit.primID) / pieces, piece = int(ray.hit.primID) % pieces;
+        const float *p = form.held + 4 * (size_t(strand) * size_t(form.fibre) + size_t(piece));
+        const float u = ray.hit.u, u2 = u * u, u3 = u2 * u;
+        const float at[4] = {0.5f * (-u3 + 2 * u2 - u), 0.5f * (3 * u3 - 5 * u2 + 2), 0.5f * (-3 * u3 + 4 * u2 + u), 0.5f * (u3 - u2)};
+        const float on[4] = {0.5f * (-3 * u2 + 4 * u - 1), 0.5f * (9 * u2 - 10 * u), 0.5f * (-9 * u2 + 8 * u + 1), 0.5f * (3 * u2 - 2 * u)};
+        V3 middle, along;
+        float half = 0;
+        for (int i = 0; i < 4; ++i) {
+            const V3 q{p[4 * i], p[4 * i + 1], p[4 * i + 2]};
+            middle += q * at[i], along += q * on[i], half += p[4 * i + 3] * at[i];
+        }
+        if (moved) {
+            middle = moved->directed(middle) + moved->place;
+        } else if (body.copy) {
+            const QMatrix4x4 &place = m_places[size_t(hit->body)];
+            middle = from(place.map(QVector3D(middle.x, middle.y, middle.z)));
+        }
+        if (stance.copy)
+            half *= std::cbrt(std::abs(dot(cross(stance.way[0], stance.way[1]), stance.way[2])));
+        along = unit(stance.directed(along));
+        // Across the strand and towards the eye. Looked at along its length,
+        // any way across will do.
+        V3 facing = -way + along * dot(along, way);
+        facing = dot(facing, facing) > 1e-10f ? unit(facing) : Frame(along).t;
+        const V3 off = hit->point - middle;
+        hit->fibre = std::max(half, 1e-9f);
+        hit->aside = std::clamp(dot(off, cross(facing, along)) / hit->fibre, -1.0f, 1.0f);
+        hit->along = along;
+        hit->start = hit->point - cross(facing, along) * dot(off, cross(facing, along));
+        hit->flat = hit->normal = hit->smooth = facing;
+        const float t = (float(piece) + u) / float(pieces), shade = 0.72f + 0.5f * form.strands->shade(strand);
+        hit->color = mix(body.color, body.tip, t) * shade;
+        hit->color = {std::min(hit->color.x, 1.0f), std::min(hit->color.y, 1.0f), std::min(hit->color.z, 1.0f)};
+        hit->roughness = body.roughness;
     }
 
     bool blocked(V3 origin, V3 way, float time, float distance) const {
@@ -1709,7 +1893,10 @@ private:
                 const float picked = m_bodies[size_t(hit.body)].glowDensityAt(hit.triangle, hit.u, hit.v) / hit.grown;
                 add(hit.glow * byChance(density, picked * far * far / leaning), seeing);
             }
-            const Frame frame(hit.normal);
+            Frame frame(hit.normal);
+            // A strand's goes along it, as pathfibres.h has it.
+            if (hit.fibre > 0)
+                frame.t = hit.along, frame.b = cross(frame.n, frame.t);
             const V3 v = frame.in(back);
             if (v.z <= 0)
                 break;
@@ -1760,9 +1947,13 @@ private:
                     passing = true;
                 }
             } else {
-                if (scattered >= m_settings.bounces)
+                // Light goes through strand after strand of pale hair, which
+                // would be too dark if it were let go of as soon as that
+                // between walls.
+                if (scattered >= (hit.fibre > 0 ? 4 : 1) * m_settings.bounces)
                     break;
-                raise(&hit);
+                if (hit.fibre <= 0)
+                    raise(&hit);
                 // A mirror shows glass as it is; anything duller sees
                 // straight through it.
                 throughGlass = !(hit.metallic > 0.5f && hit.roughness < 0.25f);
@@ -1777,7 +1968,12 @@ private:
                     return true;
                 };
                 const Layers &layers = m_bodies[size_t(hit.body)].layers;
-                if (!layers.any()) {
+                if (hit.fibre > 0) {
+                    const Fibre fibre(hit.color, hit.roughness, hit.aside, v);
+                    add(direct(hit, frame, fibre, v, scattered == 0, throughGlass, sampler), false);
+                    if (!sentOn(fibre, sampler.next().x))
+                        break;
+                } else if (!layers.any()) {
                     const Surface surface(hit, v.z);
                     add(direct(hit, frame, surface, v, scattered == 0, throughGlass, sampler), false);
                     if (!sentOn(surface, sampler.next().x))
@@ -1838,6 +2034,8 @@ private:
     LikeBodies m_like;
     std::vector<int> m_users;
     std::vector<std::shared_ptr<Form>> m_forms;
+    std::vector<QMatrix4x4> m_places; // Each body's, for the strands of copies.
+    qint64 m_segments = 0;            // Of strands, in all.
     std::vector<Lamp> m_lamps;
     std::vector<Lamp::Step> m_lampSteps;
     std::vector<GlowTriangle> m_glows;

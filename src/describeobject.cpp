@@ -95,6 +95,16 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
     return list;
 }
 
+QJsonArray hairJson(const SceneObject &object) {
+    QJsonArray list;
+    for (qsizetype i = 0; i < object.hairs.size(); ++i) {
+        QJsonObject entry = hairToJson(object.hairs[i]);
+        entry.insert("grows", hairWords(object, int(i)));
+        list << entry;
+    }
+    return list;
+}
+
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
     const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);

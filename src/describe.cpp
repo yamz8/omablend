@@ -547,6 +547,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (!stored[row].tracks.isEmpty())
             entry.insert("tracks", tracksJson(stored[row].tracks));
         rigReport(shown, row, rigged.value(row), &entry);
+        if (!object.hairs.isEmpty())
+            entry.insert("hair", hairJson(object));
         if (shape.mesh) {
             QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
                                  {"metallic", typed(object.material.metallic)},
@@ -930,6 +932,10 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                     with < 0 ? QJsonArray{ref(stored, row)} : QJsonArray{ref(stored, row), ref(stored, with)});
             }
         }
+        const QStringList hairs = hairTroubles(shown[row]);
+        for (qsizetype i = 0; i < hairs.size(); ++i)
+            if (!hairs[i].isEmpty())
+                warnings << warning("hair", QString("%1's %2: %3.").arg(refPlain(stored, row), stored[row].hairs[i].name, hairs[i]), QJsonArray{ref(stored, row)});
         if (shape.cut)
             warnings << warning("cut-short",
                                 QString("%1's modifiers were cut short at the limit of %2 faces.").arg(refPlain(stored, row)).arg(maxEvaluatedFaces),

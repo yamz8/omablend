@@ -396,6 +396,13 @@ Item {
             keyHome: panel.keyHome
         }
 
+        HairSection {
+            objectName: "hairSection"
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            keyHome: panel.keyHome
+        }
+
         RigSection {
             objectName: "rigSection"
             Layout.fillWidth: true

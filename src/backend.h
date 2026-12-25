@@ -20,6 +20,7 @@
 #include <memory>
 
 #include "collections.h"
+#include "hair.h"
 #include "rules.h"
 #include "animation.h"
 #include "bones.h"
@@ -117,6 +118,11 @@ struct SceneObject {
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
     QVector<Modifier> modifiers;
+    // What grows on that (see hair.h), and the scale it does so at: the one
+    // at rest where an animation shows another, which is no content, and null
+    // where that is `scale`.
+    QVector<Hair> hairs;
+    QVector3D hairScale;
     // The numbers it lends those under it, the formulas that drive it, and the
     // path it follows (see rig.h).
     Rig rig;
@@ -156,7 +162,7 @@ struct SceneObject {
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && length == other.length && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;
+            && modifiers == other.modifiers && hairs == other.hairs && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
         return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);
@@ -739,6 +745,14 @@ public:
     // The recipe of this name that an object of the scene wears, or null.
     std::shared_ptr<const Recipe> recipeNamed(const QString &name) const;
     Q_INVOKABLE void removeModifier(int id, int index);
+    // Hair (see hair.h), on an object with a mesh only: addHair() gives it one
+    // more, as hair starts, and returns its index, or -1 with nothing changed;
+    // setHairNumber() sets its "strands" or "length", clamped. The selected
+    // object's are in `selected` as "hairs", each with its name, how many
+    // strands it has and how long they came out.
+    Q_INVOKABLE int addHair(int id);
+    Q_INVOKABLE void removeHair(int id, int index);
+    Q_INVOKABLE void setHairNumber(int id, int index, const QString &field, double value);
     Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
     Q_INVOKABLE void setMirrorAxes(int id, int index, bool x, bool y, bool z);
     Q_INVOKABLE void setMirrorAxis(int id, int index, int axis, bool on);
@@ -1228,6 +1242,8 @@ public:
     Q_INVOKABLE bool setFollow(int id, const QString &field, const QVariant &value);
     Q_INVOKABLE bool setAlong(int id, double value);
     QString formulaTrouble() const { return m_formulaTrouble; }
+    // As `selected` has them.
+    QVariantList hairsOf(const SceneObject &object) const;
     // Changes the numbers, formulas or path of these as one step; edit says
     // whether it did. False when nothing changed.
     bool editRigs(const QList<int> &ids, const std::function<bool(SceneObject &)> &edit);

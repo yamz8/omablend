@@ -4,10 +4,12 @@
 #include <QQuaternion>
 #include <QRectF>
 #include <QVector>
+#include <memory>
 #include <optional>
 
 #include "backend.h"
 #include "environment.h"
+#include "hair.h"
 #include "texcoords.h"
 
 // A scene as the traced render takes it: finished shapes with where they are
@@ -37,6 +39,13 @@ struct SceneCopy {
         // Where it is at evenly spread times while the shutter is open, for
         // what moves then (see pathmotion.h), and empty for what doesn't.
         QVector<QMatrix4x4> during;
+        // What grows on the object (hair.h) is a body of its own after the
+        // object's, with these strands instead of a mesh, and `color` at their
+        // roots. They have the scale the object rests at in them already, so
+        // the scale it has while it moves is times what undoes that.
+        std::shared_ptr<const HairStrands> strands;
+        QColor tip;
+        QVector3D unscaled{1, 1, 1};
     };
     struct Lamp {
         QString kind;

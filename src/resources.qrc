@@ -3,6 +3,9 @@
         <file alias="Main.qml">Main.qml</file>
         <file alias="grid.vert">grid.vert</file>
         <file alias="cutout.frag">cutout.frag</file>
+        <file alias="hair.vert">hair.vert</file>
+        <file alias="hair.frag">hair.frag</file>
+        <file alias="HairStrands.qml">HairStrands.qml</file>
         <file alias="grid.frag">grid.frag</file>
         <file alias="editoverlay.vert">editoverlay.vert</file>
         <file alias="editoverlay.frag">editoverlay.frag</file>
@@ -15,6 +18,7 @@
         <file alias="Brushes.qml">Brushes.qml</file>
         <file alias="SculptInfo.qml">SculptInfo.qml</file>
         <file alias="RigSection.qml">RigSection.qml</file>
+        <file alias="HairSection.qml">HairSection.qml</file>
         <file alias="CurveSection.qml">CurveSection.qml</file>
         <file alias="TextSection.qml">TextSection.qml</file>
         <file alias="PanelButton.qml">PanelButton.qml</file>

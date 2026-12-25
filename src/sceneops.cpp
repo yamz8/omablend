@@ -829,6 +829,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "skeleton")
         return applySkeleton(run, op, outcome, error);
+    if (name == "hair")
+        return applyHair(run, op, outcome, error);
     if (name == "skin")
         return applySkin(run, op, outcome, error);
     if (name == "pose")
