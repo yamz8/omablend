@@ -8,6 +8,7 @@ without one. Scoring every variant on both arms takes minutes, so that runs only
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import neutral  # noqa: E402
 import prompt  # noqa: E402
 import score  # noqa: E402
 import transcript  # noqa: E402
+import omablend_export  # noqa: E402
 
 BLENDER = shutil.which(os.environ.get("BLENDER", "blender"))
 NATIVE = os.path.join(TESTS, "native")
@@ -110,7 +112,7 @@ class Pieces(unittest.TestCase):
 
 class OmablendArm(unittest.TestCase):
     def test_references_score_full(self):
-        slow = {"stacker", "theatre", "library", "crank"}
+        slow = {"stacker", "theatre", "library", "crank", "step-climber"}
         for t in GRADED:
             if t in slow and not os.environ.get("BENCH_FULL"):
                 continue
@@ -120,6 +122,71 @@ class OmablendArm(unittest.TestCase):
                 # The notes are the one thing no scene file holds.
                 lost = {k: v for k, v in credits(r).items() if v < 0.999 and k != "notes"}
                 self.assertEqual(lost, {}, r)
+
+
+class Prompts(Folder):
+    def test_pictures_come_along(self):
+        for t in GRADED:
+            shown = make_graded.PICTURES.get(t, [])
+            with self.subTest(task=t):
+                with open(os.path.join(BENCH, "tasks", t, "task.md")) as f:
+                    text = f.read()
+                self.assertEqual(sorted(set(re.findall(r"`([\w-]+\.png)`", text))), sorted(shown))
+                if shown:
+                    made = subprocess.run([sys.executable, os.path.join(BENCH, "prompt.py"), t, "tools", self.path(t)],
+                                          capture_output=True, text=True, env=dict(os.environ, OMABLEND=score.DEFAULT_OMABLEND))
+                    self.assertEqual(made.returncode, 0, made.stderr)
+                    self.assertLessEqual(set(shown), set(os.listdir(self.path(t))))
+                    self.assertFalse({"truth.json", "form.py", "measure.py"} & set(os.listdir(self.path(t))))
+
+
+class Bending(Folder):
+    """Meshes that change their form with the frame."""
+
+    def test_omablend_skins_and_shapes(self):
+        edited("bends.py", self.path("a.omablend"))
+        # The reader holds every frame against the bounds that describe works out by itself; here it must be close.
+        was, omablend_export.AGREE = omablend_export.AGREE, 3e-5
+        try:
+            s = neutral.Scene(neutral.read(self.path("a.omablend"), range(1, 12)))
+        finally:
+            omablend_export.AGREE = was
+        for name in ("Plain", "Full", "Between", "Shaped"):
+            p, q = ([p for p in s.pieces(f) if p.name == name][0] for f in (1, 11))
+            self.assertEqual(p.shape.faces, q.shape.faces)
+            self.assertTrue(p.shape.closed and q.shape.closed)
+            self.assertGreater(max(math.dist(a, b) for a, b in zip(p.points, q.points)), 0.5, name)
+        lean = [[p for p in s.pieces(f) if p.name == "Shaped"][0].max[0] for f in (1, 6, 11)]
+        for got, want in zip(lean, (6.1, 6.6, 7.1)):
+            self.assertAlmostEqual(got, want, 4)
+
+    @blender
+    def test_blender_shape_keys_and_bones(self):
+        ran_in_blender("bends_blender.py", self.path("a.blend"))
+        s = neutral.Scene(neutral.read(self.path("a.blend"), [1, 11]))
+        by = {(p.name, f): p for f in (1, 11) for p in s.pieces(f)}
+        self.assertAlmostEqual(by["Shaped", 1].max[0], 6.1, 5)
+        self.assertAlmostEqual(by["Shaped", 11].max[0], 7.1, 5)
+        self.assertAlmostEqual(by["Plain", 1].max[1], 2, 5)
+        # The upper half lies level, so the top is at the joint's height and half the post's width.
+        self.assertAlmostEqual(by["Plain", 11].size[2], 1.1, 4)
+        self.assertEqual(by["Plain", 1].shape.faces, by["Plain", 11].shape.faces)
+
+    @blender
+    def test_the_same_bones_in_both(self):
+        m = model.Model(1, 5)
+        a = m.bone("Low", (0, 0, 0), length=1)
+        b = m.bone("High", (0, 1, 0), length=1, keys={
+            "position": [(1, [0, 1, 0], "linear"), (5, [0.2, 1.1, 0.3], "linear")],
+            "rotation": [(1, [0, 0, 0], "linear"), (5, [40, 25, -60], "linear")]})
+        v, f = model.cylinder(0.2, 2, 12)
+        i = m.add("Post", ([[x, y + 1, z] for x, y, z in v], f), (0.5, 0, 0), (0, 30, 0))
+        m.skin(i, {a: [0.75 if y < 0 else 0.25 for _, y, _ in v], b: [0.25 if y < 0 else 0.75 for _, y, _ in v]})
+        found = []
+        for ext in (".omablend", ".blend"):
+            m.write(self.path("a" + ext))
+            found.append(neutral.Scene(neutral.read(self.path("a" + ext), [1, 5])).pieces(5)[0].points)
+        self.assertLess(max(math.dist(p, q) for p, q in zip(*found)), 1e-4)
 
 
 @blender
@@ -239,7 +306,7 @@ class BothArms(Folder):
                     self.assertAlmostEqual(ca["fovY"], cb["fovY"], 2)
 
     def test_untouched_starts_score_nothing_much(self):
-        for t in ("library", "alcove"):
+        for t in ("library", "alcove", "from-a-photo"):
             for ext in (".omablend", ".blend"):
                 with self.subTest(task=t, arm=ext):
                     self.assertLess(scored(t, os.path.join(BENCH, "tasks", t, "start" + ext))["score"], 25)

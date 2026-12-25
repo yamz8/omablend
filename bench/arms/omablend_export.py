@@ -349,7 +349,7 @@ def posed(scene, described):
         o["position"], o["rotation"], o["scale"] = d["position"], d["rotation"], d["scale"]
         if isinstance(o.get("numbers"), dict) and isinstance(d.get("numbers"), dict):
             o["numbers"] = {k: (v.get("value") if isinstance(v, dict) else v) for k, v in d["numbers"].items()}
-        if o.get("shapes") and d.get("shapes"):
+        if d.get("shapes"):
             o["shapes"] = {k: v["weight"] for k, v in d["shapes"].items()}
     return still
 
