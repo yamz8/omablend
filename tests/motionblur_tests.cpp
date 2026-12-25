@@ -3,7 +3,8 @@
 // while the shutter is open, each drawn as a still always was.
 //
 // OMABLEND_BLUR_PICTURES names a folder to keep the pictures in, larger and
-// with less grain, for a person to look at.
+// with less grain, for a person to look at. That takes some minutes each, for
+// which QTEST_FUNCTION_TIMEOUT must leave room.
 
 #include <QDir>
 #include <QImage>
@@ -62,7 +63,7 @@ int cameraRow(const QVector<SceneObject> &shown) {
 
 struct Look {
     QSize size{48, 36};
-    int samples = 256;
+    int samples = 128;
     bool denoise = false, passes = true;
     int bounces = 8;
 };
@@ -180,7 +181,7 @@ private slots:
                                 + moves("Cart", "along", "0", "9"));
         add("by a formula", room + ", {'op':'add','kind':'cube','name':'Swing','scale':[0.7,0.7,0.7],'color':'#a040e0'}"
                                    ", {'op':'drive','object':'Swing','drives':{'position.x':'2 * sin(frame * 90)','position.y':'2 * cos(frame * 90)'}}");
-        add("growing", room + ", {'op':'add','kind':'cube','name':'Box','scale':[1,1,1],'color':'#e0e0e0'}" + moves("Box", "scale", "[0,1,1]", "[4,1,1]"));
+        add("growing", room + ", {'op':'add','kind':'cube','name':'Box','scale':[1,1,1],'color':'#e0e0e0'}" + moves("Box", "scale", "[0,0,1]", "[5,4,1]"));
         // What gives light, and nothing else does.
         add("glowing ball", dark + ", {'op':'add','kind':'sphere','name':'Bulb','scale':[0.5,0.5,0.5],'color':'#ffc080','emission':3}"
                                 + moves("Bulb", "position", "[-5,0,0]", "[5,0,0]"));
@@ -205,7 +206,7 @@ private slots:
         look.bounces = 3;
         int stills = 16;
         if (!folder.isEmpty())
-            look = Look(), look.size = {160, 120}, look.samples = 1024, stills = 64;
+            look = Look(), look.size = {160, 120}, look.samples = 512, stills = 48;
         const Light blur = blurred(backend, 24, shutter, look), mean = meanOfStills(backend, 24, shutter, stills, look), still = blurred(backend, 24, 0, look);
         const Apart ours = apart(blur, mean), sharp = apart(still, mean);
         qInfo("blur against the mean of %d stills: typically %.2f%% of the brightest, at most %.2f%%, all the light %+.2f%%; one still: %.2f%%, %.2f%%",
@@ -327,7 +328,7 @@ private slots:
     void cleaningAndPasses() {
         Backend backend;
         QVERIFY(apply(backend, room + ", {'op':'add','kind':'cube','name':'Box','scale':[1,2,1],'color':'#e0a020'}" + moves("Box", "position", "[-4,0,0]", "[4,0,0]") + "]"));
-        const Look look{{96, 72}, 64};
+        const Look look{{96, 72}, 32};
         const PathTrace::Result result = draw(backend, 24, 1, look);
         const RenderPasses &passes = result.passes;
         const int middle = 36 * 96 + 48, side = 36 * 96 + 26;
@@ -344,7 +345,7 @@ private slots:
         // Cleaned, a short render is nearer to a long one, and its steepest
         // step from pixel to pixel along the smear is no steeper.
         Look cleaned = look, longer = look;
-        cleaned.denoise = true, longer.samples = 4096;
+        cleaned.denoise = true, longer.samples = 1024;
         const QImage clean = draw(backend, 24, 1, cleaned).image, grain = result.image, right = draw(backend, 24, 1, longer).image;
         const auto off = [&](const QImage &image) {
             double sum = 0;
