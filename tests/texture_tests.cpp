@@ -215,6 +215,7 @@ private slots:
     void imagesAreNeverMirrored();
     void wrapsMeetAtTheirSeam();
     void untexturedGeometryIsUnchanged();
+    void coordinatesFarApartGiveNumbers();
     void builtinsTileAndHaveTheirMaps();
     void builtinsAreCachedOnDisk();
     void sceneImageTextureLoads();
@@ -609,6 +610,19 @@ void TextureTests::untexturedGeometryIsUnchanged() {
         QVERIFY(plain.texcoords.isEmpty() && plain.tangents.isEmpty());
         QCOMPARE(plain.positions.size(), makeMesh(kind).positions.size());
     }
+}
+
+void TextureTests::coordinatesFarApartGiveNumbers() {
+    // As files from elsewhere may have them: their area is too large to count.
+    const PolyMesh mesh = makePrimitive("plane");
+    const QVector<QVector2D> corners{{2e30f, 1e30f}, {1e30f, 2e30f}, {3e30f, 3e30f}, {0, 0}};
+    QVector<QVector<QVector2D>> uvs;
+    for (const auto &face : mesh.faces)
+        uvs << corners.first(face.size());
+    const Mesh drawn = triangulate(mesh, Shading::Auto, uvs);
+    QVERIFY(!drawn.tangents.isEmpty());
+    for (const QVector3D &v : drawn.tangents + drawn.binormals)
+        QVERIFY(std::abs(v.length() - 1) < 1e-3f);
 }
 
 void TextureTests::builtinsTileAndHaveTheirMaps() {
