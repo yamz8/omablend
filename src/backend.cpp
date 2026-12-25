@@ -596,6 +596,7 @@ QVariantMap Backend::toMap(int row) const {
                     {"activeCamera", object.id == m_stage.activeCamera},
                     {"parentId", parentOf(object.id)},
                     {"parentName", rowOf(object.parent) >= 0 ? m_objects[rowOf(object.parent)].name : QString()}};
+    addRigTo(&map, row);
     // A light or a camera has no surface, so no material to show.
     if (object.hasMesh()) {
         map.insert("meshUsers", meshUsers(object.id));
@@ -656,6 +657,7 @@ void Backend::addRecipeTo(QVariantMap *map, const Modifier &modifier, const QStr
         inputs << QVariantMap{{"name", input.name},
                               {"object", input.kind == RecipeInput::Object},
                               {"value", input.fitted(modifier.numbers.value(input.name, input.value))},
+                              {"formula", modifier.formulas.value(input.name).text},
                               {"least", input.least},
                               {"most", input.most},
                               {"whole", input.whole},
@@ -1151,6 +1153,7 @@ void Backend::endBatch() {
 }
 
 void Backend::updateDirty(bool saved) {
+    settleRigs();
     settleCuts();
     if (m_batch)
         return;
@@ -1361,10 +1364,13 @@ QList<int> Backend::duplicateSelected(bool linked) {
         if (id == m_selectedId)
             active = object.id;
     }
-    // A copy is cut by the copy of what cuts its original, where there is one.
-    for (SceneObject &object : made)
+    // A copy is cut by the copy of what cuts its original, where there is one,
+    // and follows the copy of what that follows.
+    for (SceneObject &object : made) {
         for (Modifier &modifier : object.modifiers)
             modifier.exchange(copiedKeys);
+        exchangePaths(&object.rig, copiedKeys);
+    }
     insert(count(), made);
     emit countChanged();
     record(before);
@@ -1522,8 +1528,12 @@ void Backend::setSelection(const QSet<int> &ids, int active) {
         }
     });
     emit selectionChanged();
-    if (active != before)
+    if (active != before) {
+        // It was about the other object.
+        if (!std::exchange(m_formulaTrouble, QString()).isEmpty())
+            emit formulaTroubleChanged();
         emit selectedChanged();
+    }
     updateKeys();
 }
 

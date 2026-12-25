@@ -136,8 +136,10 @@ void Backend::updateKeys() {
             keyed |= hasKey(object.tracks, track.channel, m_frame);
         if (object.id != m_selectedId)
             continue;
-        for (int c = int(Channel::Position); c <= int(Channel::Active); ++c) {
+        for (int c = int(Channel::Position); c <= int(Channel::Along); ++c) {
             const Channel channel = Channel(c);
+            if (channel == Channel::Along && !object.rig.follow.isSet())
+                continue;
             if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()))
                 continue;
             const bool track = trackFor(object.tracks, channel);

@@ -28,6 +28,7 @@
 #include "variants.h"
 #include "animationrender.h"
 #include "backend.h"
+#include "curve.h"
 #include "filepicker.h"
 #include "modelling.h"
 #include "orbitcamera.h"
@@ -2426,6 +2427,79 @@ private slots:
         w.key(Qt::Key_Z, Qt::ControlModifier);
         w.key(Qt::Key_Z, Qt::ControlModifier);
         QVERIFY(w.backend.get(cube).value("modifiers").toList().isEmpty());
+    }
+
+    void aFieldTakesAFormula() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1400);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QTRY_VERIFY(w.item("addNumber"));
+        QTest::qWait(50);
+        const auto type = [&](const char *field, const char *text) {
+            w.click(w.item(field));
+            w.key(Qt::Key_A, Qt::ControlModifier);
+            w.type(text);
+            w.key(Qt::Key_Return);
+        };
+        const int start = undoSteps(w.backend);
+        type("addNumber", "wide = 3");
+        QTRY_VERIFY(w.item("number_wide"));
+        QCOMPARE(w.text("number_wide"), QString("3"));
+        QCOMPARE(w.text("addNumber"), QString());
+        type("scaleX", "= wide / 2");
+        QCOMPARE(w.backend.get(cube).value("scale").value<QVector3D>().x(), 1.5f);
+        QCOMPARE(w.text("scaleX"), QString("1.50"));
+        QCOMPARE(undoSteps(w.backend), start + 2);
+        // The number changed, what uses it follows, as one step.
+        type("number_wide", "4");
+        QCOMPARE(w.text("scaleX"), QString("2.00"));
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        // While it is edited the formula shows, and left alone it stays.
+        w.click(w.item("scaleX"));
+        QCOMPARE(w.text("scaleX"), QString("= wide / 2"));
+        w.key(Qt::Key_Return);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        // A slip is said, and changes nothing.
+        type("scaleY", "= wid / 2");
+        QVERIFY(w.text("formulaTrouble").contains("wide"));
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        // A plain number takes the formula's place.
+        type("scaleX", "1");
+        QCOMPARE(w.backend.get(cube).value("scale").value<QVector3D>().x(), 1.0f);
+        QVERIFY(w.backend.get(cube).value("drives").toMap().isEmpty());
+        QVERIFY(w.text("formulaTrouble").isEmpty());
+    }
+
+    void anObjectFollowsTheCurveSelected() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1400);
+        Curve line;
+        line.points.resize(2);
+        line.points[1].at = {10, 0, 0};
+        const int path = w.backend.addMesh(curveMesh(line));
+        const int cube = w.backend.add("cube", {0, 3, 0});
+        QTRY_VERIFY(w.item("addNumber"));
+        QVERIFY(!w.item("followSelected") || !w.item("followSelected")->isVisible());
+        w.backend.toggleSelected(path);
+        w.backend.toggleSelected(cube);
+        w.backend.toggleSelected(cube);
+        QCOMPARE(w.backend.selectedId(), cube);
+        QTRY_VERIFY(w.item("followSelected") && w.item("followSelected")->isVisible());
+        QTest::qWait(50);
+        w.click(w.item("followSelected"));
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(0, 0, 0));
+        QTRY_VERIFY(w.item("followAlong")->isVisible());
+        QTest::qWait(50);
+        w.click(w.item("followAlong"));
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("4");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(4, 0, 0));
+        w.click(w.item("stopFollowing"));
+        QVERIFY(!w.backend.get(cube).contains("follow"));
+        QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(4, 0, 0));
     }
 
     void theModifiersSectionAddsASubdivision() {

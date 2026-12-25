@@ -166,7 +166,7 @@ QJsonObject trackChanges(const Track &before, const Track &after) {
 
 QJsonArray animationChanges(const QVector<Track> &before, const QVector<Track> &after) {
     QJsonArray channels;
-    for (int c = int(Channel::Position); c <= int(Channel::Active); ++c) {
+    for (int c = int(Channel::Position); c <= int(Channel::Along); ++c) {
         const Track none{Channel(c), {}};
         const Track *a = trackFor(before, Channel(c)), *b = trackFor(after, Channel(c));
         if ((a || b) && !(a && b && *a == *b))
@@ -232,6 +232,26 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         c.note("changed the animation of");
         c.fields.insert("keys", QJsonObject{{"from", keyCount(a)}, {"to", keyCount(b)}, {"channels", animationChanges(a.tracks, b.tracks)}});
     }
+    // Number by number and formula by formula, by the names they are given by.
+    const auto said = [](const Rig &rig) {
+        QMap<QString, QJsonValue> all;
+        for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
+            all.insert("numbers." + it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
+        for (const RigDrive &drive : rig.drives)
+            all.insert("drives." + rigTargetName(drive.target), drive.text);
+        return all;
+    };
+    const QMap<QString, QJsonValue> rigA = said(a.rig), rigB = said(b.rig);
+    QStringList names = rigA.keys() + rigB.keys();
+    names.removeDuplicates();
+    for (const QString &name : std::as_const(names))
+        if (rigA.value(name, QJsonValue::Null) != rigB.value(name, QJsonValue::Null))
+            c.field(name.startsWith("numbers.") ? "changed the numbers of" : "changed the formulas of", name.toUtf8().constData(),
+                    rigA.value(name, QJsonValue::Null), rigB.value(name, QJsonValue::Null));
+    if (!(a.rig.follow == b.rig.follow))
+        c.note("changed the path of");
+    if (a.rig.along != b.rig.along)
+        c.field("moved", "along", a.rig.along, b.rig.along);
     if (a.extra != b.extra)
         c.note("changed the notes of");
     return c;

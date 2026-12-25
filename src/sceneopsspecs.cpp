@@ -325,7 +325,7 @@ const QVector<OpSpec> &specs() {
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
                        {"recipe", Type::Recipe, 0, 0,
                         "recipe: required, what makes the shape: \"builtin:stairs\", the name of one the scene has, or a whole one (omablend recipe)"},
-                       {"inputs", Type::Inputs, 0, 0, "recipe: its numbers and objects, {\"steps\": 12, \"curve\": \"Path\"}; null puts one back"},
+                       {"inputs", Type::Inputs, 0, 0, "recipe: its numbers and objects, {\"steps\": 12, \"curve\": \"Path\"}; a number can be a formula, as drive takes; null puts one back"},
                        {"shows", Type::Text, 0, 0, "recipe: the node to show instead of its result, so two objects can share one and differ in material"},
                        {"remove", Type::True, 0, 0, "remove the modifier at index"},
                        {"apply", Type::True, 0, 0, "bake the modifiers up to index into the mesh"}},
@@ -337,12 +337,33 @@ const QVector<OpSpec> &specs() {
                       "\"post\": {\"node\": \"cylinder\", \"size\": [0.1, 1, 0.1]}, "
                       "\"row\": {\"node\": \"places\", \"count\": \"count\", \"at\": [\"index * 0.5\", 0.5, 0]}, "
                       "\"posts\": {\"node\": \"copy\", \"of\": \"post\", \"on\": \"row\"}}, \"result\": \"posts\"}}"};
+        ops << OpSpec{"number", "Give an object numbers by name, which its own formulas and those of everything under it can use.",
+                      {objectField(), objectsField(),
+                       {"numbers", Type::Inputs, 0, 0, "required: {\"width\": 2.1, \"seat\": \"width / 3\"}; a text is a formula, null removes one"}},
+                      "{\"op\": \"number\", \"object\": \"Sofa\", \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}}"};
+        ops << OpSpec{"drive", "Have formulas set an object's channels, so they follow numbers, the frame, or how far it has come along a path.",
+                      {objectField(), objectsField(),
+                       {"drives", Type::Inputs, 0, 0,
+                        "required: {\"position.x\": \"width / 2\", \"rotation.x\": \"along / 0.45 * 57.2958\"}, null for none; a child's position and "
+                        "rotation are from its parent; it knows the numbers of the object and those above it, value (what keys or rest say), along and frame"}},
+                      "{\"op\": \"drive\", \"object\": \"Left arm\", \"drives\": {\"position.x\": \"-width / 2 + 0.1\", \"scale.z\": \"depth\"}}"};
+        ops << OpSpec{"follow", "Have objects follow a curve; how far along it, in scene units, is the channel along, to key or drive.",
+                      {objectField(), objectsField(),
+                       {"path", Type::RefOrNull, 0, 0, "the curve; required the first time, null to stop"},
+                       {"along", Type::Number, -maxAlong, maxAlong, "how far from its start; past an end it goes straight on, round a closed one"},
+                       {"behind", Type::RefOrNull, 0, 0, "keep behind this one, which follows a path too; each of objects then keeps behind the one before"},
+                       {"gap", Type::Number, -maxAlong, maxAlong, "how far behind; with several objects also between them"},
+                       {"offset", Type::Vec3, 0, 0, "to the left, up and ahead of the path, default [0, 0, 0]"},
+                       {"face", Type::Bool, 0, 0, "turn with the path, +Z ahead (a camera or a light looks ahead); default true"},
+                       {"turn", Type::Vec3, 0, 0, "turned this much more, for one built facing another way: [0, 90, 0] has its -X ahead"}},
+                      "{\"op\": \"follow\", \"objects\": [\"Loco\", \"Wagon 1\", \"Wagon 2\"], \"path\": \"Track\", \"along\": 6, \"gap\": 2.4}"};
         ops << OpSpec{"key", "Set keys on one channel; this is what starts a channel's animation.",
                       {objectField(), objectsField(),
                        {"channel", Type::Channel, 0, 0, "required"},
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "one key, or give keys"},
                        {"value", Type::Value, 0, 0, "default: what the object shows there; [x,y,z], a colour, a number or a bool"},
                        {"ease", Type::Ease, 0, 0, "how it goes on to the next key (for every key in keys that gives none); default the key's own, through among through keys, or smooth"},
+                       {"each", Type::Whole, -lastFrame, lastFrame, "with several objects: how many frames later each does it than the one before"},
                        {"keys", Type::Keys, 0, 0, "[{\"frame\": 1, \"value\": ..., \"ease\": ...}, ...]"}},
                       "{\"op\": \"key\", \"object\": \"Ball\", \"channel\": \"position\", "
                       "\"keys\": [{\"frame\": 1, \"value\": [0, 0.5, 0]}, {\"frame\": 24, \"value\": [3, 0.5, 0]}]}"};
@@ -465,7 +486,7 @@ QString typeText(const Field &field) {
     case Type::Frames: return "[frame, ...]";
     case Type::ModifierType: return modifierNames().join("|");
     case Type::Recipe: return "\"builtin:name\", \"name\" or {\"name\", \"inputs\", \"nodes\", \"result\"}";
-    case Type::Inputs: return "{\"name\": number, object or null, ...}";
+    case Type::Inputs: return "{\"name\": number, text or null, ...}";
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";
     case Type::LightShape: return "rectangle|disc";

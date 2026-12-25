@@ -88,7 +88,12 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             QJsonObject inputs;
             for (const RecipeInput &input : modifier.recipe->inputs) {
                 if (input.kind == RecipeInput::Number) {
-                    inputs.insert(input.name, input.fitted(modifier.numbers.value(input.name, input.value)));
+                    const double number = input.fitted(modifier.numbers.value(input.name, input.value));
+                    const auto formula = modifier.formulas.constFind(input.name);
+                    if (formula == modifier.formulas.cend())
+                        inputs.insert(input.name, number);
+                    else
+                        inputs.insert(input.name, QJsonObject{{"formula", formula->text}, {"value", number}});
                 } else {
                     const int with = rowWith(stored, modifier.objects.value(input.name));
                     inputs.insert(input.name, with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
@@ -104,6 +109,37 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
         list << entry;
     }
     return list;
+}
+
+// An object's numbers, formulas and path (see rig.h), those it has.
+void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &troubles, QJsonObject *entry) {
+    const Rig &rig = stored[row].rig;
+    QJsonObject numbers, drives;
+    for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
+        numbers.insert(it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(QJsonObject{{"formula", it->text}, {"value", it->value}}));
+    for (const RigDrive &drive : rig.drives)
+        drives.insert(rigTargetName(drive.target), drive.text);
+    if (!numbers.isEmpty())
+        entry->insert("numbers", numbers);
+    if (!drives.isEmpty())
+        entry->insert("drives", drives);
+    if (rig.follow.isSet()) {
+        const int path = rowWith(stored, rig.follow.path), behind = rowWith(stored, rig.follow.behind);
+        QJsonObject follow{{"path", path < 0 ? QJsonValue() : QJsonValue(ref(stored, path))}, {"along", rig.along}, {"face", rig.follow.face}};
+        if (path >= 0 && stored[path].mesh.curve)
+            follow.insert("length", std::round(RigPath(*stored[path].mesh.curve, stored[path].scale).length() * 1000) / 1000);
+        if (behind >= 0) {
+            follow.insert("behind", ref(stored, behind));
+            follow.insert("gap", rig.follow.gap);
+        }
+        if (!rig.follow.offset.isNull())
+            follow.insert("offset", typedVec(rig.follow.offset));
+        if (!rig.follow.turn.isNull())
+            follow.insert("turn", typedVec(rig.follow.turn));
+        entry->insert("follow", follow);
+    }
+    if (!troubles.isEmpty())
+        entry->insert("trouble", QJsonArray::fromStringList(troubles));
 }
 
 QJsonArray tracksJson(const QVector<Track> &tracks) {

@@ -370,6 +370,13 @@ Item {
             keyHome: panel.keyHome
         }
 
+        RigSection {
+            objectName: "rigSection"
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            keyHome: panel.keyHome
+        }
+
         TextureSection {
             objectName: "textureSection"
             Layout.fillWidth: true

@@ -206,6 +206,23 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += "  in " + o.value("collection").toString();
         if (o.value("parent").isObject())
             line += "  parent " + refText(o.value("parent"));
+        if (const QJsonObject follow = o.value("follow").toObject(); !follow.isEmpty())
+            line += QString("  follows %1 at %2 of %3").arg(refText(follow.value("path"))).arg(follow.value("along").toDouble()).arg(follow.value("length").toDouble());
+        const auto named = [](const QJsonObject &all) {
+            QStringList said;
+            for (auto it = all.begin(); it != all.end(); ++it) {
+                const QJsonObject one = it.value().toObject();
+                said << it.key() + " = " + (it.value().isObject() ? one.value("formula").toString() + QString(" (%1)").arg(one.value("value").toDouble())
+                                            : it.value().isString() ? it.value().toString() : QString::number(it.value().toDouble()));
+            }
+            return said.join(", ");
+        };
+        if (o.contains("numbers"))
+            line += "  numbers " + named(o.value("numbers").toObject());
+        if (o.contains("drives"))
+            line += "  driven " + named(o.value("drives").toObject());
+        for (const QJsonValue &wrong : o.value("trouble").toArray())
+            line += "  TROUBLE " + wrong.toString();
         if (o.value("animated").toBool()) {
             QStringList frames;
             for (const QJsonValue &f : o.value("keyFrames").toArray())

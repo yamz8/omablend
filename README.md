@@ -208,6 +208,19 @@ so an object's copies stop at 250,000 faces and a subdivision at the highest
 level under it, and the panel says when they did. `docs/table-legs.omablend`
 makes a table's four legs from one.
 
+## Numbers, formulas and paths
+
+Type `=` in a field and it takes a formula: `= width / 2` in a position, a
+size or a recipe's number. The names in it are the numbers of the object or of
+the ones it belongs to, which the panel lists and changes under Numbers: write
+`width = 2.1` to add one. Change it, and everything made from it follows. A
+field with a formula shows what it comes to in the accent colour, and the
+formula itself while you edit it; a plain number typed takes its place.
+
+With a curve selected along with an object, "Follow the curve" puts the object
+on it. "Along it" says how far, and has a ◆ to animate it. With more objects
+selected, the rest follow behind, as wagons do.
+
 ## Animation
 
 The timeline along the bottom of the window shows the frame range, the

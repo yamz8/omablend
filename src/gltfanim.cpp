@@ -49,60 +49,60 @@ struct Baked {
 };
 } // namespace
 
-QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame) {
+QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<double> *alongs) {
     const qsizetype count = nodes.size();
     QVector<Pose> poses(count);
-    // 0: not reached yet, 1: on the chain being walked, 2: done.
-    QVector<char> state(count, 0);
-    QVector<qsizetype> chain;
     // carried() works on scene objects; these carry only what it reads, and
     // are reused so a frame allocates next to nothing.
     SceneObject start, before, after;
     const QString meshKind = QStringLiteral("cube");
-
+    QVector<RigNode> rigs(count);
     for (qsizetype i = 0; i < count; ++i) {
-        if (state[i] == 2)
-            continue;
-        // Walk up to an ancestor already done, or the top, and then work back
-        // down, so every parent is done before its children.
-        chain.clear();
-        qsizetype at = i;
-        while (at >= 0 && at < count && state[at] == 0) {
-            state[at] = 1;
-            chain << at;
-            at = nodes[at].parent;
-        }
-        for (qsizetype k = chain.size() - 1; k >= 0; --k) {
-            const qsizetype index = chain[k];
-            const AnimatedNode &node = nodes[index];
-            Pose pose = posed(node.rest, node.tracks, frame);
-            const int parent = node.parent;
-            // A parent still on the chain means the links loop; the link
-            // that closes the loop counts for nothing.
-            if (parent >= 0 && parent < count && state[parent] == 2) {
-                const Pose &parentRest = nodes[parent].rest;
-                const Pose &parentShown = poses[parent];
-                if (!samePlace(parentRest, parentShown)) {
-                    start.kind = node.hasMesh ? meshKind : cameraKind;
-                    start.position = pose.position;
-                    start.rotation = pose.rotation;
-                    start.scale = pose.scale;
-                    before.position = parentRest.position;
-                    before.rotation = parentRest.rotation;
-                    before.scale = parentRest.scale;
-                    after.position = parentShown.position;
-                    after.rotation = parentShown.rotation;
-                    after.scale = parentShown.scale;
-                    const SceneObject moved = carried(start, before, after);
-                    pose.position = moved.position;
-                    pose.rotation = moved.rotation;
-                    pose.scale = moved.scale;
-                }
-            }
-            poses[index] = pose;
-            state[index] = 2;
-        }
+        const auto link = [&](int row) { return row >= 0 && row < count ? row : -1; };
+        rigs[i] = {&nodes[i].rig, link(nodes[i].parent), link(nodes[i].path), link(nodes[i].behind), nodes[i].measured, !nodes[i].hasMesh};
     }
+    QVector<double> come(count, 0);
+    const RigScope scope(rigs, come, frame);
+    // Parents first, and so on up; a link that closes a loop counts for nothing.
+    for (int index : rigOrder(&rigs)) {
+        const AnimatedNode &node = nodes[index];
+        const RigNode &rig = rigs[index];
+        Pose pose = posed(node.rest, node.tracks, frame);
+        if (node.rig.follow.isSet())
+            come[index] = rigAlong(rigs, scope, index, pose.along, come);
+        // A formula says where it is by its parent at rest, and is carried
+        // with it from there; what follows a path is where the path has it.
+        const bool follows = node.rig.follow.isSet() && rig.path >= 0 && rig.measured;
+        if (node.rig.acts())
+            applyRig(rigs, scope, index, rig.parent >= 0 ? &nodes[rig.parent].rest : nullptr, rig.path >= 0 ? &poses[rig.path] : nullptr,
+                     come[index], &pose);
+        if (rig.parent >= 0 && !follows) {
+            const Pose &parentRest = nodes[rig.parent].rest;
+            Pose parentShown = poses[rig.parent];
+            // A size a formula gives is the parent's alone.
+            if (nodes[rig.parent].rig.drivesChannel(Channel::Scale))
+                parentShown.scale = parentRest.scale;
+            if (!samePlace(parentRest, parentShown)) {
+                start.kind = node.hasMesh ? meshKind : cameraKind;
+                start.position = pose.position;
+                start.rotation = pose.rotation;
+                start.scale = pose.scale;
+                before.position = parentRest.position;
+                before.rotation = parentRest.rotation;
+                before.scale = parentRest.scale;
+                after.position = parentShown.position;
+                after.rotation = parentShown.rotation;
+                after.scale = parentShown.scale;
+                const SceneObject moved = carried(start, before, after);
+                pose.position = moved.position;
+                pose.rotation = moved.rotation;
+                pose.scale = moved.scale;
+            }
+        }
+        poses[index] = pose;
+    }
+    if (alongs)
+        *alongs = come;
     return poses;
 }
 

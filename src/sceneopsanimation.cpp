@@ -171,8 +171,15 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
             single.insert("ease", op.value("ease"));
         entries << single;
     }
+    const int each = op.value("each").toInt();
+    int later = -each;
     for (int id : ids) {
+        later += each;
         const SceneObject &object = run.object(id);
+        if (const QString why = keyRefused(object, channel); !why.isEmpty()) {
+            *error = why;
+            return false;
+        }
         if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera())
             || (channel == Channel::Scale && !object.hasMesh())) {
             *error = QString("%1 is %2, which has no %3 channel").arg(nameOf(object), kindOf(object), name);
@@ -180,7 +187,12 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
         }
         for (const QJsonValue &entryValue : entries) {
             const QJsonObject entry = entryValue.toObject();
-            const int frame = entry.value("frame").toInt();
+            const int frame = entry.value("frame").toInt() + later;
+            if (frame < Timing::minFrame || frame > Timing::maxFrame) {
+                *error = QString("each: %1's key would go to frame %2, and frames go from %3 to %4")
+                             .arg(nameOf(object)).arg(frame).arg(Timing::minFrame).arg(Timing::maxFrame);
+                return false;
+            }
             const SceneObject now = run.object(id);
             QVector3D value;
             if (entry.contains("value"))

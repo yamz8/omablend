@@ -25,6 +25,16 @@ QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
     for (int row = 0; row < objects.size(); ++row) {
         if (!objects[row].isExported())
             continue;
+        // Nor does a recipe whose numbers go by the frame or by a path.
+        const bool remade = std::any_of(objects[row].modifiers.cbegin(), objects[row].modifiers.cend(), [&](const Modifier &one) {
+            return std::any_of(one.formulas.cbegin(), one.formulas.cend(), [&](const RigNumber &number) {
+                return number.formula.uses("frame") || (animated[row] && !number.formula.isConstant());
+            });
+        });
+        if (remade) {
+            cut << objects[row].name;
+            continue;
+        }
         for (const QString &tool : cutBy(objects[row]))
             if (animated[row] || animated[rows.value(tool, row)]) {
                 cut << objects[row].name;

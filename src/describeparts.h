@@ -199,6 +199,7 @@ int rowWith(const QVector<SceneObject> &objects, const QString &key);
 
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object);
 
+void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &troubles, QJsonObject *entry);
 QJsonArray tracksJson(const QVector<Track> &tracks);
 
 QJsonObject warning(const QString &code, const QString &message, const QJsonArray &objects = {});

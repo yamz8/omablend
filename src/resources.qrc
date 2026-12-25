@@ -12,6 +12,7 @@
         <file alias="Viewport.qml">Viewport.qml</file>
         <file alias="AddMenu.qml">AddMenu.qml</file>
         <file alias="EditInfo.qml">EditInfo.qml</file>
+        <file alias="RigSection.qml">RigSection.qml</file>
         <file alias="CurveSection.qml">CurveSection.qml</file>
         <file alias="TextSection.qml">TextSection.qml</file>
         <file alias="PanelButton.qml">PanelButton.qml</file>

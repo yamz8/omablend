@@ -36,6 +36,10 @@ bool canCutBy(const Run &run, int id, int with, QString *error) {
 // wrong with it, for the result: later operations may yet put it right. And
 // what of a text isn't drawn as it was asked for.
 void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
+    QVector<int> rows;
+    for (int id : ids)
+        rows << run.rowOf(id);
+    const QHash<int, QStringList> rigs = rigTroubles(run.stored(), rows);
     QJsonArray list;
     for (int id : ids) {
         const SceneObject &object = run.object(id);
@@ -47,6 +51,8 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
             if (!said[i].isEmpty())
                 list << QString("%1's modifier %2 does nothing: the recipe \"%3\" can't be made: %4")
                             .arg(nameOf(object)).arg(i).arg(object.modifiers[i].recipe->name, said[i]);
+        for (const QString &wrong : rigs.value(run.rowOf(id)))
+            list << nameOf(object) + "'s " + wrong;
         if (cutBy(object).isEmpty())
             continue;
         const QVector<ModifierTrouble> troubles = modifierTroubles(object);
@@ -112,8 +118,14 @@ bool setInputs(Run &run, int id, int index, const QJsonObject &inputs, QString *
             continue;
         }
         if (it.value().isString()) {
-            *error = QString("inputs: %1 is a number, not \"%2\"").arg(it.key(), it.value().toString());
-            return false;
+            // Named here, as an object given where a number goes reads as a formula.
+            QString why;
+            if (!formulaFits(run, id, it.value().toString(), &why)) {
+                *error = QString("inputs: %1 is a number or a formula: %2").arg(it.key(), why);
+                return false;
+            }
+            run.backend.setRecipeFormula(id, index, it.key(), it.value().toString());
+            continue;
         }
         const double number = it.value().toDouble(input->value);
         if (input->fitted(number) != number) {
