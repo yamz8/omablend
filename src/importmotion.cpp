@@ -72,6 +72,15 @@ void giveKeys(SceneObject *object, const Keyed &channel, const QVector<QVector3D
 }
 } // namespace
 
+void seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen) {
+    QVector3D rotation = rest.rotation, scale = rest.scale;
+    const auto sign = [](float part) { return part < 0 ? -1.0 : 1.0; };
+    split(at, {sign(rest.scale.x()), sign(rest.scale.y()), sign(rest.scale.z())}, &rotation, &scale);
+    seen->positions << positionOf(at);
+    seen->rotations << rotation;
+    seen->scales << (rest.hasScale() ? scale : rest.scale);
+}
+
 void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, int first) {
     const QVector<SceneObject> rest = *objects;
     // Only what carrying reads is copied, once for each frame and object.

@@ -1,13 +1,17 @@
 #include "importparts.h"
 
 #include <QHash>
+#include <QQuaternion>
+#include <QSet>
 #include <QtMath>
 #include <algorithm>
 
 #include "attributes.h"
+#include "bones.h"
 #include "leftout.h"
 #include "lights.h"
 #include "materialparts.h"
+#include "sceneindex.h"
 
 namespace {
 double dot(const Vector &a, const Vector &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -130,6 +134,77 @@ QVector3D positionOf(const Place &place) {
         return float(std::abs(v - snapped) <= 1e-7 * std::max(1.0, std::abs(v)) ? snapped : v) + 0.0f;
     };
     return {tidy(place.at[0]), tidy(place.at[1]), tidy(place.at[2])};
+}
+
+QMatrix4x4 matrixOf(const Place &place) {
+    QMatrix4x4 matrix;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            matrix(r, c) = float(place.m[r][c]);
+        matrix(r, 3) = float(place.at[r]);
+    }
+    return matrix;
+}
+
+Place placeOf(const QMatrix4x4 &matrix) {
+    Place place;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            place.m[r][c] = double(matrix(r, c));
+        place.at[r] = double(matrix(r, 3));
+    }
+    return place;
+}
+
+void standBones(QVector<ImportedBone> *bones) {
+    QVector<QVector<int>> below(bones->size());
+    for (qsizetype i = 0; i < bones->size(); ++i)
+        if (const int parent = bones->at(i).parent; parent >= 0)
+            below[parent] << int(i);
+    QSet<QString> names;
+    for (qsizetype i = 0; i < bones->size(); ++i) {
+        ImportedBone &bone = (*bones)[i];
+        bone.key = freshId();
+        bone.position = positionOf(bone.bound);
+        QVector3D scale;
+        const bool whole = split(bone.bound, {1, 1, 1}, &bone.rotation, &scale);
+        const QVector3D along = QVector3D(float(bone.bound.m[0][1]), float(bone.bound.m[1][1]), float(bone.bound.m[2][1])).normalized();
+        if (!(whole && bone.length >= minBoneLength && bone.length <= maxBoneLength)) {
+            QVector3D way;
+            for (int child : std::as_const(below[i])) {
+                const QVector3D to = positionOf(bones->at(child).bound) - bone.position;
+                if (to.length() >= minBoneLength && (way.isNull() || QVector3D::dotProduct(to.normalized(), along) > QVector3D::dotProduct(way.normalized(), along)))
+                    way = to;
+            }
+            const bool leaf = way.isNull();
+            if (leaf) {
+                // The last of a finger goes on as the one before it.
+                const ImportedBone *parent = bone.parent < 0 ? nullptr : &bones->at(bone.parent);
+                const QVector3D from = parent ? bone.position - parent->position : QVector3D();
+                const QVector3D before = parent ? QQuaternion::fromEulerAngles(parent->rotation).rotatedVector({0, 1, 0}) : along;
+                way = before * (from.isNull() ? 0.1f : from.length() / 2);
+            }
+            bone.length = std::clamp(way.length(), minBoneLength, maxBoneLength);
+            if (!whole || QVector3D::dotProduct(way.normalized(), along) < (leaf ? 0.5f : 0.98f))
+                bone.rotation = boneRotation(way);
+        }
+        const QString plain = bone.name.trimmed().left(60).isEmpty() ? QStringLiteral("Bone") : bone.name.trimmed().left(60);
+        bone.name = plain;
+        for (int n = 2; names.contains(bone.name); ++n)
+            bone.name = QString("%1 %2").arg(plain).arg(n);
+        names << bone.name;
+    }
+}
+
+SceneObject boneOf(const ImportedBone &bone) {
+    SceneObject object;
+    object.kind = boneKind;
+    object.key = bone.key;
+    object.name = bone.name;
+    object.position = bone.position;
+    object.rotation = bone.rotation;
+    object.length = bone.length;
+    return object;
 }
 
 PolyMesh baked(PolyMesh mesh, const Place &place) {

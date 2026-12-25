@@ -68,11 +68,11 @@ is one text file written whole.
   id mattes with soft edges (Cryptomatte), a GPU tracer.
 - **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, sculpting and
   remeshing from the command line (here), bevel, solidify, knife, bridge, brushes in the window.
-- **Motion:** a graph of the keys' curves, bones, skinning, limbs that reach, rigid bodies and cloth
-  that comes to rest (here), shape keys, constraints, cloth that moves (it needs shape keys), hair
+- **Motion:** a graph of the keys' curves, bones, skinning, limbs that reach, shape keys, rigid
+  bodies and cloth that comes to rest (here), constraints, cloth that moves, hair
   and particles.
 - **Exchange:** textures from and to glTF, FBX import, and USD export and import with lights,
-  cameras and keys (here); motion from glTF, skins from FBX and USD, `.blend` through an installed Blender.
+  cameras and keys (here); skins from USD, `.blend` through an installed Blender.
 
 ## 3. What Blender with an agent bolted on can't do well
 

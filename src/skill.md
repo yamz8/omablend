@@ -1022,8 +1022,8 @@ text or binary. It comes in Y up and in metres, whatever the file is in, with
 its polygons, and each object parented to the nearest one above it in the
 file; empty nodes aren't kept, and what they held stands where it was. Images
 are taken out of the file, or found beside it, in `textures` or in the
-`.fbm` folder there; one that can't be is named in `leftOut`. Animation,
-bones, skins and blend shapes are left out. Many tools leave each object
+`.fbm` folder there; one that can't be is named in `leftOut`. Bones,
+skins, shapes and one animation come as from a glTF. Many tools leave each object
 turned by -90 about X and its shape lying down: go by `describe`'s bounds, not
 by an object's own axes.
 
@@ -1317,7 +1317,7 @@ positions in scene units, Y up; angles in degrees):
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: adds what a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj `file` holds. The
-  result's `leftOut` says what didn't come in (an FBX's animation, its skins or a USD's). Its images go
+  result's `leftOut` says what didn't come in (a second animation, a USD's skins). Its images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: the children go to its parent.
 - `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),

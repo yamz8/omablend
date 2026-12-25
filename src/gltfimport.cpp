@@ -262,14 +262,7 @@ private:
     std::unordered_map<int, Surface> m_surfaces;
     QHash<int, Place> m_places; // Where each node reached is in the world.
     QHash<int, Vector> m_signs;
-    // The bone each joint becomes: as it stood when the mesh was bound to it.
-    struct Joint {
-        QString key, name;
-        QVector3D position, rotation;
-        float length = 1;
-        Place bound;
-    };
-    QHash<int, Joint> m_joints;
+    QHash<int, ImportedBone> m_joints; // The bone each joint becomes.
     QVector<QPair<int, double>> m_intensities; // A light's row, and its strength in the file.
 
     struct {
@@ -1489,77 +1482,35 @@ bool Reader::findBones(const QVector<int> &order) {
 
     // Those that hang from each, through whatever nodes lie between.
     QHash<int, int> above;
-    QHash<int, QVector<int>> below;
     for (int index : order) {
         const int from = bound.contains(index) ? index : above.value(index, -1);
         for (const QJsonValue &child : m_nodes[index].toObject().value("children").toArray())
             above.insert(child.toInt(-1), from);
-        if (bound.contains(index) && above.value(index, -1) >= 0)
-            below[above.value(index)] << index;
     }
-    // glTF doesn't say which way a bone points or how long it is. Where a joint's own Y
-    // leads to one that hangs from it, as from Blender, that is it. Any
-    // other is turned to point there: how a bone is turned at rest is nothing to the mesh.
-    QSet<QString> names;
+    QVector<ImportedBone> bones;
+    QVector<int> nodes;
+    QHash<int, int> placeOf;
     for (int index : order) {
         if (!bound.contains(index))
             continue;
-        const Place &place = bound[index];
-        Joint joint;
-        joint.key = freshId();
-        joint.position = positionOf(place);
-        joint.bound = place;
-        QVector3D scale;
-        Place square = place;
-        const bool whole = split(square, {1, 1, 1}, &joint.rotation, &scale);
-        const QVector3D along = QVector3D(float(place.m[0][1]), float(place.m[1][1]), float(place.m[2][1])).normalized();
-        QVector3D way;
-        for (int child : below.value(index)) {
-            const QVector3D to = positionOf(bound[child]) - joint.position;
-            if (to.length() >= minBoneLength && (way.isNull() || QVector3D::dotProduct(to.normalized(), along) > QVector3D::dotProduct(way.normalized(), along)))
-                way = to;
-        }
-        const Joint parent = m_joints.value(above.value(index, -1));
-        const bool leaf = way.isNull();
-        if (leaf) {
-            // The last of a finger goes on as the one before it.
-            const QVector3D from = parent.key.isEmpty() ? QVector3D() : joint.position - parent.position;
-            const QVector3D before = parent.key.isEmpty() ? along : QQuaternion::fromEulerAngles(parent.rotation).rotatedVector({0, 1, 0});
-            way = before * (from.isNull() ? 0.1f : from.length() / 2);
-        }
-        joint.length = way.length();
-        if (!whole || QVector3D::dotProduct(way.normalized(), along) < (leaf ? 0.5f : 0.98f))
-            joint.rotation = boneRotation(way);
         const QJsonObject node = m_nodes[index].toObject();
+        ImportedBone bone;
+        bone.bound = bound[index];
+        bone.parent = placeOf.value(above.value(index, -1), -1);
+        bone.name = node.value("name").toString();
         // One of our own says how long it is.
-        if (const double length = node.value("extras").toObject().value("omablend").toObject().value("length").toDouble();
-            whole && length >= minBoneLength && length <= maxBoneLength) {
-            split(square, {1, 1, 1}, &joint.rotation, &scale);
-            joint.length = float(length);
-        }
-        joint.length = std::clamp(joint.length, minBoneLength, maxBoneLength);
-        // The weights are named for their bone, so no two may have one name.
-        const QString name = node.value("name").toString().trimmed().left(60);
-        joint.name = name.isEmpty() ? QStringLiteral("Bone") : name;
-        for (int i = 2; names.contains(joint.name); ++i)
-            joint.name = QString("%1 %2").arg(name.isEmpty() ? QStringLiteral("Bone") : name).arg(i);
-        names << joint.name;
-        m_joints.insert(index, joint);
+        bone.length = float(node.value("extras").toObject().value("omablend").toObject().value("length").toDouble());
+        placeOf.insert(index, int(bones.size()));
+        bones << bone;
+        nodes << index;
     }
+    standBones(&bones);
+    for (qsizetype i = 0; i < bones.size(); ++i)
+        m_joints.insert(nodes[i], bones[i]);
     return true;
 }
 
-void Reader::addBone(int index, const QString &) {
-    const Joint joint = m_joints.value(index);
-    SceneObject object;
-    object.kind = boneKind;
-    object.key = joint.key;
-    object.name = joint.name;
-    object.position = joint.position;
-    object.rotation = joint.rotation;
-    object.length = joint.length;
-    objects << object;
-}
+void Reader::addBone(int index, const QString &) { objects << boneOf(m_joints.value(index)); }
 
 bool Reader::addMesh(int index, const QString &where) {
     const QJsonObject node = m_nodes[index].toObject();
@@ -1697,25 +1648,6 @@ void Reader::addLight(const QJsonObject &light, const QString &name, const Place
 }
 
 namespace {
-QMatrix4x4 matrixOf(const Place &place) {
-    QMatrix4x4 matrix;
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c)
-            matrix(r, c) = float(place.m[r][c]);
-        matrix(r, 3) = float(place.at[r]);
-    }
-    return matrix;
-}
-Place placeOf(const QMatrix4x4 &matrix) {
-    Place place;
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c)
-            place.m[r][c] = double(matrix(r, c));
-        place.at[r] = double(matrix(r, 3));
-    }
-    return place;
-}
-
 // One thing of one node over time.
 struct Curve4 {
     std::shared_ptr<const std::vector<double>> times;
@@ -1936,13 +1868,7 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
             }
             if (!placed[row])
                 continue;
-            const Place at = placeOf(matrixOf(places.value(nodeOf[row])) * between[row]);
-            QVector3D rotation = object.rotation, scale = object.scale;
-            const auto sign = [](float part) { return part < 0 ? -1.0 : 1.0; };
-            split(at, {sign(object.scale.x()), sign(object.scale.y()), sign(object.scale.z())}, &rotation, &scale);
-            seen[row].positions << positionOf(at);
-            seen[row].rotations << rotation;
-            seen[row].scales << (object.hasScale() ? scale : object.scale);
+            seeAt(object, placeOf(matrixOf(places.value(nodeOf[row])) * between[row]), &seen[row]);
         }
     }
     giveMotion(&objects, seen, 1);

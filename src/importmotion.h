@@ -6,6 +6,7 @@
 
 #include "animation.h"
 #include "backend.h"
+#include "importparts.h"
 
 // The motion of a file that is read, whatever format it came in: where each object
 // is seen at every frame, made into keys.
@@ -19,6 +20,10 @@ struct SeenMotion {
 // How many frames a second the times, in seconds, were made at: the first of the
 // usual ones that has them all on whole frames, or 30.
 int frameRateOf(const QVector<double> &times);
+
+// Adds where an object is at one more frame. rest is the object as it stands, whose
+// mirrored ways it keeps.
+void seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen);
 
 // Gives the objects keys that have them seen so, the first of seen being at frame
 // `first`. An object's parent is its place in the list from 1. Its keys are

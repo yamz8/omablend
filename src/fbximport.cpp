@@ -3,9 +3,12 @@
 #include "attributes.h"
 #include "gltfimport.h"
 #include "importimages.h"
+#include "importmotion.h"
 #include "importparts.h"
 #include "lights.h"
 #include "meshedit.h"
+#include "picking.h"
+#include "skin.h"
 #include "texcoords.h"
 
 #include <QDir>
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -30,6 +34,10 @@ constexpr qint64 maxElements = 8 * maxGltfFaces;
 // The most of a mesh's texture coordinates looked through for the ones an
 // image names, for each piece of each mesh; tools write up to eight.
 constexpr size_t mostUvSets = 64;
+// Of weights and shapes together, a number for each point of each that has one.
+constexpr qint64 maxHeld = 64ll * 1024 * 1024;
+// How many times anything in the file is worked out for its motion.
+constexpr qint64 maxPlacings = 2 * 1000 * 1000;
 
 QString text(const ufbx_string &string) { return QString::fromUtf8(string.data, qsizetype(string.length)); }
 QString nameOf(const ufbx_string &string) { return text(string).trimmed(); }
@@ -138,6 +146,7 @@ public:
 
     bool read(const QString &path);
     QVector<SceneObject> objects; // `parent` is a row of these, counted from 1.
+    std::optional<Timing> timing; // Of its motion, where it has any.
     int droppedFaces = 0;
     ImageStore images;
     SceneError error; // Without the file's name.
@@ -160,9 +169,14 @@ private:
     }
     bool load(const QByteArray &file);
     void settleUnit();
+    bool findBones();
+    bool readMotion();
     bool addNode(const ufbx_node *node, int above, int *row);
     bool addMesh(const ufbx_node *node, int above);
-    bool readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces);
+    bool readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces,
+                  std::vector<int> *vertexAt);
+    bool takeSkin(const ufbx_mesh *mesh, const std::vector<int> &vertexAt, SceneObject *object);
+    bool takeShapes(const ufbx_mesh *mesh, const Place &inner, const std::vector<int> &vertexAt, SceneObject *object);
     bool addObject(const SceneObject &object);
     void addCamera(const ufbx_node *node, int above);
     void addLight(const ufbx_node *node, int above);
@@ -186,6 +200,9 @@ private:
     qint64 m_facesPlaced = 0;
     bool m_blender = false; // Whether Blender's own exporter wrote it.
     double m_inShapes = 1; // How much of the unit goes into the shapes.
+    QHash<const ufbx_node *, ImportedBone> m_bones; // What each joint becomes.
+    QVector<const ufbx_node *> m_nodeOf;            // Of each object.
+    qint64 m_held = 0;
     // This hands out its entries, which adding another never moves.
     std::unordered_map<const ufbx_material *, Surface> m_surfaces;
     QHash<QString, QByteArray> m_files; // Images beside this file, by path.
@@ -197,8 +214,10 @@ private:
         QStringList maps;
         QStringList crowded; // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
-        bool colors = false, skins = false, morphs = false, animation = false, lines = false, curves = false,
+        bool colors = false, skins = false, morphs = false, caches = false, between = false, animation = false, longMotion = false, lines = false, curves = false,
              orthographic = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
+        QStringList clips;
+        QString clip; // The motion taken, where there were others.
     } m_left;
 };
 
@@ -207,7 +226,6 @@ bool Reader::load(const QByteArray &file) {
     options.temp_allocator.memory_limit = size_t(maxFbxMemory);
     options.result_allocator.memory_limit = size_t(maxFbxMemory);
     options.file_format = UFBX_FILE_FORMAT_FBX;
-    options.ignore_animation = true;
     options.load_external_files = false;
     options.use_blender_pbr_material = true;
     options.skip_skin_vertices = true;
@@ -261,8 +279,9 @@ bool Reader::read(const QString &path) {
     if (m_scene->nodes.count > maxNodes)
         return refuse(QString("it has more than %1 nodes, more than Omablend imports.").arg(maxNodes));
     m_blender = m_scene->metadata.exporter == UFBX_EXPORTER_BLENDER_BINARY;
-    m_left.animation = m_scene->anim_curves.count > 0;
     settleUnit();
+    if (!findBones())
+        return false;
 
     // Parents before their children, and those in the file's order. above is
     // the nearest object over a node, by its row from 1, and skipped whether
@@ -279,6 +298,8 @@ bool Reader::read(const QString &path) {
         int row = 0;
         if (!next.node->is_root && !addNode(next.node, next.above, &row))
             return false;
+        while (m_nodeOf.size() < objects.size())
+            m_nodeOf << next.node;
         if (row > 0 && next.skipped)
             m_left.groups = true;
         size_t children = next.node->children.count;
@@ -296,6 +317,150 @@ bool Reader::read(const QString &path) {
         return false;
     }
     balanceLights(&objects, m_intensities);
+    return readMotion();
+}
+
+// The joints that hold a mesh, as they stood when it was bound to them, and what else
+// is a bone, which stands to those as it does in the file.
+bool Reader::findBones() {
+    QHash<const ufbx_node *, Place> bound;
+    for (const ufbx_skin_cluster *cluster : m_scene->skin_clusters)
+        if (const ufbx_node *node = cluster->bone_node; node && !node->is_root && !bound.contains(node)) {
+            Place place = placeOf(cluster->bind_to_world);
+            if (!place.isWithinReach())
+                return refuse(QString("its node \"%1\" is too far away or too large.").arg(nameOf(node->name).left(60)));
+            // One bound flat, as nothing is, stands as it does now.
+            if (std::abs(volumeOf(place)) < 1e-30)
+                place = placeOf(node->node_to_world);
+            bound.insert(node, place);
+        }
+    QVector<ImportedBone> bones;
+    QVector<const ufbx_node *> nodes;
+    QHash<const ufbx_node *, int> placeIn;
+    // Sorted by how deep they are, so each comes after what it hangs from.
+    for (const ufbx_node *node : m_scene->nodes) {
+        if (node->is_root || (!node->bone && !bound.contains(node)))
+            continue;
+        const ufbx_node *above = node->parent;
+        while (above && !placeIn.contains(above))
+            above = above->parent;
+        ImportedBone bone;
+        bone.name = nameOf(node->name);
+        bone.parent = above ? placeIn.value(above) : -1;
+        const auto found = bound.constFind(node);
+        if (found != bound.cend()) {
+            bone.bound = *found;
+        } else if (above) {
+            const ufbx_matrix back = ufbx_matrix_invert(&above->node_to_world);
+            bone.bound = bones[bone.parent].bound * placeOf(ufbx_matrix_mul(&back, &node->node_to_world));
+        } else {
+            bone.bound = placeOf(node->node_to_world);
+        }
+        if (!bone.bound.isWithinReach())
+            return refuse(QString("its node \"%1\" is too far away or too large.").arg(bone.name.left(60)));
+        placeIn.insert(node, int(bones.size()));
+        bones << bone;
+        nodes << node;
+        if (bones.size() > maxGltfObjects)
+            return refuse(QString("it has more than %1 objects, more than Omablend imports.").arg(maxGltfObjects));
+    }
+    standBones(&bones);
+    for (qsizetype i = 0; i < bones.size(); ++i)
+        m_bones.insert(nodes[i], bones[i]);
+    return true;
+}
+
+// What the file has move: where each object is at every frame, as keys. A file may
+// have many animations, and the one it opens with is taken.
+bool Reader::readMotion() {
+    const ufbx_anim_stack *taken = nullptr;
+    const auto moves = [](const ufbx_anim_stack *stack) {
+        return std::any_of(stack->layers.begin(), stack->layers.end(), [](const ufbx_anim_layer *layer) { return layer->anim_props.count > 0; });
+    };
+    for (const ufbx_anim_stack *stack : m_scene->anim_stacks)
+        if (moves(stack) && (!taken || stack->anim == m_scene->anim))
+            taken = stack;
+    if (!taken)
+        return true;
+    // Whose place, or whose shapes, have keys.
+    std::vector<bool> placed(m_scene->nodes.count, false);
+    bool any = false, shaped = false;
+    for (const ufbx_anim_layer *layer : taken->layers)
+        for (const ufbx_anim_prop &prop : layer->anim_props) {
+            const QString what = text(prop.prop_name);
+            if (prop.element->type == UFBX_ELEMENT_NODE && what.startsWith("Lcl ") && prop.element->typed_id < placed.size())
+                any = placed[prop.element->typed_id] = true;
+            else if (prop.element->type == UFBX_ELEMENT_BLEND_CHANNEL && what == "DeformPercent")
+                any = shaped = true;
+            else
+                m_left.animation = true;
+        }
+    if (!any)
+        return true;
+    for (const ufbx_anim_stack *stack : m_scene->anim_stacks)
+        if (stack != taken && moves(stack) && m_left.clips.size() < 20)
+            m_left.clips << (nameOf(stack->name).isEmpty() ? QStringLiteral("one without a name") : nameOf(stack->name).left(60));
+    m_left.clip = nameOf(taken->name).left(60);
+
+    const double begin = taken->time_begin, rate = m_scene->settings.frames_per_second;
+    const int fps = std::isfinite(rate) && rate >= 1 ? clamped({1, 2, int(std::min(std::round(rate), 1000.0))}).fps : 30;
+    const double whole = std::floor((taken->time_end - begin) * fps + 0.01) + 1;
+    if (!std::isfinite(begin) || !(whole >= 1))
+        return true;
+    // Everything in the file is worked out again for each frame.
+    const double most = double(maxPlacings) / double(std::max<size_t>(1, m_scene->elements.count));
+    const int frames = int(std::clamp(std::min(whole, most), 1.0, double(maxKeysPerTrack)));
+    m_left.longMotion = frames < whole;
+
+    // What moves goes for all below it, and for every bone, since a figure may
+    // stand otherwise in the file than it did when it was bound.
+    for (const ufbx_node *node : m_scene->nodes)
+        if (node->typed_id < placed.size() && (m_bones.contains(node) || (node->parent && placed[node->parent->typed_id])))
+            placed[node->typed_id] = true;
+    // An object isn't turned as its node is: a bone points another way, and a
+    // light shines down its own. What lies between stays the same.
+    QVector<QMatrix4x4> between(objects.size());
+    QVector<SeenMotion> seen(objects.size());
+    QVector<bool> goes(objects.size(), false);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        const ufbx_node *node = m_nodeOf[row];
+        // A mesh that bones hold goes where they take it, and not with its node.
+        if (!placed[node->typed_id] || objects[row].hasSkin())
+            continue;
+        goes[row] = true;
+        const Place rest = objects[row].isBone() ? m_bones.value(node).bound : placeOf(node->node_to_world);
+        bool invertible = false;
+        const QMatrix4x4 back = matrixOf(rest).inverted(&invertible);
+        if (invertible)
+            between[row] = back * objectTransform(objects[row]);
+    }
+    ufbx_evaluate_opts options = {};
+    options.temp_allocator.memory_limit = size_t(maxFbxMemory);
+    options.result_allocator.memory_limit = size_t(maxFbxMemory);
+    for (int frame = 0; frame < frames; ++frame) {
+        const std::unique_ptr<ufbx_scene, Freer> now(ufbx_evaluate_scene(m_scene.get(), taken->anim, begin + frame / double(fps), &options, nullptr));
+        if (!now)
+            return refuse("its animation can't be read.");
+        for (qsizetype row = 0; row < objects.size(); ++row) {
+            const ufbx_node *node = m_nodeOf[row];
+            if (shaped && !objects[row].mesh.shapes.isEmpty() && node->mesh) {
+                size_t s = 0;
+                for (const ufbx_blend_deformer *deformer : node->mesh->blend_deformers)
+                    for (const ufbx_blend_channel *channel : deformer->channels)
+                        if (channel->target_shape && s < size_t(objects[row].mesh.shapes.size()))
+                            seen[row].shapes[objects[row].mesh.shapes[qsizetype(s++)].name]
+                                << float(within(now->blend_channels.data[channel->typed_id]->weight, -maxShapeWeight, maxShapeWeight, 0));
+            }
+            if (!goes[row])
+                continue;
+            const Place at = placeOf(now->nodes.data[node->typed_id]->node_to_world);
+            if (!at.isWithinReach())
+                return refuse(QString("its node \"%1\" is too far away or too large.").arg(nameOf(node->name).left(60)));
+            seeAt(objects[row], placeOf(matrixOf(at) * between[row]), &seen[row]);
+        }
+    }
+    giveMotion(&objects, seen, 1);
+    timing = Timing{1, std::max(frames, 2), fps};
     return true;
 }
 
@@ -328,6 +493,13 @@ bool Reader::addNode(const ufbx_node *node, int above, int *row) {
     const qsizetype before = objects.size();
     if (!placeOf(node->node_to_world).isWithinReach())
         return refuse(QString("its node \"%1\" is too far away or too large.").arg(nameOf(node->name).left(60)));
+    if (const auto bone = m_bones.constFind(node); bone != m_bones.cend()) {
+        SceneObject object = boneOf(*bone);
+        object.parent = above;
+        objects << object;
+        // What a joint shows itself hangs from its bone.
+        above = int(objects.size());
+    }
     if (node->mesh) {
         if (!addMesh(node, above))
             return false;
@@ -356,7 +528,8 @@ bool Reader::addNode(const ufbx_node *node, int above, int *row) {
 // A mesh's polygons, moved by inner, which is what the file moves only the shape
 // by, the materials they have, in the order the file lists them, and which of
 // those each has.
-bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces) {
+bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces,
+                      std::vector<int> *vertices) {
     const ufbx_mesh *mesh = node->mesh;
     const QString where = QString("its mesh \"%1\"").arg(nameOf(node->name).left(60));
     // Counted before any of it is gone through: what is dropped takes time too.
@@ -408,7 +581,8 @@ bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, 
 
     // Where each of the file's vertices is in the mesh being made, and the
     // face it was last met in, so one that comes twice is seen.
-    std::vector<int> vertexAt(mesh->num_vertices, -1);
+    std::vector<int> &vertexAt = *vertices;
+    vertexAt.assign(mesh->num_vertices, -1);
     std::vector<uint32_t> metIn(mesh->num_vertices, UFBX_NO_INDEX);
     const bool hasUv = std::any_of(looks.cbegin(), looks.cend(), [](const Look &look) { return look.uvs; });
     QVector<float> laid;
@@ -470,14 +644,102 @@ bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, 
     return true;
 }
 
+// How much each bone holds each point.
+bool Reader::takeSkin(const ufbx_mesh *mesh, const std::vector<int> &vertexAt, SceneObject *object) {
+    if (mesh->skin_deformers.count == 0)
+        return true;
+    const ufbx_skin_deformer *skin = mesh->skin_deformers.data[0];
+    m_left.skins = m_left.skins || mesh->skin_deformers.count > 1;
+    Modifier bends;
+    bends.type = Modifier::Skin;
+    if (skin->skinning_method == UFBX_SKINNING_METHOD_DUAL_QUATERNION || skin->skinning_method == UFBX_SKINNING_METHOD_BLENDED_DQ_LINEAR)
+        bends.method = SkinMethod::DualQuaternion;
+    const qsizetype points = object->mesh.vertices.size();
+    QHash<const ufbx_node *, int> attributeOf;
+    for (const ufbx_skin_cluster *cluster : skin->clusters) {
+        const auto bone = m_bones.constFind(cluster->bone_node);
+        const size_t count = std::min({cluster->num_weights, cluster->vertices.count, cluster->weights.count});
+        if (bone == m_bones.cend() || count == 0)
+            continue;
+        auto at = attributeOf.constFind(cluster->bone_node);
+        if (at == attributeOf.cend()) {
+            if ((m_held += points) > maxHeld)
+                return refuse("its skins hold too many points by too many bones.");
+            at = attributeOf.insert(cluster->bone_node, int(object->mesh.attributes.size()));
+            object->mesh.attributes << Attribute{weightPrefix + bone->name, AttributeOn::Point, AttributeType::Number, QVector<float>(points, 0)};
+            bends.bones << SkinBone{bone->key, weightPrefix + bone->name};
+        }
+        if ((m_elements += qint64(count)) > maxElements)
+            return tooManyFaces();
+        QVector<float> &values = object->mesh.attributes[*at].values;
+        for (size_t i = 0; i < count; ++i)
+            if (const uint32_t vertex = cluster->vertices.data[i]; vertex < vertexAt.size() && vertexAt[vertex] >= 0)
+                values[vertexAt[vertex]] = float(unit(cluster->weights.data[i]));
+    }
+    if (bends.bones.isEmpty())
+        m_left.skins = true;
+    else
+        object->modifiers << bends;
+    return true;
+}
+
+// Its blend shapes, and how much of each shows.
+bool Reader::takeShapes(const ufbx_mesh *mesh, const Place &inner, const std::vector<int> &vertexAt, SceneObject *object) {
+    for (const ufbx_blend_deformer *deformer : mesh->blend_deformers)
+        for (const ufbx_blend_channel *channel : deformer->channels) {
+            const ufbx_blend_shape *target = channel->target_shape;
+            if (!target)
+                continue;
+            if (object->mesh.shapes.size() >= maxShapeKeys) {
+                m_left.morphs = true;
+                return true;
+            }
+            m_left.between = m_left.between || channel->keyframes.count > 1;
+            const size_t count = std::min({target->num_offsets, target->offset_vertices.count, target->position_offsets.count});
+            m_elements += qint64(count);
+            if ((m_held += object->mesh.vertices.size()) > maxHeld || m_elements > maxElements)
+                return refuse("its blend shapes move too many points.");
+            QVector<QVector3D> moves(object->mesh.vertices.size());
+            for (size_t i = 0; i < count; ++i) {
+                const uint32_t vertex = target->offset_vertices.data[i];
+                if (vertex >= vertexAt.size() || vertexAt[vertex] < 0)
+                    continue;
+                const ufbx_vec3 &by = target->position_offsets.data[i];
+                for (int r = 0; r < 3; ++r)
+                    moves[vertexAt[vertex]][r] = float(within(inner.m[r][0] * by.x + inner.m[r][1] * by.y + inner.m[r][2] * by.z, -farthest, farthest, 0));
+            }
+            const QString plain = (nameOf(channel->name).isEmpty() ? nameOf(target->name) : nameOf(channel->name)).left(maxShapeName - 10);
+            const QString first = isShapeName(plain) ? plain : QString("Shape %1").arg(object->mesh.shapes.size() + 1);
+            QString name = first;
+            for (int n = 2; shapeNamed(object->mesh, name); ++n)
+                name = QString("%1 %2").arg(first).arg(n);
+            object->mesh.shapes << shapeKeyOf(name, moves);
+            RigShape shown;
+            shown.value = within(channel->weight, -maxShapeWeight, maxShapeWeight, 0);
+            if (shown.value != 0)
+                object->rig.shapes.insert(name, shown);
+        }
+    return true;
+}
+
 bool Reader::addMesh(const ufbx_node *node, int above) {
     const ufbx_mesh *mesh = node->mesh;
-    m_left.skins = m_left.skins || mesh->skin_deformers.count > 0;
-    m_left.morphs = m_left.morphs || mesh->blend_deformers.count > 0 || mesh->cache_deformers.count > 0;
+    m_left.caches = m_left.caches || mesh->cache_deformers.count > 0;
     m_left.colors = m_left.colors || mesh->vertex_color.exists;
     m_left.subdivision = m_left.subdivision || mesh->subdivision_display_mode == UFBX_SUBDIVISION_DISPLAY_SMOOTH;
 
-    const Place at = enlarged(placeOf(node->node_to_world), 1 / m_inShapes);
+    // One that bones hold stands where they held it when it was bound to them.
+    Place stands = placeOf(node->node_to_world);
+    if (mesh->skin_deformers.count > 0)
+        for (const ufbx_skin_cluster *cluster : mesh->skin_deformers.data[0]->clusters)
+            if (const auto bone = m_bones.constFind(cluster->bone_node); bone != m_bones.cend()) {
+                const ufbx_matrix back = ufbx_matrix_invert(&node->geometry_to_node);
+                const Place held = bone->bound * placeOf(ufbx_matrix_mul(&cluster->geometry_to_bone, &back));
+                if (held.isWithinReach() && std::abs(volumeOf(held)) > 1e-30)
+                    stands = held;
+                break;
+            }
+    const Place at = enlarged(stands, 1 / m_inShapes);
     Place inner = enlarged(placeOf(node->geometry_to_node), m_inShapes);
     for (double &part : inner.at)
         part *= m_inShapes;
@@ -486,10 +748,13 @@ bool Reader::addMesh(const ufbx_node *node, int above) {
     SceneObject object;
     QVector<const ufbx_material *> worn;
     QVector<int> ofFaces;
-    if (!readMesh(node, inner, &object.mesh, &worn, &ofFaces))
+    std::vector<int> vertexAt;
+    if (!readMesh(node, inner, &object.mesh, &worn, &ofFaces, &vertexAt))
         return false;
     if (object.mesh.isEmpty())
         return true;
+    if (!takeShapes(mesh, inner, vertexAt, &object) || !takeSkin(mesh, vertexAt, &object))
+        return false;
 
     QString name = nameOf(node->name);
     if (name.isEmpty())
@@ -942,11 +1207,19 @@ QStringList Reader::leftOut() const {
     if (m_left.subdivision)
         out << "Subdivision was left out; shapes are as they are without it.";
     if (m_left.skins)
-        out << "Bones and skins were left out; skinned meshes stand unbent.";
+        out << "Some skins, without bones or over another, were left out.";
     if (m_left.morphs)
-        out << "Blend shapes were left out; shapes are as they are without them.";
+        out << "Some blend shapes were left out, as there were too many.";
+    if (m_left.between)
+        out << "Blend shapes with others on the way to them go straight there.";
+    if (m_left.caches)
+        out << "Shapes kept frame by frame in other files were left out.";
+    if (!m_left.clips.isEmpty())
+        out << QString("The file has several animations, and a scene has one: \"%1\" came in, and these were left out: %2.").arg(m_left.clip, m_left.clips.join(", "));
     if (m_left.animation)
-        out << "Animation was left out; everything stands where the file has it at rest.";
+        out << "Animation of anything but places, turns, sizes and shapes was left out.";
+    if (m_left.longMotion)
+        out << "The animation is longer than Omablend takes, and was cut off.";
     if (m_left.levels)
         out << "Only the first level of detail was brought in.";
     if (m_left.groups)
@@ -976,6 +1249,8 @@ ObjImport readFbx(const QString &path, qint64 limit) {
         result.objects = reader.objects;
         result.droppedFaces = reader.droppedFaces;
         result.images = reader.images.images;
+        result.keyed = reader.timing.has_value();
+        result.timing = reader.timing.value_or(Timing());
         result.leftOut = reader.leftOut();
     } else {
         result.error = {reader.error.kind, QStringList{result.file} + reader.error.args};
