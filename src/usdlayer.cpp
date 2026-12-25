@@ -129,7 +129,7 @@ private:
         bool isSet; // The braces of a variantSet, whose statements are variants.
         QByteArray set;
     };
-    QByteArray m_bytes;
+    const QByteArray m_bytes; // So that looking at a letter never asks whether to copy them all.
     qsizetype m_size, m_at = 0, m_end = 0;
     std::vector<Open> m_open;
 };
@@ -180,9 +180,12 @@ bool TextLayer::string(QByteArray *out) {
         if (c == '\n' && !triple)
             return broken();
         if (c != '\\' || m_at + 1 >= m_end) {
+            // As many as there are up to one that means something.
+            const qsizetype from = m_at++;
+            while (m_at < m_end && m_bytes[m_at] != quote && m_bytes[m_at] != '\\' && m_bytes[m_at] != '\n')
+                ++m_at;
             if (out)
-                *out += c;
-            ++m_at;
+                out->append(m_bytes.constData() + from, m_at - from);
             continue;
         }
         const char escaped = m_bytes[m_at + 1];
@@ -337,7 +340,7 @@ bool TextLayer::arcs(const QByteArray &edit, UsdListEdit<UsdArc> *out) {
         if (!offsets(&arc.offset, &arc.scale))
             return false;
         items << arc;
-        return meter->takeWork(1) || refuseLimit();
+        return meter->takeWork(UsdMeter::arc) || refuseLimit();
     };
     skip();
     if (peek() == '[') {
@@ -353,6 +356,9 @@ bool TextLayer::arcs(const QByteArray &edit, UsdListEdit<UsdArc> *out) {
     } else if (!one()) {
         return false;
     }
+    // Said again and again, each time joined to all there was.
+    if (!meter->takeWork(out->items.size() / 8))
+        return refuseLimit();
     put(edit, items, out);
     return true;
 }
@@ -367,7 +373,7 @@ bool TextLayer::paths(const QByteArray &edit, UsdListEdit<QByteArray> *out) {
             if (!path(&one))
                 return false;
             items << one;
-            if (!meter->takeValues(1))
+            if (!meter->takeValues(UsdMeter::target))
                 return refuseLimit();
             take(',');
         }
@@ -379,7 +385,11 @@ bool TextLayer::paths(const QByteArray &edit, UsdListEdit<QByteArray> *out) {
         if (!path(&one))
             return false;
         items << one;
+        if (!meter->takeValues(UsdMeter::target))
+            return refuseLimit();
     }
+    if (!meter->takeWork(out->items.size() / 8))
+        return refuseLimit();
     put(edit, items, out);
     return true;
 }
@@ -391,7 +401,7 @@ bool TextLayer::layers() {
         UsdSubLayer one;
         if (!asset(&one.file) || !offsets(&one.offset, &one.scale))
             return false;
-        if (!meter->takeWork(1))
+        if (!meter->takeWork(UsdMeter::arc))
             return refuseLimit();
         subLayers << one;
         take(',');
@@ -421,6 +431,8 @@ bool TextLayer::choices(QHash<QByteArray, QByteArray> *out) {
             }
             if (!take('=') || !string(&choice))
                 return broken();
+            if (!meter->takeWork(UsdMeter::arc))
+                return refuseLimit();
             out->insert(set, choice);
         }
     }
@@ -553,6 +565,8 @@ bool TextLayer::property(int spec, const QByteArray &edit, QByteArray first) {
             UsdListEdit<QByteArray> named;
             if (!paths(listEdit, &named))
                 return false;
+            if (!meter->takeWork(property.targets.size() / 8))
+                return refuseLimit();
             property.hasTargets = true;
             property.targets = listEdit == "append" || listEdit == "add" ? property.targets + named.items : named.items + (listEdit.isEmpty() ? QVector<QByteArray>() : property.targets);
         } else if (part == "timeSamples") {
@@ -579,6 +593,8 @@ bool TextLayer::statement() {
         const int variant = addSpec(open.spec, choice, true);
         if (variant < 0)
             return false;
+        if (!meter->takeWork(specs[size_t(open.spec)].variants.size() / 8))
+            return refuseLimit();
         for (auto &[name, all] : specs[size_t(open.spec)].variants)
             if (name == open.set)
                 all.insert(choice, variant);
@@ -615,6 +631,8 @@ bool TextLayer::statement() {
         if (!string(&set) || !take('=') || !take('{'))
             return broken();
         auto &variants = specs[size_t(open.spec)].variants;
+        if (!meter->takeWork(1 + variants.size() / 8))
+            return refuseLimit();
         if (std::none_of(variants.cbegin(), variants.cend(), [&](const auto &one) { return one.first == set; }))
             variants << qMakePair(set, QHash<QByteArray, int>());
         m_open.push_back({open.spec, true, set});
@@ -659,9 +677,14 @@ bool TextLayer::read(const UsdRaw &raw, const QByteArray &type, UsdValue *out) {
     *out = UsdValue();
     if (!raw.given)
         return true;
+    // Something a thousand prims share is read for each of them, and one word
+    // may be as long as the file.
+    const int width = usdWidth(type);
+    const bool words = width == 0;
+    if (!meter->takeValues(qint64(raw.end - raw.at) / (words ? 8 : 16)))
+        return refuseLimit();
     m_at = qsizetype(raw.at), m_end = qsizetype(raw.end);
-    out->width = std::max(1, usdWidth(type));
-    const bool words = usdWidth(type) == 0;
+    out->width = std::max(1, width);
     skip();
     if (peek() == 'N' && word() == "None") {
         out->blocked = true;
@@ -678,7 +701,7 @@ bool TextLayer::read(const UsdRaw &raw, const QByteArray &type, UsdValue *out) {
             ++m_at;
             continue;
         }
-        if (!meter->takeValues(1))
+        if (!meter->takeValues(words ? UsdMeter::word : 1))
             return refuseLimit();
         if (words) {
             QByteArray one;
@@ -711,6 +734,8 @@ bool TextLayer::readSamples(const UsdRaw &raw, QVector<double> *times, QVector<U
     values->clear();
     if (!raw.given)
         return true;
+    if (!meter->takeValues(qint64(raw.end - raw.at) / 16))
+        return refuseLimit();
     m_at = qsizetype(raw.at), m_end = qsizetype(raw.end);
     if (!take('{'))
         return broken();
@@ -719,7 +744,7 @@ bool TextLayer::readSamples(const UsdRaw &raw, QVector<double> *times, QVector<U
         UsdRaw value;
         if (!number(&time) || !take(':') || !pass(&value))
             return broken();
-        if (!meter->takeValues(1))
+        if (!meter->takeValues(4))
             return refuseLimit();
         *times << time;
         *values << value;

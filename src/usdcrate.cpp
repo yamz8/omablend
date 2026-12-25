@@ -18,6 +18,7 @@
 namespace {
 constexpr quint64 maxTokenBytes = 256ull * 1024 * 1024;
 constexpr quint64 maxTableEntries = 16 * 1000 * 1000;
+constexpr quint64 maxTokens = 4 * 1000 * 1000;
 
 template <typename T> T little(const char *at) { return qFromLittleEndian<T>(at); }
 
@@ -100,8 +101,8 @@ QByteArray unpack(const char *data, qint64 size, qint64 room) {
 
 // Whole numbers packed as differences: the commonest of those, two bits for
 // each that say how large it is, and then those that aren't the commonest.
-template <typename Whole, typename Half, typename Quarter>
-bool unpackWhole(const QByteArray &bytes, qint64 count, QVector<Whole> *out) {
+template <typename Whole, typename Half, typename Quarter, typename Out>
+bool unpackWhole(const QByteArray &bytes, qint64 count, QVector<Out> *out) {
     const qint64 codes = (count + 3) / 4;
     if (bytes.size() < qint64(sizeof(Whole)) + codes)
         return false;
@@ -125,7 +126,7 @@ bool unpackWhole(const QByteArray &bytes, qint64 count, QVector<Whole> *out) {
             step = little<Whole>(value);
         value += wide;
         sum += Unsigned(step);
-        (*out)[i] = Whole(sum);
+        (*out)[i] = Out(Whole(sum));
     }
     return true;
 }
@@ -296,7 +297,8 @@ bool CrateLayer::section(const char *name, Cursor *out) const {
 bool CrateLayer::packed(Cursor *at, quint64 count, QVector<qint32> *out) {
     out->clear();
     const quint64 size = at->next<quint64>();
-    if (count > maxTableEntries || !at->has(size))
+    // A package may hold any number of files, and each of them has these.
+    if (count > maxTableEntries || !at->has(size) || !meter->takeValues(qint64(count)))
         return false;
     if (count == 0) {
         at->at += size;
@@ -314,6 +316,10 @@ bool CrateLayer::loadTokens() {
     const quint64 count = at.next<quint64>(), size = at.next<quint64>(), small = at.next<quint64>();
     if (!at.has(small) || count > maxTableEntries || size > maxTokenBytes || count > size)
         return broken();
+    if (count > maxTokens)
+        return refuse(QString("it has more than %1 names, more than Omablend imports.").arg(maxTokens));
+    if (!meter->takeValues(qint64(count) * UsdMeter::word + qint64(size) / 8))
+        return refuseLimit();
     const QByteArray text = unpack(at.data + at.at, qint64(small), qint64(size));
     if (quint64(text.size()) != size || (size > 0 && !text.endsWith('\0')))
         return broken();
@@ -343,7 +349,7 @@ bool CrateLayer::loadFields() {
         return broken();
     const quint64 count = at.next<quint64>();
     if (!packed(&at, count, &m_fieldNames))
-        return broken();
+        return stopped();
     const quint64 size = at.next<quint64>();
     if (!at.has(size))
         return broken();
@@ -357,7 +363,7 @@ bool CrateLayer::loadFields() {
     }
     if (!section("FIELDSETS", &at))
         return broken();
-    return packed(&at, at.next<quint64>(), &m_fieldSets) || broken();
+    return packed(&at, at.next<quint64>(), &m_fieldSets) || stopped();
 }
 
 // The paths make a tree, written from the top down: beside each is how far on
@@ -374,7 +380,7 @@ bool CrateLayer::loadPaths() {
     if (all > maxTableEntries || count > all || all > count + 1)
         return broken();
     if (!packed(&at, count, &places) || !packed(&at, count, &names) || !packed(&at, count, &jumps))
-        return broken();
+        return stopped();
     if (!meter->takeProperties(qint64(count)))
         return refuseLimit();
     m_paths.resize(size_t(all));
@@ -440,7 +446,11 @@ QByteArray CrateLayer::pathText(quint32 at) const {
 // The path something names, by its number. A small file can name one long path
 // any number of times, and each is written out, so its length counts.
 bool CrateLayer::path(Cursor *at, QByteArray *out) {
-    *out = pathText(at->next<quint32>());
+    const quint32 which = at->next<quint32>();
+    // The variants it is in are steps, though they leave nothing in it.
+    if (which < m_paths.size() && !meter->takeWork(m_paths[which].depth / 32))
+        return false;
+    *out = pathText(which);
     return at->ok && meter->takeWork(out->size() / 32);
 }
 
@@ -471,7 +481,7 @@ bool CrateLayer::words(Rep rep, QVector<QByteArray> *out) {
     const bool list = rep.type() == TokenVector || rep.type() == StringVector;
     if (!list && !rep.isArray()) {
         *out << wordOf(rep);
-        return true;
+        return meter->takeValues(UsdMeter::word + out->first().size() / 16) || refuseLimit();
     }
     if (rep.payload() == 0)
         return true;
@@ -479,7 +489,7 @@ bool CrateLayer::words(Rep rep, QVector<QByteArray> *out) {
     const quint64 count = list ? at.next<quint64>() : countAt(&at);
     if (count > maxTableEntries || !at.has(count * 4))
         return broken();
-    if (!meter->takeValues(qint64(count)))
+    if (!meter->takeValues(qint64(count) * UsdMeter::word))
         return refuseLimit();
     const bool tokens = rep.type() == Token || rep.type() == TokenVector;
     out->reserve(qsizetype(count));
@@ -507,7 +517,7 @@ bool CrateLayer::edit(Rep rep, UsdListEdit<Item> *out, const One &one) {
         // Each is 4 bytes at the least.
         if (count > maxTableEntries || !at.has(count * 4))
             return broken();
-        if (!meter->takeWork(qint64(count)))
+        if (!meter->takeWork(qint64(count) * (std::is_same_v<Item, UsdArc> ? UsdMeter::arc : 1)))
             return refuseLimit();
         for (quint64 n = 0; n < count; ++n) {
             Item item;
@@ -541,7 +551,7 @@ bool CrateLayer::arc(Cursor *at, bool isPayload, UsdArc *out) {
         at->next<quint32>();
         const quint64 start = at->at;
         const qint64 on = at->next<qint64>();
-        if (on < 8 || !at->ok || quint64(on) + 8 > at->end - start)
+        if (on < 8 || !at->ok || quint64(on) + 8 > at->end - start || !meter->takeWork(1))
             return false;
         at->at = start + quint64(on) + 8;
     }
@@ -684,7 +694,7 @@ bool CrateLayer::loadSpecs() {
     const quint64 count = at.next<quint64>();
     QVector<qint32> paths, sets, kinds;
     if (!packed(&at, count, &paths) || !packed(&at, count, &sets) || !packed(&at, count, &kinds))
-        return broken();
+        return stopped();
     // What each path is a prim or variant of. The spec of a path may come
     // before that of the one it is in, so those go by how deep they are.
     std::vector<int> specOf(m_paths.size(), -1), order;
@@ -840,21 +850,12 @@ bool CrateLayer::ownNumbers(Rep rep, UsdValue *out) {
                     return false;
                 const QByteArray bytes = unpack(at.data + at.at, qint64(small), std::min(packedRoom(qint64(count), wide ? 8 : 4), qint64(small) * 255));
                 at.at += small;
-                into->resize(qsizetype(count));
                 if (wide) {
-                    QVector<qint64> read;
-                    if (!unpackWhole<qint64, qint32, qint16>(bytes, qint64(count), &read))
-                        return false;
-                    for (quint64 i = 0; i < count; ++i)
-                        (*into)[i] = isUnsigned ? double(quint64(read[i])) : double(read[i]);
-                } else {
-                    QVector<qint32> read;
-                    if (!unpackWhole<qint32, qint16, qint8>(bytes, qint64(count), &read))
-                        return false;
-                    for (quint64 i = 0; i < count; ++i)
-                        (*into)[i] = isUnsigned ? double(quint32(read[i])) : double(read[i]);
+                    return isUnsigned ? unpackWhole<quint64, qint32, qint16>(bytes, qint64(count), into)
+                                      : unpackWhole<qint64, qint32, qint16>(bytes, qint64(count), into);
                 }
-                return true;
+                return isUnsigned ? unpackWhole<quint32, qint16, qint8>(bytes, qint64(count), into)
+                                  : unpackWhole<qint32, qint16, qint8>(bytes, qint64(count), into);
             };
             if (shape.part == Int || shape.part == UInt || shape.part == Int64 || shape.part == UInt64) {
                 if (!whole(size == 8, shape.part == UInt || shape.part == UInt64, &out->numbers))
@@ -958,7 +959,7 @@ bool CrateLayer::readSamples(const UsdRaw &raw, QVector<double> *times, QVector<
     const quint64 count = at.next<quint64>();
     if (count != quint64(read.numbers.size()) || !at.has(count * 8))
         return broken();
-    if (!meter->takeValues(qint64(count)))
+    if (!meter->takeValues(qint64(count) * 4))
         return refuseLimit();
     *times = read.numbers;
     for (quint64 i = 0; i < count; ++i)

@@ -69,7 +69,8 @@ public:
     QByteArray interpolationOf(int prim, const QByteArray &name) const;
     int elementSizeOf(int prim, const QByteArray &name) const;
     bool isSpline(int prim, const QByteArray &name) const;
-    QVector<QByteArray> propertiesOf(int prim) const;
+    // Empty past a limit, with error said, and so is targets().
+    QVector<QByteArray> propertiesOf(int prim);
     // The value when nothing moves: the one said without a time, or the first
     // of those with one. Empty when there is none, false when it is broken.
     bool value(int prim, const QByteArray &name, UsdValue *out);
@@ -86,7 +87,7 @@ public:
     bool sampleAt(const Samples &samples, qsizetype at, UsdValue *out);
     // What a relationship or a connection names, each a prim and, after a dot,
     // a property.
-    QVector<QByteArray> targets(int prim, const QByteArray &name) const;
+    QVector<QByteArray> targets(int prim, const QByteArray &name);
 
     // The bytes of the file an asset names, seen from the layer that says so.
     // False with why, a clause.
@@ -141,6 +142,11 @@ private:
     }
     bool spend(qint64 count) { return m_meter.takeWork(count) || refuse(m_meter.exceeded); }
     void miss(const QByteArray &what, const QString &why);
+    // The path a layer has a prim at, which is put together each time.
+    QByteArray layerPath(const Source &source) {
+        const QByteArray path = m_layers[size_t(source.layer)].layer->pathOf(source.spec);
+        return spend(path.size() / 64) ? path : QByteArray("/");
+    }
 
     bool resolve(const Place &from, const QByteArray &asset, Place *out, QString *why);
     bool bytesOf(const Place &place, QByteArray *out, QString *why);
@@ -150,7 +156,10 @@ private:
     int stackOf(int layer);
 
     const UsdProperty *property(int prim, const QByteArray &name, What what, const Source **from = nullptr) const;
-    QByteArray mapped(const Source &source, QByteArray path) const;
+    QByteArray mapped(const Source &source, const QByteArray &from, QByteArray path) const;
+    // readSamples() of the property's layer, kept for when it is asked for
+    // again, as it is for its value at rest and then for how it moves.
+    bool samplesOf(UsdLayer &layer, const UsdProperty &property);
     double timeOf(const Source &source, double time) const;
     double speedOf(int layer) const;
 
@@ -176,4 +185,9 @@ private:
     QHash<QPair<int, QByteArray>, std::shared_ptr<std::vector<Source>>> m_composed;
     QSet<QPair<int, QByteArray>> m_composing;
     int m_groups = 0;
+    const UsdProperty *m_sampled = nullptr; // Layers don't change once read.
+    QVector<double> m_times;
+    QVector<UsdRaw> m_raws;
+    int m_listed = -1; // The prim whose properties were listed last.
+    QVector<QByteArray> m_list;
 };
