@@ -588,7 +588,8 @@ private slots:
         QVERIFY(!w.item("toolGrab")->isVisible() && !w.item("toolAdd")->isVisible() && !w.item("toolBrush_draw")->isVisible());
         auto *bar = w.item("toolbar");
         const auto fits = [&] {
-            for (QQuickItem *one : bar->property("buttons").value<QList<QObject *>>().isEmpty() ? QList<QQuickItem *>{w.item("toolSculpt"), w.item("toolView_material")} : QList<QQuickItem *>()) {
+            // The last there is: "traced" is only there where this build can trace.
+            for (QQuickItem *one : {w.item("toolMenu"), w.item("toolSculpt"), w.item("toolView_traced") ? w.item("toolView_traced") : w.item("toolView_material")}) {
                 const QRectF at = one->mapRectToItem(bar, QRectF(0, 0, one->width(), one->height()));
                 if (at.left() < 0 || at.right() > bar->width())
                     return false;
@@ -596,6 +597,11 @@ private slots:
             return true;
         };
         QVERIFY(fits());
+        w.backend.setSculpting(false);
+        QTRY_VERIFY(w.item("toolGrab")->isVisible());
+        QTRY_VERIFY(fits());
+        w.backend.setSculpting(true);
+        QTRY_VERIFY(w.item("toolBrush")->isVisible());
         w.click(w.item("toolBrush"));
         auto *menu = w.window->findChild<QObject *>("brushMenu");
         QTRY_VERIFY(menu->property("opened").toBool());
@@ -688,13 +694,19 @@ private slots:
             tool.setScene(&backend);
             QElapsedTimer timer;
             timer.start();
+            // How long of a move goes to what follows the stroke, for the card.
+            double following = 0;
+            qint64 told = 0;
             backend.setSculpting(true);
             const double sorted = double(timer.nsecsElapsed()) / 1e6;
             timer.restart();
             MeshGeometry shown;
             shown.setInBlocks(true);
             shown.setShading("smooth");
+            QElapsedTimer drawing;
+            connect(&tool, &SculptTool::shifted, this, [&](const std::vector<int> &vertices) { told += qint64(vertices.size()), drawing.start(); });
             shown.setBrushes(&tool);
+            connect(&tool, &SculptTool::shifted, this, [&] { following += double(drawing.nsecsElapsed()) / 1e6; });
             shown.setMesh(QVariant::fromValue(stored(backend, id).mesh));
             qInfo("%lld faces: sorted in %.0f ms and first drawn in %.0f", static_cast<long long>(stored(backend, id).mesh.faces.size()), sorted, double(timer.nsecsElapsed()) / 1e6);
             for (const QString &brush : tool.brushes()) {
@@ -703,6 +715,7 @@ private slots:
                 QVERIFY(tool.press({520, 400}));
                 const double first = double(timer.nsecsElapsed()) / 1e6;
                 std::vector<double> moves;
+                following = 0, told = 0;
                 for (int i = 1; i <= 40; ++i) {
                     timer.restart();
                     tool.move({520.0 + 5 * i, 400.0 + 30 * std::sin(i * 0.2)});
@@ -714,7 +727,7 @@ private slots:
                 shown.setMesh(QVariant::fromValue(stored(backend, id).mesh));
                 const double last = double(timer.nsecsElapsed()) / 1e6;
                 std::sort(moves.begin(), moves.end());
-                qInfo("  %-8s press %5.1f  a move %5.1f, worst %5.1f  release %6.1f ms", qPrintable(brush), first, moves[moves.size() / 2], moves.back(), last);
+                qInfo("  %-8s press %5.1f  a move %5.1f, worst %5.1f, of it for the card %5.1f, %5lld points  release %6.1f ms", qPrintable(brush), first, moves[moves.size() / 2], moves.back(), following / 40, static_cast<long long>(told / 40), last);
                 if (count == rows.first())
                     QVERIFY2(moves[moves.size() / 2] < 60 * slower, qPrintable(brush));
             }

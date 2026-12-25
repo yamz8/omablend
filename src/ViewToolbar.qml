@@ -85,7 +85,9 @@ Rectangle {
         signal pressedHere()
 
         focusPolicy: Qt.TabFocus
-        implicitWidth: 28
+        // A little narrower where the window is at its smallest, or the last
+        // would lie over the panel.
+        implicitWidth: bar.width < 400 ? 25 : 28
         implicitHeight: 26
         Layout.alignment: Qt.AlignVCenter
         leftPadding: 0
