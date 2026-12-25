@@ -17,6 +17,7 @@
 #include "sceneops.h"
 #include "shapekeys.h"
 #include "shownscene.h"
+#include "skin.h"
 
 // The operations that let things fall (see physics.h): simulate, whose result is
 // ordinary keys, drape, whose result is the cloth's own mesh, and cloth, whose
@@ -830,6 +831,10 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         for (int one : std::as_const(over))
             surfaces.push_back(surfaceOf(shown[run.rowOf(one)], objectTransform(shown[run.rowOf(one)])));
         const physics::Settled settled = physics::settle(made.cloth, surfaces, {0, -9.81, 0}, 12);
+        if (settled.lost) {
+            *error = QString("%1 was thrown about so fast that it can't be followed: begin with it clear of everything").arg(nameOf(object));
+            return false;
+        }
         float bottom = 1e30f, top = -1e30f;
         for (int i = 0; i < mesh.vertices.size(); ++i) {
             const QVector3D p = fromVec(settled.points[size_t(i)]);
@@ -922,13 +927,15 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             }
         }
         const QMatrix4x4 held = objectTransform(shown[run.rowOf(holder)]).inverted();
-        const QVector<bool> animated = animatedRows(stored);
+        // A mesh that follows bones bends though it has no keys and never moves as an object.
+        const QVector<bool> animated = animatedRows(stored), bent = bentRows(stored, animated);
         std::vector<std::vector<physics::Vec>> surfaces;
         physics::Flow flow;
         const QVector<SceneObject> later[2]{shownScene(stored, (from + to) / 2), shownScene(stored, to)};
         for (int one : std::as_const(over)) {
             const int other = run.rowOf(one);
             surfaces.push_back(surfaceOf(shown[other], objectTransform(shown[other])));
+            flow.bends = flow.bends || bent[other];
             for (const QVector<SceneObject> &then : later)
                 flow.bends = flow.bends || (animated[other] && evaluatedMesh(then[other]).vertices != evaluatedMesh(shown[other]).vertices);
         }
@@ -944,7 +951,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             const QVector<SceneObject> now = shownScene(stored, from + frame);
             for (size_t i = 0; i < surfaces.size(); ++i) {
                 const int other = run.rowOf(over[int(i)]);
-                if (!animated[other])
+                if (!animated[other] && !bent[other])
                     continue;
                 std::vector<physics::Vec> moved = surfaceOf(now[other], objectTransform(now[other]));
                 if (moved.size() != surfaces[i].size())
@@ -988,6 +995,10 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         const physics::Flowed flowed = physics::flow(made.cloth, surfaces, {0, -9.81, 0}, flow);
         if (!trouble.isEmpty()) {
             *error = trouble;
+            return false;
+        }
+        if (flowed.lost) {
+            *error = QString("%1 was thrown about so fast by frame %2 that it can't be followed: begin with it clear of everything, and look whether its pins go through what it hits").arg(nameOf(object)).arg(from + flowed.lostAt);
             return false;
         }
         if (object.material.shading == Shading::Auto)

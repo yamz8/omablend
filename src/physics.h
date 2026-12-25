@@ -78,6 +78,9 @@ struct Box {
 class Tree {
 public:
     void build(const std::vector<Box> &boxes);
+    // For as many boxes as before that have moved a little: the same are found near anything,
+    // in another order, and it takes a tenth of the time.
+    void refit(const std::vector<Box> &boxes);
     template <typename Found>
     void near(const Box &box, const Found &found) const {
         if (m_nodes.empty())
@@ -231,6 +234,7 @@ struct Settled {
     double stretched = 0; // How much longer its threads are than they were, all but one in a hundred: 0.02 is 2 %.
     int through = 0;      // How many of its threads go through what it lies on,
     int crossed = 0;      // and through the cloth itself.
+    bool lost = false;    // It was thrown too far or too fast to be followed, and has no points.
 };
 // Lets it fall on the surfaces, three corners a triangle, until it lies still.
 Settled settle(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, double seconds);
@@ -255,6 +259,8 @@ struct Flowed {
     int through = 0, throughAt = 0; // The most threads in something at one frame, and which.
     int crossed = 0, crossedAt = 0;
     double fastest = 0; // How fast its points move at the end, as a mean.
+    bool lost = false;  // As Settled has it, and on the way to which frame.
+    int lostAt = 0;
 };
 Flowed flow(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, const Flow &how);
 

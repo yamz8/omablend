@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <sched.h>
+#include <sys/resource.h>
 
 #include "backend.h"
 #include "physics.h"
@@ -118,6 +119,33 @@ Cloth sheet(int across, double size, double height) {
             cloth.slants.push_back({at(i + 1, j), at(i, j + 1)});
         }
     return cloth;
+}
+// A ball of small faces, so that what slides over it goes over many between two looks.
+std::vector<Vec> fineBall(const Vec &middle, double radius, int around) {
+    const auto at = [&](int i, int j) {
+        const double a = 2 * M_PI * (i % around) / around, b = M_PI * j / around;
+        return middle + Vec{std::sin(b) * std::cos(a), std::cos(b), std::sin(b) * std::sin(a)} * radius;
+    };
+    std::vector<Vec> corners;
+    for (int i = 0; i < around; ++i)
+        for (int j = 0; j < around; ++j)
+            for (const auto &[di, dj] : std::initializer_list<std::pair<int, int>>{{0, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}, {1, 1}})
+                corners.push_back(at(i + di, j + dj));
+    return corners;
+}
+// Something with one outline all along x, given round so that its inside is on the left.
+std::vector<Vec> prism(const std::vector<std::array<double, 2>> &outline, const std::vector<std::array<int, 3>> &ends, double from, double to) {
+    const auto at = [&](double x, size_t i) { return Vec{x, outline[i][1], outline[i][0]}; };
+    std::vector<Vec> corners;
+    for (size_t i = 0; i < outline.size(); ++i) {
+        const size_t j = (i + 1) % outline.size();
+        for (const Vec &c : {at(from, i), at(from, j), at(to, j), at(from, i), at(to, j), at(to, i)})
+            corners.push_back(c);
+    }
+    for (const auto &t : ends)
+        for (const Vec &c : {at(from, size_t(t[2])), at(from, size_t(t[1])), at(from, size_t(t[0])), at(to, size_t(t[0])), at(to, size_t(t[1])), at(to, size_t(t[2]))})
+            corners.push_back(c);
+    return corners;
 }
 std::vector<Vec> surfaceOfBox(const Vec &half) {
     std::vector<Vec> corners;
@@ -538,6 +566,123 @@ private slots:
                 QVERIFY((last[i] - first[i]).length() > 0.3f);
             }
         QVERIFY(held > 8);
+    }
+
+    // A body that only its bones move is no object that moves, and pushes the cloth all the same.
+    void whatBonesBendPushesCloth() {
+        Backend backend;
+        const QJsonObject said = flowed(apply(backend, R"([{'op': 'scene', 'first': 1, 'last': 30},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Fist', 'position': [-0.5, 1.4, 0], 'scale': 0.4},
+            {'op': 'add', 'kind': 'bone', 'name': 'Arm', 'position': [-0.5, 1.2, 0], 'length': 0.4},
+            {'op': 'skin', 'object': 'Fist', 'root': 'Arm'},
+            {'op': 'key', 'object': 'Arm', 'channel': 'position', 'frame': 1, 'value': [-0.5, 1.2, 0]},
+            {'op': 'key', 'object': 'Arm', 'channel': 'position', 'frame': 24, 'value': [0.2, 1.2, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Curtain', 'position': [0, 1.5, 0], 'rotation': [90, 90, 0]},
+            {'op': 'cloth', 'object': 'Curtain', 'detail': 14, 'pins': [[[0, 2, -0.5], [0, 2, 0.5]]]}])"));
+        QVERIFY2(!said.isEmpty() && !said.contains("throughOthers"), QJsonDocument(said).toJson().constData());
+        float pushed = 0;
+        for (const QVector3D &p : pointsAt(backend, "Curtain", 30)) {
+            QVERIFY((p - QVector3D(0.2f, 1.4f, 0)).length() > 0.195f);
+            pushed = std::max(pushed, p.x());
+        }
+        QVERIFY2(pushed > 0.35f, qPrintable(QString::number(pushed)));
+    }
+
+    // What was beside a small face when the cloth last looked round is over it a few steps
+    // later, and must not go in there.
+    void aFastBallOfSmallFacesStaysOutOfCloth() {
+        Cloth cloth = sheet(30, 1, 0.3);
+        cloth.thickness = 0.003;
+        for (int i = 0; i <= 30; ++i)
+            cloth.pinned.push_back(i);
+        const std::vector<Vec> pins(cloth.points.begin(), cloth.points.begin() + 31);
+        const auto middle = [](int frame) { return Vec{0.1 * frame, 0.25 * frame, 0.03 * frame}; };
+        Flow how;
+        how.frames = 3;
+        how.at = [&](int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *pinned) {
+            *surfaces = {fineBall(middle(frame), 0.2, 90)};
+            *pinned = pins;
+        };
+        int inside = 0;
+        how.done = [&](int frame, const std::vector<Vec> &points) {
+            for (const Vec &p : points)
+                inside += length(p - middle(frame)) < 0.199;
+            return true;
+        };
+        const Flowed done = flow(cloth, {fineBall({}, 0.2, 90)}, {0, -9.81, 0}, how);
+        QVERIFY2(!inside && !done.lost, qPrintable(QString("%1 points inside").arg(inside)));
+    }
+
+    // In the hollow of a fold what goes in is over neither side, as in an armpit.
+    void clothThrownIntoAFoldStaysOut() {
+        // A trough, 45 degrees to both sides.
+        const std::vector<std::array<double, 2>> outline{{0, 0}, {1, 1}, {1, -1}, {-1, -1}, {-1, 1}};
+        const std::vector<Vec> trough = prism(outline, {{0, 1, 2}, {0, 2, 3}, {0, 3, 4}}, -1, 1);
+        Cloth cloth = sheet(10, 0.3, 0.5);
+        cloth.thickness = 0.003;
+        Flow how;
+        how.frames = 24;
+        how.at = [&](int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *) {
+            // It comes up at ten units a second to meet the cloth, and stops.
+            *surfaces = {trough};
+            for (Vec &p : surfaces->front())
+                p.y += std::min(frame, 3) * 0.4;
+        };
+        double deepest = 0;
+        how.done = [&](int frame, const std::vector<Vec> &points) {
+            for (const Vec &p : points)
+                deepest = std::max(deepest, std::min(frame, 3) * 0.4 + std::abs(p.z) - p.y);
+            return true;
+        };
+        flow(cloth, {trough}, {0, -9.81, 0}, how);
+        QVERIFY2(deepest < 0.001, qPrintable(QString::number(deepest)));
+    }
+
+    // One corner that goes fast must not have all of the cloth looked at against all of
+    // the body: that took gigabytes, and the machine with it.
+    void aFastCornerTakesLittleMemory() {
+        const auto most = [] {
+            rusage used{};
+            getrusage(RUSAGE_SELF, &used);
+            return used.ru_maxrss / 1024;
+        };
+        const std::vector<Vec> body = fineBall({}, 0.4, 80);
+        Cloth cloth = sheet(36, 1.2, 0.45);
+        cloth.pinned = {0};
+        Flow how;
+        how.frames = 3;
+        how.at = [&](int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *pinned) {
+            *surfaces = {body};
+            // Out and back, thirty units a second.
+            pinned->push_back(cloth.points[0] + Vec{0, frame % 2 ? 1.25 : 0, 0});
+        };
+        int frames = 0;
+        how.done = [&](int, const std::vector<Vec> &) { return ++frames < 9; };
+        const long before = most();
+        const Flowed done = flow(cloth, {body}, {0, -9.81, 0}, how);
+        QVERIFY2(most() - before < 300, qPrintable(QString("%1 MB").arg(most() - before)));
+        QVERIFY(!done.lost);
+        QCOMPARE(frames, 4);
+    }
+
+    // Nor may cloth that is torn apart by its pins: that is told, and what it took given back.
+    void clothThrownTooFastIsToldNotFollowed() {
+        const std::vector<Vec> body = fineBall({}, 0.4, 80);
+        Cloth cloth = sheet(36, 1.2, 0.45);
+        for (int i = 0; i < int(cloth.points.size()); i += 2)
+            cloth.pinned.push_back(i);
+        Flow how;
+        how.frames = 3;
+        how.at = [&](int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *pinned) {
+            *surfaces = {body};
+            for (int i : cloth.pinned)
+                pinned->push_back(cloth.points[size_t(i)] + Vec{(i % 4 ? 200.0 : -200.0) * frame, 0, 0});
+        };
+        int last = 0;
+        how.done = [&](int frame, const std::vector<Vec> &) { last = frame; return true; };
+        const Flowed done = flow(cloth, {body}, {0, -9.81, 0}, how);
+        QVERIFY(done.lost);
+        QCOMPARE(done.lostAt, last + 1);
     }
 
     void clothSaysWhatIsWrong() {
