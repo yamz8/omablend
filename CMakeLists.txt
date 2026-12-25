@@ -62,7 +62,8 @@ if(OMABLEND_PCH)
   target_precompile_headers(omablend_core PRIVATE
     <QtCore/QtCore> <QtGui/QtGui> <QtQuick/QtQuick> <algorithm> <cmath> <functional> <memory> <optional> <vector>)
 endif()
-target_compile_options(omablend_core PUBLIC -Wall -Wextra)
+# A new kind of something has to be seen to wherever kinds are told apart.
+target_compile_options(omablend_core PUBLIC -Wall -Wextra -Werror=switch)
 # Traced renders (pathtrace.h): Embree finds what a ray meets and Open Image
 # Denoise cleans the grain. Without them the app builds and says so.
 find_package(embree 4 CONFIG QUIET)
