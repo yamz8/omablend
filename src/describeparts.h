@@ -305,6 +305,8 @@ QJsonObject curveReport(const Curve &curve);
 int rowWith(const QVector<SceneObject> &objects, const QString &key);
 
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object);
+// What grows on it: each as the file has it, with what it comes to in words.
+QJsonArray hairJson(const SceneObject &object);
 
 void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &troubles, QJsonObject *entry);
 QJsonArray tracksJson(const QVector<Track> &tracks);

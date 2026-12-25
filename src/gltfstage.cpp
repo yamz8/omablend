@@ -91,7 +91,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
 }
 
 QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
-    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched, thinned, unshaped;
+    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, hairy, inner, attributes, switched, thinned, unshaped;
     const QVector<bool> animated = animatedRows(objects);
     const bool moving = isAnimated(objects);
     for (int row = 0; row < objects.size(); ++row) {
@@ -122,6 +122,8 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
         } else {
             if (hiddenForGood)
                 hidden << object.name;
+            if (!object.hairs.isEmpty())
+                hairy << object.name;
             PolyMesh plain;
             QVector<ShapeKey> shapes;
             QString why;
@@ -167,6 +169,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     say(unshadowed, QStringLiteral("glTF can't say that a light casts no shadow: %1."));
     say(blurred, QStringLiteral("glTF's cameras have no depth of field; focus and blur are kept for Omablend alone: %1."));
     say(hidden, QStringLiteral("Hidden objects are in the file, where nothing hides them: %1."));
+    say(hairy, QStringLiteral("glTF has no hair, so what grows on these is left out: %1."));
     say(inner, QStringLiteral("glTF has no subsurface yet; it is kept for Omablend alone: %1."));
     say(unshaped, QStringLiteral("Shapes are left out where the modifiers make other points with one than without, as a cut does: %1."));
     say(attributes, QStringLiteral("Attributes other than uv are left out: %1."));

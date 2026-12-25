@@ -248,6 +248,28 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
                 orNull(collectionPath(namesB.collections, b.collection)));
     if (!(a.modifiers == b.modifiers))
         c.field("changed the modifiers of", "modifiers", int(a.modifiers.size()), int(b.modifiers.size()));
+    if (a.hairs != b.hairs) {
+        // By name, and field by field where both have it.
+        const auto byName = [](const SceneObject &object) {
+            QMap<QString, QJsonObject> all;
+            for (const Hair &hair : object.hairs)
+                all.insert(hair.name, hairToJson(hair));
+            return all;
+        };
+        const QMap<QString, QJsonObject> hairsA = byName(a), hairsB = byName(b);
+        c.note("changed the hair of");
+        for (const QString &name : hairsA.keys() + hairsB.keys()) {
+            const QJsonObject from = hairsA.value(name), to = hairsB.value(name);
+            if (from.isEmpty() || to.isEmpty()) {
+                c.fields.insert("hair " + name, QJsonObject{{"from", from.isEmpty() ? "none" : "there"}, {"to", to.isEmpty() ? "none" : "there"}});
+                continue;
+            }
+            for (const QString &field : from.keys() + to.keys())
+                if (from.value(field) != to.value(field))
+                    c.fields.insert("hair " + name + ' ' + field, QJsonObject{{"from", from.contains(field) ? from.value(field) : QJsonValue()},
+                                                                {"to", to.contains(field) ? to.value(field) : QJsonValue()}});
+        }
+    }
     if (!(a.tracks == b.tracks)) {
         c.note("changed the animation of");
         c.fields.insert("keys", QJsonObject{{"from", keyCount(a)}, {"to", keyCount(b)}, {"channels", animationChanges(a.tracks, b.tracks)}});
@@ -495,7 +517,7 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
         entry.insert("how", QJsonArray::fromStringList(c.how));
         entry.insert("fields", c.fields);
         changed << entry;
-        for (const char *how : {"moved", "turned", "scaled", "reshaped", "changed the modifiers of", "changed the animation of"})
+        for (const char *how : {"moved", "turned", "scaled", "reshaped", "changed the modifiers of", "changed the hair of", "changed the animation of"})
             if (c.how.contains(how)) {
                 placedA << old;
                 placedB << row;

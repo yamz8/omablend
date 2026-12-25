@@ -42,6 +42,14 @@ LookBox objectBox(const SceneObject &object) {
     const QMatrix4x4 transform = objectTransform(object);
     for (const QVector3D &vertex : mesh.vertices)
         box.add(transform.map(vertex));
+    // What grows on it is seen too, or long hair would hang out of the picture.
+    for (int i = 0; i < int(object.hairs.size()); ++i)
+        if (const auto strands = hairStrands(object, i)) {
+            const QMatrix4x4 place = hairPlace(object);
+            for (int corner = 0; corner < 8; ++corner)
+                box.add(place.map(QVector3D(corner & 1 ? strands->low.x() : strands->high.x(), corner & 2 ? strands->low.y() : strands->high.y(),
+                                            corner & 4 ? strands->low.z() : strands->high.z())));
+        }
     return box;
 }
 
