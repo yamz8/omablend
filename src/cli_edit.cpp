@@ -10,10 +10,10 @@
 
 #include "backend.h"
 #include "changepicture.h"
+#include "editsave.h"
 #include "pictureregion.h"
 #include "livesession.h"
 #include "scenefile.h"
-#include "scenelock.h"
 #include "scenediff.h"
 #include "sceneops.h"
 
@@ -318,87 +318,28 @@ int editCommand(const QStringList &arguments) {
                         {{"failedAt", QJsonValue()}, {"op", QJsonValue()}});
     const QJsonArray ops = document.array();
 
-    // --out may name the scene itself, in whatever way: that is saving it over
-    // itself, with the same care for others who are changing it.
-    const bool elsewhere = parser.isSet("out") && !sameSceneFile(parser.value("out"), path);
-    const QString target = elsewhere ? parser.value("out") : path;
-    const bool write = !parser.isSet("dry-run");
-    const bool inPlace = write && !elsewhere;
-    if (inWindow && inPlace) {
-        // Long enough for the person to finish a drag or answer a dialog,
-        // and said on stderr, so whoever waits knows what for.
-        constexpr int wait = 30000;
-        const LiveAnswer answer = askWindow(path, {{"do", "edit"}, {"ops", ops}}, wait, [&] {
-            print(stderr, QString("Waiting up to %1 seconds: the person's window is %2.")
-                              .arg(wait / 1000)
-                              .arg(busyText(windowBusyWith(path))));
-        });
-        if (answer.status == LiveAnswer::NoAnswer) {
-            const QString with = windowBusyWith(path);
-            QJsonObject extra{{"file", file}};
-            if (!with.isEmpty())
-                extra.insert("busyWith", with);
-            return failWith(noAnswerText(with, wait), extra);
-        }
-        if (answer.status == LiveAnswer::Answered) {
-            if (!answer.reply.value("ok").toBool()) {
-                QJsonObject extra = answer.reply;
-                extra.remove("ok");
-                extra.remove("error");
-                return failWith(answer.reply.value("error").toString(), extra);
-            }
-            QJsonObject reply = answer.reply;
-            if (parser.isSet("picture")) {
-                Backend after;
-                if (openAsShown(&after, path))
-                    picture(&backend, &after, &reply);
-                else
-                    reply.insert("pictureError", after.error());
-            }
-            return report(reply, target, true);
-        }
-        // Closed just now: the file is what there is.
-    }
-
-    // From here to the save no other Omablend may write the scene, and it is
-    // read again if one did while the operations were coming in.
-    const SceneLock lock(target, write ? 30000 : 0);
-    if (write && !lock.held())
-        return failWith(QString("Another program has been changing %1 for 30 seconds; try again.").arg(target), {{"file", file}});
-    if (fresh && write && QFileInfo::exists(target))
-        return failWith(QString("%1 exists already; leave out --new to edit it.").arg(target), {{"file", file}});
-    if (!fresh && inPlace && (inWindow || backend.changedOnDisk()) && !backend.open(path))
-        return failWith(backend.error(), {{"file", file}});
-
-    const SceneState before = SceneState::of(backend);
     Backend old;
-    if (parser.isSet("picture"))
-        old.startFrom(backend);
-    QJsonArray results;
+    EditJob job;
+    job.path = path, job.out = parser.isSet("out") ? parser.value("out") : QString();
+    job.fresh = fresh, job.write = !parser.isSet("dry-run"), job.inWindow = inWindow;
+    job.before = [&](const Backend &scene) {
+        if (parser.isSet("picture"))
+            old.startFrom(scene);
+    };
+    QJsonObject result, extra;
     QString error;
-    int failedAt = -1;
-    if (!applyOps(backend, ops, &results, &error, &failedAt)) {
-        const QJsonValue op = failedAt >= 0 ? ops[failedAt].toObject().value("op") : QJsonValue();
-        return failWith(error, {{"failedAt", failedAt >= 0 ? QJsonValue(failedAt) : QJsonValue()},
-                                {"op", op.isString() ? op : QJsonValue()}});
+    if (!editAndSave(backend, job, ops, &result, &error, &extra))
+        return failWith(error, extra);
+    if (result.contains("saved")) {
+        if (parser.isSet("picture")) {
+            Backend after;
+            if (openAsShown(&after, path))
+                picture(&backend, &after, &result);
+            else
+                result.insert("pictureError", after.error());
+        }
+        return report(result, job.target, true);
     }
-
-    const QJsonObject changes = diffShort(diffScenes(before, SceneState::of(backend)));
-    if (const QString refused = refusedByRules(changes); !refused.isEmpty())
-        return failWith(refused, {{"file", file}, {"rules", changes.value("rules")}});
-
-    if (write && !backend.saveLocked(target))
-        return failWith(backend.error(), {{"file", QFileInfo(target).absoluteFilePath()}});
-
-    QJsonObject result{{"ok", true},
-                       {"applied", int(ops.size())},
-                       {"results", results},
-                       {"objects", backend.count()},
-                       {"changes", changes},
-                       {"warnings", QJsonArray::fromStringList(unknownFields(backend.storedObjects(), backend.extraFields())
-                                                                  + cutShort(backend.storedObjects()))}};
-    if (!backend.keptOld().isEmpty())
-        result.insert("keptOld", backend.keptOld());
     picture(&old, &backend, &result);
-    return report(result, target, write);
+    return report(result, job.target, job.write);
 }
