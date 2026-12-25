@@ -193,7 +193,7 @@ struct Command {
 QJsonArray tracksJson(const QVector<Track> &tracks) {
     QJsonArray list;
     for (const Track &track : tracks)
-        list << QJsonObject{{"channel", channelName(track.channel)},
+        list << QJsonObject{{"channel", keyedName(track.of())},
                             {"keys", int(track.keys.size())},
                             {"first", track.keys.first().frame},
                             {"last", track.keys.last().frame}};
@@ -204,7 +204,7 @@ QString tracksText(const QVector<Track> &tracks) {
     QStringList parts;
     for (const Track &track : tracks)
         parts << QString("%1 %2 (%3-%4)")
-                     .arg(channelName(track.channel))
+                     .arg(keyedName(track.of()))
                      .arg(track.keys.size())
                      .arg(track.keys.first().frame)
                      .arg(track.keys.last().frame);

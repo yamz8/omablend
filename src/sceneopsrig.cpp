@@ -75,7 +75,18 @@ bool formulaFits(const Run &run, int id, const QString &text, QString *why) {
     return why->isEmpty() && namesFit(nodesOf(run), run.rowOf(id), number.formula, why);
 }
 
-QString keyRefused(const SceneObject &object, Channel channel) {
+QString keyRefused(const SceneObject &object, const Keyed &keyed) {
+    const Channel channel = keyed.channel;
+    if (channel == Channel::Number) {
+        const auto found = object.rig.numbers.constFind(keyed.number);
+        if (found == object.rig.numbers.cend())
+            return QString("%1 has no number \"%2\" of its own%3: give it one with the number operation, or key the object that has it")
+                .arg(nameOf(object), keyed.number,
+                     object.rig.numbers.isEmpty() ? QString() : ", only " + object.rig.numbers.keys().join(", "));
+        return found->text.isEmpty() ? QString()
+                                     : QString("%1's %2 is a formula (%3), and has either that or keys: key a number it is made of, or put frame in it")
+                                           .arg(nameOf(object), keyed.number, found->text);
+    }
     if (isPlace(channel, object.rig))
         return QString("%1 follows a path, which says its %2: key along instead").arg(nameOf(object), channelName(channel));
     const QStringList drives = drivesOf(object, channel);
@@ -177,6 +188,10 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
             if (it.value().isNull() && !object.rig.numbers.contains(it.key())) {
                 *error = QString("numbers: %1 has no \"%2\" of its own").arg(nameOf(object), it.key());
                 return false;
+            } else if (!it.value().isNull() && trackFor(object.tracks, {Channel::Number, it.key()})) {
+                *error = QString("numbers: %1's %2 has keys, which say what it is: change those with {\"op\": \"key\", \"channel\": \"number.%2\"}, "
+                                 "or remove them with unkey first").arg(nameOf(object), it.key());
+                return false;
             }
     }
     // All as one change, as everything is put in its place after each.
@@ -185,7 +200,7 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
         for (auto it = given.begin(); it != given.end(); ++it) {
             if (!drives) {
                 if (it.value().isNull())
-                    one.rig.numbers.remove(it.key());
+                    one.rig.numbers.remove(it.key()), dropLostNumberKeys(&one);
                 else
                     one.rig.numbers.insert(it.key(), read.value(it.key()));
                 continue;

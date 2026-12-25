@@ -55,24 +55,24 @@ struct Retime {
 // What it did to one track, beside moving its keys.
 struct RetimeNote {
     int object = 0; // Its place in the list given.
-    Channel channel = Channel::Position;
+    Keyed channel;
     // A move under way at an edge, by its keys' frames before and after.
     int first = 0, last = 0, newFirst = 0, newLast = 0;
 };
 struct RetimeHeld {
     int object = 0;
-    Channel channel = Channel::Position;
+    Keyed channel;
     int frame = 0, until = 0;
     bool under = false; // It was half way through a move, rather than at a key.
 };
 struct RetimeRecorded {
     int object = 0;
-    Channel channel = Channel::Position;
+    Keyed channel;
     int before = 0, after = 0; // How many keys the runs had and have.
 };
 struct RetimeLost {
     int object = 0;
-    Channel channel = Channel::Position;
+    Keyed channel;
     QVector<int> frames; // Where they were.
 };
 
@@ -96,7 +96,7 @@ struct RetimeProblem {
     };
     Kind kind = None;
     int object = 0;
-    Channel channel = Channel::Position;
+    Keyed channel;
     QVector<int> frames;
 };
 

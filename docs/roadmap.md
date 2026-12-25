@@ -54,8 +54,9 @@ is one text file written whole.
    stays adjustable after it is made. Here so far: booleans that follow what
    cuts, numbers with names, formulas in any field and objects that follow a
    path, and recipes, shapes made by a graph of nodes and formulas whose
-   inputs are numbers and other objects. A recipe is worked out whole when
-   one input changes, and there is no editor for its nodes in the window.
+   inputs are numbers and other objects, with a board in the window to change
+   its nodes on, and numbers that have keys. A recipe is worked out whole when
+   one input changes.
 4. **One list of operations.** The command line, the window, the help and undo
    made from it, each change recorded with who made it. Plugins add to it.
 
