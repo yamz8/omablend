@@ -12,6 +12,13 @@ run a task on the first eight graded tasks: both programs average 99
 (`results/2026-12-25-short-guide.jsonl`). So those eight don't tell the two
 apart by score. Three harder ones have been added since, and not yet compared.
 
+One run each of the three tasks added after it (`results/2026-12-25-harder-1.jsonl`), Omablend and then Blender:
+`step-climber` 100 and 100 (280 and 389 s), `from-a-photo` 97.5 and 99.7 (2297 and 1191 s), `carved-bird`
+100 and 100 (1295 and 661 s). They don't tell the scores apart either. For the two that go by pictures the agents
+left the 3D program and wrote programs of their own to fit a scene to a picture, which Blender's does in one Python
+session. In `from-a-photo` the Blender agent saw some of the other's starting values in the list of running
+programs, and says that it used none.
+
 ```
 bench/
   tasks/<id>/task.md            what the agent is asked, word for word
