@@ -774,6 +774,7 @@ C: 'OP',53,52, 'd|X'
  {'op':'retime','from':1,'to':88,'stretch':1.2},{'op':'remove','object':'B'}])")};
         tryAll("ops", 250, samples, damagedJson, [](const QString &, const QByteArray &bytes) {
             Backend scene;
+            scene.keepNoHistory(); // As the command has it.
             QJsonArray results;
             QString error;
             int failedAt = -1;

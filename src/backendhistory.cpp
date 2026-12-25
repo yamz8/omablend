@@ -50,14 +50,12 @@ void visitMade(const SceneObject &object, const Visit &visit) {
         visitMesh(piece.mesh, visit);
 }
 
+// Whether the two hold the very same arrays. This is asked of every object at
+// every step, so it looks at no more than the lists they are in.
 bool holdsTheSame(const SceneObject &a, const SceneObject &b) {
-    QVector<const void *> of[2];
-    const SceneObject *const both[] = {&a, &b};
-    for (int i = 0; i < 2; ++i) {
-        const auto note = [&](const void *data, qint64) { of[i] << data; };
-        visitOwn(*both[i], note);
-    }
-    return a.evaluated == b.evaluated && of[0] == of[1] && (!b.evaluated || b.evaluated->holdsFor(b));
+    return a.mesh.vertices.constData() == b.mesh.vertices.constData() && a.mesh.faces.isSameAs(b.mesh.faces)
+        && a.mesh.attributes.constData() == b.mesh.attributes.constData() && a.pieces.constData() == b.pieces.constData()
+        && a.tracks.constData() == b.tracks.constData() && a.evaluated == b.evaluated && (!b.evaluated || b.evaluated->holdsFor(b));
 }
 } // namespace
 
