@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """Score a scene against one benchmark task.
 
-    score.py <task-id> <scene.omablend> [--omablend path] [--json]
+    score.py <task-id> <scene.omablend | scene.blend> [--omablend path] [--blender path] [--json]
+    score.py <task-id> <scene.omablend> --through-describe [--json]
     score.py <task-id> <scene.omablend> --describe-json <file-or-dir> [--json]
     score.py <task-id> <scene.omablend> --standin [--json]
     score.py --all-references [--standin | --omablend path] [--json]
 
-The scene is read through `omablend describe --json` (once per frame a check
-needs) and judged by the checks in bench/tasks/<task-id>/checks.json. Every
-check is a geometric fact about the scene's *parts* (the separate pieces of
+The scene, from either program, is first turned into the neutral form of
+bench/neutral.py, and judged by the checks in bench/tasks/<task-id>/checks.json
+(and measure.py beside it, for the graded tasks). Every check is a geometric fact about the scene's *parts* (the separate pieces of
 every visible object's evaluated mesh, flattened across the scene), never a
 name or an object count, so a table built from four leg objects and one built
 from a leg with two array modifiers score the same. See bench/README.md for
 the vocabulary.
+
+--through-describe reads an .omablend by `omablend describe --json` instead,
+once per frame a check needs, as every scene was read before there was a second
+arm; the graded tasks can't be judged that way.
 
 --describe-json reads saved describe output instead of running the command: a
 file, or for tasks with per-frame checks a directory of `frame-<n>.json` files
@@ -36,14 +41,14 @@ import subprocess
 import sys
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OMABLEND = os.path.normpath(os.path.join(BENCH, "..", "build", "omablend"))
+DEFAULT_OMABLEND = os.environ.get("OMABLEND") or os.path.normpath(os.path.join(BENCH, "..", "build", "omablend"))
 TOL = 0.02
 AXES = {"x": 0, "y": 1, "z": 2}
 CLIP_NEAR = 0.05  # RenderScene.qml's camera
 
 
-class SceneUnreadable(Exception):
-    pass
+sys.path.insert(0, BENCH)
+from neutral import Unreadable as SceneUnreadable  # noqa: E402
 
 
 # --- Reading the scene -------------------------------------------------------
@@ -55,6 +60,10 @@ class Describer:
         self.scene, self.omablend, self.saved, self.standin = scene, omablend, saved, standin
         self.cache = {}
         self._solid = None
+
+    def beside(self, path):
+        """A reader of the task's start scene, set up as this one is."""
+        return Describer(path, self.omablend, standin=self.standin)
 
     def solid(self):
         """The scene's visible mesh objects as one solid (bench/geometry.py), read from an OBJ export.
@@ -313,15 +322,14 @@ class Context:
         self.tol = task.get("tolerance", TOL)
         self._parts = {}
         self._claimed, self._start, self._handle = {}, None, False
+        self.measures = None
 
     def start(self, frame):
         """The task's start scene through describe, read from bench/tasks/<id>/, never from the run's copy."""
         if self._start is None:
             if "start" not in self.task:
                 raise KeyError("checks.json has no \"start\" for a check that compares with it")
-            d = self.describer
-            self._start = Describer(os.path.join(self.task["_dir"], self.task["start"]["file"]),
-                                    getattr(d, "omablend", None), standin=getattr(d, "standin", False))
+            self._start = self.describer.beside(os.path.join(self.task["_dir"], self.task["start"]["file"]))
         return self._start.get(frame)
 
     def claimed(self, frame):
@@ -650,6 +658,8 @@ def check_lights(c, ctx, frame):
 
 def camera_basis(camera):
     """Right, up and back axes of the camera in world space: Euler degrees turned about Z, then X, then Y."""
+    if "basis" in camera:
+        return camera["basis"]
     rx, ry, rz = (math.radians(a) for a in camera.get("rotation", [0, 0, 0]))
     cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
     # R = Ry * Rx * Rz, columns are the camera's local X, Y, Z in world space.
@@ -666,8 +676,11 @@ def project(camera, aspect, point):
     right, up, back = camera_basis(camera)
     d = [point[k] - camera["position"][k] for k in range(3)]
     x, y, z = (sum(a * b for a, b in zip(d, axis)) for axis in (right, up, back))
-    if -z < CLIP_NEAR:
+    if -z < camera.get("near", CLIP_NEAR):
         return None
+    if "orthoHeight" in camera:
+        half = camera["orthoHeight"] / 2
+        return x / (half * aspect), y / half
     t = math.tan(math.radians(camera.get("fieldOfView", 50)) / 2)
     return (x / -z) / (t * aspect), (y / -z) / t
 
@@ -1227,6 +1240,32 @@ MULTIPLIERS = {"unchanged"}  # checks whose result multiplies the score instead 
 
 # --- Scoring -----------------------------------------------------------------
 
+def frames_needed(task):
+    """Every frame some check reads, of the result or of the start scene."""
+    out = set(task.get("frames", []) if isinstance(task.get("frames"), list) else frames_of(task.get("frames")))
+    for c in task["checks"]:
+        for f in frames_of(c.get("frames", c.get("frame"))):
+            if f is not None:
+                out.update({f, max(1, f - c.get("shift", 0))})
+    return sorted(f for f in out if f is not None)
+
+
+def reader(task, scene, omablend=None, blender=None):
+    """Reads a finished scene of either arm through the neutral form."""
+    import neutral
+    return neutral.NeutralDescriber(os.path.abspath(scene), frames_needed(task), omablend or DEFAULT_OMABLEND, blender)
+
+
+def measure(c, ctx):
+    """A graded task's own check: a function of tasks/<id>/measure.py, giving a credit from 0 to 1 and what it measured."""
+    if ctx.measures is None:
+        import grading
+        if not hasattr(ctx.describer, "neutral"):
+            raise SceneUnreadable("a graded task is judged only through the neutral form")
+        ctx.measures = grading.load(ctx.task, ctx.describer)
+    return ctx.measures(c["fn"])
+
+
 def load_task(task_id):
     path = os.path.join(BENCH, "tasks", task_id, "checks.json")
     if not os.path.exists(path):
@@ -1254,10 +1293,10 @@ def score(task, describer):
         return 1 + max([depth_of(by_id[a], seen + (c["id"],)) for a in c.get("after", []) if a in by_id
                         and a not in seen] or [0])
     for c in sorted(task["checks"], key=lambda c: (c["type"] in MULTIPLIERS, depth_of(c))):
-        fn = CHECKS[c["type"]]
-        if c["type"] in MULTIPLIERS:
+        fn = CHECKS.get(c["type"])
+        if c["type"] in MULTIPLIERS or c.get("multiplies"):
             try:
-                value, measured = fn(c, ctx, None)
+                value, measured = measure(c, ctx) if c["type"] == "measure" else fn(c, ctx, None)
             except SceneUnreadable as e:
                 value, measured = 0.0, "the scene can't be read: %s" % e
             factor *= value
@@ -1266,6 +1305,16 @@ def score(task, describer):
             continue
         weight = c.get("weight", 1)
         total += weight
+        if c["type"] == "measure":
+            try:
+                credit, measured = measure(c, ctx)
+            except SceneUnreadable as e:
+                credit, measured = 0.0, "the scene can't be read: %s" % e
+            credit = max(0.0, min(1.0, credit))
+            got += weight * credit
+            results.append({"id": c["id"], "passed": credit >= 0.999, "credit": round(credit, 3), "weight": weight,
+                            "says": c["says"], "measured": measured})
+            continue
         before = [a for a in c.get("after", []) if a not in passed]
         if before:
             # A check that nothing else is there means nothing until what should be there is.
@@ -1314,16 +1363,19 @@ def report_text(task_id, scene, result):
         if "factor" in r:
             lines.append("  %s [x%s] %s\n         %s" % ("KEPT" if r["passed"] else "LOST", fmt(r["factor"]), r["says"], r["measured"]))
             continue
-        lines.append("  %s [%g] %s\n         %s" % ("PASS" if r["passed"] else "FAIL", r["weight"], r["says"], r["measured"]))
+        verdict = "PASS" if r["passed"] else "PART %d%%" % round(100 * r["credit"]) if r.get("credit") else "FAIL"
+        lines.append("  %s [%g] %s\n         %s" % (verdict, r["weight"], r["says"], r["measured"]))
     lines.append("score %g / 100" % result["score"])
     return "\n".join(lines)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Score an Omablend scene against a benchmark task.")
+    parser = argparse.ArgumentParser(description="Score a scene against a benchmark task.")
     parser.add_argument("task", nargs="?")
     parser.add_argument("scene", nargs="?")
-    parser.add_argument("--omablend", help="the omablend binary (default build/omablend)")
+    parser.add_argument("--omablend", help="the omablend binary (default $OMABLEND, or build/omablend)")
+    parser.add_argument("--blender", help="the blender binary (default $BLENDER, or the one on the PATH)")
+    parser.add_argument("--through-describe", action="store_true", help="read an .omablend with `omablend describe`, not the neutral form")
     parser.add_argument("--describe-json", help="saved describe output: a file, or a directory of frame-<n>.json")
     parser.add_argument("--standin", action="store_true", help="read the scene with bench/tools/standin_describe.py")
     parser.add_argument("--all-references", action="store_true", help="score every task's reference.omablend")
@@ -1344,7 +1396,10 @@ def main():
         except KeyError as e:
             print(e.args[0], file=sys.stderr)
             return 1
-        describer = Describer(os.path.abspath(scene), args.omablend, args.describe_json, args.standin)
+        if args.through_describe or args.describe_json or args.standin:
+            describer = Describer(os.path.abspath(scene), args.omablend, args.describe_json, args.standin)
+        else:
+            describer = reader(task, scene, args.omablend, args.blender)
         result = score(task, describer)
         result.update({"task": task_id, "scene": os.path.abspath(scene)})
         unreadable = unreadable or bool(result.get("error"))

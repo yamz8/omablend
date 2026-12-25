@@ -1,6 +1,6 @@
 {
   "name": "Scattered",
-  "about": "Copies of the object that wears it, strewn over another: stones on a path, trees on a hill.",
+  "about": "Copies of the object that wears it, strewn over another: stones on a path, trees on a hill. It can keep out of an area: where a house stands, round a pond.",
   "inputs": {
     "surface": {
       "object": true,
@@ -50,6 +50,37 @@
       "most": 1000000.0,
       "about": "another number gives another arrangement",
       "whole": true
+    },
+    "clear_width": {
+      "value": 0,
+      "least": 0,
+      "most": 100000,
+      "about": "along X, of an area to keep out of; 0 for none"
+    },
+    "clear_depth": {
+      "value": 0,
+      "least": 0,
+      "most": 100000,
+      "about": "along Z, of that area"
+    },
+    "clear_x": {
+      "value": 0,
+      "least": -100000,
+      "most": 100000,
+      "about": "where its middle is"
+    },
+    "clear_z": {
+      "value": 0,
+      "least": -100000,
+      "most": 100000,
+      "about": "where its middle is"
+    },
+    "clear_round": {
+      "value": 0,
+      "least": 0,
+      "most": 1,
+      "about": "1 for a round area, 0 for one with corners",
+      "whole": true
     }
   },
   "nodes": {
@@ -63,7 +94,7 @@
       "count": "count",
       "apart": "apart",
       "seed": "seed",
-      "where": "ny >= cos(steep)"
+      "where": "ny >= cos(steep) and (clear_width <= 0 or clear_depth <= 0 or if(clear_round, ((x - clear_x) / max(clear_width, 0.000001)) ^ 2 + ((z - clear_z) / max(clear_depth, 0.000001)) ^ 2 > 0.25, abs(x - clear_x) > clear_width / 2 or abs(z - clear_z) > clear_depth / 2))"
     },
     "standing_at": {
       "node": "scatter",
@@ -71,7 +102,7 @@
       "count": "count",
       "apart": "apart",
       "seed": "seed",
-      "where": "ny >= cos(steep)",
+      "where": "ny >= cos(steep) and (clear_width <= 0 or clear_depth <= 0 or if(clear_round, ((x - clear_x) / max(clear_width, 0.000001)) ^ 2 + ((z - clear_z) / max(clear_depth, 0.000001)) ^ 2 > 0.25, abs(x - clear_x) > clear_width / 2 or abs(z - clear_z) > clear_depth / 2))",
       "upright": true
     },
     "spots": {

@@ -1,6 +1,6 @@
 # Delay the cart
 
-The scene `yard.omablend` in your working folder is an animated farmyard, Y
+The scene `yard.omablend` in your working folder is an animated farmyard, [[Y|Z]]
 up, frames 1 to 120 at 24 frames a second. A cart rolls across the yard with a
 crate riding on it and a flag on a pole that waves.
 

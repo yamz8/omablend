@@ -1,7 +1,7 @@
 # Taller chairs
 
-The scene `cafe.omablend` in your working folder is a café, Y up, the floor
-at y = 0. It has one round table, with chairs round it.
+The scene `cafe.omablend` in your working folder is a café, [[Y up|Z up]], the floor
+at [[y = 0|z = 0]]. It has one round table, with chairs round it.
 
 Make each chair at the round table 10% taller. Every part of such a chair
 (seat, legs, back) becomes 1.1 times as tall and 1.1 times as high above the

@@ -1,6 +1,6 @@
 # Mug
 
-Make a mug, standing on the floor (y = 0) and centred on the origin, with Y up.
+Make a mug, standing on the floor ([[y = 0|z = 0]]) and centred on the origin, with [[Y up|Z up]].
 
 - Its body is a round cup 1.0 tall with an outside diameter of 0.8. Its wall
   is 0.06 thick and it has a solid bottom 0.1 thick, so the inside is 0.68
