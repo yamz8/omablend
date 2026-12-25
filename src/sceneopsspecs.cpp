@@ -812,11 +812,25 @@ QString opsSummary() {
     return lines.join("\n");
 }
 
+// The operation that does what another name asks for, as agents guess them from
+// other programs, or none.
+static QString operationFor(const QString &name) {
+    static const QHash<QString, QString> meant{
+        {"delete", "remove"}, {"move", "set"}, {"rotate", "set"}, {"scale", "set"}, {"transform", "set"}, {"rename", "set"}, {"color", "set"},
+        {"material", "set"}, {"texture", "set"}, {"copy", "duplicate"}, {"group", "collection"}, {"union", "boolean"}, {"difference", "boolean"},
+        {"intersection", "boolean"}, {"cut", "boolean"}, {"join", "boolean"}, {"animate", "key"}, {"keyframe", "key"}, {"path", "follow"},
+        {"array", "modifier"}, {"mirror", "modifier"}, {"subdivision", "modifier"}, {"solidify", "modifier"}, {"camera", "add"}, {"light", "add"},
+        {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
+        {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
+        {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"cloth", "drape"}};
+    return meant.value(name.toLower());
+}
+
 QString opsReference(const QStringList &parts, QString *error) {
     QStringList names{notesPart, allParts};
     for (const OpSpec &spec : specs())
         names << spec.name;
-    QStringList said;
+    QStringList said, unknown;
     for (const QString &part : parts) {
         if (part == allParts) {
             for (const OpSpec &spec : specs())
@@ -825,11 +839,19 @@ QString opsReference(const QStringList &parts, QString *error) {
             continue;
         }
         if (!names.contains(part)) {
-            *error = QString("There is no operation %1.%2 --ops-help takes %3.").arg(quoted(part), didYouMean(part, names), names.join(", "));
-            return {};
+            // One wrong name doesn't keep back the rest, which would have to be asked for again.
+            const QString meant = operationFor(part);
+            if (meant.isEmpty())
+                unknown << QString("There is no operation %1.%2").arg(quoted(part), didYouMean(part, names));
+            else if (!parts.contains(meant))
+                said << QString("There is no operation %1: this is for %2.\n").arg(quoted(part), meant) + opLines(*specFor(meant)).join("\n");
+            continue;
         }
         said << (part == notesPart ? opsNotes() : opLines(*specFor(part)).join("\n"));
     }
+    said.removeDuplicates();
+    if (!unknown.isEmpty())
+        *error = unknown.join(" ") + " --ops-help takes " + names.join(", ") + ".";
     return said.join("\n\n");
 }
 

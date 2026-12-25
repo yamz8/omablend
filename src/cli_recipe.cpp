@@ -18,6 +18,9 @@ namespace {
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
 
+const char howToWear[] = "\nPut one on an object: {\"op\": \"add\", \"kind\": \"cube\", \"name\": \"Stairs\", \"modifiers\": [{\"type\": \"recipe\", "
+                         "\"recipe\": \"builtin:stairs\", \"inputs\": {\"steps\": 14}}]}";
+
 QString inputText(const RecipeInput &input) {
     if (input.kind == RecipeInput::Object)
         return QString("    %1: an object; %2").arg(input.name, input.about);
@@ -34,12 +37,13 @@ int recipeCommand(const QStringList &arguments) {
     QCommandLineParser parser;
     parser.setApplicationDescription(
         "Shapes made from numbers, which an object wears as a modifier of type recipe and which can be changed at any time. "
-        "With nothing named, lists the recipes Omablend comes with and their inputs. With the name of one, prints it whole, to "
-        "start your own from. With a .json file, checks the recipe in it and says what it makes. --nodes lists every node, "
+        "With nothing named, lists the recipes Omablend comes with. With the names of some, says what their inputs are, and with "
+        "--whole prints one as it is written, to start your own from. With a .json file, checks the recipe in it and says what it makes. --nodes lists every node, "
         "field and function a recipe can have.");
     parser.addHelpOption();
     parser.addPositionalArgument("recipe", "Shapes made from numbers", "recipe");
-    parser.addPositionalArgument("name", "One of Omablend's own, or a .json file", "[<name>|<file.json>]");
+    parser.addPositionalArgument("name", "Some of Omablend's own, or a .json file", "[<name>...|<file.json>]");
+    parser.addOption({"whole", "Print a recipe as it is written, with its nodes"});
     parser.addOption({"nodes", "List every node, its fields, and the functions of formulas"});
     parser.addOption({"json", "Print the result as JSON"});
     parser.process(arguments);
@@ -54,9 +58,26 @@ int recipeCommand(const QStringList &arguments) {
         print(stdout, recipeHelp());
         return 0;
     }
-    const QString name = parser.positionalArguments().value(1);
-    if (parser.positionalArguments().size() > 2)
-        return refuse("Name one recipe at a time.");
+    QStringList wanted = parser.positionalArguments().mid(1);
+    const QString name = wanted.value(0);
+    for (QString &one : wanted)
+        if (one.startsWith("builtin:"))
+            one = one.mid(8);
+    // What some of the built-in ones take, for wearing them.
+    if (!json && !parser.isSet("whole") && !wanted.isEmpty()
+        && std::all_of(wanted.cbegin(), wanted.cend(), [](const QString &one) { return bool(builtinrecipes::named(one)); })) {
+        for (const QString &one : std::as_const(wanted)) {
+            const auto recipe = builtinrecipes::named(one);
+            print(stdout, "builtin:" + one);
+            print(stdout, "    " + recipe->about);
+            for (const RecipeInput &input : recipe->inputs)
+                print(stdout, inputText(input));
+        }
+        print(stdout, howToWear);
+        return 0;
+    }
+    if (wanted.size() > 1)
+        return refuse("Name one recipe at a time with --json, --whole or a file, or else only Omablend's own: " + builtinrecipes::names().join(", ") + ".");
     if (name.isEmpty()) {
         QJsonObject all;
         for (const QString &one : builtinrecipes::names()) {
@@ -68,18 +89,18 @@ int recipeCommand(const QStringList &arguments) {
             if (json)
                 continue;
             print(stdout, "builtin:" + one);
-            print(stdout, "    " + recipe->about);
+            QStringList inputs;
             for (const RecipeInput &input : recipe->inputs)
-                print(stdout, inputText(input));
+                inputs << input.name;
+            print(stdout, "    " + recipe->about + " (" + inputs.join(", ") + ")");
         }
         if (json)
             print({{"ok", true}, {"recipes", all}});
         else
-            print(stdout, "\nPut one on an object: {\"op\": \"add\", \"kind\": \"cube\", \"name\": \"Stairs\", \"modifiers\": [{\"type\": \"recipe\", "
-                          "\"recipe\": \"builtin:stairs\", \"inputs\": {\"steps\": 14}}]}");
+            print(stdout, QString("\nWhat their inputs are, for one or several: omablend recipe stairs sofa") + howToWear);
         return 0;
     }
-    if (const auto recipe = builtinrecipes::named(name)) {
+    if (const auto recipe = builtinrecipes::named(wanted.value(0))) {
         print(recipe->toJson());
         return 0;
     }

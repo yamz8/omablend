@@ -12,12 +12,14 @@ to a mesh worked out in a script.
  {"op": "modifier", "object": "Stairs", "index": 0, "inputs": {"rail": 0}}]
 ```
 
-- `omablend recipe` lists those Omablend comes with and their inputs: a sofa or
+- `omablend recipe` lists those Omablend comes with: a sofa or
   armchair, table, bed, lamp, plant, bookcase, books, cushions, curtain,
   kitchen, door, window, stairs, spiral stairs, fences, bricks, a softbox on
   its stand, gears and knurls, copies in a circle, marks round a dial, things
   scattered over a surface (or round an area of it) or set along a curve.
-  `omablend recipe stairs` prints one whole, to start your own from.
+  `omablend recipe stairs sofa` says what the inputs of those are, and
+  `omablend recipe stairs --whole` prints one as it is written, to start your
+  own from.
 - `omablend recipe --nodes` lists every node, field and function. Read it
   before writing a recipe. `omablend recipe mine.json` checks yours.
 - Every number can be a formula: `"index * run"`,

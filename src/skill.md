@@ -27,7 +27,8 @@ several in one call, and not before.
 
 1. Ask for the fields of the operations you will use, all in one call:
    `omablend edit --ops-help add lathe modifier`. `omablend edit --ops-help`
-   alone lists every operation in a line each.
+   alone lists every operation in a line each. Send nothing long to your screen:
+   what a shell can't show at once costs another call.
 2. Build the whole scene in one `edit`, from a script when there are numbers to
    work out. It is all or nothing: an error names the operation, counted from 0,
    and nothing is written.
@@ -78,7 +79,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
   surface; `"live": true` when it may move later.
 - Many of one thing: `duplicate` with `"linked": true`, or an `array` modifier.
 - Rows, stairs, fences, books, scattered things, whole furniture: a `recipe`,
-  a shape made from numbers. `omablend recipe` lists those there are.
+  a shape made from numbers. `omablend recipe` lists those there are,
+  and `omablend recipe stairs sofa` what those take.
 - Rounded edges: the `bevel` modifier; 0.01 to 0.03 on furniture looks real.
 - Two colours on one thing: `paint` gives some faces a material of their own.
 - Parts that depend on one another's sizes, or motion by formula: `number` and
@@ -106,7 +108,8 @@ studio. `render` tells how the picture came out, and what `exposure` would mend 
 - `describe` gives sizes, places and what touches what. "floats 0.03 above
   Floor", "sunk 0.015 into Floor" and "0.015 short of Seat above" say by how much
   to move a thing. "overlap A and B, 0.1 deep" may be meant, or a mistake. A thing
-  on a wall "floats" rightly. `--frame N` for a moment of an animation.
+  on a wall "floats" rightly. `--frame N` for a moment of an animation,
+  and `--frames` for all of it: what moves, touches and overlaps, and when.
 - `describe` also says what the camera sees and warns of what is missing, so
   `check` is only for a file you wrote by hand. Avoid `--json` unless a script
   reads it: it is long.

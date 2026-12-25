@@ -989,6 +989,36 @@ private slots:
             QVERIFY2(one.out.contains(field), one.out.constData());
             QVERIFY(one.out.size() < all.out.size() / 5);
         }
+        // A wrong name keeps nothing back, and one from another program finds its like.
+        const Result some = run({"edit", "--ops-help", "lathe", "nonsense", "delete"});
+        QCOMPARE(some.code, 1);
+        QVERIFY(some.err.contains("nonsense") && !some.err.contains("delete"));
+        QVERIFY(some.out.contains("lathe: ") && some.out.contains("this is for remove") && some.out.contains("remove: "));
+        // Each of those names leads to an operation there is.
+        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "cloth", "render", "path", "formula", "revolve"}) {
+            const Result led = run({"edit", "--ops-help", name});
+            QVERIFY2(led.code == 0 && led.out.contains("this is for "), name);
+        }
+    }
+
+    // Hundreds of lines would hide the few that matter, and fill an agent's memory.
+    void aLongBatchIsToldInShort() {
+        QJsonArray batch{QJsonObject{{"op", "collection"}, {"name", "Boxes"}}};
+        for (int i = 0; i < 200; ++i)
+            batch << QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", QString("Box %1").arg(i)}, {"position", QJsonArray{2 * i, 0, 0}}};
+        batch << QJsonObject{{"op", "lathe"}, {"name", "Vase"}, {"profile", QJsonArray{QJsonArray{0.2, 5}, QJsonArray{0.3, 6}}}};
+        QJsonArray boxes;
+        for (int i = 0; i < 200; ++i)
+            boxes << i;
+        batch << QJsonObject{{"op", "set"}, {"objects", boxes}, {"color", "#336699"}};
+        const QString ops = path("long.json");
+        QVERIFY(write(ops, QJsonDocument(batch).toJson()));
+        const Result told = run({"edit", path("long.omablend"), "--new", "--ops", ops});
+        QVERIFY2(told.code == 0, told.err.constData());
+        QVERIFY2(told.out.size() < 3000, told.out.constData());
+        QVERIFY2(told.out.contains("191 add") && told.out.contains("closed"), told.out.constData());
+        const Result all = run({"edit", path("long2.omablend"), "--new", "--ops", ops, "--json"});
+        QCOMPARE(all.json().value("results").toArray().size(), batch.size());
     }
 
     void bigBatchIsQuick() {
