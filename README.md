@@ -77,8 +77,11 @@ It does:
   program is never saved over without asking.
 - Keyframe animation of an object's transform, colour, material, a light's
   strength, a camera's field of view and whether it is shown.
+- Sculpting for agents, in `omablend edit`: strokes that draw, crease, smooth,
+  flatten and roughen, a remesh to even quads, and a simplify to fewer faces.
+  The window has no brushes yet.
 
-It doesn't do bevels as modifiers, skeletal animation or sculpting, and
+It doesn't do bevels as modifiers or skeletal animation, and
 traced renders are saved from the command line only. Where it is going is in
 [docs/roadmap.md](docs/roadmap.md).
 
