@@ -1,0 +1,535 @@
+#include "describeparts.h"
+
+#include <QHash>
+#include <QQuaternion>
+#include <array>
+#include <cmath>
+#include <map>
+#include <unordered_set>
+
+#include "backend.h"
+#include "describe.h"
+#include "modifiers.h"
+#include "parallel.h"
+#include "picking.h"
+
+// The objects as the description measures them: their pieces, which of those
+// are solid or their own hulls, and where all of it is in the scene. What is so
+// of a mesh is worked out once for however many objects share it.
+
+using namespace describing;
+
+namespace {
+
+// A direction with its sign put so that it and its opposite are one key,
+// on a grid of about a twentieth of a degree.
+quint64 directionKey(QVector3D d) {
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(d[i]) > 1e-6f) {
+            if (d[i] < 0)
+                d = -d;
+            break;
+        }
+    }
+    auto q = [](float c) { return quint64(std::lround(c * 1024) + 2048); };
+    return q(d.x()) << 24 | q(d.y()) << 12 | q(d.z());
+}
+
+// The edge directions a part keeps for the separating-axis test's cross
+// products: a box has 3, a cylinder of 32 sides 17; a ball has hundreds,
+// and then its face normals alone are tested.
+constexpr int maxEdgeDirections = 64;
+
+int findRoot(QVector<int> &up, int v) {
+    while (up[v] != v) {
+        up[v] = up[up[v]];
+        v = up[v];
+    }
+    return v;
+}
+
+size_t sizeOf(const Placed &placed) {
+    size_t bytes = sizeof(Placed) + size_t(placed.vertices.size()) * sizeof(QVector3D);
+    for (const Placed::Piece &piece : placed.pieces)
+        bytes += sizeof(Placed::Piece) + size_t(piece.points.size() + piece.normals.size() + piece.edges.size()) * sizeof(QVector3D);
+    return bytes;
+}
+size_t sizeOf(const Cast::Ways &ways) { return sizeof(ways) + size_t(ways.normals.size() + ways.edges.size()) * sizeof(QVector3D); }
+size_t sizeOf(const TriangleTree::Order &order) {
+    return sizeof(order) + size_t(order.corners.size()) * sizeof(int) + order.nodes.size() * sizeof(TriangleTree::Node);
+}
+size_t sizeOf(const PolyMesh &mesh) { return sizeof(mesh) + size_t(mesh.vertices.size()) * sizeof(QVector3D); }
+size_t sizeOf(const TriangleTree &tree) {
+    return sizeof(tree) + size_t(tree.count()) * 3 * sizeof(QVector3D) + tree.nodes().size() * sizeof(TriangleTree::Node);
+}
+
+// A closed piece that faces inwards is the wall of a hollow, a room's or a
+// bottle's, which no face joins to the outside. It becomes part of the surface
+// it is hollowed out of, so what is in the hollow isn't in the solid.
+void joinHollows(Form &form, const QVector<Box> &boxes) {
+    QVector<int> hollows, solids;
+    for (int p = 0; p < int(form.pieces.size()); ++p) {
+        const Piece &piece = form.pieces[p];
+        if (!piece.closed)
+            continue;
+        const QVector3D middle = boxes[p].center();
+        double volume = 0;
+        for (int f : piece.faces) {
+            const Face face = form.mesh.faces[f];
+            for (int c = 1; c + 1 < face.size(); ++c)
+                volume += QVector3D::dotProduct(form.mesh.vertices[face[0]] - middle,
+                                                QVector3D::crossProduct(form.mesh.vertices[face[c]] - middle, form.mesh.vertices[face[c + 1]] - middle));
+        }
+        (volume < 0 ? hollows : solids) << p;
+        form.pieces[p].inward = volume < 0;
+    }
+    // One that faces inwards all over is inside out, and has no hollows for that.
+    if (solids.isEmpty())
+        return;
+    for (int hollow : std::as_const(hollows)) {
+        Piece &wall = form.pieces[hollow];
+        int around = -1;
+        for (int p : std::as_const(solids)) {
+            bool holds = true;
+            for (int i = 0; i < 3; ++i)
+                holds = holds && boxes[p].min[i] <= boxes[hollow].min[i] && boxes[p].max[i] >= boxes[hollow].max[i];
+            if (holds && (around < 0 || boxes[p].size().length() < boxes[around].size().length()))
+                around = p;
+        }
+        if (around < 0)
+            continue;
+        Piece &solid = form.pieces[around];
+        solid.faces << wall.faces;
+        solid.triangles += wall.triangles;
+        solid.plain = false;
+        wall.wall = true;
+        wall.closed = wall.plain = false;
+    }
+}
+
+// The pieces of a mesh: vertices joined by sharing a face. Numbered in the
+// order their first faces come, so the original of an array is piece 0 and its
+// copies follow.
+std::shared_ptr<const Form> formOf(const PolyMesh &mesh) {
+    auto form = std::make_shared<Form>();
+    form->mesh.vertices = mesh.vertices;
+    form->mesh.faces = mesh.faces;
+    const int count = int(mesh.vertices.size());
+    QVector<int> up(count);
+    for (int v = 0; v < count; ++v)
+        up[v] = v;
+    QVector<bool> used(count, false);
+    for (const Face face : mesh.faces) {
+        for (int corner : face) {
+            used[corner] = true;
+            const int a = findRoot(up, face.first()), b = findRoot(up, corner);
+            if (a != b)
+                up[b] = a;
+        }
+    }
+    QVector<int> pieceOfRoot(count, -1), pieceOf(count, -1);
+    int pieces = 0;
+    for (const Face face : mesh.faces)
+        if (int &piece = pieceOfRoot[findRoot(up, face.first())]; piece < 0)
+            piece = pieces++;
+    form->pieces = std::vector<Piece>(size_t(pieces));
+    QVector<Box> boxes(pieces);
+    for (int v = 0; v < count; ++v) {
+        if (!used[v])
+            continue;
+        ++form->used;
+        pieceOf[v] = pieceOfRoot[findRoot(up, v)];
+        form->pieces[pieceOf[v]].points << v;
+        boxes[pieceOf[v]].add(mesh.vertices[v]);
+    }
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
+        Piece &piece = form->pieces[pieceOf[face.first()]];
+        piece.faces << f;
+        piece.triangles += face.size() - 2;
+    }
+
+    // Which faces meet at which edges.
+    struct Side {
+        quint64 edge;
+        int face;
+        bool forward;
+    };
+    std::vector<Side> sides;
+    sides.reserve(size_t(mesh.faces.size()) * 4);
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
+        for (int c = 0; c < face.size(); ++c) {
+            const quint64 a = quint32(face[c]), b = quint32(face[(c + 1) % face.size()]);
+            sides.push_back({a < b ? a << 32 | b : b << 32 | a, f, a < b});
+        }
+    }
+    std::sort(sides.begin(), sides.end(), [](const Side &a, const Side &b) { return a.edge < b.edge; });
+    for (Piece &piece : form->pieces)
+        piece.closed = piece.plain = true;
+    std::vector<int> edges(size_t(pieces), 0);
+    for (size_t i = 0; i < sides.size();) {
+        size_t j = i;
+        int balance = 0;
+        for (; j < sides.size() && sides[j].edge == sides[i].edge; ++j)
+            balance += sides[j].forward ? 1 : -1;
+        const int at = pieceOf[mesh.faces[sides[i].face].first()];
+        Piece &piece = form->pieces[at];
+        ++edges[at];
+        if (balance != 0) {
+            piece.closed = false;
+            piece.rim << std::pair(int(sides[i].edge >> 32), int(sides[i].edge & 0xffffffff));
+        } else if (j - i != 2) {
+            piece.plain = false;
+        } else {
+            piece.seams << std::pair(sides[i].face, sides[i + 1].face);
+        }
+        i = j;
+    }
+    for (int p = 0; p < pieces; ++p) {
+        Piece &piece = form->pieces[p];
+        piece.plain = piece.closed && piece.plain && piece.points.size() - edges[p] + piece.faces.size() == 2;
+        if (!piece.plain)
+            piece.seams = {};
+    }
+    joinHollows(*form, boxes);
+    return form;
+}
+
+// Whether a closed piece is its own hull: each two faces that share an edge lean
+// away from each other all the way round.
+bool bendsNowhereInwards(const PolyMesh &mesh, const Piece &piece, bool inward, float longest) {
+    const float slack = 1e-4f * longest;
+    return std::all_of(piece.seams.cbegin(), piece.seams.cend(), [&](const std::pair<int, int> &seam) {
+        const auto [f, g] = seam;
+        const QVector3D along = faceCenter(mesh, g) - faceCenter(mesh, f);
+        const float before = QVector3D::dotProduct(faceNormal(mesh, f), along), behind = QVector3D::dotProduct(faceNormal(mesh, g), along);
+        return inward ? before >= -slack && behind <= slack : before <= slack && behind >= -slack;
+    });
+}
+
+// An open one is its own hull only when it is flat and its rim bends one way:
+// every point on one side of each stretch of it.
+bool isFlatHull(const PolyMesh &mesh, const Piece &piece, float longest) {
+    constexpr qsizetype most = 256;
+    if (piece.rim.size() > most)
+        return false;
+    QVector3D normal;
+    for (int f : piece.faces) {
+        const QVector3D one = faceNormal(mesh, f);
+        if (one.isNull())
+            continue;
+        if (normal.isNull())
+            normal = one;
+        else if (directionKey(one) != directionKey(normal))
+            return false;
+    }
+    if (normal.isNull())
+        return false;
+    const float slack = 1e-4f * longest;
+    for (const auto &[a, b] : piece.rim) {
+        const QVector3D from = mesh.vertices[a], across = QVector3D::crossProduct(normal, mesh.vertices[b] - from).normalized();
+        float least = 0, farthest = 0;
+        for (const auto &[c, d] : piece.rim) {
+            const float side = QVector3D::dotProduct(across, mesh.vertices[c] - from);
+            least = std::min(least, side);
+            farthest = std::max(farthest, side);
+            Q_UNUSED(d)
+        }
+        if (least < -slack && farthest > slack)
+            return false;
+    }
+    return true;
+}
+
+PolyMesh scaled(const PolyMesh &mesh, const QVector3D &scale) {
+    PolyMesh made;
+    made.faces = mesh.faces;
+    made.vertices = mesh.vertices;
+    if (scale != QVector3D(1, 1, 1))
+        for (QVector3D &v : made.vertices)
+            v *= scale;
+    return made;
+}
+
+std::shared_ptr<const Cast> castOf(const std::shared_ptr<const Form> &form, const QVector3D &scale) {
+    auto cast = std::make_shared<Cast>();
+    cast->form = form;
+    cast->scale = scale;
+    cast->mirrored = scale.x() * scale.y() * scale.z() < 0;
+    cast->pieces = std::vector<Cast::Side>(form->pieces.size());
+    const PolyMesh mesh = scaled(form->mesh, scale);
+    for (size_t p = 0; p < form->pieces.size(); ++p) {
+        const Piece &piece = form->pieces[p];
+        if (piece.wall || (piece.closed && !piece.plain))
+            continue;
+        Box box;
+        for (int v : piece.points)
+            box.add(mesh.vertices[v]);
+        const QVector3D size = box.size();
+        const float longest = std::max({size.x(), size.y(), size.z()});
+        cast->pieces[p].convex = piece.closed ? bendsNowhereInwards(mesh, piece, piece.inward != cast->mirrored, longest) : isFlatHull(mesh, piece, longest);
+    }
+    return cast;
+}
+
+Cast::Ways waysOf(const Cast &cast, const PolyMesh &mesh, size_t p) {
+    Cast::Ways ways;
+    std::unordered_set<quint64> normals, edges;
+    for (int f : cast.form->pieces[p].faces) {
+        if (const QVector3D n = faceNormal(mesh, f); !n.isNull() && normals.insert(directionKey(n)).second)
+            ways.normals << n;
+        if (ways.manyEdges)
+            continue;
+        const Face face = mesh.faces[f];
+        for (int c = 0; c < face.size(); ++c) {
+            const QVector3D d = mesh.vertices[face[(c + 1) % face.size()]] - mesh.vertices[face[c]];
+            if (d.lengthSquared() <= 1e-18f)
+                continue;
+            const QVector3D e = unitVector(d);
+            if (edges.insert(directionKey(e)).second)
+                ways.edges << e;
+        }
+        if (ways.edges.size() > maxEdgeDirections) {
+            ways.manyEdges = true;
+            ways.edges.clear();
+        }
+    }
+    return ways;
+}
+
+void place(Shape &shape, const SceneObject &object) {
+    const Form &form = *shape.cast->form;
+    shape.transform = objectTransform(object);
+    shape.turn.rotate(QQuaternion::fromEulerAngles(object.rotation));
+    const QVector<QVector3D> points = worldVertices(shape);
+    shape.parts.resize(qsizetype(form.pieces.size()));
+    Part *parts = shape.parts.data();
+    for (size_t p = 0; p < form.pieces.size(); ++p) {
+        const Piece &piece = form.pieces[p];
+        Part &part = parts[p];
+        part.closed = piece.closed;
+        part.convex = shape.cast->pieces[p].convex;
+        part.wall = piece.wall;
+        for (int v : piece.points)
+            part.box.add(points[v]);
+        shape.box.add(part.box);
+    }
+    if (!shape.box.valid())
+        return;
+    const QVector3D size = shape.box.size();
+    const float tol = shape.tolerance = std::clamp(describeToleranceShare * std::max({size.x(), size.y(), size.z()}), describeLeastTolerance,
+                                                   describeTolerance);
+    for (size_t p = 0; p < form.pieces.size(); ++p) {
+        Part &part = parts[p];
+        for (int v : form.pieces[p].points) {
+            const QVector3D &point = points[v];
+            if (point.y() <= part.box.min.y() + tol)
+                part.bottom.add(point);
+            if (point.y() >= part.box.max.y() - tol)
+                part.top.add(point);
+            if (point.y() <= shape.box.min.y() + tol)
+                shape.bottom.add(point);
+            if (point.y() >= shape.box.max.y() - tol)
+                shape.top.add(point);
+        }
+        const auto coversAll = [&](const Patch &patch) {
+            return part.convex && patch.x0 <= part.box.min.x() + tol && patch.x1 >= part.box.max.x() - tol && patch.z0 <= part.box.min.z() + tol
+                && patch.z1 >= part.box.max.z() - tol;
+        };
+        part.levelUnder = coversAll(part.bottom);
+        part.levelOver = coversAll(part.top);
+    }
+}
+
+} // namespace
+
+namespace describing {
+
+void Kept::keep(Place &place, size_t bytes) {
+    std::vector<std::shared_ptr<const void>> gone;
+    const std::lock_guard<std::mutex> lock(m_lock);
+    place.bytes = bytes;
+    m_places.push_back(&place);
+    m_bytes += bytes;
+    if (m_bytes <= most)
+        return;
+    // When each was last asked for is written down first, as others go on asking.
+    std::vector<std::pair<quint64, Place *>> byAge;
+    byAge.reserve(m_places.size());
+    for (Place *one : m_places)
+        byAge.emplace_back(one->asked, one);
+    std::sort(byAge.begin(), byAge.end());
+    m_places.clear();
+    for (const auto &[asked, one] : byAge) {
+        if (m_bytes <= most / 4 * 3 || one == &place) {
+            m_places.push_back(one);
+            continue;
+        }
+        m_bytes -= one->bytes;
+        gone.push_back(std::atomic_exchange(&one->thing, std::shared_ptr<const void>()));
+    }
+}
+
+template <typename Thing, typename Make>
+std::shared_ptr<const Thing> Kept::of(Place &place, const Make &make) {
+    place.asked = ++m_asked;
+    if (auto thing = std::atomic_load(&place.thing))
+        return std::static_pointer_cast<const Thing>(thing);
+    std::shared_ptr<const Thing> made;
+    {
+        const std::lock_guard<std::mutex> lock(place.making);
+        if (auto thing = std::atomic_load(&place.thing))
+            return std::static_pointer_cast<const Thing>(thing);
+        made = std::make_shared<const Thing>(make());
+        std::atomic_store(&place.thing, std::shared_ptr<const void>(made));
+    }
+    keep(place, sizeOf(*made));
+    return made;
+}
+
+QVector<QVector3D> worldVertices(const Shape &shape) {
+    QVector<QVector3D> points;
+    if (!shape.cast)
+        return points;
+    const QVector<QVector3D> &own = shape.cast->form->mesh.vertices;
+    points.reserve(own.size());
+    for (const QVector3D &v : own)
+        points << shape.transform.map(v);
+    return points;
+}
+
+std::shared_ptr<const Placed> placedOf(const Shape &shape) {
+    return shape.kept->of<Placed>(*shape.placed, [&] {
+        const Form &form = *shape.cast->form;
+        Placed placed;
+        placed.vertices = worldVertices(shape);
+        placed.pieces.resize(form.pieces.size());
+        for (size_t p = 0; p < form.pieces.size(); ++p) {
+            Placed::Piece &piece = placed.pieces[p];
+            const QVector<int> &points = form.pieces[p].points;
+            if (points.size() == placed.vertices.size()) {
+                piece.points = placed.vertices;
+            } else {
+                piece.points.reserve(points.size());
+                for (int v : points)
+                    piece.points << placed.vertices[v];
+            }
+            const auto ways = shape.kept->of<Cast::Ways>(shape.cast->pieces[p].ways, [&] {
+                const auto mesh = shape.kept->of<PolyMesh>(shape.cast->mesh, [&] { return scaled(form.mesh, shape.cast->scale); });
+                return waysOf(*shape.cast, *mesh, p);
+            });
+            piece.normals = ways->normals;
+            piece.edges = ways->edges;
+            piece.manyEdges = ways->manyEdges;
+            if (!shape.turn.isIdentity()) {
+                for (QVector<QVector3D> *list : {&piece.normals, &piece.edges})
+                    for (QVector3D &way : *list)
+                        way = shape.turn.mapVector(way);
+            }
+        }
+        return placed;
+    });
+}
+
+std::shared_ptr<const TriangleTree> surfaceOf(const Shape &shape, int part) {
+    const Piece &piece = shape.cast->form->pieces[size_t(part)];
+    if (piece.triangles > mostTriangles || piece.triangles < 1)
+        return nullptr;
+    return shape.kept->of<TriangleTree>(*shape.parts[part].surface, [&] {
+        const auto order = shape.kept->of<TriangleTree::Order>(piece.order, [&] {
+            const PolyMesh &mesh = shape.cast->form->mesh;
+            QVector<int> corners;
+            corners.reserve(3 * piece.triangles);
+            for (int f : piece.faces) {
+                const Face face = mesh.faces[f];
+                if (face.size() == 3) {
+                    corners << face[0] << face[1] << face[2];
+                    continue;
+                }
+                for (const std::array<int, 3> &cut : faceTriangles(mesh, f))
+                    corners << cut[0] << cut[1] << cut[2];
+            }
+            return TriangleTree::sorted(mesh.vertices, corners);
+        });
+        return TriangleTree(placedOf(shape)->vertices, *order, piece.closed, piece.inward != shape.cast->mirrored);
+    });
+}
+
+QVector<Shape> shapesOf(const QVector<SceneObject> &objects, const QVector<int> &rows) {
+    QVector<Shape> shapes(objects.size());
+    Shape *made = shapes.data();
+    const auto kept = std::make_shared<Kept>();
+    // Those that share a mesh share its points in memory as well, and what is so
+    // of it at one scale holds at twice that.
+    struct Mesh {
+        PolyMesh mesh;
+        std::shared_ptr<const Form> form;
+    };
+    struct Scaled {
+        int mesh;
+        QVector3D scale;
+        std::shared_ptr<const Cast> cast;
+    };
+    std::vector<Mesh> meshes;
+    std::vector<Scaled> casts;
+    std::vector<std::pair<int, int>> wanted; // Which row has which of the casts.
+    QHash<const void *, QVector<int>> meshesAt;
+    std::map<std::array<float, 3>, QVector<int>> castsAt;
+    for (int row : rows) {
+        const SceneObject &object = objects[row];
+        Shape &shape = made[row];
+        shape.visible = object.visible;
+        if (!object.hasMesh())
+            continue;
+        shape.mesh = true;
+        // One after another, as those alike find what the first of them made.
+        const PolyMesh mesh = evaluatedMesh(object, &shape.cut);
+        shape.vertices = int(mesh.vertices.size());
+        shape.faces = int(mesh.faces.size());
+        int which = -1;
+        QVector<int> &same = meshesAt[mesh.vertices.constData()];
+        for (int one : std::as_const(same))
+            if (meshes[one].mesh.faces.isSameAs(mesh.faces) && meshes[one].mesh.vertices.size() == mesh.vertices.size())
+                which = one;
+        if (which < 0) {
+            which = int(meshes.size());
+            same << which;
+            meshes.push_back({mesh, nullptr});
+        }
+        const QVector3D scale = object.scale;
+        const float largest = std::max({std::abs(scale.x()), std::abs(scale.y()), std::abs(scale.z())});
+        const QVector3D share = largest > 0 ? scale / largest : scale;
+        QVector<int> &alike = castsAt[{share.x(), share.y(), share.z()}];
+        int cast = -1;
+        for (int one : std::as_const(alike))
+            if (casts[one].mesh == which)
+                cast = one;
+        if (cast < 0) {
+            cast = int(casts.size());
+            alike << cast;
+            casts.push_back({which, share, nullptr});
+        }
+        wanted.push_back({row, cast});
+    }
+    const auto each = [](size_t count, const auto &work) {
+        std::atomic<size_t> next{0};
+        inRuns(qsizetype(count), 8, [&](qsizetype, qsizetype, int) {
+            for (size_t i; (i = next++) < count;)
+                work(i);
+        });
+    };
+    each(meshes.size(), [&](size_t i) { meshes[i].form = formOf(meshes[i].mesh); });
+    each(casts.size(), [&](size_t i) { casts[i].cast = castOf(meshes[casts[i].mesh].form, casts[i].scale); });
+    each(wanted.size(), [&](size_t i) {
+        const auto [row, cast] = wanted[i];
+        Shape &shape = made[row];
+        shape.cast = casts[cast].cast;
+        shape.kept = kept;
+        shape.placed = std::make_shared<Kept::Place>();
+        place(shape, objects[row]);
+    });
+    return shapes;
+}
+
+} // namespace describing

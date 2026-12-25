@@ -37,6 +37,9 @@ constexpr float describeLeastTolerance = 2e-5f;
 // The most parts listed per object; the rest are counted in partsTruncated.
 // Relations use every part whatever the cap.
 constexpr int describeMaxParts = 64;
+// The most pairs that overlap, and that touch, before each object keeps only its
+// deepest and the rest are counted, in overlapsLeftOut and touchingLeftOut.
+constexpr int describeMostPairs = 50000;
 // Where Qt Quick 3D clips the render camera (RenderScene.qml).
 constexpr float describeClipNear = 0.05f;
 constexpr float describeClipFar = 500;
@@ -58,6 +61,8 @@ struct DescribeOptions {
     QStringList unknownFields;
     // The scene's collections, listed with their objects.
     Collections collections;
+    // Pairs of rows, the lower first, that are told of however many there are.
+    QSet<QPair<int, int>> pairs;
 };
 
 // The scene described at the frame, as `describe --json` prints it. file is

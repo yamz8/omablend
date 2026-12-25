@@ -1240,12 +1240,21 @@ Run it after every change and read it before rendering:
   "0.015 short of Seat above" on a leg means the leg is short. Within 0.005
   counts as touching, or within a fiftieth of an object's longest side when
   that is less, so a scene built in metres is judged as closely.
+- "rests on" holds on a slope too: a box flush on a tilted board, a ball on a
+  ramp. A side within 10 degrees of upright carries nothing, so what hangs on
+  or leans against a wall reads "floats 1.5 above the floor, touching Wall":
+  that is right when the wall is meant to hold it. How far it floats is how
+  far it would fall before any of its underside met something.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
   (touching is fine). They are measured on the meshes' own triangles, so a vase
   in a bowl rests on the bowl's inside and a post through a ring touches
   nothing. Two pieces of over 1.5 million triangles together are measured by
   their convex hulls instead, which fill a hollow; that is said where it
   happens (`byHull`).
+- With over 50,000 pairs that overlap, or that touch, each object keeps only
+  its few deepest and the text says how many aren't listed
+  (`overlapsLeftOut`, `touchingLeftOut` and an object's `restsOnLeftOut` in
+  the JSON). Objects in exactly the same place share one warning.
 - "not drawn: only shapes Wall" marks an object that a boolean modifier cuts
   or joins with (`onlyShapes` in the JSON). It still has a place and can be
   moved. A boolean that does nothing is a warning, with why, and so is a recipe
