@@ -65,6 +65,12 @@ scene and is quiet until it changes, and then told with what it was:
 alone; `collection` in place of `object`, or neither for the whole scene. Look
 first, and accept only what you know is meant.
 
+`--frames` sums up a whole animation in one call, or `--frames 1-48`, `1,40,90`
+or `1-216/24`: where each thing that moves goes and how fast at most, when it is
+below the floor or touches nothing, and in which frames which things touch or
+overlap. With `--json` it has the middle, bounds and turn of each at every
+frame, for a script to go through. Never call `describe` once for each frame.
+
 `--frame N` describes an animated scene at that frame. An object "hidden by its collection" shows
 again when the collection does. `--json` gives the
 whole of it with stable keys, however large the scene, and the short reading as
