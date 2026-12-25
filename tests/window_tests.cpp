@@ -823,14 +823,17 @@ private slots:
         QVERIFY(look("solid", "copies") > 500);
         QVERIFY(look("material", "copies-material") > 500);
 
-        QVERIFY(apply("[{'op': 'particles', 'object': 'Cloud', 'copies': null, 'look': 'ball', 'size': 0.02, 'rate': 50000, 'color': '#ff0000'}]"));
+        // GitHub has no graphics card: its processor draws each picture (see
+        // gpu.h), a hundred times slower, so there it is given a tenth.
+        const int alive = qEnvironmentVariableIsSet("OMABLEND_TEST_GPU") ? 10000 : 100000;
+        QVERIFY(apply("[{'op': 'particles', 'object': 'Cloud', 'copies': null, 'look': 'ball', 'size': 0.02, 'rate': " + QByteArray::number(alive / 2) + ", 'color': '#ff0000'}]"));
         w.viewport()->setProperty("viewMode", "solid");
         const auto working = [&] { return w.item("shownParticles")->property("working").toBool(); };
         QTest::qWait(50);
         QElapsedTimer timer;
         timer.start();
         QVERIFY(QTest::qWaitFor([&] { return !working(); }, 60000));
-        qInfo() << "the first frame of 100000 after" << timer.elapsed() << "ms";
+        qInfo() << "the first frame of" << alive << "after" << timer.elapsed() << "ms";
         const auto time = [&](const char *what, const std::function<void(int)> &go) {
             w.window->grabWindow();
             timer.restart();
@@ -843,11 +846,11 @@ private slots:
                 w.window->grabWindow();
                 longest = std::max(longest, one.elapsed());
             }
-            qInfo() << what << timer.elapsed() / 20.0 << "ms a picture, at most" << longest;
+            qInfo() << alive << what << timer.elapsed() / 20.0 << "ms a picture, at most" << longest;
             return longest < 2000;
         };
-        QVERIFY(time("100000 turned", [&](int i) { w.orbit()->setYaw(30 + i); }));
-        QVERIFY(time("100000 a frame on", [&](int i) {
+        QVERIFY(time("turned", [&](int i) { w.orbit()->setYaw(30 + i); }));
+        QVERIFY(time("a frame on", [&](int i) {
             w.backend.setCurrentFrame(2 + i);
             QVERIFY(QTest::qWaitFor([&] { return !working(); }, 60000));
         }));
