@@ -273,6 +273,8 @@ int check(const QStringList &arguments) {
                                                    {"focus", toJson(object.focus)},
                                                    {"blur", toJson(object.blur)},
                                                    {"active", object.id == backend.activeCameraId()}});
+            } else if (object.isBone()) {
+                entry.insert("length", toJson(object.length));
             }
             // The base mesh's counts above; with modifiers, what they make
             // of it too, as drawn and exported.
@@ -362,6 +364,8 @@ int check(const QStringList &arguments) {
                 line += QString("  blur %1  focus %2").arg(object.blur).arg(object.focus > 0 ? QString::number(object.focus) : "not set");
             if (object.id == backend.activeCameraId())
                 line += "  renders";
+        } else if (object.isBone()) {
+            line += QString("  length %1").arg(object.length);
         } else {
             line += QString("  scale %1  %2  %3 vertices, %4 faces")
                         .arg(toText(object.scale), object.color.name())

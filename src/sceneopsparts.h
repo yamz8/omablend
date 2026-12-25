@@ -58,6 +58,8 @@ enum class Type {
     Texture,      // A texture field as the file has it, or null for none.
     Points2,      // [[x, y], ...], at least min of them.
     Points3,      // [[x, y, z], ...], at least min of them.
+    Bones,        // A list of bones to make: {"name", "head", "tail", "parent", "roll"}.
+    Turns,        // How a pose turns bones: {"Thigh.L": [30, 0, 0], ...}.
     CurvePoints,  // A curve's points, as curve.h has them.
     Outlines,     // A list of those, for holes.
     Sizes,        // [number, ...], none below 0.
@@ -300,6 +302,16 @@ bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
 bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyClear(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// A bone's place, turn and length for the head, the tail and the roll it is given by.
+void placeBone(QJsonObject *fields);
+// What is wrong with a skeleton's list of bones, or empty.
+QString bonesProblem(const QJsonValue &bones);
+bool applySkeleton(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+// What is wrong with the bones a pose turns, or empty.
+QString poseProblem(const QJsonValue &bones);
+bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

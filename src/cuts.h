@@ -35,7 +35,7 @@ bool cutsLeadBack(const QVector<SceneObject> &objects, const QString &object, co
 
 // Takes out the Boolean modifiers that name an object that isn't there, a
 // light or a camera, or one that leads back to the object itself, and has a
-// recipe no longer name one; the rows it changed.
+// recipe, or a skin, no longer name one; the rows it changed.
 QVector<int> dropLostCuts(QVector<SceneObject> *objects);
 
 // The lasting ids of what an object's modifiers name, each once.

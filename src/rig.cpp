@@ -386,7 +386,7 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
         RigNode &node = nodes[row];
         node.rig = &object.rig;
         node.parent = parents[row];
-        node.looksBack = !object.hasMesh();
+        node.looksBack = !object.hasScale();
         if (!object.rig.follow.isSet())
             continue;
         node.path = rows.value(object.rig.follow.path, -1);

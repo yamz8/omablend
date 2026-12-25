@@ -145,6 +145,10 @@ add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Recipes as objects wear them, and those Omablend comes with.
+add_executable(bones_tests tests/bones_tests.cpp)
+target_link_libraries(bones_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME bones_tests COMMAND bones_tests)
+set_tests_properties(bones_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 add_executable(rig_tests tests/rig_tests.cpp)
 target_link_libraries(rig_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME rig_tests COMMAND rig_tests)
@@ -222,6 +226,12 @@ add_executable(unwrap_tests tests/unwrap_tests.cpp)
 target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME unwrap_tests COMMAND unwrap_tests)
 set_tests_properties(unwrap_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Skinning: weights found from bones, and points moved by them.
+add_executable(skinning_tests tests/skinning_tests.cpp)
+target_link_libraries(skinning_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME skinning_tests COMMAND skinning_tests)
+set_tests_properties(skinning_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Interchange: OBJ import, glTF and STL export, and the window's keys for them.
 add_executable(interchange_tests tests/interchange_tests.cpp src/resources.qrc)

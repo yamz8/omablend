@@ -190,7 +190,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
                 continue;
             SceneObject &object = scene[rows.value(placement.id)];
             // Scale means nothing to a light or a camera, which keeps its own.
-            const QVector3D scale = object.hasMesh() ? placement.scale : object.scale;
+            const QVector3D scale = object.hasScale() ? placement.scale : object.scale;
             object.position = placement.position;
             object.rotation = placement.rotation;
             object.scale = scale;
@@ -221,7 +221,7 @@ QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVect
             SceneObject &object = scene[row];
             const SceneObject &was = shownStart[row];
             const QVector3D target[3] = {placement.position, placement.rotation,
-                                         object.hasMesh() ? placement.scale : was.scale};
+                                         object.hasScale() ? placement.scale : was.scale};
             const QVector3D shown[3] = {was.position, was.rotation, was.scale};
             bool changed[3], any = false;
             // One aimed again at the same thing may still have been keyed the
@@ -414,6 +414,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case PanelDiscRole: return object.panel.disc;
     case CastsShadowRole: return object.castsShadow;
     case FieldOfViewRole: return object.fieldOfView;
+    case BoneLengthRole: return object.length;
     case ActiveCameraRole: return object.id == m_stage.activeCamera;
     case ParentRole: return parentOf(object.id);
     case TextureRole: return textureMap(object.material.texture);
@@ -437,7 +438,7 @@ QHash<int, QByteArray> Backend::roleNames() const {
             {ShadingRole, "itemShading"},
             {PanelWidthRole, "itemPanelWidth"}, {PanelHeightRole, "itemPanelHeight"}, {PanelDiscRole, "itemPanelDisc"},
             {StrengthRole, "itemStrength"}, {SpotAngleRole, "itemSpotAngle"}, {CastsShadowRole, "itemCastsShadow"},
-            {FieldOfViewRole, "itemFieldOfView"}, {ActiveCameraRole, "itemActiveCamera"},
+            {FieldOfViewRole, "itemFieldOfView"}, {BoneLengthRole, "itemLength"}, {ActiveCameraRole, "itemActiveCamera"},
             {ParentRole, "itemParent"}, {ParentNameRole, "itemParentName"}, {TextureRole, "itemTexture"}, {PartsRole, "itemParts"},
             {OutlinedRole, "itemOutlined"}};
 }
@@ -597,6 +598,7 @@ QVariantMap Backend::toMap(int row) const {
                     {"fieldOfView", object.fieldOfView},
                     {"focus", object.focus},
                     {"blur", object.blur},
+                    {"length", object.length},
                     {"activeCamera", object.id == m_stage.activeCamera},
                     {"parentId", parentOf(object.id)},
                     {"parentName", rowOf(object.parent) >= 0 ? m_objects[rowOf(object.parent)].name : QString()}};
@@ -619,7 +621,9 @@ QVariantMap Backend::toMap(int row) const {
                                      {"withId", modifier.with.isEmpty() ? -1 : withKey(modifier.with)},
                                      {"withName", rowOf(withKey(modifier.with)) < 0 ? QString() : m_objects[rowOf(withKey(modifier.with))].name},
                                      {"keep", modifier.keep},
-                                     {"brings", modifier.bringsLooks()}};
+                                     {"brings", modifier.bringsLooks()},
+                                     {"bones", int(modifier.bones.size())},
+                                     {"method", skinMethodName(modifier.method)}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
@@ -729,6 +733,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
     case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
+    case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};
@@ -1218,7 +1223,7 @@ void Backend::clearError() {
 
 int Backend::add(const QString &kind, const QVector3D &position) {
     const bool staged = isLightKind(kind) || isCameraKind(kind);
-    if (!meshKinds().contains(kind) && !staged && kind != "curve" && kind != "text")
+    if (!meshKinds().contains(kind) && !staged && !isBoneKind(kind) && kind != "curve" && kind != "text")
         return -1;
     finishDrag();
     const Snapshot before = snapshot();
@@ -1251,6 +1256,33 @@ int Backend::add(const QString &kind, const QVector3D &position) {
         object.color = Qt::white;
         object.strength = initialStrength(kind);
     }
+    // It stands on the ground, as its place is its lower end.
+    if (isBoneKind(kind))
+        object.position.setY(object.position.y() - 0.5f);
+    insert(count(), object);
+    emit countChanged();
+    record(before);
+    select(object.id);
+    return object.id;
+}
+
+int Backend::addBoneAfter(int id) {
+    const int row = rowOf(id);
+    if (row < 0 || !m_objects[row].isBone())
+        return -1;
+    finishDrag();
+    const Snapshot before = snapshot();
+    const SceneObject &from = m_objects[row];
+    SceneObject object;
+    object.id = m_nextId++;
+    object.kind = boneKind;
+    object.name = copyName(from.name);
+    object.position = boneTail(from.position, from.rotation, from.scale, from.length);
+    object.rotation = from.rotation;
+    object.scale = from.scale;
+    object.length = from.length;
+    object.collection = from.collection;
+    object.parent = from.id;
     insert(count(), object);
     emit countChanged();
     record(before);

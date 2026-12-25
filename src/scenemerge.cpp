@@ -186,6 +186,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.fieldOfView = merger.pick(b.fieldOfView, m.fieldOfView, t.fieldOfView, "fov");
     o.focus = merger.pick(b.focus, m.focus, t.focus, "focus");
     o.blur = merger.pick(b.blur, m.blur, t.blur, "blur");
+    o.length = merger.pick(b.length, m.length, t.length, "length");
     o.collection = merger.pick(b.collection, m.collection, t.collection, "collection");
     o.modifiers = merger.pick(b.modifiers, m.modifiers, t.modifiers, "modifiers");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);

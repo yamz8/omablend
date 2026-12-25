@@ -213,7 +213,10 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += QString("  at %1").arg(vecText(o.value("position")));
             if (o.value("bounds").isNull() && o.value("material").isObject())
                 line += "  no faces";
-            if (!toVector(o.value("rotation")).isNull())
+            // Where a bone ends says more than how it is turned.
+            if (o.value("bone").isObject())
+                line += QString("  to %1").arg(vecText(o.value("bone").toObject().value("tail")));
+            else if (!toVector(o.value("rotation")).isNull())
                 line += QString("  turned %1").arg(vecText(o.value("rotation")));
             if (o.value("light").isObject()) {
                 const QJsonObject l = o.value("light").toObject();

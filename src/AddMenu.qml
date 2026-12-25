@@ -5,17 +5,17 @@ import QtQuick.Layouts
 
 // The menu Space opens: the kinds of object there are, the primitives and
 // then, in a group of their own, the lights and the camera, chosen with Up,
-// Down and Return, a digit (the tenth is 0), the curve's C, the text's T or the
-// area light's A, or a click. It opens where the pointer is, or in the middle of the window.
+// Down and Return, a digit (the tenth is 0), the curve's C, the text's T, the
+// area light's A or the bone's B, or a click. It opens where the pointer is, or in the middle of the window.
 Popup {
     id: menu
 
     property bool rightToLeft: false
     property int current: 0
     // Every kind in the order offered: the primitives, then the rest.
-    readonly property var allKinds: backend.kinds.concat(["curve", "text"], backend.lightAndCameraKinds)
+    readonly property var allKinds: backend.kinds.concat(["curve", "text"], backend.lightAndCameraKinds, ["bone"])
     // Those that came later are on letters, so that the rest keep their digits.
-    readonly property var letters: ({curve: "C", text: "T", area: "A"})
+    readonly property var letters: ({curve: "C", text: "T", area: "A", bone: "B"})
     readonly property var digits: allKinds.filter(kind => letters[kind] === undefined)
     readonly property int curveAt: backend.kinds.length
     function keyOf(number) {
@@ -83,7 +83,8 @@ Popup {
             point: qsTr("Point light"),
             spot: qsTr("Spot light"),
             area: qsTr("Area light"),
-            camera: qsTr("Camera")
+            camera: qsTr("Camera"),
+            bone: qsTr("Bone")
         }
         return names[kind] || kind
     }
@@ -108,6 +109,7 @@ Popup {
     Shortcut { sequence: "C"; enabled: menu.active; onActivated: menu.choose(menu.curveAt) }
     Shortcut { sequence: "T"; enabled: menu.active; onActivated: menu.choose(menu.curveAt + 1) }
     Shortcut { sequence: "A"; enabled: menu.active; onActivated: menu.choose(menu.allKinds.indexOf("area")) }
+    Shortcut { sequence: "B"; enabled: menu.active; onActivated: menu.choose(menu.allKinds.indexOf("bone")) }
 
     ColumnLayout {
         spacing: 2
@@ -154,6 +156,19 @@ Popup {
         Repeater {
             model: backend.lightAndCameraKinds
             delegate: Entry { offset: menu.curveAt + 2 }
+        }
+
+        // What shapes a character.
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            Layout.bottomMargin: 2
+            implicitHeight: 1
+            color: theme.colors.selection
+        }
+        Repeater {
+            model: ["bone"]
+            delegate: Entry { offset: menu.allKinds.length - 1 }
         }
     }
 

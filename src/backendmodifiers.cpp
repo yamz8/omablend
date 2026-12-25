@@ -123,6 +123,10 @@ void Backend::settleCuts() {
     ++m_cutRound; // One still being made is of no more use.
     m_anyCuts = known().cuts();
     const QVector<int> rows = ::settleCuts(&m_objects, [this](const QString &key) { return rowOf(withKey(key)); });
+    // A skinned mesh is kept as it comes to its bones, for every frame to start from.
+    for (int id : known().cut())
+        if (const SceneObject &object = std::as_const(m_objects)[rowOf(id)]; object.hasSkin())
+            evaluatedMesh(object);
     if (rows.isEmpty())
         return;
     // What each took is kept with it, as one made before is only looked up.
@@ -229,8 +233,8 @@ bool Backend::editModifiers(int id, const std::function<bool(SceneObject &)> &ed
 
 int Backend::addModifier(int id, const QString &type) {
     Modifier modifier;
-    // A boolean is with another object: addBoolean(). A recipe is a recipe's: addRecipe().
-    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean || modifier.type == Modifier::Recipe)
+    // A boolean is with another object: addBoolean(). A recipe is a recipe's: addRecipe(). A skin has bones: setSkin().
+    if (!modifierTypeFromName(type, &modifier.type) || modifier.type == Modifier::Boolean || modifier.type == Modifier::Recipe || modifier.type == Modifier::Skin)
         return -1;
     int index = -1;
     editModifiers(id, [&](SceneObject &object) {
@@ -394,6 +398,54 @@ void Backend::setBooleanBrings(int id, int index, bool brings) {
     // As is usual is said by not saying it.
     const bool usual = Modifier::broughtFor(m_objects[row].modifiers[index].how, Modifier::Wears::Usual);
     setBooleanWears(id, index, brings == usual ? Modifier::Wears::Usual : brings ? Modifier::Wears::Other : Modifier::Wears::Own);
+}
+
+bool Backend::setSkin(int id, const std::function<bool(SceneObject &)> &weigh, const QVector<SkinBone> &bones, SkinMethod method) {
+    return editModifiers(id, [&](SceneObject &object) {
+        const auto at = std::find_if(object.modifiers.begin(), object.modifiers.end(), [](const Modifier &one) { return one.type == Modifier::Skin; });
+        if (at == object.modifiers.end() && object.modifiers.size() >= maxModifiers)
+            return false;
+        Modifier modifier;
+        modifier.type = Modifier::Skin;
+        modifier.bones = bones;
+        modifier.method = method;
+        if (at == object.modifiers.end())
+            object.modifiers << modifier;
+        else
+            modifier.enabled = at->enabled, *at = modifier;
+        return !weigh || weigh(object);
+    });
+}
+
+void Backend::setSkinMethod(int id, int index, const QString &name) {
+    editModifiers(id, [&](SceneObject &object) {
+        return index >= 0 && index < object.modifiers.size() && object.modifiers[index].type == Modifier::Skin
+            && skinMethodFromName(name, &object.modifiers[index].method);
+    });
+}
+
+bool Backend::skinSelected() {
+    const int row = rowOf(m_selectedId);
+    if (row < 0 || m_editing || !m_objects[row].hasMesh())
+        return false;
+    QList<int> chosen;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (object.isBone() && m_selected.contains(object.id))
+            chosen << object.id;
+    // With a bone all that hang from it, so that one stands for a skeleton.
+    for (const int child : descendantsOf(QSet<int>(chosen.cbegin(), chosen.cend())))
+        if (!chosen.contains(child))
+            chosen << child;
+    QVector<const SceneObject *> bones;
+    QVector<SkinBone> skin;
+    const QVector<SceneObject> all = m_objects;
+    for (const SceneObject &object : all)
+        if (object.isBone() && chosen.contains(object.id))
+            bones << &object, skin << SkinBone{object.key, weightPrefix + object.name};
+    if (bones.isEmpty())
+        return false;
+    QString why;
+    return setSkin(m_selectedId, [&](SceneObject &object) { return setAutomaticWeights(&object, bones, skin, nullptr, &why); }, skin, SkinMethod::Linear);
 }
 
 int Backend::addRecipe(int id, const std::shared_ptr<const Recipe> &recipe) {
@@ -612,6 +664,9 @@ bool Backend::applyModifier(int id, int index) {
     QSet<QString> used;
     for (int i = 0; i <= index; ++i) {
         const Modifier &modifier = std::as_const(m_objects)[row].modifiers[i];
+        // It stands at rest here, where a skin does nothing.
+        if (modifier.type == Modifier::Skin)
+            return false;
         if ((modifier.type != Modifier::Boolean && modifier.type != Modifier::Recipe) || !modifier.enabled)
             continue;
         if (troubles.value(i) != ModifierTrouble::None)

@@ -90,6 +90,14 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *reci
                 entry.insert("shows", modifier.shows);
             break;
         }
+        case Modifier::Skin: {
+            entry.insert("method", skinMethodName(modifier.method));
+            QJsonArray bones;
+            for (const SkinBone &one : modifier.bones)
+                bones << QJsonObject{{"bone", one.bone}, {"weights", one.weights}};
+            entry.insert("bones", bones);
+            break;
+        }
         }
         if (!modifier.enabled)
             entry.insert("enabled", false);
@@ -130,13 +138,14 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
             return bad("enabled");
         modifier.enabled = entry.value("enabled").toBool(true);
         // The other types' fields are refused rather than dropped.
-        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "wears", "recipe", "inputs", "shows"};
+        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "wears", "recipe", "inputs", "shows", "bones", "method"};
         switch (modifier.type) {
         case Modifier::Mirror: others.removeOne("axes"); break;
         case Modifier::Array: others.removeOne("count"), others.removeOne("offset"); break;
         case Modifier::Subdivision: others.removeOne("levels"); break;
         case Modifier::Boolean: others.removeOne("how"), others.removeOne("with"), others.removeOne("keep"), others.removeOne("wears"); break;
         case Modifier::Recipe: others.removeOne("recipe"), others.removeOne("inputs"), others.removeOne("shows"); break;
+        case Modifier::Skin: others.removeOne("bones"), others.removeOne("method"); break;
         }
         for (const QString &field : std::as_const(others))
             if (entry.contains(field))
@@ -198,6 +207,19 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
             modifier.shows = entry.value("shows").toString();
             if (entry.contains("shows") && !modifier.recipe->shapes().contains(modifier.shows))
                 return bad("shows");
+        } else if (modifier.type == Modifier::Skin) {
+            if (entry.contains("method") && !skinMethodFromName(entry.value("method").toString(), &modifier.method))
+                return bad("method");
+            const QJsonArray bones = entry.value("bones").toArray();
+            for (const QJsonValue &one : bones) {
+                const QJsonObject bone = one.toObject();
+                if (!isId(bone.value("bone").toString()) || bone.value("weights").toString().isEmpty())
+                    return bad("bones");
+                modifier.bones << SkinBone{bone.value("bone").toString(), bone.value("weights").toString()};
+            }
+            // One mesh follows one set of bones.
+            if (bones.isEmpty() || std::any_of(modifiers->cbegin(), modifiers->cend(), [](const Modifier &other) { return other.type == Modifier::Skin; }))
+                return bad("bones");
         } else if (modifier.type == Modifier::Subdivision) {
             const double levels = entry.value("levels").toDouble(-1);
             if (!entry.value("levels").isDouble() || levels != std::floor(levels) || levels < 1
@@ -227,8 +249,8 @@ bool readCuts(QVector<SceneObject> *read, SceneError *error) {
         return true;
     giveIds(read, NewIds::FromPlace);
     const auto problem = [&](int row, qsizetype modifier) {
-        const bool recipe = read->at(row).modifiers[modifier].recipe != nullptr;
-        *error = {SceneError::BadModifier, {QString::number(row + 1), QString::number(modifier + 1), recipe ? "inputs" : "with"}};
+        const Modifier &one = read->at(row).modifiers[modifier];
+        *error = {SceneError::BadModifier, {QString::number(row + 1), QString::number(modifier + 1), one.recipe ? "inputs" : one.type == Modifier::Skin ? "bones" : "with"}};
         return false;
     };
     QHash<QString, int> rows;
@@ -239,6 +261,9 @@ bool readCuts(QVector<SceneObject> *read, SceneError *error) {
             const Modifier modifier = read->at(row).modifiers[i];
             for (const QString &key : modifier.objects)
                 if (const int with = rows.value(key, -1); with < 0 || !read->at(with).hasMesh())
+                    return problem(row, i);
+            for (const SkinBone &one : modifier.bones)
+                if (const int bone = rows.value(one.bone, -1); bone < 0 || !read->at(bone).isBone())
                     return problem(row, i);
             if (modifier.type != Modifier::Boolean)
                 continue;

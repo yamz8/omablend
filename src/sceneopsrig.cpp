@@ -170,7 +170,7 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
                 *error = QString("drives: %1 has no formula on %2").arg(nameOf(object), it.key());
                 return false;
             }
-            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()) || (channel == Channel::Scale && !object.hasMesh()))
+            if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera()) || (channel == Channel::Scale && !object.hasScale()))
                 *error = QString("drives: %1 is %2, which has no %3").arg(nameOf(object), kindOf(object), channelName(channel));
             else if (isPlace(channel, object.rig))
                 *error = QString("drives: %1 follows a path, which says its %2").arg(nameOf(object), channelName(channel));

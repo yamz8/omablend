@@ -106,7 +106,8 @@ QSet<int> facesToward(const SceneObject &object, const QString &side) {
 
 bool modifiersCanStay(const SceneObject &object, BooleanKind kind) {
     return std::all_of(object.modifiers.cbegin(), object.modifiers.cend(), [kind](const Modifier &one) {
-        return !one.enabled || (kind != BooleanKind::Union && one.type == Modifier::Boolean && one.how != BooleanKind::Union);
+        // A skin does nothing at rest, which is where this is worked out.
+        return !one.enabled || one.type == Modifier::Skin || (kind != BooleanKind::Union && one.type == Modifier::Boolean && one.how != BooleanKind::Union);
     });
 }
 

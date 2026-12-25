@@ -236,6 +236,7 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     c.number("changed the lens of", "fov", a.fieldOfView, b.fieldOfView);
     c.number("changed the lens of", "focus", a.focus, b.focus);
     c.number("changed the lens of", "blur", a.blur, b.blur);
+    c.number("reshaped", "length", a.length, b.length);
     c.flag("changed the lens of", "active", a.activeCamera, b.activeCamera);
     // By lasting id, as the running numbers differ from file to file.
     if (namesA.keys.value(a.parent) != namesB.keys.value(b.parent))

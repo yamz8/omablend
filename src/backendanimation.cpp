@@ -49,7 +49,7 @@ void Backend::syncShown() {
         // One joined to it wears its own colour while they look alike.
         const bool recoloured = at >= 0 && told[at].color != shown[row].color
             && std::any_of(shown[row].modifiers.cbegin(), shown[row].modifiers.cend(), [](const Modifier &m) { return m.bringsLooks(); });
-        if (at >= 0 && (recoloured || told[at].pieces != shown[row].pieces))
+        if (at >= 0 && (recoloured || told[at].pieces != shown[row].pieces || told[at].posed != shown[row].posed))
             cut << row;
     }
     // Kept before telling anyone, as what they do on hearing may ask again.
@@ -322,7 +322,7 @@ bool Backend::insertKey(const QString &channel) {
             if (!canKey(object, c))
                 continue;
             // A light's or a camera's scale is never used.
-            if (channel.isEmpty() && c == Channel::Scale && !object.hasMesh())
+            if (channel.isEmpty() && c == Channel::Scale && !object.hasScale())
                 continue;
             QVector3D value = c.channel == Channel::Number ? QVector3D(float(objects()[rowOf(object.id)].rig.numbers.value(c.number).value), 0, 0)
                                                    : channelValue(own, c.channel);
@@ -565,7 +565,7 @@ bool Backend::setRestValue(int id, const QString &channel, const QVector3D &valu
         if (!std::isfinite(value[i]))
             return false;
     // A light's or a camera's scale is never used, and stays as it is.
-    if (named == Channel::Scale && !m_objects[row].hasMesh())
+    if (named == Channel::Scale && !m_objects[row].hasScale())
         return false;
     finishDrag();
     SceneObject object = m_objects[row];

@@ -35,6 +35,9 @@ QStringList cutWhileMoving(const QVector<SceneObject> &objects) {
             cut << objects[row].name;
             continue;
         }
+        // The bones a skin follows are no cut.
+        if (objects[row].hasSkin())
+            continue;
         for (const QString &tool : cutBy(objects[row]))
             if (animated[row] || animated[rows.value(tool, row)]) {
                 cut << objects[row].name;

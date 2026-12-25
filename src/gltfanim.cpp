@@ -124,7 +124,8 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
             const Pose &pose = poses[i];
             const Pose &rest = nodes[i].rest;
             Baked &node = baked[i];
-            if (nodes[i].hasMesh && trackFor(nodes[i].tracks, Channel::Visible)) {
+            // A hidden bone still shapes what it did, so it isn't shrunk.
+            if (nodes[i].hasMesh && !nodes[i].bone && trackFor(nodes[i].tracks, Channel::Visible)) {
                 node.hidden << !pose.visible;
                 node.blinks = node.blinks || !pose.visible;
             }

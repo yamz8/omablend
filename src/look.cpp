@@ -69,7 +69,9 @@ LookBox lookBounds(const QVector<SceneObject> &objects, const QVector<int> &rows
             box.add(objectBox(object));
     if (box.empty)
         for (const SceneObject &object : objects)
-            if (!object.hasMesh())
+            if (object.isBone())
+                box.add(object.position), box.add(boneTail(object.position, object.rotation, object.scale, object.length));
+            else if (!object.hasMesh())
                 box.add(around(object.position, 0.5f));
     if (box.empty)
         box = around({0, 0, 0}, 0.5f);
@@ -432,6 +434,8 @@ QVector<LookMark> lookMarks(const QVector<SceneObject> &objects) {
         mark.tool = object.outlined;
         mark.marker = !object.hasMesh();
         mark.box = objectBox(object);
+        if (object.isBone())
+            mark.tail = boneTail(object.position, object.rotation, object.scale, object.length);
         if (mark.marker)
             mark.at = object.position;
         else if (mark.box.empty)
@@ -1191,6 +1195,25 @@ void drawAxisTriad(QPainter &painter, const LookView &view, const QPointF &offse
     painter.restore();
 }
 
+// A bone as a slim kite from its head to its tail, over whatever it is inside.
+void drawBone(QPainter &painter, const QPointF &head, const QPointF &tail) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QPointF along = tail - head;
+    const double length = std::hypot(along.x(), along.y());
+    const QPointF aside = length > 0 ? QPointF(-along.y(), along.x()) / length * std::clamp(length * 0.1, 2.0, 7.0) : QPointF(3, 0);
+    QPainterPath kite(head);
+    kite.lineTo(head + along * 0.15 + aside);
+    kite.lineTo(tail);
+    kite.lineTo(head + along * 0.15 - aside);
+    kite.closeSubpath();
+    painter.setPen(QPen(QColor(20, 20, 24, 220), 1.2));
+    painter.setBrush(QColor(125, 207, 255, 170));
+    painter.drawPath(kite);
+    painter.drawEllipse(head, 2, 2);
+    painter.restore();
+}
+
 void drawMarker(QPainter &painter, const QPointF &at, const LookMark &mark) {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
@@ -1413,6 +1436,9 @@ QVector<LookLabel> crowdedLabels(const LookSheet &sheet, int i, const QVector<Lo
         bool room = true;
         for (int row : group.rows) {
             const LookMark &mark = sheet.marks[row];
+            // One of a crowd's bones is named only when it is asked for.
+            if (mark.kind == boneKind && !sheet.focus.contains(row))
+                continue;
             Unit part{{row}, mark.name, each[row], middles.value(row), mark.marker, sheet.focus.contains(row)};
             if (mark.marker && middles.contains(row) && !behind.value(row))
                 part.spot = {markerSeen, part.middle.toPoint(), 0};
@@ -1651,6 +1677,8 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
     const bool crowded = std::any_of(sheet.seen.cbegin(), sheet.seen.cend(), [](const auto &rows) { return !rows.isEmpty(); });
     const QVector<LookGroup> groups = crowded ? lookGroups(sheet.marks, sheet.focus) : QVector<LookGroup>();
     bool leftOut = false;
+    constexpr int fewBones = 8;
+    const auto bones = std::count_if(sheet.marks.cbegin(), sheet.marks.cend(), [](const LookMark &mark) { return mark.kind == boneKind; });
 
     for (int i = 0; i < sheet.views.size() && i < layout.tiles.size(); ++i) {
         const LookView &view = sheet.views[i];
@@ -1677,9 +1705,24 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
             anchors << at + offset;
         }
         for (int s = 0; s < shown.size(); ++s)
-            if (sheet.marks[shown[s]].marker)
-                drawMarker(painter, anchors[s], sheet.marks[shown[s]]);
+            if (const LookMark &mark = sheet.marks[shown[s]]; mark.kind == boneKind) {
+                bool front = false;
+                const QPointF tail = projectToTile(view, mark.tail, &front) + offset;
+                if (front)
+                    drawBone(painter, anchors[s], tail);
+            } else if (mark.marker) {
+                drawMarker(painter, anchors[s], mark);
+            }
         LookMarking marking;
+        // The names of a whole skeleton would cover what it is in; those
+        // asked for by name keep theirs.
+        const auto unnamed = [&](int m) { return sheet.marks[m].kind == boneKind && bones > fewBones && !sheet.focus.contains(m); };
+        for (qsizetype s = shown.size() - 1; s >= 0; --s)
+            if (unnamed(shown[s])) {
+                marking.leftOut << sheet.marks[shown[s]].index;
+                shown.remove(s), anchors.remove(s);
+            }
+        std::sort(marking.leftOut.begin(), marking.leftOut.end());
         marking.tile = view.name;
         if (sheet.labels && !sheet.seen.value(i).isEmpty()) {
             const QVector<LookLabel> drawn = crowdedLabels(sheet, i, groups, &marking);
@@ -1690,7 +1733,8 @@ QImage composeLookSheet(const LookSheet &sheet, const QVector<QImage> &pictures,
         } else if (sheet.labels) {
             for (int m = 0, s = 0; m < sheet.marks.size(); ++m) {
                 const bool here = s < shown.size() && shown[s] == m;
-                (here ? marking.labelled : marking.outOfView) << sheet.marks[m].index;
+                if (!marking.leftOut.contains(sheet.marks[m].index))
+                    (here ? marking.labelled : marking.outOfView) << sheet.marks[m].index;
                 s += here;
             }
             QVector<QSizeF> sizes;
