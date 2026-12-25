@@ -197,6 +197,18 @@ class Bending(Folder):
             found.append(neutral.Scene(neutral.read(self.path("a" + ext), [1, 5])).pieces(5)[0].points)
         self.assertLess(max(math.dist(p, q) for p, q in zip(*found)), 1e-4)
 
+    @blender
+    def test_held_bones_are_held_in_both(self):
+        m = model.Model(1, 5)
+        a = m.bone("Low", (0, 0, 0), length=1, keys={"position": [(1, [0, 0, 0], "constant"), (5, [1, 0, 0], "constant")]})
+        v, f = model.box(0.2, 1, 0.2)
+        i = m.add("Post", (v, f), (0, 0.5, 0))
+        m.skin(i, {a: [1.0] * len(v)})
+        for ext in (".omablend", ".blend"):
+            m.write(self.path("a" + ext))
+            s = neutral.Scene(neutral.read(self.path("a" + ext), [1, 4, 5]))
+            self.assertEqual([round(s.pieces(n)[0].center[0], 4) for n in (1, 4, 5)], [0, 0, 1], ext)
+
 
 @blender
 class BlenderReader(Folder):

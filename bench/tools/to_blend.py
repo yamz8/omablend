@@ -89,6 +89,10 @@ def skeleton_of(model, collection):
     bpy.context.view_layer.objects.active = ob
     bpy.ops.object.mode_set(mode="EDIT")
     names = {}
+    kinds = {kind for o in bones.values() for keys in o["keys"].values() for _, _, kind in keys}
+    if len(kinds) > 1 or kinds - {"linear", "constant"}:
+        raise ValueError("a skeleton's keys are all linear or all constant here, not %s" % sorted(kinds))
+    held = kinds == {"constant"}
     for i, o in bones.items():
         b, rest = data.edit_bones.new(o["name"]), stands(o["position"], o["rotation"])
         b.head, b.tail = rest.translation, rest @ Vector((0, 0, o["length"]))
@@ -110,7 +114,8 @@ def skeleton_of(model, collection):
     if ob.animation_data:
         for curve in curves_of(ob):
             for p in curve.keyframe_points:
-                p.interpolation = "LINEAR"
+                # Bones are posed at every frame or held from one key to the next; a smooth key would need its handles set.
+                p.interpolation = "CONSTANT" if held else "LINEAR"
     return ob, names
 
 
