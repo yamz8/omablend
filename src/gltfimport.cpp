@@ -1725,6 +1725,9 @@ struct Curve4 {
 
     std::vector<double> at(double time) const {
         const std::vector<double> &line = *times;
+        // A file's times are rounded, and a step a hair after its frame is one at it.
+        if (steps)
+            time += 1e-4 + time * 1e-6;
         const size_t next = size_t(std::upper_bound(line.begin(), line.end(), time) - line.begin());
         const size_t from = next == 0 ? 0 : next - 1, to = std::min(next, line.size() - 1);
         const double span = line[to] - line[from], share = span > 0 && time > line[from] ? (time - line[from]) / span : 0;
