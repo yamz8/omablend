@@ -32,8 +32,8 @@ A lawn, on a plane 4 units across:
   which suits what may change size. 20,000 is a start, 60,000 a thick coat on
   something seen near. The most is 200,000 for one hair.
 - **Sizes** are scene units at the object's scale. Left out, `length` is a
-  twelfth of the object's longest side, and `thickness` what covers the
-  surface at that many strands: more strands, finer hair. If skin shows
+  twelfth of the object's longest side, and `thickness` what covers what it
+  grows on and hangs over at that many strands: more strands, finer hair. If skin shows
   through, give more strands or a higher `thickness`; if it looks like wire,
   give more and thinner ones. Also colour the skin like the roots.
 - **How it lies**: without `comb` it stands straight out, as on a brush.

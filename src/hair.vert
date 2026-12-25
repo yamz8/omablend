@@ -16,7 +16,12 @@ void MAIN()
     across = size > 1e-9 ? across / size : vec3(1.0, 0.0, 0.0);
     // At least about half a pixel wide, or it would come and go as it moves.
     float pixel = (level ? 1.0 : max(-place.z, 0.0)) * 2.0 / max(abs(PROJECTION_MATRIX[1][1]) * viewPixels, 1e-9);
-    float wide = max(abs(UV0.x) * length(MODEL_MATRIX[0].xyz), 0.3 * pixel);
+    float own = abs(UV0.x) * length(MODEL_MATRIX[0].xyz);
+    float wide = max(own, 0.3 * pixel);
+    // Of those made wider so many are left out that all cover as much as they
+    // should, or a thin fringe would hide the face from afar.
+    if (UV1.y * wide > own)
+        wide = 0.0;
     place.xyz += across * (UV0.x < 0.0 ? -wide : wide);
     outward = NORMAL_MATRIX * NORMAL;
     lengthwise = (MODEL_MATRIX * vec4(TANGENT, 0.0)).xyz;

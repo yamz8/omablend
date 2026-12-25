@@ -18,19 +18,21 @@ float cone(vec3 toLight, vec3 toEye, float sharp, float shift)
 
 float facing(vec3 toLight)
 {
-    return clamp((dot(normalize(outward), toLight) + 0.35) / 1.35, 0.0, 1.0);
+    return clamp((dot(normalize(outward), toLight) + 0.5) / 1.5, 0.0, 1.0);
 }
 
 vec3 matte(vec3 toLight, vec3 color)
 {
     float slant = dot(normalize(lengthwise), toLight);
-    return color * facing(toLight) * mix(1.0, sqrt(max(0.0, 1.0 - slant * slant)), 0.6);
+    // More than one strand alone sends on, as light goes on from one to the
+    // next in a coat.
+    return 1.5 * color * facing(toLight) * mix(1.0, sqrt(max(0.0, 1.0 - slant * slant)), 0.6);
 }
 
 // How much light reaches this far down between the strands.
 float reached(float far)
 {
-    return mix(0.35, 1.0, smoothstep(0.0, 0.75, far));
+    return mix(0.45, 1.0, smoothstep(0.0, 0.75, far));
 }
 
 void DIRECTIONAL_LIGHT()
@@ -51,8 +53,8 @@ void SPOT_LIGHT()
 void SPECULAR_LIGHT()
 {
     float sharp = mix(120.0, 6.0, sqrt(ROUGHNESS));
-    float first = cone(TO_LIGHT_DIR, VIEW_VECTOR, sharp, -0.08) * mix(0.35, 0.05, ROUGHNESS);
-    float second = cone(TO_LIGHT_DIR, VIEW_VECTOR, sharp * 0.35, 0.12) * mix(0.55, 0.15, ROUGHNESS);
+    float first = cone(TO_LIGHT_DIR, VIEW_VECTOR, sharp, -0.08) * mix(0.14, 0.03, ROUGHNESS);
+    float second = cone(TO_LIGHT_DIR, VIEW_VECTOR, sharp * 0.35, 0.12) * mix(0.5, 0.15, ROUGHNESS);
     SPECULAR += LIGHT_COLOR * LIGHT_ATTENUATION * SHADOW_CONTRIB * reached(strand.x) * facing(TO_LIGHT_DIR)
         * (vec3(first) + BASE_COLOR.rgb * second);
 }

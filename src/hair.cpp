@@ -396,11 +396,13 @@ std::shared_ptr<const Roots> rootsOf(const SceneObject &object, const Hair &hair
     const int count = int(std::clamp(asked, 1.0, double(maxStrands)));
 
     made->length = hair.length > 0 ? hair.length : made->size * 0.08f;
-    // As thick as covers the skin well at this many: about a fifth of the way
-    // from one root to the next, but no thicker than a blade is long.
-    const float apart = float(std::sqrt(whole / count));
-    made->thickness = hair.thickness > 0 ? hair.thickness : std::min(apart * 0.2f, made->length * 0.05f);
-    made->tip = hair.tipThickness >= 0 ? hair.tipThickness : made->thickness * 0.25f;
+    // As thick as covers what is under it at this many: about a fifth of the
+    // way from one strand to the next. Long hair on a small scalp fans out over
+    // far more than that, so its length counts too. But no thicker than a blade
+    // is long.
+    const float apart = (float(std::sqrt(whole)) + made->length) / std::sqrt(float(count));
+    made->thickness = hair.thickness > 0 ? hair.thickness : std::min(apart * 0.22f, made->length * 0.05f);
+    made->tip = hair.tipThickness >= 0 ? hair.tipThickness : made->thickness * 0.4f;
     made->combed = !hair.comb.isNull() || !hair.combBy.isEmpty();
     const bool bends = made->combed || hair.droop > 0 || hair.clump > 0;
     made->each = bends ? 7 : 4;
@@ -638,7 +640,7 @@ struct Growing {
         along = lies ? along / size : loose;
 
         const float lift = (hair.lift >= 0 ? hair.lift : roots.combed ? 35.0f : 90.0f) * Pi / 180;
-        const float swing = hair.random * 0.45f * std::sqrt(chance(seed, strand, 2));
+        const float swing = hair.random * 0.6f * std::sqrt(chance(seed, strand, 2));
         const float length = roots.length * root.length * (1 - 0.6f * hair.random * chance(seed, strand, 3));
         const int each = roots.each;
         const float step = length / float(each - 1);

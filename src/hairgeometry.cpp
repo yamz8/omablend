@@ -10,10 +10,11 @@
 namespace {
 // What hair.vert and hair.frag read: the place on the strand; the way out of
 // the skin there, by which it is lit; the way it goes; which edge, as half its
-// width to either side, and how far along; and the strand's own shade.
+// width to either side, and how far along; the strand's own shade; and, from 0
+// to 1, when it is its turn to be left out as they get too thin to see.
 struct Corner {
     QVector3D place, normal, along;
-    float side, far, shade, unused;
+    float side, far, shade, turn;
 };
 static_assert(sizeof(Corner) == 13 * sizeof(float));
 
@@ -69,6 +70,9 @@ void HairGeometry::rebuild() {
                 const auto at = [&](int k) { return QVector3D(points[4 * k], points[4 * k + 1], points[4 * k + 2]); };
                 const QVector3D root = hair->normals[size_t(i)];
                 const float shade = hair->shade(int(i));
+                // From its shade's last digits: by its number it would go by
+                // where it stands, and whole patches would go at once.
+                const float turn = shade * 1021 - std::floor(shade * 1021);
                 Corner *out = corners + i * each * 2;
                 // What faces out of a coat is told by the skin where a strand
                 // stands, and where it lies by the side that was up at its
@@ -79,7 +83,7 @@ void HairGeometry::rebuild() {
                     along = unitOr(at(std::min(k + 1, each - 1)) - at(std::max(k - 1, 0)), along);
                     up = unitOr(up - along * QVector3D::dotProduct(up, along), up);
                     const float far = float(k) / float(each - 1), half = points[4 * k + 3] * wider;
-                    const Corner one{at(k), unitOr(up * (1 - stands) + root * stands, root), along, half, far, shade, 0};
+                    const Corner one{at(k), unitOr(up * (1 - stands) + root * stands, root), along, half, far, shade, turn};
                     out[2 * k] = out[2 * k + 1] = one;
                     out[2 * k + 1].side = -half;
                 }
