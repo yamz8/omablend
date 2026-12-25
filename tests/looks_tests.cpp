@@ -14,6 +14,7 @@
 
 #include "backend.h"
 #include "gltfexport.h"
+#include "gpu.h"
 #include "lightlevel.h"
 #include "pathtrace.h"
 #include "pictureview.h"
@@ -54,11 +55,11 @@ QJsonObject glbJson(const QByteArray &glb) {
 const QString eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
 } // namespace
 
-// GitHub's machines have no graphics card: what the program says of that, and
-// nothing else, lets a test off.
+// What the program says of having no graphics card, and nothing else, lets a
+// test off.
 #define NEEDS_A_PICTURE(image) \
     if (m_blind) \
-        QSKIP("No graphics card here, so the plain render isn't checked."); \
+        SKIP_WITHOUT_GPU("No graphics card here, so the plain render isn't checked."); \
     QVERIFY2(!image.isNull(), m_said.constData())
 
 class LooksTests : public QObject {

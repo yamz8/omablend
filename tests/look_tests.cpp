@@ -25,6 +25,7 @@
 #include "agentcommands.h"
 #include "backend.h"
 #include "changepicture.h"
+#include "gpu.h"
 #include "scenediff.h"
 #include "look.h"
 #include "meshes.h"
@@ -859,7 +860,7 @@ private slots:
             gpu.insert("DISPLAY", qEnvironmentVariable("DISPLAY"));
         const Result result = run({"look", "draw.omablend", "sheet/look.png", "--json", "--no-labels"}, gpu);
         if (result.code == 1 && result.err.contains("GPU"))
-            QSKIP(qPrintable("No GPU renderer here, so the sheet isn't drawn: " + result.err.trimmed()));
+            SKIP_WITHOUT_GPU(qPrintable("No GPU renderer here, so the sheet isn't drawn: " + result.err.trimmed()));
         QVERIFY2(result.code == 0, result.err.constData());
         const QJsonObject json = result.json();
         QVERIFY(json.value("ok").toBool());
@@ -1051,7 +1052,7 @@ private slots:
         const Result dry = run({"edit", "was.omablend", "--ops", "ops.json", "--dry-run", "--picture", "change.png", "--json"}, gpu);
         QCOMPARE(dry.code, 0);
         if (dry.json()["pictureError"].toString().contains("GPU"))
-            QSKIP("No GPU renderer here, so no picture is drawn.");
+            SKIP_WITHOUT_GPU("No GPU renderer here, so no picture is drawn.");
         QCOMPARE(read(path("was.omablend")), was);
         QCOMPARE(QImage(path("change.png")).width(), 768);
         const Result diff = run({"diff", "was.omablend", "now.omablend", "--picture", "two.png", "--views", "front,camera"}, gpu);
