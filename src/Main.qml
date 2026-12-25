@@ -30,8 +30,9 @@ ApplicationWindow {
     // A control that takes single keys itself (the shading choice) says so
     // with a holdsKeys property, which no other item has.
     function holdsKeys(item) { return item !== null && item["holdsKeys"] === true }
-    readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem)
-        || properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
+    readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem) || occupied
+    // Something is open over the window, or held in the panel.
+    readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
         || recoveryDialog.active || exportMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
@@ -40,7 +41,13 @@ ApplicationWindow {
     // And while a save through the file dialog is out, so nothing replaces
     // what waits on it, or an open, which would replace what was made
     // meanwhile; the same for an export's dialog and a render's.
-    readonly property bool idle: !typing && viewport.mode === "" && !awaitingDialog && !renderAnimation.busy
+    readonly property bool idle: !typing && free
+    readonly property bool free: viewport.mode === "" && !awaitingDialog && !renderAnimation.busy
+    // Undo, saving and the like are on Ctrl, which no button, choice or board that
+    // holds the keyboard has a use for, so they go on working there: a node deleted
+    // on the board comes back with Ctrl+Z. A field undoes its own typing.
+    readonly property bool writing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
+    readonly property bool commands: free && !occupied && !writing
     // False only once the viewport says it can't draw; a viewport that
     // doesn't say counts as drawing.
     readonly property bool canRender: drawsIn(viewport)
@@ -98,8 +105,8 @@ ApplicationWindow {
     Shortcut { sequence: "Up"; enabled: win.idle; onActivated: objectList.step(-1) }
     Shortcut { sequence: "F2"; enabled: win.idle && backend.selectedId >= 0; onActivated: properties.rename() }
     Shortcut { sequence: "Escape"; enabled: win.idle && backend.selectedId >= 0 && !backend.editing; onActivated: backend.select(-1) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: win.idle; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: win.idle; onActivated: backend.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.commands; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: win.commands; onActivated: backend.redo() }
     // The agent works on the scene's file, through the window, so a scene
     // that has none is saved first.
     Shortcut {
@@ -107,10 +114,10 @@ ApplicationWindow {
         enabled: win.idle
         onActivated: backend.filePath === "" ? win.save(() => askDialog.open()) : askDialog.open()
     }
-    Shortcut { sequence: "Ctrl+N"; enabled: win.idle; onActivated: win.whenSaved(() => backend.newScene()) }
-    Shortcut { sequence: "Ctrl+O"; enabled: win.idle; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
-    Shortcut { sequence: "Ctrl+S"; enabled: win.idle; onActivated: win.save(null) }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.idle; onActivated: { win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.commands; onActivated: win.whenSaved(() => backend.newScene()) }
+    Shortcut { sequence: "Ctrl+O"; enabled: win.commands; onActivated: win.whenSaved(() => { win.awaitingOpen = true; backend.chooseOpen() }) }
+    Shortcut { sequence: "Ctrl+S"; enabled: win.commands; onActivated: win.save(null) }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.commands; onActivated: { win.pending = null; win.awaitingSave = true; backend.chooseSaveAs() } }
     Shortcut { sequence: "Ctrl+E"; enabled: win.idle; onActivated: exportMenu.openMenu() }
     // An import waits on its dialog and then on reading the file, as an open
     // does, and adds to the scene, so there is nothing to ask first.
