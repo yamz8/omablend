@@ -88,7 +88,7 @@ public:
 
 private:
     void tie();
-    void lookAround();
+    void lookAround(double atLeast = 0);
     void step(double h);
     void push(const int *points, const double *parts, int count, const Vec &way, double by);
     void keepOut(const Close &close);
@@ -260,11 +260,11 @@ void Draping::tie() {
 
 // Finds what may touch before the points have used up the room given them. Until then only
 // those pairs are looked at.
-void Draping::lookAround() {
+void Draping::lookAround(double atLeast) {
     double fastest = 0;
     for (const Vec &one : v)
         fastest = std::max(fastest, dot(one, one));
-    room = std::max(0.3 * spacing, std::sqrt(fastest) / 120);
+    room = std::max({0.3 * spacing, std::sqrt(fastest) / 120, atLeast});
     used = 0;
     // For how long that will do.
     const double lasts = fastest > 0 ? std::min(room / std::sqrt(fastest), 0.05) : 0.05;
@@ -458,6 +458,10 @@ void Draping::keepOut(const Close &one) {
         double w[3];
         d = p - nearestOn(p, one.other[0], one.other[1], one.other[2], w);
         over = over && w[0] > 0 && w[1] > 0 && w[2] > 0;
+        // Beside it and behind: the triangle it is over sees to it, and this one
+        // would push it on through.
+        if (!over && dot(d, way) < 0)
+            return;
     } else {
         Vec square;
         if (one.kind == Close::ThreadOnEdge) {
@@ -560,8 +564,20 @@ void Draping::step(double h) {
         by -= along * (0.5 * m_cloth.friction / (wa + wb));
         a -= by * wa, b += by * wb;
     }
+    for (size_t i = 0; i < x.size(); ++i) {
+        const Vec moved = x[i] - before[i];
+        most = std::max(most, dot(moved, moved));
+    }
+    // A corner that whips round goes farther than it was given room for: what it may
+    // have gone through is looked for from where it was.
+    if (most = std::sqrt(most); used + most > 1.8 * room) {
+        x.swap(before);
+        lookAround(1.2 * most);
+        x.swap(before);
+    }
     for (const Close &one : close)
         keepOut(one);
+    most = 0;
     for (size_t i = 0; i < x.size(); ++i) {
         const Vec moved = x[i] - before[i];
         v[i] = moved * (1 / h);
