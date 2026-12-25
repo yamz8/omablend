@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <cmath>
+#include <tuple>
 
 #include "backend.h"
 #include "gltfanim.h"

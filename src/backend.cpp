@@ -288,9 +288,13 @@ QSet<int> posedObjects(const QVector<SceneObject> &objects) {
             if (modifier.type == Modifier::Skin && modifier.enabled)
                 for (const SkinBone &bone : modifier.bones)
                     keys << bone.bone;
-        keys << object.rig.reach.target << object.rig.reach.pole;
+        if (object.rig.reach.isSet())
+            keys << object.rig.reach.target << object.rig.reach.pole;
     }
     QSet<int> ids;
+    // Most scenes have neither, and this is asked at every step of a drag.
+    if (keys.isEmpty())
+        return ids;
     for (const SceneObject &object : objects)
         if (keys.contains(object.key))
             ids << object.id;

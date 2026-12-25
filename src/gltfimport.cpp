@@ -18,7 +18,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
+#include <QMatrix4x4>
+#include <QQuaternion>
 #include <QScopeGuard>
+#include <QSet>
 #include <QUrl>
 #include <QtEndian>
 #include <QtMath>
