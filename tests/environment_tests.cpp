@@ -599,7 +599,8 @@ private slots:
         QCOMPARE(backend->environment(), Environment());
         QVERIFY(backend->save());
         QVERIFY(!read(scene).contains("environment"));
-        QVERIFY(opsReference().contains("environment"));
+        QString none;
+        QVERIFY(opsReference({"scene"}, &none).contains("environment"));
     }
 
     // The window's way: each change a step, undone and redone.

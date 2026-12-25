@@ -70,7 +70,7 @@ QString help() {
            "after side by side, framed on what changed, with --dry-run too; it needs a GPU. --camera NAME has it show what that\n"
            "camera sees instead, and --region x,y,w,h that part of it (shares of the picture, 0 to 1). Exits 0, or 1 with the reason on\n"
            "stderr (and as JSON with --json).\n\n"
-           "Operations and their fields (omablend edit --ops-help lathe for one's types, ranges and example, --ops-help for all):\n"
+           "Operations and their fields (omablend edit --ops-help for what each does, --ops-help lathe for one's types, ranges and example):\n"
          + opsSummary()
          + "\n\nAn object is its index (a whole number, as the list stands at that point in the batch) or its name.\n"
            "A channel with keys needs \"frame\": n (sets a key there) or \"rest\": true (the value under the keys).\n\n"
@@ -102,7 +102,7 @@ int editCommand(const QStringList &arguments) {
         return 0;
     }
     if (rest.contains("--ops-help")) {
-        // What follows it names the parts wanted, all of them without.
+        // What follows it names the parts wanted; without, it says what there is.
         QStringList parts;
         for (const QString &part : arguments.mid(arguments.indexOf("--ops-help") + 1))
             if (!part.startsWith('-'))
@@ -118,7 +118,7 @@ int editCommand(const QStringList &arguments) {
     parser.addOption({"new", "Start from an empty scene; the file must not exist yet"});
     parser.addOption({"dry-run", "Apply and report, but write nothing"});
     parser.addOption({"json", "Print the result as JSON"});
-    parser.addOption({"ops-help", "Print the operations' fields, types and ranges, or only those named after it"});
+    parser.addOption({"ops-help", "Say what operations there are, or all that those named after it take"});
     parser.addOption({"picture", "Draw the scene before and after, side by side", "out.png"});
     parser.addOption({"camera", "Have the picture show what this camera sees, by its index or name after the edit", "ref"});
     parser.addOption({"region", "Have the picture show this part of what the camera sees", "x,y,w,h"});
