@@ -371,6 +371,34 @@ private slots:
         }
     }
 
+    // As a person does it: the bone chosen first, the mesh last. Then the
+    // window hears of a new shape at each frame.
+    void skinsWhatIsSelected() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'remove': true}]");
+        const int mesh = named(backend, "Arm").id;
+        backend.select(named(backend, "Upper").id);
+        QVERIFY(!backend.skinSelected());
+        backend.toggleSelected(mesh);
+        QVERIFY(backend.skinSelected());
+        QCOMPARE(named(backend, "Arm").modifiers.first().bones.size(), 2);
+        apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Lower': [90, 0, 0]}}]");
+        const QModelIndex row = backend.index(backend.rowOf(mesh));
+        const auto points = [&] { return row.data(Backend::MeshRole).value<PolyMesh>().vertices; };
+        backend.setCurrentFrame(1);
+        const QVector<QVector3D> rest = points();
+        int heard = 0;
+        connect(&backend, &QAbstractItemModel::dataChanged, this, [&](const QModelIndex &from, const QModelIndex &, const QList<int> &roles) {
+            heard += from.row() == row.row() && roles.contains(Backend::MeshRole);
+        });
+        backend.setCurrentFrame(11);
+        QCOMPARE(heard, 1);
+        QVERIFY(points() != rest);
+        backend.setCurrentFrame(1);
+        QCOMPARE(points(), rest);
+    }
+
     void savesItsSkin() {
         Backend backend;
         apply(backend, arm);
@@ -423,7 +451,7 @@ private slots:
     void playsQuickly() {
         Backend backend;
         apply(backend, "[{'op': 'add', 'kind': 'cylinder', 'name': 'Arm', 'position': [0, 1, 0], 'scale': [0.3, 2, 0.3]},"
-                       "{'op': 'modifier', 'object': 'Arm', 'type': 'subdivision', 'levels': 4},"
+                       "{'op': 'modifier', 'object': 'Arm', 'type': 'subdivision', 'levels': 4}, {'op': 'modifier', 'object': 'Arm', 'type': 'subdivision', 'levels': 1},"
                        "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
                        "{'op': 'skin', 'object': 'Arm', 'root': 'Upper'},"
                        "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [90, 0, 0]}}]");

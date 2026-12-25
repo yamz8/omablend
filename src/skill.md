@@ -1059,18 +1059,18 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
    {"name": "Shin.L", "parent": "Thigh.L", "tail": [0.18, 0.1, 0]},
    {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]}]},
  {"op": "skin", "object": "Walker", "root": "Hips"},
- {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, -0.04, 0]},
+ {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, 0, 0]},
    "Thigh.L": [25, 0, 0], "Shin.L": [-5, 0, 0], "Foot.L": [5, 0, 0],
    "Thigh.R": [-18, 0, 0], "Shin.R": [-18, 0, 0], "Foot.R": [12, 0, 0]}},
- {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, 0, 0.14]},
+ {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, 0, 0.3]},
    "Thigh.L": [3, 0, 0], "Shin.L": [-6, 0, 0], "Foot.L": [3, 0, 0],
    "Thigh.R": [20, 0, 0], "Shin.R": [-55, 0, 0], "Foot.R": [15, 0, 0]}},
- {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, -0.04, 0.29]}}},
- {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.43]}}},
- {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, -0.04, 0.58]}}},
+ {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.6]}}},
+ {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.9]}}},
+ {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, 0, 1.2]}}},
  {"op": "add", "kind": "plane", "name": "Floor", "scale": [6, 1, 6], "color": "#8d949c"},
  {"op": "add", "kind": "sun", "position": [3, 5, 2], "lookAt": [0, 0, 0]},
- {"op": "add", "kind": "camera", "position": [3.4, 1.2, 2.4], "lookAt": [0, 0.65, 0.3], "fov": 32}]
+ {"op": "add", "kind": "camera", "position": [3.4, 1.2, 2.4], "lookAt": [0, 0.65, 0.6], "fov": 32}]
 ```
 
 - Model it standing straight, in one mesh, with an edge across each joint;
