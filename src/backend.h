@@ -701,6 +701,9 @@ public:
     // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
     // "removeInput", "node", ...}, and what comes back has "trouble", in English as
     // everything about a recipe is, and the "name" of what was changed.
+    // recipeStamp is another number whenever the board would be another one, and
+    // costs next to nothing, so that dragging the object leaves the board alone.
+    Q_INVOKABLE int recipeStamp(int id, int index) const;
     Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
     Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
     Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
@@ -1550,6 +1553,10 @@ private:
     bool m_announcing = false;
     // Whether the shown objects are just those last told of.
     mutable bool m_announcedAll = false;
+    // See recipeStamp().
+    mutable std::shared_ptr<const Recipe> m_stamped;
+    mutable QString m_stampedShows;
+    mutable int m_stamp = 0;
 
     // The keys as last told of, to notify only on a change.
     QVector<QVector<Track>> m_seenTracks;

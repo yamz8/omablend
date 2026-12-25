@@ -197,6 +197,17 @@ Popup {
             ]
         },
         {
+            title: qsTr("A recipe's nodes"),
+            keys: [
+                { keys: "←  →  ↑  ↓", action: qsTr("Choose a node") },
+                { keys: "A", action: qsTr("Add a node") },
+                { keys: "Delete", action: qsTr("Remove the node") },
+                { keys: "Home", action: qsTr("Show them all") },
+                { keys: qsTr("Ctrl+wheel"), action: qsTr("Zoom") },
+                { keys: qsTr("N, Esc"), action: qsTr("Close them") }
+            ]
+        },
+        {
             title: qsTr("Scene"),
             keys: [
                 { keys: "Ctrl+Z", action: qsTr("Undo") },

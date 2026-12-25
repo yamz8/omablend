@@ -1105,23 +1105,26 @@ void Backend::restore(const Snapshot &target) {
     }
     bool inOrder = runs <= manyRuns;
     bool regrouped = false;
-    for (int row = 0; row < target.objects.size() && inOrder; ++row) {
-        const SceneObject &object = target.objects[row];
-        if (row < count() && m_objects[row].id == object.id) {
-            if (!(m_objects[row] == object)) {
-                regrouped |= m_objects[row].collection != object.collection;
-                m_objects[row] = object;
-                changed(row);
+    // What is said of the selection is said once, however many are changed.
+    tellMany([&] {
+        for (int row = 0; row < target.objects.size() && inOrder; ++row) {
+            const SceneObject &object = target.objects[row];
+            if (row < count() && m_objects[row].id == object.id) {
+                if (!(m_objects[row] == object)) {
+                    regrouped |= m_objects[row].collection != object.collection;
+                    m_objects[row] = object;
+                    changed(row);
+                }
+            } else if (!present.contains(object.id)) {
+                QVector<SceneObject> back{object};
+                while (row + 1 < target.objects.size() && !present.contains(target.objects[row + 1].id))
+                    back << target.objects[++row];
+                insert(row + 1 - int(back.size()), back);
+            } else {
+                inOrder = false;
             }
-        } else if (!present.contains(object.id)) {
-            QVector<SceneObject> back{object};
-            while (row + 1 < target.objects.size() && !present.contains(target.objects[row + 1].id))
-                back << target.objects[++row];
-            insert(row + 1 - int(back.size()), back);
-        } else {
-            inOrder = false;
         }
-    }
+    });
     if (!inOrder || count() != target.objects.size())
         replaceAll(target.objects);
     if (count() != countBefore)
