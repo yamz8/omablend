@@ -322,7 +322,7 @@ the `mesh` the file holds:
   can be printed or cut, and a closed mesh gets a hollow inside. `side` says
   where the wall goes: -1 (default) behind the surface, so the outside stays as
   it is, 1 in front, 0 half each. `"rims": false` leaves the open edges open,
-  `"even": false` makes corners thinner than flats, as an older tool would.
+  `"even": false` makes the wall thinner at corners than between them.
   Prefer it to modelling both sides of a cup, a hood or a leaf.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
