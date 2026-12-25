@@ -447,6 +447,24 @@ const QVector<OpSpec> &specs() {
                       {objectField(), objectsField(),
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the first frame"}},
                       "{\"op\": \"clearAnimation\", \"object\": \"Ball\", \"frame\": 24}"};
+        ops << OpSpec{"simulate", "Have objects fall, hit and stack as solid things; what they do becomes keys.",
+                      {objectField(), objectsField(),
+                       {"still", Type::Refs, 0, 0, "what they hit, moved by its keys if any; default every other mesh seen"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "default the scene's first"},
+                       {"to", Type::Whole, Timing::minFrame, lastFrame, "default its last"},
+                       {"made", Type::Made, 0, 0, "wood (default), metal, stone, glass, plastic, rubber, ice, foam or {\"density\", \"friction\", \"bounce\"}"},
+                       {"speed", Type::Speeds, 0, 0, "at the start: units and degrees a second"},
+                       {"gravity", Type::Vec3, 0, 0, "default [0, -9.81, 0]"}},
+                      "{\"op\": \"simulate\", \"objects\": [{\"collection\": \"Blocks\"}, \"Ball\"], \"made\": {\"Ball\": \"metal\"}, \"speed\": {\"Ball\": [6, 0, 0]}}"};
+        ops << OpSpec{"drape", "Let a mesh fall as cloth until it lies still, and keep that shape.",
+                      {objectField(), objectsField(),
+                       {"over", Type::Refs, 0, 0, "what it falls on; default as still"},
+                       {"pins", Type::Pins, 0, 0, "points that stay where they are"},
+                       {"made", Type::Text, 0, 0, "cotton (default), silk, wool, denim, leather or rubber"},
+                       {"detail", Type::Whole, 2, 240, "how many pieces along its longest side, default 60; twice as many take 8 times as long"},
+                       {"thickness", Type::Number, 0, 100, "default 1/200 of its size"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "as the others are there; default the first"}},
+                      "{\"op\": \"drape\", \"object\": \"Tablecloth\", \"over\": [\"Table\"], \"made\": \"silk\"}"};
         ops << OpSpec{"scene", "The render settings, the camera renders come from, and the frame range.",
                       {{"width", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "render width, default 1920"},
                        {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
@@ -572,6 +590,9 @@ QString typeText(const Field &field) {
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
     case Type::Values: return "[value, ...]";
     case Type::Points: return "[point, ...]";
+    case Type::Made: return "name or {\"Ball\": name, \"all\": name}";
+    case Type::Speeds: return "{\"Ball\": [x, y, z] or {\"move\", \"turn\"}}";
+    case Type::Pins: return "[point or [x, y, z], ...]";
     }
     return {};
 }
@@ -694,6 +715,29 @@ OwnFields ownFields(const OpSpec &spec) {
     return fields;
 }
 
+// What a field takes, among all the others: what the top of the reference says
+// once is only named.
+QString shortType(const Field &field) {
+    if (field.type == Type::Refs)
+        return "[object, ...]";
+    if (field.type == Type::Ref)
+        return "object";
+    if (field.type == Type::RefOrNull)
+        return "object or null";
+    if (field.type == Type::Whole && field.min == Timing::minFrame && field.max == lastFrame)
+        return field.name == "frame" ? "whole number" : "frame";
+    // The notes at the end say these, by the same names.
+    if (field.type == Type::Color)
+        return "color";
+    if (field.type == Type::Ease)
+        return "an ease";
+    if (field.type == Type::Texture)
+        return "texture or null";
+    if (field.type == Type::Whole)
+        return "whole, " + rangeText(field);
+    return typeText(field);
+}
+
 // One operation: what it does, its fields and an example.
 // By itself an operation has its example, and its fields in columns. Among all
 // the others it has neither, as an agent's shell cuts off what is too long.
@@ -701,13 +745,13 @@ QStringList opLines(const OpSpec &spec, bool alone = true) {
     QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
     const OwnFields fields = ownFields(spec);
     for (const Field &field : fields.own) {
-        QString line = QString("  %1  %2").arg(field.name, alone ? -10 : 0).arg(typeText(field));
+        QString line = QString("  %1  %2").arg(field.name, alone ? -10 : 0).arg(alone ? typeText(field) : shortType(field));
         if (!field.help.isEmpty())
             line += "; " + field.help;
         lines << line;
     }
     if (!fields.also.isEmpty())
-        lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
+        lines << (!alone && fields.also == "object or objects" ? QString("  + object(s)") : (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also);
     if (alone)
         lines << "  e.g. " + spec.example;
     return lines;
@@ -756,8 +800,8 @@ QString opsReference() {
         "only \"key\" starts keys.",
         "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
         "",
-        "Said once for all that take them:",
-        "  object      " + typeText(objectField()) + "; " + objectField().help,
+        "Said once for all that take them, one or the other where it says + object(s):",
+        "  object      " + typeText(objectField()) + "; other fields for one object take the first two",
         "  objects     " + typeText(objectsField()) + "; several, instead of object",
         "One part at a time, with an example: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
         ""};

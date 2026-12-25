@@ -72,6 +72,9 @@ enum class Type {
     AttributeType,
     Values,       // An attribute's values, checked with its type and mesh.
     Points,       // A list of vertex numbers.
+    Made,         // What things are made of: a name, or one by object.
+    Speeds,       // {"Ball": [5, 0, 0]}.
+    Pins,         // Vertex numbers or places.
 };
 
 struct Field {
@@ -312,6 +315,13 @@ bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
 // What is wrong with the bones a pose turns, or empty.
 QString poseProblem(const QJsonValue &bones);
 bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// What is wrong with what simulate and drape are given, or empty.
+QString madeProblem(const QJsonValue &made);
+QString speedProblem(const QJsonValue &speeds);
+QString pinsProblem(const QJsonValue &pins);
+bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

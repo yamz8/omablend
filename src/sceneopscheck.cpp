@@ -304,6 +304,13 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         *why = "bones: " + problem;
         return problem.isEmpty();
     }
+    case Type::Made:
+    case Type::Speeds:
+    case Type::Pins: {
+        const QString problem = field.type == Type::Made ? madeProblem(value) : field.type == Type::Speeds ? speedProblem(value) : pinsProblem(value);
+        *why = field.name + ": " + problem;
+        return problem.isEmpty();
+    }
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);

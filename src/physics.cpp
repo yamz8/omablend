@@ -42,6 +42,7 @@ struct Thing {
     Mat m;
     Vec v, w;
     bool asleep = false;
+    bool held = false; // Whether something pushed it in the last step.
     int bed = -1;   // Which of those that fell asleep together it is one of.
     double calm = 0; // For how long it has hardly moved.
     Box box;        // With some room round it, as when those near were last found.
@@ -520,13 +521,16 @@ void World::State::rest(double h) {
         return i;
     };
     std::vector<bool> carried(things.size());
+    for (Thing &thing : things)
+        thing.held = false;
     for (const Contact &c : contacts) {
         bool touch = false;
         for (int i = 0; i < c.count; ++i)
             touch |= c.points[i].pushed > 0;
         if (!touch)
             continue;
-        const Thing &b = things[size_t(c.b)];
+        Thing &b = things[size_t(c.b)];
+        things[size_t(c.a)].held = b.held = true;
         if (!b.fixed()) {
             with[size_t(top(c.a))] = top(c.b);
         } else if (!b.body.path.empty() && (length(b.v) > 1e-9 || length(b.w) > 1e-9)) {
@@ -679,7 +683,7 @@ Place World::place(int body) const {
 
 Vec World::speed(int body) const {
     const Thing &thing = m->things[size_t(body)];
-    return thing.still() ? thing.v : thing.v + m->gravity * (0.5 / m->rate);
+    return thing.still() || thing.held ? thing.v : thing.v + m->gravity * (0.5 / m->rate);
 }
 
 Vec World::spin(int body) const { return m->things[size_t(body)].w; }
