@@ -16,6 +16,7 @@
 #include "describe.h"
 #include "gltfexport.h"
 #include "gltfstage.h"
+#include "leftout.h"
 #include "lights.h"
 #include "materialparts.h"
 #include "look.h"
@@ -519,6 +520,18 @@ private slots:
         QString error;
         apply(backend, qPrintable("[" + op + "]"), &error);
         QVERIFY2(error.contains(said), qPrintable(error));
+    }
+
+    // An OBJ has neither the bones nor the bend, and says so, but not that the
+    // weights are gone, as they mean nothing without the bones.
+    void saysWhatAnObjLacks() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Lower': [90, 0, 0]}}]");
+        const QString said = objLeftOut(backend.storedObjects()).join('\n');
+        QVERIFY2(said.contains("no bones, so these are left out: Upper, Lower"), qPrintable(said));
+        QVERIFY2(said.contains("at rest: Arm"), qPrintable(said));
+        QVERIFY2(!said.contains("weight:"), qPrintable(said));
     }
 
     // glTF: bones are nodes, and a skin's mesh is held by them.

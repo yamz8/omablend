@@ -1139,7 +1139,7 @@ accepted.
 - `--dry-run` checks and reports without writing.
 - `omablend edit --ops-help lathe` (or several names) prints an operation's
   every field with its type, range and an example; without a name it prints them
-  all, some 6,000 tokens, so ask for the ones you need.
+  all, without examples: some 7,000 tokens, so ask for the ones you need.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.

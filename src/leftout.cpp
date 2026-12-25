@@ -7,6 +7,7 @@
 #include "attributes.h"
 #include "cuts.h"
 #include "materialparts.h"
+#include "skin.h"
 #include "shownscene.h"
 #include "texcoords.h"
 
@@ -60,8 +61,8 @@ bool changesOverTime(const SceneObject &object, Channel channel, bool animated) 
 
 namespace {
 QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &format, bool materials) {
-    QStringList staged, hidden, moving, inner, sheens, untinted, attributes;
-    const QVector<bool> animated = animatedRows(objects);
+    QStringList staged, bones, hidden, moving, inner, sheens, untinted, attributes;
+    const QVector<bool> animated = animatedRows(objects), bent = bentRows(objects, animated);
     for (int row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
         if (!object.wanted || object.tool)
@@ -70,7 +71,11 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
             staged << object.name;
             continue;
         }
-        if (animated[row])
+        if (object.isBone()) {
+            bones << object.name;
+            continue;
+        }
+        if (animated[row] || bent[row])
             moving << object.name;
         // At rest is what the file has, whatever keys say of when it is seen.
         if (!object.inWindow())
@@ -91,7 +96,8 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
             untinted << object.name;
         const bool parted = !shownParts(object).isEmpty();
         for (const Attribute &attribute : object.mesh.attributes)
-            if (attribute.name != uvName && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
+            if (attribute.name != uvName && !(parted && attribute.name == materialAttribute)
+                && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !attributes.contains(attribute.name))
                 attributes << attribute.name;
     }
     QStringList said;
@@ -100,6 +106,7 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
             said << sentence.arg(format, namedShort(names));
     };
     say(staged, QStringLiteral("%1 has no lights or cameras, so these are left out: %2."));
+    say(bones, QStringLiteral("%1 has no bones, so these are left out: %2."));
     say(moving, QStringLiteral("%1 can't move; these are as they are at rest: %2."));
     say(hidden, QStringLiteral("Hidden objects are in the %1, where nothing hides them: %2."));
     say(inner, QStringLiteral("%1's materials have no subsurface, which is left out: %2."));
