@@ -135,8 +135,9 @@ void Backend::setEditing(bool editing) {
     if (editing && (rowOf(m_selectedId) < 0 || !objects()[rowOf(m_selectedId)].inWindow()
                     || !m_objects[rowOf(m_selectedId)].hasMesh()))
         editing = false;
-    if (editing == m_editing)
+    if (editing == m_editing && !m_sculpting)
         return;
+    const int sculpted = rowOf(sculptId());
     // Playback would move the mesh being edited along under the pointer.
     if (editing)
         setPlaying(false);
@@ -144,9 +145,51 @@ void Backend::setEditing(bool editing) {
     // that mode is taken back rather than kept half done.
     cancelDrag();
     m_editing = editing;
+    m_sculpting = false;
     m_elements = {};
+    if (sculpted >= 0)
+        emit dataChanged(index(sculpted), index(sculpted), {MeshRole, TextureRole, PartsRole});
     emit editingChanged();
     emit elementsChanged();
+}
+
+void Backend::setSculpting(bool sculpting) {
+    if (sculpting == m_sculpting)
+        return;
+    setEditing(sculpting);
+    if (!sculpting || !m_editing)
+        return;
+    m_sculpting = true;
+    m_elements = {};
+    const int row = rowOf(sculptId());
+    emit dataChanged(index(row), index(row), {MeshRole, TextureRole, PartsRole});
+    emit editingChanged();
+    emit elementsChanged();
+}
+
+const SceneObject *Backend::sculptedObject() const {
+    const int row = rowOf(sculptId());
+    return row < 0 ? nullptr : &objects()[row];
+}
+
+const SceneObject *Backend::sculptedStored() const {
+    const int row = rowOf(sculptId());
+    return row < 0 ? nullptr : &m_objects[row];
+}
+
+void Backend::beginStroke() {
+    if (m_sculpting)
+        beginDrag({m_selectedId});
+}
+
+void Backend::endStroke(const PolyMesh &mesh) {
+    const int row = rowOf(sculptId());
+    if (row < 0 || !m_dragIds.contains(m_selectedId))
+        return;
+    m_objects[row].mesh = mesh;
+    m_objects[row].mesh.makePlain();
+    changed(row);
+    finishDrag();
 }
 
 void Backend::setElementMode(const QString &mode) {

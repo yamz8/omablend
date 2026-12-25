@@ -67,7 +67,8 @@ is one text file written whole.
   metal (which the window's renderer can't draw), fog, procedural textures,
   id mattes with soft edges (Cryptomatte), a GPU tracer.
 - **Shape:** UV unwrapping, live booleans, curves, text and recipes, our geometry nodes, sculpting and
-  remeshing from the command line (here), bevel, solidify, knife, bridge, brushes in the window.
+  remeshing, with brushes in the window (here), bevel, solidify, knife, bridge, brushes that make faces
+  as they go.
 - **Motion:** a graph of the keys' curves, bones, skinning, limbs that reach, rigid bodies and cloth
   that comes to rest (here), shape keys, constraints, cloth that moves (it needs shape keys), hair
   and particles.

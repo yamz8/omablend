@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QQuick3DGeometry>
 #include <QVariant>
 #include <QVariantMap>
@@ -7,6 +8,8 @@
 
 #include "livesurface.h"
 #include "meshes.h"
+
+class SculptTool;
 
 // Puts a surface's triangles in the geometry, in place of what it had.
 void putSurface(QQuick3DGeometry *geometry, const Mesh &surface);
@@ -42,6 +45,10 @@ class MeshGeometry : public QQuick3DGeometry {
     // geometry for each part of it, so that a change sends the graphics card
     // only the parts it touches. This geometry itself is empty then.
     Q_PROPERTY(bool inBlocks READ inBlocks WRITE setInBlocks NOTIFY inBlocksChanged)
+    // The brushes that work on this mesh, or null (a SculptTool): what a stroke
+    // moves is followed as it goes, before the scene has it, and what is masked
+    // is darkened.
+    Q_PROPERTY(QObject *brushes READ brushes WRITE setBrushes NOTIFY brushesChanged)
     Q_PROPERTY(QList<QObject *> blocks READ blocks NOTIFY blocksChanged)
     Q_PROPERTY(QVector3D objectScale READ objectScale WRITE setObjectScale NOTIFY objectScaleChanged)
 
@@ -65,9 +72,13 @@ public:
     bool inBlocks() const { return m_inBlocks; }
     void setInBlocks(bool inBlocks);
     QList<QObject *> blocks() const;
+    QObject *brushes() const;
+    void setBrushes(QObject *brushes);
 
     // As many triangles as this are drawn by blocks.
     static constexpr qsizetype manyTriangles = 200000;
+    // And under a brush, where each step of the mouse sends what it changes.
+    static constexpr qsizetype manyToSculpt = 60000;
 
 signals:
     void meshChanged();
@@ -78,6 +89,10 @@ signals:
     void objectScaleChanged();
     void inBlocksChanged();
     void blocksChanged();
+    void brushesChanged();
+
+private slots:
+    void followBrush(const std::vector<int> &vertices);
 
 private:
     bool textured() const { return !m_texture.isEmpty(); }
@@ -93,11 +108,21 @@ private:
         QVector<int> triangles;
         QVector<int> positions; // Those its triangles use, in order.
     };
-    static void fill(Block *block, const Mesh &surface);
-    static void place(const Block &block, const Mesh &surface);
+    void fill(int number, const Mesh &surface);
+    void place(const Block &block, const Mesh &surface);
+    void mend(const Block &block, const std::vector<int> &places, const Mesh &surface);
+    void showChanges(const Mesh &surface, qsizetype before);
+    int floatsIn(const Mesh &surface) const;
+    float *write(float *out, const Mesh &surface, qsizetype i) const;
+    void layOut(QQuick3DGeometry *geometry, const Mesh &surface) const;
     bool m_inBlocks = false;
     std::vector<Block> m_blocks;
     std::vector<int> m_blockOf; // Each triangle's.
+    // Each position's, or one of these.
+    static constexpr int noBlock = -1, someBlocks = -2;
+    std::vector<int> m_blockOfPosition;
+    std::vector<int> m_seen; // For fill(), all 0 between.
+    QPointer<SculptTool> m_brushes;
     // Its own texture coordinates as they are drawn, a corner after another,
     // when it has a texture laid by them.
     QVector<QVector2D> m_uvs;

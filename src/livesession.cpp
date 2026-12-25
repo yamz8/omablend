@@ -305,6 +305,8 @@ QJsonObject LiveSession::state() const {
                 handles << QJsonObject{{"point", control / 3}, {"handle", control % 3 == InPart ? "in" : "out"}};
         }
         state.insert("editing", QJsonObject{{"elements", "curve"}, {"points", points}, {"handles", handles}});
+    } else if (m_backend->sculpting()) {
+        state.insert("sculpting", true);
     } else if (m_backend->editing()) {
         // Which elements, by their numbers in the object's mesh: what "this
         // face" means when the person says it.

@@ -12,6 +12,10 @@
 struct Remeshed {
     PolyMesh mesh;
     QString error;
+    // The same in a word, for the window to say in its own language: "open" for
+    // a sheet, "fine" for a size that makes too many faces, "coarse" for one the
+    // shape would be lost in, "few" where it has no more faces than asked for.
+    QString why;
     // The attributes that didn't come along, as they are on edges.
     QStringList lost;
     bool ok() const { return error.isEmpty(); }

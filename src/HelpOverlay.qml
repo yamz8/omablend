@@ -184,6 +184,20 @@ Popup {
             ]
         },
         {
+            title: qsTr("Sculpt mode"),
+            keys: [
+                { keys: "Ctrl+Tab", action: qsTr("Sculpt the active object with brushes") },
+                { keys: qsTr("Drag"), action: qsTr("Draw with the brush") },
+                { keys: qsTr("Ctrl+drag"), action: qsTr("The brush turned round: carve in") },
+                { keys: qsTr("Shift+drag"), action: qsTr("Smooth it out") },
+                { keys: "F", action: qsTr("Change the brush's size") },
+                { keys: "Shift+F", action: qsTr("Change the brush's strength") },
+                { keys: "X  I  G  S  P  R  M", action: qsTr("Draw, inflate, grab, smooth, pinch, rough, mask") },
+                { keys: "Shift+C, Shift+T", action: qsTr("Crease, flatten") },
+                { keys: "Esc", action: qsTr("Take back the stroke being drawn") }
+            ]
+        },
+        {
             title: qsTr("Editing a curve"),
             keys: [
                 { keys: qsTr("Drag"), action: qsTr("Move a point or a handle") },

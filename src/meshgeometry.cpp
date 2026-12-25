@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "materialparts.h"
+#include "sculpttool.h"
 #include "texcoords.h"
 
 namespace {
@@ -19,10 +20,12 @@ QVector3D least(const QVector3D &a, const QVector3D &b) { return {qMin(a.x(), b.
 QVector3D most(const QVector3D &a, const QVector3D &b) { return {qMax(a.x(), b.x()), qMax(a.y(), b.y()), qMax(a.z(), b.z())}; }
 
 // Position then normal, three floats each, for every vertex; a textured one
-// adds its coordinate (two), tangent and binormal (three each).
-int floatsIn(const Mesh &surface) { return surface.texcoords.isEmpty() ? 6 : 14; }
+// adds its coordinate (two), tangent and binormal (three each), and a sculpted
+// one its colour (four), which the material's own is multiplied with.
+constexpr int shadeFloats = 4;
+int plainFloats(const Mesh &surface) { return surface.texcoords.isEmpty() ? 6 : 14; }
 
-float *write(float *out, const Mesh &surface, qsizetype i) {
+float *writePlain(float *out, const Mesh &surface, qsizetype i) {
     const QVector3D &p = surface.positions.at(i), &n = surface.normals.at(i);
     *out++ = p.x(), *out++ = p.y(), *out++ = p.z();
     *out++ = n.x(), *out++ = n.y(), *out++ = n.z();
@@ -36,20 +39,86 @@ float *write(float *out, const Mesh &surface, qsizetype i) {
     return out;
 }
 
-void layOut(QQuick3DGeometry *geometry, int floats) {
+void layOutFloats(QQuick3DGeometry *geometry, int plain, bool shaded) {
     using Attribute = QQuick3DGeometry::Attribute;
-    geometry->setStride(floats * int(sizeof(float)));
+    geometry->setStride((plain + (shaded ? shadeFloats : 0)) * int(sizeof(float)));
     geometry->setPrimitiveType(QQuick3DGeometry::PrimitiveType::Triangles);
     geometry->addAttribute(Attribute::PositionSemantic, 0, Attribute::F32Type);
     geometry->addAttribute(Attribute::NormalSemantic, 3 * sizeof(float), Attribute::F32Type);
-    if (floats == 14) {
+    if (plain == 14) {
         geometry->addAttribute(Attribute::TexCoord0Semantic, 6 * sizeof(float), Attribute::F32Type);
         geometry->addAttribute(Attribute::TangentSemantic, 8 * sizeof(float), Attribute::F32Type);
         geometry->addAttribute(Attribute::BinormalSemantic, 11 * sizeof(float), Attribute::F32Type);
     }
+    if (shaded)
+        geometry->addAttribute(Attribute::ColorSemantic, plain * int(sizeof(float)), Attribute::F32Type);
     geometry->addAttribute(Attribute::IndexSemantic, 0, Attribute::U32Type);
 }
+
+// All of a surface at once, each of its positions written by write().
+template <typename Write>
+void putAll(QQuick3DGeometry *geometry, const Mesh &triangles, int floats, const Write &write) {
+    QByteArray vertices(triangles.positions.size() * floats * qsizetype(sizeof(float)), Qt::Uninitialized);
+    auto *out = reinterpret_cast<float *>(vertices.data());
+    QVector3D low, high;
+    for (qsizetype i = 0; i < triangles.positions.size(); ++i) {
+        const QVector3D &p = triangles.positions[i];
+        out = write(out, i);
+        low = i ? least(low, p) : p;
+        high = i ? most(high, p) : p;
+    }
+    geometry->setVertexData(vertices);
+    geometry->setIndexData(QByteArray(reinterpret_cast<const char *>(triangles.indices.constData()),
+                                      triangles.indices.size() * qsizetype(sizeof(quint32))));
+    geometry->setBounds(low, high);
+}
 } // namespace
+
+int MeshGeometry::floatsIn(const Mesh &surface) const { return plainFloats(surface) + (m_brushes ? shadeFloats : 0); }
+
+float *MeshGeometry::write(float *out, const Mesh &surface, qsizetype i) const {
+    out = writePlain(out, surface, i);
+    if (m_brushes) {
+        // What is drawn is m_live's then, which knows the vertex.
+        const float shade = 1 - 0.75f * m_brushes->heldAt(m_live.vertexOf(int(i)));
+        *out++ = shade, *out++ = shade, *out++ = shade, *out++ = 1;
+    }
+    return out;
+}
+
+void MeshGeometry::layOut(QQuick3DGeometry *geometry, const Mesh &surface) const { layOutFloats(geometry, plainFloats(surface), !m_brushes.isNull()); }
+
+QObject *MeshGeometry::brushes() const { return m_brushes; }
+
+void MeshGeometry::setBrushes(QObject *brushes) {
+    auto *tool = qobject_cast<SculptTool *>(brushes);
+    if (tool == m_brushes)
+        return;
+    if (m_brushes)
+        m_brushes->disconnect(this);
+    m_brushes = tool;
+    if (tool)
+        connect(tool, &SculptTool::shifted, this, &MeshGeometry::followBrush);
+    if (m_built)
+        rebuild();
+    emit brushesChanged();
+}
+
+void MeshGeometry::followBrush(const std::vector<int> &vertices) {
+    if (!m_built || !m_isLive || !m_brushes || m_live.mesh().vertices.size() != m_brushes->pointCount())
+        return;
+    const qsizetype before = m_live.drawn().positions.size();
+    if (m_brushes->masking()) {
+        std::vector<int> places;
+        for (int vertex : vertices)
+            for (int place = m_live.firstOf(vertex); place >= 0; place = m_live.nextOf(place))
+                places.push_back(place);
+        m_live.note(places);
+    } else {
+        m_live.move(vertices, [&](int vertex) { return m_brushes->placeOf(vertex); });
+    }
+    showChanges(m_live.drawn(), before);
+}
 
 QList<QObject *> MeshGeometry::blocks() const {
     QList<QObject *> list;
@@ -79,22 +148,32 @@ void MeshGeometry::dropBlocks() {
 }
 
 // Its triangles' corners, numbered within the block.
-void MeshGeometry::fill(Block *block, const Mesh &surface) {
-    QVector<int> &own = block->positions;
+void MeshGeometry::fill(int number, const Mesh &surface) {
+    Block &block = m_blocks[size_t(number)];
+    QVector<int> &own = block.positions;
     own.clear();
-    own.reserve(block->triangles.size() * 3);
-    for (int triangle : std::as_const(block->triangles))
+    m_seen.resize(size_t(surface.positions.size()));
+    for (int triangle : std::as_const(block.triangles))
         for (int k = 0; k < 3; ++k)
-            own << int(surface.indices.at(qsizetype(triangle) * 3 + k));
+            if (const int place = int(surface.indices.at(qsizetype(triangle) * 3 + k)); !std::exchange(m_seen[size_t(place)], 1))
+                own << place;
     std::sort(own.begin(), own.end());
-    own.erase(std::unique(own.begin(), own.end()), own.end());
+    m_blockOfPosition.resize(size_t(surface.positions.size()), noBlock);
+    // Each one's number within the block, for as long as it takes.
+    for (int i = 0; i < own.size(); ++i) {
+        m_seen[size_t(own.at(i))] = i;
+        int &of = m_blockOfPosition[size_t(own.at(i))];
+        of = of == noBlock || of == number ? number : someBlocks;
+    }
     QVector<quint32> order;
-    order.reserve(block->triangles.size() * 3);
-    for (int triangle : std::as_const(block->triangles))
+    order.reserve(block.triangles.size() * 3);
+    for (int triangle : std::as_const(block.triangles))
         for (int k = 0; k < 3; ++k)
-            order << quint32(std::lower_bound(own.cbegin(), own.cend(), int(surface.indices.at(qsizetype(triangle) * 3 + k))) - own.cbegin());
-    block->geometry->setIndexData(QByteArray(reinterpret_cast<const char *>(order.constData()), order.size() * qsizetype(sizeof(quint32))));
-    place(*block, surface);
+            order << quint32(m_seen[surface.indices.at(qsizetype(triangle) * 3 + k)]);
+    for (int place : std::as_const(own))
+        m_seen[size_t(place)] = 0;
+    block.geometry->setIndexData(QByteArray(reinterpret_cast<const char *>(order.constData()), order.size() * qsizetype(sizeof(quint32))));
+    place(block, surface);
 }
 
 void MeshGeometry::place(const Block &block, const Mesh &surface) {
@@ -107,6 +186,28 @@ void MeshGeometry::place(const Block &block, const Mesh &surface) {
         high = most(high, surface.positions.at(i));
     }
     block.geometry->setVertexData(vertices);
+    block.geometry->setBounds(low, high);
+    block.geometry->update();
+}
+
+// Only these of its positions, which are all that changed.
+void MeshGeometry::mend(const Block &block, const std::vector<int> &places, const Mesh &surface) {
+    QByteArray vertices = block.geometry->vertexData();
+    // Given back below: holding the only copy saves making another.
+    block.geometry->setVertexData(QByteArray());
+    auto *all = reinterpret_cast<float *>(vertices.data());
+    QVector3D low = block.geometry->boundsMin(), high = block.geometry->boundsMax();
+    for (int i : places) {
+        // One that no triangle uses any more is in no block either.
+        const auto at = std::lower_bound(block.positions.cbegin(), block.positions.cend(), i);
+        if (at == block.positions.cend() || *at != i)
+            continue;
+        write(all + (at - block.positions.cbegin()) * floatsIn(surface), surface, i);
+        low = least(low, surface.positions.at(i));
+        high = most(high, surface.positions.at(i));
+    }
+    block.geometry->setVertexData(vertices);
+    // Never drawn in: a little too large does no harm.
     block.geometry->setBounds(low, high);
     block.geometry->update();
 }
@@ -138,13 +239,14 @@ void MeshGeometry::drawBlocks(const Mesh &surface) {
             block = int(m_blocks.size());
             m_blocks.push_back({new QQuick3DGeometry, {}, {}});
             m_blocks.back().geometry->QObject::setParent(this);
-            layOut(m_blocks.back().geometry, floatsIn(surface));
+            layOut(m_blocks.back().geometry, surface);
         }
         m_blocks[size_t(block)].triangles << triangle;
         m_blockOf[size_t(triangle)] = block;
     }
-    for (Block &block : m_blocks)
-        fill(&block, surface);
+    m_blockOfPosition.assign(size_t(surface.positions.size()), noBlock);
+    for (size_t b = 0; b < m_blocks.size(); ++b)
+        fill(int(b), surface);
     emit blocksChanged();
     for (const Block &block : old)
         block.geometry->deleteLater();
@@ -155,17 +257,22 @@ void MeshGeometry::followBlocks(const Mesh &surface) {
     std::vector<char> renumber(m_blocks.size(), 0);
     for (int triangle : m_live.changedTriangles())
         renumber[size_t(m_blockOf[size_t(triangle)])] = 1;
-    for (size_t b = 0; b < m_blocks.size(); ++b) {
-        Block &block = m_blocks[b];
-        if (renumber[b]) {
-            fill(&block, surface);
-            continue;
+    std::vector<std::vector<int>> places(m_blocks.size());
+    for (int i : m_live.changedPositions()) {
+        const int of = size_t(i) < m_blockOfPosition.size() ? m_blockOfPosition[size_t(i)] : noBlock;
+        if (of >= 0) {
+            places[size_t(of)].push_back(i);
+        } else if (of == someBlocks) {
+            for (size_t b = 0; b < m_blocks.size(); ++b)
+                if (!renumber[b] && std::binary_search(m_blocks[b].positions.cbegin(), m_blocks[b].positions.cend(), i))
+                    places[b].push_back(i);
         }
-        const std::vector<int> &changed = m_live.changedPositions();
-        if (std::any_of(changed.cbegin(), changed.cend(),
-                        [&](int i) { return std::binary_search(block.positions.cbegin(), block.positions.cend(), i); }))
-            place(block, surface);
     }
+    for (size_t b = 0; b < m_blocks.size(); ++b)
+        if (renumber[b])
+            fill(int(b), surface);
+        else if (!places[b].empty())
+            mend(m_blocks[b], places[b], surface);
 }
 
 void MeshGeometry::setMesh(const QVariant &value) {
@@ -257,17 +364,27 @@ void MeshGeometry::setObjectScale(const QVector3D &scale) {
 // written, unless there are more positions than there were.
 bool MeshGeometry::follow() {
     const qsizetype before = m_live.drawn().positions.size();
-    const bool partly = m_live.update(m_mesh, m_shading, m_uvs) && m_isLive;
-    const Mesh &surface = m_live.drawn();
-    if (partly && !m_blocks.empty()) {
+    if (m_live.update(m_mesh, m_shading, m_uvs) && m_isLive) {
+        showChanges(m_live.drawn(), before);
+        return true;
+    }
+    m_isLive = true;
+    draw(m_live.drawn());
+    return true;
+}
+
+// What the live surface has just changed, of the positions it had before.
+void MeshGeometry::showChanges(const Mesh &surface, qsizetype before) {
+    if (!m_blocks.empty()) {
         followBlocks(surface);
-        return true;
+        return;
     }
-    if (!partly || surface.positions.size() != before) {
+    if (surface.positions.size() != before) {
         draw(surface);
-        m_isLive = true;
-        return true;
+        return;
     }
+    if (m_live.changedPositions().empty() && !m_live.indicesChanged())
+        return;
     QByteArray vertices = vertexData();
     // Given back below: holding the only copy saves making another.
     setVertexData(QByteArray());
@@ -286,7 +403,6 @@ bool MeshGeometry::follow() {
     // Never drawn in: a little too large does no harm.
     setBounds(low, high);
     update();
-    return true;
 }
 
 Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &texture, const QString &kind, const QVector3D &scale,
@@ -310,6 +426,20 @@ Mesh drawnSurface(const PolyMesh &mesh, Shading shading, const QVariantMap &text
 void MeshGeometry::rebuild() {
     m_isLive = false;
     m_uvs.clear();
+    // The brush goes on from the live surface, so it is that from the start.
+    if (m_brushes && m_part < 0) {
+        if (textured() && laidByItsOwn(m_mesh, textureFit(m_texture))) {
+            QVector<QVector<QVector2D>> laid;
+            drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
+            m_uvs.reserve(m_mesh.faces.cornerCount());
+            for (const QVector<QVector2D> &face : std::as_const(laid))
+                m_uvs += face;
+        }
+        m_live.update(m_mesh, m_shading, m_uvs);
+        m_isLive = true;
+        draw(m_live.drawn());
+        return;
+    }
     QVector<QVector<QVector2D>> laid;
     const Mesh triangles = drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
     // Kept for a drag to go on from.
@@ -325,34 +455,22 @@ void MeshGeometry::rebuild() {
 }
 
 void MeshGeometry::draw(const Mesh &triangles) {
-    if (m_inBlocks && triangles.indices.size() / 3 >= manyTriangles) {
+    if (m_inBlocks && triangles.indices.size() / 3 >= (m_brushes ? manyToSculpt : manyTriangles)) {
         clear();
         drawBlocks(triangles);
         update();
         return;
     }
     dropBlocks();
-    putSurface(this, triangles);
+    clear();
+    putAll(this, triangles, floatsIn(triangles), [&](float *out, qsizetype i) { return write(out, triangles, i); });
+    layOut(this, triangles);
+    update();
 }
 
 void putSurface(QQuick3DGeometry *geometry, const Mesh &triangles) {
     geometry->clear();
-    const int floats = floatsIn(triangles);
-    QByteArray vertices(triangles.positions.size() * floats * qsizetype(sizeof(float)), Qt::Uninitialized);
-    auto *out = reinterpret_cast<float *>(vertices.data());
-    QVector3D low, high;
-    for (qsizetype i = 0; i < triangles.positions.size(); ++i) {
-        const QVector3D &p = triangles.positions[i];
-        out = write(out, triangles, i);
-        low = i ? QVector3D(qMin(low.x(), p.x()), qMin(low.y(), p.y()), qMin(low.z(), p.z())) : p;
-        high = i ? QVector3D(qMax(high.x(), p.x()), qMax(high.y(), p.y()), qMax(high.z(), p.z())) : p;
-    }
-    const QByteArray indices(reinterpret_cast<const char *>(triangles.indices.constData()),
-                             triangles.indices.size() * qsizetype(sizeof(quint32)));
-
-    geometry->setVertexData(vertices);
-    geometry->setIndexData(indices);
-    geometry->setBounds(low, high);
-    layOut(geometry, floats);
+    putAll(geometry, triangles, plainFloats(triangles), [&](float *out, qsizetype i) { return writePlain(out, triangles, i); });
+    layOutFloats(geometry, plainFloats(triangles), false);
     geometry->update();
 }

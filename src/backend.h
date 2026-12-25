@@ -305,6 +305,9 @@ class Backend : public QAbstractListModel {
     // Edit mode: whether the selected object's mesh is being edited, and
     // which elements a click picks, "vertex", "edge" or "face".
     Q_PROPERTY(bool editing READ editing NOTIFY editingChanged)
+    // Sculpting it with brushes, which is edit mode without its elements: all
+    // that waits for the one waits for the other. The brushes are SculptTool's.
+    Q_PROPERTY(bool sculpting READ sculpting NOTIFY editingChanged)
     Q_PROPERTY(QString elementMode READ elementMode WRITE setElementMode NOTIFY elementModeChanged)
     // The edited mesh's vertices, edges and faces, and how many of each the
     // selection covers (selectedVertices, selectedEdges, selectedFaces).
@@ -496,7 +499,16 @@ public:
     QVariantMap editCounts() const;
     bool hasElements() const { return !m_elements.isEmpty(); }
     // The object in edit mode, or -1, and its mesh, or null.
-    int editId() const { return m_editing ? m_selectedId : -1; }
+    int editId() const { return m_editing && !m_sculpting ? m_selectedId : -1; }
+    bool sculpting() const { return m_sculpting; }
+    // The object under the brushes, or -1, as shown and as stored, or null.
+    int sculptId() const { return m_sculpting ? m_selectedId : -1; }
+    const SceneObject *sculptedObject() const;
+    const SceneObject *sculptedStored() const;
+    // A stroke is a drag that stores nothing until it ends, as one step. It ends
+    // with dragEnded(), which also comes when anything else cuts it short.
+    void beginStroke();
+    void endStroke(const PolyMesh &mesh);
     const SceneObject *editObject() const;
     // The curve in edit mode, or null when it is a mesh, or nothing. What is
     // chosen of it are controls (see curve.h), in elements().vertices.
@@ -767,6 +779,9 @@ public:
     // but a step puts back the selection it was made from.
     Q_INVOKABLE void setEditing(bool editing);
     Q_INVOKABLE void toggleEditing() { setEditing(!m_editing); }
+    // From edit mode too, and leaving it goes back to the objects.
+    Q_INVOKABLE void setSculpting(bool sculpting);
+    Q_INVOKABLE void toggleSculpting() { setSculpting(!m_sculpting); }
     Q_INVOKABLE void setElementMode(const QString &mode);
     // Selects the element numbered index in the element mode's list (the
     // vertices, meshEdges() or the faces): alone, or toggled in or out of
@@ -1443,6 +1458,7 @@ private:
     SceneError m_error;
 
     bool m_editing = false;
+    bool m_sculpting = false;
     ElementMode m_elementMode = VertexMode;
     ElementSelection m_elements;
 

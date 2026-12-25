@@ -34,7 +34,7 @@ ApplicationWindow {
     readonly property bool typing: activeFocusItem instanceof TextInput || holdsKeys(activeFocusItem) || occupied
     // Something is open over the window, or held in the panel.
     readonly property bool occupied: properties.materialDragging || addMenu.active || collectionMenu.active || help.active || variantsView.active || unsavedDialog.active || diskDialog.active || askDialog.active || retimeDialog.active
-        || recoveryDialog.active || exportMenu.active || mainMenu.active
+        || recoveryDialog.active || exportMenu.active || mainMenu.active || brushMenu.active
         || renderAnimation.active
     // The window's own shortcuts also wait while the viewport drags out a
     // transform: it owns Escape and Return then, and removing or swapping
@@ -43,7 +43,7 @@ ApplicationWindow {
     // what waits on it, or an open, which would replace what was made
     // meanwhile; the same for an export's dialog and a render's.
     readonly property bool idle: !typing && free
-    readonly property bool free: viewport.mode === "" && !awaitingDialog && !renderAnimation.busy
+    readonly property bool free: viewport.mode === "" && !viewport.brushing && !awaitingDialog && !renderAnimation.busy
     // Undo, saving and the like are on Ctrl, which no button, choice or board that
     // holds the keyboard has a use for, so they go on working there: a node deleted
     // on the board comes back with Ctrl+Z. A field undoes its own typing, and saving
@@ -424,7 +424,9 @@ ApplicationWindow {
                         keyHome: viewport
                         view: viewport
                         keys: ({add: addKey})
+                        brushes: brushNames
                         onMenuAsked: win.openMainMenu()
+                        onBrushesAsked: brushMenu.openUnder(toolbar.brushItem)
                     }
 
                     Item {
@@ -457,7 +459,8 @@ ApplicationWindow {
                             anchors.fill: parent
                             focus: true
                             onWordsWanted: properties.editText()
-                            onRefused: mode => win.say(mode === "inset" ? qsTr("Select faces with an edge around them to inset")
+                            onRefused: mode => win.say(mode === "brush" ? qsTr("The faces here are too large for this brush: remesh to smaller ones, or make the brush larger")
+                                : mode === "inset" ? qsTr("Select faces with an edge around them to inset")
                                 : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
                                 : mode === "extend" ? qsTr("Select an end of an open curve to extend it")
                                 : mode === "remove" ? qsTr("A curve needs at least two points, or three when it is closed")
@@ -630,6 +633,8 @@ ApplicationWindow {
                                     anchors.rightMargin: propertiesScroller.scrolls ? propertiesBar.width + 4 : 0
                                     keyHome: viewport
                                     onNodesAsked: index => recipeBoard.show(index)
+                                    sculpt: viewport.sculpt
+                                    brushes: brushNames
                                 }
                             }
                         }
@@ -680,6 +685,8 @@ ApplicationWindow {
                 shapePieces: viewport.shapePieces
                 viewMode: viewport.viewMode
                 traced: viewport.tracedView
+                sculpt: viewport.sculpt
+                brushes: brushNames
             }
         }
     }
@@ -751,6 +758,8 @@ ApplicationWindow {
             { name: qsTr("Render the picture…"), key: "F12", shortcut: renderKey, can: true },
             { name: qsTr("Render the animation…"), key: "Ctrl+F12", shortcut: animationKey, can: true },
             {},
+            { name: backend.sculpting ? qsTr("Stop sculpting") : qsTr("Sculpt with brushes"), key: "Ctrl+Tab", shortcut: viewport.sculptKey, can: backend.sculpting || toolbar.editable },
+            {},
             { name: qsTr("Undo"), key: "Ctrl+Z", shortcut: undoKey, can: backend.canUndo },
             { name: qsTr("Redo"), key: "Ctrl+Shift+Z", shortcut: redoKey, can: backend.canRedo },
             {},
@@ -758,6 +767,16 @@ ApplicationWindow {
             { name: qsTr("Keys and mouse"), key: "?", shortcut: helpKey, can: true }
         ]
         // Closing can hand the keyboard to a button of a toolbar that is hidden.
+        onLeft: if (!win.occupied) viewport.forceActiveFocus()
+    }
+
+    Brushes { id: brushNames }
+    MainMenu {
+        id: brushMenu
+        objectName: "brushMenu"
+        rightToLeft: win.rightToLeft
+        keyHome: viewport
+        entries: brushNames.list.map(one => ({ name: one.name, key: one.key, shortcut: viewport.brushKey(one.brush), can: true }))
         onLeft: if (!win.occupied) viewport.forceActiveFocus()
     }
 

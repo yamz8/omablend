@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import QtQuick3D as Q3D
 import Omablend
 
@@ -88,12 +89,18 @@ Item {
     readonly property alias grabKey: grabShortcut
     readonly property alias rotateKey: rotateShortcut
     readonly property alias scaleKey: scaleShortcut
+    readonly property alias sculptKey: sculptShortcut
+    // Counted first, so that a binding that asks before they are made asks again.
+    function brushKey(brush) { return brushKeys.count > 0 ? brushKeys.objectAt(sculpt.brushes.indexOf(brush)) : null }
+    readonly property alias sculpt: sculptTool
+    // A stroke is being drawn, or the brush's size or strength dragged out.
+    readonly property bool brushing: sculpt.stroking || sculpt.adjusting !== ""
     readonly property string axis: tool.axis
     readonly property string typed: tool.typed
     readonly property real shapeAmount: tool.amount
     readonly property int shapePieces: tool.pieces
     // A shaping tool found nothing it could work on: "inset", "bevel" or "cut",
-    // or, for a curve, "extend" or "remove".
+    // or, for a curve, "extend" or "remove"; or a "brush" smaller than the faces.
     signal refused(string mode)
     // Edit mode was asked for on a text: its words are what there is to edit.
     signal wordsWanted()
@@ -216,7 +223,12 @@ Item {
 
     // A transform belongs to the keyboard that started it: when a dialog
     // takes the keyboard, the object goes back to where it was.
-    onKeysEnabledChanged: if (!keysEnabled) tool.cancel()
+    onKeysEnabledChanged: {
+        if (!keysEnabled) {
+            tool.cancel()
+            sculpt.cancel()
+        }
+    }
 
     OrbitCamera {
         id: orbit
@@ -232,10 +244,19 @@ Item {
         scene: backend
     }
 
+    SculptTool {
+        id: sculptTool
+        objectName: "sculpt"
+        anchors.fill: parent
+        camera: orbit
+        scene: backend
+        onRefused: viewport.refused("brush")
+    }
+
     // The keyboard is free for a new action: no field or dialog has it, no
     // transform is being dragged out, and no selection box.
     readonly property bool boxing: mouse.gesture === "box"
-    readonly property bool free: keysEnabled && tool.mode === "" && !boxing
+    readonly property bool free: keysEnabled && tool.mode === "" && !boxing && !brushing
 
     // Tab enters and leaves edit mode for the selected object. It is on
     // whenever the keyboard is free, doing nothing with nothing selected,
@@ -245,9 +266,33 @@ Item {
     // the focus into the properties out of the blue.
     Shortcut { sequences: ["Shift+Tab", "Backtab"]; enabled: viewport.free; onActivated: viewport.toggleEditing() }
 
-    Shortcut { id: grabShortcut; sequence: "G"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
-    Shortcut { id: rotateShortcut; sequence: "R"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
-    Shortcut { id: scaleShortcut; sequence: "S"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
+    // Sculpting is beside it: from the objects or from edit mode, and back to the
+    // objects.
+    Shortcut { id: sculptShortcut; sequence: "Ctrl+Tab"; enabled: viewport.free; onActivated: backend.toggleSculpting() }
+
+    // The brushes, on the keys Blender has them where those are free here. The
+    // letters are edit mode's and the transforms' otherwise.
+    readonly property bool sculptKeys: free && backend.sculpting
+    readonly property var brushSequences: ({draw: "X", inflate: "I", crease: "Shift+C", grab: "G", smooth: "S", flatten: "Shift+T", pinch: "P", rough: "R", mask: "M"})
+    Instantiator {
+        id: brushKeys
+        model: sculpt.brushes
+        delegate: Shortcut {
+            required property string modelData
+            sequence: viewport.brushSequences[modelData]
+            enabled: viewport.sculptKeys
+            onActivated: sculpt.brush = modelData
+        }
+    }
+    Shortcut { sequence: "F"; enabled: viewport.sculptKeys; onActivated: sculpt.adjust("size", viewport.pointer()) }
+    Shortcut { sequence: "Shift+F"; enabled: viewport.sculptKeys && sculpt.working !== "grab"; onActivated: sculpt.adjust("strength", viewport.pointer()) }
+    Shortcut { sequences: ["Return", "Enter"]; enabled: viewport.keysEnabled && sculpt.adjusting !== ""; onActivated: sculpt.confirm() }
+    Shortcut { sequences: ["Escape", StandardKey.Undo]; enabled: viewport.keysEnabled && viewport.brushing; onActivated: sculpt.cancel() }
+
+    readonly property bool transforms: keysEnabled && !boxing && backend.selectedId >= 0 && !backend.sculpting
+    Shortcut { id: grabShortcut; sequence: "G"; enabled: viewport.transforms; onActivated: viewport.begin("grab") }
+    Shortcut { id: rotateShortcut; sequence: "R"; enabled: viewport.transforms; onActivated: viewport.begin("rotate") }
+    Shortcut { id: scaleShortcut; sequence: "S"; enabled: viewport.transforms; onActivated: viewport.begin("scale") }
     Shortcut { sequence: "X"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("x") }
     Shortcut { sequence: "Y"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("y") }
     Shortcut { sequence: "Z"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("z") }
@@ -281,13 +326,13 @@ Item {
     // the keypad modifier.
     // In edit mode the digits pick the element mode, so the views are on
     // Alt as well, which works in both.
-    Shortcut { sequence: "1"; enabled: viewport.free && !backend.editing; onActivated: orbit.view("front") }
-    Shortcut { sequence: "3"; enabled: viewport.free && !backend.editing; onActivated: orbit.view("right") }
-    Shortcut { sequence: "7"; enabled: viewport.free && !backend.editing; onActivated: orbit.view("top") }
+    Shortcut { sequence: "1"; enabled: viewport.free && !viewport.elements; onActivated: orbit.view("front") }
+    Shortcut { sequence: "3"; enabled: viewport.free && !viewport.elements; onActivated: orbit.view("right") }
+    Shortcut { sequence: "7"; enabled: viewport.free && !viewport.elements; onActivated: orbit.view("top") }
     Shortcut { sequence: "Alt+1"; enabled: viewport.free; onActivated: orbit.view("front") }
     Shortcut { sequence: "Alt+3"; enabled: viewport.free; onActivated: orbit.view("right") }
     Shortcut { sequence: "Alt+7"; enabled: viewport.free; onActivated: orbit.view("top") }
-    Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameAll() }
+    Shortcut { sequence: "Home"; enabled: viewport.keysEnabled && tool.mode === "" && !viewport.brushing; onActivated: tool.frameAll() }
     // Z locks the axis while a transform is on, so it changes the view mode
     // only while the keyboard is free.
     Shortcut { sequence: "Z"; enabled: viewport.free; onActivated: viewport.cycleViewMode(1) }
@@ -297,7 +342,7 @@ Item {
     Shortcut { sequence: "0"; enabled: viewport.free; onActivated: viewport.toggleCameraView() }
     Shortcut { sequence: "Ctrl+0"; enabled: viewport.objectKeys; onActivated: viewport.makeSelectedCameraActive() }
     Shortcut { sequence: "Ctrl+Alt+0"; enabled: viewport.objectKeys; onActivated: viewport.placeCameraAtView() }
-    Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === ""; onActivated: tool.frameSelected() }
+    Shortcut { sequence: "."; enabled: viewport.keysEnabled && tool.mode === "" && !viewport.brushing; onActivated: tool.frameSelected() }
 
     // Edit mode's plain edges and vertices: dark on a light object and light
     // on a dark one, whatever the theme; the accent, on what is selected,
@@ -309,7 +354,9 @@ Item {
     // Edit mode's own keys. Each key has one shortcut on at a time: X and
     // Escape belong to a transform while one is under way, and the window's
     // Escape and Delete are off in edit mode.
-    readonly property bool editKeys: free && backend.editing
+    // Sculpting is edit mode with no elements to choose.
+    readonly property bool elements: backend.editing && !backend.sculpting
+    readonly property bool editKeys: free && elements
     // A curve has points and handles to work on, and no faces or edges.
     readonly property bool curved: backend.curve.points !== undefined
     readonly property bool meshKeys: editKeys && !curved
@@ -364,7 +411,7 @@ Item {
         scene: backend
         camera: orbit
         on: viewport.viewMode === "traced"
-        busy: tool.mode !== "" || backend.playing
+        busy: tool.mode !== "" || sculpt.stroking || backend.playing
         background: theme.background
     }
 
@@ -508,7 +555,9 @@ Item {
                                                 && itemKind !== "camera" && itemKind !== "bone"
 
                 // One that only cuts or joins another shows as its edges.
-                readonly property bool inLines: viewport.viewMode === "wireframe" || itemOutlined
+                // The brushes need a surface to lie on, in the wireframe too.
+                readonly property bool sculpted: backend.sculpting && itemActive
+                readonly property bool inLines: (viewport.viewMode === "wireframe" && !sculpted) || itemOutlined
 
                 visible: (itemVisible || itemOutlined) && hasMesh
                 castsShadows: !itemOutlined
@@ -520,6 +569,7 @@ Item {
                     texture: itemTexture
                     kind: itemKind
                     objectScale: itemScale
+                    brushes: sculpted ? sculpt : null
                 }
                 position: itemPosition
                 eulerRotation: itemRotation
@@ -548,7 +598,7 @@ Item {
                 }
                 ObjectMaterial {
                     id: objectMaterial
-                    viewMode: inLines ? "wireframe" : viewport.drawMode
+                    viewMode: inLines ? "wireframe" : sculpted && viewport.drawMode === "wireframe" ? "solid" : viewport.drawMode
                     color: itemColor
                     metallic: itemMetallic
                     roughness: itemRoughness
@@ -645,7 +695,7 @@ Item {
         // Edit mode over the edited object: the selected faces tinted, then
         // its edges and vertices, the selected ones in the accent.
         Q3D.Model {
-            visible: backend.editing
+            visible: viewport.elements
             layers: Q3D.ContentLayer.Layer1
             castsShadows: false
             geometry: EditOverlayGeometry {
@@ -686,7 +736,7 @@ Item {
                 // A curve's points are inside what is made of it, so they are
                 // brought well out in front.
                 readonly property real lift: viewport.curved ? (chosen ? 0.51 : 0.5) : chosen ? 0.003 : seams ? 0.0025 : 0.002
-                visible: backend.editing
+                visible: viewport.elements
                 layers: Q3D.ContentLayer.Layer1
                 castsShadows: false
                 geometry: EditOverlayGeometry {
@@ -725,7 +775,7 @@ Item {
             delegate: Q3D.Node {
                 id: editBlock
                 required property var modelData
-                visible: backend.editing
+                visible: viewport.elements
                 Q3D.Model {
                     visible: editBlock.modelData.edgesShown
                     castsShadows: false
@@ -770,6 +820,29 @@ Item {
         }
     }
 
+    // The brush's edge on the surface, light on dark so that it shows on any.
+    Shape {
+        objectName: "brushRing"
+        visible: sculpt.ring.length > 0
+        anchors.fill: parent
+        opacity: sculpt.onSurface || sculpt.adjusting !== "" ? 1 : 0.45
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: Qt.rgba(0, 0, 0, 0.55)
+            strokeWidth: 3.5
+            fillColor: "transparent"
+            joinStyle: ShapePath.RoundJoin
+            PathPolyline { path: sculpt.ring }
+        }
+        ShapePath {
+            strokeColor: "white"
+            strokeWidth: 1.5
+            fillColor: sculpt.adjusting === "strength" ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.7 * sculpt.strength) : "transparent"
+            joinStyle: ShapePath.RoundJoin
+            PathPolyline { path: sculpt.ring }
+        }
+    }
+
     // Looking through the camera, the render's frame.
     CameraFrame {
         objectName: "cameraFrame"
@@ -795,7 +868,8 @@ Item {
     // it; a click on nothing clears the selection. Alt+left drag or middle
     // drag orbits; Shift pans either. In edit mode a click picks the mesh's
     // elements, Shift adding instead; a curve's points and handles are dragged
-    // too, and Ctrl+click adds a point. While a transform is on, the pointer
+    // too, and Ctrl+click adds a point. In sculpt mode a left drag on the object is
+    // a stroke of the brush, and beside it orbits. While a transform is on, the pointer
     // drives it with no button held, a left click confirms it, and a right
     // click cancels it.
     MouseArea {
@@ -804,8 +878,8 @@ Item {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         hoverEnabled: true
-        cursorShape: gesture === "box" ? Qt.CrossCursor : gesture !== "" ? Qt.ClosedHandCursor
-                   : tool.mode !== "" ? Qt.SizeAllCursor : Qt.ArrowCursor
+        cursorShape: gesture === "box" || gesture === "stroke" ? Qt.CrossCursor : gesture !== "" ? Qt.ClosedHandCursor
+                   : backend.sculpting ? Qt.CrossCursor : tool.mode !== "" ? Qt.SizeAllCursor : Qt.ArrowCursor
 
         property string gesture: ""
         property point last
@@ -821,8 +895,21 @@ Item {
         readonly property bool boxDragged: Math.abs(boxTo.x - boxFrom.x) > 3 || Math.abs(boxTo.y - boxFrom.y) > 3
 
         HoverHandler { id: hover }
+        onExited: sculpt.leave()
 
         onPressed: (event) => {
+            if (sculpt.adjusting !== "") {
+                if (event.button === Qt.LeftButton)
+                    sculpt.confirm()
+                else if (event.button === Qt.RightButton)
+                    sculpt.cancel()
+                return
+            }
+            if (gesture === "stroke") {
+                if (event.button === Qt.RightButton)
+                    sculpt.cancel()
+                return
+            }
             if (tool.mode !== "") {
                 if (event.button === Qt.LeftButton)
                     tool.confirm()
@@ -839,7 +926,16 @@ Item {
                 // Shift adding or removing one; other objects stay put.
                 const at = Qt.point(event.x, event.y)
                 const shift = (event.modifiers & Qt.ShiftModifier) !== 0
-                if (viewport.curved && backend.editing) {
+                if (backend.sculpting) {
+                    if (sculpt.press(at, (event.modifiers & Qt.ControlModifier) !== 0, shift, sculpt.pressure())) {
+                        gesture = "stroke"
+                    } else {
+                        sculpt.bringUpToDate()
+                        if (!sculpt.onSurface)
+                            gesture = "orbit"
+                        last = at
+                    }
+                } else if (viewport.curved && backend.editing) {
                     // A point or a handle is dragged with the button held.
                     // Ctrl puts another point under the pointer.
                     if ((event.modifiers & Qt.ControlModifier) !== 0)
@@ -865,6 +961,12 @@ Item {
             }
         }
         onPositionChanged: (event) => {
+            if (sculpt.adjusting !== "")
+                sculpt.adjustTo(Qt.point(event.x, event.y))
+            else if (gesture === "stroke")
+                sculpt.move(Qt.point(event.x, event.y), sculpt.pressure())
+            else if (backend.sculpting)
+                sculpt.hover(Qt.point(event.x, event.y), (event.modifiers & Qt.ShiftModifier) !== 0)
             if (gesture === "orbit")
                 orbit.orbit(event.x - last.x, event.y - last.y)
             else if (gesture === "pan")
@@ -882,6 +984,11 @@ Item {
             last = Qt.point(event.x, event.y)
         }
         onReleased: (event) => {
+            if (gesture === "stroke") {
+                if (event.button !== Qt.LeftButton)
+                    return
+                sculpt.release()
+            }
             if (gesture === "box") {
                 boxTo = Qt.point(event.x, event.y)
                 if (boxDragged)
@@ -900,9 +1007,13 @@ Item {
         onCanceled: {
             if (gesture === "point")
                 tool.cancel()
+            if (gesture === "stroke")
+                sculpt.cancel()
             gesture = ""
         }
         onWheel: (event) => {
+            if (viewport.brushing)
+                return // The brush is measured against the view it began in.
             if (tool.mode === "")
                 orbit.zoom(event.angleDelta.y / 120)
             else if (viewport.counts && event.angleDelta.y !== 0)
