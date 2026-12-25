@@ -1,5 +1,6 @@
 """The bird of carved-bird: its pictures, and answers right and wrong. make_graded.py writes them."""
 
+import json
 import math
 import os
 import sys
@@ -10,6 +11,15 @@ import draw  # noqa: E402
 import form  # noqa: E402
 import solid  # noqa: E402
 from model import Model, cylinder, sphere  # noqa: E402
+
+
+def write_mesh(folder):
+    """The bird as a mesh, for the scorer's outlines."""
+    v, f = form.mesh(0.03)
+    with open(os.path.join(folder, "bird.json"), "w") as out:
+        json.dump([[[round(c, 5) for c in p] for p in v], f], out, separators=(",", ":"))
+        out.write("\n")
+
 
 VIEWS = {"side": (0, 0, 1), "head-on": (1, 0, 0), "above": (0, 1, 0), "corner": (1, 0.75, 1), "behind": (-1, 0.75, -1)}
 CENTER, SCALE, SIZE = (0, 0.75, 0), 600, (1200, 1000)

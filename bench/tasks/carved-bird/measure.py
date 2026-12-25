@@ -2,6 +2,7 @@
 by their outlines, and by how the answer's own surface lies to it. How the answer was made leaves no trace here."""
 
 import importlib.util
+import json
 import math
 import os
 
@@ -43,14 +44,14 @@ def shared(work, box, cell):
 
 
 def part(work, name):
-    s = work.once(name, lambda: shared(work, PARTS[name], 0.02))
+    s = work.once(name, lambda: shared(work, PARTS[name], 0.025))
     return max(0.0, min(1.0, (s - 0.1) / 0.8)), "%.1f%% of the space there is shared" % (100 * s)
 
 
 def whole(work):
     if not solid(work).pieces:
         return 0.0, "no closed solid in the scene"
-    s = work.once("whole", lambda: shared(work, BOX, 0.035))
+    s = work.once("whole", lambda: shared(work, BOX, 0.04))
     return max(0.0, min(1.0, (s - 0.35) / 0.62)), "%.1f%% of the space either fills is filled by both" % (100 * s)
 
 
@@ -101,8 +102,10 @@ def own(work):
 
 
 def real(work):
+    """The bird's own triangles, from a mesh of the form that make_graded.py leaves beside it: making it takes a while."""
     def find():
-        v, f = bird.mesh(0.03)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bird.json")) as file:
+            v, f = json.load(file)
         return [t for q in f for t in ((v[q[0]], v[q[1]], v[q[2]]), (v[q[0]], v[q[2]], v[q[3]]))]
     return work.once("real", find)
 

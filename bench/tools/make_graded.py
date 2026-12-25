@@ -501,6 +501,7 @@ def main():
             start.write(os.path.join(folder, "start.blend"))
         if task == "carved-bird":
             carving.pictures(folder)
+            carving.write_mesh(folder)
         if task == "from-a-photo":
             photo.picture(os.path.join(folder, "photo.png"))
             photo.write_truth(folder)
