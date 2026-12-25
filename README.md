@@ -80,8 +80,11 @@ It does:
 - Sculpting for agents, in `omablend edit`: strokes that draw, crease, smooth,
   flatten and roughen, a remesh to even quads, and a simplify to fewer faces.
   The window has no brushes yet.
+- Bones that bend a mesh, with the weights found for you; poses with keys, and
+  feet and hands that stay where they are planted. Characters come in from glTF
+  and go out to it.
 
-It doesn't do bevels as modifiers or skeletal animation, and
+It doesn't do bevels as modifiers, and
 traced renders are saved from the command line only. Where it is going is in
 [docs/roadmap.md](docs/roadmap.md).
 

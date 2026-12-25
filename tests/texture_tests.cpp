@@ -742,9 +742,11 @@ void TextureTests::editSetsAndRemovesTextures() {
     QCOMPARE(backend.storedObjects()[0].material.texture.rotation, 90.0f);
     QCOMPARE(backend.storedObjects()[1].material.texture.image, QString("builtin:wood"));
     // The reference lists the field and the builtins.
-    QVERIFY(opsReference().contains("texture"));
+    QString none;
+    const QString all = opsReference({"all"}, &none);
+    QVERIFY(all.contains("texture"));
     for (const QString &name : builtinimages::names())
-        QVERIFY(opsReference().contains("builtin:" + name));
+        QVERIFY(all.contains("builtin:" + name));
 }
 
 void TextureTests::describeAndCheckSayWhatEachHas() {

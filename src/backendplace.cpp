@@ -1,6 +1,7 @@
 #include "backendparts.h"
 
 #include <QSet>
+#include <cmath>
 #include <utility>
 
 #include "backend.h"
@@ -15,6 +16,21 @@ void Backend::setTransform(int id, const QVector3D &position, const QVector3D &r
     place(id, position, rotation, scale, false);
 }
 
+void Backend::typeTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale) {
+    const QSet<int> posed = posedObjects(m_objects);
+    const int row = rowOf(id);
+    if (row < 0 || (!posed.contains(id) && !m_objects[row].rig.reach.isSet()))
+        return setTransform(id, position, rotation, scale);
+    finishDrag();
+    const QVector<SceneObject> scene =
+        placeObjects(m_objects, reachingPlacements(m_objects, objects(), {{id, position, rotation, scale}}), m_frame, Turns::Typed, posed);
+    if (scene == m_objects)
+        return;
+    const Snapshot before = snapshot();
+    writeScene(scene, {row});
+    record(before);
+}
+
 void Backend::aim(int id, const QVector3D &position, const QVector3D &rotation) {
     if (const int row = rowOf(id); row >= 0)
         place(id, position, rotation, objects()[row].scale, true);
@@ -24,6 +40,10 @@ void Backend::place(int id, const QVector3D &position, const QVector3D &rotation
     const int row = rowOf(id);
     if (row < 0)
         return;
+    // "inf" and 1e300 read as numbers, and a scene saved with one can't be opened.
+    for (const QVector3D &typed : {position, rotation, scale})
+        if (!std::isfinite(typed.x()) || !std::isfinite(typed.y()) || !std::isfinite(typed.z()))
+            return;
     finishDrag();
     // With nothing to carry and no key to set, only this object is touched.
     if (!known().animated() && known().childrenOf(id).isEmpty()) {
@@ -178,7 +198,12 @@ void Backend::previewTransform(int id, const QVector3D &position, const QVector3
     previewTransforms({{id, position, rotation, scale}});
 }
 
-void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
+void Backend::previewTransforms(const QVector<ObjectPlacement> &asked) {
+    // Those posed are held apart until the drag ends, so what is stored is still as
+    // it was when the drag began.
+    const QSet<int> posed = posedObjects(m_pendingDrag ? m_dragStart.objects : std::as_const(m_objects));
+    const QVector<ObjectPlacement> placements = posed.isEmpty() ? asked
+        : reachingPlacements(std::as_const(m_objects), shownScene(m_objects, m_frame), asked);
     QSet<int> ids;
     for (const ObjectPlacement &placement : placements)
         if (rowOf(placement.id) >= 0)
@@ -190,7 +215,7 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
     // their ancestors. In an animated scene it is held apart until it is
     // committed.
     const QSet<int> carriedIds = descendantsOf(ids);
-    beginDrag(ids + carriedIds, false, isAnimated(m_objects));
+    beginDrag(ids + carriedIds, false, isAnimated(m_objects) || posed.intersects(ids));
     // With nothing carried and nothing keyed only the placed ones change, and
     // the rest of the scene needn't be looked at.
     if (!m_pendingDrag && carriedIds.isEmpty() && m_dragStart.objects.size() == count()) {
@@ -218,7 +243,7 @@ void Backend::previewTransforms(const QVector<ObjectPlacement> &placements) {
         return;
     }
     // Each preview is worked out afresh from where the drag started.
-    const QVector<SceneObject> scene = placeObjects(m_dragStart.objects, placements, m_frame, Turns::Dragged);
+    const QVector<SceneObject> scene = placeObjects(m_dragStart.objects, placements, m_frame, Turns::Dragged, posed);
     if (m_pendingDrag) {
         if (scene != m_pending) {
             m_pending = scene;

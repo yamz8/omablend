@@ -305,8 +305,10 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(lines(hypr.filePath("calls")), 2);
         hyprland->write("oaded>>\n");
+        // Counted first: on a busy computer the second answer may be read as
+        // late as this, and say 10 already.
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 3);
         QTRY_COMPARE(theme.radius(), 10);
-        QCOMPARE(lines(hypr.filePath("calls")), 3);
     }
 
     void themeReachesHyprlandOnceItListens() {

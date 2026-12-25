@@ -564,6 +564,10 @@ public:
     // and a turn keyed from a drag is put within half a turn of the track's
     // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
+    // The same by a person's hand, as a drag is: a bone that a skin follows is
+    // posed by a key even where it has none yet, and a foot that reaches for a
+    // target takes the target with it.
+    Q_INVOKABLE void typeTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The same for a turn that was worked out, to look at something or to match
     // a view: a key takes the angles for it that turn the least from the keys on
     // either side, where setTransform() keys what was typed.
@@ -701,6 +705,9 @@ public:
     // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
     // "removeInput", "node", ...}, and what comes back has "trouble", in English as
     // everything about a recipe is, and the "name" of what was changed.
+    // recipeStamp is another number whenever the board would be another one, and
+    // costs next to nothing, so that dragging the object leaves the board alone.
+    Q_INVOKABLE int recipeStamp(int id, int index) const;
     Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
     Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
     Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
@@ -1550,6 +1557,10 @@ private:
     bool m_announcing = false;
     // Whether the shown objects are just those last told of.
     mutable bool m_announcedAll = false;
+    // See recipeStamp().
+    mutable std::shared_ptr<const Recipe> m_stamped;
+    mutable QString m_stampedShows;
+    mutable int m_stamp = 0;
 
     // The keys as last told of, to notify only on a change.
     QVector<QVector<Track>> m_seenTracks;

@@ -259,6 +259,16 @@ ColumnLayout {
                     }
                 }
 
+                Label {
+                    objectName: "modifier" + card.index + "SkinHint"
+                    Layout.fillWidth: true
+                    visible: card.skin
+                    text: qsTr("Dragging a bone bends the mesh and sets a key. Turn the skin off to move a bone in the mesh.")
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 11
+                    opacity: 0.7
+                }
+
                 // A mirror's axes, each a switch in its axis's colour.
                 RowLayout {
                     Layout.fillWidth: true

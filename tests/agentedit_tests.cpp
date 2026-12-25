@@ -949,17 +949,20 @@ private slots:
             QVERIFY2(help.out.contains(QByteArray("  ") + op + " "), op);
         const Result reference = run({"edit", "--ops-help"});
         QCOMPARE(reference.code, 0);
-        QVERIFY(reference.out.contains("lookAt"));
-        // The whole has no examples, to fit what an agent's shell shows; each by itself has.
+        QVERIFY(reference.out.contains("\n  lathe "));
+        // It says what there is; what each takes, and an example, is asked for by name.
         QVERIFY(!reference.out.contains("e.g. {\"op\": \"add\""));
         QVERIFY(run({"edit", "--ops-help", "add"}).out.contains("e.g. {\"op\": \"add\""));
+        const Result all = run({"edit", "--ops-help", "all"});
+        QCOMPARE(all.code, 0);
+        QVERIFY(all.out.contains("lookAt"));
         // Each by itself, those of the animation and the recipes too.
         for (const auto &[part, field] : {std::pair("recipe", "builtin:"), std::pair("retime", "stretch"), std::pair("modifier", "inputs"),
                                           std::pair("key", "easeIn"), std::pair("notes", "active")}) {
             const Result one = run({"edit", "--ops-help", part});
             QCOMPARE(one.code, 0);
             QVERIFY2(one.out.contains(field), one.out.constData());
-            QVERIFY(one.out.size() < reference.out.size() / 5);
+            QVERIFY(one.out.size() < all.out.size() / 5);
         }
     }
 
