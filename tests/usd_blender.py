@@ -82,6 +82,7 @@ for thing in bpy.context.scene.objects:
     }
 # Lights, cameras and places as time goes by.
 scene = bpy.context.scene
+frame_points = any(modifier.type == "MESH_SEQUENCE_CACHE" for thing in scene.objects for modifier in thing.modifiers)
 frames = {}
 for frame in range(scene.frame_start, scene.frame_end + 1):
     scene.frame_set(frame)
@@ -92,6 +93,11 @@ for frame in range(scene.frame_start, scene.frame_end + 1):
             continue
         read = things[id_of(thing)] = {"world": [list(row) for row in thing.matrix_world]}
         data = thing.data
+        if kind == "mesh" and frame_points:
+            # As it is shown: its points in the world, and each corner's normal.
+            shown = thing.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            read["points"] = [list(shown.matrix_world @ vertex.co) for vertex in shown.data.vertices]
+            read["normals"] = [list(normal.vector) for normal in shown.data.corner_normals]
         if kind == "light":
             read |= {"type": data.type, "energy": data.energy, "color": list(data.color), "shadow": data.use_shadow}
             if data.type == "SPOT":
