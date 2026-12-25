@@ -797,7 +797,7 @@ private slots:
     void aCutFollowsWhatCutsIt() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1220);
+        w.window->resize(w.window->width(), 1260);
         const int hole = w.backend.add("cylinder", {0, 0, 0});
         w.backend.setTransform(hole, {}, {}, {0.5f, 2, 0.5f});
         const int block = w.backend.add("cube", {0, 0, 0});
