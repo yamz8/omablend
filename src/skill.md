@@ -147,7 +147,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `characters`: bones, skins, poses, feet that stay put
 - `shapes`: smiles, blinks, joints that keep their form
 - `sculpt`: rocks, faces, anything soft
-- `physics`: things that fall and stack, cloth laid over things
+- `physics`: things that fall and stack, cloth laid over things,
+  and cloth that moves: flags, capes, curtains
 - `render`: sequences, videos, ray tracing, what is at a pixel
 - `describe`: every line it prints, large scenes, accepting what is meant
 - `look`: its views and labels

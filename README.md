@@ -511,7 +511,8 @@ attributes, creases, colours and the clear coat. Its paths come from the
 objects' lasting ids, so exporting again after a change leaves the others'
 where they were. A texture's images go into a folder `textures` beside it, and
 never over another file there; a `.usdz` is the same with the images inside.
-Lights, cameras and every keyframe are in it. A sun is as bright there as here;
+Lights, cameras and every keyframe are in it, and a mesh that bends, by bones,
+by shapes or as cloth, has its points at every frame. A sun is as bright there as here;
 lamps fade faster in USD, so theirs are matched at 3.2 units, brighter nearer
 and down to half as bright farther off. Blender's import takes a USD sun for
 four times as bright as the standard says, and doesn't read keys on lights,

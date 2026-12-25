@@ -1,4 +1,4 @@
-# Things that fall: simulate and drape
+# Things that fall, hang and blow: simulate, drape and cloth
 
 `simulate` lets objects fall, hit each other and come to rest as solid things,
 and writes what they did as ordinary keys, so renders, exports and motion blur
@@ -38,4 +38,28 @@ keeps that shape as its mesh. It is no animation:
   curtain or a flag by its corners.
 - `throughOthers` or `throughItself` in the result mean it isn't clean: look
   closely there, and try a higher `detail` or `thickness`.
+- A pin can be a line, `[[-0.5, 2, 0], [0.5, 2, 0]]` inside the list, and holds
+  every point along it: `"pins": [[[-0.5, 2, 0], [0.5, 2, 0]]]`.
 - Drape after `simulate`, with `frame` the last one, to lay cloth on what fell.
+
+`cloth` lets a mesh move as cloth over the scene's frames: a flag, a cape, a
+curtain something goes through, a sheet that falls off a table. A flag on a pole:
+
+```json
+[{"op": "add", "kind": "plane", "name": "Flag", "position": [0.78, 2.5, 0], "rotation": [90, 0, 0], "scale": [1.5, 1, 0.9]},
+ {"op": "cloth", "object": "Flag", "pins": [[[0.03, 2.05, 0], [0.03, 2.95, 0]]], "wind": [7, 0, 1.5], "made": "silk", "before": 48}]
+```
+
+- What it hits may move, by keys, by bones or because it was simulated: do
+  that first, and `cloth` last. Two cloths don't push each other: the second
+  gives way to the first.
+- Pins go with the cloth object. A cape's go with who wears it:
+  `"pinnedTo": "Chest"`, a bone or any other object.
+- `before` lets it hang and settle unseen first, so that frame 1 isn't a flat
+  board. The wind blows then too.
+- Do it again after changing anything it hangs from or hits: it replaces what
+  it did, and begins as its mesh was. It says at which frame it goes through
+  something or is stretched: look at that one.
+- It is kept as a shape for every frame, `cloth 2` and so on. glTF carries them,
+  and USD has the cloth's points at every frame. A long scene with a high
+  detail makes a large file.

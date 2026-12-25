@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 // Things that fall, stack and collide, and cloth that settles over them, on
@@ -233,5 +234,28 @@ struct Settled {
 };
 // Lets it fall on the surfaces, three corners a triangle, until it lies still.
 Settled settle(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, double seconds);
+
+// Cloth that moves over frames, while what it hits, what it hangs from and the
+// air move as well.
+struct Flow {
+    int frames = 0;
+    double frameSeconds = 1.0 / 24;
+    double before = 0; // Seconds it is given first, with all else as it is at the beginning.
+    Vec wind;          // Units a second.
+    double gust = 0;   // How much of the wind comes and goes, 0 to 1.
+    bool bends = false; // Whether a surface changes its shape, not only its place.
+    // The surfaces at a frame from 1 on, with as many corners as at first, and the
+    // places of the pinned points in their order. In between they go straight.
+    std::function<void(int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *pinned)> at;
+    // Told of each frame as it is done, from 0. To stop, false.
+    std::function<bool(int frame, const std::vector<Vec> &points)> done;
+};
+struct Flowed {
+    double stretched = 0; // The most at any frame, as Settled has it.
+    int through = 0, throughAt = 0; // The most threads in something at one frame, and which.
+    int crossed = 0, crossedAt = 0;
+    double fastest = 0; // How fast its points move at the end, as a mean.
+};
+Flowed flow(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, const Flow &how);
 
 } // namespace physics

@@ -31,7 +31,9 @@
 #include "meshedit.h"
 #include "sceneimage.h"
 #include "pathtrace.h"
+#include "picking.h"
 #include "sceneindex.h"
+#include "sceneops.h"
 #include "shownscene.h"
 #include "texcoords.h"
 #include "textureexport.h"
@@ -164,6 +166,33 @@ int width(const QString &type) {
     return one == "float2" || one == "texCoord2f" ? 2 : one == "float3" || one == "color3f" || one == "normal3f" || one == "point3f" ? 3 : one == "color4f" ? 4 : 1;
 }
 
+// The lists a field has at its times, or none.
+QMap<int, QVector<double>> listsOf(const Prim &prim, const QString &name) {
+    const QString samples = prim.fields.value(name + ".timeSamples").value;
+    QMap<int, QVector<double>> lists;
+    for (qsizetype at = 1; (at = samples.indexOf('[', at)) > 0;) {
+        const qsizetype end = samples.indexOf(']', at), said = samples.lastIndexOf(' ', at - 2);
+        lists.insert(samples.mid(said, at - 2 - said).toInt(), numbers(samples.mid(at, end + 1 - at)));
+        at = end;
+    }
+    return lists;
+}
+// The list at a frame, between those beside it, or as it is at rest.
+QVector<double> listAt(const QMap<int, QVector<double>> &lists, const QVector<double> &rest, int frame) {
+    if (lists.isEmpty())
+        return rest;
+    const auto next = lists.lowerBound(frame);
+    if (next == lists.cend())
+        return lists.last();
+    if (next.key() == frame || next == lists.cbegin())
+        return *next;
+    const auto last = std::prev(next);
+    QVector<double> value = *last;
+    for (qsizetype i = 0; i < value.size(); ++i)
+        value[i] += (next->value(i) - value[i]) * (frame - last.key()) / (next.key() - last.key());
+    return value;
+}
+
 // A mesh with what it refers to under what it says itself.
 QHash<QString, Field> meshFields(const Stage &stage, const Prim &prim) {
     QHash<QString, Field> fields;
@@ -244,6 +273,19 @@ QStringList problemsOf(const Stage &stage) {
         for (qsizetype i = 0; i < points.size(); ++i)
             if (!(points[i] >= extent[i % 3] && points[i] <= extent[3 + i % 3]))
                 wrong("a point outside the extent");
+        // At every time as many as at rest, and all within the extent then.
+        const auto pointsThen = listsOf(*prim, "points"), extentThen = listsOf(*prim, "extent"), normalsThen = listsOf(*prim, "normals");
+        for (auto then = pointsThen.cbegin(); then != pointsThen.cend(); ++then) {
+            const QVector<double> around = listAt(extentThen, extent, then.key());
+            if (then->size() != points.size() || around.size() != 6)
+                wrong("points or extent cut short later on");
+            for (qsizetype i = 0; i < then->size(); ++i)
+                if (!((*then)[i] >= around.value(i % 3) - 1e-6 && (*then)[i] <= around.value(3 + i % 3) + 1e-6))
+                    wrong("a point outside the extent later on");
+        }
+        for (const QVector<double> &then : normalsThen)
+            if (then.size() != numbers(fields.value("normals").value).size())
+                wrong("not as many normals later on");
         if (fields.value("subdivisionScheme").value != "\"none\"")
             wrong("would be smoothed");
         for (auto field = fields.cbegin(); field != fields.cend(); ++field) {
@@ -1476,6 +1518,210 @@ private slots:
         }
         m_stage = {};
         check(moving());
+    }
+
+    // What bends in every way: an arm that bones bend, on a cart that is stretched
+    // and drives off, moved by itself too; a face with a shape and a child, that
+    // turns and grows; two that share its mesh and don't bend; and a cloth.
+    QVector<SceneObject> bending() {
+        QByteArray ops = R"([{'op': 'scene', 'first': 3, 'last': 20, 'fps': 25},
+            {'op': 'add', 'kind': 'cube', 'name': 'Cart', 'position': [0, 0.2, 0], 'rotation': [0, 25, 0], 'scale': [2, 0.4, 1]},
+            {'op': 'add', 'kind': 'cylinder', 'name': 'Arm', 'position': [0.3, 1.4, 0], 'rotation': [0, 25, 0], 'scale': [0.3, 2, 0.4],
+             'modifiers': [{'type': 'subdivision', 'levels': 1}]},
+            {'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0.3, 0.4, 0], 'tail': [0.3, 1.4, 0]},
+             {'name': 'Lower', 'parent': 'Upper', 'tail': [0.3, 2.4, 0]}]},
+            {'op': 'skin', 'object': 'Arm', 'root': 'Upper'},
+            {'op': 'parent', 'object': 'Arm', 'parent': 'Cart'}, {'op': 'parent', 'object': 'Upper', 'parent': 'Cart'},
+            {'op': 'key', 'object': 'Cart', 'channel': 'position', 'keys': [{'frame': 3, 'value': [0, 0.2, 0]}, {'frame': 18, 'value': [4, 1.2, -2]}]},
+            {'op': 'key', 'object': 'Cart', 'channel': 'rotation', 'keys': [{'frame': 3, 'value': [0, 25, 0]}, {'frame': 18, 'value': [15, 160, 0]}]},
+            {'op': 'key', 'object': 'Arm', 'channel': 'scale', 'keys': [{'frame': 8, 'value': [0.3, 2, 0.4]}, {'frame': 14, 'value': [0.5, 1.5, 0.4]}]},
+            {'op': 'pose', 'frame': 5, 'bones': {'Lower': {'turn': [0, 0, 0]}}},
+            {'op': 'pose', 'frame': 12, 'bones': {'Lower': {'turn': [70, 20, 10]}}},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Face', 'position': [-3, 1, 0], 'rotation': [10, 0, 30], 'scale': [1, 1.5, 0.8]},
+            {'op': 'sculpt', 'object': 'Face', 'shape': 'smile', 'strokes': [{'brush': 'grab', 'at': ['front', 0, 0], 'radius': 0.4, 'move': [0.1, 0.3, 0.2]}]},
+            {'op': 'key', 'object': 'Face', 'channel': 'shape.smile', 'keys': [{'frame': 6, 'value': 0}, {'frame': 12, 'value': 1}, {'frame': 15, 'value': 1}]},
+            {'op': 'key', 'object': 'Face', 'channel': 'rotation', 'keys': [{'frame': 3, 'value': [10, 0, 30]}, {'frame': 20, 'value': [10, 90, 30]}]},
+            {'op': 'key', 'object': 'Face', 'channel': 'scale', 'keys': [{'frame': 3, 'value': [1, 1.5, 0.8]}, {'frame': 20, 'value': [2, 1, 1]}]},
+            {'op': 'add', 'kind': 'cube', 'name': 'Hat', 'position': [-3, 2, 0], 'scale': 0.3, 'parent': 'Face'},
+            {'op': 'add', 'kind': 'plane', 'name': 'Flag', 'position': [0.5, 5, 3], 'rotation': [90, 0, 0]},
+            {'op': 'cloth', 'object': 'Flag', 'detail': 8, 'pins': [[[0, 4.5, 3], [0, 5.5, 3]]], 'wind': [6, 0, 2]}])";
+        Backend backend;
+        QJsonArray results;
+        QString why;
+        int failedAt = 0;
+        if (!applyOps(backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &why, &failedAt))
+            qFatal("%d: %s", failedAt, qPrintable(why));
+        QVector<SceneObject> objects = backend.storedObjects();
+        const auto face = std::find_if(objects.cbegin(), objects.cend(), [](const SceneObject &one) { return one.name == "Face"; });
+        for (const char *name : {"Mask", "Twin"}) {
+            SceneObject alike = *face;
+            alike.name = name;
+            alike.key = name;
+            alike.id = 1000 + int(objects.size());
+            alike.position += QVector3D(0, 0, float(objects.size()));
+            alike.tracks.clear();
+            objects << alike;
+        }
+        m_stage.timing = backend.timing();
+        return objects;
+    }
+
+    void whatBendsIsRightAtEveryFrame() {
+        const QVector<SceneObject> objects = bending();
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QCOMPARE(leftOut, QStringList("Bones are left out: \"Upper\" and \"Lower\"."));
+        // The two that stand still share theirs, and the one that bends hasn't got it.
+        const auto refers = [&](const char *name) {
+            for (const SceneObject &object : objects)
+                if (object.name == name)
+                    for (const QString &said : primOf(*stage, object, "Mesh")->metadata)
+                        if (said.startsWith("prepend references = "))
+                            return target(said);
+            return QString();
+        };
+        QVERIFY(!refers("Mask").isEmpty());
+        QCOMPARE(refers("Mask"), refers("Twin"));
+        QCOMPARE(refers("Face"), QString());
+        QStringList bent;
+        for (int row = 0; row < objects.size(); ++row) {
+            if (!objects[row].hasMesh())
+                continue;
+            const QByteArray name = objects[row].name.toUtf8();
+            const Prim *leaf = primOf(*stage, objects[row], "Mesh");
+            QVERIFY(leaf);
+            const QHash<QString, Field> fields = meshFields(*stage, *leaf);
+            const auto points = listsOf(*leaf, "points"), normals = listsOf(*leaf, "normals");
+            if (!points.isEmpty())
+                bent << objects[row].name;
+            const QVector<double> pointsRest = numbers(fields.value("points").value), normalsRest = numbers(fields.value("normals").value);
+            const QString on = fields.value("normals").metadata.value(0);
+            // At rest it is as it is stored, whatever it does later.
+            const PolyMesh rest = evaluatedMesh(objects[row]);
+            QCOMPARE(pointsRest.size(), rest.vertices.size() * 3);
+            for (qsizetype i = 0; i < pointsRest.size(); ++i)
+                QCOMPARE(float(pointsRest[i]), rest.vertices[i / 3][int(i % 3)]);
+            for (int frame = m_stage.timing.first; frame <= m_stage.timing.last; ++frame) {
+                const SceneObject shown = shownScene(objects, frame)[row];
+                const PolyMesh mesh = evaluatedMesh(shown);
+                const QMatrix4x4 theirs = worldOf(leaf, frame), ours = objectTransform(shown);
+                const QVector<double> at = listAt(points, pointsRest, frame), ways = listAt(normals, normalsRest, frame);
+                float most = 0;
+                for (qsizetype i = 0; i < mesh.vertices.size(); ++i)
+                    most = std::max(most, (theirs.map(QVector3D(float(at[3 * i]), float(at[3 * i + 1]), float(at[3 * i + 2]))) - ours.map(mesh.vertices[i])).length());
+                QVERIFY2(most < 2e-5f, qPrintable(QString("%1 at %2 by %3").arg(objects[row].name).arg(frame).arg(most)));
+                const auto drawn = cornerNormals(mesh, drawnShading(shown));
+                most = 0;
+                qsizetype corner = 0;
+                for (qsizetype f = 0; f < drawn.size(); ++f)
+                    for (qsizetype c = 0; c < drawn[f].size(); ++c, ++corner) {
+                        const qsizetype i = 3 * (on.contains("uniform") ? f : on.contains("vertex") ? mesh.faces[f][c] : corner);
+                        most = std::max(most, (QVector3D(float(ways[i]), float(ways[i + 1]), float(ways[i + 2])) - drawn[f][c].normalized()).length());
+                    }
+                QVERIFY2(most < 1e-5f, qPrintable(QString("%1's normals at %2 by %3").arg(objects[row].name).arg(frame).arg(most)));
+            }
+        }
+        QCOMPARE(bent, QStringList({"Arm", "Face", "Flag"}));
+        // Nothing is said twice of a while in which it stands still.
+        const Prim *face = primOf(*stage, objects[int(std::find_if(objects.cbegin(), objects.cend(), [](const SceneObject &one) { return one.name == "Face"; }) - objects.cbegin())], "Mesh");
+        QCOMPARE(listsOf(*face, "points").keys(), QList<int>({3, 6, 7, 8, 9, 10, 11, 12, 20}));
+
+        // With room for none of the frames it writes the very same.
+        QByteArray once, again;
+        QVERIFY(sendUsda([&](QByteArrayView piece) { return once += piece, true; }, objects, m_stage));
+        UsdStage tight = m_stage;
+        tight.held = 0;
+        QVERIFY(sendUsda([&](QByteArrayView piece) { return again += piece, true; }, objects, tight));
+        QVERIFY(once == again);
+    }
+
+    // Two sides that fold at a sharp edge: flat they have a normal for each face
+    // and for each point, and folded for neither alone.
+    void normalsAreSaidTheSameWayThroughout() {
+        SceneObject wing = objectOf("Wing", "mesh");
+        wing.mesh.vertices = {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {-1, 0, 0}, {-1, 0, 1}, {2, 0, 0}, {2, 0, 1}};
+        wing.mesh.faces = {{0, 3, 2, 1}, {4, 5, 3, 0}, {1, 2, 7, 6}};
+        wing.mesh.shapes << ShapeKey{"fold", {4, 5, 6, 7}, {{0.8f, 1, 0}, {0.8f, 1, 0}, {0, 0.1f, 0}, {0, 0.1f, 0}}};
+        Track fold{Channel::Shape, {{1, {0, 0, 0}, Ease::Linear}, {5, {1, 0, 0}, Ease::Linear}}};
+        fold.number = "fold";
+        wing.tracks << fold;
+        m_stage.timing = {1, 5, 24};
+        const QVector<SceneObject> objects = numbered({wing});
+        const auto stage = written(objects);
+        QVERIFY(stage);
+        const Prim *mesh = primOf(*stage, objects[0], "Mesh");
+        QCOMPARE(mesh->fields.value("normals").metadata, QStringList("interpolation = \"faceVarying\""));
+        QCOMPARE(listsOf(*mesh, "normals").size(), 5);
+        QCOMPARE(numbers(mesh->fields.value("normals").value).size(), 36);
+    }
+
+    // A cut that goes through what bends makes other faces of it as it goes.
+    void whatIsMadeAnewStaysAtRest() {
+        QVector<SceneObject> objects{objectOf("Dough", "cube"), objectOf("Knife", "cube", {0.9f, 0.2f, 0.1f}), objectOf("Plain", "cube", {4, 0, 0})};
+        objects = numbered(objects);
+        for (int row : {0, 2}) {
+            objects[row].mesh.shapes << ShapeKey{"swell", {0}, {{-0.2f, -0.2f, -0.2f}}};
+            Track swell{Channel::Shape, {{1, {0, 0, 0}, Ease::Linear}, {10, {1, 0, 0}, Ease::Linear}}};
+            swell.number = "swell";
+            objects[row].tracks << swell;
+        }
+        Modifier cut;
+        cut.type = Modifier::Boolean;
+        cut.with = objects[1].key;
+        objects[0].modifiers << cut;
+        objects[1].tracks << Track{Channel::Position, {{1, {0.9f, 0.2f, 0.1f}, Ease::Linear}, {10, {3, 0, 0}, Ease::Linear}}};
+        settleCuts(&objects);
+        m_stage.timing = {1, 10, 24};
+        QStringList leftOut;
+        const auto stage = written(objects, &leftOut);
+        QVERIFY(stage);
+        QCOMPARE(leftOut, QStringList("Meshes that bend and don't have the same faces at every frame stay as they are at rest: \"Dough\"."));
+        const Prim *dough = primOf(*stage, objects[0], "Mesh"), *plain = primOf(*stage, objects[2], "Mesh");
+        QVERIFY(!dough->fields.contains("points.timeSamples") && !dough->fields.contains("extent.timeSamples") && !dough->fields.contains("normals.timeSamples"));
+        QCOMPARE(numbers(dough->fields.value("points").value).size(), evaluatedMesh(objects[0]).vertices.size() * 3);
+        QVERIFY(plain->fields.contains("points.timeSamples"));
+    }
+
+    void blenderBendsIt() {
+        if (QStandardPaths::findExecutable("blender").isEmpty())
+            QSKIP("Blender isn't installed");
+        const QVector<SceneObject> objects = bending();
+        QVERIFY(written(objects));
+        const QJsonObject frames = blenderSays().value("frames").toObject();
+        QCOMPARE(frames.size(), 18);
+        for (int frame = 3; frame <= 20; ++frame) {
+            const QJsonObject things = frames.value(QString::number(frame)).toObject();
+            const QVector<SceneObject> shown = shownScene(objects, frame);
+            for (const SceneObject &object : shown) {
+                if (!object.hasMesh())
+                    continue;
+                const PolyMesh mesh = evaluatedMesh(object);
+                const QMatrix4x4 place = objectTransform(object);
+                const QJsonObject got = things.value(object.key).toObject();
+                const QJsonArray points = got.value("points").toArray(), normals = got.value("normals").toArray();
+                QCOMPARE(points.size(), mesh.vertices.size());
+                float most = 0;
+                for (qsizetype i = 0; i < points.size(); ++i) {
+                    // Blender is Z up.
+                    const QVector3D ours = place.map(mesh.vertices[i]);
+                    const QVector3D theirs(float(points[i][0].toDouble(qQNaN())), float(points[i][2].toDouble(qQNaN())), -float(points[i][1].toDouble(qQNaN())));
+                    most = std::max(most, (theirs - ours).length());
+                }
+                QVERIFY2(most < 1e-4f, qPrintable(QString("%1 at %2 by %3").arg(object.name).arg(frame).arg(most)));
+                const auto drawn = cornerNormals(mesh, drawnShading(object));
+                qsizetype corner = 0;
+                most = 0;
+                for (const auto &face : drawn)
+                    for (const QVector3D &normal : face) {
+                        const QJsonValue is = normals[corner++];
+                        const QVector3D theirs(float(is[0].toDouble(qQNaN())), float(is[1].toDouble(qQNaN())), float(is[2].toDouble(qQNaN())));
+                        most = std::max(most, (theirs - normal.normalized()).length());
+                    }
+                QCOMPARE(corner, normals.size());
+                QVERIFY2(most < 5e-3f, qPrintable(QString("%1's normals at %2 by %3").arg(object.name).arg(frame).arg(most)));
+            }
+        }
     }
 
     void aChainOfParentsCanBeLong() {
