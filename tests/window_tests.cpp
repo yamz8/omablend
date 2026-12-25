@@ -824,8 +824,9 @@ private slots:
         QVERIFY(look("material", "copies-material") > 500);
 
         // GitHub has no graphics card: its processor draws each picture (see
-        // gpu.h), a hundred times slower, so there it is given a tenth.
-        const int alive = qEnvironmentVariableIsSet("OMABLEND_TEST_GPU") ? 10000 : 100000;
+        // gpu.h), and takes about a second for a million triangles. So there it
+        // is given few, for fewer than 20,000 are drawn as finer balls.
+        const int alive = qEnvironmentVariableIsSet("OMABLEND_TEST_GPU") ? 3000 : 100000;
         QVERIFY(apply("[{'op': 'particles', 'object': 'Cloud', 'copies': null, 'look': 'ball', 'size': 0.02, 'rate': " + QByteArray::number(alive / 2) + ", 'color': '#ff0000'}]"));
         w.viewport()->setProperty("viewMode", "solid");
         const auto working = [&] { return w.item("shownParticles")->property("working").toBool(); };
