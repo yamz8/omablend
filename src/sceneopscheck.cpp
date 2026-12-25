@@ -311,6 +311,16 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         *why = field.name + ": " + problem;
         return problem.isEmpty();
     }
+    case Type::Strokes: {
+        const QString problem = strokesProblem(value);
+        *why = problem;
+        return problem.isEmpty();
+    }
+    case Type::MirrorAxes: {
+        const QString axes = value.toString();
+        return (!axes.isEmpty() && std::all_of(axes.begin(), axes.end(), [](QChar axis) { return QString("xyz").contains(axis); }))
+            || fail("\"x\", \"y\", \"z\", or several of them together like \"xz\"");
+    }
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
@@ -593,6 +603,9 @@ QString modifierFieldOwner(const QString &field) {
 
 namespace {
 
+// What the modifier operation can change of one there is.
+constexpr const char *modifierFields[] = {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method"};
+
 QString builtinList() {
     return "\"builtin:" + builtinrecipes::names().join("\", \"builtin:") + "\", the name of one the scene has, or a whole one";
 }
@@ -764,7 +777,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"text", "string"}, {"import", "file"},
-             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
+             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"}, {"sculpt", "strokes"}, {"simplify", "faces"},
              {"recipe", "recipe"}, {"skeleton", "bones"}, {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));
@@ -877,7 +890,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
         if (op->contains("remove") || op->contains("apply")) {
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method"})
+            for (const char *field : modifierFields)
                 if (op->contains(field)) {
                     *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
                                .arg(op->contains("remove") ? "remove" : "apply", field);
@@ -890,10 +903,13 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
             bool any = false;
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows"})
+            for (const char *field : modifierFields)
                 any |= op->contains(field);
             if (!any) {
-                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, wears, recipe, inputs, shows, remove or apply";
+                QStringList names;
+                for (const char *field : modifierFields)
+                    names << field;
+                *why = "modifier with an index changes nothing: give " + names.join(", ") + ", remove or apply";
                 return false;
             }
         }

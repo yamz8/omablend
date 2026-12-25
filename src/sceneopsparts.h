@@ -75,6 +75,8 @@ enum class Type {
     Made,         // What things are made of: a name, or one by object.
     Speeds,       // {"Ball": [5, 0, 0]}.
     Pins,         // Vertex numbers or places.
+    Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
+    MirrorAxes,   // "x", or several of x, y and z.
 };
 
 struct Field {
@@ -82,6 +84,8 @@ struct Field {
     Type type;
     double min = 0, max = 0;
     QString help;
+    // The rest of it, told only where the operation is asked for by itself.
+    QString more = {};
 };
 
 struct OpSpec {
@@ -322,6 +326,10 @@ QString speedProblem(const QJsonValue &speeds);
 QString pinsProblem(const QJsonValue &pins);
 bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+// What is wrong with a sculpt's strokes, or empty.
+QString strokesProblem(const QJsonValue &strokes);
+// The sculpt, remesh and simplify operations.
+bool applySculpting(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

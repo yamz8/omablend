@@ -1,6 +1,6 @@
 # Snowman
 
-Make a snowman on the floor (y = 0), with Y up, standing at the origin.
+Make a snowman on the floor ([[y = 0|z = 0]]), with [[Y up|Z up]], standing at the origin.
 
 - Three balls stacked on one another, each centred on the vertical line
   through the origin: the bottom ball 1.0 across resting on the floor, the

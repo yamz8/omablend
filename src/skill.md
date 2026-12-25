@@ -336,10 +336,11 @@ to a mesh worked out in a script.
  {"op": "modifier", "object": "Stairs", "index": 0, "inputs": {"rail": 0}}]
 ```
 
-- `omablend recipe` lists those Omablend comes with and their inputs: stairs,
-  spiral stairs, fences, a bookcase, books, bricks, a curtain, cushions, a
-  window, gears and knurls, copies in a circle, marks round a
-  dial, things scattered over a surface or set along a curve.
+- `omablend recipe` lists those Omablend comes with and their inputs: a sofa or
+  armchair, table, bed, lamp, plant, bookcase, books, cushions, curtain,
+  kitchen, door, window, stairs, spiral stairs, fences, bricks, a softbox on
+  its stand, gears and knurls, copies in a circle, marks round a dial, things
+  scattered over a surface (or round an area of it) or set along a curve.
   `omablend recipe stairs` prints one whole, to start your own from.
 - `omablend recipe --nodes` lists every node, field and function. Read it
   before writing a recipe. `omablend recipe mine.json` checks yours.
@@ -1322,6 +1323,48 @@ needs a GPU; when it can't be drawn the edit is made all the same, and
 Edits made at the same moment by several agents wait for one another, and
 none is lost; but indexes may have moved in between, so name objects by `#id`
 or name when you don't work alone.
+
+### Sculpting: rocks, faces, anything soft
+
+`sculpt` pushes the points a mesh has and makes none, so give it enough first:
+`remesh` with a `size` about a fifth of the smallest brush you will use. Then
+one `sculpt` with a list of `strokes`, large shapes first and details last. A
+primitive's flat faces show through a remesh: for skin, begin with a `smooth`
+over all of it (`"at": "all"`, `radius` 0.2 of its size).
+
+A stroke says where it goes in the way a `look` at the object shows it, in
+scene units: `["front", 0.3, 0.1]` is 0.3 to the right of the object's position
+and 0.1 above it as seen from the front (the front's right is +X, the left
+side's is +Z), on whatever is met first there. `["toward", 1, 1, 0]` is where a
+line from its middle that way comes out, and `[x, y, z]` the nearest place on it
+to a point in the scene. A list of places is a smooth line through them.
+
+- `draw` raises by its `amount` (below 0 sinks), `crease` cuts a line in, or
+  raises one above 0; `inflate` swells; `grab` moves a part by `move`: use it
+  for proportions. For these `amount` is what you get: 0.05 is 0.05 high,
+  however the line runs or crosses itself.
+- `flatten` cuts facets, `pinch` sharpens an edge, `smooth` evens out what is
+  smaller than its `radius`, `rough` makes bumps about as wide as its `radius`
+  with `"at": "all"`, and `mask` holds places still for later strokes (amount
+  -1 takes it off).
+- `"mirror": "x"` does both sides alike, for faces and animals.
+
+```json
+[{"op": "add", "kind": "sphere", "name": "Rock", "scale": [1.6, 1.1, 1.3]},
+ {"op": "remesh", "object": "Rock", "size": 0.018},
+ {"op": "sculpt", "object": "Rock", "strokes": [
+   {"brush": "rough", "at": "all", "radius": 0.7, "amount": 0.18},
+   {"brush": "flatten", "at": ["toward", 0.7, 0.8, 0.6], "radius": 0.55},
+   {"brush": "crease", "at": [["front", -0.5, 0.35], ["front", 0.1, -0.2]], "radius": 0.09, "amount": -0.06},
+   {"brush": "rough", "at": "all", "radius": 0.16, "amount": 0.025}]}]
+```
+
+Look after every few strokes, from two sides at least, and mend with small ones.
+Pulled far, a surface gets long faces: `remesh` again. To grow a neck or a limb,
+join a solid with `boolean`, `remesh` the two into one skin and `smooth` where
+they met. `remesh` keeps materials, weights and texture coordinates as near as
+it can, but values on edges are lost (told in `lost`) and hard edges come out
+rounded. When the shape is done, `simplify` it to the `faces` it needs.
 
 ### omablend describe
 

@@ -41,8 +41,8 @@ QJsonArray apply(Backend &backend, const char *ops, QString *error = nullptr) {
         backend.takeFrom(copy, int(document.array().size()));
     if (error)
         *error = why;
-    else if (!ok)
-        qWarning("%s", qPrintable(why));
+    else if (!ok) // A test that went on would check a scene nothing was done to.
+        qFatal("refused: %s", qPrintable(why));
     return ok ? results : QJsonArray();
 }
 const SceneObject &named(const QVector<SceneObject> &objects, const QString &name) {
@@ -64,11 +64,11 @@ const char *const legs = R"([{'op': 'skeleton', 'mirror': true, 'bones': [
     {'name': 'Thigh.L', 'parent': 'Hips', 'head': [0.1, 1, 0], 'tail': [0.1, 0.55, 0.02]}]}])";
 
 // A square column with a ring of points every quarter of a unit, two long.
-QByteArray column() {
+QByteArray column(double width = 1, double height = 1) {
     QByteArray points, faces = "[3,2,1,0]";
     for (int ring = 0; ring <= 8; ++ring)
-        for (const char *corner : {"-0.5,%,0.5", "0.5,%,0.5", "0.5,%,-0.5", "-0.5,%,-0.5"})
-            points += (points.isEmpty() ? "[" : ",[") + QByteArray(corner).replace("%", QByteArray::number(ring / 8.0 - 0.5)) + "]";
+        for (const auto &[x, z] : {std::pair(-0.5, 0.5), std::pair(0.5, 0.5), std::pair(0.5, -0.5), std::pair(-0.5, -0.5)})
+            points += QString("%1[%2,%3,%4]").arg(points.isEmpty() ? "" : ",").arg(x * width).arg((ring / 8.0 - 0.5) * height).arg(z * width).toLatin1();
     for (int ring = 0; ring < 8; ++ring)
         for (int side = 0; side < 4; ++side) {
             const int a = 4 * ring + side, b = 4 * ring + (side + 1) % 4;
@@ -405,6 +405,10 @@ private slots:
         Backend backend;
         apply(backend, arm);
         apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'volume'}]");
+        QCOMPARE(named(backend, "Arm").modifiers.first().method, SkinMethod::DualQuaternion);
+        QString why;
+        apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'round'}]", &why);
+        QVERIFY2(why.contains("linear, or volume"), qPrintable(why));
         const QByteArray file = sceneToJson(backend.storedObjects());
         QVector<SceneObject> read;
         SceneError error;
@@ -465,13 +469,40 @@ private slots:
         QCOMPARE(shownParts(bent).first().color, QColor("#0000ff"));
     }
 
+    // How an object is stretched is no part of how it bends: one scaled as an
+    // arm is bends as one made that long.
+    void bendsAlikeHoweverItIsScaled_data() {
+        QTest::addColumn<QString>("method");
+        QTest::newRow("linear") << "linear";
+        QTest::newRow("volume") << "volume";
+    }
+    void bendsAlikeHoweverItIsScaled() {
+        QFETCH(QString, method);
+        const auto bent = [&](bool made) {
+            Backend backend;
+            apply(backend, made ? QByteArray(arm).replace(column(), column(0.3, 2)).replace("'scale': [0.3, 2, 0.3]", "'scale': [1, 1, 1]") : arm);
+            apply(backend, "[{'op': 'skin', 'object': 'Arm', 'root': 'Upper', 'method': '" + method.toLatin1() + "'},"
+                           "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [70, 0, 20]}}]");
+            const SceneObject shown = named(shownScene(backend.storedObjects(), 21), "Arm");
+            QVector<QVector3D> points = evaluatedMesh(shown).vertices;
+            for (QVector3D &point : points)
+                point = objectTransform(shown).map(point);
+            return points;
+        };
+        const QVector<QVector3D> scaled = bent(false), made = bent(true);
+        QCOMPARE(scaled.size(), made.size());
+        QVERIFY((made.last() - QVector3D(0, 2, 0)).length() > 0.5f); // It did bend.
+        for (int i = 0; i < made.size(); ++i)
+            QVERIFY2(near(scaled[i], made[i], 1e-3f), qPrintable(QString("point %1 is off by %2").arg(i).arg((scaled[i] - made[i]).length())));
+    }
+
     // Cut for good, a mesh still follows its bones.
     void keepsItsSkinWhenCut() {
         Backend backend;
         apply(backend, arm);
         const qsizetype before = named(backend, "Arm").mesh.faces.size();
         apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Hole', 'position': [0, 0.3, 0], 'scale': [0.1, 0.1, 5]},"
-                       "{'op': 'boolean', 'object': 'Arm', 'with': 'Hole', 'how': 'difference'},"
+                       "{'op': 'boolean', 'object': 'Arm', 'with': ['Hole'], 'how': 'difference'},"
                        "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [60, 0, 0]}}]");
         QVERIFY(named(backend, "Arm").mesh.faces.size() > before);
         QVERIFY(named(backend, "Arm").hasSkin());
@@ -529,8 +560,8 @@ private slots:
         apply(backend, arm);
         apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Lower': [90, 0, 0]}}]");
         const QString said = objLeftOut(backend.storedObjects()).join('\n');
-        QVERIFY2(said.contains("no bones, so these are left out: Upper, Lower"), qPrintable(said));
-        QVERIFY2(said.contains("at rest: Arm"), qPrintable(said));
+        QVERIFY2(said.contains("no bones, so these are left out: \"Upper\" and \"Lower\""), qPrintable(said));
+        QVERIFY2(said.contains("at rest: \"Arm\""), qPrintable(said));
         QVERIFY2(!said.contains("weight:"), qPrintable(said));
     }
 

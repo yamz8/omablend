@@ -921,8 +921,9 @@ void Backend::insert(int row, QVector<SceneObject> objects) {
     settleStage();
 }
 
-// Undo keeps whole scenes. They are small, and a whole scene can't be put
-// back subtly wrong the way a list of inverse edits can.
+// Undo keeps whole scenes. They share all that a step didn't change, and a
+// whole scene can't be put back subtly wrong the way a list of inverse edits
+// can. How many there may be goes by what they do keep: see backendhistory.cpp.
 Backend::Snapshot Backend::whole() const {
     return {m_objects, m_selectedId, editId(), m_elementMode, m_elements, m_selected, m_render, m_timing, m_collections, m_rules};
 }
@@ -931,9 +932,12 @@ Backend::Snapshot Backend::whole() const {
 void Backend::record(const Snapshot &before) {
     // A notice is about the change before this one.
     setNotice(0, {});
-    if (m_keepsHistory)
-        m_undo << before;
     m_redo.clear();
+    if (m_keepsHistory) {
+        m_undo << before;
+        weigh(&m_undo.last(), m_objects);
+        trimUndo();
+    }
     dismissChange();
     emit undoChanged();
     updateDirty();
@@ -1518,17 +1522,17 @@ void Backend::showAll() {
         if (!shown[row].inWindow())
             rows << row;
     // Those a collection hides too, all as one step.
-    const qsizetype steps = m_undo.size();
+    const qsizetype steps = stepsMade();
     if (Collections all = m_collections; m_anyWithheld) {
         for (Collection &collection : all)
             collection.visible = true;
         setCollections(all);
         rows.removeIf([&](int row) { return objects()[row].inWindow(); });
     }
-    const bool shownAny = m_undo.size() > steps;
+    const bool shownAny = stepsMade() > steps;
     if (!rows.isEmpty())
         setVisibility(rows, true);
-    if (shownAny && m_undo.size() > steps + 1)
+    if (shownAny && stepsMade() > steps + 1 && m_undo.size() > 1)
         m_undo.removeLast();
 }
 
@@ -1643,8 +1647,9 @@ void Backend::redo() {
     if (!m_dragIds.isEmpty() || m_redo.isEmpty())
         return;
     setNotice(0, {});
-    m_undo << snapshot();
     const Snapshot target = m_redo.takeLast();
+    m_undo << snapshot();
+    weigh(&m_undo.last(), target.objects);
     restore(target);
     followChange();
     emit undoChanged();

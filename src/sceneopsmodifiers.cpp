@@ -174,8 +174,13 @@ bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, Q
     }
     if (fields.contains("how"))
         backend.setBooleanHow(id, index, fields.value("how").toString());
-    if (fields.contains("method"))
+    if (fields.contains("method")) {
+        if (SkinMethod method; !skinMethodFromName(fields.value("method").toString(), &method)) {
+            *error = "method: linear, or volume, which keeps a twisted joint from thinning";
+            return false;
+        }
         backend.setSkinMethod(id, index, fields.value("method").toString());
+    }
     if (fields.contains("keep"))
         backend.setBooleanKeep(id, index, fields.value("keep").toBool());
     if (Modifier::Wears wears; fields.contains("wears") && wearsFromName(fields.value("wears").toString(), &wears))

@@ -856,6 +856,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return ids.isEmpty() || applySet(run, ids, op, error);
     }
     const CurveWatch watch(run, ids, outcome);
+    if (name == "sculpt" || name == "remesh" || name == "simplify")
+        return applySculpting(run, ids, op, outcome, error);
     if (name == "bevel" || name == "editCurve" || name == "editText" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap" || name == "paint") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
@@ -1032,7 +1034,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // How many objects the operation changed beyond those it names, for sharing
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
-    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "drape"};
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "remesh", "simplify", "drape"};
     static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);

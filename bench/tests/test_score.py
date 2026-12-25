@@ -21,7 +21,8 @@ import score  # noqa: E402
 
 FIXTURES = os.path.join(TESTS, "fixtures")
 TASKS = sorted(d for d in os.listdir(os.path.join(BENCH, "tasks"))
-               if os.path.exists(os.path.join(BENCH, "tasks", d, "checks.json")))
+               if os.path.exists(os.path.join(BENCH, "tasks", d, "checks.json"))
+               and score.load_task(d).get("tier") != "graded")  # those are test_arms.py's
 
 
 def run(task_id, fixture):
