@@ -586,6 +586,9 @@ QString modifierFieldOwner(const QString &field) {
 
 namespace {
 
+// What the modifier operation can change of one there is.
+constexpr const char *modifierFields[] = {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method"};
+
 QString builtinList() {
     return "\"builtin:" + builtinrecipes::names().join("\", \"builtin:") + "\", the name of one the scene has, or a whole one";
 }
@@ -870,7 +873,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
         if (op->contains("remove") || op->contains("apply")) {
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method"})
+            for (const char *field : modifierFields)
                 if (op->contains(field)) {
                     *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
                                .arg(op->contains("remove") ? "remove" : "apply", field);
@@ -883,10 +886,13 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
             bool any = false;
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows"})
+            for (const char *field : modifierFields)
                 any |= op->contains(field);
             if (!any) {
-                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, wears, recipe, inputs, shows, remove or apply";
+                QStringList names;
+                for (const char *field : modifierFields)
+                    names << field;
+                *why = "modifier with an index changes nothing: give " + names.join(", ") + ", remove or apply";
                 return false;
             }
         }
