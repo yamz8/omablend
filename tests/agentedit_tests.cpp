@@ -542,6 +542,19 @@ private slots:
         QCOMPARE(objects[0].mesh.faces.size(), 18); // three cubes baked in
     }
 
+    void checkSaysWhatASkinIs() {
+        const Result made = run({"edit", "skinned.omablend", "--new", "--ops", "-"}, R"([
+            {"op": "add", "kind": "cylinder", "name": "Arm", "position": [0, 1, 0], "scale": [0.4, 2, 0.4]},
+            {"op": "skeleton", "bones": [{"name": "Upper", "head": [0, 0, 0], "tail": [0, 1, 0]},
+                                         {"name": "Lower", "head": [0, 1, 0], "tail": [0, 2, 0], "parent": "Upper"}]},
+            {"op": "skin", "object": "Arm", "bones": ["Upper", "Lower"]}])");
+        QVERIFY2(made.code == 0, made.err.constData());
+        const Result text = run({"check", "skinned.omablend"});
+        QVERIFY2(text.out.contains("skin on 2 bones"), text.out.constData());
+        const Result json = run({"check", "skinned.omablend", "--json"});
+        QVERIFY2(json.out.contains("\"method\": \"linear\"") && json.out.contains("\"weight:Lower\""), json.out.constData());
+    }
+
     void keysAndTiming() {
         Backend backend;
         Applied applied = apply(backend, "["

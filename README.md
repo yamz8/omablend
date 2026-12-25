@@ -70,7 +70,7 @@ It does:
 - Render passes, `--traced --passes`: the light, albedo, normals, position,
   depth, and which object and material each pixel shows, in one OpenEXR file
   that Blender and compositing tools read.
-- glTF (`.glb`, `.gltf`), FBX and OBJ import, and export to OBJ (with its `.mtl`),
+- glTF (`.glb`, `.gltf`), FBX, USD and OBJ import, and export to OBJ (with its `.mtl`),
   glTF (`.glb`), USD (`.usda`, `.usdz`) and STL. A glTF or FBX brings its textures, and an
   export takes them along; a USD file also holds the parents, attributes,
   lights, cameras and keyframes.
@@ -414,7 +414,7 @@ back. The font, size, thickness and spacing are in the panel under the words.
 | `Ctrl+O` | Open a scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+E` | Export as OBJ, glTF, STL, USD, or USDZ |
-| `Ctrl+I` | Import a glTF, FBX or OBJ |
+| `Ctrl+I` | Import a glTF, FBX, USD or OBJ |
 | `/` | Ask your agent to change the scene |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
@@ -428,7 +428,7 @@ omablend edit scene.omablend --ops ops.json    # change it by a JSON list of ope
 omablend describe scene.omablend               # the scene in numbers: sizes, what rests on or overlaps what
 omablend look scene.omablend sheet.png         # the scene from several sides on one labelled PNG
 omablend export scene.omablend out.glb         # .obj (+ .mtl), .glb, .usda, .usdz or .stl
-omablend import model.glb model.omablend       # a glTF, FBX or OBJ as a new scene
+omablend import model.glb model.omablend       # a glTF, FBX, USD or OBJ as a new scene
 omablend session scene.omablend                # what you have open in the window: selection, view, unsaved changes
 omablend render scene.omablend out.png         # the active camera's view, and how well exposed it is
 omablend render scene.omablend shot.png --frames   # a PNG per frame: shot-0001.png ...
@@ -488,13 +488,14 @@ primitive, a `GeomSubset` or a `usemtl` for each, and a part's material is named
 after the part. An import does the same the other way: the first material of a mesh is
 the object's own, and the others its parts.
 
-Importing a glTF or an FBX brings each material's colour, normal and roughness images.
+Importing a glTF, an FBX or a USD brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so
 the two can be moved together. In a window whose scene isn't saved yet they
 wait in `$XDG_STATE_HOME/omablend/images` until it is, and an import that is
 undone first leaves nothing behind. An FBX comes in Y up and in metres, with
 its objects parented as they were; its animation, bones and skins are left
-out, and the import says so.
+out, and the import says so. So does a USD, whose objects keep their motion as
+keys. It may refer to other files in its folder or below, and to no others.
 
 ## Building and testing
 
@@ -527,7 +528,7 @@ they check the scene, the window and its keys rather than pixels.
   desktop), so `DISPLAY` must be set, and it fails rather than write a blank
   picture.
 - A render is at most 4096 pixels on a side.
-- An OBJ import is at most 64 MiB, and a glTF or FBX 256 MiB with its images
+- An OBJ import is at most 64 MiB, and a glTF, FBX or USD 256 MiB with its images
   and a million faces.
 - Translations are English and Danish.
 

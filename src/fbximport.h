@@ -38,6 +38,11 @@
 // one is also looked for by its name alone: beside the file, in `textures`
 // there, and in the folder ending in .fbm that other tools unpack one into.
 //
+// Files of Blender's own exporter, which say so, are read by what it means:
+// the turn of an image is in radians there, and a camera's film goes by the
+// longer side of the picture. What it doesn't write, the side a camera was set
+// to go by and what was hidden by eye or in renders alone, is said.
+//
 // Not read, and said in leftOut: animation, bones, skins and blend shapes (a
 // skinned mesh stands unbent), curves and NURBS, area and volume lights,
 // orthographic cameras, vertex colours, all but the first level of detail,
