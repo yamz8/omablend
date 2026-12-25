@@ -15,6 +15,7 @@
 #include "lightlevel.h"
 #include "modelling.h"
 #include "sceneops.h"
+#include "sculpt.h"
 
 using namespace sceneops;
 
@@ -225,6 +226,24 @@ const QVector<OpSpec> &specs() {
                         "stay editable: a boolean modifier for each of the others, which stay in the scene undrawn (drawn with keep) and "
                         "linked to object; move or change one and the cut follows; default false"}},
                       "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"], \"live\": true}"};
+
+        ops << OpSpec{"sculpt", "Push, smooth and roughen a mesh by strokes on its surface. It moves points and makes none: remesh first for enough of them.",
+                      {objectField(), objectsField(),
+                       {"strokes", Type::Strokes, 0, 0,
+                        "required. brush: " + brushNames().join(", ") + ". at: a place, or several for a line through them, each [x, y, z] in the scene, "
+                        "[\"front\", right, up] as that side's view shows it from the object's position, or [\"toward\", x, y, z], a way out from its "
+                        "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units; amount: how far out, or in below 0, for draw, inflate, "
+                        "crease, rough; else a share, 0 to 1. move [x, y, z]: for grab. falloff: " + falloffNames().join(", ")},
+                       {"mirror", Type::MirrorAxes, 0, 0, "do every stroke on both sides of the object's own x = 0, say"}},
+                      "{\"op\": \"sculpt\", \"object\": \"Head\", \"mirror\": \"x\", \"strokes\": [{\"brush\": \"draw\", \"at\": [[\"front\", 0, 0.1], "
+                      "[\"front\", 0, -0.1]], \"radius\": 0.1, \"amount\": 0.08}, {\"brush\": \"smooth\", \"at\": \"all\", \"radius\": 0.05}]}"};
+        ops << OpSpec{"remesh", "Make a solid's faces anew as even quads, to sculpt; parts that overlap become one skin.",
+                      {objectField(), objectsField(),
+                       {"size", Type::Number, 0.00001, 10000, "a face's side in scene units, a fifth of the smallest brush or less; default its longest side / 80"}},
+                      "{\"op\": \"remesh\", \"object\": \"Head\", \"size\": 0.02}"};
+        ops << OpSpec{"simplify", "Make do with fewer faces, triangles, keeping the shape as well as they can.",
+                      {objectField(), objectsField(), {"faces", Type::Whole, 4, 10000000, "required: how many"}},
+                      "{\"op\": \"simplify\", \"object\": \"Rock\", \"faces\": 2000}"};
 
         ops << OpSpec{"attribute",
                       "Keep a named value on a mesh's points, edges, faces or corners; edits and modifiers carry it along. "
@@ -572,6 +591,8 @@ QString typeText(const Field &field) {
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
     case Type::Values: return "[value, ...]";
     case Type::Points: return "[point, ...]";
+    case Type::Strokes: return "[{\"brush\", \"at\", \"radius\", \"amount\", \"falloff\", \"move\"}, ...]";
+    case Type::MirrorAxes: return "x, y, z or several, like \"xz\"";
     }
     return {};
 }

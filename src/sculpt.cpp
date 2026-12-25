@@ -222,7 +222,7 @@ Sculptor::Sculptor(const PolyMesh &mesh, bool inward) : m_mesh(mesh), m_around(v
     const PolyMesh &read = m_mesh;
     m_order.resize(size_t(faces));
     std::iota(m_order.begin(), m_order.end(), 0);
-    std::vector<V> middles(size_t(faces), V());
+    std::vector<V> middles(static_cast<size_t>(faces));
     inRuns(faces, 20000, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype f = begin; f < end; ++f)
             middles[size_t(f)] = faceCenter(read, int(f));
@@ -303,7 +303,7 @@ void Sculptor::enclose(Node *node) const {
                 take(&node->low, &node->high, m_mesh.vertices.at(vertex));
         return;
     }
-    for (const Node *child : {node + 1, m_nodes.data() + node->next}) {
+    for (const Node *child : {static_cast<const Node *>(node) + 1, m_nodes.data() + node->next}) {
         take(&node->low, &node->high, child->low);
         take(&node->low, &node->high, child->high);
     }
@@ -432,24 +432,28 @@ Sculptor::Hit Sculptor::nearest(const QVector3D &point) const {
     return hit;
 }
 
-QVector<QVector3D> Sculptor::along(const QVector<QVector3D> &points, float radius) const {
+QVector<QVector3D> lineThrough(const QVector<QVector3D> &points, float step) {
     QVector<QVector3D> line;
-    const auto lay = [&](const V &point) {
-        const Hit hit = nearest(point);
-        line << (hit.hits() ? hit.at : point);
-    };
     const qsizetype last = points.size() - 1;
     for (qsizetype i = 0; i < last; ++i) {
-        // A curve through them all, each piece bent by its neighbours.
-        const V a = points[std::max<qsizetype>(i - 1, 0)], b = points[i], c = points[i + 1], d = points[std::min(i + 2, last)];
-        const int steps = std::clamp(int(std::ceil((c - b).length() / std::max(radius * 0.25f, 1e-6f))), 1, 400);
+        // Each piece is bent by the points on both sides of it.
+        const V b = points[i], c = points[i + 1], a = i ? points[i - 1] : b * 2 - c, d = i + 2 <= last ? points[i + 2] : c * 2 - b;
+        const int steps = std::clamp(int(std::ceil((c - b).length() / std::max(step, 1e-6f))), 1, 400);
         for (int s = 0; s < steps; ++s) {
             const float t = float(s) / float(steps);
-            lay(((b * 2) + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * (t * t) + (b * 3 - a - c * 3 + d) * (t * t * t)) * 0.5f);
+            line << (b * 2 + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * (t * t) + (b * 3 - a - c * 3 + d) * (t * t * t)) * 0.5f;
         }
     }
     if (last >= 0)
-        lay(points[last]);
+        line << points[last];
+    return line;
+}
+
+QVector<QVector3D> Sculptor::along(const QVector<QVector3D> &points, float radius) const {
+    QVector<QVector3D> line = lineThrough(points, radius * 0.25f);
+    for (QVector3D &point : line)
+        if (const Hit hit = nearest(point); hit.hits())
+            point = hit.at;
     return line;
 }
 
@@ -512,7 +516,7 @@ Sculptor::Result Sculptor::apply(const Stroke &stroke) {
     const qsizetype count = qsizetype(reached.size());
     if (!count)
         return result;
-    std::vector<V> normals(size_t(count), V());
+    std::vector<V> normals(static_cast<size_t>(count));
     inRuns(count, 2000, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i)
             normals[size_t(i)] = normalAt(reached[size_t(i)]);
@@ -639,7 +643,7 @@ void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> 
     // Neighbours, those in the stroke by their place in it and the others,
     // which stay still, by their number below -1.
     std::vector<std::vector<int>> found(static_cast<size_t>(mostRuns()));
-    std::vector<int> firstOf(size_t(count) + 1);
+    std::vector<int> firstOf(static_cast<size_t>(count) + 1);
     // Added up as whole millionths of the radius, which come to the same in any
     // order: how many threads there are mustn't change how often it is smoothed.
     std::vector<qint64> lengths(static_cast<size_t>(mostRuns()));

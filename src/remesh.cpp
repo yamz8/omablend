@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <queue>
 
@@ -81,7 +82,16 @@ std::array<float, 3> sharesAt(const V &a, const V &b, const V &c, const V &p) {
 // its surface.
 class Values {
 public:
-    Values(const PolyMesh &before, const Cut &cut) : m_before(before), m_cut(cut) {
+    // Without finding, it can only tell which edges part the values.
+    Values(const PolyMesh &before, const Cut &cut, bool finding) : m_before(before), m_cut(cut) {
+        m_starts.reserve(size_t(before.faces.size()));
+        int corner = 0;
+        for (const Face face : before.faces) {
+            m_starts.push_back(corner);
+            corner += int(face.size());
+        }
+        if (!finding)
+            return;
         // Three points of its own for every triangle, so that one found in the
         // tree tells which it was.
         for (const auto &triangle : cut.triangles)
@@ -91,12 +101,6 @@ public:
             }
         m_order = TriangleTree::sorted(m_points, m_corners);
         m_tree = std::make_unique<TriangleTree>(m_points, m_order, false);
-        m_starts.reserve(size_t(before.faces.size()));
-        int corner = 0;
-        for (const Face face : before.faces) {
-            m_starts.push_back(corner);
-            corner += int(face.size());
-        }
     }
 
     // The triangle nearest to a point, or -1 when none is within reach.
@@ -714,7 +718,7 @@ Remeshed remeshed(const PolyMesh &mesh, float size) {
 
     // The middles lie a little inside a round surface, and unevenly: each point
     // is eased towards its neighbours and put back on the surface it was near.
-    const Values values(mesh, cut);
+    const Values values(mesh, cut, true);
     const auto around = vertexFaces(made);
     const float reach = size * 0.75f;
     for (int pass = 0; pass < 2; ++pass) {
@@ -791,7 +795,7 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
     const Extent extent(mesh);
     const V middle = (extent.low + extent.high) / 2;
     const float longest = std::max(extent.longest(), 1e-20f);
-    const Values values(mesh, cut);
+    const Values values(mesh, cut, !mesh.attributes.isEmpty());
 
     const size_t count = size_t(mesh.vertices.size());
     std::vector<std::array<int, 3>> triangles = cut.triangles;
@@ -833,7 +837,6 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
             edges.push_back({std::min(a, b), std::max(a, b), int(t)});
         }
     std::sort(edges.begin(), edges.end(), [](const Edge &p, const Edge &q) { return p.a != q.a ? p.a < q.a : p.b != q.b ? p.b < q.b : p.t < q.t; });
-    std::vector<char> held(count);
     std::vector<std::pair<int, int>> pairs;
     for (size_t first = 0, next = 0; first < edges.size(); first = next) {
         for (next = first; next < edges.size() && edges[next].a == edges[first].a && edges[next].b == edges[first].b;)
@@ -843,7 +846,6 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
         const int faceA = cut.face[size_t(edges[first].t)], faceB = next - first == 2 ? cut.face[size_t(edges[first + 1].t)] : -1;
         if (next - first == 2 && (faceA == faceB || (!differs(faceA, faceB) && !values.parted(attributes, faceA, faceB, a, b))))
             continue;
-        held[size_t(a)] = held[size_t(b)] = 1;
         for (size_t e = first; e < next; ++e) {
             const auto &corners = triangles[size_t(edges[e].t)];
             const V way = unitVector(cross(at[size_t(corners[1])] - at[size_t(corners[0])], at[size_t(corners[2])] - at[size_t(corners[0])]));
@@ -854,42 +856,39 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
         }
     }
 
+    // Small, as there are three for every triangle and the queue is where the
+    // time goes. The stamps only ever rise, so their sum tells whether either
+    // point has changed since.
     struct Wish {
-        double cost;
+        float cost;
         int a, b;
-        unsigned stampA, stampB;
-        V to;
+        unsigned stamps;
         bool operator<(const Wish &other) const {
             return cost != other.cost ? cost > other.cost : a != other.a ? a > other.a : b > other.b;
         }
     };
     std::vector<unsigned> stamp(count);
-    const auto wish = [&](int a, int b) {
-        if (a > b)
-            std::swap(a, b);
-        const Quadric both = planes[size_t(a)] + planes[size_t(b)];
+    // Where the two would best become one.
+    const auto meeting = [&](int a, int b, const Quadric &both) {
         const V p = at[size_t(a)], q = at[size_t(b)];
         V best;
-        const float length = (p - q).length();
         // Far from both ends the sums say little, and it would be a spike.
-        if (!both.least(&best) || (best - (p + q) / 2).length() > length * 1.5f) {
+        if (!both.least(&best) || (best - (p + q) / 2).length() > (p - q).length() * 1.5f) {
             best = p;
             for (const V &other : {q, (p + q) / 2})
                 if (both.at(other) < both.at(best))
                     best = other;
         }
-        // A hair for its length, so that what is flat is thinned evenly.
-        return Wish{both.at(best) + 1e-9 * double(length) * double(length), a, b, stamp[size_t(a)], stamp[size_t(b)], best};
+        return best;
     };
-    std::vector<Wish> wishes(pairs.size());
-    inRuns(qsizetype(pairs.size()), 5000, [&](qsizetype begin, qsizetype end, int) {
-        for (qsizetype i = begin; i < end; ++i)
-            wishes[size_t(i)] = wish(pairs[size_t(i)].first, pairs[size_t(i)].second);
-    });
-    std::priority_queue<Wish> queue(std::less<Wish>(), std::move(wishes));
-
-    // What each point is made of: how much of every point it took in, kept as
-    // its values, which blend as it goes.
+    const auto wish = [&](int a, int b) {
+        if (a > b)
+            std::swap(a, b);
+        const Quadric both = planes[size_t(a)] + planes[size_t(b)];
+        // A hair for its length, so that what is flat is thinned evenly.
+        const double cost = both.at(meeting(a, b, both)) + 1e-9 * double((at[size_t(a)] - at[size_t(b)]).lengthSquared());
+        return Wish{float(cost), a, b, stamp[size_t(a)] + stamp[size_t(b)]};
+    };
     int left = int(triangles.size());
     std::vector<int> ringA, ringB;
     const auto neighbours = [&](int v, std::vector<int> *ring) {
@@ -902,12 +901,28 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
         std::sort(ring->begin(), ring->end());
         ring->erase(std::unique(ring->begin(), ring->end()), ring->end());
     };
-    while (left > faces && !queue.empty()) {
-        const Wish next = queue.top();
-        queue.pop();
+    // On an open border some neighbour is in one triangle with it, not two.
+    std::vector<int> beside;
+    const auto onBorder = [&](int v) {
+        beside.clear();
+        for (int t : around[size_t(v)])
+            if (!gone[size_t(t)])
+                for (int other : triangles[size_t(t)])
+                    if (other != v)
+                        beside.push_back(other);
+        std::sort(beside.begin(), beside.end());
+        for (size_t i = 0; i < beside.size(); i += 2)
+            if (i + 1 == beside.size() || beside[i] != beside[i + 1])
+                return true;
+        return false;
+    };
+    std::vector<int> common;
+    // Makes the two one if that can be done, and nothing about them has changed
+    // since it was wished for.
+    const auto join = [&](const Wish &next) {
         const int a = next.a, b = next.b;
-        if (stamp[size_t(a)] != next.stampA || stamp[size_t(b)] != next.stampB)
-            continue;
+        if (stamp[size_t(a)] + stamp[size_t(b)] != next.stamps)
+            return false;
         neighbours(a, &ringA);
         neighbours(b, &ringB);
         // Only what the two have in common are the far corners of the triangles
@@ -916,11 +931,12 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
         for (int t : around[size_t(a)])
             if (!gone[size_t(t)] && std::find(triangles[size_t(t)].begin(), triangles[size_t(t)].end(), b) != triangles[size_t(t)].end())
                 ++between;
-        std::vector<int> common;
+        common.clear();
         std::set_intersection(ringA.begin(), ringA.end(), ringB.begin(), ringB.end(), std::back_inserter(common));
-        if (int(common.size()) != between || between == 0 || (held[size_t(a)] && held[size_t(b)] && between == 2 && !std::binary_search(pairs.begin(), pairs.end(), std::pair{a, b})))
-            continue;
+        if (int(common.size()) != between || between == 0 || (between == 2 && onBorder(a) && onBorder(b)))
+            return false;
         // Nor may a triangle be turned over, or come to lie on edge.
+        const V to = meeting(a, b, planes[size_t(a)] + planes[size_t(b)]);
         const auto turns = [&](int v, int other) {
             for (int t : around[size_t(v)]) {
                 const auto &corners = triangles[size_t(t)];
@@ -929,7 +945,7 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
                 std::array<V, 3> now, then;
                 for (size_t k = 0; k < 3; ++k) {
                     now[k] = at[size_t(corners[k])];
-                    then[k] = corners[k] == v ? next.to : now[k];
+                    then[k] = corners[k] == v ? to : now[k];
                 }
                 const V before = cross(now[1] - now[0], now[2] - now[0]), after = cross(then[1] - then[0], then[2] - then[0]);
                 if (dot(before, after) < 0.2f * before.length() * after.length() || (after.length() < 1e-12f && before.length() >= 1e-12f))
@@ -938,10 +954,9 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
             return false;
         };
         if (turns(a, b) || turns(b, a))
-            continue;
-        at[size_t(a)] = next.to;
+            return false;
+        at[size_t(a)] = to;
         planes[size_t(a)] = planes[size_t(a)] + planes[size_t(b)];
-        held[size_t(a)] |= held[size_t(b)];
         ++stamp[size_t(a)];
         ++stamp[size_t(b)];
         std::vector<int> &mine = around[size_t(a)];
@@ -959,9 +974,57 @@ Remeshed simplified(const PolyMesh &mesh, int faces) {
             mine.push_back(t);
         }
         std::vector<int>().swap(around[size_t(b)]);
-        neighbours(a, &ringA);
+        return true;
+    };
+
+    // While there is much to take away it goes by rounds: every edge is
+    // weighed, and the cheapest twentieth taken in order. A queue of them all
+    // would spend its time fetching from memory.
+    std::vector<Wish> wishes;
+    const auto weigh = [&] {
+        wishes.resize(pairs.size());
+        inRuns(qsizetype(pairs.size()), 5000, [&](qsizetype begin, qsizetype end, int) {
+            for (qsizetype i = begin; i < end; ++i)
+                wishes[size_t(i)] = wish(pairs[size_t(i)].first, pairs[size_t(i)].second);
+        });
+    };
+    const auto cheaper = [](const Wish &p, const Wish &q) { return q < p; };
+    constexpr int fewLeft = 20000;
+    while (left - faces > fewLeft) {
+        weigh();
+        const size_t most = std::min(wishes.size(), std::max<size_t>(wishes.size() / 20, 1000));
+        std::nth_element(wishes.begin(), wishes.begin() + qsizetype(most) - 1, wishes.end(), cheaper);
+        std::sort(wishes.begin(), wishes.begin() + qsizetype(most), cheaper);
+        size_t done = 0;
+        for (size_t i = 0; i < most && left - faces > fewLeft; ++i)
+            done += join(wishes[i]);
+        pairs.clear();
+        for (size_t t = 0; t < triangles.size(); ++t)
+            for (size_t k = 0; k < 3 && !gone[t]; ++k)
+                if (const int a = triangles[t][k], b = triangles[t][(k + 1) % 3]; a < b)
+                    pairs.push_back({a, b});
+        if (done < most / 50)
+            break;
+    }
+    // The rest one by one, each time the cheapest there is.
+    if (left < int(triangles.size())) {
+        pairs.clear();
+        for (size_t t = 0; t < triangles.size(); ++t)
+            for (size_t k = 0; k < 3 && !gone[t]; ++k)
+                pairs.push_back(std::minmax(triangles[t][k], triangles[t][(k + 1) % 3]));
+        std::sort(pairs.begin(), pairs.end());
+        pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+    }
+    weigh();
+    std::priority_queue<Wish> queue(std::less<Wish>(), std::move(wishes));
+    while (left > faces && !queue.empty()) {
+        const Wish next = queue.top();
+        queue.pop();
+        if (!join(next))
+            continue;
+        neighbours(next.a, &ringA);
         for (int other : ringA)
-            queue.push(wish(a, other));
+            queue.push(wish(next.a, other));
     }
 
     PolyMesh made;

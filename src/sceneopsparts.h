@@ -72,6 +72,8 @@ enum class Type {
     AttributeType,
     Values,       // An attribute's values, checked with its type and mesh.
     Points,       // A list of vertex numbers.
+    Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
+    MirrorAxes,   // "x", or several of x, y and z.
 };
 
 struct Field {
@@ -312,6 +314,11 @@ bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error
 // What is wrong with the bones a pose turns, or empty.
 QString poseProblem(const QJsonValue &bones);
 bool applyPose(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+
+// What is wrong with a sculpt's strokes, or empty.
+QString strokesProblem(const QJsonValue &strokes);
+// The sculpt, remesh and simplify operations.
+bool applySculpting(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

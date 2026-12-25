@@ -304,6 +304,16 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         *why = "bones: " + problem;
         return problem.isEmpty();
     }
+    case Type::Strokes: {
+        const QString problem = strokesProblem(value);
+        *why = problem;
+        return problem.isEmpty();
+    }
+    case Type::MirrorAxes: {
+        const QString axes = value.toString();
+        return (!axes.isEmpty() && std::all_of(axes.begin(), axes.end(), [](QChar axis) { return QString("xyz").contains(axis); }))
+            || fail("\"x\", \"y\", \"z\", or several of them together like \"xz\"");
+    }
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
@@ -757,7 +767,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     for (const auto &[needing, field] : QVector<QPair<QString, QString>>{
              {"lathe", "profile"}, {"extrude", "outline"}, {"sweep", "path"}, {"curve", "points"}, {"text", "string"}, {"import", "file"},
-             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"},
+             {"inset", "amount"}, {"extrudeFaces", "amount"}, {"boolean", "with"}, {"attribute", "name"}, {"sculpt", "strokes"}, {"simplify", "faces"},
              {"recipe", "recipe"}, {"skeleton", "bones"}, {"link", "to"}, {"collection", "name"}})
         if (name == needing && !op->contains(field)) {
             *why = QString("%1 needs %2: %3").arg(name, quoted(field), typeText(*fieldOf(*spec, field)));

@@ -43,8 +43,8 @@ bool movesByLength(Brush brush);
 
 struct Stroke {
     Brush brush = Brush::Draw;
-    // The line, along the surface; steps longer than the radius leave gaps in
-    // how well it follows the surface, so use Sculptor::along() for few points.
+    // The line, along the surface: see Sculptor::along() for one from a few
+    // points, as a stroke is straight between those it is given.
     QVector<QVector3D> points;
     // The whole mesh instead of a line: for inflate, smooth, rough and mask.
     bool everywhere = false;
@@ -57,6 +57,9 @@ struct Stroke {
     int mirror = 0;
     QVector3D centre;
 };
+
+// A smooth line through all of these points, in steps no longer than this.
+QVector<QVector3D> lineThrough(const QVector<QVector3D> &points, float step);
 
 // A mesh being sculpted. Making one sorts the whole mesh, some tenths of a
 // second for a million points; after that a stroke costs only what it reaches.
@@ -80,7 +83,8 @@ public:
     // The first of the surface a ray meets; way is of length 1.
     Hit first(const QVector3D &from, const QVector3D &way) const;
     Hit nearest(const QVector3D &point) const;
-    // A smooth line through these points, laid on the surface.
+    // A smooth line through these points, in steps short enough for a stroke of
+    // this radius, laid on the surface.
     QVector<QVector3D> along(const QVector<QVector3D> &points, float radius) const;
     // How long the edges are round a face, on average.
     float spacingAt(int face) const;
