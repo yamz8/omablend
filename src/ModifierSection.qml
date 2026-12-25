@@ -4,11 +4,12 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The active object's modifiers in the properties panel, for an object with
-// a mesh: a way to add a mirror, an array, a subdivision, a boolean or a recipe, then a card for
+// a mesh: a way to add a mirror, an array, a subdivision, a bevel, a wall, a boolean or a recipe, then a card for
 // each, first to last, with a switch to turn it off and on, Apply (bake it,
 // and those before it, into the mesh) and Remove, and its settings: a
 // mirror's axes, an array's count and offset, a subdivision's levels, what a
-// boolean does and with which object, a recipe's inputs. Every
+// boolean does and with which object, a recipe's inputs, a bevel's width and
+// edges, a wall's thickness and side. Every
 // change is one undo step. Numbers are
 // typed in the user's locale and commit on Return or on leaving the field,
 // Up and Down nudging them first, Escape putting them back. Tab reaches
@@ -97,6 +98,51 @@ ColumnLayout {
         Keys.onEscapePressed: section.keyHome.forceActiveFocus()
     }
 
+    // One of a modifier's numbers, by the name Backend has for it.
+    component NumberRow: RowLayout {
+        id: numberRow
+        property int place
+        property string field
+        property string title
+        property var value
+        property int decimals: 3
+        property real least: 0
+        property real most: 1000
+        // What Up and Down change it by, or 0 for a tenth of what it is.
+        property real step: 0
+
+        Layout.fillWidth: true
+        spacing: 4
+        Label {
+            Layout.fillWidth: true
+            text: numberRow.title
+            elide: Text.ElideRight
+            font.pixelSize: 12
+        }
+        PropertyField {
+            objectName: "modifier" + numberRow.place + "_" + numberRow.field
+            Layout.preferredWidth: 84
+            keyHome: section.keyHome
+            horizontalAlignment: TextInput.AlignRight
+            shown: numberRow.value !== undefined ? section.format(numberRow.value, numberRow.decimals, translator.language) : ""
+            onCommit: (id, text) => {
+                const value = section.parse(text)
+                if (!isNaN(value))
+                    backend.setModifierNumber(id, numberRow.place, numberRow.field, value)
+            }
+            function nudge(by) {
+                const typed = section.parse(text)
+                const from = isNaN(typed) ? numberRow.value : typed
+                const step = numberRow.step > 0 ? numberRow.step
+                    : Math.max(0.001, Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(from), 0.01)))) / 10)
+                text = section.format(Math.max(numberRow.least, Math.min(numberRow.most, from + by * step)),
+                                      numberRow.decimals, translator.language)
+            }
+            Keys.onUpPressed: nudge(1)
+            Keys.onDownPressed: nudge(-1)
+        }
+    }
+
     Label {
         Layout.fillWidth: true
         text: qsTr("Modifiers")
@@ -123,6 +169,16 @@ ColumnLayout {
             objectName: "addSubdivision"
             text: qsTr("+ Subdivision")
             onActivated: backend.addModifier(section.selected.id, "subdivision")
+        }
+        PanelButton {
+            objectName: "addBevel"
+            text: qsTr("+ Bevel")
+            onActivated: backend.addModifier(section.selected.id, "bevel")
+        }
+        PanelButton {
+            objectName: "addSolidify"
+            text: qsTr("+ Thickness")
+            onActivated: backend.addModifier(section.selected.id, "solidify")
         }
         // With the other selected objects; which of the three it does is
         // chosen on its card.
@@ -175,6 +231,8 @@ ColumnLayout {
             readonly property bool combines: modifier.type === "boolean"
             readonly property bool recipe: modifier.type === "recipe"
             readonly property bool skin: modifier.type === "skin"
+            readonly property bool bevel: modifier.type === "bevel"
+            readonly property bool wall: modifier.type === "solidify"
             readonly property string trouble: modifier.trouble !== undefined ? modifier.trouble : ""
             objectName: "modifier" + index
             Layout.fillWidth: true
@@ -207,7 +265,7 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         Layout.leftMargin: 2
-                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : card.skin ? qsTr("Skin") : card.recipe ? card.modifier.recipe : qsTr("Subdivision")
+                        text: card.mirror ? qsTr("Mirror") : card.array ? qsTr("Array") : card.combines ? qsTr("Boolean") : card.skin ? qsTr("Skin") : card.recipe ? card.modifier.recipe : card.bevel ? qsTr("Bevel") : card.wall ? qsTr("Thickness") : qsTr("Subdivision")
                         elide: Text.ElideRight
                         font.pixelSize: 13
                         font.bold: true
@@ -220,7 +278,7 @@ ColumnLayout {
                         rightPadding: 6
                         text: qsTr("Apply")
                         visible: !card.skin
-                        enabled: card.modifier.enabled === true && card.trouble === ""
+                        enabled: card.modifier.enabled === true && (card.trouble === "" || card.modifier.narrow === true)
                         onActivated: {
                             section.keyHome.forceActiveFocus()
                             backend.applyModifier(section.selected.id, card.index)
@@ -236,6 +294,93 @@ ColumnLayout {
                         onActivated: {
                             section.keyHome.forceActiveFocus()
                             backend.removeModifier(section.selected.id, card.index)
+                        }
+                    }
+                }
+
+                // A bevel's width and which edges it takes: by how sharp they
+                // are or, with a name, by that attribute of theirs.
+                NumberRow {
+                    visible: card.bevel
+                    place: card.index
+                    field: "width"
+                    title: qsTr("Width")
+                    value: card.modifier.width
+                }
+                NumberRow {
+                    visible: card.bevel
+                    place: card.index
+                    field: "segments"
+                    title: qsTr("Segments")
+                    value: card.modifier.segments
+                    decimals: 0
+                    least: 1
+                    most: 32
+                    step: 1
+                }
+                NumberRow {
+                    visible: card.bevel && card.modifier.marks === ""
+                    place: card.index
+                    field: "angle"
+                    title: qsTr("Edges sharper than (°)")
+                    value: card.modifier.angle
+                    decimals: 1
+                    most: 180
+                    step: 5
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: card.bevel
+                    spacing: 4
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Or marked by")
+                        elide: Text.ElideRight
+                        font.pixelSize: 12
+                    }
+                    PropertyField {
+                        objectName: "modifier" + card.index + "_marks"
+                        Layout.preferredWidth: 120
+                        keyHome: section.keyHome
+                        placeholderText: qsTr("Attribute")
+                        shown: card.modifier.marks !== undefined ? card.modifier.marks : ""
+                        onCommit: (id, text) => backend.setBevelMarks(id, card.index, text)
+                    }
+                }
+
+                // A wall's thickness, and which side of the surface it is on.
+                NumberRow {
+                    visible: card.wall
+                    place: card.index
+                    field: "thickness"
+                    title: qsTr("Thickness")
+                    value: card.modifier.thickness
+                }
+                NumberRow {
+                    visible: card.wall
+                    place: card.index
+                    field: "side"
+                    title: qsTr("Side (-1 in, 1 out)")
+                    value: card.modifier.side
+                    decimals: 2
+                    least: -1
+                    step: 0.1
+                    most: 1
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: card.wall
+                    spacing: 4
+                    Repeater {
+                        model: [["rims", qsTr("Rims")], ["even", qsTr("Even corners")]]
+                        delegate: PanelButton {
+                            required property var modelData
+                            objectName: "modifier" + card.index + "_" + modelData[0]
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: modelData[1]
+                            on: card.modifier[modelData[0]] === true
+                            onActivated: backend.setSolidifySwitch(section.selected.id, card.index, modelData[0], !on)
                         }
                     }
                 }

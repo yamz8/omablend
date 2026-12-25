@@ -678,13 +678,23 @@ QVariantMap Backend::toMap(int row) const {
                                      {"keep", modifier.keep},
                                      {"brings", modifier.bringsLooks()},
                                      {"bones", int(modifier.bones.size())},
-                                     {"method", skinMethodName(modifier.method)}};
+                                     {"method", skinMethodName(modifier.method)},
+                                     {"width", modifier.width},
+                                     {"segments", modifier.segments},
+                                     {"angle", modifier.angle},
+                                     {"marks", modifier.marks},
+                                     {"thickness", modifier.thickness},
+                                     {"side", modifier.side},
+                                     {"rims", modifier.rims},
+                                     {"even", modifier.even}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
         for (qsizetype i = 0; i < modifiers.size(); ++i) {
             QVariantMap modifier = modifiers[i].toMap();
-            modifier.insert("trouble", troubleOf(troubles.value(i), modifier.value("withName").toString()));
+            modifier.insert("trouble", troubleOf(troubles.value(i), modifier.value(object.modifiers[i].marks.isEmpty() ? "withName" : "marks").toString()));
+            // One that did some of it can still be applied.
+            modifier.insert("narrow", troubles.value(i) == ModifierTrouble::Narrow);
             if (object.modifiers[i].recipe)
                 addRecipeTo(&modifier, object.modifiers[i], said.value(i));
             modifiers[i] = modifier;
@@ -789,6 +799,10 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
+    case ModifierTrouble::Narrow: return tr("Narrower in places, where there is no room for more.");
+    case ModifierTrouble::Unmarked: return tr("No attribute on the edges is called %1.").arg(with);
+    case ModifierTrouble::Blunt: return tr("There are no such edges to bevel.");
+    case ModifierTrouble::Unbevelled: return tr("The edges meet in a way that couldn't be bevelled. Try a smaller width.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};

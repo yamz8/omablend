@@ -355,6 +355,13 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                     if (mod.contains("trouble"))
                         text += " (does nothing: " + mod.value("trouble").toString() + ")";
                 }
+                else if (text == "bevel" || text == "solidify") {
+                    text += ' ' + num(mod.value(text == "bevel" ? "width" : "thickness").toDouble());
+                    if (mod.value("segments").toInt() > 1)
+                        text += QString(" in %1 segments").arg(mod.value("segments").toInt());
+                    if (mod.contains("trouble"))
+                        text += " (" + mod.value("trouble").toString() + ")";
+                }
                 else if (text == "mirror") {
                     const QJsonArray axes = mod.value("axes").toArray();
                     for (int a = 0; a < 3; ++a)

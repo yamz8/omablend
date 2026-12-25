@@ -60,7 +60,10 @@ public:
         twin.assign(from.size(), -1);
         std::vector<int> order(from.size());
         std::iota(order.begin(), order.end(), 0);
-        const auto ends = [&](int side) { return std::minmax(from[size_t(side)], to(side)); };
+        const auto ends = [&](int side) {
+            const int a = from[size_t(side)], b = to(side);
+            return std::pair<int, int>(std::min(a, b), std::max(a, b));
+        };
         std::sort(order.begin(), order.end(), [&](int a, int b) {
             const std::pair<int, int> x = ends(a), y = ends(b);
             return x != y ? x < y : a < b;
@@ -68,7 +71,7 @@ public:
         for (size_t i = 0; i < order.size();) {
             size_t end = i + 1;
             const std::pair<int, int> edge = ends(order[i]);
-            while (end < order.size() && std::pair<int, int>(ends(order[end])) == edge)
+            while (end < order.size() && ends(order[end]) == edge)
                 ++end;
             if (end - i == 2 && from[size_t(order[i])] != from[size_t(order[i + 1])])
                 twin[size_t(order[i])] = order[i + 1], twin[size_t(order[i + 1])] = order[i];
@@ -182,14 +185,19 @@ public:
                 continue;
             }
             // The flat splits near what has no room are taken away, further
-            // off each time, for as long as that helps.
+            // off each time, and so are the points along an edge that lie
+            // closer together than the bevel is wide, for as long as that
+            // helps.
             for (int ring = 1; ring <= 64 && !best.cut.held.isEmpty(); ring *= 2) {
                 const std::vector<int> before = m_up;
-                if (!joinAround(best.cut.held, ring))
+                const std::vector<char> gone = m_gone;
+                const QHash<MeshEdge, float> shares = m_shares;
+                const bool joined = joinAround(best.cut.held, ring);
+                if (!dropAlong(best) && !joined)
                     break;
                 Try next;
                 if (!attemptAt(segments, &next) || next.lost() > best.lost() * 0.98) {
-                    m_up = before;
+                    m_up = before, m_gone = gone, m_shares = shares;
                     break;
                 }
                 best = std::move(next);
@@ -209,7 +217,7 @@ public:
 private:
     struct Try {
         BevelCut cut;
-        PolyMesh mesh;
+        PolyMesh mesh, outlines;
         bool blockedMore = false;
         double lost() const {
             double sum = 0;
@@ -240,6 +248,7 @@ private:
     // edges to bevel.
     void choose() {
         std::iota(m_up.begin(), m_up.end(), 0);
+        m_gone.assign(size_t(m_mesh.vertices.size()), 0);
         for (int f = 0; f < m_weave.faces(); ++f) {
             double length2 = 0;
             const int longest = m_slivers[size_t(f)] ? longestOf(m_mesh, m_weave, f, &length2) : -1;
@@ -448,6 +457,55 @@ private:
         return joined;
     }
 
+    // Drops the points without room that only stand along a bevelled edge, a
+    // straight one or one so nearly so that it doesn't show beside the bevel.
+    // False when there were none.
+    bool dropAlong(const Try &from) {
+        struct Around {
+            int corners = 0, shortest = 1 << 30;
+            QVector<int> beside;
+        };
+        QHash<int, Around> around;
+        QSet<MeshEdge> edges;
+        for (const Face face : std::as_const(from.outlines.faces))
+            for (qsizetype i = 0; i < face.size(); ++i) {
+                const int next = face[(i + 1) % face.size()], last = face[(i + face.size() - 1) % face.size()];
+                edges.insert(makeEdge(face[i], next));
+                if (!from.cut.held.contains(face[i]))
+                    continue;
+                Around &one = around[face[i]];
+                ++one.corners;
+                one.shortest = std::min(one.shortest, int(face.size()));
+                for (int other : {last, next})
+                    if (!one.beside.contains(other))
+                        one.beside << other;
+            }
+        const double most = std::max(3e-6 * m_extent, 0.02 * double(m_options.width));
+        QList<int> points = around.keys();
+        std::sort(points.begin(), points.end());
+        QSet<int> touched;
+        bool any = false;
+        for (int point : std::as_const(points)) {
+            const Around &one = around[point];
+            if (one.corners != 2 || one.beside.size() != 2 || one.shortest < 5 || touched.contains(point))
+                continue;
+            const int a = one.beside[0], b = one.beside[1];
+            const float share = m_shares.value(makeEdge(a, point));
+            if (share <= 0 || share != m_shares.value(makeEdge(point, b)) || edges.contains(makeEdge(a, b)))
+                continue;
+            const Vec from(m_mesh.vertices[a]), chord = Vec(m_mesh.vertices[b]) - from, off = Vec(m_mesh.vertices[point]) - from;
+            const double along = dot(off, chord), whole = dot(chord, chord);
+            if (along <= 0 || along >= whole || length(off - chord * (along / whole)) > most)
+                continue;
+            m_gone[size_t(point)] = 1;
+            m_shares.insert(makeEdge(a, b), share);
+            edges.insert(makeEdge(a, b));
+            touched << a << b << point;
+            any = true;
+        }
+        return any;
+    }
+
     // The bevel with the faces joined as they now are.
     bool attemptAt(int segments, Try *out) {
         BevelAsk ask;
@@ -478,11 +536,14 @@ private:
             int side = start;
             do {
                 walked[size_t(side)] = 1;
-                outline << m_weave.from[size_t(side)];
+                if (!m_gone[size_t(m_weave.from[size_t(side)])])
+                    outline << m_weave.from[size_t(side)];
                 side = m_weave.next(side);
                 while (inner(side))
                     side = m_weave.next(twin(side));
             } while (side != start && outline.size() <= m_weave.count());
+            if (outline.isEmpty())
+                continue;
             if (outlines[size_t(region)].isEmpty())
                 regions << region;
             outlines[size_t(region)] << int(ask.mesh.faces.size());
@@ -521,6 +582,7 @@ private:
             std::swap(own[0], own[own.indexOf(outside)]);
         }
 
+        out->outlines = ask.mesh;
         out->cut = bevelCut(ask);
         const ShapeResult &shape = out->cut.shape;
         if (!shape.ok()) {
@@ -601,6 +663,7 @@ private:
     std::vector<char> m_blocked;   // Those that aren't to be.
     std::vector<signed char> m_flat; // For each side what isFlat() found, or -1.
     std::vector<char> m_chosen;
+    std::vector<char> m_gone; // The vertices left out.
     QHash<MeshEdge, float> m_shares;
 };
 
