@@ -1327,7 +1327,9 @@ or name when you don't work alone.
 
 `sculpt` pushes the points a mesh has and makes none, so give it enough first:
 `remesh` with a `size` about a fifth of the smallest brush you will use. Then
-one `sculpt` with a list of `strokes`, large shapes first and details last.
+one `sculpt` with a list of `strokes`, large shapes first and details last. A
+primitive's flat faces show through a remesh: for skin, begin with a `smooth`
+over all of it (`"at": "all"`, `radius` 0.2 of its size).
 
 A stroke says where it goes in the way a `look` at the object shows it, in
 scene units: `["front", 0.3, 0.1]` is 0.3 to the right of the object's position
