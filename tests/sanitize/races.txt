@@ -1,2 +1,3 @@
-# Memory that other people's libraries never give back, for LeakSanitizer.
-# Nothing of Omablend's own belongs here: a leak of ours is to be mended.
+# Races in other people's libraries, for ThreadSanitizer. Qt is not built for it,
+# so locks inside Qt go unseen, and what they guard can look like a race.
+# Nothing of Omablend's own belongs here: a race of ours is to be mended.

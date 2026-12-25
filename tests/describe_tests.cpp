@@ -151,7 +151,7 @@ class DescribeTests : public QObject {
         process.setWorkingDirectory(m_dir.path());
         process.start(qEnvironmentVariable("OMABLEND"), arguments);
         Result result;
-        if (!process.waitForFinished(30000)) {
+        if (!process.waitForFinished(30000 * slower)) {
             process.kill();
             process.waitForFinished();
             return result;
@@ -744,7 +744,7 @@ private slots:
             qInfo("a thousand %s took %ld MB", one.what, peak);
             // It took from 1,200 to 2,700 when each had its own. A child starts out
             // counted as large as this process, which only makes it look larger.
-            QVERIFY2(peak < 700, qPrintable(QString::number(peak)));
+            QVERIFY2(peak < 700 * (slower > 1 ? 3 : 1), qPrintable(QString::number(peak)));
         }
     }
 };
