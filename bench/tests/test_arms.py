@@ -192,7 +192,10 @@ class BothArms(Folder):
         return ra
 
     def test_graded_answers_right_and_wrong(self):
+        only = os.environ.get("BENCH_TASKS")  # such as crank,library, while working on them
         for task, (_, wrong) in make_graded.VARIANTS.items():
+            if only and task not in only.split(","):
+                continue
             for name in ["reference"] + list(wrong):
                 with self.subTest(task=task, variant=name):
                     m, paths = make_graded.variant(task, name), []

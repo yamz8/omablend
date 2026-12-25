@@ -208,6 +208,7 @@ def from_omablend(path, omablend=None):
             out.add(o["name"], (mesh["vertices"], mesh["faces"]) if mesh else shapes[o["kind"]], o["position"], o["rotation"],
                     o["color"], o["scale"], o.get("parent"), keys, arrays, "mesh" if mesh else o["kind"],
                     **{k: o[k] for k in ("metallic", "roughness", "transmission", "emission") if k in o})
+        out.objects[-1].update(keys=keys, parent=o.get("parent"))
     return out
 
 

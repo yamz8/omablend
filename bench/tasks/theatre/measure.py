@@ -76,25 +76,31 @@ def stage(work):
 
 def count(work):
     """How many seats there are at all, wherever they stand: blocks and boards of a seat's bulk."""
-    n = sum(1 for p in work.standing() if p.volume and abs(p.volume - 0.1125) < 0.002)
-    m = sum(1 for p in work.standing() if p.volume and abs(p.volume - 0.02) < 0.0005)
+    n, m = len(of_bulk(work, 0.1125, 0.002)), len(of_bulk(work, 0.02, 0.0005))
     want = len(SEATS)
     return mean(near(abs(k - want), 0.5, 60) for k in (n, m)), "%d seats and %d backs, wanted %d of each" % (n, m, want)
 
 
+def of_bulk(work, volume, slack):
+    return [p for p in work.standing() if p.volume and abs(p.volume - volume) < slack]
+
+
 def aisle(work):
     """Nothing stands in the aisle: no seat's middle is within 5 degrees of the centre line."""
-    there = mean(1.0 if p is not None else 0.0 for _, p in found(work)["seats"])
-    inside = [p for p in work.standing() if p.volume and abs(p.volume - 0.1125) < 0.002
-              and p.center[2] > 0 and abs(math.degrees(math.atan2(p.middle[0], p.middle[2]))) < 4.99]
+    there = min(1.0, len(of_bulk(work, 0.1125, 0.002)) / len(SEATS))
+    inside = [p for p in of_bulk(work, 0.1125, 0.002) if p.center[2] > 0 and abs(math.degrees(math.atan2(p.middle[0], p.middle[2]))) < 4.99]
     return there * max(0.0, 1 - len(inside) / 5), "%d seats stand in the aisle" % len(inside)
 
 
 def colours(work):
+    """Each seat and back against the row it is nearest to, whichever way it is turned."""
     credits = []
-    for (r, _), (_, s), (_, b) in zip(WANTS, found(work)["seats"], found(work)["backs"]):
-        credits += [0.0 if p is None else looks(p, color="#8c1c1c" if r % 2 else "#1c2f5c") for p in (s, b)]
-    return mean(credits), "%d of %d seats and backs have their row's colour" % (sum(c > 0.999 for c in credits), len(credits))
+    for p in of_bulk(work, 0.1125, 0.002) + of_bulk(work, 0.02, 0.0005):
+        # A back stands 0.21 behind its seat's circle.
+        far = math.hypot(p.middle[0], p.middle[2]) - (0.21 if p.volume < 0.05 else 0)
+        credits.append(looks(p, color="#1c2f5c" if round((far - 4) / 0.9) % 2 else "#8c1c1c"))
+    return mean(credits) * min(1.0, len(credits) / (2 * len(SEATS))), "%d of %d seats and backs have their row's colour" % (
+        sum(c > 0.999 for c in credits), len(credits))
 
 
 def view(work):

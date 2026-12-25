@@ -26,6 +26,13 @@ def turn(r):
     return (math.radians(r[0]), -math.radians(r[2]), math.radians(r[1]))
 
 
+def level_turn(r):
+    """The same for a camera or a light, which looks along its own -Z in both: its tilt starts a quarter turn up."""
+    if abs(r[2]) > 1e-9:
+        raise ValueError("a camera that rolls while it turns is not written")
+    return (math.radians(r[0] + 90), 0.0, math.radians(r[1]))
+
+
 def linear(hexed):
     c = [int(hexed[i:i + 2], 16) / 255 for i in (1, 3, 5)]
     return [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c] + [1.0]
@@ -143,6 +150,8 @@ def main():
         for channel, keys in o["keys"].items():
             path = {"position": "location", "rotation": "rotation_euler", "scale": "scale"}[channel]
             as_here = {"position": place, "rotation": turn, "scale": size}[channel]
+            if channel == "rotation" and (o["kind"] == "camera" or "watts" in o):
+                as_here = level_turn
             for frame, value, _ in keys:
                 setattr(ob, path, as_here(value))
                 ob.keyframe_insert(path, frame=frame)

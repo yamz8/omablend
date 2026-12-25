@@ -1260,6 +1260,8 @@ def measure(c, ctx):
     """A graded task's own check: a function of tasks/<id>/measure.py, giving a credit from 0 to 1 and what it measured."""
     if ctx.measures is None:
         import grading
+        if not hasattr(ctx.describer, "neutral"):
+            raise SceneUnreadable("a graded task is judged only through the neutral form")
         ctx.measures = grading.load(ctx.task, ctx.describer)
     return ctx.measures(c["fn"])
 

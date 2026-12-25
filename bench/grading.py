@@ -79,18 +79,19 @@ def misfit(piece, want):
 def match(pieces, wants, zero):
     """Each thing wanted with the piece nearest to being it, no piece used twice: [(error, piece)] in wants' order."""
     grid = {}
-    for p in pieces:
-        grid.setdefault(tuple(int(math.floor(c / zero)) for c in p.middle), []).append(p)
+    # Ties go by the pieces' places, so that rounding in one program's file can't settle them otherwise.
+    for n, p in enumerate(sorted(pieces, key=lambda p: [round(c, 3) for c in p.middle])):
+        grid.setdefault(tuple(int(math.floor(c / zero)) for c in p.middle), []).append((n, p))
     pairs = []
     for i, w in enumerate(wants):
         cell = [int(math.floor(c / zero)) for c in w["center"]]
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for dz in (-1, 0, 1):
-                    for p in grid.get((cell[0] + dx, cell[1] + dy, cell[2] + dz), ()):
-                        e = misfit(p, w)
+                    for n, p in grid.get((cell[0] + dx, cell[1] + dy, cell[2] + dz), ()):
+                        e = round(misfit(p, w), 4)
                         if e < zero:
-                            pairs.append((e, i, id(p), p))
+                            pairs.append((e, i, n, p))
     out, used = [(None, None)] * len(wants), set()
     for e, i, key, p in sorted(pairs, key=lambda q: q[:3]):
         if out[i][1] is None and key not in used:
@@ -185,14 +186,14 @@ class Work:
 
 
 def nothing_else(work, found, allow):
-    """Credit for a tidy scene: whole with nothing extra, none from `allow` extra pieces on, and never more than
-    the share of the wanted things that are there, so an empty scene earns nothing for being tidy."""
+    """Credit for a tidy scene: whole with as many pieces as were asked for, none from `allow` more on, and less by
+    the share that is missing. Only their number counts: that a piece is wrong is for its own check to say."""
+    there, wanted = len(work.standing()), len(found)
+    said = "%d pieces, wanted %d" % (there, wanted)
     extra = work.extra([p for _, p in found])
-    there = mean(1.0 if p is not None else 0.0 for _, p in found)
-    said = "%d of the wanted pieces are missing, %d other pieces" % (sum(p is None for _, p in found), len(extra))
-    if extra:
-        said += ", such as " + extra[0].label()
-    return there * max(0.0, 1 - len(extra) / allow), said
+    if there > wanted and extra:
+        said += "; not asked for, " + extra[0].label()
+    return min(1.0, there / wanted) * max(0.0, 1 - max(0, there - wanted) / allow), said
 
 
 def unchanged(work, changed, tol=0.01, penalty=3.0, new=()):

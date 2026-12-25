@@ -1,4 +1,6 @@
-from grading import graded, looks, match, mean, moved, near, unchanged
+import math
+
+from grading import graded, looks, match, mean, misfit, moved, unchanged
 
 BLUE = "#204080"
 
@@ -22,12 +24,24 @@ def found(work):
         moves["red"] = [(p, moved(p)) for p in work.subject("red") if id(p) not in done]
         free, out = list(work.pieces()), {}
         for name in ("shelf", "lowered", "lamp", "red"):
-            hits = match(free, [w for _, w in moves[name]], 0.3 if name != "red" else 0.02)
+            hits = books(free, moves[name]) if name == "shelf" else match(free, [w for _, w in moves[name]], 0.3 if name != "red" else 0.02)
             used = {id(p) for _, p in hits}
             free = [p for p in free if id(p) not in used]
             out[name] = (moves[name], hits)
         return out
     return work.once("found", find)
+
+
+def books(free, moves):
+    """The books of the shelf that is put in order, each known by its height, which no other there shares, so that
+    one in the wrong place is not taken for its neighbour."""
+    out = []
+    for s, w in moves:
+        near_by = [p for p in free if max(abs(a - b) for a, b in zip(p.size, s.size)) < 0.004
+                   and abs(p.center[1] - w["center"][1]) < 0.1 and math.dist(p.middle, w["center"]) < 2.4]
+        p = min(near_by, key=lambda p: round(misfit(p, w), 4), default=None)
+        out.append((None, None) if p is None else (misfit(p, w), p))
+    return out
 
 
 def places(name, tol, zero):
@@ -63,11 +77,11 @@ def kept_look(work):
     credits = []
     for name in ("shelf", "lowered", "lamp"):
         moves, hits = found(work)[name]
-        for (s, _), (e, p) in zip(moves, hits):
+        for (s, _), (_, p) in zip(moves, hits):
             if id(s) not in red:
                 want = "#%02x%02x%02x" % tuple(round(255 * c) for c in s.material()["color"])
-                credits.append(0.0 if p is None or e > 0.04 else looks(p, color=want))
-    return mean(credits), "%d of %d moved things of other colours are where they should be and look as they did" % (
+                credits.append(0.0 if p is None else looks(p, color=want))
+    return mean(credits), "%d of %d moved things of other colours look as they did" % (
         sum(c > 0.999 for c in credits), len(credits))
 
 

@@ -44,9 +44,14 @@ def fits(work):
         "it runs from x = %.3f to %.3f, the alcove from %.1f to %.1f" % (lo, hi, LEFT, RIGHT_)
 
 
+def in_alcove(work):
+    """What was built in the alcove, right or not."""
+    return [p for p in new(work) if LEFT - 0.3 < p.center[0] < RIGHT_ + 0.3 and BACK - 0.1 < p.center[2] < BACK + 0.6]
+
+
 def paint(work):
-    c = [0.0 if p is None else looks(p, color="#d8cfc0") for _, p in case(work)]
-    return mean(c), "%d of 8 parts have the colour asked for" % sum(x > 0.999 for x in c)
+    c = [looks(p, color="#d8cfc0") for p in in_alcove(work)]
+    return mean(c) * min(1.0, len(c) / 8), "%d of the bookcase's %d parts have the colour asked for" % (sum(x > 0.999 for x in c), len(c))
 
 
 def radiator(work):
@@ -96,4 +101,4 @@ def notes(work):
 def rest(work):
     changed = work.subject("radiator") + work.subject("vase")
     left = match(work.pieces(), [moved(p) for p in work.subject("radiator")], 0.01)
-    return unchanged(work, changed, new=[p for _, p in case(work)] + vase_now(work) + [p for _, p in left])
+    return unchanged(work, changed, new=in_alcove(work) + vase_now(work) + [p for _, p in left])

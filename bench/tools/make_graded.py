@@ -163,7 +163,9 @@ def crank(every=1, block_late=0, sag=False):
         rod["position"].append((f, [(px + x) / 2, (py + 1) / 2, 0], "linear"))
         rod["rotation"].append((f, [0, 0, math.degrees(math.asin((1 - py) / 1.5))], "linear"))
         piston["position"].append((f, [x, 1, 0], "linear"))
-        reach = 1.9 if f - block_late >= 25 else x
+        late = f - block_late
+        b = math.pi - 2 * math.pi * (late - 1) / 48
+        reach = 1.9 if late >= 25 else 0.4 * math.cos(b) + math.sqrt(2.25 - (0.4 * math.sin(b)) ** 2)
         block["position"].append((f, [max(1.7, reach + 0.25) + 0.2, 1, 0], "linear"))
     for name, shape, keys in (("Pin", cylinder(0.06, 0.3), pin), ("Rod", box(1.5, 0.1, 0.06), rod),
                               ("Piston", box(0.5, 0.4, 0.4), piston), ("Block", box(0.4, 0.4, 0.4), block)):
@@ -184,8 +186,8 @@ def stacker(grip=0.0, late=0, boxes=3):
         shut, wide = s / 2 + 0.03 + grip, 0.45
         low = max(s / 2, 0.25) if i else 0.3
         hold = low - s / 2  # how far the jaws' middle is above the cube's
-        steps = [(x0, 2.5, wide, 12), (x0, low, wide, 14), (x0, low, shut, 4), (x0, low + 2.0, shut, 12), (1.5, low + 2.0, shut, 20),
-                 (1.5, tops[i] + s / 2 + hold, shut, 12), (1.5, tops[i] + s / 2 + hold, wide, 4), (1.5, 2.5, wide, 10)]
+        steps = [(x0, 2.5, wide, 12), (x0, low, wide, 10), (x0, low, shut, 4), (x0, low + 2.0, shut, 9), (1.5, low + 2.0, shut, 16),
+                 (1.5, tops[i] + s / 2 + hold, shut, 9), (1.5, tops[i] + s / 2 + hold, wide, 4), (1.5, 2.5, wide, 10)]
         if i == 0:
             steps[0] = (x0, 2.5, wide, 1)
         for n, (px, py, half, takes) in enumerate(steps):
@@ -391,9 +393,9 @@ VARIANTS = {
         "plastic-brass": (dict(brass=0), ["looks-metal"]), "frosted": (dict(glass=0), ["looks-glass"]),
         "hands-swapped": (dict(layers=(0.046, 0.034, 0.058)), ["layers"])}),
     "crank": (crank, {
-        "few-keys": (dict(every=12), ["pin", "connecting-rod", "piston", "pushed"]),
+        "few-keys": (dict(every=12), ["pin", "connecting-rod", "piston", "pushed", "contact"]),
         "block-late": (dict(block_late=4), ["pushed", "contact"]),
-        "rod-stretches": (dict(sag=True), ["connecting-rod", "piston", "pushed"])}),
+        "rod-stretches": (dict(sag=True), ["connecting-rod", "piston", "contact"])}),
     "stacker": (stacker, {
         "loose-grip": (dict(grip=0.02), ["carried", "supported"]), "cube-late": (dict(late=3), ["carried", "supported", "clear"]),
         "two-of-three": (dict(boxes=2), ["pile", "ending", "carried", "supported", "clear", "gentle", "tidy"])}),
@@ -402,11 +404,11 @@ VARIANTS = {
         "all-face-front": (dict(face=False), ["seats", "backs"]),
         "ten-rows": (dict(rows=10), ["seats", "backs", "count", "aisle", "tiers", "colours", "tidy"])}),
     "library": (library, {
-        "tables-too": (dict(tables_too=True), ["rest"]), "not-sorted": (dict(order=False), ["shelf", "kept-look", "recoloured"]),
-        "gaps": (dict(gaps=True), ["shelf", "kept-look"]), "lamp-left": (dict(lamp=False), ["lamp", "lamp-whole", "kept-look"]),
+        "tables-too": (dict(tables_too=True), ["rest"]), "not-sorted": (dict(order=False), ["shelf"]),
+        "gaps": (dict(gaps=True), ["shelf"]), "lamp-left": (dict(lamp=False), ["lamp", "lamp-whole", "kept-look"]),
         "nudged": (dict(nudge=8), ["rest"])}),
     "alcove": (alcove, {
-        "as-told-wide": (dict(width=2.4), ["fits", "sides", "boards"]), "as-told-spaced": (dict(clear=0.3), ["boards", "paint"]),
+        "as-told-wide": (dict(width=2.4), ["fits", "sides", "boards"]), "as-told-spaced": (dict(clear=0.3), ["boards"]),
         "vase-hanging": (dict(vase="air"), ["vase"]), "vase-gone": (dict(vase="gone"), ["vase"]),
         "bowl-nudged": (dict(nudge=True), ["rest"])}),
 }
