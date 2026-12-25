@@ -145,6 +145,10 @@ add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Recipes as objects wear them, and those Omablend comes with.
+add_executable(rig_tests tests/rig_tests.cpp)
+target_link_libraries(rig_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME rig_tests COMMAND rig_tests)
+set_tests_properties(rig_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 add_executable(wornrecipe_tests tests/wornrecipe_tests.cpp)
 target_link_libraries(wornrecipe_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME wornrecipe_tests COMMAND wornrecipe_tests)

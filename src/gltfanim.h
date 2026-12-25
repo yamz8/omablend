@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include "animation.h"
+#include "rig.h"
 
 // Keyframe animation for the glTF export, kept apart from the exporter so it
 // needs nothing of the scene but each node's rest pose, tracks and parent.
@@ -41,6 +42,11 @@ struct AnimatedNode {
     // As SceneObject::hasMesh(): a light or a camera carried by a parent
     // that scales keeps its own scale, as the viewport keeps it.
     bool hasMesh = true;
+    // Its formulas and the path it follows (see rig.h), with the nodes of the
+    // path and of the one it keeps behind.
+    Rig rig{};
+    int path = -1, behind = -1;
+    std::shared_ptr<const RigPath> measured = nullptr;
 };
 
 // The world-space pose of every node at a frame, which may be between whole
@@ -49,8 +55,9 @@ struct AnimatedNode {
 // picking.cpp's carried(), parents first. So a chain carries all the way
 // down, and what is shown here is just what the viewport shows. A parent
 // link that loops back is treated as no parent. Only position, rotation and
-// scale are carried; the rest of each pose is posed() as it is.
-QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame);
+// scale are carried; the rest of each pose is posed() as it is. alongs, when
+// given, gets how far each has come along the path it follows.
+QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<double> *alongs = nullptr);
 
 // Appends the animation of these nodes to a glTF document and its binary
 // buffer: pads `bin` to four bytes, appends the samplers' data to it, adds

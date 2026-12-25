@@ -77,6 +77,9 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *reci
             QJsonObject inputs;
             for (auto it = modifier.numbers.cbegin(); it != modifier.numbers.cend(); ++it)
                 inputs.insert(it.key(), it.value());
+            // One that is worked out is its formula, not what that came to.
+            for (auto it = modifier.formulas.cbegin(); it != modifier.formulas.cend(); ++it)
+                inputs.insert(it.key(), it->text);
             for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
                 inputs.insert(it.key(), it.value());
             if (!inputs.isEmpty())
@@ -172,6 +175,15 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
                 const RecipeInput *input = modifier.recipe->input(it.key());
                 if (!input)
                     return bad("inputs." + it.key());
+                if (input->kind == RecipeInput::Number && it.value().isString()) {
+                    RigNumber number;
+                    number.text = it.value().toString();
+                    QString why;
+                    if (!Formula::read(number.text, &number.formula, &why))
+                        return bad("inputs." + it.key());
+                    modifier.formulas.insert(it.key(), number);
+                    continue;
+                }
                 if (input->kind == RecipeInput::Object ? !isId(it.value().toString()) : !it.value().isDouble())
                     return bad("inputs." + it.key());
                 if (input->kind == RecipeInput::Object)

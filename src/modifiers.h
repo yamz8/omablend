@@ -10,6 +10,7 @@
 #include "meshboolean.h"
 #include "meshes.h"
 #include "recipe.h"
+#include "rig.h"
 #include "subdivision.h"
 
 struct SceneObject;
@@ -70,6 +71,9 @@ struct Modifier {
     // A recipe, never null for one; those that wear the same share it.
     std::shared_ptr<const ::Recipe> recipe;
     QMap<QString, double> numbers;  // By the input's name.
+    // Those of them that are worked out from the numbers of the object and
+    // what is above it (see rig.h), which `numbers` then holds the outcome of.
+    QMap<QString, RigNumber> formulas;
     QMap<QString, QString> objects; // Lasting ids, by the input's name.
     QString shows;                  // The node shown, or empty for its result.
 
@@ -82,7 +86,7 @@ struct Modifier {
         return type == other.type && enabled == other.enabled && axes[0] == other.axes[0]
             && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
             && levels == other.levels && how == other.how && with == other.with && keep == other.keep
-            && numbers == other.numbers && objects == other.objects && shows == other.shows
+            && numbers == other.numbers && formulas == other.formulas && objects == other.objects && shows == other.shows
             && (recipe == other.recipe || (recipe && other.recipe && *recipe == *other.recipe));
     }
     bool operator!=(const Modifier &other) const { return !(*this == other); }

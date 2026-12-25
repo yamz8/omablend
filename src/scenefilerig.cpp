@@ -1,0 +1,107 @@
+#include "scenefileparts.h"
+
+#include <QJsonObject>
+#include <cmath>
+
+#include "rig.h"
+
+// Numbers, formulas and paths in the file (see rig.h):
+//
+//   "numbers": {"width": 2.1, "seat": "width / 3"},
+//   "drives": {"position.x": "seat / 2", "along": "frame * 0.1"},
+//   "within": [0, 90, 0],
+//   "follow": {"path": "<id>", "behind": "<id>", "gap": 2, "offset": [0, 0.1, 0],
+//              "face": false, "turn": [0, 90, 0]},
+//   "along": 3.5
+//
+// A formula is text, and what it comes to isn't written.
+
+using namespace scenefile;
+
+namespace scenefile {
+
+void rigToJson(const Rig &rig, QJsonObject *entry) {
+    QJsonObject numbers, drives;
+    for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
+        numbers.insert(it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
+    for (const RigDrive &drive : rig.drives)
+        drives.insert(rigTargetName(drive.target), drive.text);
+    if (!numbers.isEmpty())
+        entry->insert("numbers", numbers);
+    if (!drives.isEmpty())
+        entry->insert("drives", drives);
+    if (rig.drivesChannel(Channel::Rotation) && !rig.within.isNull())
+        entry->insert("within", toArray(rig.within));
+    if (rig.along != 0)
+        entry->insert("along", rig.along);
+    if (!rig.follow.isSet())
+        return;
+    QJsonObject follow{{"path", rig.follow.path}};
+    if (!rig.follow.behind.isEmpty())
+        follow.insert("behind", rig.follow.behind);
+    if (rig.follow.gap != 0)
+        follow.insert("gap", rig.follow.gap);
+    if (!rig.follow.offset.isNull())
+        follow.insert("offset", toArray(rig.follow.offset));
+    if (!rig.follow.face)
+        follow.insert("face", false);
+    if (!rig.follow.turn.isNull())
+        follow.insert("turn", toArray(rig.follow.turn));
+    entry->insert("follow", follow);
+}
+
+bool rigFromJson(const QJsonObject &entry, Rig *rig, QString *field) {
+    const auto bad = [field](const QString &name) {
+        *field = name;
+        return false;
+    };
+    QString why;
+    const QJsonObject numbers = entry.value("numbers").toObject(), drives = entry.value("drives").toObject();
+    if (entry.contains("numbers") && !entry.value("numbers").isObject())
+        return bad("numbers");
+    if (entry.contains("drives") && !entry.value("drives").isObject())
+        return bad("drives");
+    for (auto it = numbers.begin(); it != numbers.end(); ++it) {
+        RigNumber number;
+        number.value = it.value().toDouble();
+        number.text = it.value().toString();
+        if (!isRigNumberName(it.key()) || (!it.value().isDouble() && !it.value().isString())
+            || (it.value().isString() && !Formula::read(number.text, &number.formula, &why)))
+            return bad("numbers." + it.key());
+        rig->numbers.insert(it.key(), number);
+    }
+    for (auto it = drives.begin(); it != drives.end(); ++it) {
+        RigDrive drive;
+        drive.text = it.value().toString();
+        if (!rigTargetFromName(it.key(), &drive.target) || !Formula::read(drive.text, &drive.formula, &why))
+            return bad("drives." + it.key());
+        rig->drives << drive;
+    }
+    if (entry.contains("within") && !fromArray(entry.value("within"), &rig->within))
+        return bad("within");
+    if (entry.contains("along") && (!entry.value("along").isDouble() || std::abs(entry.value("along").toDouble()) > maxAlong))
+        return bad("along");
+    rig->along = entry.value("along").toDouble();
+    if (!entry.contains("follow"))
+        return true;
+    const QJsonObject follow = entry.value("follow").toObject();
+    rig->follow.path = follow.value("path").toString();
+    rig->follow.behind = follow.value("behind").toString();
+    rig->follow.gap = follow.value("gap").toDouble();
+    rig->follow.face = follow.value("face").toBool(true);
+    if (rig->follow.path.isEmpty())
+        return bad("follow.path");
+    if (follow.contains("behind") && rig->follow.behind.isEmpty())
+        return bad("follow.behind");
+    if (follow.contains("gap") && (!follow.value("gap").isDouble() || std::abs(rig->follow.gap) > maxAlong))
+        return bad("follow.gap");
+    if (follow.contains("face") && !follow.value("face").isBool())
+        return bad("follow.face");
+    if (follow.contains("offset") && !fromArray(follow.value("offset"), &rig->follow.offset))
+        return bad("follow.offset");
+    if (follow.contains("turn") && !fromArray(follow.value("turn"), &rig->follow.turn))
+        return bad("follow.turn");
+    return true;
+}
+
+} // namespace scenefile

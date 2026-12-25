@@ -15,8 +15,9 @@
 // use its x. Color is linear-free sRGB red, green, blue in 0..1; Visible is
 // 0 or 1 and always steps. Active is a cut to a camera: its keys are always 1,
 // and the camera with the latest one is the one looked through until another
-// has one (cameraAt() in shownscene.h), so it is no part of a pose.
-enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active };
+// has one (cameraAt() in shownscene.h), so it is no part of a pose. Along is how far
+// something has come along the path it follows (see rig.h).
+enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active, Along };
 
 // How the value travels from a key to the next one: a key's ease is about
 // what comes after it, and the last key's is about nothing.
@@ -87,6 +88,7 @@ struct Pose {
     float fieldOfView = 50;
     float focus = 0;
     float blur = 0;
+    float along = 0; // How far along the path it follows (see rig.h).
     bool visible = true;
 };
 

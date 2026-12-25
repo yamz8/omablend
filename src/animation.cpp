@@ -19,7 +19,7 @@ const ChannelEntry channelNames[] = {
     {Channel::Color, "color"},       {Channel::Metallic, "metallic"}, {Channel::Roughness, "roughness"},
     {Channel::Emission, "emission"}, {Channel::Strength, "strength"}, {Channel::FieldOfView, "fov"},
     {Channel::Focus, "focus"},       {Channel::Blur, "blur"},         {Channel::Visible, "visible"},
-    {Channel::Active, "active"},
+    {Channel::Active, "active"},     {Channel::Along, "along"},
 };
 
 struct EaseEntry {
@@ -298,6 +298,8 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera) {
     case Channel::Blur:
     case Channel::Active:
         return isCamera;
+    case Channel::Along:
+        return true;
     }
     return false;
 }
@@ -387,6 +389,8 @@ QVector3D channelValue(const Pose &pose, Channel channel) {
         return {pose.visible ? 1.0f : 0.0f, 0, 0};
     case Channel::Active:
         return {1, 0, 0};
+    case Channel::Along:
+        return {pose.along, 0, 0};
     }
     return {};
 }
@@ -435,6 +439,9 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value) {
         pose->visible = value.x() >= 0.5f;
         break;
     case Channel::Active:
+        break;
+    case Channel::Along:
+        pose->along = value.x();
         break;
     }
 }

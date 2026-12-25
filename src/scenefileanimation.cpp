@@ -61,6 +61,9 @@ void channelRange(Channel channel, float *low, float *high) {
     case Channel::Blur:
         *low = 0, *high = maxBlur;
         break;
+    case Channel::Along:
+        *low = float(-maxAlong), *high = float(maxAlong);
+        break;
     default:
         break;
     }

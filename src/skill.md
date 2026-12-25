@@ -320,6 +320,60 @@ In the file each recipe is written once, in `"recipes"`, by name:
 "objects": [{..., "modifiers": [{"type": "recipe", "recipe": "Posts", "inputs": {"count": 9}}]}]
 ```
 
+### Numbers and formulas: change one, and the rest follows
+
+Give a thing the measures a person may want to change as numbers, on the object
+at its top, and have formulas place and size its parts. Then "make the sofa
+20 cm wider" is one number, not twelve positions.
+
+```json
+[{"op": "number", "object": "Sofa", "numbers": {"width": 2.1, "arm": 0.18, "seat": "(width - 2 * arm) / 3"}},
+ {"op": "drive", "object": "Left arm", "drives": {"position.x": "arm / 2 - width / 2", "scale.x": "arm"}},
+ {"op": "drive", "object": "Seat 2", "drives": {"scale.x": "seat - 0.01"}},
+ {"op": "number", "object": "Sofa", "numbers": {"width": 2.3}}]
+```
+
+- The parts are the children of the object with the numbers (`parent`). A
+  formula knows the numbers of its own object and of everything above it, the
+  nearest of a name first. Copies of the whole, made in one `duplicate` with its
+  parts, have numbers of their own.
+- `drives` sets one number of a channel each: `position.x`, `rotation.y`,
+  `scale.z`, `color.r`, or `roughness`, `metallic`, `emission`, `strength`,
+  `fov`, `focus`, `blur`, `visible`, `along`. A child's position and rotation
+  are measured from its parent, along the parent's axes, in scene units, so the
+  whole can be moved and turned.
+- Besides numbers a formula knows `frame` (`"(frame - 1) * 6"` turns a fan;
+  `"smooth(24, 48, frame) * 90"` opens a door), `value` (what the object's keys
+  say there, or its rest: `"value + 0.05 * sin(frame * 15)"`) and `along` (see
+  below). Functions are those of recipes; angles are in degrees.
+- A recipe's number can be one too: `"inputs": {"steps": "round(height / 0.18)"}`.
+- What a formula sets can't be set by hand: the refusal names the formula.
+  `null` takes a formula or a number away, and the object stays where it is.
+
+### Following a path
+
+`follow` puts objects on a curve. How far along it they are, in scene units, is
+the channel `along`, to key like any other. A train:
+
+```json
+[{"op": "follow", "objects": ["Loco", "Wagon 1", "Wagon 2"], "path": "Track", "along": 6, "gap": 2.4},
+ {"op": "key", "object": "Loco", "channel": "along", "keys": [
+   {"frame": 1, "value": 6, "ease": "easeIn"}, {"frame": 120, "value": 30}]},
+ {"op": "drive", "objects": ["Loco wheel 1", "Loco wheel 2"], "drives": {"rotation.x": "along / 0.45 * 57.2958"}}]
+```
+
+- Each of several `objects` with a `gap` keeps that far behind the one before,
+  on the same path, whatever it does; key only the first. `behind` adds one.
+- They face the way the path goes, +Z ahead and level across; a camera or a
+  light looks ahead. `turn` is for one built facing another way
+  (`[0, -90, 0]` where its +X is its front) and `"face": false` leaves the
+  rotation free, as for a camera on a rail that has `lookAt` keys.
+- `offset` is to the left of the path, up and ahead: `[0, 0.45, 0]` stands on it.
+- A wheel is a child of what follows, and turns `along / radius * 57.2958`
+  about its axle.
+- Past an end it goes straight on, and round a closed path for as long as
+  `along` grows. The result's `path` says how long the path is.
+
 ### Lights, cameras and the render
 
 Objects of kind `sun`, `point` and `spot` are lights and `camera` is a
@@ -980,6 +1034,12 @@ positions in scene units, Y up; angles in degrees):
   name on every object that wears it, each keeping its own inputs.
 - `key`: a `channel`, then one `frame` or a list of `keys`. A key without a value keeps what
   the object shows there. This is the only operation that starts animation.
+  `each`, with several objects, has each do it that many frames after the one
+  before.
+- `number`: gives objects numbers by name; `drive`: has formulas set their
+  channels: see "Numbers and formulas" above. A text is a formula, `null`
+  removes one.
+- `follow`: puts objects on a curve: see "Following a path" above.
 - `retime`: moves keys in time, all channels alike: see "Changing the timing"
   above.
 - `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:

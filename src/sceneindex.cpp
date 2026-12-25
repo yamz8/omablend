@@ -90,8 +90,10 @@ void SceneIndex::enter(const SceneObject &object) {
         m_meshes[object.meshId].insert(object.id);
     if (!object.materialId.isEmpty())
         m_materials[object.materialId].insert(object.id);
-    if (!object.tracks.isEmpty())
+    if (changesWithFrame(object))
         m_animated.insert(object.id);
+    if (hasRig(object))
+        m_rigged.insert(object.id);
     if (!cutBy(object).isEmpty())
         m_cut.insert(object.id);
 }
@@ -120,13 +122,14 @@ void SceneIndex::leave(int id, const Seen &seen) {
     drop(m_materials, seen.material);
     m_animated.remove(id);
     m_cut.remove(id);
+    m_rigged.remove(id);
 }
 
 void SceneIndex::note(const SceneObject &object) {
     const Seen seen = m_seen.value(object.id);
     if (seen.name == object.name && seen.key == object.key && seen.mesh == object.meshId
         && seen.material == object.materialId && seen.parent == object.parent
-        && m_animated.contains(object.id) == !object.tracks.isEmpty() && m_cut.contains(object.id) == !cutBy(object).isEmpty())
+        && m_animated.contains(object.id) == changesWithFrame(object) && m_rigged.contains(object.id) == hasRig(object) && m_cut.contains(object.id) == !cutBy(object).isEmpty())
         return;
     leave(object.id, seen);
     enter(object);

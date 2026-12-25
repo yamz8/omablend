@@ -241,6 +241,12 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     const int count = int(shown.size());
     const QVector<int> parents = parentRows(stored);
     const QVector<bool> animated = animatedRows(stored);
+    // What is wrong with formulas and paths, asked of all at once.
+    QVector<int> rigRows;
+    for (int row = 0; row < count; ++row)
+        if (hasRig(stored[row]))
+            rigRows << row;
+    const QHash<int, QStringList> rigged = rigTroubles(stored, rigRows);
     QVector<Shape> shapes;
     shapes.reserve(count);
     for (const SceneObject &object : shown)
@@ -398,6 +404,7 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             entry.insert("cut", true);
         if (!stored[row].tracks.isEmpty())
             entry.insert("tracks", tracksJson(stored[row].tracks));
+        rigReport(stored, row, rigged.value(row), &entry);
         if (shape.mesh) {
             QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
                                  {"metallic", typed(object.material.metallic)},
@@ -598,6 +605,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
     QJsonArray warnings;
     for (const QString &unknown : options.unknownFields)
         warnings << warning("unknown-field", unknown);
+    for (int row : std::as_const(rigRows))
+        for (const QString &wrong : rigged.value(row))
+            warnings << warning("formula", QString("%1: %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
     if (cameraRow < 0)
         warnings << warning("no-camera", "The scene has no camera: render has nothing to render from. Add an object "
                                          "of kind camera.");

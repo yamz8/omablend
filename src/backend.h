@@ -140,6 +140,9 @@ struct SceneObject {
     // object with a mesh has any. `mesh` stays the base that edit mode
     // edits, and evaluatedMesh() is what is drawn, picked and exported.
     QVector<Modifier> modifiers;
+    // The numbers it lends those under it, the formulas that drive it, and the
+    // path it follows (see rig.h).
+    Rig rig;
     // Its keyframe animation, at most one track per channel, in channel
     // order (see animation.h). The fields above are the rest pose: what a
     // channel without a track shows at every frame. Keys are absolute,
@@ -167,7 +170,7 @@ struct SceneObject {
             && material == other.material && strength == other.strength && spotAngle == other.spotAngle
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && tracks == other.tracks && extra == other.extra;
+            && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
         return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);
@@ -285,6 +288,8 @@ class Backend : public QAbstractListModel {
     // moves and when the selected object changes.
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(QVariantMap curve READ curve NOTIFY curveChanged)
+    // Why the last formula typed in the window wasn't taken or doesn't work, or empty.
+    Q_PROPERTY(QString formulaTrouble READ formulaTrouble NOTIFY formulaTroubleChanged)
     Q_PROPERTY(QVariantMap text READ text NOTIFY curveChanged)
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
@@ -1090,6 +1095,26 @@ public:
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
     void addObjects(QVector<SceneObject> objects);
+    // Has a formula set one of an object's fields, or nothing any more when it
+    // is empty: "position.x", "along", "number.width" for a number of its own, or
+    // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.
+    Q_INVOKABLE bool setFormula(int id, const QString &target, const QString &text);
+    Q_INVOKABLE bool setNumber(int id, const QString &name, double value);
+    // The curve selected along with the active object, which it could follow, or
+    // -1. The selection is an argument so that a binding asks again.
+    Q_INVOKABLE int pathToFollow(const QList<int> &selection) const;
+    Q_INVOKABLE bool followSelected();
+    Q_INVOKABLE bool stopFollowing(int id);
+    // "gap" or "face" of the follow operation.
+    Q_INVOKABLE bool setFollow(int id, const QString &field, const QVariant &value);
+    Q_INVOKABLE bool setAlong(int id, double value);
+    QString formulaTrouble() const { return m_formulaTrouble; }
+    // Changes the numbers, formulas or path of these as one step; edit says
+    // whether it did. False when nothing changed.
+    bool editRigs(const QList<int> &ids, const std::function<bool(SceneObject &)> &edit);
+    // Has a recipe's input follow a formula, until it is given a number; false
+    // when it can't be read.
+    bool setRecipeFormula(int id, int index, const QString &name, const QString &text);
     // Edit mode: shows the edited object with this shape and selection, as a
     // drag that commitTransform() makes a step of and cancelTransform() puts
     // back, selection too.
@@ -1116,6 +1141,7 @@ signals:
     void countChanged();
     void selectionChanged();
     void selectedChanged();
+    void formulaTroubleChanged();
     void curveChanged(); // Or the text.
     void undoChanged();
     void dirtyChanged();
@@ -1389,6 +1415,10 @@ private:
     int m_brokenRules = 0;
     // What is cut by, or joined with, another object (see cuts.h).
     void settleCuts();
+    void settleRigs();
+    bool applyRigOp(int id, const QJsonObject &op);
+    void addRigTo(QVariantMap *map, int row) const;
+    QString m_formulaTrouble;
     void forgetLostCuts();
     bool bakeModifier(int id, int index);
     void addRecipeTo(QVariantMap *map, const Modifier &modifier, const QString &said) const;

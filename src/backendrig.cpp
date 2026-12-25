@@ -1,0 +1,122 @@
+#include "backend.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <cmath>
+
+#include "curve.h"
+#include "rig.h"
+#include "sceneops.h"
+
+// Numbers, formulas and paths from the window (see rig.h). Each goes the way an
+// agent's would, so what can be asked for and what is refused are the same.
+
+bool Backend::applyRigOp(int id, const QJsonObject &op) {
+    const auto trouble = [this](const QString &why) {
+        if (std::exchange(m_formulaTrouble, why) != why)
+            emit formulaTroubleChanged();
+        return why.isEmpty();
+    };
+    if (m_pendingDrag)
+        finishDrag();
+    if (rowOf(id) < 0)
+        return false;
+    QJsonObject whole = op;
+    if (!op.contains("objects"))
+        whole.insert("object", '#' + m_objects[rowOf(id)].key);
+    Backend copy;
+    copy.startFrom(*this);
+    QJsonArray results;
+    QString why;
+    int failedAt = -1;
+    if (!applyOps(copy, {whole}, &results, &why, &failedAt))
+        return trouble(why);
+    QMap<int, SceneObject> made;
+    for (const SceneObject &object : copy.storedObjects())
+        if (const int row = rowOf(object.id); row >= 0 && !object.sameContent(std::as_const(m_objects)[row]))
+            made.insert(row, object);
+    if (!made.isEmpty()) {
+        finishDrag();
+        const Snapshot before = snapshot();
+        putRows(made);
+        record(before);
+    }
+    // What was taken may still not work out, as a formula that leads back to itself.
+    return trouble(rigTroubles(m_objects, rowOf(id)).value(0));
+}
+
+bool Backend::setFormula(int id, const QString &target, const QString &text) {
+    const QString first = target.section('.', 0, 0), rest = target.section('.', 1);
+    const QJsonValue given = text.trimmed().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text.trimmed());
+    if (first == "number")
+        return applyRigOp(id, {{"op", "number"}, {"numbers", QJsonObject{{rest, given}}}});
+    if (first == "modifier")
+        return applyRigOp(id, {{"op", "modifier"}, {"index", rest.section('.', 0, 0).toInt()}, {"inputs", QJsonObject{{rest.section('.', 1), given}}}});
+    return applyRigOp(id, {{"op", "drive"}, {"drives", QJsonObject{{target, given}}}});
+}
+
+bool Backend::setNumber(int id, const QString &name, double value) {
+    return std::isfinite(value) && applyRigOp(id, {{"op", "number"}, {"numbers", QJsonObject{{name, value}}}});
+}
+
+int Backend::pathToFollow(const QList<int> &) const {
+    for (const SceneObject &object : m_objects)
+        if (object.id != m_selectedId && m_selected.contains(object.id) && object.mesh.curve)
+            return object.id;
+    return -1;
+}
+
+bool Backend::followSelected() {
+    const int path = pathToFollow({});
+    if (path < 0)
+        return false;
+    // The active one goes first, and the others selected each behind the last.
+    QJsonArray objects{'#' + m_objects[rowOf(m_selectedId)].key};
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (object.id != path && object.id != m_selectedId && m_selected.contains(object.id))
+            objects << '#' + object.key;
+    QJsonObject op{{"op", "follow"}, {"objects", objects}, {"path", '#' + m_objects[rowOf(path)].key}};
+    if (objects.size() > 1)
+        op.insert("gap", 1);
+    return applyRigOp(m_selectedId, op);
+}
+
+bool Backend::stopFollowing(int id) { return applyRigOp(id, {{"op", "follow"}, {"path", QJsonValue::Null}}); }
+
+bool Backend::setFollow(int id, const QString &field, const QVariant &value) {
+    return applyRigOp(id, {{"op", "follow"}, {field, QJsonValue::fromVariant(value)}});
+}
+
+// With keys, it is a key at the frame shown.
+bool Backend::setAlong(int id, double value) {
+    const int row = rowOf(id);
+    if (row < 0 || !std::isfinite(value))
+        return false;
+    if (trackFor(m_objects[row].tracks, Channel::Along))
+        return setKeyAt(id, channelName(Channel::Along), m_frame, {float(std::clamp(value, -maxAlong, maxAlong)), 0, 0});
+    return setFollow(id, "along", value);
+}
+
+void Backend::addRigTo(QVariantMap *map, int row) const {
+    const SceneObject &object = m_objects[row];
+    QVariantList numbers;
+    for (auto it = object.rig.numbers.cbegin(); it != object.rig.numbers.cend(); ++it)
+        numbers << QVariantMap{{"name", it.key()}, {"value", it->value}, {"formula", it->text}};
+    QVariantMap drives;
+    for (const RigDrive &drive : object.rig.drives)
+        drives.insert(rigTargetName(drive.target), drive.text);
+    map->insert("numbers", numbers);
+    map->insert("drives", drives);
+    if (!object.rig.follow.isSet())
+        return;
+    const RigFollow &follow = object.rig.follow;
+    const int path = rowOf(withKey(follow.path)), behind = follow.behind.isEmpty() ? -1 : rowOf(withKey(follow.behind));
+    QVariantMap follows{{"path", path < 0 ? QString() : m_objects[path].name},
+                        {"behind", behind < 0 ? QString() : m_objects[behind].name},
+                        {"gap", follow.gap},
+                        {"face", follow.face},
+                        {"along", objects()[row].rig.along}};
+    if (path >= 0 && m_objects[path].mesh.curve)
+        follows.insert("length", RigPath(*m_objects[path].mesh.curve, m_objects[path].scale).length());
+    map->insert("follow", follows);
+}

@@ -23,6 +23,86 @@ void Backend::forgetLostCuts() {
     if (known().cuts())
         for (int row : dropLostCuts(&m_objects))
             changed(row);
+    if (!known().rigged().isEmpty())
+        for (int row : dropLostPaths(&m_objects))
+            changed(row);
+}
+
+// As with cuts, after every change each object is put where its formulas and
+// its path have it, its children going along (see rig.h).
+void Backend::settleRigs() {
+    if (known().rigged().isEmpty())
+        return;
+    // Only what a formula or a path can reach: those that have any, what is above
+    // them and what they follow, and all that is under one that can move.
+    const SceneIndex &index = known();
+    const QVector<SceneObject> &all = std::as_const(m_objects);
+    QSet<int> ids, climbed;
+    QVector<int> under;
+    for (int id : index.rigged()) {
+        const SceneObject &object = all[rowOf(id)];
+        for (int up = id; up > 0 && rowOf(up) >= 0 && !climbed.contains(up); up = all[rowOf(up)].parent) {
+            climbed << up;
+            ids << up;
+        }
+        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind})
+            if (const int other = key.isEmpty() ? -1 : index.withKey(key); other >= 0)
+                ids << other;
+        if (object.rig.acts())
+            under << id;
+    }
+    QSet<int> seen;
+    while (!under.isEmpty()) {
+        const int id = under.takeLast();
+        if (seen.contains(id))
+            continue;
+        seen << id;
+        ids << id;
+        for (int child : index.childrenOf(id))
+            under << child;
+    }
+    QVector<int> reached;
+    reached.reserve(ids.size());
+    for (int id : std::as_const(ids))
+        reached << rowOf(id);
+    std::sort(reached.begin(), reached.end());
+    QVector<SceneObject> part;
+    part.reserve(reached.size());
+    for (int row : std::as_const(reached))
+        part << all[row];
+    QVector<int> rows;
+    for (int row : ::settleRigs(&part)) {
+        rows << reached[row];
+        m_objects[reached[row]] = std::as_const(part)[row];
+    }
+    if (rows.isEmpty())
+        return;
+    m_shownValid = false;
+    tellMany([&] {
+        for (int row : rows)
+            changed(row);
+    });
+}
+
+bool Backend::editRigs(const QList<int> &ids, const std::function<bool(SceneObject &)> &edit) {
+    if (m_pendingDrag)
+        finishDrag();
+    QMap<int, SceneObject> made;
+    for (int id : ids) {
+        const int row = rowOf(id);
+        if (row < 0)
+            continue;
+        SceneObject object = std::as_const(m_objects)[row];
+        if (edit(object) && !object.sameContent(std::as_const(m_objects)[row]))
+            made.insert(row, object);
+    }
+    if (made.isEmpty())
+        return false;
+    finishDrag();
+    const Snapshot before = snapshot();
+    putRows(made);
+    record(before);
+    return true;
 }
 
 // Every change ends here (see updateDirty()): the objects that are cut follow
@@ -355,6 +435,7 @@ void Backend::setRecipe(int id, int index, const std::shared_ptr<const Recipe> &
             return input && input->kind == kind;
         };
         modifier.numbers.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
+        modifier.formulas.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
         modifier.objects.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Object); });
         if (!recipe->shapes().contains(modifier.shows))
             modifier.shows.clear();
@@ -368,8 +449,25 @@ void Backend::setRecipeNumber(int id, int index, const QString &name, double num
         if (!input || input->kind != RecipeInput::Number || !std::isfinite(number))
             return false;
         modifier.numbers.insert(name, input->fitted(number));
+        modifier.formulas.remove(name);
         return true;
     });
+}
+
+bool Backend::setRecipeFormula(int id, int index, const QString &name, const QString &text) {
+    RigNumber number;
+    number.text = text.trimmed();
+    QString why;
+    if (!Formula::read(number.text, &number.formula, &why))
+        return false;
+    editRecipe(id, index, [&](Modifier &modifier) {
+        const RecipeInput *input = modifier.recipe->input(name);
+        if (!input || input->kind != RecipeInput::Number)
+            return false;
+        modifier.formulas.insert(name, number);
+        return true;
+    });
+    return true;
 }
 
 bool Backend::setRecipeObject(int id, int index, const QString &name, int other) {

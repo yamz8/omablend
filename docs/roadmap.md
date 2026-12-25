@@ -52,7 +52,8 @@ is one text file written whole.
 3. **A graph that works out only what changed.** Modifiers, constraints,
    drivers, simulations and nodes as one kind of thing. A lathe or a boolean
    stays adjustable after it is made. Here so far: booleans that follow what
-   cuts, and recipes, shapes made by a graph of nodes and formulas whose
+   cuts, numbers with names, formulas in any field and objects that follow a
+   path, and recipes, shapes made by a graph of nodes and formulas whose
    inputs are numbers and other objects. A recipe is worked out whole when
    one input changes, and there is no editor for its nodes in the window.
 4. **One list of operations.** The command line, the window, the help and undo

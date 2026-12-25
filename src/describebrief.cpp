@@ -64,9 +64,13 @@ QString thingLine(const QJsonArray &objects, const Thing &thing, bool camera) {
     Box all;
     Shown shown;
     bool animated = false;
+    QStringList numbers;
     for (int row : thing.rows) {
         const QJsonObject object = objects.at(row).toObject();
         animated = animated || object.value("animated").toBool();
+        const QJsonObject own = object.value("numbers").toObject();
+        for (auto it = own.begin(); it != own.end(); ++it)
+            numbers << QString("%1 = %2").arg(it.key(), num((it.value().isObject() ? it.value().toObject().value("value") : it.value()).toDouble()));
         if (!object.value("visible").toBool()) {
             ++shown.hidden;
             continue;
@@ -91,6 +95,10 @@ QString thingLine(const QJsonArray &objects, const Thing &thing, bool camera) {
         line += shown.hidden == thing.rows.size() ? QString("  hidden") : QString("  %1 hidden").arg(shown.hidden);
     if (animated)
         line += "  animated";
+    // What to change to change the whole of it.
+    constexpr qsizetype most = 6;
+    if (!numbers.isEmpty())
+        line += "  numbers " + numbers.mid(0, most).join(", ") + (numbers.size() > most ? ", ..." : "");
     if (camera && all.valid()) {
         const auto place = [](double value) { return QString::number(value, 'f', 2); };
         line += shown.seen ? QString("  seen at x %1-%2 y %3-%4").arg(place(shown.x0), place(shown.x1), place(shown.y0), place(shown.y1))

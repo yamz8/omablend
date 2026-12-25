@@ -205,6 +205,8 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
             low = minFocus, high = maxFocus;
         else if (channel == Channel::Blur)
             high = maxBlur;
+        else if (channel == Channel::Along)
+            low = -maxAlong, high = maxAlong;
         if (isFinite(value) && value.toDouble() >= low && value.toDouble() <= high) {
             if (out)
                 *out = {float(value.toDouble()), 0, 0};
@@ -433,7 +435,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     case Type::Inputs: {
         const QJsonObject inputs = value.toObject();
         if (!value.isObject() || std::any_of(inputs.begin(), inputs.end(), [](const QJsonValue &one) { return !one.isDouble() && !one.isString() && !one.isNull(); }))
-            return fail("{\"name\": value, ...}, each a number, an object's name or null");
+            return fail("{\"name\": value, ...}, each a number, a text or null");
         return true;
     }
     case Type::Axes: {
@@ -796,6 +798,15 @@ bool checkShape(QJsonObject *op, QString *why) {
                 return false;
             }
         }
+    }
+    if ((name == "number" && !op->contains("numbers")) || (name == "drive" && !op->contains("drives"))) {
+        *why = name == "number" ? "number needs \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}"
+                                : "drive needs \"drives\": {\"position.x\": \"width / 2\"}";
+        return false;
+    }
+    if (name == "follow" && op->size() == 2) {
+        *why = "follow changes nothing: give path, along, behind, gap, offset, face or turn";
+        return false;
     }
     if (name == "key") {
         if (!op->contains("channel")) {

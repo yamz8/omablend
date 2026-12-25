@@ -29,7 +29,7 @@ inline const QStringList rootFields{"format", "version", "objects", "meshes", "m
 inline const QStringList objectFields = QStringList{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
-                               "texture",   "modifiers", "parent",  "collection", "tracks",   "light",   "camera"} + layerFields();
+                               "texture",   "modifiers", "parent",  "collection", "tracks", "numbers", "drives", "within", "follow", "along",   "light",   "camera"} + layerFields();
 
 inline const QStringList materialFields = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
 
@@ -81,6 +81,11 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *reci
 // The object's "modifiers", each checked, or false with what was wrong.
 bool modifiersFromJson(const QJsonValue &value, const QString &number, const ReadRecipes &recipes, QVector<Modifier> *modifiers,
                        SceneError *error);
+
+// An object's numbers, formulas and path (see rig.h), only those it has.
+void rigToJson(const Rig &rig, QJsonObject *entry);
+// Reads them, or false with the field that is wrong.
+bool rigFromJson(const QJsonObject &entry, Rig *rig, QString *field);
 
 QJsonArray tracksToJson(const QVector<Track> &tracks);
 

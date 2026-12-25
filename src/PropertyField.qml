@@ -24,6 +24,14 @@ TextField {
     // value to the decimals it is shown with.
     property string startText
 
+    // What a formula typed here, after "=", would set (see Backend::setFormula()),
+    // or empty where none can be; and the formula it has. A field with one shows
+    // what it comes to, and the formula itself while it is being edited.
+    property string target
+    property string formula
+    // Whether a plain number typed replaces the formula by itself.
+    property bool keepsTarget: false
+
     signal commit(int id, string text)
 
     implicitHeight: 32
@@ -34,7 +42,7 @@ TextField {
     font.pixelSize: 13
     verticalAlignment: TextInput.AlignVCenter
     selectByMouse: true
-    color: theme.foreground
+    color: formula !== "" ? theme.accent : theme.foreground
     selectionColor: theme.accent
     selectedTextColor: theme.accentForeground
     placeholderTextColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.5)
@@ -56,6 +64,8 @@ TextField {
             editId = backend.selectedId
             // A copy, so it stays the selection editing began with.
             editIds = Array.from(backend.selectedIds)
+            if (formula !== "")
+                text = "= " + formula
             startText = text
         } else {
             finish()
@@ -86,6 +96,12 @@ TextField {
             return
         const typed = text
         startText = typed
+        if (target !== "" && typed.trim().startsWith("=")) {
+            backend.setFormula(editId, target, typed.trim().slice(1))
+            return
+        }
+        if (formula !== "" && !keepsTarget)
+            backend.setFormula(editId, target, "")
         commit(editId, typed)
     }
 
