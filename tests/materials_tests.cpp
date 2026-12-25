@@ -418,10 +418,13 @@ private slots:
         live.undo();
         QVERIFY(named(live, "Body").parts.isEmpty());
         QCOMPARE(areas(named(live, "Body")), all);
+        // The shape with its materials is one step, and the knob's going another.
         baked.undo();
         QCOMPARE(baked.count(), 2);
+        baked.undo();
         QVERIFY(named(baked, "Body").parts.isEmpty());
         QCOMPARE(areas(named(baked, "Body")), (Areas{{"#00ff00", 6}}));
+        baked.redo();
         baked.redo();
         QCOMPARE(areas(named(baked, "Body")), all);
     }
@@ -624,6 +627,7 @@ private slots:
         QCOMPARE(areas(named(scene, "Twin")), all);
         QCOMPARE(named(scene, "Twin").meshId, named(scene, "Body").meshId);
         QCOMPARE(areas(named(scene, "Other")), (Areas{{"#777777", 6}}));
+        scene.undo();
         scene.undo();
         QCOMPARE(areas(named(scene, "Twin")), (Areas{{"#00ff00", 6}}));
     }
