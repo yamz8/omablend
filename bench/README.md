@@ -94,7 +94,6 @@ them knows anything of either program.
 | `library` | four changes in a room of 443 numbered objects | finding things by place and colour, look-alikes that must stay, everything else untouched |
 | `theatre` | 14 curved rows, 326 seats, tiers, an aisle, a camera | hundreds of turned parts, a rule for which places stay empty |
 | `alcove` | a bookcase for a client whose note is wrong three times | the alcove isn't as wide as told, the spacing told doesn't add up, and "nothing stands on" the radiator is untrue |
-
 | `carved-bird` | a carved bird rebuilt from five pictures and one measure | the form is only in the pictures: a turned head, one open wing, a bent leg; judged by shared space, outlines from pictured and other sides, and the surface |
 | `step-climber` | a four-legged animal in one skin that walks up three steps | feet that stand still, legs that keep their length, a skin that isn't pinched and motion without jumps, at each of 192 frames; each depends on the others |
 | `from-a-photo` | a room's camera, sun and the nine things on its table, from one photograph | the camera must be found first, places and sizes follow from it, and the hidden sides must be judged |
@@ -103,9 +102,9 @@ The last three are meant to be harder: they need looking, or a long chain in
 which each step rests on the one before. `from-a-photo` is there because
 setting a scene to match a photograph is everyday work in 3D (a product put in
 a real room, a set rebuilt) and no other task asks for reading perspective. The
-author's own attempts are the only runs so far. They scored 89 on the bird and
-95.1 on the photograph, 98.2 on the climber, and an author knows
-more than an agent would.
+author's own attempts are the only runs so far: 89 on the bird, 95.1 on the
+photograph and 93.9 on the climber, that one with 8,628 points where the task
+now allows 5,000. An author knows more than an agent would.
 
 A graded prompt, whichever the task and the arm, ends by asking for `notes.txt`
 if something can't be done as written. Only `alcove` judges it.
