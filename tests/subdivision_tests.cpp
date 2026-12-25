@@ -16,6 +16,7 @@
 
 #include "meshedit.h"
 #include "meshes.h"
+#include "slower.h"
 #include "subdivision.h"
 
 namespace {
@@ -559,7 +560,7 @@ private slots:
                 }
                 qInfo("%s level %d: %lld faces in %.2f ms", qPrintable(kind), level, qint64(faces), double(best) / 1e6);
                 if (kind == QLatin1String("sphere") && level == maxSubdivisionLevel)
-                    QVERIFY2(best < 500 * 1000 * 1000, qPrintable(QString::number(double(best) / 1e6)));
+                    QVERIFY2(best < qint64(500) * 1000 * 1000 * slower, qPrintable(QString::number(double(best) / 1e6)));
             }
         }
     }

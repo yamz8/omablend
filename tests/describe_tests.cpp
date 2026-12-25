@@ -20,6 +20,7 @@
 #include "meshes.h"
 #include "modifiers.h"
 #include "scenefile.h"
+#include "slower.h"
 
 namespace {
 QJsonArray v3(double x, double y, double z) { return {x, y, z}; }
@@ -680,7 +681,7 @@ private slots:
         QCOMPARE(run({"describe", "many.omablend", "--json"}).code, 0);
         const qint64 command = childrenWorked() - before;
         qInfo("the command took %lld ms of processor time", command);
-        QVERIFY2(command > 0 && command < 3000, qPrintable(QString("the command took %1 ms").arg(command)));
+        QVERIFY2(command > 0 && command < 3000 * slower, qPrintable(QString("the command took %1 ms").arg(command)));
     }
 
     // A thousand in one place are half a million overlaps. They are counted,

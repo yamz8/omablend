@@ -1,8 +1,8 @@
 # Gear
 
-Make a gear lying flat on the floor, centred on the origin, with Y up.
+Make a gear lying flat on the floor, centred on the origin, with [[Y up|Z up]].
 
-- It is a flat disc 0.3 thick, from y = 0 to y = 0.3, with 12 teeth evenly
+- It is a flat disc 0.3 thick, from [[y = 0 to y = 0.3|z = 0 to z = 0.3]], with 12 teeth evenly
   spaced round its edge.
 - Between the teeth its edge is at radius 0.8 from the centre, and each tooth
   stands out to radius 1.0, so the gear is 2.0 across its teeth. Each tooth is
