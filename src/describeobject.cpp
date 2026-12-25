@@ -117,6 +117,19 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
                 entry.insert("trouble", trouble);
             break;
         }
+        case Modifier::Skin: {
+            entry.insert("method", skinMethodName(modifier.method));
+            QJsonArray bones;
+            for (const SkinBone &one : modifier.bones)
+                if (const int bone = rowWith(stored, one.bone); bone >= 0)
+                    bones << stored[bone].name;
+            entry.insert("bones", bones);
+            if (modifier.enabled && object.evaluated && object.evaluated->skin)
+                entry.insert("looseVertices", object.evaluated->skin->loose);
+            if (const QString trouble = troubleText(troubles.value(i), {}); !trouble.isEmpty())
+                entry.insert("trouble", trouble);
+            break;
+        }
         case Modifier::Recipe: {
             entry.insert("recipe", modifier.recipe->name);
             // Every input, as what it isn't given is what it can be given.

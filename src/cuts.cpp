@@ -190,8 +190,11 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects) {
     QVector<int> rows;
     if (!hasCuts(*objects))
         return rows;
-    QSet<QString> solids;
+    QSet<QString> solids, bones;
     for (const SceneObject &object : std::as_const(*objects))
+        if (object.isBone())
+            bones.insert(object.key);
+        else
         if (object.hasMesh())
             solids.insert(object.key);
     QHash<QString, QVector<QString>> uses = usesOf(*objects);
@@ -202,6 +205,12 @@ QVector<int> dropLostCuts(QVector<SceneObject> *objects) {
         for (Modifier modifier : object.modifiers) {
             if (isCut(modifier) && lost(modifier.with))
                 continue;
+            if (modifier.type == Modifier::Skin) {
+                // What the bones that are left hold is shared among them.
+                modifier.bones.removeIf([&](const SkinBone &one) { return !bones.contains(one.bone); });
+                if (modifier.bones.isEmpty())
+                    continue;
+            }
             modifier.objects.removeIf([&](const auto &entry) { return lost(entry.value()); });
             kept << modifier;
         }

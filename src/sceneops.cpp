@@ -751,6 +751,14 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
                 for (auto it = modifiers[i].objects.cbegin(); it != modifiers[i].objects.cend(); ++it)
                     if (const QString key = made.value(it.value()); !key.isEmpty())
                         backend.setRecipeObject(copy, i, it.key(), backend.withKey(key));
+            // A character copied with its bones follows the new ones.
+            for (Modifier modifier : modifiers)
+                if (modifier.type == Modifier::Skin) {
+                    const QVector<SkinBone> had = modifier.bones;
+                    modifier.exchange(made);
+                    if (!(modifier.bones == had))
+                        backend.setSkin(copy, nullptr, modifier.bones, modifier.method);
+                }
         }
     }
     return true;
@@ -821,6 +829,10 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "skeleton")
         return applySkeleton(run, op, outcome, error);
+    if (name == "skin")
+        return applySkin(run, op, outcome, error);
+    if (name == "pose")
+        return applyPose(run, op, outcome, error);
     if (name == "scene")
         return applyScene(run, op, outcome, error);
     if (name == "recipe")

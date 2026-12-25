@@ -1,13 +1,16 @@
 // Bones (see bones.h): objects with a length in place of a mesh.
 
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMatrix4x4>
 #include <QQuaternion>
 #include <QTest>
+#include <QtEndian>
 #include <cmath>
 
+#include "attributes.h"
 #include "backend.h"
 #include "bones.h"
 #include "describe.h"
@@ -57,6 +60,23 @@ const char *const legs = R"([{'op': 'skeleton', 'mirror': true, 'bones': [
     {'name': 'Hips', 'head': [0, 1, 0], 'tail': [0, 1.2, 0]},
     {'name': 'Shin.L', 'parent': 'Thigh.L', 'tail': [0.1, 0.1, 0]},
     {'name': 'Thigh.L', 'parent': 'Hips', 'head': [0.1, 1, 0], 'tail': [0.1, 0.55, 0.02]}]}])";
+
+// A square column with a ring of points every quarter of a unit, two long.
+QByteArray column() {
+    QByteArray points, faces = "[3,2,1,0]";
+    for (int ring = 0; ring <= 8; ++ring)
+        for (const char *corner : {"-0.5,%,0.5", "0.5,%,0.5", "0.5,%,-0.5", "-0.5,%,-0.5"})
+            points += (points.isEmpty() ? "[" : ",[") + QByteArray(corner).replace("%", QByteArray::number(ring / 8.0 - 0.5)) + "]";
+    for (int ring = 0; ring < 8; ++ring)
+        for (int side = 0; side < 4; ++side) {
+            const int a = 4 * ring + side, b = 4 * ring + (side + 1) % 4;
+            faces += QString(",[%1,%2,%3,%4]").arg(a).arg(b).arg(b + 4).arg(a + 4).toLatin1();
+        }
+    return "{'vertices': [" + points + "], 'faces': [" + faces + ",[32,33,34,35]]}";
+}
+const QByteArray arm = "[{'op': 'add', 'kind': 'mesh', 'mesh': " + column() + ", 'name': 'Arm', 'position': [0, 1, 0], 'scale': [0.3, 2, 0.3]},"
+    "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
+    "{'op': 'skin', 'object': 'Arm', 'root': 'Upper'}]";
 } // namespace
 
 class BonesTests : public QObject {
@@ -279,14 +299,221 @@ private slots:
         QCOMPARE(merged.scene.objects[0].kind, boneKind);
     }
 
-    void isLeftOutOfExportsAndSaidSo() {
+    // Skins.
+
+    void followsItsBones() {
+        Backend backend;
+        apply(backend, arm);
+        const SceneObject &stored = named(backend, "Arm");
+        QCOMPARE(stored.modifiers.size(), 1);
+        QVERIFY(stored.hasSkin() && !named(backend, "Lower").tool);
+        // At rest it is as it was made, to the last digit.
+        QCOMPARE(evaluatedMesh(stored).vertices, stored.mesh.vertices);
+        QVERIFY(attributeNamed(stored.mesh, "weight:Upper") && attributeNamed(stored.mesh, "weight:Lower"));
+        apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Lower': [90, 0, 0]}}]");
+        QCOMPARE(evaluatedMesh(named(shownScene(backend.storedObjects(), 1), "Arm")).vertices, stored.mesh.vertices);
+        const SceneObject bent = named(shownScene(backend.storedObjects(), 11), "Arm");
+        const PolyMesh mesh = evaluatedMesh(bent);
+        QCOMPARE(mesh.faces, stored.mesh.faces);
+        // Its end was at the top and is now out in front, its foot where it was.
+        float front = 0, top = 0;
+        for (qsizetype v = 0; v < mesh.vertices.size(); ++v) {
+            const QVector3D at = objectTransform(bent).map(mesh.vertices[v]);
+            front = std::max(front, at.z()), top = std::max(top, at.y());
+            if (stored.mesh.vertices[v].y() < -0.49f)
+                QVERIFY(near(mesh.vertices[v], stored.mesh.vertices[v], 0.02f));
+        }
+        QVERIFY2(std::abs(front - 1) < 0.02f && top < 1.2f, qPrintable(QString("%1 %2").arg(front).arg(top)));
+        QCOMPARE(shownScene(backend.storedObjects(), 11).size(), backend.count());
+    }
+
+    // Moved along whole, by what everything hangs from, it keeps its shape.
+    void goesAlongWhole() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'set', 'object': 'Arm', 'parent': 'Upper'},"
+                       "{'op': 'pose', 'frame': 1, 'bones': {'Upper': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Upper': {'turn': [30, 20, 10], 'move': [3, 1, 2]}}}]");
+        const SceneObject shown = named(shownScene(backend.storedObjects(), 11), "Arm");
+        QVERIFY(shown.position.x() > 2);
+        QVERIFY(shown.posed.isEmpty());
+    }
+
+    // With no parent it is taken along by its bones all the same.
+    void isTakenAlong() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Upper': {'move': [0, 0, 0]}}}, {'op': 'pose', 'frame': 11, 'bones': {'Upper': {'move': [3, 0, 0]}}}]");
+        const PolyMesh rest = named(backend, "Arm").mesh, moved = evaluatedMesh(named(shownScene(backend.storedObjects(), 11), "Arm"));
+        const QMatrix4x4 place = objectTransform(named(backend, "Arm"));
+        for (qsizetype v = 0; v < rest.vertices.size(); ++v)
+            QVERIFY(near(place.map(moved.vertices[v]), place.map(rest.vertices[v]) + QVector3D(3, 0, 0)));
+    }
+
+    // Half a body mirrored is held by the bones of both sides.
+    void swapsSidesInAMirror() {
+        Backend backend;
+        apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Half', 'position': [1, 0, 0], 'scale': [0.4, 1, 0.4]},"
+                       "{'op': 'skeleton', 'mirror': true, 'bones': [{'name': 'Leg.L', 'head': [1, 0.5, 0], 'tail': [1, -0.5, 0]}]}]");
+        const int half = named(backend, "Half").id;
+        // Its origin in the middle of the two.
+        PolyMesh mesh = named(backend, "Half").mesh;
+        Attribute weights;
+        weights.name = "weight:Leg.L";
+        weights.values = QVector<float>(mesh.vertices.size(), 1);
+        mesh.attributes << weights;
+        Modifier mirror;
+        const PolyMesh both = applyModifiers([&] { PolyMesh moved = mesh; for (QVector3D &v : moved.vertices) v += QVector3D(2, 0, 0); return moved; }(), {mirror}, {1, 1, 1});
+        const Attribute *left = attributeNamed(both, "weight:Leg.L"), *right = attributeNamed(both, "weight:Leg.R");
+        QVERIFY(half > 0 && left && right);
+        for (qsizetype v = 0; v < both.vertices.size(); ++v) {
+            QCOMPARE(left->values[v], both.vertices[v].x() > 0 ? 1.f : 0.f);
+            QCOMPARE(right->values[v], both.vertices[v].x() > 0 ? 0.f : 1.f);
+        }
+    }
+
+    void savesItsSkin() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'modifier', 'object': 'Arm', 'index': 0, 'method': 'volume'}]");
+        const QByteArray file = sceneToJson(backend.storedObjects());
+        QVector<SceneObject> read;
+        SceneError error;
+        QVERIFY(sceneFromJson(file, &read, &error));
+        QVERIFY(named(read, "Arm").modifiers == named(backend, "Arm").modifiers);
+        QCOMPARE(sceneToJson(read), file);
+        // One whose bone isn't there is refused.
+        QVERIFY(!sceneFromJson(QByteArray(file).replace("\"kind\": \"bone\"", "\"kind\": \"sun\""), &read, &error));
+    }
+
+    void losesABone() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'remove', 'object': 'Lower'}]");
+        QCOMPARE(named(backend, "Arm").modifiers.first().bones.size(), 1);
+        apply(backend, "[{'op': 'remove', 'object': 'Upper'}]");
+        QVERIFY(named(backend, "Arm").modifiers.isEmpty());
+        backend.undo();
+        QCOMPARE(named(backend, "Arm").modifiers.size(), 1);
+    }
+
+    void copiesFollowTheirOwnBones() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'duplicate', 'objects': ['Arm', 'Upper', 'Lower']}]");
+        const SceneObject &copy = named(backend, "Arm 2");
+        QCOMPARE(copy.modifiers.first().bones.size(), 2);
+        QCOMPARE(copy.modifiers.first().bones.first().bone, named(backend, "Upper 2").key);
+        QCOMPARE(copy.modifiers.first().bones.first().weights, QString("weight:Upper"));
+    }
+
+    // A step turned round is the same step with the other foot.
+    void flipsAPose() {
         Backend backend;
         apply(backend, legs);
-        apply(backend, "[{'op': 'add', 'kind': 'cube', 'parent': 'Hips'}]");
-        const QStringList left = gltfLeftOut(backend.storedObjects());
-        QVERIFY2(left.join(' ').contains("Hips"), qPrintable(left.join(' ')));
-        const QByteArray glb = sceneGlbBytes(backend.storedObjects(), {});
-        QVERIFY(glb.contains("Cube") && !glb.contains("cameras"));
+        apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Thigh.L': [30, 10, 15], 'Shin.L': [-20, 0, 0], 'Thigh.R': [-25, 0, 0], 'Hips': {'turn': [5, 12, 3], 'move': [0.1, -0.05, 0.2]}}},"
+                       "{'op': 'pose', 'frame': 13, 'from': 1, 'flip': true}]");
+        const QVector<SceneObject> one = shownScene(backend.storedObjects(), 1), other = shownScene(backend.storedObjects(), 13);
+        for (const auto &[a, b] : {qMakePair("Shin.L", "Shin.R"), qMakePair("Shin.R", "Shin.L"), qMakePair("Hips", "Hips"), qMakePair("Thigh.L", "Thigh.R")}) {
+            const QVector3D was = tailOf(named(one, a)), is = tailOf(named(other, b));
+            QVERIFY2(near({-was.x(), was.y(), was.z()}, is, 1e-3f), a);
+        }
+    }
+
+    // While only the bones move, nothing but the points is made again.
+    void playsQuickly() {
+        Backend backend;
+        apply(backend, "[{'op': 'add', 'kind': 'cylinder', 'name': 'Arm', 'position': [0, 1, 0], 'scale': [0.3, 2, 0.3]},"
+                       "{'op': 'modifier', 'object': 'Arm', 'type': 'subdivision', 'levels': 4},"
+                       "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
+                       "{'op': 'skin', 'object': 'Arm', 'root': 'Upper'},"
+                       "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [90, 0, 0]}}]");
+        const SceneObject &stored = named(backend, "Arm");
+        QVERIFY(stored.evaluated && stored.evaluated->skin);
+        const auto base = stored.evaluated->skin;
+        QElapsedTimer timer;
+        timer.start();
+        for (int frame = 2; frame <= 21; ++frame) {
+            const SceneObject shown = named(shownScene(backend.storedObjects(), frame), "Arm");
+            const PolyMesh mesh = evaluatedMesh(shown);
+            QCOMPARE(shown.evaluated->skin, base);
+            QCOMPARE(mesh.faces, base->mesh.faces);
+        }
+        qInfo("%d points: %.1f ms a frame", int(base->mesh.vertices.size()), double(timer.elapsed()) / 20);
+    }
+
+    void saysWhatIsWrongWithASkin_data() {
+        QTest::addColumn<QString>("op");
+        QTest::addColumn<QString>("said");
+        QTest::newRow("no bones") << "{'op': 'skin', 'object': 'Arm'}" << "root, for a bone";
+        QTest::newRow("no bone") << "{'op': 'skin', 'object': 'Arm', 'root': 'Arm'}" << "not a bone";
+        QTest::newRow("a bone") << "{'op': 'skin', 'object': 'Upper', 'root': 'Upper'}" << "only objects with a mesh";
+        QTest::newRow("method") << "{'op': 'skin', 'object': 'Arm', 'root': 'Upper', 'method': 'soft'}" << "linear, or volume";
+        QTest::newRow("as a modifier") << "{'op': 'modifier', 'object': 'Arm', 'type': 'skin'}" << "with the skin operation";
+        QTest::newRow("applied") << "{'op': 'modifier', 'object': 'Arm', 'index': 0, 'apply': true}" << "nothing to bake at rest";
+        QTest::newRow("no pose") << "{'op': 'pose', 'frame': 3}" << "pose needs bones";
+        QTest::newRow("posing a mesh") << "{'op': 'pose', 'bones': {'Arm': [0, 0, 0]}}" << "not a bone";
+    }
+    void saysWhatIsWrongWithASkin() {
+        QFETCH(QString, op);
+        QFETCH(QString, said);
+        Backend backend;
+        apply(backend, arm);
+        QString error;
+        apply(backend, qPrintable("[" + op + "]"), &error);
+        QVERIFY2(error.contains(said), qPrintable(error));
+    }
+
+    // glTF: bones are nodes, and a skin's mesh is held by them.
+    void exportsSkinsToGltf() {
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Plain'}, {'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 11, 'bones': {'Lower': [90, 0, 0]}}]");
+        QStringList left;
+        const QByteArray glb = sceneGlbBytes(backend.storedObjects(), {}, nullptr, 1.5f, &left);
+        QVERIFY2(left.isEmpty(), qPrintable(left.join(' ')));
+        const quint32 size = qFromLittleEndian<quint32>(glb.constData() + 12);
+        const QJsonObject root = QJsonDocument::fromJson(glb.mid(20, size)).object();
+        const QByteArray bin = glb.mid(28 + size);
+        const QJsonArray nodes = root["nodes"].toArray(), skins = root["skins"].toArray();
+        QCOMPARE(skins.size(), 1);
+        int armNode = -1, plain = -1;
+        for (int i = 0; i < nodes.size(); ++i)
+            (nodes[i].toObject()["name"] == "Arm" ? armNode : nodes[i].toObject()["name"] == "Plain" ? plain : i) = i;
+        QCOMPARE(nodes[armNode].toObject()["skin"].toInt(-1), 0);
+        QVERIFY(!nodes[plain].toObject().contains("skin"));
+        const QJsonArray joints = skins[0].toObject()["joints"].toArray();
+        QCOMPARE(joints.size(), 2);
+        QCOMPARE(nodes[joints[0].toInt()].toObject()["name"].toString(), QString("Upper"));
+        QCOMPARE(nodes[joints[0].toInt()].toObject()["children"].toArray(), QJsonArray{joints[1]});
+        QVERIFY(root["animations"].toArray().size() == 1);
+
+        const auto floats = [&](int accessor, int at) {
+            const QJsonObject one = root["accessors"].toArray()[accessor].toObject();
+            const int from = root["bufferViews"].toArray()[one["bufferView"].toInt()].toObject()["byteOffset"].toInt();
+            return qFromLittleEndian<float>(bin.constData() + from + 4 * at);
+        };
+        const QJsonObject held = root["meshes"].toArray()[nodes[armNode].toObject()["mesh"].toInt()].toObject()["primitives"].toArray()[0].toObject()["attributes"].toObject();
+        const int count = root["accessors"].toArray()[held["POSITION"].toInt()].toObject()["count"].toInt();
+        QCOMPARE(root["accessors"].toArray()[held["JOINTS_0"].toInt()].toObject()["count"].toInt(), count);
+        // A viewer puts a point at joint * inverse bind * point: at rest that
+        // is where the object has it.
+        const SceneObject &stored = named(backend, "Arm");
+        const QMatrix4x4 place = objectTransform(stored);
+        const QMatrix4x4 bone[2] = {objectTransform(named(backend, "Upper")), objectTransform(named(backend, "Lower"))};
+        const int binds = skins[0].toObject()["inverseBindMatrices"].toInt();
+        for (int j = 0; j < 2; ++j) {
+            float columns[16];
+            for (int i = 0; i < 16; ++i)
+                columns[i] = floats(binds, 16 * j + i);
+            const QMatrix4x4 bind = QMatrix4x4(columns).transposed();
+            QVERIFY(near((bone[j] * bind).map(QVector3D(0.3f, 0.5f, -0.2f)), place.map(QVector3D(0.3f, 0.5f, -0.2f)), 1e-4f));
+        }
+        for (int v = 0; v < count; ++v) {
+            float sum = 0;
+            for (int i = 0; i < 4; ++i)
+                sum += floats(held["WEIGHTS_0"].toInt(), 4 * v + i);
+            QVERIFY(std::abs(sum - 1) < 1e-5f);
+        }
     }
 };
 

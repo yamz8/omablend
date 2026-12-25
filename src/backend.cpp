@@ -619,6 +619,8 @@ QVariantMap Backend::toMap(int row) const {
                                      {"how", booleanName(modifier.how)},
                                      {"withId", modifier.with.isEmpty() ? -1 : withKey(modifier.with)},
                                      {"withName", rowOf(withKey(modifier.with)) < 0 ? QString() : m_objects[rowOf(withKey(modifier.with))].name},
+                                     {"bones", int(modifier.bones.size())},
+                                     {"method", skinMethodName(modifier.method)},
                                      {"keep", modifier.keep}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
@@ -728,6 +730,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::Missed: return tr("%1 doesn't reach into this object.").arg(with);
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
+    case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};

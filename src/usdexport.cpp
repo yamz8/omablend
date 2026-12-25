@@ -1113,6 +1113,12 @@ QStringList Writer::leftOut() const {
             said << sentence.arg(namedShort(names));
     };
     say(bones, QStringLiteral("Bones are left out: %1."));
+    QStringList bent;
+    const QVector<bool> bends = bentRows(m_objects, animatedRows(m_objects));
+    for (int row = 0; row < m_objects.size(); ++row)
+        if (bends[row] && isWritten(m_objects[row]))
+            bent << m_objects[row].name;
+    say(bent, QStringLiteral("Meshes that bones bend stay as they are at rest; glTF has them move: %1."));
     say(lamps, QStringLiteral("Lamps fade faster in USD than here, by the square of the distance; they are as bright as here 3.2 units away, "
                               "brighter nearer and down to half as bright farther off: %1."));
     if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)

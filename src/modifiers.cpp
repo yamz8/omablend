@@ -16,6 +16,7 @@ QString modifierTypeName(Modifier::Type type) {
     case Modifier::Subdivision: return QStringLiteral("subdivision");
     case Modifier::Boolean: return QStringLiteral("boolean");
     case Modifier::Recipe: return QStringLiteral("recipe");
+    case Modifier::Skin: return QStringLiteral("skin");
     case Modifier::Mirror: break;
     }
     return QStringLiteral("mirror");
@@ -32,6 +33,8 @@ bool modifierTypeFromName(const QString &name, Modifier::Type *type) {
         *type = Modifier::Boolean;
     else if (name == "recipe")
         *type = Modifier::Recipe;
+    else if (name == "skin")
+        *type = Modifier::Skin;
     else
         return false;
     return true;
@@ -45,6 +48,8 @@ QVector<QString> Modifier::uses() const {
         for (const QString &key : objects)
             if (!keys.contains(key))
                 keys << key;
+    for (const SkinBone &bone : bones)
+        keys << bone.bone;
     return keys;
 }
 
@@ -53,6 +58,17 @@ void Modifier::exchange(const QHash<QString, QString> &keys) {
         with = keys.value(with, with);
     for (QString &key : objects)
         key = keys.value(key, key);
+    for (SkinBone &bone : bones)
+        bone.bone = keys.value(bone.bone, bone.bone);
+}
+
+QString skinMethodName(SkinMethod method) { return method == SkinMethod::Linear ? QStringLiteral("linear") : QStringLiteral("volume"); }
+
+bool skinMethodFromName(const QString &name, SkinMethod *method) {
+    if (name != "linear" && name != "volume")
+        return false;
+    *method = name == "linear" ? SkinMethod::Linear : SkinMethod::DualQuaternion;
+    return true;
 }
 
 QString booleanName(BooleanKind kind) {
@@ -76,6 +92,7 @@ QString troubleText(ModifierTrouble trouble, const QString &with) {
     case ModifierTrouble::NothingLeft: return QStringLiteral("nothing would be left of it");
     case ModifierTrouble::Failed: return QStringLiteral("it meets %1 in a way that couldn't be worked out; move one a little").arg(other);
     case ModifierTrouble::Unmade: return QStringLiteral("it can't be made");
+    case ModifierTrouble::Unheld: return QStringLiteral("none of its points has a weight for any of its bones");
     }
     return {};
 }
@@ -129,6 +146,8 @@ void mirror(PolyMesh *mesh, int axis, bool *cut) {
     mesh->vertices += added;
     mesh->faces += faces;
     carry(before, mesh, origins);
+    if (axis == 0)
+        swapSides(mesh, vertexCount);
 }
 
 // The mesh and count - 1 copies of it, each a step further along.
@@ -257,21 +276,17 @@ bool anyEnabled(const QVector<Modifier> &modifiers) {
 
 } // namespace
 
-PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
-                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said,
-                        QVector<MaterialPart> *parts) {
-    QVector<MaterialPart> none;
-    if (!parts)
-        parts = &none;
-    bool stopped = false, smoothed = false;
-    PolyMesh mesh = base;
-    QVector<ModifierTrouble> came(modifiers.size(), ModifierTrouble::None);
-    QStringList why(modifiers.size());
-    for (qsizetype i = 0; i < modifiers.size(); ++i) {
+namespace {
+// Applies the modifiers from the first to before the last to what `made` has.
+void applySome(SkinBase *made, const QVector<Modifier> &modifiers, qsizetype first, qsizetype last, const QVector3D &scale,
+               const QVector<ModifierPiece> &pieces) {
+    PolyMesh &mesh = made->mesh;
+    for (qsizetype i = first; i < last; ++i) {
         const Modifier &modifier = modifiers[i];
         if (!modifier.enabled)
             continue;
-        const bool before = std::exchange(stopped, false);
+        ModifierTrouble &came = made->troubles[i];
+        bool stopped = false;
         switch (modifier.type) {
         case Modifier::Mirror:
             for (int axis = 0; axis < 3; ++axis)
@@ -282,32 +297,87 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
             array(&mesh, modifier, scale, &stopped);
             break;
         case Modifier::Subdivision:
-            subdivide(&mesh, modifier.levels, &stopped, &smoothed);
+            subdivide(&mesh, modifier.levels, &stopped, &made->subdivided);
             break;
         case Modifier::Boolean:
-            came[i] = combine(&mesh, modifier, pieces);
-            stopped = came[i] == ModifierTrouble::Short;
+            came = combine(&mesh, modifier, pieces);
+            stopped = came == ModifierTrouble::Short;
             // Drawn smooth throughout, the edge of a cut would be too.
-            smoothed = smoothed && came[i] != ModifierTrouble::None;
+            made->subdivided = made->subdivided && came != ModifierTrouble::None;
             break;
         case Modifier::Recipe:
-            came[i] = cook(&mesh, modifier, pieces, &why[i], parts);
-            smoothed = smoothed && came[i] != ModifierTrouble::None;
+            came = cook(&mesh, modifier, pieces, &made->said[i], &made->parts);
+            made->subdivided = made->subdivided && came != ModifierTrouble::None;
             break;
+        case Modifier::Skin:
+            break; // Between two of these: see below.
         }
         if (stopped)
-            came[i] = ModifierTrouble::Short;
-        stopped |= before;
+            came = ModifierTrouble::Short;
+        made->cut |= stopped;
     }
+}
+
+qsizetype skinAt(const QVector<Modifier> &modifiers) {
+    for (qsizetype i = 0; i < modifiers.size(); ++i)
+        if (modifiers[i].enabled && modifiers[i].type == Modifier::Skin)
+            return i;
+    return -1;
+}
+
+SkinBase startOf(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector<MaterialPart> &parts) {
+    SkinBase made;
+    made.mesh = base;
+    made.troubles = QVector<ModifierTrouble>(modifiers.size(), ModifierTrouble::None);
+    made.said = QStringList(modifiers.size());
+    made.parts = parts;
+    return made;
+}
+
+// The mesh as it comes to the skin that is the modifier in this place.
+std::shared_ptr<const SkinBase> skinBaseOf(const PolyMesh &base, const QVector<Modifier> &modifiers, qsizetype skin, const QVector3D &scale,
+                                           const QVector<ModifierPiece> &pieces, const QVector<MaterialPart> &parts) {
+    auto made = std::make_shared<SkinBase>(startOf(base, modifiers, parts));
+    applySome(made.get(), modifiers, 0, skin, scale, pieces);
+    made->weights = skinWeights(made->mesh, modifiers[skin].bones, &made->loose);
+    if (made->loose == made->mesh.vertices.size())
+        made->troubles[skin] = ModifierTrouble::Unheld;
+    return made;
+}
+
+// The rest of it, from there on, the bones being where they are.
+SkinBase fromSkin(const SkinBase &base, const QVector<Modifier> &modifiers, qsizetype skin, const QVector3D &scale,
+                  const QVector<ModifierPiece> &pieces, const QVector<QMatrix4x4> &posed) {
+    SkinBase made = base;
+    if (!posed.isEmpty())
+        made.mesh.vertices = skinned(base.mesh.vertices, base.weights, posed, modifiers[skin].method);
+    applySome(&made, modifiers, skin + 1, modifiers.size(), scale, pieces);
+    return made;
+}
+} // namespace
+
+PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
+                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said,
+                        QVector<MaterialPart> *parts, const QVector<QMatrix4x4> &posed) {
+    const QVector<MaterialPart> own = parts ? *parts : QVector<MaterialPart>();
+    SkinBase made;
+    if (const qsizetype skin = skinAt(modifiers); skin >= 0) {
+        made = fromSkin(*skinBaseOf(base, modifiers, skin, scale, pieces, own), modifiers, skin, scale, pieces, posed);
+    } else {
+        made = startOf(base, modifiers, own);
+        applySome(&made, modifiers, 0, modifiers.size(), scale, pieces);
+    }
+    if (parts)
+        *parts = made.parts;
     if (troubles)
-        *troubles = came;
+        *troubles = made.troubles;
     if (said)
-        *said = why;
+        *said = made.said;
     if (cut)
-        *cut = stopped;
+        *cut = made.cut;
     if (subdividedOut)
-        *subdividedOut = smoothed;
-    return mesh;
+        *subdividedOut = made.subdivided;
+    return made.mesh;
 }
 
 namespace {
@@ -345,9 +415,26 @@ void keep(const std::shared_ptr<const EvaluatedMeshCache> &made) {
 }
 } // namespace
 
+namespace {
+// The mesh before the skin, as any that is alike but for its pose has it.
+std::shared_ptr<const SkinBase> skinLike(const SceneObject &object) {
+    if (object.evaluated && object.evaluated->skin && object.evaluated->isLike(object))
+        return object.evaluated->skin;
+    Lately &all = lately();
+    const QMutexLocker lock(&all.mutex);
+    const void *base = object.mesh.vertices.constData();
+    for (auto it = all.results.constFind(base); it != all.results.constEnd() && it.key() == base; ++it)
+        if (const auto kept = it.value().lock(); kept && kept->skin && kept->isLike(object))
+            return kept->skin;
+    return nullptr;
+}
+} // namespace
+
 // Comparing with a mesh that shares its data is instant, so a cache that still
 // holds costs next to nothing to confirm.
-bool EvaluatedMeshCache::holdsFor(const SceneObject &object) const {
+bool EvaluatedMeshCache::holdsFor(const SceneObject &object) const { return posed == object.posed && isLike(object); }
+
+bool EvaluatedMeshCache::isLike(const SceneObject &object) const {
     if (modifiers != object.modifiers || base != object.mesh)
         return false;
     // Only an array's step is measured in the scene.
@@ -383,11 +470,23 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
         fresh->pieces = object.pieces;
+        fresh->posed = object.posed;
         for (const MaterialPart &part : object.parts)
             fresh->partNames << part.name;
         QVector<MaterialPart> parts = object.parts;
-        fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
-                                       &fresh->troubles, &fresh->said, &parts);
+        if (const qsizetype skin = skinAt(object.modifiers); skin >= 0) {
+            fresh->skin = skinLike(object);
+            if (!fresh->skin)
+                fresh->skin = skinBaseOf(object.mesh, object.modifiers, skin, object.scale, object.pieces, parts);
+            const SkinBase made = fromSkin(*fresh->skin, object.modifiers, skin, object.scale, object.pieces, object.posed);
+            fresh->result = made.mesh;
+            fresh->cut = made.cut, fresh->subdivided = made.subdivided;
+            fresh->troubles = made.troubles, fresh->said = made.said;
+            parts = made.parts;
+        } else {
+            fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
+                                           &fresh->troubles, &fresh->said, &parts);
+        }
         fresh->parts = parts.mid(object.parts.size());
         fresh->took = timer.elapsed();
         object.evaluated = fresh;

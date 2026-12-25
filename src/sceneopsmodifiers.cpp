@@ -55,6 +55,9 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
             list << nameOf(object) + "'s " + wrong;
         if (cutBy(object).isEmpty())
             continue;
+        for (const ModifierTrouble trouble : modifierTroubles(object))
+            if (trouble == ModifierTrouble::Unheld)
+                list << nameOf(object) + "'s skin does nothing: " + troubleText(trouble, {});
         const QVector<ModifierTrouble> troubles = modifierTroubles(object);
         for (qsizetype i = 0; i < troubles.size(); ++i) {
             const Modifier &modifier = object.modifiers[i];
@@ -171,6 +174,8 @@ bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, Q
     }
     if (fields.contains("how"))
         backend.setBooleanHow(id, index, fields.value("how").toString());
+    if (fields.contains("method"))
+        backend.setSkinMethod(id, index, fields.value("method").toString());
     if (fields.contains("keep"))
         backend.setBooleanKeep(id, index, fields.value("keep").toBool());
     if (fields.contains("recipe") && !run.object(id).modifiers[index].recipe)
@@ -228,6 +233,10 @@ int addModifier(Run &run, int id, const QJsonObject &fields, QString *error) {
         QJsonObject rest = fields;
         rest.remove("recipe");
         return index >= 0 && configureModifier(run, id, index, rest, error) ? index : -1;
+    }
+    if (fields.value("type").toString() == "skin") {
+        *error = "a skin needs bones and weights: add it with the skin operation";
+        return -1;
     }
     const int index = run.backend.addModifier(id, fields.value("type").toString());
     if (index < 0) {
@@ -316,6 +325,9 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                     namesOf.insert(key, run.object(with).name);
             if (!backend.applyModifier(id, index)) {
                 *error = QString("modifier %1 of %2 can't be applied").arg(index).arg(nameOf(before));
+                for (int i = 0; i <= index; ++i)
+                    if (before.modifiers[i].enabled && before.modifiers[i].type == Modifier::Skin)
+                        *error += ": a skin follows its bones and has nothing to bake at rest; apply those before it, or remove it";
                 const QVector<ModifierTrouble> troubles = modifierTroubles(before);
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].type == Modifier::Boolean && troubles.value(i) != ModifierTrouble::None) {

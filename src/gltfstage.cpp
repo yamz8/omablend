@@ -91,7 +91,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
 }
 
 QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
-    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched, bones;
+    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched, thinned;
     for (const SceneObject &object : objects) {
         if (!object.wanted || object.tool)
             continue;
@@ -99,10 +99,11 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
             panels << object.name;
             continue;
         }
-        if (object.isBone()) {
-            bones << object.name;
+        if (object.isBone())
             continue;
-        }
+        for (const Modifier &modifier : object.modifiers)
+            if (modifier.enabled && modifier.type == Modifier::Skin && modifier.method == SkinMethod::DualQuaternion)
+                thinned << object.name;
         if (object.isLight()) {
             if (object.kind != u"sun")
                 lamps << object.name;
@@ -122,7 +123,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
             // Which face wears which material is in the file, as pieces.
             const bool parted = !shownParts(object).isEmpty();
             for (const Attribute &attribute : object.mesh.attributes)
-                if (attribute.name != u"uv" && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
+                if (attribute.name != u"uv" && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
                     attributes << attribute.name;
         }
         QStringList keyed;
@@ -143,7 +144,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
             said << sentence.arg(namedShort(names));
     };
     say(panels, QStringLiteral("glTF has no area lights, so these are left out: %1. USD has them."));
-    say(bones, QStringLiteral("Bones are left out: %1."));
+    say(thinned, QStringLiteral("glTF bends every skin the linear way; those set to keep their volume are thinner at a twisted joint there: %1."));
     say(still, QStringLiteral("glTF animates only place, turn and size; other keys are left out, and these stay as they are at rest: %1."));
     say(switched, QStringLiteral("glTF can't switch a light on and off; keys on visible are left out, and these are always on: %1."));
     if (const qsizetype cuts = cameraCuts(objects).size(); cuts > 0)

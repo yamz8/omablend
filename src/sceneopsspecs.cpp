@@ -346,6 +346,7 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
+                       {"method", Type::Text, 0, 0, "skin: linear or volume; a skin is added by the skin operation"},
                        {"recipe", Type::Recipe, 0, 0,
                         "recipe: required, what makes the shape: \"builtin:stairs\", the name of one the scene has, or a whole one (omablend recipe)"},
                        {"inputs", Type::Inputs, 0, 0, "recipe: its numbers and objects, {\"steps\": 12, \"curve\": \"Path\"}; a number can be a formula, as drive takes; null puts one back"},
@@ -390,6 +391,25 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"skeleton\", \"mirror\": true, \"bones\": [{\"name\": \"Hips\", \"head\": [0, 1, 0], \"tail\": [0, 1.15, 0]}, "
                       "{\"name\": \"Thigh.L\", \"parent\": \"Hips\", \"head\": [0.1, 1, 0], \"tail\": [0.1, 0.52, 0.02]}, "
                       "{\"name\": \"Shin.L\", \"parent\": \"Thigh.L\", \"tail\": [0.1, 0.08, 0]}]}"};
+        ops << OpSpec{"skin", "Have a mesh follow bones: a Skin modifier, and how much each bone holds each point. Again puts the new in place of the old.",
+                      {objectField(), objectsField(),
+                       {"root", Type::Ref, 0, 0, "a bone: it and all bones under it are followed"},
+                       {"bones", Type::Refs, 0, 0, "or these"},
+                       {"weights", Type::Text, 0, 0,
+                        "automatic (default), found from where the bones lie at rest, or keep, those in the mesh's attributes \"weight:Bone name\", "
+                        "which the attribute operation sets"},
+                       {"method", Type::Text, 0, 0, "linear (default), as engines have it, or volume, which keeps twisted joints full"}},
+                      "{\"op\": \"skin\", \"object\": \"Body\", \"root\": \"Hips\"}"};
+        ops << OpSpec{"pose", "Set keys on many bones at once at a frame, said as turns from how they lie at rest.",
+                      {{"bones", Type::Turns, 0, 0,
+                        "by name: degrees about the bone's own axes, X bending it with its end going to the front, Y twisting it, Z to the side; "
+                        "or turn and move, scene units along the scene's axes; null as at rest"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the scene's first"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "begin with the pose the keyed bones have at this frame"},
+                       {"flip", Type::True, 0, 0, "from: left for right, by the names' .L and .R, as the other step of a walk is"},
+                       {"root", Type::Ref, 0, 0, "from: only this bone and those under it; default all"},
+                       {"ease", Type::Ease, 0, 0, "how they go on to the next key"}},
+                      "{\"op\": \"pose\", \"frame\": 13, \"from\": 1, \"flip\": true}"};
         ops << OpSpec{"key", "Set keys on one channel; this is what starts a channel's animation.",
                       {objectField(), objectsField(),
                        {"channel", Type::Channel, 0, 0, "required"},
@@ -533,6 +553,7 @@ QString typeText(const Field &field) {
     case Type::Points3: return "[[x, y, z], ...]";
     case Type::FontName: return "\"family\"";
     case Type::TextAlign: return "left, center or right";
+    case Type::Turns: return "{\"Thigh.L\": [30, 0, 0], \"Hips\": {\"turn\": [0, 5, 0], \"move\": [0, -0.02, 0]}}";
     case Type::Bones: return "[{\"name\", \"head\", \"tail\", \"parent\", \"roll\"}, ...]";
     case Type::CurvePoints: return "[[x, y, z] or {\"at\", \"corner\", \"in\", \"out\", \"size\", \"tilt\"}, ...]";
     case Type::Outlines: return "[[[x, y], ...], ...]";
@@ -615,7 +636,7 @@ bool normalise(QJsonObject *op, QString *why) {
 
 bool makesShape(const QString &op) { return op == "lathe" || op == "extrude" || op == "sweep" || op == "curve" || op == "text"; }
 
-bool needsObjects(const QString &op) { return op != "add" && op != "skeleton" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "retime" && op != "recipe" && !makesShape(op); }
+bool needsObjects(const QString &op) { return op != "add" && op != "skeleton" && op != "pose" && op != "scene" && op != "import" && op != "collection" && op != "rule" && op != "retime" && op != "recipe" && !makesShape(op); }
 
 } // namespace sceneops
 

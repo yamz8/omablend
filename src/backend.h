@@ -107,6 +107,9 @@ struct SceneObject {
     bool tool = false;
     bool outlined = false;
     QVector<ModifierPiece> pieces;
+    // How far each bone of its skin is from rest, in the mesh's own space;
+    // none while they are all at rest (see skin.h). No content either.
+    QVector<QMatrix4x4> posed;
     bool isExported() const { return hasMesh() && wanted && !tool; }
     // Whether the window shows anything of it to take hold of.
     bool inWindow() const { return visible || outlined; }
@@ -138,6 +141,9 @@ struct SceneObject {
     bool isCamera() const { return isCameraKind(kind); }
     bool isBone() const { return isBoneKind(kind); }
     // Whether its scale means anything, as it doesn't to a light or a camera.
+    bool hasSkin() const {
+        return hasMesh() && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type == Modifier::Skin; });
+    }
     bool hasScale() const { return !isLight() && !isCamera(); }
 
     // Everything but the ids, its own and those of what it uses: which objects
@@ -661,6 +667,13 @@ public:
     // A recipe worn by the object (see recipe.h), its own number for an
     // input, the object an input is to be (-1 for none), and the node it
     // shows. Each does nothing for an input or a node the recipe hasn't.
+    // Has the object follow bones, in place of those it followed. weigh, if
+    // given, puts the weights on its mesh in the same step.
+    bool setSkin(int id, const std::function<bool(SceneObject &)> &weigh, const QVector<SkinBone> &bones, SkinMethod method);
+    Q_INVOKABLE void setSkinMethod(int id, int index, const QString &name);
+    // Has the active object follow the other chosen ones that are bones, and
+    // all bones under them, with weights found from where they lie.
+    Q_INVOKABLE bool skinSelected();
     int addRecipe(int id, const std::shared_ptr<const Recipe> &recipe);
     // Those Omablend comes with, for the menu: each its "key" and "name".
     Q_PROPERTY(QVariantList builtinRecipes READ builtinRecipes CONSTANT)

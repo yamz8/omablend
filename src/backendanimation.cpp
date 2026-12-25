@@ -46,7 +46,7 @@ void Backend::syncShown() {
         const int at = aligned ? row : toldRow.value(shown[row].id, -1);
         if (at >= 0 && !sameShown(told[at], shown[row]))
             rows << row;
-        if (at >= 0 && told[at].pieces != shown[row].pieces)
+        if (at >= 0 && (told[at].pieces != shown[row].pieces || told[at].posed != shown[row].posed))
             cut << row;
     }
     // Kept before telling anyone, as what they do on hearing may ask again.

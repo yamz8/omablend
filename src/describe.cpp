@@ -911,6 +911,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             const QVector<ModifierTrouble> troubles = modifierTroubles(shown[row]);
             for (qsizetype i = 0; i < troubles.size(); ++i) {
                 const Modifier &modifier = stored[row].modifiers[i];
+                if (troubles[i] == ModifierTrouble::Unheld)
+                    warnings << warning("skin", QString("%1's modifier %2, a skin, does nothing: %3.").arg(refPlain(stored, row)).arg(i).arg(troubleText(troubles[i], {})),
+                                        QJsonArray{ref(stored, row)});
                 if (modifier.type != Modifier::Boolean || troubles[i] == ModifierTrouble::None || troubles[i] == ModifierTrouble::Short)
                     continue;
                 const int with = rowWith(stored, modifier.with);

@@ -119,8 +119,11 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
                 if (std::as_const(shown)[row].activeCamera != (row == camera))
                     shown[row].activeCamera = row == camera;
     }
-    if (hasCuts(objects))
+    // Bent first, as what is bent may cut.
+    if (hasCuts(objects)) {
+        settleSkins(objects, &shown);
         settleCuts(&shown);
+    }
     // Written to only where something is hidden, as the list may be shared.
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = std::as_const(shown)[row];

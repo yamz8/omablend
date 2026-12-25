@@ -12,6 +12,7 @@
 #include "meshes.h"
 #include "recipe.h"
 #include "rig.h"
+#include "skin.h"
 #include "subdivision.h"
 
 struct SceneObject;
@@ -52,8 +53,11 @@ struct SceneObject;
 // objects it is given here are this modifier's own; a number not given is as
 // the recipe has it. Where it can't be made the mesh goes on as it was, as
 // with a boolean.
+//
+// Skin has the mesh follow bones, each point as much as its weights say (see
+// skin.h). An object has one at most.
 struct Modifier {
-    enum Type { Mirror, Array, Subdivision, Boolean, Recipe };
+    enum Type { Mirror, Array, Subdivision, Boolean, Recipe, Skin };
 
     Type type = Mirror;
     bool enabled = true;
@@ -77,6 +81,9 @@ struct Modifier {
     QMap<QString, RigNumber> formulas;
     QMap<QString, QString> objects; // Lasting ids, by the input's name.
     QString shows;                  // The node shown, or empty for its result.
+    // The bones a skin follows, and how a point between them goes.
+    QVector<SkinBone> bones;
+    SkinMethod method = SkinMethod::Linear;
 
     // The lasting ids of the other objects it is made with, and the same with
     // some of them exchanged for others.
@@ -88,6 +95,7 @@ struct Modifier {
             && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
             && levels == other.levels && how == other.how && with == other.with && keep == other.keep
             && numbers == other.numbers && formulas == other.formulas && objects == other.objects && shows == other.shows
+            && bones == other.bones && method == other.method
             && (recipe == other.recipe || (recipe && other.recipe && *recipe == *other.recipe));
     }
     bool operator!=(const Modifier &other) const { return !(*this == other); }
@@ -135,15 +143,19 @@ enum class ModifierTrouble {
     NothingLeft, // There would be nothing left of the object.
     Failed,      // The two meet in a way that couldn't be worked out.
     Unmade,      // A recipe can't be made: recipeTroubles() says why.
+    Unheld,      // None of a skin's bones holds any of its points.
 };
 
-// "mirror", "array", "subdivision", "boolean" and "recipe", as files and QML name them; false
+// "mirror", "array", "subdivision", "boolean", "recipe" and "skin", as files and QML name them; false
 // for anything else.
 QString modifierTypeName(Modifier::Type type);
 bool modifierTypeFromName(const QString &name, Modifier::Type *type);
 
 // "union", "difference" and "intersection".
 QString booleanName(BooleanKind kind);
+// "linear" and "volume", for a skin.
+QString skinMethodName(SkinMethod method);
+bool skinMethodFromName(const QString &name, SkinMethod *method);
 
 // The enabled modifiers of the list applied to base, in order, for an
 // object of this scale. The result's first vertices are base's, one for
@@ -158,12 +170,13 @@ QString booleanName(BooleanKind kind);
 // it adding copies or levels; subdividedOut, whether a subdivision made at
 // least one level that no boolean has cut into since; troubles, one for each
 // modifier of the list, and said what is wrong with each recipe. pieces are
-// what the booleans and recipes name. parts are the object's own, for a recipe's
+// what the booleans and recipes name, and posed how far each of the skin's bones is
+// from rest, none for as it is at rest. parts are the object's own, for a recipe's
 // materials to be matched with by name, and get those it brings added.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
                         bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
                         QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr,
-                        QVector<MaterialPart> *parts = nullptr);
+                        QVector<MaterialPart> *parts = nullptr, const QVector<QMatrix4x4> &posed = {});
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // modifiers applied. With none enabled it is the object's mesh itself,
@@ -188,6 +201,18 @@ QStringList recipeTroubles(const SceneObject &object);
 // panel and the file show, stays Auto.
 Shading drawnShading(const SceneObject &object);
 
+// The mesh as it comes to a skin, with its weights read. While only the bones
+// move this stays as it was, and just the points are worked out again.
+struct SkinBase {
+    PolyMesh mesh;
+    SkinWeights weights;
+    int loose = 0; // How many points no bone holds.
+    bool cut = false, subdivided = false;
+    QVector<ModifierTrouble> troubles;
+    QStringList said;
+    QVector<MaterialPart> parts;
+};
+
 // What evaluatedMesh() keeps with an object: the inputs it was worked out
 // from, to tell whether it still holds, and the result.
 struct EvaluatedMeshCache {
@@ -195,6 +220,8 @@ struct EvaluatedMeshCache {
     QVector<Modifier> modifiers;
     QVector3D scale;
     QVector<ModifierPiece> pieces;
+    QVector<QMatrix4x4> posed;
+    std::shared_ptr<const SkinBase> skin;
     PolyMesh result;
     bool cut = false;
     bool subdivided = false;
@@ -207,4 +234,6 @@ struct EvaluatedMeshCache {
 
     qint64 took = 0; // Milliseconds it took to make.
     bool holdsFor(const SceneObject &object) const;
+    // Whether it does but for where the bones are.
+    bool isLike(const SceneObject &object) const;
 };
