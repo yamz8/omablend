@@ -2356,7 +2356,7 @@ private slots:
         QTest::qWait(50);
         auto modifier = [&](int index) { return w.backend.get(cube).value("modifiers").toList().value(index).toMap(); };
         const int start = undoSteps(w.backend);
-        const auto put = [&](const char *field, const QString &text) {
+        const auto put = [&](const char *field, const char *text) {
             w.click(w.item(field));
             w.key(Qt::Key_A, Qt::ControlModifier);
             w.type(text);

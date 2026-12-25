@@ -56,6 +56,6 @@ EdgeResult bevelled(const PolyMesh &mesh, const BevelOptions &options);
 // The mesh as two walls, the one in front first and with the mesh's own
 // vertices and faces in their order, then the one behind, turned round, then
 // the rims. One with open edges becomes a closed solid, and one that was
-// closed gets a hollow inside. Where a face has no room to move so far that it
-// would turn over, its corners move less.
+// closed gets a hollow inside. Where a face has no room to move so far, its
+// corners are drawn together or move less, rather than turning it over.
 EdgeResult solidified(const PolyMesh &mesh, const SolidifyOptions &options);
