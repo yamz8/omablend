@@ -137,7 +137,7 @@ class Shapes:
     """Every different mesh once; things that share a shape, or keep it over time, name the same one."""
 
     def __init__(self):
-        self.list, self.known = [], {}
+        self.list, self.known, self.faces = [], {}, {}
 
     def add(self, mesh):
         n = len(mesh.vertices)
@@ -145,11 +145,14 @@ class Shapes:
         mesh.vertices.foreach_get("co", co)
         faces = [list(p.vertices) for p in mesh.polygons]
         slots = [p.material_index for p in mesh.polygons]
-        key = hash((tuple(co), tuple(map(tuple, faces)), tuple(slots)))
+        faced = hash((n, tuple(map(tuple, faces)), tuple(slots)))
+        key = hash((tuple(co), faced))
         if key not in self.known:
+            # A mesh that bends has the same faces at every frame, which are named rather than written again.
+            like = self.faces.setdefault(faced, len(self.list))
             self.known[key] = len(self.list)
-            self.list.append({"vertices": [[co[i * 3], co[i * 3 + 2], -co[i * 3 + 1]] for i in range(n)],
-                              "faces": faces, "slots": slots})
+            self.list.append(dict({"vertices": [[co[i * 3], co[i * 3 + 2], -co[i * 3 + 1]] for i in range(n)]},
+                                  **({"faces": faces, "slots": slots} if like == len(self.list) else {"like": like})))
         return self.known[key]
 
 
