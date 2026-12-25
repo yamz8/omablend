@@ -51,5 +51,6 @@ jobs:
         run: su tester -c bin/build
 
       - name: Test
+        # As many suites at once as the machine has processors: each has its own program and its own temporary folders.
         # OMABLEND_TEST_GPU makes a picture that can't be drawn a failure, where it would otherwise be skipped.
-        run: su tester -c 'LANG=en_US.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 OMABLEND_TEST_GPU=1 xvfb-run -a dbus-run-session -- bin/test'
+        run: su tester -c 'LANG=en_US.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 OMABLEND_TEST_GPU=1 xvfb-run -a dbus-run-session -- bin/test -j"$(nproc)"'
