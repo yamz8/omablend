@@ -8,10 +8,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QOpenGLContext>
+#include <QPainter>
 #include <QPointingDevice>
 #include <QQuickItemGrabResult>
 #include <QTabletEvent>
 #include <algorithm>
+#include <atomic>
 
 #include "attributes.h"
 #include "meshgeometry.h"
@@ -499,6 +501,33 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // One that bones move is sculpted as it was before they did, keeps its
+    // weights, and is moved by them again afterwards.
+    void anObjectWithBones() {
+        Bench w;
+        QVERIFY(w.open());
+        w.key(Qt::Key_Tab);
+        QCOMPARE(run(w.backend, "[{'op': 'set', 'object': 0, 'name': 'Arm'},"
+                                "{'op': 'skeleton', 'bones': [{'name': 'Lower', 'head': [0, -1, 0], 'tail': [0, 0, 0]}, {'name': 'Upper', 'parent': 'Lower', 'tail': [0, 1, 0]}]},"
+                                "{'op': 'skin', 'object': 'Arm', 'root': 'Lower'},"
+                                "{'op': 'pose', 'frame': 1, 'bones': {'Upper': [70, 0, 0]}}]"), QString());
+        w.backend.select(w.id);
+        const auto shown = [&] { return w.backend.data(w.backend.index(0), Backend::MeshRole).value<PolyMesh>().vertices; };
+        QVERIFY(shown() != w.mesh().vertices);
+        const qsizetype attributes = w.mesh().attributes.size();
+        QVERIFY(attributes > 0);
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        QTRY_VERIFY(w.item("sculptNote_skin"));
+        QVERIFY(shown() == w.mesh().vertices);
+        const PolyMesh before = w.mesh();
+        w.drag(across);
+        QVERIFY(w.mesh() != before);
+        QCOMPARE(w.mesh().attributes.size(), attributes);
+        w.key(Qt::Key_Tab);
+        QVERIFY(shown() != w.mesh().vertices);
+        QVERIFY(w.clean());
+    }
+
     // Faces larger than the brush can't take its shape: it says so, and what to
     // do, and a remesh in the panel is that.
     void aCoarseMeshIsRemeshedInPlace() {
@@ -683,7 +712,11 @@ private slots:
             QTest::qWait(400);
             const auto grab = w.window->contentItem()->grabToImage();
             QVERIFY(QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
-            grab->image().save(s_out + "/" + name + ".png");
+            // What is behind the items is the window's, not theirs.
+            QImage picture(grab->image().size(), QImage::Format_RGB32);
+            picture.fill(w.theme.property("background").value<QColor>());
+            QPainter(&picture).drawImage(0, 0, grab->image());
+            picture.save(s_out + "/" + name + ".png");
         };
         {
             Bench w;
@@ -730,30 +763,43 @@ private slots:
             w.window->resize(1000, 701);
             keep(w, "10-danish");
         }
-        for (int rows : {158, 316, 707}) {
-            Bench w;
-            QVERIFY(w.open(rows, {1280, 800}));
-            QTest::qWait(1500);
-            QTest::mousePress(w.window, Qt::LeftButton, {}, w.at({-0.5f, 0, 0.85f}));
-            std::vector<double> frames;
-            QElapsedTimer timer;
-            for (int i = 1; i <= 60; ++i) {
-                timer.restart();
-                QTest::mouseMove(w.window, w.at({-0.5f + float(i) / 60, 0.2f * std::sin(i * 0.1f), 0.85f}));
-                w.window->grabWindow(); // Draws a frame, and waits for the card to have it.
-                frames.push_back(double(timer.nsecsElapsed()) / 1e6);
+    }
+
+    // From a move of the mouse to its frame being handed to the card, in the real
+    // window with its own way of drawing. BRUSHES_TIME asks for it.
+    void framesOnTheCard() {
+        if (!qEnvironmentVariableIsSet("BRUSHES_TIME") || !s_draws)
+            QSKIP("BRUSHES_TIME asks for it");
+        for (int rows : {158, 316, 707})
+            for (const char *brush : {"draw", "grab", "smooth"}) {
+                Bench w;
+                QVERIFY(w.open(rows, {1280, 800}));
+                w.tool->setBrush(brush);
+                QTest::qWait(1500);
+                std::atomic<int> swapped = 0;
+                connect(w.window, &QQuickWindow::frameSwapped, w.window, [&] { ++swapped; }, Qt::DirectConnection);
+                const auto timed = [&](const QPoint &to) {
+                    QElapsedTimer timer;
+                    timer.start();
+                    const int before = swapped;
+                    QTest::mouseMove(w.window, to);
+                    while (swapped == before && timer.elapsed() < 2000)
+                        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 1);
+                    return double(timer.nsecsElapsed()) / 1e6;
+                };
+                // The circle alone, with nothing pressed, to hold it against.
+                std::vector<double> idle, frames;
+                for (int i = 0; i < 30; ++i)
+                    idle.push_back(timed(w.at({-0.5f + float(i) / 100, 0, 0.85f})));
+                QTest::mousePress(w.window, Qt::LeftButton, {}, w.at({-0.5f, 0, 0.85f}));
+                for (int i = 1; i <= 60; ++i)
+                    frames.push_back(timed(w.at({-0.5f + float(i) / 60, 0.2f * std::sin(i * 0.1f), 0.85f})));
+                QTest::mouseRelease(w.window, Qt::LeftButton, {}, w.at({0.5f, 0, 0.85f}));
+                std::sort(idle.begin(), idle.end());
+                std::sort(frames.begin(), frames.end());
+                qInfo("%7d faces, %-6s: a move to its frame %.1f ms, nine in ten under %.1f, worst %.1f; the circle alone %.1f", rows * rows * 2, brush,
+                      frames[30], frames[54], frames.back(), idle[15]);
             }
-            QTest::mouseRelease(w.window, Qt::LeftButton, {}, w.at({0.5f, 0, 0.85f}));
-            std::vector<double> still;
-            for (int i = 0; i < 20; ++i) {
-                timer.restart();
-                w.window->grabWindow();
-                still.push_back(double(timer.nsecsElapsed()) / 1e6);
-            }
-            std::sort(frames.begin(), frames.end());
-            std::sort(still.begin(), still.end());
-            qInfo("%d faces: a move and its frame %.1f ms, worst %.1f; the frame alone, read back, %.1f", rows * rows * 2, frames[30], frames.back(), still[10]);
-        }
     }
 };
 
