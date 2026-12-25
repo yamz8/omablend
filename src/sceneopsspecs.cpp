@@ -230,7 +230,7 @@ const QVector<OpSpec> &specs() {
         ops << OpSpec{"sculpt", "Push, smooth or roughen a surface by strokes. It moves points and makes none: remesh first.",
                       {objectField(), objectsField(),
                        {"strokes", Type::Strokes, 0, 0,
-                        "required, large shapes first; what a stroke takes: --ops-help sculpt",
+                        "required, large shapes first",
                         "brush: " + brushNames().join(", ") + ". at: a place, or several for a line through them, each [x, y, z] in the scene, "
                         "[\"front\", right, up] as a look from that side shows it, from the object's position, or [\"toward\", x, y, z], the way out from its "
                         "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units. amount: how far out, or in below 0, for draw, inflate, "
@@ -681,8 +681,6 @@ bool sameField(const Field &a, const Field &b) {
     return a.name == b.name && a.type == b.type && a.min == b.min && a.max == b.max && a.help == b.help;
 }
 
-const QString bothObjects = QStringLiteral("object or objects");
-
 // What an operation's fields come to when nothing is said twice: its own, and
 // which of those another says already it takes as well.
 struct OwnFields {
@@ -703,7 +701,7 @@ OwnFields ownFields(const OpSpec &spec) {
     }
     QStringList also;
     if (one)
-        also << (several ? bothObjects : "object");
+        also << (several ? "object or objects" : "object");
     // Those of add's that are the same here, once there are too many to say
     // again.
     const OpSpec *add = specFor("add");
@@ -728,30 +726,26 @@ OwnFields ownFields(const OpSpec &spec) {
 // One operation: what it does, its fields and an example.
 // By itself an operation has its example, and its fields in columns. Among all
 // the others it has neither, as an agent's shell cuts off what is too long.
-QStringList opLines(const OpSpec &spec, bool alone = true) {
-    OwnFields fields = ownFields(spec);
-    // Most take these, so among the others a star says it.
-    const bool star = !alone && fields.also == bothObjects;
-    if (star)
-        fields.also.clear();
-    QStringList lines{QString("%1%2: %3").arg(spec.name, star ? "*" : "", spec.summary)};
+QStringList opLines(const OpSpec &spec) {
+    const OwnFields fields = ownFields(spec);
+    QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
     for (const Field &field : fields.own) {
-        QString line = QString(alone ? "  %1  %2" : " %1  %2").arg(field.name, alone ? -10 : 0).arg(typeText(field));
+        QString line = QString("  %1  %2").arg(field.name, -10).arg(typeText(field));
         if (!field.help.isEmpty())
             line += "; " + field.help;
-        if (alone && !field.more.isEmpty())
+        if (!field.more.isEmpty())
             line += ". " + field.more;
         lines << line;
     }
     if (!fields.also.isEmpty())
         lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
-    if (alone)
-        lines << "  e.g. " + spec.example;
+    lines << "  e.g. " + spec.example;
     return lines;
 }
 
 // What the notes at the end are asked for as.
 const QString notesPart = "notes";
+const QString allParts = "all";
 } // namespace
 
 QString opsSummary() {
@@ -769,11 +763,17 @@ QString opsSummary() {
 }
 
 QString opsReference(const QStringList &parts, QString *error) {
-    QStringList names{notesPart};
+    QStringList names{notesPart, allParts};
     for (const OpSpec &spec : specs())
         names << spec.name;
     QStringList said;
     for (const QString &part : parts) {
+        if (part == allParts) {
+            for (const OpSpec &spec : specs())
+                said << opLines(spec).join("\n");
+            said << opsNotes();
+            continue;
+        }
         if (!names.contains(part)) {
             *error = QString("There is no operation %1.%2 --ops-help takes %3.").arg(quoted(part), didYouMean(part, names), names.join(", "));
             return {};
@@ -783,24 +783,25 @@ QString opsReference(const QStringList &parts, QString *error) {
     return said.join("\n\n");
 }
 
+// What there is, to choose from: an agent that has read it asks for the few
+// operations it needs, instead of reading every field of all of them.
 QString opsReference() {
     QStringList lines{
         "omablend edit: operations, a JSON array applied in order, all or none.",
+        "What one takes, with its types, ranges and an example: --ops-help lathe, or several names at once.",
+        "--ops-help notes has the values of keys, eases and textures. --ops-help all prints everything, which",
+        "is long: send it to a file.",
+        "",
         "An object is named by its index in the list (as it stands at that point in the batch) or by its",
-        "name; \"objects\" takes a list of them. Numbers are scene units (Y up), angles degrees.",
+        "name; \"objects\" takes a list of them, or {\"collection\": name}. Numbers are scene units (Y up), angles degrees.",
         "Values go in as given (the rest pose the file stores); with \"frame\" they are keys, as shown there.",
         "A channel with keys needs \"frame\" (sets a key there) or \"rest\": true (the value under the keys);",
         "only \"key\" starts keys.",
         "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
-        "",
-        "Said once for all that take them; a * after an operation's name says it takes the one or the other:",
-        "  object      " + typeText(objectField()) + "; " + objectField().help,
-        "  objects     " + typeText(objectsField()) + "; several, instead of object",
-        "One part at a time, with an example: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
         ""};
     for (const OpSpec &spec : specs())
-        lines << opLines(spec, false) << "";
-    return lines.join("\n") + "\n" + opsNotes();
+        lines << QString("  %1  %2").arg(spec.name, -14).arg(spec.summary);
+    return lines.join("\n");
 }
 
 QString opsNotes() {
