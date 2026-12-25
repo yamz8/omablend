@@ -27,6 +27,8 @@ Rectangle {
     // What a key action just did ("Key set at frame 12"), for a moment;
     // the window clears it.
     property string message: ""
+    // Said quietly while there is nothing else to say: a key's ease.
+    property string hint: ""
 
     implicitHeight: 28
     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05)
@@ -192,9 +194,15 @@ Rectangle {
             font.pixelSize: 12
             color: status.muted
         }
-        Item {
+        Label {
+            objectName: "statusQuiet"
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             visible: status.mode === "" && (backend.error === "" || backend.importing) && status.noticeText === "" && !backend.editing
+            text: status.hint
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            color: status.muted
         }
         Label {
             visible: status.mode === ""

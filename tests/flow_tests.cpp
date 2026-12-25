@@ -1452,11 +1452,11 @@ private slots:
         w.key(Qt::Key_R);
         w.key(Qt::Key_S);
         QCOMPARE(w.mode(), QString());
-        // The window's Ctrl keys wait too.
+        // Ctrl+S finishes the field, then saves.
         w.key(Qt::Key_S, Qt::ControlModifier);
-        w.key(Qt::Key_Return);
         QCOMPARE(w.backend.get(cube).value("name").toString(), QString("Cubegxrs"));
-        QVERIFY(w.picker.asked.isEmpty());
+        QCOMPARE(w.picker.asked, QStringList{"save"});
+        w.picker.dismiss();
         QCOMPARE(w.backend.count(), 1);
         QCOMPARE(undoSteps(w.backend), 2);
 

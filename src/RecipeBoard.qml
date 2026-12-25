@@ -16,6 +16,33 @@ FocusScope {
     // The window's single keys wait while the board has the keyboard.
     readonly property bool holdsKeys: true
     property bool open: false
+    // As high as was last asked for, 0 for as high as it comes by itself; and
+    // what the line along its top is dragged to, once it is let go.
+    property int keptHeight: 0
+    property int draggedHeight: 0
+    readonly property int wantedHeight: draggedHeight > 0 ? draggedHeight : keptHeight
+    signal heightChosen(int chosen)
+    // Without room for the nodes and the fields side by side they take turns:
+    // Return or a click on a node shows its fields, Escape the nodes again.
+    readonly property bool narrow: width < 520
+    property bool paged: false
+    readonly property bool onFields: narrow && paged && any
+    onOnFieldsChanged: if (!onFields && open && (sheet.focused === null || inSheet(sheet.focused))) canvas.forceActiveFocus()
+    function inSheet(item) {
+        for (let up = item; up; up = up.parent)
+            if (up === sheet)
+                return true
+        return false
+    }
+    function toFields() {
+        paged = true
+        if (narrow)
+            backButton.forceActiveFocus()
+    }
+    function toNodes() {
+        paged = false
+        canvas.forceActiveFocus()
+    }
     // Which of the object's modifiers was asked for.
     property int wanted: 0
     readonly property var modifiers: backend.selected.modifiers || []
@@ -63,6 +90,7 @@ FocusScope {
         wanted = at
         chosen = ""
         trouble = ""
+        paged = false
         open = true
         zoomed = false
         canvas.forceActiveFocus()
@@ -138,8 +166,31 @@ FocusScope {
         Rectangle {
             width: parent.width
             height: 1
-            color: theme.colors.selection
+            color: grip.pressed || grip.containsMouse ? theme.accent : theme.colors.selection
         }
+    }
+    MouseArea {
+        id: grip
+        objectName: "recipeBoardGrip"
+        width: parent.width
+        height: 8
+        y: -2
+        z: 1
+        hoverEnabled: true
+        cursorShape: Qt.SplitVCursor
+        property real from
+        property int was
+        onPressed: event => { from = mapToItem(null, 0, event.y).y; was = board.height }
+        onPositionChanged: event => { if (pressed) board.draggedHeight = Math.max(1, was + from - mapToItem(null, 0, event.y).y) }
+        onReleased: board.settle()
+        onCanceled: board.draggedHeight = 0
+        // Back to as high as it comes by itself.
+        onDoubleClicked: { board.draggedHeight = 0; board.heightChosen(0) }
+    }
+    function settle() {
+        if (draggedHeight > 0)
+            heightChosen(height)
+        draggedHeight = 0
     }
 
     ColumnLayout {
@@ -150,12 +201,23 @@ FocusScope {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
+            PanelButton {
+                id: backButton
+                objectName: "recipeBoardBack"
+                keyHome: canvas
+                visible: board.onFields
+                text: "‹ " + qsTr("Nodes")
+                onActivated: board.toNodes()
+                Keys.onEscapePressed: board.toNodes()
+            }
             Label {
                 objectName: "recipeBoardName"
                 text: board.any ? board.graph.name : qsTr("The selected object wears no recipe")
                 font.bold: true
                 elide: Text.ElideRight
-                Layout.maximumWidth: 260
+                Layout.maximumWidth: board.narrow ? 120 : 260
+                Layout.minimumWidth: 40
+                Layout.fillWidth: board.narrow
             }
             Label {
                 objectName: "recipeBoardTrouble"
@@ -172,8 +234,10 @@ FocusScope {
                 id: addButton
                 objectName: "recipeBoardAdd"
                 keyHome: canvas
+                visible: !board.onFields
                 enabled: board.any
-                text: qsTr("Add a node")
+                text: board.narrow ? "+" : qsTr("Add a node")
+                Accessible.name: qsTr("Add a node")
                 onActivated: kindMenu.popup(addButton, 0, addButton.height)
                 Menu {
                     id: kindMenu
@@ -202,8 +266,13 @@ FocusScope {
                 keyHome: canvas
                 enabled: board.any
                 text: qsTr("Inputs")
-                on: board.any && !board.node
-                onActivated: board.chosen = ""
+                visible: !board.onFields
+                on: board.any && !board.node && !board.narrow
+                onActivated: {
+                    board.chosen = ""
+                    if (board.narrow)
+                        board.toFields()
+                }
             }
             PanelButton {
                 objectName: "recipeBoardClose"
@@ -224,6 +293,7 @@ FocusScope {
                 objectName: "recipeBoardCanvas"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: !board.onFields
                 focus: true
                 clip: true
                 activeFocusOnTab: true
@@ -241,12 +311,19 @@ FocusScope {
 
                 Keys.onLeftPressed: board.step(-1, 0)
                 Keys.onRightPressed: board.step(1, 0)
-                Keys.onUpPressed: board.step(0, -1)
-                Keys.onDownPressed: board.step(0, 1)
+                Keys.onUpPressed: event => { event.accepted = event.modifiers === Qt.NoModifier; if (event.accepted) board.step(0, -1) }
+                Keys.onDownPressed: event => { event.accepted = event.modifiers === Qt.NoModifier; if (event.accepted) board.step(0, 1) }
                 Keys.onDeletePressed: if (board.node) board.change({"do": "remove", "node": board.chosen})
                 Keys.onEscapePressed: board.chosen !== "" ? board.chosen = "" : board.close()
                 Keys.onPressed: event => {
-                    if (event.key === Qt.Key_A && event.modifiers === Qt.NoModifier) {
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && board.narrow && board.any) {
+                        board.toFields()
+                        event.accepted = true
+                    } else if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && event.modifiers === Qt.ControlModifier) {
+                        board.draggedHeight = board.height + (event.key === Qt.Key_Up ? 24 : -24)
+                        board.settle()
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_A && event.modifiers === Qt.NoModifier) {
                         kindMenu.popup(addButton, 0, addButton.height)
                         event.accepted = true
                     } else if (event.key === Qt.Key_Backspace && board.node) {
@@ -369,6 +446,8 @@ FocusScope {
                                 onTapped: {
                                     canvas.forceActiveFocus()
                                     board.chosen = card.modelData.input ? "" : card.modelData.name
+                                    if (board.narrow)
+                                        board.toFields()
                                 }
                             }
                         }
@@ -377,6 +456,7 @@ FocusScope {
             }
 
             Rectangle {
+                visible: !board.narrow
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
                 color: theme.colors.selection
@@ -397,8 +477,9 @@ FocusScope {
                     contentY = Math.max(0, Math.min(contentHeight - height, top - 8, Math.max(contentY, top + focused.height + 8 - height)))
                 }
                 Layout.preferredWidth: 288
+                Layout.fillWidth: board.narrow
                 Layout.fillHeight: true
-                visible: board.any
+                visible: board.any && (!board.narrow || board.onFields)
                 clip: true
                 contentWidth: width
                 contentHeight: pages.implicitHeight
@@ -412,13 +493,13 @@ FocusScope {
                         Layout.fillWidth: true
                         visible: board.node !== null
                         board: board
-                        keyHome: canvas
+                        keyHome: board.onFields ? backButton : canvas
                     }
                     RecipeInputSheet {
                         Layout.fillWidth: true
                         visible: board.node === null
                         board: board
-                        keyHome: canvas
+                        keyHome: board.onFields ? backButton : canvas
                     }
                 }
             }

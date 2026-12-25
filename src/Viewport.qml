@@ -83,6 +83,11 @@ Item {
     // The transform being dragged out: "", "grab", "rotate", or "scale", and
     // the axis it is locked to: "", "x", "y", or "z".
     readonly property string mode: tool.mode
+    // For the toolbar, whose buttons run what these keys run.
+    readonly property alias editKey: editShortcut
+    readonly property alias grabKey: grabShortcut
+    readonly property alias rotateKey: rotateShortcut
+    readonly property alias scaleKey: scaleShortcut
     readonly property string axis: tool.axis
     readonly property string typed: tool.typed
     readonly property real shapeAmount: tool.amount
@@ -235,14 +240,14 @@ Item {
     // Tab enters and leaves edit mode for the selected object. It is on
     // whenever the keyboard is free, doing nothing with nothing selected,
     // so it never falls through to moving the focus.
-    Shortcut { sequence: "Tab"; enabled: viewport.free; onActivated: viewport.toggleEditing() }
+    Shortcut { id: editShortcut; sequence: "Tab"; enabled: viewport.free; onActivated: viewport.toggleEditing() }
     // Shift+Tab, which arrives as Backtab, does the same rather than move
     // the focus into the properties out of the blue.
     Shortcut { sequences: ["Shift+Tab", "Backtab"]; enabled: viewport.free; onActivated: viewport.toggleEditing() }
 
-    Shortcut { sequence: "G"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
-    Shortcut { sequence: "R"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
-    Shortcut { sequence: "S"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
+    Shortcut { id: grabShortcut; sequence: "G"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("grab") }
+    Shortcut { id: rotateShortcut; sequence: "R"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("rotate") }
+    Shortcut { id: scaleShortcut; sequence: "S"; enabled: viewport.keysEnabled && !viewport.boxing && backend.selectedId >= 0; onActivated: viewport.begin("scale") }
     Shortcut { sequence: "X"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("x") }
     Shortcut { sequence: "Y"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("y") }
     Shortcut { sequence: "Z"; enabled: viewport.keysEnabled && tool.mode !== ""; onActivated: tool.toggleAxis("z") }

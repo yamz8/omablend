@@ -26,6 +26,24 @@ Item {
     // The selected keys' ease when they share one ("smooth", "through" and so
     // on), lighting its button; "" when they differ or none is chosen.
     property string ease: ""
+    // What each is called, and, for the status line, the one pointed at or
+    // the selected keys' own: eight small curves say little by themselves.
+    readonly property var eases: [
+        { ease: "constant", tip: qsTr("Constant") },
+        { ease: "linear", tip: qsTr("Linear") },
+        { ease: "smooth", tip: qsTr("Smooth") },
+        { ease: "through", tip: qsTr("Through, without stopping at the key") },
+        { ease: "easeIn", tip: qsTr("Slow start") },
+        { ease: "easeOut", tip: qsTr("Slow end") },
+        { ease: "overshoot", tip: qsTr("Overshoot") },
+        { ease: "bounce", tip: qsTr("Bounce") }
+    ]
+    property string easePointed: ""
+    readonly property string easeHint: {
+        const shown = easePointed !== "" ? easePointed : hasSelectedKeys ? ease : ""
+        const found = eases.find(one => one.ease === shown)
+        return found ? qsTr("Between keys: %1").arg(found.tip) : ""
+    }
     // Where the keyboard goes when a field or a button is done with it.
     property Item keyHome
 
@@ -379,16 +397,8 @@ Item {
             RowLayout {
                 spacing: 2
                 Repeater {
-                    model: [
-                        { ease: "constant", tip: qsTr("Constant") },
-                        { ease: "linear", tip: qsTr("Linear") },
-                        { ease: "smooth", tip: qsTr("Smooth") },
-                        { ease: "through", tip: qsTr("Through, without stopping at the key") },
-                        { ease: "easeIn", tip: qsTr("Slow start") },
-                        { ease: "easeOut", tip: qsTr("Slow end") },
-                        { ease: "overshoot", tip: qsTr("Overshoot") },
-                        { ease: "bounce", tip: qsTr("Bounce") }
-                    ]
+                    id: easeButtons
+                    model: timeline.eases
                     delegate: IconButton {
                         required property var modelData
                         objectName: "timelineEase-" + modelData.ease
@@ -398,6 +408,8 @@ Item {
                         enabled: timeline.hasSelectedKeys
                         on: timeline.hasSelectedKeys && timeline.ease === modelData.ease
                         onClicked: timeline.easeRequested(modelData.ease)
+                        onHoveredChanged: timeline.easePointed = hovered ? modelData.ease
+                            : timeline.easePointed === modelData.ease ? "" : timeline.easePointed
                     }
                 }
             }

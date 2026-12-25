@@ -21,6 +21,9 @@
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="KeyMarker.qml">KeyMarker.qml</file>
         <file alias="KindMark.qml">KindMark.qml</file>
+        <file alias="MainMenu.qml">MainMenu.qml</file>
+        <file alias="ToolMark.qml">ToolMark.qml</file>
+        <file alias="ViewToolbar.qml">ViewToolbar.qml</file>
         <file alias="MaterialSection.qml">MaterialSection.qml</file>
         <file alias="ModifierSection.qml">ModifierSection.qml</file>
         <file alias="TextureSection.qml">TextureSection.qml</file>
