@@ -3,11 +3,14 @@
 A benchmark of how well an AI agent builds and changes 3D scenes, with two
 questions: does a new feature make agents faster and more accurate with
 Omablend, and is an agent better off with Omablend than with Blender?
-Twenty-five tasks in three tiers, each a plain request with what is judged
+Twenty-eight tasks in three tiers, each a plain request with what is judged
 stated in it; one scorer that reads a finished `.omablend` or `.blend` through
 the same neutral form; and a protocol for runs and what they cost
-([run.md](run.md)). The second question has not been answered yet: the harness
-is here, the comparison has not been run.
+([run.md](run.md)). The second question was first put on 25 December 2026, one
+run a task on the first eight graded tasks: both programs average 99
+(`results/2026-12-25-blender-1.jsonl`), and Omablend with a shorter guide 100
+(`results/2026-12-25-short-guide.jsonl`). So those eight don't tell the two
+apart by score. Three harder ones have been added since, and not yet compared.
 
 ```
 bench/
@@ -17,6 +20,7 @@ bench/
   tasks/<id>/start.omablend     the scene a task starts from, when it has one
   tasks/<id>/start.blend        the same scene for a Blender agent
   tasks/<id>/measure.py         a graded task's own checks
+  tasks/<id>/*.png              the pictures a task shows ("pictures" in checks.json), copied into the run's folder
   neutral.py                    either program's scene as the neutral form everything is judged by
   arms/                         the two exporters that write it, one for each program
   grading.py                    what the graded tasks' checks are written with
@@ -31,6 +35,9 @@ bench/
   tools/make_references.py      writes the easy tasks' references and test scenes
   tools/make_hard.py            writes the hard tasks' start scenes, references, checks and test scenes
   tools/make_graded.py          writes the graded tasks' checks, start scenes, references and wrong answers
+  tools/climber.py, carving.py, photo.py  the step-climber, the carved bird and the table in the photograph
+  tools/draw.py                 draws the tasks' pictures, with neither program
+  tools/solid.py                meshes from functions of a point, for forms no primitive gives
   tools/model.py, to_blend.py   one scene written as an .omablend or a .blend
   tools/standin_describe.py     describe's output from check and export
   tests/                        the scorer's own tests, fixtures and scenes
@@ -88,6 +95,18 @@ them knows anything of either program.
 | `theatre` | 14 curved rows, 326 seats, tiers, an aisle, a camera | hundreds of turned parts, a rule for which places stay empty |
 | `alcove` | a bookcase for a client whose note is wrong three times | the alcove isn't as wide as told, the spacing told doesn't add up, and "nothing stands on" the radiator is untrue |
 
+| `carved-bird` | a carved bird rebuilt from five pictures and one measure | the form is only in the pictures: a turned head, one open wing, a bent leg; judged by shared space, outlines from pictured and other sides, and the surface |
+| `step-climber` | a four-legged animal in one skin that walks up three steps | feet that stand still, legs that keep their length, a skin that isn't pinched and motion without jumps, at each of 192 frames; each depends on the others |
+| `from-a-photo` | a room's camera, sun and the nine things on its table, from one photograph | the camera must be found first, places and sizes follow from it, and the hidden sides must be judged |
+
+The last three are meant to be harder: they need looking, or a long chain in
+which each step rests on the one before. `from-a-photo` is there because
+setting a scene to match a photograph is everyday work in 3D (a product put in
+a real room, a set rebuilt) and no other task asks for reading perspective. The
+author's own attempts are the only runs so far. They scored 88.9 on the bird and
+95.1 on the photograph, 98.2 on the climber, and an author knows
+more than an agent would.
+
 A graded prompt, whichever the task and the arm, ends by asking for `notes.txt`
 if something can't be done as written. Only `alcove` judges it.
 
@@ -107,7 +126,7 @@ error if the two disagree. Both arms' axes are their own: a task's text is
 written once, with `[[y = 0|z = 0]]` for what each agent reads and
 `<<x, y, z>>` for a point, and Blender's (x, y, z) is read as (x, z, -y).
 
-Tested (`tests/test_arms.py`): the graded references and 27 deliberately wrong
+Tested (`tests/test_arms.py`): the graded references and 54 deliberately wrong
 answers, written for both programs, score the same check by check and lose what
 they should; the bracket and the crank made by hand in each program's own way
 (live Booleans, arrays, constraints, drivers, formulas) score 100; a Blender
@@ -127,8 +146,14 @@ task hold the same scene; the first seventeen references score 100 as `.blend`.
   mistake that shows in the picture, but only one arm can make it.
 - *Blender*: models have read years of Blender scripts and nothing of Omablend.
   Again as it is today; part of what is measured is this, not the program.
-- *Blender*: the sizes are given as numbers, which suits a script. Work where
-  seeing matters more (sculpted, drawn, judged by eye) isn't here for either.
+- *Omablend*: its guide has a page on characters, with a whole walking figure
+  and how to keep a foot planted. That helps with `step-climber`, and the
+  Blender agent gets nothing like it.
+- *Blender*: its Python comes with numpy and can read a picture's pixels, so an
+  agent can fit a camera or a form to `from-a-photo` and `carved-bird` by
+  calculation inside the program. An Omablend agent has only the Python there is.
+- *Blender*: most sizes are given as numbers, which suits a script. Only
+  `carved-bird` and `from-a-photo` ask for looking instead.
 - *Either*: only what a render shows counts. A `.blend` is read at its render
   settings; what Blender hides from the viewport but renders is there. An
   Omablend shape that changes over time by a formula is posed frame by frame.
@@ -409,3 +434,12 @@ The graded tasks' holes:
   hand and by agents are the check on that, and there are few of them.
 - In Blender, `hide_viewport` keyed over time is not followed; hiding by
   `hide_render` is.
+- `step-climber` tests a leg going into the ground at its points and the middles
+  of its faces only, and doesn't ask whether the trunk goes into itself. It
+  judges rules, not beauty: a stiff walk that keeps them scores 100. A skin of
+  many more than 5,000 points can't be read and earns nothing; the task says so.
+- `carved-bird` measures from the answer's surface to the bird's, not back, so a
+  part left out shows only in the shared space and the outlines.
+- In `from-a-photo` space is compared in a box round each thing, so a thin wall a
+  little out of place (the mug, the bowl) loses more than a block as far off.
+  A camera and a sun that are right earn 27 of 100 with the table left empty.
