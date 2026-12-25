@@ -469,7 +469,8 @@ def smooth(work):
 
 
 def together(work):
-    """What the frames earn that keep every rule at once: a walk is no better than its worst fault."""
+    """The share of the frames that keep every rule at once. A near miss earns nothing here, as it has its share of
+    each rule's own check already."""
     if nothing(work):
         return 0.0, nothing(work)
     fs, credit = frames(work), {}
@@ -479,4 +480,4 @@ def together(work):
         for f, c in work.memory["credit"].items():
             credit[f] = min(credit.get(f, 1.0), c)
     whole = sum(c > 0.999 for c in credit.values())
-    return mean(credit[f] for f in fs) * walked(work) / len(animal(work).pieces), "every rule is kept at %d of %d frames" % (whole, len(fs))
+    return whole / len(fs) * walked(work) / len(animal(work).pieces), "every rule is kept at %d of %d frames" % (whole, len(fs))
