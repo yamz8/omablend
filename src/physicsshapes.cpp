@@ -80,6 +80,19 @@ void Tree::build(const std::vector<Box> &boxes) {
     split(split, 0, int(boxes.size()));
 }
 
+void Tree::refit(const std::vector<Box> &boxes) {
+    m_boxes = boxes;
+    // What a node holds comes after it.
+    for (size_t at = m_nodes.size(); at-- > 0;) {
+        Node &node = m_nodes[at];
+        node.box = {};
+        for (int i = node.first; i < node.first + node.count; ++i)
+            node.box.add(m_boxes[size_t(m_order[size_t(i)])]);
+        if (!node.count)
+            node.box.add(m_nodes[at + 1].box), node.box.add(m_nodes[size_t(node.next)].box);
+    }
+}
+
 Convex ball(const Vec &centre, double radius) {
     Convex made;
     made.kind = Convex::Ball;
