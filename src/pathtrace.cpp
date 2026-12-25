@@ -891,20 +891,21 @@ private:
 
     // The lamp as it is at a time: itself where it stands still, or put in
     // moved.
-    const Lamp &lampAt(const Lamp &lamp, float time, Lamp *moved) const {
-        if (lamp.steps == 0)
-            return lamp;
+    const Lamp &lampAt(const Lamp &lamp, float time, std::optional<Lamp> *moved) const {
+        return lamp.steps == 0 ? lamp : moved->emplace(movedLamp(lamp, time));
+    }
+    Lamp movedLamp(const Lamp &lamp, float time) const {
         const Between now(time, lamp.steps);
         const Lamp::Step &a = m_lampSteps[lamp.firstStep + now.step], &b = m_lampSteps[lamp.firstStep + now.step + 1];
-        *moved = lamp;
-        moved->place = mix(a.place, b.place, now.on);
-        moved->toward = unit(mix(a.toward, b.toward, now.on));
+        Lamp moved = lamp;
+        moved.place = mix(a.place, b.place, now.on);
+        moved.toward = unit(mix(a.toward, b.toward, now.on));
         if (lamp.panel) {
             // As large as ever, so that its light is.
-            moved->across = unit(mix(a.across, b.across, now.on)) * length(a.across);
-            moved->upward = unit(mix(a.upward, b.upward, now.on)) * length(a.upward);
+            moved.across = unit(mix(a.across, b.across, now.on)) * length(a.across);
+            moved.upward = unit(mix(a.upward, b.upward, now.on)) * length(a.upward);
         }
-        return *moved;
+        return moved;
     }
 
     int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object); }
@@ -1446,7 +1447,7 @@ private:
     // what is in front of it too, as direct() has it.
     V3 panelsAlong(V3 origin, V3 way, float time, float distance, float travelled, float density) const {
         V3 sum;
-        Lamp moved;
+        std::optional<Lamp> moved;
         for (const Lamp &one : m_lamps) {
             const Lamp &lamp = lampAt(one, time, &moved);
             const float leaning = lamp.panel ? -dot(way, lamp.toward) : 0;
@@ -1469,7 +1470,7 @@ private:
     template <typename Kind>
     V3 lampLight(const Lamp &one, const Hit &hit, const Frame &frame, const Kind &surface, V3 v, bool throughGlass,
                  Sampler::Pair u) const {
-        Lamp moved;
+        std::optional<Lamp> moved;
         const Lamp &lamp = lampAt(one, hit.time, &moved);
         if (lamp.panel)
             return panelLight(lamp, hit, frame, surface, v, throughGlass, u);
@@ -1581,7 +1582,7 @@ private:
         V3 sum = m_around->table.dark() ? V3{} : m_around->table.at(way) * byChance(density, m_around->table.density(way));
         // Bent through glass, a sun is so small it would only leave specks.
         if (density >= 0) {
-            Lamp moved;
+            std::optional<Lamp> moved;
             for (const Lamp &lamp : m_lamps)
                 if (lamp.sun && dot(way, lampAt(lamp, time, &moved).toward) >= sunCos)
                     sum += lamp.light * (pi / sunSolidAngle * trust(density, 1 / sunSolidAngle));
