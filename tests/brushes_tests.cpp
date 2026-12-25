@@ -133,6 +133,16 @@ struct Bench : Flow {
             QTest::mouseRelease(window, Qt::LeftButton, modifiers, at(places.last()));
     }
 };
+void keep(Flow &w, const QString &name) {
+    QTest::qWait(400);
+    const auto grab = w.window->contentItem()->grabToImage();
+    QVERIFY(QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+    // What is behind the items is the window's, not theirs.
+    QImage picture(grab->image().size(), QImage::Format_RGB32);
+    picture.fill(w.theme.property("background").value<QColor>());
+    QPainter(&picture).drawImage(0, 0, grab->image());
+    picture.save(s_out + "/" + name + ".png");
+}
 const QVector<QVector3D> across{{-0.4f, 0.1f, 0.9f}, {0.1f, 0.3f, 0.95f}, {0.4f, -0.1f, 0.9f}};
 } // namespace
 
@@ -528,6 +538,285 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // Of an object with shapes, strokes go into the one chosen, all of which then
+    // shows, or into the mesh itself, which takes its shapes along.
+    void strokesGoIntoTheShapeChosen() {
+        Bench w;
+        QVERIFY(w.open());
+        w.key(Qt::Key_Tab);
+        const char *shapes = "[{'op': 'sculpt', 'object': 0, 'shape': 'smile', 'strokes': [{'brush': 'draw', 'at': ['front', 0.5, 0.3], 'radius': 0.3, 'amount': 0.2}]},"
+                             "{'op': 'sculpt', 'object': 0, 'shape': 'frown', 'strokes': [{'brush': 'draw', 'at': ['front', -0.5, 0.3], 'radius': 0.3, 'amount': -0.2}]},"
+                             "{'op': 'shape', 'object': 0, 'name': 'frown', 'weight': 1}]";
+        QCOMPARE(run(w.backend, QByteArray(shapes)), QString());
+        w.backend.select(w.id);
+        const auto drawn = [&] { return w.backend.data(w.backend.index(0), Backend::MeshRole).value<PolyMesh>().vertices; };
+        const PolyMesh before = w.mesh();
+        const auto all = [&](int which) { return shapedBy(w.mesh(), {which == 0 ? 1.0f : 0.0f, which == 1 ? 1.0f : 0.0f}).vertices; };
+        QVERIFY(drawn() == all(1));
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        auto *choice = w.item("sculptShape");
+        QTRY_VERIFY(choice->isVisible());
+        QCOMPARE(choice->property("currentIndex").toInt(), 0);
+        QVERIFY(drawn() == before.vertices);
+        const int steps = undoSteps(w.backend);
+        w.backend.setSculpting(true);
+
+        // Into the mesh: the shapes are as they were.
+        w.drag(across);
+        QVERIFY(w.mesh().vertices != before.vertices);
+        QVERIFY(w.mesh().shapes == before.shapes);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.mesh() == before);
+
+        // Chosen in the panel, by the keyboard as a person can.
+        choice->forceActiveFocus();
+        w.key(Qt::Key_Down);
+        QTRY_COMPARE(w.backend.sculptShape(), QString("smile"));
+        QVERIFY(drawn() == all(0));
+        w.viewport()->forceActiveFocus();
+        QTRY_VERIFY(w.text("sculptNote_shapes").contains("smile"));
+        if (!s_out.isEmpty() && s_draws) {
+            QTest::mouseMove(w.window, w.at({0.5f, 0.3f, 0.85f}));
+            keep(w, "12-into-a-shape-before");
+        }
+        w.drag(across);
+        const PolyMesh after = w.mesh();
+        QVERIFY(after.vertices == before.vertices);
+        QVERIFY(after.shapes[1] == before.shapes[1]);
+        QVERIFY(after.shapes[0] != before.shapes[0]);
+        QVERIFY(shapesFit(after));
+        QVERIFY(drawn() == all(0));
+        if (!s_out.isEmpty() && s_draws)
+            keep(w, "13-into-a-shape");
+        const QJsonObject first = w.tool->lastStroke();
+        // And another on top, from where the first left off.
+        w.key(Qt::Key_I);
+        w.drag({{0, -0.3f, 0.95f}, {0.3f, -0.3f, 0.9f}});
+
+        Backend other;
+        addBall(other, 60);
+        QCOMPARE(run(other, QByteArray(shapes)), QString());
+        for (const QJsonObject &stroke : {first, w.tool->lastStroke()})
+            QCOMPARE(run(other, QJsonArray{QJsonObject{{"op", "sculpt"}, {"object", 0}, {"shape", "smile"}, {"strokes", QJsonArray{stroke}}}}), QString());
+        const auto made = shapedBy(other.storedObjects()[0].mesh, {1, 0}).vertices, here = all(0);
+        for (qsizetype i = 0; i < made.size(); ++i)
+            QVERIFY2((made[i] - here[i]).length() < 1e-5f, qPrintable(QString::number(i)));
+
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.mesh() == after);
+        w.key(Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(w.mesh() == before);
+        QCOMPARE(w.backend.sculptShape(), QString("smile"));
+        QVERIFY(drawn() == all(0));
+        w.key(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(w.mesh() == after);
+
+        // A mask there leaves the shapes alone, on and off.
+        w.key(Qt::Key_M);
+        w.drag(across);
+        QVERIFY(w.tool->masked());
+        w.tool->clearMask();
+        QVERIFY(w.mesh().shapes == after.shapes && maskOf(w.mesh()).isEmpty());
+
+        // The shape taken away, it is the mesh itself again.
+        QVERIFY(w.backend.removeShape(w.id, "smile"));
+        QCOMPARE(w.backend.sculptShape(), QString());
+        QVERIFY(drawn() == before.vertices);
+        w.key(Qt::Key_Tab);
+        QVERIFY(drawn() == shapedBy(w.mesh(), {1}).vertices);
+        for (int i = 0; i < 4; ++i)
+            w.backend.undo();
+        QCOMPARE(undoSteps(w.backend), steps);
+        QVERIFY(w.clean());
+    }
+
+    // Under the brushes it is what they work on at every frame, and out of the
+    // mode it is what the frame says, in the window and for a render alike.
+    void theTimelineAndTheBrushesAgree() {
+        Bench w;
+        QVERIFY(w.open(30));
+        w.key(Qt::Key_Tab);
+        QCOMPARE(run(w.backend, "[{'op': 'sculpt', 'object': 0, 'shape': 'up', 'strokes': [{'brush': 'draw', 'at': ['front', 0, 0], 'radius': 0.5, 'amount': 0.3}]},"
+                                "{'op': 'key', 'object': 0, 'channel': 'shape.up', 'keys': [{'frame': 1, 'value': 0, 'ease': 'linear'}, {'frame': 11, 'value': 1}]}]"), QString());
+        w.backend.select(w.id);
+        const auto drawn = [&] { return w.backend.data(w.backend.index(0), Backend::MeshRole).value<PolyMesh>().vertices; };
+        w.backend.setCurrentFrame(6);
+        const auto half = shapedBy(w.mesh(), {0.5f}).vertices;
+        QVERIFY(drawn() == half);
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        for (const QString &into : {QString(), QString("up")}) {
+            w.backend.setSculptShape(into);
+            for (int frame : {1, 6, 11}) {
+                w.backend.setCurrentFrame(frame);
+                QVERIFY(drawn() == shapedBy(w.mesh(), {into.isEmpty() ? 0.0f : 1.0f}).vertices);
+                w.tool->bringUpToDate();
+                // What the brush is on is what is drawn.
+                for (int i : {0, 100, 700})
+                    QCOMPARE(w.tool->placeOf(i), drawn()[i]);
+            }
+        }
+        w.backend.setCurrentFrame(6);
+        w.drag(across);
+        w.key(Qt::Key_Tab);
+        QVERIFY(drawn() != half);
+        for (int frame : {1, 6, 11}) {
+            w.backend.setCurrentFrame(frame);
+            QVERIFY(drawn() == evaluatedMesh(w.backend.shownAt(frame)[0]).vertices);
+        }
+        QVERIFY(w.clean());
+    }
+
+    // The points are others, and the shapes come over to them as they do for
+    // `omablend edit`, which the panel says beforehand.
+    void remeshAndSimplifyTakeTheShapesAlong() {
+        Bench w;
+        QVERIFY(w.open(30));
+        w.key(Qt::Key_Tab);
+        const char *shape = "[{'op': 'sculpt', 'object': 0, 'shape': 'up', 'strokes': [{'brush': 'draw', 'at': ['front', 0, 0], 'radius': 0.5, 'amount': 0.3}]}]";
+        QCOMPARE(run(w.backend, QByteArray(shape)), QString());
+        w.backend.select(w.id);
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        w.backend.setSculptShape("up");
+        QTRY_VERIFY(w.text("sculptNote_shapes").contains("Remesh"));
+        Backend other;
+        addBall(other, 30);
+        QCOMPARE(run(other, QByteArray(shape)), QString());
+        for (const bool fewer : {false, true}) {
+            QCOMPARE(fewer ? w.tool->simplify(900) : w.tool->remesh(0.08), QString());
+            QCOMPARE(run(other, fewer ? "[{'op': 'simplify', 'object': 0, 'faces': 900}]" : "[{'op': 'remesh', 'object': 0, 'size': 0.08}]"), QString());
+            QVERIFY(w.mesh() == other.storedObjects()[0].mesh);
+            QCOMPARE(w.mesh().shapes.size(), 1);
+            QVERIFY(shapesFit(w.mesh()));
+            QVERIFY(movedBy(w.mesh().shapes[0]) > 5);
+            QCOMPARE(w.backend.sculptShape(), QString("up"));
+        }
+        const PolyMesh before = w.mesh();
+        w.tool->setSize(120); // Its faces are larger now than the usual brush.
+        w.drag(across);
+        QVERIFY(w.mesh().vertices == before.vertices && w.mesh().shapes != before.shapes);
+        QVERIFY(w.clean());
+    }
+
+    // A curve is a plain mesh after its first stroke, and one step takes it back.
+    // So are words, whose faces may be too large for a brush until a remesh.
+    void curvesAndWordsBecomeMeshes() {
+        Bench w;
+        QVERIFY(w.open());
+        w.key(Qt::Key_Tab);
+        w.backend.removeSelected();
+        w.id = w.backend.add("curve", {0, 0, 0});
+        QVERIFY(w.mesh().curve);
+        const PolyMesh curve = w.mesh();
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        QTRY_VERIFY(w.item("sculptNote_curve"));
+        const auto middleOf = [&] {
+            QVector3D sum;
+            for (const QVector3D &v : w.mesh().vertices)
+                sum += v;
+            return stored(w.backend, w.id).position + sum / float(w.mesh().vertices.size());
+        };
+        // On the tube, which lies along a bend: the point of it nearest the eye.
+        const auto front = [&] {
+            const auto &vertices = w.mesh().vertices;
+            const QVector3D eye = w.orbit()->position(), at = stored(w.backend, w.id).position;
+            return at + *std::min_element(vertices.cbegin(), vertices.cend(), [&](const QVector3D &a, const QVector3D &b) { return (at + a - eye).lengthSquared() < (at + b - eye).lengthSquared(); });
+        };
+        w.tool->setSize(150);
+        w.drag({front(), front()});
+        if (!w.mesh().curve) {
+            QVERIFY(w.mesh().vertices != curve.vertices);
+            w.key(Qt::Key_Z, Qt::ControlModifier);
+        } else {
+            QFAIL("the stroke did nothing to the curve");
+        }
+        QVERIFY(w.mesh() == curve);
+        QTRY_VERIFY(w.item("sculptNote_curve"));
+
+        w.key(Qt::Key_Tab);
+        w.backend.removeSelected();
+        w.id = w.backend.add("text", {0, 0, 0});
+        const PolyMesh words = w.mesh();
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        w.tool->setSize(20);
+        w.orbit()->setTarget(middleOf());
+        w.orbit()->setDistance(3);
+        // A place well on a letter: with the surface a little to each side too.
+        QVector3D spot;
+        bool found = false;
+        const QVector3D middle = middleOf();
+        const auto on = [&](const QVector3D &place) {
+            w.tool->hover(w.orbit()->project(place));
+            w.tool->bringUpToDate();
+            return w.tool->onSurface();
+        };
+        for (int y = -20; y <= 20 && !found; ++y)
+            for (int x = -40; x <= 40 && !found; ++x) {
+                spot = middle + QVector3D(0.02f * float(x), 0.02f * float(y), 0);
+                found = on(spot) && on(spot + QVector3D(0.02f, 0, 0)) && on(spot - QVector3D(0.02f, 0, 0));
+            }
+        QVERIFY(found);
+        w.drag({spot, spot + QVector3D(0.01f, 0, 0)});
+        // By the font there is, the faces there are fine enough or too large.
+        if (w.mesh() == words) {
+            QVERIFY2(w.text("statusNotice").contains("remesh"), qPrintable(w.text("statusNotice")));
+        } else {
+            QVERIFY(!w.mesh().text && w.mesh().vertices != words.vertices);
+            w.key(Qt::Key_Z, Qt::ControlModifier);
+            QVERIFY(w.mesh() == words);
+        }
+        QCOMPARE(w.tool->remesh(0.02), QString());
+        QVERIFY(!w.mesh().text);
+        const PolyMesh plain = w.mesh();
+        w.drag({spot, spot + QVector3D(0.05f, 0, 0)});
+        QVERIFY(w.mesh() != plain);
+        QVERIFY(w.clean());
+    }
+
+    // Several materials, which the panel says are hidden, and are all there after.
+    void severalMaterials() {
+        Bench w;
+        QVERIFY(w.open(30));
+        w.key(Qt::Key_Tab);
+        QCOMPARE(run(w.backend, "[{'op': 'paint', 'object': 0, 'material': 'Red', 'color': '#ff0000', 'faces': [0, 1, 2, 3]}]"), QString());
+        w.backend.select(w.id);
+        const auto parts = stored(w.backend, w.id).parts;
+        QVERIFY(!parts.isEmpty());
+        QVERIFY(!w.backend.data(w.backend.index(0), Backend::PartsRole).toList().isEmpty());
+        w.key(Qt::Key_Tab, Qt::ControlModifier);
+        QTRY_VERIFY(w.item("sculptNote_parts"));
+        QVERIFY(w.backend.data(w.backend.index(0), Backend::PartsRole).toList().isEmpty());
+        const auto attributes = w.mesh().attributes;
+        w.drag(across);
+        QVERIFY(stored(w.backend, w.id).parts == parts && w.mesh().attributes == attributes);
+        w.key(Qt::Key_Tab);
+        QVERIFY(!w.backend.data(w.backend.index(0), Backend::PartsRole).toList().isEmpty());
+        QVERIFY(w.clean());
+    }
+
+    // Scaled to nothing there is no surface: it says why, in the panel and when
+    // a stroke is tried, and is as any other once it has a scale.
+    void anObjectScaledToNothingSaysWhy() {
+        Bench w;
+        QVERIFY(w.open());
+        QCOMPARE(run(w.backend, "[{'op': 'set', 'object': 0, 'scale': [1, 0, 1]}]"), QString());
+        w.backend.setSculpting(true);
+        QTRY_VERIFY(w.item("sculptNote_flat"));
+        const PolyMesh before = w.mesh();
+        w.drag({{0, 0, 0}, {0.1f, 0, 0}});
+        QVERIFY(w.mesh() == before);
+        QVERIFY2(w.text("statusNotice").contains("scale"), qPrintable(w.text("statusNotice")));
+        QCOMPARE(w.tool->remesh(0.1), QString("flat"));
+        QCOMPARE(run(w.backend, "[{'op': 'set', 'object': 0, 'scale': [1, 1, 1]}]"), QString());
+        w.backend.setSculpting(true);
+        w.orbit()->view("front");
+        w.orbit()->setTarget({});
+        w.orbit()->setDistance(4);
+        w.drag(across);
+        QVERIFY(w.mesh() != before);
+        QVERIFY(!w.item("sculptNote_flat"));
+        QVERIFY(w.clean());
+    }
+
     // Faces larger than the brush can't take its shape: it says so, and what to
     // do, and a remesh in the panel is that.
     void aCoarseMeshIsRemeshedInPlace() {
@@ -738,16 +1027,6 @@ private slots:
     void pictures() {
         if (s_out.isEmpty() || !s_draws)
             QSKIP("BRUSHES_OUT says where to leave them");
-        const auto keep = [](Flow &w, const QString &name) {
-            QTest::qWait(400);
-            const auto grab = w.window->contentItem()->grabToImage();
-            QVERIFY(QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
-            // What is behind the items is the window's, not theirs.
-            QImage picture(grab->image().size(), QImage::Format_RGB32);
-            picture.fill(w.theme.property("background").value<QColor>());
-            QPainter(&picture).drawImage(0, 0, grab->image());
-            picture.save(s_out + "/" + name + ".png");
-        };
         {
             Bench w;
             QVERIFY(w.open(200, {1280, 800}));

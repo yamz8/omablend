@@ -57,6 +57,8 @@ struct Changes {
 
 QJsonObject meshSize(const SceneObject &object) {
     QJsonObject size{{"vertices", int(object.mesh.vertices.size())}, {"faces", int(object.mesh.faces.size())}};
+    if (!object.mesh.shapes.isEmpty())
+        size.insert("shapes", int(object.mesh.shapes.size()));
     if (object.mesh.curve)
         size.insert("curvePoints", int(object.mesh.curve->points.size()));
     if (object.mesh.text)
@@ -171,7 +173,7 @@ QJsonArray animationChanges(const QVector<Track> &before, const QVector<Track> &
         all << Channel(c);
     for (const QVector<Track> *tracks : {&before, &after})
         for (const Track &track : *tracks)
-            if (track.channel == Channel::Number && !all.contains(track.of()))
+            if ((track.channel == Channel::Number || track.channel == Channel::Shape) && !all.contains(track.of()))
                 all << track.of();
     for (const Keyed &one : std::as_const(all)) {
         const Track none{one.channel, {}, one.number};
@@ -255,6 +257,8 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
         QMap<QString, QJsonValue> all;
         for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
             all.insert("numbers." + it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
+        for (auto it = rig.shapes.cbegin(); it != rig.shapes.cend(); ++it)
+            all.insert("shapes." + it.key(), it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text));
         for (const RigDrive &drive : rig.drives)
             all.insert("drives." + rigTargetName(drive.target), drive.text);
         return all;
@@ -264,7 +268,7 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     names.removeDuplicates();
     for (const QString &name : std::as_const(names))
         if (rigA.value(name, QJsonValue::Null) != rigB.value(name, QJsonValue::Null))
-            c.field(name.startsWith("numbers.") ? "changed the numbers of" : "changed the formulas of", name.toUtf8().constData(),
+            c.field(name.startsWith("numbers.") ? "changed the numbers of" : name.startsWith("shapes.") ? "changed the shapes of" : "changed the formulas of", name.toUtf8().constData(),
                     rigA.value(name, QJsonValue::Null), rigB.value(name, QJsonValue::Null));
     if (!(a.rig.follow == b.rig.follow))
         c.note("changed the path of");

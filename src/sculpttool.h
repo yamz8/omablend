@@ -56,7 +56,8 @@ class SculptTool : public QQuickItem {
     Q_PROPERTY(bool masked READ masked NOTIFY meshChanged)
     Q_PROPERTY(double usualSize READ usualSize NOTIFY meshChanged)
     // What a person should know of this object before sculpting it: "modifiers",
-    // "skin", "curve", "text", "parts", "texture".
+    // "skin", "curve", "text", "parts", "texture", "shapes"; or "flat", when its
+    // scale is 0 along an axis and there is nothing to sculpt.
     Q_PROPERTY(QStringList notes READ notes NOTIFY meshChanged)
 
 public:
@@ -115,7 +116,8 @@ public:
     Q_INVOKABLE void bringUpToDate();
 
     // The mesh made anew, each one step. They answer "" or why not: "open",
-    // "fine" (too many faces), "coarse", "few" (it has no more than that).
+    // "fine" (too many faces), "coarse", "few" (it has no more than that),
+    // "flat" (its scale leaves it no shape).
     Q_INVOKABLE QString remesh(double size);
     Q_INVOKABLE QString simplify(int faces);
     Q_INVOKABLE void clearMask();
@@ -135,7 +137,8 @@ signals:
     void stateChanged();
     void ringChanged();
     void meshChanged();
-    // "coarse": the points are farther apart than the brush is wide.
+    // "coarse": the points are farther apart than the brush is wide. "flat": the
+    // object's scale leaves it no shape.
     void refused(const QString &why);
     void shifted(const std::vector<int> &vertices);
 

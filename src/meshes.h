@@ -13,6 +13,7 @@
 #include "attribute.h"
 #include "curve.h"
 #include "facelist.h"
+#include "shapekeys.h"
 #include "text.h"
 
 // An object's own shape: welded vertices and polygon faces. Each face lists
@@ -26,6 +27,8 @@ struct PolyMesh {
     FaceList faces;
     // Named values kept with it (see attributes.h).
     QVector<Attribute> attributes;
+    // Other shapes its points can take (see shapekeys.h).
+    QVector<ShapeKey> shapes;
     // The curve it was made from (see curve.h), or none. What changes the
     // mesh in any other way than by its curve makes it a plain one.
     std::shared_ptr<const Curve> curve;
@@ -37,7 +40,7 @@ struct PolyMesh {
 
     bool isEmpty() const { return faces.isEmpty(); }
     bool operator==(const PolyMesh &other) const {
-        return vertices == other.vertices && faces == other.faces && attributes == other.attributes
+        return vertices == other.vertices && faces == other.faces && attributes == other.attributes && shapes == other.shapes
             && (curve == other.curve || (curve && other.curve && *curve == *other.curve))
             && (text == other.text || (text && other.text && *text == *other.text));
     }

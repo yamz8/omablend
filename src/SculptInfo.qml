@@ -38,6 +38,7 @@ ColumnLayout {
         trouble = why === "" ? ""
             : why === "fine" ? qsTr("That is too small: it would take too many faces.")
             : why === "coarse" ? qsTr("That is too large: the shape would be lost.")
+            : why === "flat" ? qsTr("Its scale is 0 along an axis, which leaves nothing to sculpt: give it a scale first")
             : why === "few" ? qsTr("It has no more faces than that.")
             : qsTr("It is an open sheet, and only a solid can be remeshed. Give it a thickness first.")
     }
@@ -140,6 +141,40 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
     }
 
+    // Where the strokes go, of an object that has shapes.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: into.shapes.length > 0
+        spacing: 6
+        Label {
+            Layout.preferredWidth: 76
+            text: qsTr("Sculpt")
+            elide: Text.ElideRight
+            font.pixelSize: 12
+        }
+        ComboBox {
+            id: into
+            objectName: "sculptShape"
+            readonly property var shapes: backend.sculpting && backend.selected.shapes ? backend.selected.shapes.map(shape => shape.name) : []
+            Layout.fillWidth: true
+            Layout.minimumWidth: 60
+            implicitHeight: 28
+            focusPolicy: Qt.TabFocus
+            font.pixelSize: 12
+            // The window reads this to keep its single keys off.
+            readonly property bool holdsKeys: true
+            model: [qsTr("The mesh itself")].concat(shapes)
+            currentIndex: backend.sculptShape === "" ? 0 : shapes.indexOf(backend.sculptShape) + 1
+            onActivated: index => {
+                backend.sculptShape = index > 0 ? shapes[index - 1] : ""
+                currentIndex = Qt.binding(() => backend.sculptShape === "" ? 0 : shapes.indexOf(backend.sculptShape) + 1)
+                info.keyHome.forceActiveFocus()
+            }
+            Keys.onEscapePressed: info.keyHome.forceActiveFocus()
+            Accessible.name: qsTr("Sculpt")
+        }
+    }
+
     Repeater {
         model: info.sculpt ? info.sculpt.notes : []
         delegate: Label {
@@ -155,6 +190,10 @@ ColumnLayout {
                 : modelData === "curve" ? qsTr("The first stroke makes a plain mesh of this curve.")
                 : modelData === "text" ? qsTr("The first stroke makes a plain mesh of these words.")
                 : modelData === "parts" ? qsTr("It is shown in its first material while you sculpt.")
+                : modelData === "shapes" ? (backend.sculptShape === "" ? qsTr("Its shapes are hidden: strokes change the mesh they all start from.")
+                    : qsTr("All of \"%1\" shows, and strokes go into it alone.").arg(backend.sculptShape))
+                    + " " + qsTr("Remesh and Simplify carry the shapes over to the new points.")
+                : modelData === "flat" ? qsTr("Its scale is 0 along an axis, which leaves nothing to sculpt: give it a scale first")
                 : qsTr("Its texture is hidden while you sculpt.")
         }
     }

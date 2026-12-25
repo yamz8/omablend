@@ -88,7 +88,7 @@ PolyMesh withoutUnusedVertices(const PolyMesh &mesh, QVector<int> *remap) {
     }
     out.faces = mesh.faces;
     out.faces.renumber([&](int vertex) { return renumber[vertex]; });
-    if (!mesh.attributes.isEmpty()) {
+    if (!mesh.attributes.isEmpty() || !mesh.shapes.isEmpty()) {
         Origins origins;
         for (int v = 0; v < renumber.size(); ++v)
             if (renumber[v] >= 0)

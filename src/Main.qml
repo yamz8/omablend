@@ -460,6 +460,7 @@ ApplicationWindow {
                             focus: true
                             onWordsWanted: properties.editText()
                             onRefused: mode => win.say(mode === "brush" ? qsTr("The faces here are too large for this brush: remesh to smaller ones, or make the brush larger")
+                                : mode === "flat" ? qsTr("Its scale is 0 along an axis, which leaves nothing to sculpt: give it a scale first")
                                 : mode === "inset" ? qsTr("Select faces with an edge around them to inset")
                                 : mode === "bevel" ? qsTr("Select edges between two faces to bevel")
                                 : mode === "extend" ? qsTr("Select an end of an open curve to extend it")

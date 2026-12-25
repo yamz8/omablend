@@ -47,8 +47,9 @@ QVector<RigNode> nodesOf(const Run &run) {
 // Whether a row knows every name a formula has, or why not. One that comes to no
 // number just now, as by a division by 0, still fits: what it is made of may
 // change. A name nothing has is a slip.
-bool namesFit(const QVector<RigNode> &nodes, int row, const Formula &formula, QString *why) {
-    QStringList wanted = formula.names(), known{"value", "frame"};
+bool namesFit(const QVector<RigNode> &nodes, int row, const Formula &formula, QString *why, const QStringList &also = {}) {
+    QStringList wanted = formula.names(), known = QStringList{"value", "frame"} + also;
+    wanted.removeIf([&](const QString &name) { return also.contains(name); });
     wanted.removeAll("value");
     wanted.removeAll("frame");
     for (qsizetype steps = 0; !wanted.isEmpty() && row >= 0 && steps <= nodes.size(); ++steps, row = nodes[row].parent) {
@@ -88,6 +89,19 @@ QString keyRefused(const SceneObject &object, const Keyed &keyed) {
         return found->text.isEmpty() ? QString()
                                      : QString("%1's %2 is a formula (%3), and has either that or keys: key a number it is made of, or put frame in it")
                                            .arg(nameOf(object), keyed.number, found->text);
+    }
+    if (channel == Channel::Shape) {
+        if (!object.hasMesh())
+            return QString("%1 is %2, which has no shapes").arg(nameOf(object), kindOf(object));
+        if (!shapeNamed(object.mesh, keyed.number)) {
+            QStringList names;
+            for (const ShapeKey &shape : object.mesh.shapes)
+                names << shape.name;
+            return QString("%1 has no shape \"%2\"%3: make one with the shape operation").arg(nameOf(object), keyed.number, names.isEmpty() ? QString() : ", only " + names.join(", "));
+        }
+        const QString text = object.rig.shapes.value(keyed.number).text;
+        return text.isEmpty() ? QString()
+                              : QString("%1's shape %2 has a formula for its weight (%3), and has either that or keys: give it a plain weight first").arg(nameOf(object), keyed.number, text);
     }
     if (isPlace(channel, object.rig))
         return QString("%1 follows a path, which says its %2: key along instead").arg(nameOf(object), channelName(channel));
@@ -241,6 +255,146 @@ bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Out
     if (ids.size() == 1 && !come.isEmpty())
         outcome->extra.insert("numbers", come);
     reportTroubles(run, ids, outcome);
+    return true;
+}
+
+bool applyShapeOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    outcome->ids = ids;
+    const QString name = op.value("name").toString(), rename = op.value("rename").toString();
+    const bool remove = op.contains("remove");
+    int from = -1, bone = -1;
+    if (op.contains("from") && (from = run.resolve(op.value("from"), "from", error)) < 0)
+        return false;
+    if (op.contains("bone") && !op.value("bone").isNull()) {
+        if ((bone = run.resolve(op.value("bone"), "bone", error)) < 0)
+            return false;
+        if (!run.object(bone).isBone()) {
+            *error = QString("bone: %1 is no bone").arg(nameOf(run.object(bone)));
+            return false;
+        }
+    }
+    RigNumber weight;
+    if (const QJsonValue given = op.value("weight"); given.isString()) {
+        if (const QString why = readFormula(given.toString(), &weight); !why.isEmpty()) {
+            *error = "weight: " + why;
+            return false;
+        }
+    } else {
+        weight.value = given.toDouble();
+    }
+    // The meshes first, each once however many share it.
+    QHash<QString, PolyMesh> made;
+    const PolyMesh taken = from < 0 ? PolyMesh() : shapedBy(run.object(from).mesh, shapeWeights(run.object(from)));
+    for (int id : ids) {
+        const SceneObject &object = run.object(id);
+        if (!object.hasMesh()) {
+            *error = QString("%1 is %2, which has no shapes").arg(nameOf(object), kindOf(object));
+            return false;
+        }
+        if (made.contains(object.meshId))
+            continue;
+        PolyMesh mesh = object.mesh;
+        const ShapeKey *old = shapeNamed(mesh, name);
+        if (!old && (remove || !rename.isEmpty())) {
+            *error = QString("%1 has no shape \"%2\"").arg(nameOf(object), name);
+            return false;
+        }
+        if (!rename.isEmpty() && rename != name && shapeNamed(mesh, rename)) {
+            *error = QString("%1 has a shape \"%2\" already").arg(nameOf(object), rename);
+            return false;
+        }
+        if (from >= 0 && taken.vertices.size() != mesh.vertices.size()) {
+            *error = QString("from: %1 has %2 points and %3 has %4: a shape says where each point goes, so the two must have the same, as a duplicate does")
+                         .arg(nameOf(run.object(from))).arg(taken.vertices.size()).arg(nameOf(object)).arg(mesh.vertices.size());
+            return false;
+        }
+        if (!old && mesh.shapes.size() >= maxShapeKeys) {
+            *error = QString("%1 has %2 shapes, the most a mesh can hold").arg(nameOf(object)).arg(maxShapeKeys);
+            return false;
+        }
+        if (remove) {
+            mesh.shapes.removeIf([&](const ShapeKey &shape) { return shape.name == name; });
+        } else if (!rename.isEmpty()) {
+            mesh.shapes[old - mesh.shapes.constData()].name = rename;
+        } else if (from >= 0 || !old) {
+            QVector<QVector3D> moves(mesh.vertices.size());
+            for (qsizetype i = 0; from >= 0 && i < moves.size(); ++i)
+                moves[i] = taken.vertices[i] - mesh.vertices[i];
+            putShape(&mesh, shapeKeyOf(name, moves));
+        }
+        made.insert(object.meshId, mesh);
+    }
+    for (int id : ids) {
+        const SceneObject &object = run.object(id);
+        const bool keyed = trackFor(object.tracks, {Channel::Shape, name});
+        const RigShape now = object.rig.shapes.value(name);
+        if (op.contains("weight") && keyed) {
+            *error = QString("weight: %1's shape %2 has keys, which say how much of it shows: change those with {\"op\": \"key\", \"channel\": \"shape.%2\"}, or remove them "
+                             "with unkey first").arg(nameOf(object), name);
+            return false;
+        }
+        const Formula formula = op.contains("weight") ? weight.formula : now.formula;
+        const QString text = op.contains("weight") ? weight.text : now.text;
+        if (bone >= 0 && std::none_of(bendNames.cbegin(), bendNames.cend(), [&](const QString &bend) { return !text.isEmpty() && formula.uses(bend); })) {
+            *error = "bone: a formula in weight says what its bend does, like \"min(bend / 90, 1)\"";
+            return false;
+        }
+        const bool bent = bone >= 0 || (!op.contains("bone") && !now.bone.isEmpty());
+        if (QString why; op.contains("weight") && !weight.text.isEmpty() && !namesFit(nodesOf(run), run.rowOf(id), weight.formula, &why, bent ? bendNames : QStringList())) {
+            *error = "weight: " + why;
+            if (!bent && std::any_of(bendNames.cbegin(), bendNames.cend(), [&](const QString &bend) { return weight.formula.uses(bend); }))
+                *error = "weight: bend is how far a bone is bent: say which with bone";
+            return false;
+        }
+    }
+    for (int id : ids) {
+        const PolyMesh mesh = made.value(run.object(id).meshId);
+        // Those that share the mesh get it with the first of them, and are left
+        // without the weights of what is gone. A new name goes for them all.
+        if (mesh != run.object(id).mesh) {
+            QList<int> users;
+            for (const SceneObject &one : run.stored())
+                if (one.meshId == run.object(id).meshId)
+                    users << one.id;
+            if (!rename.isEmpty() || remove)
+                backend.editRigs(users, [&](SceneObject &one) {
+                    one.mesh = mesh;
+                    if (remove || rename == name) {
+                        one.rig.shapes.remove(name);
+                        one.tracks.removeIf([&](const Track &track) { return remove && track.of() == Keyed(Channel::Shape, name); });
+                        return true;
+                    }
+                    if (one.rig.shapes.contains(name))
+                        one.rig.shapes.insert(rename, one.rig.shapes.take(name));
+                    for (Track &track : one.tracks)
+                        if (track.of() == Keyed(Channel::Shape, name))
+                            track.number = rename;
+                    return true;
+                });
+            else
+                backend.setMesh(id, mesh);
+        }
+    }
+    if (op.contains("weight") || op.contains("bone"))
+        backend.editRigs(QList<int>(ids.cbegin(), ids.cend()), [&](SceneObject &one) {
+            RigShape shape = one.rig.shapes.value(name);
+            if (op.contains("weight"))
+                static_cast<RigNumber &>(shape) = weight;
+            if (op.contains("bone"))
+                shape.bone = bone >= 0 ? run.object(bone).key : QString();
+            if (shape.text.isEmpty())
+                shape.bone.clear();
+            if (shape.text.isEmpty() && shape.value == 0)
+                one.rig.shapes.remove(name);
+            else
+                one.rig.shapes.insert(name, shape);
+            return true;
+        });
+    if (const ShapeKey *shape = shapeNamed(run.object(ids.first()).mesh, rename.isEmpty() ? name : rename)) {
+        outcome->extra.insert("moves", movedBy(*shape));
+        outcome->extra.insert("points", run.object(ids.first()).mesh.vertices.size());
+    }
     return true;
 }
 

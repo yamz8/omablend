@@ -113,6 +113,20 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         return fail("its vertices and faces don't make a shape");
     if (object.contains("attributes") && !attributesFromJson(object.value("attributes"), &read, why))
         return false;
+    const QJsonArray shapes = object.value("shapes").toArray();
+    if ((object.contains("shapes") && !object.value("shapes").isArray()) || shapes.size() > maxShapeKeys)
+        return fail(QString("shapes must be a list of at most %1").arg(maxShapeKeys));
+    for (const QJsonValue &one : shapes) {
+        const QJsonObject said = one.toObject();
+        ShapeKey shape;
+        shape.name = said.value("name").toString();
+        const PackedShape held{said.value("moved").toInteger(-1), said.value("step").toInt(), said.value("points").toString().toLatin1(), said.value("moves").toString().toLatin1()};
+        if (!unpacked(held, read.vertices.size(), &shape))
+            return fail(QString("shapes[%1] doesn't fit its points").arg(read.shapes.size()));
+        read.shapes << shape;
+    }
+    if (!shapesFit(read))
+        return fail("each of its shapes needs a name of its own");
     *mesh = withoutUnusedVertices(read);
     return true;
 }
@@ -576,6 +590,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         // After the numbers, which can have keys.
         if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
             return false;
+        dropLostShapes(&object);
         object.extra = unknownIn(entry, objectFields, objectParts);
         read << object;
     }

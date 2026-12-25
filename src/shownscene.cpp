@@ -123,6 +123,7 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
             if (animated[row])
                 setPose(&shown[row], poses[row]);
         settleInputs(&shown, alongs, frame);
+        settleShapes(objects, &shown, alongs, frame);
         if (const int camera = cameraAt(objects, frame); camera >= 0)
             for (qsizetype row = 0; row < shown.size(); ++row)
                 if (std::as_const(shown)[row].activeCamera != (row == camera))

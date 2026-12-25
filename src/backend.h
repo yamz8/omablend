@@ -141,6 +141,7 @@ struct SceneObject {
     bool isCamera() const { return isCameraKind(kind); }
     bool isBone() const { return isBoneKind(kind); }
     // Whether its scale means anything, as it doesn't to a light or a camera.
+    bool hasShapes() const { return !mesh.shapes.isEmpty(); }
     bool hasSkin() const {
         return hasMesh() && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type == Modifier::Skin; });
     }
@@ -308,6 +309,9 @@ class Backend : public QAbstractListModel {
     // Sculpting it with brushes, which is edit mode without its elements: all
     // that waits for the one waits for the other. The brushes are SculptTool's.
     Q_PROPERTY(bool sculpting READ sculpting NOTIFY editingChanged)
+    // The shape (see shapekeys.h) the strokes go into, or "" for the mesh itself,
+    // which is what sculpting begins with.
+    Q_PROPERTY(QString sculptShape READ sculptShape WRITE setSculptShape NOTIFY selectedChanged)
     Q_PROPERTY(QString elementMode READ elementMode WRITE setElementMode NOTIFY elementModeChanged)
     // The edited mesh's vertices, edges and faces, and how many of each the
     // selection covers (selectedVertices, selectedEdges, selectedFaces).
@@ -509,6 +513,13 @@ public:
     // with dragEnded(), which also comes when anything else cuts it short.
     void beginStroke();
     void endStroke(const PolyMesh &mesh);
+    // What the brushes work on and what is drawn meanwhile, at every frame: the
+    // mesh with all of the shape chosen and nothing of the others. It holds no
+    // shapes itself; endStroke() takes it back changed, and puts the change in
+    // the shape or in the mesh.
+    const PolyMesh &sculptMesh() const;
+    QString sculptShape() const;
+    void setSculptShape(const QString &name);
     const SceneObject *editObject() const;
     // The curve in edit mode, or null when it is a mesh, or nothing. What is
     // chosen of it are controls (see curve.h), in elements().vertices.
@@ -671,7 +682,8 @@ public:
     // step, as Auto drew it smooth only while the modifier did the
     // smoothing. The active
     // object's modifiers are in `selected` as "modifiers", each a map of
-    // type, enabled, axes ([x, y, z]), count, offset and levels, with
+    // type, enabled, axes ([x, y, z]), count, offset, levels and the rest of
+    // Modifier's fields by their names, with
     // "evaluatedVertices", "evaluatedFaces", "modifiersCut" (whether a
     // limit cut the result short) and "evaluatedFaceLimit" (that limit,
     // maxEvaluatedFaces).
@@ -733,6 +745,13 @@ public:
     Q_INVOKABLE void setArrayCount(int id, int index, int count);
     Q_INVOKABLE void setArrayOffset(int id, int index, const QVector3D &offset);
     Q_INVOKABLE void setSubdivisionLevels(int id, int index, int levels);
+    // A bevel's "width", "segments" and "angle", which has it go by the angle
+    // again, and a solidify's "thickness" and "side", each clamped.
+    Q_INVOKABLE void setModifierNumber(int id, int index, const QString &field, double value);
+    // A solidify's "rims" and "even".
+    Q_INVOKABLE void setSolidifySwitch(int id, int index, const QString &field, bool on);
+    // The attribute that says which edges a bevel takes; empty for the angle.
+    Q_INVOKABLE void setBevelMarks(int id, int index, const QString &name);
     Q_INVOKABLE bool applyModifier(int id, int index);
 
     // A material value being dragged out on a slider, shown live with no
@@ -1191,6 +1210,15 @@ public:
     // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.
     Q_INVOKABLE bool setFormula(int id, const QString &target, const QString &text);
     Q_INVOKABLE bool setNumber(int id, const QString &name, double value);
+    // How much of one of its shapes an object shows (see shapekeys.h): as a step, or
+    // as part of a slider's drag, which commitMaterial() ends.
+    Q_INVOKABLE bool setShapeWeight(int id, const QString &name, double value);
+    Q_INVOKABLE void previewShapeWeight(int id, const QString &name, double value);
+    Q_INVOKABLE bool removeShape(int id, const QString &name);
+    // The other one selected, where the active one can take its form as a shape, or
+    // -1. The ids are an argument so that a binding goes by them.
+    Q_INVOKABLE int shapeToTake(const QList<int> &ids) const;
+    Q_INVOKABLE bool takeShape();
     // The curve selected along with the active object, which it could follow, or
     // -1. The selection is an argument so that a binding asks again.
     Q_INVOKABLE int pathToFollow(const QList<int> &selection) const;
@@ -1459,6 +1487,10 @@ private:
 
     bool m_editing = false;
     bool m_sculpting = false;
+    QString m_sculptShape;
+    // What sculptMesh() was made from, by which shape, and what it came to.
+    mutable PolyMesh m_sculptFrom, m_sculptMesh;
+    mutable QString m_sculptMade;
     ElementMode m_elementMode = VertexMode;
     ElementSelection m_elements;
 

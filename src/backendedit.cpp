@@ -146,6 +146,8 @@ void Backend::setEditing(bool editing) {
     cancelDrag();
     m_editing = editing;
     m_sculpting = false;
+    m_sculptShape.clear();
+    m_sculptFrom = m_sculptMesh = {};
     m_elements = {};
     if (sculpted >= 0)
         emit dataChanged(index(sculpted), index(sculpted), {MeshRole, TextureRole, PartsRole});
@@ -186,10 +188,57 @@ void Backend::endStroke(const PolyMesh &mesh) {
     const int row = rowOf(sculptId());
     if (row < 0 || !m_dragIds.contains(m_selectedId))
         return;
-    m_objects[row].mesh = mesh;
-    m_objects[row].mesh.makePlain();
+    PolyMesh &stored = m_objects[row].mesh;
+    const QString into = sculptShape();
+    if (into.isEmpty()) {
+        // Its shapes say how far a point goes from here, and go along.
+        stored.vertices = mesh.vertices;
+    } else {
+        QVector<QVector3D> moves(mesh.vertices.size());
+        for (qsizetype i = 0; i < moves.size(); ++i)
+            moves[i] = mesh.vertices.at(i) - stored.vertices.at(i);
+        putShape(&stored, shapeKeyOf(into, moves));
+    }
+    stored.attributes = mesh.attributes;
+    stored.makePlain();
     changed(row);
     finishDrag();
+}
+
+QString Backend::sculptShape() const {
+    // One that is taken away meanwhile leaves the mesh itself.
+    const SceneObject *object = sculptedStored();
+    return object && shapeNamed(object->mesh, m_sculptShape) ? m_sculptShape : QString();
+}
+
+void Backend::setSculptShape(const QString &name) {
+    if (!m_sculpting || name == sculptShape())
+        return;
+    cancelDrag();
+    m_sculptShape = name;
+    const int row = rowOf(sculptId());
+    emit dataChanged(index(row), index(row), {MeshRole});
+    emit selectedChanged();
+}
+
+const PolyMesh &Backend::sculptMesh() const {
+    static const PolyMesh none;
+    const SceneObject *object = sculptedStored();
+    if (!object)
+        return none;
+    const PolyMesh &mesh = object->mesh;
+    const QString into = sculptShape();
+    // Asked for whenever it is drawn, and mostly the same.
+    if (m_sculptMade != into || m_sculptFrom.vertices.constData() != mesh.vertices.constData() || m_sculptFrom != mesh) {
+        QVector<float> only;
+        if (!into.isEmpty())
+            for (const ShapeKey &shape : mesh.shapes)
+                only << (shape.name == into ? 1 : 0);
+        m_sculptFrom = mesh;
+        m_sculptMade = into;
+        m_sculptMesh = shapedBy(mesh, only);
+    }
+    return m_sculptMesh;
 }
 
 void Backend::setElementMode(const QString &mode) {
@@ -443,6 +492,7 @@ void Backend::putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPar
     SceneObject object = std::as_const(m_objects)[row];
     object.mesh = withoutUnusedVertices(mesh);
     object.mesh.makePlain();
+    dropLostShapes(&object);
     QVector<int> rows{row};
     if (parts != object.parts) {
         object.parts = parts;

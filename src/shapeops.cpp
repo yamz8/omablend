@@ -9,6 +9,7 @@
 
 #include "attributejson.h"
 #include "attributes.h"
+#include "shownscene.h"
 #include "heldimages.h"
 #include "importimages.h"
 #include "modelling.h"

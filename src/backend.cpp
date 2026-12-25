@@ -65,7 +65,7 @@ namespace backendparts {
 // One channel of a stored object set to a value given as shown: a key at
 // the frame when the object has a track of the channel, else the rest value
 // by `rest`. Whether it changed anything.
-bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D &value,
+bool keyOrRest(SceneObject *object, const Keyed &channel, int frame, const QVector3D &value,
                const std::function<void()> &rest) {
     if (trackFor(object->tracks, channel))
         return setKey(&object->tracks, channel, frame, value, easeFor(object->tracks, channel, frame));
@@ -88,6 +88,7 @@ void takeMesh(SceneObject *object, const SceneObject &from) {
     object->kind = from.kind;
     object->mesh = from.mesh;
     object->meshId = from.meshId;
+    dropLostShapes(object);
 }
 
 } // namespace
@@ -438,8 +439,8 @@ int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid()
 QVariant Backend::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() >= count())
         return {};
-    // As shown at the current frame; the mesh is the stored object's, so a
-    // frame never makes it again (see shownscene.h).
+    // As shown at the current frame; the mesh is the stored object's unless the
+    // frame changes it, so no other is made again (see shownscene.h).
     const SceneObject &object = objects()[index.row()];
     switch (role) {
     case IdRole: return object.id;
@@ -450,12 +451,13 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
     case SelectedRole: return m_selected.contains(object.id);
-    // One that is cut is so by what is where the frame has it.
-    // Under the brushes it is the shape they work on, with nothing made of it.
+    // One that is cut is so by what is where the frame has it, and one with
+    // shapes shows as much of each as the frame says. Under the brushes it is
+    // the shape they work on, with nothing made of it.
     case MeshRole:
         if (object.id == sculptId())
-            return QVariant::fromValue(m_objects[index.row()].mesh);
-        return QVariant::fromValue(evaluatedMesh(known().cuts() ? object : m_objects[index.row()]));
+            return QVariant::fromValue(sculptMesh());
+        return QVariant::fromValue(evaluatedMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case OutlinedRole: return object.outlined;
@@ -687,13 +689,23 @@ QVariantMap Backend::toMap(int row) const {
                                      {"keep", modifier.keep},
                                      {"brings", modifier.bringsLooks()},
                                      {"bones", int(modifier.bones.size())},
-                                     {"method", skinMethodName(modifier.method)}};
-        const SceneObject &made = known().cuts() ? object : m_objects[row];
+                                     {"method", skinMethodName(modifier.method)},
+                                     {"width", modifier.width},
+                                     {"segments", modifier.segments},
+                                     {"angle", modifier.angle},
+                                     {"marks", modifier.marks},
+                                     {"thickness", modifier.thickness},
+                                     {"side", modifier.side},
+                                     {"rims", modifier.rims},
+                                     {"even", modifier.even}};
+        const SceneObject &made = known().cuts() || object.hasShapes() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
         for (qsizetype i = 0; i < modifiers.size(); ++i) {
             QVariantMap modifier = modifiers[i].toMap();
-            modifier.insert("trouble", troubleOf(troubles.value(i), modifier.value("withName").toString()));
+            modifier.insert("trouble", troubleOf(troubles.value(i), modifier.value(object.modifiers[i].marks.isEmpty() ? "withName" : "marks").toString()));
+            // One that did some of it can still be applied.
+            modifier.insert("narrow", troubles.value(i) == ModifierTrouble::Narrow);
             if (object.modifiers[i].recipe)
                 addRecipeTo(&modifier, object.modifiers[i], said.value(i));
             modifiers[i] = modifier;
@@ -798,6 +810,10 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
+    case ModifierTrouble::Narrow: return tr("Narrower in places, where there is no room for more.");
+    case ModifierTrouble::Unmarked: return tr("No attribute on the edges is called %1.").arg(with);
+    case ModifierTrouble::Blunt: return tr("There are no such edges to bevel.");
+    case ModifierTrouble::Unbevelled: return tr("The edges meet in a way that couldn't be bevelled. Try a smaller width.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }
     return {};

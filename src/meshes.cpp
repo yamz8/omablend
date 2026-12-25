@@ -401,17 +401,18 @@ QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading)
 
 namespace {
 // How position changes with U and with V over the triangle whose indices
-// start here; false when its coordinates have no area to say.
+// start here; false when its coordinates have no area to say, or are so far
+// apart that it is beyond counting.
 bool acrossTriangle(const Mesh &mesh, qsizetype first, QVector3D *du, QVector3D *dv) {
     const quint32 a = mesh.indices.at(first), b = mesh.indices.at(first + 1), c = mesh.indices.at(first + 2);
     const QVector3D e1 = mesh.positions.at(b) - mesh.positions.at(a), e2 = mesh.positions.at(c) - mesh.positions.at(a);
     const QVector2D s1 = mesh.texcoords.at(b) - mesh.texcoords.at(a), s2 = mesh.texcoords.at(c) - mesh.texcoords.at(a);
     const float det = s1.x() * s2.y() - s2.x() * s1.y();
-    if (std::abs(det) < 1e-12f)
+    if (!(std::abs(det) >= 1e-12f) || !std::isfinite(det))
         return false;
     *du = (e1 * s2.y() - e2 * s1.y()) / det;
     *dv = (e2 * s1.x() - e1 * s2.x()) / det;
-    return true;
+    return std::isfinite(du->lengthSquared() + dv->lengthSquared());
 }
 
 void squareToNormal(const QVector3D &n, const QVector3D &du, const QVector3D &dv, QVector3D *tangent, QVector3D *binormal) {

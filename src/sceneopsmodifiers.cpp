@@ -51,6 +51,12 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
             if (!said[i].isEmpty())
                 list << QString("%1's modifier %2 does nothing: the recipe \"%3\" can't be made: %4")
                             .arg(nameOf(object)).arg(i).arg(object.modifiers[i].recipe->name, said[i]);
+        const QStringList edges = edgeTroubles(object);
+        for (qsizetype i = 0; i < edges.size(); ++i)
+            if (!edges[i].isEmpty())
+                list << QString("%1's modifier %2, a %3%4: %5")
+                            .arg(nameOf(object)).arg(i).arg(modifierTypeName(object.modifiers[i].type),
+                                 didNothing(modifierTroubles(object).value(i)) ? ", does nothing" : "", edges[i]);
         for (const QString &wrong : rigs.value(run.rowOf(id)))
             list << nameOf(object) + "'s " + wrong;
         if (cutBy(object).isEmpty())
@@ -166,6 +172,14 @@ bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, Q
         backend.setArrayOffset(id, index, vec(fields.value("offset")));
     if (fields.contains("levels"))
         backend.setSubdivisionLevels(id, index, fields.value("levels").toInt());
+    for (const char *field : {"width", "segments", "angle", "thickness", "side"})
+        if (fields.contains(QLatin1String(field)))
+            backend.setModifierNumber(id, index, QLatin1String(field), fields.value(QLatin1String(field)).toDouble());
+    for (const char *field : {"rims", "even"})
+        if (fields.contains(QLatin1String(field)))
+            backend.setSolidifySwitch(id, index, QLatin1String(field), fields.value(QLatin1String(field)).toBool());
+    if (fields.contains("marks"))
+        backend.setBevelMarks(id, index, fields.value("marks").toString());
     if (fields.contains("with")) {
         const int with = run.resolve(fields.value("with"), "with", error);
         if (with < 0 || !canCutBy(run, id, with, error))
@@ -335,6 +349,11 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].enabled && before.modifiers[i].type == Modifier::Skin)
                         *error += ": a skin follows its bones and has nothing to bake at rest; apply those before it, or remove it";
+                PolyMesh made;
+                QVector<ShapeKey> shapes;
+                QString why;
+                if (!before.mesh.shapes.isEmpty() && !shapesThrough(before, index + 1, &made, &shapes, &why))
+                    *error += ": " + why + ", so its shapes can't come along; remove that one first with the shape operation";
                 const QVector<ModifierTrouble> troubles = modifierTroubles(before);
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].type == Modifier::Boolean && troubles.value(i) != ModifierTrouble::None) {
@@ -342,6 +361,12 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                         *error += QString(": %1 does nothing, as %2")
                                       .arg(i == index ? QString("it") : QString("modifier %1").arg(i),
                                            troubleText(troubles[i], with < 0 ? QString() : run.object(with).name));
+                        break;
+                    }
+                const QStringList edges = edgeTroubles(before);
+                for (int i = 0; i <= index; ++i)
+                    if (!edges[i].isEmpty() && didNothing(troubles.value(i))) {
+                        *error += QString(": %1 does nothing, as %2").arg(i == index ? QString("it") : QString("modifier %1").arg(i), edges[i]);
                         break;
                     }
                 const QStringList said = recipeTroubles(before);

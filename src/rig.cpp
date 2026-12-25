@@ -1,6 +1,7 @@
 #include "rig.h"
 
 #include <QQuaternion>
+#include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -75,7 +76,8 @@ const RigDrive *Rig::drive(const RigTarget &target) const {
 
 bool Rig::usesFrame() const {
     return std::any_of(drives.cbegin(), drives.cend(), [](const RigDrive &one) { return one.formula.uses("frame"); })
-        || std::any_of(numbers.cbegin(), numbers.cend(), [](const RigNumber &one) { return one.formula.uses("frame"); });
+        || std::any_of(numbers.cbegin(), numbers.cend(), [](const RigNumber &one) { return one.formula.uses("frame"); })
+        || std::any_of(shapes.cbegin(), shapes.cend(), [](const RigShape &one) { return one.formula.uses("frame"); });
 }
 
 RigPath::RigPath(const Curve &curve, const QVector3D &scale) : m_closed(curve.closed) {
@@ -152,6 +154,8 @@ double RigScope::value(const Formula &formula, int row, const QString &own, doub
             number = m_frame;
         } else if (name == "value") {
             number = present;
+        } else if (const qsizetype bend = m_bend ? bendNames.indexOf(name) : -1; bend >= 0) {
+            number = (*m_bend)[size_t(bend)];
         } else if (name == "along") {
             int at = row;
             for (qsizetype steps = 0; at >= 0 && steps <= m_nodes.size() && !m_nodes[at].rig->follow.isSet(); ++steps)
@@ -343,6 +347,13 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
                 (*objects)[row].rig.reach.pole.clear();
             dropped << row;
         }
+        const QMap<QString, RigShape> shapes = list[row].rig.shapes;
+        for (auto it = shapes.cbegin(); it != shapes.cend(); ++it)
+            if (!it->bone.isEmpty() && !keys.contains(it->bone)) {
+                (*objects)[row].rig.shapes[it.key()].bone.clear();
+                if (dropped.isEmpty() || dropped.last() != row)
+                    dropped << row;
+            }
         if (follow.isSet() && !keys.contains(follow.path)) {
             (*objects)[row].rig.follow = {};
             (*objects)[row].rig.along = 0;
@@ -358,6 +369,8 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
 }
 
 bool canKey(const SceneObject &object, const Keyed &channel) {
+    if (channel.channel == Channel::Shape)
+        return object.hasMesh() && shapeNamed(object.mesh, channel.number) && object.rig.shapes.value(channel.number).text.isEmpty();
     if (channel.channel != Channel::Number)
         return channelFits(channel.channel, object.hasMesh(), object.isLight(), object.isCamera());
     const auto found = object.rig.numbers.constFind(channel.number);
@@ -368,6 +381,12 @@ double numberAt(const SceneObject &object, const QString &name, double frame) {
     QVector3D keyed;
     const Track *track = trackFor(object.tracks, {Channel::Number, name});
     return track && valueAt(*track, frame, &keyed) ? keyed.x() : object.rig.numbers.value(name).value;
+}
+
+double shapeAt(const SceneObject &object, const QString &name, double frame) {
+    QVector3D keyed;
+    const Track *track = trackFor(object.tracks, {Channel::Shape, name});
+    return track && valueAt(*track, frame, &keyed) ? keyed.x() : object.rig.shapes.value(name).value;
 }
 
 bool dropLostNumberKeys(SceneObject *object) {
@@ -381,6 +400,8 @@ void exchangePaths(Rig *rig, const QHash<QString, QString> &keys) {
     rig->follow.behind = keys.value(rig->follow.behind, rig->follow.behind);
     rig->reach.target = keys.value(rig->reach.target, rig->reach.target);
     rig->reach.pole = keys.value(rig->reach.pole, rig->reach.pole);
+    for (RigShape &shape : rig->shapes)
+        shape.bone = keys.value(shape.bone, shape.bone);
 }
 
 namespace {
@@ -532,6 +553,15 @@ QVector<int> settleRigs(QVector<SceneObject> *objects) {
                 differs = true;
             }
         }
+        RigScope still = scope;
+        still.setBend(std::array<double, 4>{});
+        for (auto it = object.rig.shapes.cbegin(); it != object.rig.shapes.cend(); ++it) {
+            const double value = it->text.isEmpty() ? it->value : (it->bone.isEmpty() ? scope : still).value(it->formula, row, it->value);
+            if (std::isfinite(value) && value != it->value) {
+                (*objects)[row].rig.shapes[it.key()].value = value;
+                differs = true;
+            }
+        }
         if (object.rig.follow.isSet() && std::abs(alongs[row] - object.rig.along) > 1e-9) {
             (*objects)[row].rig.along = alongs[row];
             differs = true;
@@ -560,6 +590,73 @@ void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, do
             if (double value = 0; (!it->text.isEmpty() || trackFor(objects[row].tracks, {Channel::Number, it.key()}))
                 && scope.number(it.key(), row, &value) && value != it->value)
                 (*shown)[row].rig.numbers[it.key()].value = value;
+    }
+}
+
+namespace {
+// How far a bone is turned from rest against what it hangs from: all of it, and
+// about each of its own ways.
+std::array<double, 4> bendOf(const QVector<SceneObject> &rest, const QVector<SceneObject> &shown, int bone, int parent) {
+    const auto within = [&](const QVector<SceneObject> &objects) {
+        const QQuaternion own = QQuaternion::fromEulerAngles(objects[bone].rotation);
+        return parent < 0 ? own : QQuaternion::fromEulerAngles(objects[parent].rotation).conjugated() * own;
+    };
+    QQuaternion turn = (within(rest).conjugated() * within(shown)).normalized();
+    // The same turn the shorter way round.
+    if (turn.scalar() < 0)
+        turn = -turn;
+    const double cosine = turn.scalar(), sine = turn.vector().length();
+    std::array<double, 4> bend{qRadiansToDegrees(2 * std::atan2(sine, cosine))};
+    for (int i = 0; i < 3; ++i)
+        bend[size_t(i) + 1] = qRadiansToDegrees(2 * std::atan2(double(turn.vector()[i]), cosine));
+    // A bone at rest is bent by nothing, and not by what rounding leaves.
+    for (double &one : bend)
+        one = std::round(one * 1000) / 1000;
+    return bend;
+}
+} // namespace
+
+void settleShapes(const QVector<SceneObject> &rest, QVector<SceneObject> *shown, const QVector<double> &alongs, double frame) {
+    const auto shapes = [](const SceneObject &object) { return !object.mesh.shapes.isEmpty() && (!object.rig.shapes.isEmpty() || !object.tracks.isEmpty()); };
+    if (rest.size() != shown->size() || std::none_of(rest.cbegin(), rest.cend(), shapes))
+        return;
+    const QVector<SceneObject> objects = *shown;
+    QVector<RigNode> nodes;
+    QVector<int> parents;
+    QHash<QString, int> rows;
+    for (int row = 0; row < objects.size(); ++row) {
+        if (!shapes(objects[row]))
+            continue;
+        QMap<QString, RigShape> now = objects[row].rig.shapes;
+        for (const Track &track : objects[row].tracks)
+            if (track.channel == Channel::Shape && shapeNamed(objects[row].mesh, track.number))
+                now[track.number].value = shapeAt(objects[row], track.number, frame);
+        for (RigShape &shape : now) {
+            if (shape.text.isEmpty())
+                continue;
+            if (nodes.isEmpty()) {
+                nodes = rigNodes(objects);
+                for (int each = 0; each < objects.size(); ++each)
+                    nodes[each].tracks = &objects[each].tracks;
+                parents = parentRows(objects);
+            }
+            RigScope scope(nodes, alongs, frame);
+            if (!shape.bone.isEmpty()) {
+                if (rows.isEmpty())
+                    for (int each = 0; each < objects.size(); ++each)
+                        rows.insert(objects[each].key, each);
+                const int bone = rows.value(shape.bone, -1);
+                scope.setBend(bone < 0 ? std::array<double, 4>{} : bendOf(rest, objects, bone, parents[bone]));
+            }
+            if (const double value = scope.value(shape.formula, row, shape.value); std::isfinite(value))
+                shape.value = value;
+        }
+        // Told apart by what they come to, which == leaves out for a formula.
+        bool differs = now.size() != objects[row].rig.shapes.size();
+        for (auto it = now.cbegin(); !differs && it != now.cend(); ++it)
+            differs = it->value != objects[row].rig.shapes.value(it.key()).value;
+        if (differs)
+            (*shown)[row].rig.shapes = now;
     }
 }
 
@@ -611,6 +708,16 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
         }
         for (const RigDrive &drive : object.rig.drives)
             check(rigTargetName(drive.target), drive.formula);
+        for (auto it = object.rig.shapes.cbegin(); it != object.rig.shapes.cend(); ++it) {
+            if (it->text.isEmpty())
+                continue;
+            RigScope bent = scope;
+            if (!it->bone.isEmpty())
+                bent.setBend(std::array<double, 4>{});
+            QString why;
+            if (!std::isfinite(bent.value(it->formula, row, 0, &why)))
+                troubles << QString("shape.%1: %2").arg(it.key(), why);
+        }
         for (const Modifier &modifier : object.modifiers)
             for (auto it = modifier.formulas.cbegin(); it != modifier.formulas.cend(); ++it)
                 check(it.key(), it->formula);

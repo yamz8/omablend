@@ -100,7 +100,8 @@ Item {
     readonly property real shapeAmount: tool.amount
     readonly property int shapePieces: tool.pieces
     // A shaping tool found nothing it could work on: "inset", "bevel" or "cut",
-    // or, for a curve, "extend" or "remove"; or a "brush" smaller than the faces.
+    // or, for a curve, "extend" or "remove"; or a "brush" smaller than the faces,
+    // or an object that is "flat", its scale being 0 along an axis.
     signal refused(string mode)
     // Edit mode was asked for on a text: its words are what there is to edit.
     signal wordsWanted()
@@ -250,7 +251,7 @@ Item {
         anchors.fill: parent
         camera: orbit
         scene: backend
-        onRefused: viewport.refused("brush")
+        onRefused: why => viewport.refused(why === "flat" ? "flat" : "brush")
     }
 
     // The keyboard is free for a new action: no field or dialog has it, no

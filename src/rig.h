@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <QVector>
 #include <QVector3D>
+#include <array>
 #include <memory>
 #include <optional>
 
@@ -58,6 +59,16 @@ struct RigNumber {
     }
 };
 
+// How much of a shape its mesh shows (see shapekeys.h). Its formula can say how
+// far a bone is bent from rest, for a shape that mends a joint as it bends:
+// "bend" is the whole of the turn in degrees, never below 0, and "bendX", "bendY"
+// and "bendZ" how far it is turned about each of the bone's own ways.
+struct RigShape : RigNumber {
+    QString bone; // Its lasting id, or empty.
+    bool operator==(const RigShape &other) const { return RigNumber::operator==(other) && bone == other.bone; }
+};
+inline const QStringList bendNames{"bend", "bendX", "bendY", "bendZ"};
+
 // What a formula sets.
 struct RigTarget {
     Channel channel = Channel::Position;
@@ -105,6 +116,7 @@ inline constexpr int maxReachBones = 64;
 
 struct Rig {
     QMap<QString, RigNumber> numbers;
+    QMap<QString, RigShape> shapes; // Those of its mesh that weigh anything, by name.
     QVector<RigDrive> drives; // At most one to a target.
     RigFollow follow;
     RigReach reach;
@@ -114,7 +126,7 @@ struct Rig {
     // the same turn can be said by other angles.
     QVector3D within;
 
-    bool isEmpty() const { return numbers.isEmpty() && drives.isEmpty() && !follow.isSet() && !reach.isSet() && along == 0; }
+    bool isEmpty() const { return numbers.isEmpty() && shapes.isEmpty() && drives.isEmpty() && !follow.isSet() && !reach.isSet() && along == 0; }
     // Whether it can put the object elsewhere at rest, or change it there, which a
     // reach never does.
     bool acts() const { return !drives.isEmpty() || follow.isSet(); }
@@ -123,7 +135,7 @@ struct Rig {
     // Whether anything in it depends on the frame by itself.
     bool usesFrame() const;
     bool operator==(const Rig &other) const {
-        return numbers == other.numbers && drives == other.drives && follow == other.follow && reach == other.reach && along == other.along
+        return numbers == other.numbers && shapes == other.shapes && drives == other.drives && follow == other.follow && reach == other.reach && along == other.along
             && (within == other.within || !drivesChannel(Channel::Rotation));
     }
     bool operator!=(const Rig &other) const { return !(*this == other); }
@@ -168,6 +180,8 @@ public:
     // alongs has how far each row has come, for those worked out so far.
     RigScope(const QVector<RigNode> &nodes, const QVector<double> &alongs, double frame)
         : m_nodes(nodes), m_alongs(alongs), m_frame(frame) {}
+    // The words of bendNames, for the formula of a shape that goes by a bone.
+    void setBend(const std::optional<std::array<double, 4>> &bend) { m_bend = bend; }
     // What a formula comes to for a row; not finite, with why, when it can't be
     // worked out: a name nothing has, or one that leads back to itself.
     double value(const Formula &formula, int row, double present, QString *why = nullptr) const;
@@ -185,6 +199,7 @@ private:
     const QVector<RigNode> &m_nodes;
     const QVector<double> &m_alongs;
     double m_frame;
+    std::optional<std::array<double, 4>> m_bend;
 };
 
 // What a row's rig makes of a pose: its formulas, with the parent as it is at
@@ -214,11 +229,17 @@ QVector<int> settleRigs(QVector<SceneObject> *objects);
 // are then and how far along they are.
 void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, double frame);
 
+// How much of their shapes they show at a frame, for objects already posed: by keys,
+// or by formulas, which may go by bones that have moved since rest.
+void settleShapes(const QVector<SceneObject> &rest, QVector<SceneObject> *shown, const QVector<double> &alongs, double frame);
+// The weight of a shape at a frame, by its keys if it has any.
+double shapeAt(const SceneObject &object, const QString &name, double frame);
+
 // Has them go without a path, one to keep behind or one to reach for that is gone, standing where
 // they are, and says which did.
 QVector<int> dropLostPaths(QVector<SceneObject> *objects);
-// Whether the object can have keys on it: a channel of its kind, or a number of
-// its own that is no formula.
+// Whether the object can have keys on it: a channel of its kind, or a number or
+// a shape of its own that is no formula.
 bool canKey(const SceneObject &object, const Keyed &channel);
 // What a number of its own is at a frame, by its keys if it has any.
 double numberAt(const SceneObject &object, const QString &name, double frame);

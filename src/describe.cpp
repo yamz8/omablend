@@ -900,6 +900,12 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (stored[row].mesh.text)
             if (const QString wrong = textWarning(*stored[row].mesh.text); !wrong.isEmpty())
                 warnings << warning("text", QString("%1's text: %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
+        const QStringList edges = edgeTroubles(shown[row]);
+        for (qsizetype i = 0; i < edges.size(); ++i)
+            if (!edges[i].isEmpty() && didNothing(modifierTroubles(shown[row]).value(i)))
+                warnings << warning("modifier", QString("%1's modifier %2, a %3, does nothing: %4.")
+                                                    .arg(refPlain(stored, row)).arg(i).arg(modifierTypeName(stored[row].modifiers[i].type), edges[i]),
+                                    QJsonArray{ref(stored, row)});
         const QStringList said = recipeTroubles(shown[row]);
         for (qsizetype i = 0; i < said.size(); ++i)
             if (!said[i].isEmpty())

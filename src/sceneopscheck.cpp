@@ -157,7 +157,7 @@ bool parseMesh(const QJsonValue &value, PolyMesh *out, QString *why) {
 
 // A key's value for a channel, from what an operation gives.
 bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString *why) {
-    const QString name = channel == Channel::Number ? QString("a number") : channelName(channel);
+    const QString name = channel == Channel::Number ? QString("a number") : channel == Channel::Shape ? QString("a shape") : channelName(channel);
     switch (channel) {
     case Channel::Position:
     case Channel::Rotation:
@@ -207,6 +207,8 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
             high = maxBlur;
         else if (channel == Channel::Along || channel == Channel::Number)
             low = -maxAlong, high = maxAlong;
+        else if (channel == Channel::Shape)
+            low = -maxShapeWeight, high = maxShapeWeight;
         if (isFinite(value) && value.toDouble() >= low && value.toDouble() <= high) {
             if (out)
                 *out = {float(value.toDouble()), 0, 0};
@@ -321,6 +323,9 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (!axes.isEmpty() && std::all_of(axes.begin(), axes.end(), [](QChar axis) { return QString("xyz").contains(axis); }))
             || fail("\"x\", \"y\", \"z\", or several of them together like \"xz\"");
     }
+    case Type::Weight:
+        return (value.isString() && !value.toString().trimmed().isEmpty()) || (isFinite(value) && std::abs(value.toDouble()) <= maxShapeWeight)
+            || fail(QString("a number, 0 not at all and 1 all of it, and from %1 to %2, or a formula").arg(number(-maxShapeWeight), number(maxShapeWeight)));
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
@@ -414,7 +419,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             (*why)[0] = why->at(0).toUpper();
             return false;
         }
-        *why = QString("channel must be one of %1, or number and the name of a number of the object's, like \"number.width\", not %2.%3")
+        *why = QString("channel must be one of %1, or a number or a shape of the object's by name, like \"number.width\" or \"shape.smile\", not %2.%3")
                    .arg(channelNames().join(", "), shown(value), didYouMean(value.toString(), channelNames()));
         return false;
     }
@@ -478,7 +483,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             *why = "a skin needs bones and weights: add it with the skin operation";
             return false;
         }
-        *why = QString("type must be mirror, array, subdivision, boolean or recipe, not %1.%2")
+        *why = QString("type must be mirror, array, subdivision, bevel, solidify, boolean or recipe, not %1.%2")
                    .arg(shown(value), didYouMean(value.toString(), modifierNames()));
         return false;
     case Type::Recipe: {
@@ -584,6 +589,10 @@ int modifierFieldType(const QString &field) {
         return Modifier::Recipe;
     if (field == "method")
         return Modifier::Skin;
+    if (field == "width" || field == "segments" || field == "angle" || field == "marks")
+        return Modifier::Bevel;
+    if (field == "thickness" || field == "side" || field == "rims" || field == "even")
+        return Modifier::Solidify;
     return -1;
 }
 
@@ -595,6 +604,8 @@ QString modifierFieldOwner(const QString &field) {
     case Modifier::Boolean: return "a boolean's";
     case Modifier::Recipe: return "a recipe's";
     case Modifier::Skin: return "a skin's";
+    case Modifier::Bevel: return "a bevel's";
+    case Modifier::Solidify: return "a solidify's";
     }
     return {};
 }
@@ -604,7 +615,8 @@ QString modifierFieldOwner(const QString &field) {
 namespace {
 
 // What the modifier operation can change of one there is.
-constexpr const char *modifierFields[] = {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method"};
+constexpr const char *modifierFields[] = {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method",
+                                          "width", "segments", "angle", "marks", "thickness", "side", "rims", "even"};
 
 QString builtinList() {
     return "\"builtin:" + builtinrecipes::names().join("\", \"builtin:") + "\", the name of one the scene has, or a whole one";
@@ -635,7 +647,7 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
     }
     if (adding && !fields.contains("type")) {
-        *why = where + " needs a type: mirror, array, subdivision, boolean or recipe";
+        *why = where + " needs a type: mirror, array, subdivision, bevel, solidify, boolean or recipe";
         return false;
     }
     if (fields.contains("type")) {
@@ -647,6 +659,10 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
         if (type == Modifier::Recipe && !fields.contains("recipe") && !fields.contains("index")) {
             *why = where + " needs \"recipe\": " + builtinList();
+            return false;
+        }
+        if (fields.contains("marks") && fields.contains("angle")) {
+            *why = where + ": give angle or marks, not both: each says which edges";
             return false;
         }
         for (auto it = fields.begin(); it != fields.end(); ++it) {
@@ -882,7 +898,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     if (name == "modifier") {
         if (!op->contains("type") && !op->contains("index")) {
-            *why = "modifier needs \"type\" (mirror, array, subdivision, boolean or recipe) to add one, or \"index\" to change one";
+            *why = "modifier needs \"type\" (mirror, array, subdivision, bevel, solidify, boolean or recipe) to add one, or \"index\" to change one";
             return false;
         }
         if (!op->contains("index") && (op->contains("remove") || op->contains("apply"))) {
@@ -918,6 +934,22 @@ bool checkShape(QJsonObject *op, QString *why) {
         *why = name == "number" ? "number needs \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}"
                                 : "drive needs \"drives\": {\"position.x\": \"width / 2\"}";
         return false;
+    }
+    if (name == "shape") {
+        const bool only = op->contains("remove") || op->contains("rename");
+        if (const QString named = op->value(op->contains("rename") ? "rename" : "name").toString(); !isShapeName(named)) {
+            *why = op->contains("name") ? QString("a shape's name is at most %1 letters, and some that can be seen").arg(maxShapeName) : QString("shape needs name");
+            return false;
+        }
+        for (const char *field : {"from", "weight", "bone"})
+            if (only && op->contains(field)) {
+                *why = QString("%1 can't go with %2: give that in an operation of its own").arg(op->contains("remove") ? "remove" : "rename", field);
+                return false;
+            }
+        if (op->contains("remove") && op->contains("rename")) {
+            *why = "a shape is either removed or renamed";
+            return false;
+        }
     }
     if (name == "reach" && op->size() == 2) {
         *why = "reach changes nothing: give target, bones, pole, stretch or turn";

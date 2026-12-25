@@ -141,6 +141,18 @@ Rig mergeRig(Merger &merger, const Rig &base, const Rig &mine, const Rig &theirs
         else
             merged.numbers.remove(name);
     }
+    names = base.shapes.keys() + mine.shapes.keys() + theirs.shapes.keys();
+    names.removeDuplicates();
+    const auto shapeOf = [](const Rig &rig, const QString &name) {
+        const auto found = rig.shapes.constFind(name);
+        return found == rig.shapes.cend() ? std::optional<RigShape>() : std::optional<RigShape>(*found);
+    };
+    for (const QString &name : std::as_const(names)) {
+        if (const auto one = merger.pick(shapeOf(base, name), shapeOf(mine, name), shapeOf(theirs, name), "shapes"))
+            merged.shapes.insert(name, *one);
+        else
+            merged.shapes.remove(name);
+    }
     QVector<RigDrive> all = mine.drives;
     for (const Rig *rig : {&theirs, &base})
         for (const RigDrive &drive : rig->drives)
@@ -505,6 +517,8 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
         merger.at(object.key, object.name);
         merger.conflict("modifiers");
     }
+    for (SceneObject &object : result.scene.objects)
+        dropLostShapes(&object);
     dropLostPaths(&result.scene.objects);
     settleRigs(&result.scene.objects);
     settleCuts(&result.scene.objects);

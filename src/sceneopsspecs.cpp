@@ -236,9 +236,24 @@ const QVector<OpSpec> &specs() {
                         "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units. amount: how far out, or in below 0, for draw, inflate, "
                         "crease, rough; a share, 0 to 1, for smooth, flatten, pinch, mask (below 0 undoes the last two). move: [x, y, z], for grab. falloff: " + falloffNames().join(", ")
                         + ". pressure: how much of the amount at each place, 0 to 1"},
-                       {"mirror", Type::MirrorAxes, 0, 0, "do each stroke on both sides, across the object's own axis"}},
+                       {"mirror", Type::MirrorAxes, 0, 0, "do each stroke on both sides, across the object's own axis"},
+                       {"shape", Type::Text, 0, 0, "into this shape", "The strokes go on the mesh with all of that shape, and what they move is the shape's alone; made if "
+                        "it has none of that name"}},
                       "{\"op\": \"sculpt\", \"object\": \"Head\", \"mirror\": \"x\", \"strokes\": [{\"brush\": \"draw\", \"at\": [[\"front\", 0, 0.1], "
                       "[\"front\", 0, -0.1]], \"radius\": 0.1, \"amount\": 0.08}, {\"brush\": \"smooth\", \"at\": \"all\", \"radius\": 0.05}]}"};
+        ops << OpSpec{"shape", "Keep another shape a mesh can take, as a smile, and set how much of it shows; key it as \"shape.smile\".",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "required: what it is called, as smile or blink.L; one that is there already is changed"},
+                       {"from", Type::Ref, 0, 0, "take its form from this one", "An object with the same points, as a duplicate that was edited: what counts is where "
+                        "each point is in its own space, with the shapes it shows and before its modifiers. The object itself keeps what its shapes add up to now. "
+                        "Left out, a new shape moves nothing yet, for sculpt with shape to work on"},
+                       {"weight", Type::Weight, 0, 0, "0 to 1, or a formula", "0 is none of it and 1 all, and it can go past both. A formula knows what those of drive do, "
+                        "and with bone also bend, how many degrees that bone is bent from rest, and bendX, bendY and bendZ, how far about each of its own axes: "
+                        "\"min(bend / 90, 1)\" fills an elbow out as it bends"},
+                       {"bone", Type::RefOrNull, 0, 0, "whose bend the formula goes by"},
+                       {"rename", Type::Text, 0, 0, "a new name"},
+                       {"remove", Type::True, 0, 0, "remove it, with its keys"}},
+                      "{\"op\": \"shape\", \"object\": \"Head\", \"name\": \"smile\", \"from\": \"Head smiling\", \"weight\": 0.5}"};
         ops << OpSpec{"remesh", "Make a solid's faces anew as even quads, to sculpt; parts that overlap become one skin.",
                       {objectField(), objectsField(),
                        {"size", Type::Number, 0.00001, 10000, "a face's side in scene units, a fifth of the smallest brush; default its longest side / 80"}},
@@ -367,6 +382,14 @@ const QVector<OpSpec> &specs() {
                        {"offset", Type::Vec3, -maxArrayOffset, maxArrayOffset,
                         "array: step between copies along the object's own axes in scene units; default one object-width along X"},
                        {"levels", Type::Whole, 1, maxSubdivisionLevel, "subdivision: default 1"},
+                       {"width", Type::Number, 0, maxModifierWidth, "bevel: from each edge, in scene units; default 0.05; less where there is no room, told in trouble"},
+                       {"segments", Type::Whole, 1, maxBevelSegments, "bevel: 1 (default) is flat, 3 or more is round"},
+                       {"angle", Type::Number, 0, 180, "bevel: takes the edges whose faces turn by more degrees than this; default 30"},
+                       {"marks", Type::Text, 0, 0, "bevel: instead of angle, the name of an attribute on the edges: takes those above 0, which scale the width; giving angle goes back to that"},
+                       {"thickness", Type::Number, 0, maxModifierWidth, "solidify: of the wall, in scene units; default 0.05"},
+                       {"side", Type::Number, -1, 1, "solidify: where the wall is, -1 behind the surface (default, so the outside stays), 1 in front, 0 half each"},
+                       {"rims", Type::Bool, 0, 0, "solidify: close the open edges, making a solid; default true"},
+                       {"even", Type::Bool, 0, 0, "solidify: as thick at corners as between them; default true"},
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
@@ -560,7 +583,7 @@ QStringList channelNames() {
     return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
 }
 
-QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
+QStringList modifierNames() { return {"mirror", "array", "subdivision", "bevel", "solidify", "boolean", "recipe"}; }
 
 QString number(double value) { return QString::number(value, 'g', 10); }
 
@@ -626,6 +649,7 @@ QString typeText(const Field &field) {
     case Type::Speeds: return "{object: [x, y, z] or {\"move\", \"turn\"}}";
     case Type::Pins: return "[point or [x, y, z], ...]";
     case Type::Strokes: return "[{\"brush\", \"at\", \"radius\", \"amount\", \"falloff\", \"move\"}, ...]";
+    case Type::Weight: return "a number or a formula";
     case Type::MirrorAxes: return "x, y, z or several, like \"xz\"";
     }
     return {};

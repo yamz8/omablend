@@ -332,6 +332,49 @@ void Backend::setSubdivisionLevels(int id, int index, int levels) {
     });
 }
 
+void Backend::setModifierNumber(int id, int index, const QString &field, double value) {
+    if (!std::isfinite(value))
+        return;
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size())
+            return false;
+        Modifier &modifier = object.modifiers[index];
+        const auto within = [&](double low, double high) { return float(std::clamp(value, low, high)); };
+        if (modifier.type == Modifier::Bevel && field == "width")
+            modifier.width = within(0, maxModifierWidth);
+        else if (modifier.type == Modifier::Bevel && field == "segments")
+            modifier.segments = int(std::lround(within(1, maxBevelSegments)));
+        else if (modifier.type == Modifier::Bevel && field == "angle")
+            modifier.angle = within(0, 180), modifier.marks.clear();
+        else if (modifier.type == Modifier::Solidify && field == "thickness")
+            modifier.thickness = within(0, maxModifierWidth);
+        else if (modifier.type == Modifier::Solidify && field == "side")
+            modifier.side = within(-1, 1);
+        else
+            return false;
+        return true;
+    });
+}
+
+void Backend::setSolidifySwitch(int id, int index, const QString &field, bool on) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Solidify
+            || (field != "rims" && field != "even"))
+            return false;
+        (field == "rims" ? object.modifiers[index].rims : object.modifiers[index].even) = on;
+        return true;
+    });
+}
+
+void Backend::setBevelMarks(int id, int index, const QString &name) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Bevel)
+            return false;
+        object.modifiers[index].marks = name.trimmed();
+        return true;
+    });
+}
+
 bool Backend::canCut(int id, int other) const {
     const int row = rowOf(id), with = rowOf(other);
     return row >= 0 && with >= 0 && m_objects[row].hasMesh() && m_objects[with].hasMesh()
@@ -697,7 +740,11 @@ bool Backend::applyModifier(int id, int index) {
         // It stands at rest here, where a skin does nothing.
         if (modifier.type == Modifier::Skin)
             return false;
-        if ((modifier.type != Modifier::Boolean && modifier.type != Modifier::Recipe) || !modifier.enabled)
+        if (!modifier.enabled)
+            continue;
+        if (modifier.type == Modifier::Bevel && didNothing(troubles.value(i)))
+            return false;
+        if (modifier.type != Modifier::Boolean && modifier.type != Modifier::Recipe)
             continue;
         if (troubles.value(i) != ModifierTrouble::None)
             return false;
@@ -731,7 +778,13 @@ bool Backend::bakeModifier(int id, int index) {
             object.meshId = freshId();
         bool smoothed = false;
         Looks looks = Looks::of(object);
-        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &looks);
+        PolyMesh made;
+        QVector<ShapeKey> shapes;
+        QString why;
+        if (!object.mesh.shapes.isEmpty() && !shapesThrough(object, index + 1, &made, &shapes, &why))
+            return false;
+        object.mesh = applyModifiers(withoutShapes(object.mesh), object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &looks);
+        object.mesh.shapes = shapes;
         object.mesh.makePlain();
         // What a recipe or another solid brought is now the object's own.
         if (looks.parts != object.parts) {
@@ -842,9 +895,10 @@ bool Backend::combineSelected(const QString &how) {
     if (!modifiersCanStay(object, kind)) {
         if (!applyModifier(object.id, lastToBake(object))) {
             const QVector<ModifierTrouble> troubles = modifierTroubles(object);
-            const auto trouble = std::find_if(troubles.cbegin(), troubles.cend(), [](ModifierTrouble one) { return one != ModifierTrouble::None && one != ModifierTrouble::Short; });
-            const int with = trouble == troubles.cend() ? -1 : rowOf(withKey(object.modifiers[int(trouble - troubles.cbegin())].with));
-            setError(SceneError::ModifiersStay, {object.name, trouble == troubles.cend() ? QString() : troubleOf(*trouble, with < 0 ? QString() : m_objects[with].name)});
+            const auto trouble = std::find_if(troubles.cbegin(), troubles.cend(), didNothing);
+            const Modifier *stuck = trouble == troubles.cend() ? nullptr : &object.modifiers[int(trouble - troubles.cbegin())];
+            const int with = stuck ? rowOf(withKey(stuck->with)) : -1;
+            setError(SceneError::ModifiersStay, {object.name, stuck ? troubleOf(*trouble, with < 0 ? stuck->marks : m_objects[with].name) : QString()});
             return false;
         }
     }

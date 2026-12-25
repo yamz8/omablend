@@ -8,7 +8,7 @@ QtObject {
         { brush: "inflate", key: "I", name: qsTr("Inflate"), tip: qsTr("Swell it outwards") },
         { brush: "crease", key: "Shift+C", name: qsTr("Crease"), tip: qsTr("Draw a sharp ridge") },
         { brush: "grab", key: "G", name: qsTr("Grab"), tip: qsTr("Pull a piece along") },
-        { brush: "smooth", key: "S", name: qsTr("Smooth"), tip: qsTr("Smooth it out") },
+        { brush: "smooth", key: "S", name: qsTr("Smooth out"), tip: qsTr("Smooth it out") },
         { brush: "flatten", key: "Shift+T", name: qsTr("Flatten"), tip: qsTr("Press it flat") },
         { brush: "pinch", key: "P", name: qsTr("Pinch"), tip: qsTr("Draw it together") },
         { brush: "rough", key: "R", name: qsTr("Rough"), tip: qsTr("Roughen it, as stone") },

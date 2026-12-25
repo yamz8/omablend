@@ -139,7 +139,16 @@ bool layStroke(const Sculptor &sculptor, const Shown &shown, const Surroundings 
 bool sculptObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, QStringList *notes, QString *error) {
     const SceneObject object = run.object(id);
     const Shown shown(object);
-    const PolyMesh before = shown.sized(object.mesh);
+    // Into a shape, it is the mesh with all of that and nothing of the others.
+    const QString into = op.value("shape").toString();
+    PolyMesh start = object.mesh;
+    if (!into.isEmpty()) {
+        QVector<float> only;
+        for (const ShapeKey &shape : object.mesh.shapes)
+            only << (shape.name == into ? 1 : 0);
+        start = shapedBy(object.mesh, only);
+    }
+    const PolyMesh before = shown.sized(withoutShapes(start));
     const Surroundings around(before);
     Sculptor sculptor(before, shown.inward());
     sculptor.setMask(maskOf(object.mesh));
@@ -190,7 +199,23 @@ bool sculptObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, 
         reached += result.points;
     }
     PolyMesh mesh = object.mesh;
-    shown.putBack(&mesh, before, sculptor.mesh());
+    if (into.isEmpty()) {
+        shown.putBack(&mesh, before, sculptor.mesh());
+    } else {
+        shown.putBack(&start, before, sculptor.mesh());
+        QVector<QVector3D> moves(mesh.vertices.size());
+        for (qsizetype i = 0; i < moves.size(); ++i)
+            moves[i] = start.vertices[i] - mesh.vertices[i];
+        const ShapeKey shape = shapeKeyOf(into, moves);
+        if (!shapeNamed(mesh, into) && mesh.shapes.size() >= maxShapeKeys) {
+            *error = QString("%1 has %2 shapes, the most a mesh can hold").arg(nameOf(object)).arg(maxShapeKeys);
+            return false;
+        }
+        putShape(&mesh, shape);
+        if (object.rig.shapes.value(into).value == 0 && object.rig.shapes.value(into).text.isEmpty() && !trackFor(object.tracks, {Channel::Shape, into}))
+            *notes << QString("nothing of the shape \"%1\" shows yet: its weight is 0, which the shape operation sets").arg(into);
+        report->insert("shape", into);
+    }
     putMask(&mesh, sculptor.mask());
     report->insert("points", mesh.vertices.size());
     report->insert("moved", reached);
@@ -295,6 +320,10 @@ bool applySculpting(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
             *error = QString("%1 has a scale of 0 along an axis, which leaves it no shape to work on").arg(nameOf(object));
             return false;
         }
+    }
+    if (op.contains("shape") && !isShapeName(op.value("shape").toString())) {
+        *error = QString("a shape's name is at most %1 letters, and some that can be seen").arg(maxShapeName);
+        return false;
     }
     outcome->ids = ids;
     const bool sculpting = op.value("op").toString() == "sculpt";

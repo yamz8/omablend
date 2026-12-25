@@ -192,17 +192,22 @@ void SculptTool::sync() {
         notes << "parts";
     if (stored->material.texture.isSet() && !laidByItsOwn(stored->mesh, stored->material.texture.fit))
         notes << "texture";
-    const bool same = m_sculptor && m_id == stored->id && m_scale == shown->scale && m_from.vertices.constData() == stored->mesh.vertices.constData()
-        && m_from.faces.isSameAs(stored->mesh.faces) && m_from.attributes == stored->mesh.attributes;
+    if (stored->hasShapes())
+        notes << "shapes";
+    if (Shown(*shown).flat())
+        notes << "flat";
+    const PolyMesh &mesh = m_backend->sculptMesh();
+    const bool same = m_sculptor && m_id == stored->id && m_scale == shown->scale && m_from.vertices.constData() == mesh.vertices.constData()
+        && m_from.faces.isSameAs(mesh.faces) && m_from.attributes == mesh.attributes;
     if (same && notes == m_notes)
         return;
     m_notes = notes;
     if (!same) {
         const Shown as(*shown);
-        const bool onlyMoved = m_sculptor && m_id == stored->id && m_scale == shown->scale && m_from.vertices.size() == stored->mesh.vertices.size()
-            && m_from.faces == stored->mesh.faces;
-        const QVector<float> mask = maskOf(stored->mesh);
-        m_from = stored->mesh;
+        const bool onlyMoved = m_sculptor && m_id == stored->id && m_scale == shown->scale && m_from.vertices.size() == mesh.vertices.size()
+            && m_from.faces == mesh.faces;
+        const QVector<float> mask = maskOf(mesh);
+        m_from = mesh;
         m_scale = shown->scale;
         m_id = stored->id;
         if (as.flat()) {
@@ -259,8 +264,11 @@ bool SculptTool::press(const QPointF &pixel, bool invert, bool shift, double pre
     sync();
     const Sculptor::Hit hit = under(pixel);
     const SceneObject *object = m_backend->sculptedObject();
-    if (!hit.hits() || !object)
+    if (!hit.hits() || !object) {
+        if (m_notes.contains("flat"))
+            emit refused("flat");
         return false;
+    }
     const Shown as(*object);
     const Brush brush = shift ? Brush::Smooth : m_brush;
     m_grabbed = as.pointOut(hit.at);
@@ -383,8 +391,10 @@ void SculptTool::release() {
     }
     m_ending = true;
     m_backend->endStroke(mesh);
-    if (const SceneObject *stored = m_backend->sculptedStored())
-        m_from = stored->mesh;
+    m_from = m_backend->sculptMesh();
+    // A shape holds its moves rounded: go on from where they put the points.
+    if (!m_backend->sculptShape().isEmpty() && m_from.vertices.size() == mesh.vertices.size())
+        m_sculptor->moveTo(as.sized(m_from).vertices);
     m_ending = false;
     // What it says of the object may be another: a curve is a mesh now.
     m_stale = true;
@@ -505,6 +515,8 @@ QString SculptTool::remesh(double size) {
     const SceneObject *stored = m_backend ? m_backend->sculptedStored() : nullptr;
     if (!stored || m_stroking || m_id < 0)
         return "open";
+    if (m_notes.contains("flat"))
+        return "flat";
     Remeshed made;
     const ShapeResult result = shapedAtScale(*stored, [&](const PolyMesh &mesh) {
         made = remeshed(mesh, float(size));
@@ -523,6 +535,8 @@ QString SculptTool::simplify(int faces) {
     const SceneObject *stored = m_backend ? m_backend->sculptedStored() : nullptr;
     if (!stored || m_stroking || m_id < 0)
         return "open";
+    if (m_notes.contains("flat"))
+        return "flat";
     Remeshed made;
     const ShapeResult result = shapedAtScale(*stored, [&](const PolyMesh &mesh) {
         made = simplified(mesh, faces);
@@ -540,7 +554,7 @@ void SculptTool::clearMask() {
     sync();
     if (!masked() || m_stroking)
         return;
-    PolyMesh mesh = m_from;
+    PolyMesh mesh = m_backend->sculptedStored()->mesh;
     putMask(&mesh, {});
     m_backend->setMesh(m_id, mesh);
 }

@@ -117,6 +117,20 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
             break;
         }
+        case Modifier::Bevel:
+            entry.insert("width", toJson(modifier.width));
+            entry.insert("segments", modifier.segments);
+            if (modifier.marks.isEmpty())
+                entry.insert("angle", toJson(modifier.angle));
+            else
+                entry.insert("marks", modifier.marks);
+            break;
+        case Modifier::Solidify:
+            entry.insert("thickness", toJson(modifier.thickness));
+            entry.insert("side", toJson(modifier.side));
+            entry.insert("rims", modifier.rims);
+            entry.insert("even", modifier.even);
+            break;
         case Modifier::Skin: {
             entry.insert("method", skinMethodName(modifier.method));
             QJsonArray bones;
@@ -159,6 +173,12 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
             break;
         case Modifier::Recipe:
             part = QString("recipe \"%1\"").arg(modifier.recipe->name);
+            break;
+        case Modifier::Bevel:
+            part = QString("bevel %1").arg(modifier.width);
+            break;
+        case Modifier::Solidify:
+            part = QString("solidify %1").arg(modifier.thickness);
             break;
         case Modifier::Skin:
             part = QString("skin on %1 %2").arg(modifier.bones.size()).arg(modifier.bones.size() == 1 ? "bone" : "bones");
@@ -638,9 +658,9 @@ int importModel(const QStringList &arguments) {
     Command command("import",
                     "Turn a glTF (.glb, .gltf), an FBX, a USD (.usda, .usdc, .usdz) or a Wavefront OBJ into a new scene. From the first three come each node's mesh, "
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
-                    "a glTF also brings bones and skins, which are left out of the others, and it says so. An FBX or a USD also brings which object each is parented to, "
-                    "and is turned to Y up and measured in metres. A USD brings its files beside it, and what moves as keys; "
-                    "other animation is left out. The images are written into a folder \"textures\" "
+                    "a glTF also brings bones, skins and shapes (morph targets), which are left out of the others, and it says so. An FBX or a USD also brings which object each is parented to, "
+                    "and is turned to Y up and measured in metres. A USD brings its files beside it. What moves in a glTF (the first animation) or a USD comes as keys; "
+                    "an FBX's animation is left out. The images are written into a folder \"textures\" "
                     "beside the scene. From an OBJ, each o or g group becomes an object, with its "
                     "materials and their images when the .mtl is beside it, and its texture coordinates. Normals, lines and "
                     "curves are left out.");
