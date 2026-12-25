@@ -38,6 +38,7 @@ struct Lying {
 struct Touch {
     Vec onA, onB; // In the world.
     double gap = 0;
+    Vec goes;     // How fast the surface of B itself goes there, where it bends.
 };
 
 struct Touching {

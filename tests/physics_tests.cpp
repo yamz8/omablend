@@ -38,6 +38,7 @@ QJsonArray apply(Backend &backend, const char *ops, QString *error = nullptr) {
         qWarning("%s", qPrintable(why));
     return ok ? results : QJsonArray();
 }
+QJsonArray apply(Backend &backend, const QString &ops, QString *error = nullptr) { return apply(backend, ops.toUtf8().constData(), error); }
 const SceneObject &named(const QVector<SceneObject> &objects, const QString &name) {
     for (const SceneObject &object : objects)
         if (object.name == name)
@@ -56,6 +57,19 @@ QVector<QVector3D> pointsAt(const Backend &backend, const QString &name, int fra
     return points;
 }
 QJsonObject draped(const QJsonArray &results) { return results.last().toObject().value("draped").toArray().first().toObject(); }
+
+// A limb with two bones, the upper half of which swings from one frame to another.
+QString limb(int from, int to) {
+    return QString("{'op': 'add', 'kind': 'cylinder', 'name': 'Limb', 'scale': [0.4, 2, 0.4], 'position': [0, 1, 0]}, {'op': 'remesh', 'object': 'Limb', 'size': 0.1},"
+                   "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
+                   "{'op': 'skin', 'object': 'Limb', 'root': 'Upper'},"
+                   "{'op': 'pose', 'frame': %1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': %2, 'bones': {'Lower': [80, 0, 0]}},").arg(from).arg(to);
+}
+// A slab that goes up by one from frame 10 to 40, as a shape of it.
+const char *const risingSlab = "{'op': 'add', 'kind': 'mesh', 'name': 'Slab', 'mesh': {'vertices': [[-2, 0, -2], [-2, 0, 2], [2, 0, 2], [2, 0, -2]], 'faces': [[0, 1, 2, 3]]}},"
+                               "{'op': 'add', 'kind': 'mesh', 'name': 'High', 'mesh': {'vertices': [[-2, 1, -2], [-2, 1, 2], [2, 1, 2], [2, 1, -2]], 'faces': [[0, 1, 2, 3]]}},"
+                               "{'op': 'shape', 'object': 'Slab', 'name': 'up', 'from': 'High'}, {'op': 'remove', 'object': 'High'},"
+                               "{'op': 'key', 'object': 'Slab', 'channel': 'shape.up', 'keys': [{'frame': 10, 'value': 0, 'ease': 'linear'}, {'frame': 40, 'value': 1}]},";
 
 // A square of floor, tipped about z.
 Body ground(double friction, double slope = 0) {
@@ -368,6 +382,105 @@ private slots:
         QVERIFY(!results.isEmpty());
         QVERIFY(std::abs(named(shownScene(backend.storedObjects(), 40), "Domino").position.y() - 0.5f) < 0.01f);
         QVERIFY(named(shownScene(backend.storedObjects(), 120), "Domino").position.y() < 0.2f);
+    }
+
+    // A limb that only its bones swing hits what is in its way, and nothing behind it.
+    void aLimbKicksABall() {
+        Backend backend;
+        const QJsonObject said = simulated(apply(backend, "[" + limb(1, 11) + "{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'scale': 0.3, 'position': [0, 1.6, 0.6]},"
+            "{'op': 'add', 'kind': 'sphere', 'name': 'Behind', 'scale': 0.3, 'position': [0, 1.6, -0.6]},"
+            "{'op': 'simulate', 'objects': ['Ball', 'Behind'], 'from': 1, 'to': 24, 'gravity': [0, 0, 0]}]"));
+        QCOMPARE(said.value("neverMoved").toArray(), QJsonArray{"Behind"});
+        const QVector3D ball = named(shownScene(backend.storedObjects(), 24), "Ball").position;
+        QVERIFY2(ball.z() > 1.2f, qPrintable(QString::number(ball.z())));
+        // It is hit once and goes on, no faster than the end of the limb came.
+        const float fast = (ball - named(shownScene(backend.storedObjects(), 23), "Ball").position).length() * 24;
+        QVERIFY2(fast > 1 && fast < 8, qPrintable(QString::number(fast)));
+    }
+
+    // Lying on what its shape lifts, it goes up with it; it slept until then, and does again.
+    void whatRisesByItsShapeLifts() {
+        Backend backend;
+        const QJsonObject said = simulated(apply(backend, QString("[{'op': 'scene', 'fps': 10},") + risingSlab + "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 0.5, 'position': [0.5, 0.25, 0.3]},"
+            "{'op': 'simulate', 'object': 'Box', 'from': 1, 'to': 60}]"));
+        QVERIFY(!said.isEmpty());
+        for (const auto &[frame, high] : {std::pair{9, 0.25f}, {25, 0.75f}, {40, 1.25f}, {60, 1.25f}}) {
+            const QVector3D at = named(shownScene(backend.storedObjects(), frame), "Box").position;
+            QVERIFY2((at - QVector3D(0.5f, high, 0.3f)).length() < 0.01f, qPrintable(QString("%1: %2 %3 %4").arg(frame).arg(at.x()).arg(at.y()).arg(at.z())));
+        }
+        QVERIFY(said.value("allRestFrom").toInt() > 40);
+    }
+
+    // What the surface goes along with takes what lies on it with it.
+    void aSkinThatSlidesCarries() {
+        World world;
+        Body back = ground(0.8);
+        const std::vector<Vec> corners = back.surface;
+        back.pathStep = 0.05;
+        back.bent = [&](int step, std::vector<Vec> *now) {
+            *now = corners;
+            for (Vec &p : *now)
+                p.x += 0.05 * 0.5 * step;
+            return true;
+        };
+        world.add(back);
+        const int box = world.add(block({0.2, 0.2, 0.2}, {0, 0.2, 0}, 0.8));
+        world.advance(2);
+        QVERIFY2(std::abs(world.place(box).at.x - 1) < 0.05, qPrintable(QString::number(world.place(box).at.x)));
+        QVERIFY(std::abs(world.place(box).at.y - 0.2) < 0.005);
+    }
+
+    // What sleeps wakes when a limb comes, and not before.
+    void aLimbWakesWhatSleeps() {
+        Backend backend;
+        QVERIFY(!apply(backend, "[" + limb(60, 70) + "{'op': 'add', 'kind': 'cube', 'name': 'Stand', 'scale': [0.4, 1.4, 0.4], 'position': [0, 0.7, 0.7]},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 0.3, 'position': [0, 1.55, 0.7]},"
+            "{'op': 'simulate', 'object': 'Box', 'from': 1, 'to': 90}]").isEmpty());
+        const QVector3D before = named(shownScene(backend.storedObjects(), 59), "Box").position, after = named(shownScene(backend.storedObjects(), 90), "Box").position;
+        QVERIFY((before - QVector3D(0, 1.55f, 0.7f)).length() < 0.005f);
+        QVERIFY2(after.z() > 1.2f, qPrintable(QString::number(after.z())));
+    }
+
+    // A body that could bend and doesn't is as solid as one that can't, to the last digit.
+    void whatStandsStiffIsAsBefore() {
+        const auto keys = [](const QString &skin) {
+            Backend backend;
+            apply(backend, "[{'op': 'add', 'kind': 'cylinder', 'name': 'Block', 'position': [0, 0.5, 0]}," + skin +
+                "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 0.3, 'position': [0.4, 1.6, 0.1], 'rotation': [20, 30, 10]}, {'op': 'simulate', 'object': 'Box', 'from': 1, 'to': 24}]");
+            return named(backend.storedObjects(), "Box").tracks;
+        };
+        const QVector<Track> plain = keys("");
+        QVERIFY(!plain.isEmpty());
+        QVERIFY(plain == keys("{'op': 'add', 'kind': 'bone', 'name': 'Bone', 'position': [0, 0, 0], 'length': 1}, {'op': 'skin', 'object': 'Block', 'root': 'Bone'},"
+                              "{'op': 'key', 'object': 'Bone', 'channel': 'rotation', 'keys': [{'frame': 30, 'value': [0, 0, 0]}, {'frame': 40, 'value': [0, 0, 60]}]},"));
+    }
+
+    // One that a moving thing cuts has other faces from frame to frame. That is told, and not
+    // passed over; cut by what stands still it is as any other.
+    void whatIsCutLiveIsTold() {
+        const auto why = [](const QString &does, float to) {
+            Backend backend;
+            QString error;
+            apply(backend, QString("[{'op': 'scene', 'first': 1, 'last': 24}, {'op': 'add', 'kind': 'cube', 'name': 'Table', 'scale': [2, 2, 2]}, {'op': 'add', 'kind': 'cube', 'name': 'Cutter', 'scale': [1, 2, 1], 'position': [0, 1, 0]},"
+                                   "{'op': 'boolean', 'object': 'Table', 'with': ['Cutter'], 'how': 'difference', 'live': true},"
+                                   "{'op': 'key', 'object': 'Cutter', 'channel': 'position', 'keys': [{'frame': 6, 'value': [0, 1, 0]}, {'frame': 18, 'value': [%1, 1, 0]}]},"
+                                   "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 0.4, 'position': [0, 0.5, 0]}, {'op': 'add', 'kind': 'plane', 'name': 'Sheet', 'position': [0, 1.2, 0]}, %2]").arg(to).arg(does), &error);
+            return error;
+        };
+        const QString falls = "{'op': 'simulate', 'object': 'Box', 'still': ['Table']}", lies = "{'op': 'cloth', 'object': 'Sheet', 'over': ['Table'], 'detail': 8}";
+        for (const QString &does : {falls, lies}) {
+            QVERIFY2(why(does, 0.7f).contains("\"Table\" has other faces at frame"), qPrintable(why(does, 0.7f)));
+            QCOMPARE(why(does, 0), QString());
+        }
+    }
+
+    // What its keys make taller lifts what lies on it.
+    void whatGrowsLifts() {
+        Backend backend;
+        QVERIFY(!apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Table'}, {'op': 'key', 'object': 'Table', 'channel': 'scale', 'keys': [{'frame': 10, 'value': [1, 1, 1]}, {'frame': 40, 'value': [1, 2, 1]}]},"
+            "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 0.4, 'position': [0, 0.7, 0]}, {'op': 'simulate', 'object': 'Box', 'from': 1, 'to': 60}]").isEmpty());
+        const float box = named(shownScene(backend.storedObjects(), 60), "Box").position.y();
+        QVERIFY2(std::abs(box - 1.2f) < 0.01f, qPrintable(QString::number(box)));
     }
 
     void simulateSaysWhatHappened() {

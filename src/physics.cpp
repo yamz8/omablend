@@ -36,6 +36,12 @@ struct Thing {
     std::vector<Triangle> surface;
     Tree surfaceTree;
     bool round = false;
+    // Of one that bends, its corners at both ends of the part of its path it is in, three to a
+    // triangle of the surface. In between they go straight.
+    std::vector<Vec> cornersFrom, cornersTo;
+    std::vector<double> fastest; // How fast each triangle's fastest corner goes there.
+    int part = -1;
+    bool stirs = false; // Whether any of it goes anywhere there.
 
     Vec x; // Where its middle is.
     Quat q;
@@ -51,9 +57,10 @@ struct Thing {
     double room = 0;
 
     bool fixed() const { return !body.moves; }
+    bool bends() const { return bool(body.bent); }
     bool still() const { return !body.moves || asleep; }
     // Whether it neither falls nor is taken anywhere: two that lie can't come to touch.
-    bool lies() const { return asleep || (!body.moves && length(v) + length(w) < 1e-9); }
+    bool lies() const { return asleep || (!body.moves && !stirs && length(v) + length(w) < 1e-9); }
     double slack() const { return still() ? 0 : lightness; }
     // How freely it turns about an axis.
     double freely(const Vec &axis) const {
@@ -74,6 +81,7 @@ struct Near {
     Quat turn;
     double gap = 0;
     Touching last;  // Its points in a's and b's own places, its normal in b's.
+    double when = 0; // At what time it was looked at.
 };
 
 struct Point {
@@ -82,6 +90,7 @@ struct Point {
     Vec rubbed;         // And along, in the world.
     double most = 0;    // The most it was pushed in this step.
     double closing = 0; // How fast they came together before.
+    Vec goes;           // How fast the surface of b goes there by bending.
 };
 
 struct Contact {
@@ -102,8 +111,10 @@ struct World::State {
     std::vector<Near> near;
     std::vector<Contact> contacts;
     double time = 0;
+    double looked = 0; // The time what bends is seen at: things are where they were when a step began.
     int beds = 0;
     bool ready = false;
+    bool turned = false; // Whether something bends another way than when those near were found.
 
     void prepare();
     void findNear();
@@ -118,6 +129,13 @@ struct World::State {
     void wake(int bed);
     void step(double h);
     void carry(Thing *thing, double at) const;
+    void bend(double at);
+    Triangle bentTriangle(const Thing &thing, int triangle, double at) const;
+    // Whether what a touches is taken along by a surface that bends. What is worked out in single
+    // precision trembles, and that must not keep things awake.
+    bool taken(const Contact &c) const {
+        return things[size_t(c.b)].stirs && std::any_of(c.points, c.points + c.count, [&](const Point &p) { return length(p.goes) > 1e-4 * things[size_t(c.a)].size; });
+    }
     Box boxOf(const Thing &thing) const;
 };
 
@@ -185,6 +203,11 @@ int World::add(const Body &body) {
 
 Box World::State::boxOf(const Thing &thing) const {
     Box box;
+    for (const std::vector<Vec> *corners : {&thing.cornersFrom, &thing.cornersTo})
+        for (const Vec &c : *corners)
+            box.add(c);
+    if (thing.bends())
+        return box;
     for (const Convex &piece : thing.pieces) {
         const Lying lying{&piece, nullptr, thing.m, thing.x};
         for (int axis = 0; axis < 3; ++axis) {
@@ -200,12 +223,81 @@ Box World::State::boxOf(const Thing &thing) const {
     return box;
 }
 
+// Has what bends be in the part of its path that a time is in.
+void World::State::bend(double at) {
+    for (Thing &thing : things) {
+        if (!thing.bends())
+            continue;
+        const int part = std::max(0, int(std::floor(at / thing.body.pathStep)));
+        if (part == thing.part)
+            continue;
+        std::vector<Vec> corners;
+        const auto take = [&](int step, std::vector<Vec> *into) {
+            corners.clear();
+            if (!thing.body.bent(step, &corners) || corners.size() != thing.body.surface.size())
+                return false;
+            into->clear();
+            for (const Triangle &t : thing.surface)
+                for (size_t c = 0; c < 3; ++c)
+                    into->push_back(corners[3 * size_t(t.from) + c]);
+            return true;
+        };
+        if (part == thing.part + 1 && !thing.cornersTo.empty())
+            thing.cornersFrom.swap(thing.cornersTo);
+        else if (!take(part, &thing.cornersFrom) && thing.cornersFrom.empty())
+            for (const Triangle &t : thing.surface)
+                thing.cornersFrom.insert(thing.cornersFrom.end(), t.corner, t.corner + 3);
+        if (!take(part + 1, &thing.cornersTo))
+            thing.cornersTo = thing.cornersFrom;
+        thing.part = part;
+        thing.stirs = false;
+        thing.fastest.assign(thing.surface.size(), 0);
+        // What it sweeps over until the next part is all looked at as one.
+        std::vector<Box> boxes(thing.surface.size());
+        for (size_t i = 0; i < thing.surface.size(); ++i) {
+            Triangle &t = thing.surface[i];
+            for (size_t c = 0; c < 3; ++c) {
+                const Vec &from = thing.cornersFrom[3 * i + c], &to = thing.cornersTo[3 * i + c];
+                boxes[i].add(from), boxes[i].add(to);
+                thing.fastest[i] = std::max(thing.fastest[i], length(to - from) / thing.body.pathStep);
+                t.corner[c] = (from + to) * 0.5;
+            }
+            thing.stirs |= thing.fastest[i] > 0;
+            t.normal = unit(cross(t.corner[1] - t.corner[0], t.corner[2] - t.corner[0]), t.normal);
+        }
+        thing.surfaceTree.refit(boxes);
+        // What was flat may be an edge now, and the other way round.
+        for (Triangle &t : thing.surface)
+            for (int e = 0; e < 3; ++e)
+                if (t.next[e] >= 0) {
+                    const Triangle &o = thing.surface[size_t(t.next[e])];
+                    double out = 0;
+                    for (const Vec &c : o.corner)
+                        out = std::min(out, dot(t.normal, c - t.corner[e]));
+                    t.bend[e] = out < 0 ? dot(t.normal, o.normal) : 1;
+                    t.sharp[e] = t.bend[e] < 0.9995;
+                }
+        turned = true;
+    }
+}
+
+Triangle World::State::bentTriangle(const Thing &thing, int triangle, double at) const {
+    Triangle t = thing.surface[size_t(triangle)];
+    const double along = std::clamp(at / thing.body.pathStep - thing.part, 0.0, 1.0);
+    for (size_t c = 0; c < 3; ++c) {
+        const Vec &from = thing.cornersFrom[3 * size_t(triangle) + c];
+        t.corner[c] = from + (thing.cornersTo[3 * size_t(triangle) + c] - from) * along;
+    }
+    t.normal = unit(cross(t.corner[1] - t.corner[0], t.corner[2] - t.corner[0]), t.normal);
+    return t;
+}
+
 // Which could touch before long: each has some room round it, and they are
 // looked for again once one has used up its own.
 void World::State::findNear() {
     std::vector<Box> boxes;
     for (Thing &thing : things) {
-        if (!thing.fixed() || !ready || !thing.body.path.empty()) {
+        if (!thing.fixed() || !ready || !thing.body.path.empty() || thing.bends()) {
             thing.box = boxOf(thing);
             thing.room = 0.05 * (thing.fixed() ? 0 : thing.size) + 0.02 * (length(thing.v) + length(thing.w) * thing.size);
             thing.box.grow(thing.room);
@@ -272,19 +364,23 @@ void World::State::look(Near *one, double h) const {
         return;
     const Vec at = b.m.back(a.x - b.x);
     const Quat turn = b.q.inverse() * a.q;
-    const double reach = 0.002 * a.size + 2 * h * length(a.v - b.v) * 0.5;
+    const double goes = b.bends() ? b.fastest[size_t(one->pb)] : 0;
+    const double reach = 0.002 * a.size + 2 * h * length(a.v - b.v) * 0.5 + h * goes;
     if (one->known) {
         const Quat d = one->turn.inverse() * turn;
-        const double moved = length(at - one->at) + 2 * std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) * (a.size + a.size);
+        const double moved = length(at - one->at) + 2 * std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) * (a.size + a.size) + goes * (looked - one->when);
         if (one->touch ? moved < 2e-4 * a.size : one->gap - moved > reach)
             return;
     }
     one->known = true;
-    one->at = at, one->turn = turn;
+    one->at = at, one->turn = turn, one->when = looked;
     Lying la{&a.pieces[size_t(one->pa)], nullptr, a.m, a.x}, lb;
     Triangle triangle;
     if (one->pb < int(b.pieces.size()) && b.surface.empty()) {
         lb = {&b.pieces[size_t(one->pb)], nullptr, b.m, b.x};
+    } else if (b.bends()) {
+        triangle = bentTriangle(b, one->pb, looked);
+        lb.triangle = &triangle;
     } else {
         triangle = b.surface[size_t(one->pb)];
         for (Vec &c : triangle.corner)
@@ -300,6 +396,13 @@ void World::State::look(Near *one, double h) const {
     one->last.normal = b.m.back(one->last.normal);
     for (int i = 0; i < one->last.count; ++i) {
         Touch &t = one->last.touch[i];
+        t.goes = {};
+        if (goes > 0) {
+            double parts[3];
+            nearestOn(t.onB, triangle.corner[0], triangle.corner[1], triangle.corner[2], parts);
+            for (size_t c = 0; c < 3; ++c)
+                t.goes += (b.cornersTo[3 * size_t(one->pb) + c] - b.cornersFrom[3 * size_t(one->pb) + c]) * (parts[c] / b.body.pathStep);
+        }
         t.onA = a.m.back(t.onA - a.x);
         t.onB = b.m.back(t.onB - b.x);
     }
@@ -316,9 +419,9 @@ void World::State::findContacts(double h) {
         }
         return false;
     };
-    if (!ready || rebuild())
+    if (!ready || turned || rebuild())
         findNear();
-    ready = true;
+    ready = true, turned = false;
     inRuns(qsizetype(near.size()), 1024, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype i = begin; i < end; ++i)
             look(&near[size_t(i)], h);
@@ -344,7 +447,7 @@ void World::State::findContacts(double h) {
                 continue;
             Contact c{one.a, one.b, b.m * one.last.normal, one.last.count, {}, {}};
             for (int p = 0; p < c.count; ++p)
-                c.points[p] = {one.last.touch[p].onA, one.last.touch[p].onB, 0, {}, 0, 0};
+                c.points[p] = {one.last.touch[p].onA, one.last.touch[p].onB, 0, {}, 0, 0, one.last.touch[p].goes};
             contacts.push_back(c);
             continue;
         }
@@ -366,7 +469,7 @@ void World::State::findContacts(double h) {
             keepFour(&touches, normal);
             Contact c{near[j].a, near[j].b, b.m * normal, int(touches.size()), {}, {}};
             for (int p = 0; p < c.count; ++p)
-                c.points[p] = {touches[size_t(p)].onA, touches[size_t(p)].onB, 0, {}, 0, 0};
+                c.points[p] = {touches[size_t(p)].onA, touches[size_t(p)].onB, 0, {}, 0, 0, touches[size_t(p)].goes};
             contacts.push_back(c);
         }
     }
@@ -475,13 +578,13 @@ double World::State::solve(double h, bool apart, bool struckOnly) {
                 more = gap / h; // It may come as near as that.
             else if (apart)
                 more = std::max(beat / a1 * gap, -fastest), whole = a2 * a3, less = a3;
-            const double now = dot(a.v + cross(a.w, ra) - b.v - cross(b.w, rb), c.normal);
+            const double now = dot(a.v + cross(a.w, ra) - b.v - cross(b.w, rb) - p.goes, c.normal);
             const double pushed = std::max(p.pushed - (now + more) * whole / w - less * p.pushed, 0.0);
             hit(&a, &b, ra, rb, c.normal * (pushed - p.pushed));
             changed = std::max(changed, std::abs(pushed - p.pushed) * w);
             p.pushed = pushed;
             p.most = std::max(p.most, pushed);
-            Vec slide = a.v + cross(a.w, ra) - b.v - cross(b.w, rb);
+            Vec slide = a.v + cross(a.w, ra) - b.v - cross(b.w, rb) - p.goes;
             slide -= c.normal * dot(slide, c.normal);
             const double fast = length(slide);
             if (fast <= 1e-14 && length(p.rubbed) <= friction * pushed)
@@ -510,7 +613,7 @@ double World::State::bounceOff() {
             if (p.most <= 0 || p.closing >= 0 || bounce <= 0)
                 continue;
             const Vec ra = a.m * p.a, rb = b.m * p.b;
-            const double w = give(a, b, ra, rb, c.normal), now = dot(a.v + cross(a.w, ra) - b.v - cross(b.w, rb), c.normal);
+            const double w = give(a, b, ra, rb, c.normal), now = dot(a.v + cross(a.w, ra) - b.v - cross(b.w, rb) - p.goes, c.normal);
             const double pushed = w > 0 ? std::max(p.pushed - (now + bounce * p.closing) / w, 0.0) : p.pushed;
             hit(&a, &b, ra, rb, c.normal * (pushed - p.pushed));
             changed = std::max(changed, std::abs(pushed - p.pushed) * w);
@@ -550,6 +653,8 @@ void World::State::rest(double h) {
         if (!b.fixed()) {
             with[size_t(top(c.a))] = top(c.b);
         } else if (!b.body.path.empty() && (length(b.v) > 1e-9 || length(b.w) > 1e-9)) {
+            carried[size_t(c.a)] = true;
+        } else if (taken(c)) {
             carried[size_t(c.a)] = true;
         }
     }
@@ -618,11 +723,15 @@ void World::State::step(double h) {
             thing.v += gravity * h;
         }
     }
+    bend(time - h / 2);
+    looked = time - h;
     findContacts(h);
     // What hits a sleeper wakes all it leans on.
     std::vector<int> woken;
     for (const Contact &c : contacts) {
         const Thing &a = things[size_t(c.a)], &b = things[size_t(c.b)];
+        if (a.asleep && taken(c))
+            woken.push_back(a.bed);
         for (const auto &[one, other] : {std::pair<const Thing &, const Thing &>{a, b}, {b, a}})
             if (one.asleep && !other.asleep && (!other.fixed() || length(other.v) + length(other.w) > 1e-9))
                 woken.push_back(one.bed);
@@ -634,7 +743,7 @@ void World::State::step(double h) {
         Thing &a = things[size_t(c.a)], &b = things[size_t(c.b)];
         for (int i = 0; i < c.count; ++i) {
             Point &p = c.points[i];
-            p.closing = dot(a.v + cross(a.w, a.m * p.a) - b.v - cross(b.w, b.m * p.b), c.normal);
+            p.closing = dot(a.v + cross(a.w, a.m * p.a) - b.v - cross(b.w, b.m * p.b) - p.goes, c.normal);
             // Two steps ahead, as the speeds are gone over again once all have moved.
             if (p.closing < -slow(h) && dot(a.x + a.m * p.a - b.x - b.m * p.b, c.normal) < -2 * p.closing * h)
                 c.struck = true, hardest = std::max(hardest, -p.closing);
@@ -672,6 +781,10 @@ void World::State::step(double h) {
         thing.m = matrix(thing.q);
         thing.w = thing.m * (thing.looseness * thing.m.back(swing));
     }
+    for (Contact &c : contacts)
+        if (things[size_t(c.b)].stirs)
+            for (int i = 0; i < c.count; ++i)
+                c.points[i].b += c.points[i].goes * h;
     if (!contacts.empty()) {
         solve(h, false);
         even([&] { return solve(h, false, true); });
@@ -687,6 +800,7 @@ void World::advance(double seconds) {
 }
 
 std::vector<Overlap> World::overlaps(double deeperThan) {
+    m->bend(0);
     m->findContacts(1e-9);
     std::map<std::pair<int, int>, double> deep;
     for (const Contact &c : m->contacts) {

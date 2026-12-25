@@ -12,8 +12,9 @@ need nothing more. A wall of blocks and a ball thrown at it:
 - Put things where they start, in scene units as metres: at ten times the size
   they fall as slowly as something huge does. Leave them clear of each other
   or just touching; what is in something else is pushed out, and named.
-- What isn't in `objects` stands still, or goes where its own keys take it and
-  pushes what it hits. Without a floor, things fall for ever (`fellOff`).
+- What isn't in `objects` stands still, or goes and bends as its keys, bones
+  and shapes have it, and pushes what it hits: a foot kicks, a back carries.
+  Without a floor, things fall for ever (`fellOff`).
 - Children go with their parent as one body. A chair of several parts must be
   parented, or it falls to pieces.
 - **Read the lines it prints:** how many are at rest at the end, what still

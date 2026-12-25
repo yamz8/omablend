@@ -9,6 +9,7 @@
 #include <numeric>
 
 #include "backend.h"
+#include "cuts.h"
 #include "meshedit.h"
 #include "meshes.h"
 #include "modifiers.h"
@@ -142,6 +143,61 @@ std::vector<physics::Vec> surfaceOf(const SceneObject &object, const QMatrix4x4 
             for (int i : {0, mirrored ? 2 : 1, mirrored ? 1 : 2})
                 corners.push_back(points[size_t(t[size_t(i)])]);
     return corners;
+}
+
+// The surface of one whose shape changes, over the frames: the faces are cut into triangles as at the
+// first one, since a face that bends could be cut the other way at the next.
+class Bending {
+public:
+    explicit Bending(const SceneObject &first) {
+        const PolyMesh mesh = evaluatedMesh(first);
+        m_faces = mesh.faces;
+        for (int f = 0; f < int(mesh.faces.size()); ++f)
+            for (const std::array<int, 3> &t : faceTriangles(mesh, f))
+                m_triangles.push_back(t);
+    }
+    // False when it has other faces now.
+    bool corners(const SceneObject &now, std::vector<physics::Vec> *corners) const {
+        const PolyMesh mesh = evaluatedMesh(now);
+        if (!(mesh.faces == m_faces))
+            return false;
+        const QMatrix4x4 place = objectTransform(now);
+        std::vector<physics::Vec> points;
+        for (const QVector3D &p : mesh.vertices)
+            points.push_back(toVec(place.map(p)));
+        const bool mirrored = place.determinant() < 0;
+        corners->clear();
+        for (const std::array<int, 3> &t : m_triangles)
+            for (int i : {0, mirrored ? 2 : 1, mirrored ? 1 : 2})
+                corners->push_back(points[size_t(t[size_t(i)])]);
+        return true;
+    }
+
+private:
+    FaceList m_faces;
+    std::vector<std::array<int, 3>> m_triangles;
+};
+
+// The rows whose shape may change with the frame: by bones or shapes, or by what cuts them.
+QVector<bool> reshapedRows(const QVector<SceneObject> &objects, const QVector<bool> &animated) {
+    QVector<bool> rows = bentRows(objects, animated);
+    if (!hasCuts(objects))
+        return rows;
+    QHash<QString, int> byKey;
+    for (int row = 0; row < objects.size(); ++row)
+        byKey.insert(objects[row].key, row);
+    // One that is cut may cut another.
+    for (bool more = true; more;) {
+        more = false;
+        for (int row = 0; row < objects.size(); ++row) {
+            if (rows[row])
+                continue;
+            for (const QString &key : cutBy(objects[row]))
+                if (const int other = byKey.value(key, -1); other >= 0 && (animated[other] || rows[other]))
+                    rows[row] = more = true;
+        }
+    }
+    return rows;
 }
 
 // The parts of a mesh that hang together, each a shape with no hollows and the
@@ -695,16 +751,67 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     if (std::any_of(still.cbegin(), still.cend(), [&](int id) { return animated[run.rowOf(id)]; }))
         for (int half = 0; half <= 2 * (to - from); ++half)
             poses << shownPoses(stored, from + half / 2.0);
+    // Those that do more than go somewhere: bent, cut otherwise or resized. What only could, as a
+    // body that stands through all of these frames, is as solid as the rest.
+    const int perStep = steps % 2 ? 2 : 1; // Halves of a frame, or whole ones where a half isn't a whole number of steps.
+    int half = -1;
+    QVector<SceneObject> now;
+    const auto seen = [&](int at) -> const QVector<SceneObject> & {
+        if (at != half)
+            now = shownScene(stored, from + at / 2.0), half = at;
+        return now;
+    };
+    QSet<int> reshaped;
+    {
+        const QVector<bool> may = reshapedRows(stored, animated);
+        QHash<int, PolyMesh> first;
+        for (int id : std::as_const(still)) {
+            const int row = run.rowOf(id);
+            if (may[row] || std::any_of(stored[row].modifiers.cbegin(), stored[row].modifiers.cend(), [&](const Modifier &one) { return animated[row] && one.type == Modifier::Recipe; }))
+                first.insert(id, evaluatedMesh(at(id)));
+            else if (std::any_of(poses.cbegin(), poses.cend(), [&](const QVector<Pose> &all) { return all[row].scale != poses[0][row].scale; }))
+                reshaped.insert(id);
+        }
+        for (int one = 1; one <= 2 * (to - from) && !first.isEmpty(); ++one)
+            for (auto it = first.begin(); it != first.end();) {
+                const PolyMesh mesh = evaluatedMesh(seen(one)[run.rowOf(it.key())]);
+                bool same = mesh.faces == it->faces && mesh.vertices.size() == it->vertices.size();
+                // Single precision trembles by a millionth or so.
+                for (qsizetype i = 0; i < mesh.vertices.size() && same; ++i)
+                    same = (mesh.vertices[i] - it->vertices[i]).length() <= 1e-5f * std::max(1.0f, it->vertices[i].length());
+                if (!same)
+                    reshaped.insert(it.key());
+                it = same ? std::next(it) : first.erase(it);
+            }
+    }
+    QString trouble;
     for (int id : std::as_const(still)) {
         const SceneObject &object = at(id);
         physics::Body body;
-        body.start = {toVec(object.position), toQuat(turnOf(object.rotation))};
         body.stuff = stuffOf(made.of(id));
-        std::vector<physics::Vec> inside;
-        for (const physics::Vec &p : middles)
-            inside.push_back(toVec(turnOf(object.rotation).inverted().rotatedVector(fromVec(p) - object.position)));
-        makeStill(object, sizedOnly(object.scale), inside, &body);
-        if (animated[run.rowOf(id)]) {
+        if (reshaped.contains(id)) {
+            // Where it goes is in its surface too, so that it stays where it is itself.
+            const Bending bending(object);
+            body.moves = false;
+            bending.corners(object, &body.surface);
+            body.pathStep = 0.5 * perStep / timing.fps;
+            body.bent = [&, bending, row = run.rowOf(id)](int step, std::vector<physics::Vec> *corners) {
+                const int at = std::min(step * perStep, 2 * (to - from));
+                const SceneObject &then = seen(at)[row];
+                if (bending.corners(then, corners))
+                    return true;
+                if (trouble.isEmpty())
+                    trouble = QString("%1 has other faces at frame %2 than at %3, as a live boolean gives it, so what it hits can't be worked out: apply its modifiers first, or say with still what stands still and leave it out").arg(nameOf(then)).arg(from + at / 2.0).arg(from);
+                return false;
+            };
+        } else {
+            body.start = {toVec(object.position), toQuat(turnOf(object.rotation))};
+            std::vector<physics::Vec> inside;
+            for (const physics::Vec &p : middles)
+                inside.push_back(toVec(turnOf(object.rotation).inverted().rotatedVector(fromVec(p) - object.position)));
+            makeStill(object, sizedOnly(object.scale), inside, &body);
+        }
+        if (animated[run.rowOf(id)] && !reshaped.contains(id)) {
             body.pathStep = 0.5 / timing.fps;
             for (const QVector<Pose> &all : std::as_const(poses))
                 body.path.push_back({toVec(all[run.rowOf(id)].position), toQuat(turnOf(all[run.rowOf(id)].rotation))});
@@ -728,6 +835,10 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     for (int frame = from; frame <= to; ++frame) {
         if (frame > from)
             world.advance(1.0 / timing.fps);
+        if (!trouble.isEmpty()) {
+            *error = trouble;
+            return false;
+        }
         bool rest = true;
         for (int i = 0; i < movers.size(); ++i) {
             const physics::Place place = world.place(i);
@@ -928,13 +1039,15 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         }
         const QMatrix4x4 held = objectTransform(shown[run.rowOf(holder)]).inverted();
         // A mesh that follows bones bends though it has no keys and never moves as an object.
-        const QVector<bool> animated = animatedRows(stored), bent = bentRows(stored, animated);
+        const QVector<bool> animated = animatedRows(stored), bent = reshapedRows(stored, animated);
         std::vector<std::vector<physics::Vec>> surfaces;
+        std::vector<Bending> bending;
         physics::Flow flow;
         const QVector<SceneObject> later[2]{shownScene(stored, (from + to) / 2), shownScene(stored, to)};
         for (int one : std::as_const(over)) {
             const int other = run.rowOf(one);
             surfaces.push_back(surfaceOf(shown[other], objectTransform(shown[other])));
+            bending.emplace_back(shown[other]);
             flow.bends = flow.bends || bent[other];
             for (const QVector<SceneObject> &then : later)
                 flow.bends = flow.bends || (animated[other] && evaluatedMesh(then[other]).vertices != evaluatedMesh(shown[other]).vertices);
@@ -953,11 +1066,8 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
                 const int other = run.rowOf(over[int(i)]);
                 if (!animated[other] && !bent[other])
                     continue;
-                std::vector<physics::Vec> moved = surfaceOf(now[other], objectTransform(now[other]));
-                if (moved.size() != surfaces[i].size())
-                    trouble = QString("%1 has other faces at frame %2 than at %3, so the cloth can't follow it: leave it out of over").arg(nameOf(now[other])).arg(from + frame).arg(from);
-                else
-                    surfaces[i] = std::move(moved);
+                if (!bending[i].corners(now[other], &surfaces[i]))
+                    trouble = QString("%1 has other faces at frame %2 than at %3, as a live boolean gives it, so the cloth can't follow it: apply its modifiers first, or leave it out of over").arg(nameOf(now[other])).arg(from + frame).arg(from);
             }
             *next = surfaces;
             const QMatrix4x4 went = objectTransform(now[run.rowOf(holder)]) * held;
