@@ -177,6 +177,11 @@ struct Body {
     // For one that is moved: where it is every pathStep seconds from the start.
     std::vector<Place> path;
     double pathStep = 0;
+    // For one that stands still and bends, as what bones or shapes move: gives the corners of its
+    // surface, as many and in the same order as above, that many pathSteps from the start. It is
+    // asked for each step once it comes, as all of them would fill the memory. False when it has
+    // none: then it stays as it was.
+    std::function<bool(int step, std::vector<Vec> *corners)> bent;
 };
 
 // Two that were in each other when it began, and how deep.
