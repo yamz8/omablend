@@ -483,7 +483,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             *why = "a skin needs bones and weights: add it with the skin operation";
             return false;
         }
-        *why = QString("type must be mirror, array, subdivision, boolean or recipe, not %1.%2")
+        *why = QString("type must be mirror, array, subdivision, bevel, solidify, boolean or recipe, not %1.%2")
                    .arg(shown(value), didYouMean(value.toString(), modifierNames()));
         return false;
     case Type::Recipe: {
@@ -589,6 +589,10 @@ int modifierFieldType(const QString &field) {
         return Modifier::Recipe;
     if (field == "method")
         return Modifier::Skin;
+    if (field == "width" || field == "segments" || field == "angle" || field == "marks")
+        return Modifier::Bevel;
+    if (field == "thickness" || field == "side" || field == "rims" || field == "even")
+        return Modifier::Solidify;
     return -1;
 }
 
@@ -600,6 +604,8 @@ QString modifierFieldOwner(const QString &field) {
     case Modifier::Boolean: return "a boolean's";
     case Modifier::Recipe: return "a recipe's";
     case Modifier::Skin: return "a skin's";
+    case Modifier::Bevel: return "a bevel's";
+    case Modifier::Solidify: return "a solidify's";
     }
     return {};
 }
@@ -609,7 +615,8 @@ QString modifierFieldOwner(const QString &field) {
 namespace {
 
 // What the modifier operation can change of one there is.
-constexpr const char *modifierFields[] = {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method"};
+constexpr const char *modifierFields[] = {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows", "method",
+                                          "width", "segments", "angle", "marks", "thickness", "side", "rims", "even"};
 
 QString builtinList() {
     return "\"builtin:" + builtinrecipes::names().join("\", \"builtin:") + "\", the name of one the scene has, or a whole one";
@@ -640,7 +647,7 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
     }
     if (adding && !fields.contains("type")) {
-        *why = where + " needs a type: mirror, array, subdivision, boolean or recipe";
+        *why = where + " needs a type: mirror, array, subdivision, bevel, solidify, boolean or recipe";
         return false;
     }
     if (fields.contains("type")) {
@@ -652,6 +659,10 @@ bool checkModifierFields(const QJsonObject &fields, const QString &where, bool a
         }
         if (type == Modifier::Recipe && !fields.contains("recipe") && !fields.contains("index")) {
             *why = where + " needs \"recipe\": " + builtinList();
+            return false;
+        }
+        if (fields.contains("marks") && fields.contains("angle")) {
+            *why = where + ": give angle or marks, not both: each says which edges";
             return false;
         }
         for (auto it = fields.begin(); it != fields.end(); ++it) {
@@ -887,7 +898,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     }
     if (name == "modifier") {
         if (!op->contains("type") && !op->contains("index")) {
-            *why = "modifier needs \"type\" (mirror, array, subdivision, boolean or recipe) to add one, or \"index\" to change one";
+            *why = "modifier needs \"type\" (mirror, array, subdivision, bevel, solidify, boolean or recipe) to add one, or \"index\" to change one";
             return false;
         }
         if (!op->contains("index") && (op->contains("remove") || op->contains("apply"))) {

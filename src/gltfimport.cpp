@@ -1874,7 +1874,13 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
             above.insert(child.toInt(-1), index);
     }
     const qint64 whole = qint64(std::ceil((end - start) * fps - 0.01)) + 1;
-    const int frames = int(std::clamp<qint64>(std::min<qint64>(whole, maxPlacings / std::max<qsizetype>(1, moved.size())), 1, maxKeysPerTrack));
+    // Every object that has a mesh with shapes keeps a weight for each at every frame.
+    qint64 weighed = 0;
+    for (qsizetype row = 0; row < objects.size(); ++row)
+        if (const auto found = moving.constFind(nodeOf[row]); found != moving.cend() && found->shapes)
+            weighed += std::min<qint64>(objects[row].mesh.shapes.size(), found->shapes->width);
+    const qint64 most = std::min(maxPlacings / std::max<qint64>(1, moved.size()), maxHeld / std::max<qint64>(1, weighed));
+    const int frames = int(std::clamp<qint64>(std::min(whole, most), 1, maxKeysPerTrack));
     m_left.longMotion = frames < whole;
 
     // An object isn't turned as its node is: a bone points another way, and a
