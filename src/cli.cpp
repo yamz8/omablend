@@ -334,7 +334,7 @@ int check(const QStringList &arguments) {
                                   "instead.").arg(environment.image, problem));
     }
     if (backend.shutter() > 0)
-        print(stdout, QString("  shutter: open for %1 of a frame, which traced renders blur what moves over").arg(backend.shutter()));
+        print(stdout, QString("  shutter: open for %1 of a frame: traced renders blur what moves").arg(backend.shutter()));
     // Only a scene with animation, or a range of its own, says so.
     if (animatedObjects > 0 || timing != Timing())
         print(stdout, QString("  animation: frames %1-%2 at %3 fps, %4 animated, %5")
