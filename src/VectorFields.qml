@@ -118,8 +118,10 @@ ColumnLayout {
             event.accepted = false
             return
         }
-        const typed = parse(field.text)
-        const from = isNaN(typed) ? 0 : typed
+        const from = parse(field.text)
+        // A formula being typed, say, is left as it is.
+        if (isNaN(from))
+            return
         field.text = format(Math.round((from + direction * nudgeStep) * 100) / 100, translator.language)
     }
 
