@@ -30,8 +30,10 @@ runs:
 
     - name: Build through the compiler's cache
       shell: bash
+      # rcc writes the date of every file into what it makes, which is another on each machine, so it is given one.
       run: |
         {
+          echo "QT_RCC_SOURCE_DATE_OVERRIDE=1"
           echo "CCACHE_DIR=$PWD/ccache"
           echo "CMAKE_GENERATOR=Ninja"
           echo "CMAKE_C_COMPILER_LAUNCHER=ccache"

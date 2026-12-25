@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Compiles one of several parts of the app and its tests, to fill the compiler's
-# cache: compile-part.sh 0 6 is the first of six. Asking Ninja for a test's
+# cache: compile-part.sh 0 8 is the first of eight. Asking Ninja for a test's
 # object, or for the window's files as a source, builds the whole library before
 # it. So Ninja only makes what Qt's moc does, and the rest is each file's own
 # command, just as the build will run it.
