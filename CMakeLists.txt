@@ -245,6 +245,12 @@ add_test(NAME fbximport_tests COMMAND fbximport_tests)
 set_tests_properties(fbximport_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
+# Every kind of file there is to read, damaged at random.
+add_executable(badinput_tests tests/badinput_tests.cpp)
+target_link_libraries(badinput_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME badinput_tests COMMAND badinput_tests)
+set_tests_properties(badinput_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The images an imported model brings: out of a glTF in every way one can
 # hold them, held until the scene is saved, and put beside it then.
 add_executable(importimages_tests tests/importimages_tests.cpp)
