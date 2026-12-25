@@ -228,6 +228,25 @@ private slots:
         QVERIFY(bevelEdges(mesh, all, 0.08f).used < 0.04f);
     }
 
+    // A round corner where faces meet at a sharp angle doesn't bulge past them.
+    void aSharpCornerStaysWithinItsFaces() {
+        for (float shift : {0.5f, 1.0f, 2.0f}) {
+            PolyMesh wedge = box({1, 1, 1});
+            for (QVector3D &at : wedge.vertices)
+                at.setX(at.x() + shift * at.z());
+            for (int segments : {2, 4, 7}) {
+                BevelOptions options;
+                options.width = 0.05f, options.segments = segments;
+                const EdgeResult result = bevelled(wedge, options);
+                QCOMPARE(problemWith(result.mesh), QString());
+                for (const QVector3D &at : result.mesh.vertices) {
+                    QVERIFY(std::abs(at.y()) < 0.50002f && std::abs(at.z()) < 0.50002f);
+                    QVERIFY(std::abs(at.x() - shift * at.z()) < 0.50002f);
+                }
+            }
+        }
+    }
+
     // What is put out of a bevel's way is never the shape itself.
     void aThinPlateStaysAPlate() {
         for (float thick : {0.02f, 0.002f})

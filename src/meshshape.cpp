@@ -826,7 +826,33 @@ BevelCut bevelCut(const BevelAsk &ask) {
                     height += length(out) * std::tan(std::clamp(turn, -1.4, 1.4) / 2) / m;
                     height += dot(Vec(result.mesh.vertices[point]) - centre, middle) / m;
                 }
-                const Vec top = centre + middle * height;
+                // A corner that stands out all round, or goes in all round,
+                // stays within the faces it joins. Where they meet at a sharp
+                // angle the curves alone would rise above them.
+                double out = 0, in = 0;
+                for (int point : loop)
+                    for (int other : loop) {
+                        const double over = dot(Vec(result.mesh.vertices[other]) - Vec(result.mesh.vertices[point]), normalAt.value(point, middle));
+                        out = std::max(out, over);
+                        in = std::max(in, -over);
+                    }
+                const double hair = 1e-4 * double(ask.width);
+                const double facing = out <= hair ? 1 : in <= hair ? -1 : 0;
+                const auto within = [&](Vec at) {
+                    for (int round = 0; facing != 0 && round < 8; ++round) {
+                        bool moved = false;
+                        for (int point : loop) {
+                            const Vec normal = normalAt.value(point, middle) * facing;
+                            const double over = dot(at - Vec(result.mesh.vertices[point]), normal);
+                            if (over > hair)
+                                at = at - normal * over, moved = true;
+                        }
+                        if (!moved)
+                            break;
+                    }
+                    return at;
+                };
+                const Vec top = within(centre + middle * height);
                 const int peak = newVertex(top);
                 const int rings = std::max(1, segments / 2);
                 QVector<int> outer = loop;
@@ -839,7 +865,7 @@ BevelCut bevelCut(const BevelAsk &ask) {
                         const Vec near = (from * 2 + top) * (1.0 / 3) - normal * (dot(top - from, normal) / 3);
                         const Vec far = (from + top * 2) * (1.0 / 3) - middle * (dot(from - top, middle) / 3);
                         const double u = 1 - t;
-                        inner << newVertex(from * (u * u * u) + near * (3 * u * u * t) + far * (3 * u * t * t) + top * (t * t * t));
+                        inner << newVertex(within(from * (u * u * u) + near * (3 * u * u * t) + far * (3 * u * t * t) + top * (t * t * t)));
                     }
                     for (int j = 0; j < m; ++j)
                         addFace(&result.mesh, {outer[j], outer[(j + 1) % m], inner[(j + 1) % m], inner[j]}, &made);
