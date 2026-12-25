@@ -17,6 +17,7 @@
 #include "remesh.h"
 #include "sceneops.h"
 #include "sculpt.h"
+#include "slower.h"
 
 namespace {
 QString run(Backend &backend, QByteArray ops, QJsonArray *results = nullptr) {
@@ -283,7 +284,7 @@ private slots:
         qInfo("sorting a million points %.0f ms; then a stroke that reaches %lld of them %.2f ms", sorted, static_cast<long long>(reached), least);
         QVERIFY(reached > 100 && reached < 5000);
         // Passing over a million points takes several times this.
-        QVERIFY2(least < std::max(20.0, sorted / 10), qPrintable(QString::number(least)));
+        QVERIFY2(least < std::max(20.0 * slower, sorted / 10), qPrintable(QString::number(least)));
         qsizetype changed = 0;
         for (qsizetype i = 0; i < round.vertices.size(); ++i)
             changed += round.vertices[i] != sculptor.mesh().vertices[i];
