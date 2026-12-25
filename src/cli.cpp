@@ -191,6 +191,19 @@ QString modifiersText(const QVector<Modifier> &modifiers) {
     return parts.join(", ");
 }
 
+// The other shapes a mesh can take, each with how much of it shows at rest: the
+// first dozen, as a face can have hundreds.
+QString shapesText(const SceneObject &object) {
+    QStringList parts;
+    for (const ShapeKey &shape : object.mesh.shapes.first(std::min<qsizetype>(12, object.mesh.shapes.size()))) {
+        const RigShape weight = object.rig.shapes.value(shape.name);
+        parts << shape.name + ' ' + (weight.text.isEmpty() ? QString::number(weight.value) : "= " + weight.text);
+    }
+    if (const qsizetype more = object.mesh.shapes.size() - parts.size(); more > 0)
+        parts << QString("and %1 more").arg(more);
+    return parts.join(", ");
+}
+
 QString toText(const QVector3D &vector) {
     return QString("%1 %2 %3").arg(vector.x()).arg(vector.y()).arg(vector.z());
 }
@@ -308,6 +321,17 @@ int check(const QStringList &arguments) {
             } else if (object.isBone()) {
                 entry.insert("length", toJson(object.length));
             }
+            if (!object.mesh.shapes.isEmpty()) {
+                QJsonObject shapes;
+                for (const ShapeKey &shape : object.mesh.shapes) {
+                    const RigShape weight = object.rig.shapes.value(shape.name);
+                    QJsonObject one{{"weight", weight.value}};
+                    if (!weight.text.isEmpty())
+                        one.insert("formula", weight.text);
+                    shapes.insert(shape.name, one);
+                }
+                entry.insert("shapes", shapes);
+            }
             // The base mesh's counts above; with modifiers, what they make
             // of it too, as drawn and exported.
             if (!object.modifiers.isEmpty()) {
@@ -403,6 +427,8 @@ int check(const QStringList &arguments) {
                         .arg(toText(object.scale), object.color.name())
                         .arg(object.mesh.vertices.size())
                         .arg(object.mesh.faces.size());
+            if (!object.mesh.shapes.isEmpty())
+                line += "  shapes " + shapesText(object);
             if (!object.modifiers.isEmpty()) {
                 bool cut = false;
                 const PolyMesh evaluated = evaluatedMesh(object, &cut);
