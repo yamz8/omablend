@@ -282,9 +282,11 @@ void MeshGeometry::setMesh(const QVariant &value) {
     // The same faces with vertices moved, as dragging them gives: large ones
     // are followed rather than made anew. A small one is as quick to remake.
     // A texture laid by the mesh's shape shifts as that does, all over; one
-    // laid by its own coordinates goes with it.
+    // laid by its own coordinates, or by how it is unbent, goes with it.
+    const bool own = laidByItsOwn(mesh, textureFit(m_texture));
     const bool stays = !textured()
-        || (laidByItsOwn(mesh, textureFit(m_texture)) && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh));
+        || (own && ownTextureCoordinates(m_mesh) && *ownTextureCoordinates(mesh) == *ownTextureCoordinates(m_mesh))
+        || (!own && !mesh.unbent.isEmpty() && mesh.unbent == m_mesh.unbent && !laidByItsOwn(m_mesh, textureFit(m_texture)));
     // A part of a surface is cut from all of it, so it is made anew.
     const bool dragged = m_part < 0 && m_built && stays && mesh.faces.size() >= 1000 && mesh.vertices.size() == m_mesh.vertices.size()
         && mesh.faces == m_mesh.faces;
@@ -428,7 +430,7 @@ void MeshGeometry::rebuild() {
     m_uvs.clear();
     // The brush goes on from the live surface, so it is that from the start.
     if (m_brushes && m_part < 0) {
-        if (textured() && laidByItsOwn(m_mesh, textureFit(m_texture))) {
+        if (textured() && (laidByItsOwn(m_mesh, textureFit(m_texture)) || !m_mesh.unbent.isEmpty())) {
             QVector<QVector<QVector2D>> laid;
             drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
             m_uvs.reserve(m_mesh.faces.cornerCount());
@@ -443,7 +445,7 @@ void MeshGeometry::rebuild() {
     QVector<QVector<QVector2D>> laid;
     const Mesh triangles = drawnSurface(m_mesh, m_shading, m_texture, m_kind, m_scale, &laid);
     // Kept for a drag to go on from.
-    if (textured() && laidByItsOwn(m_mesh, textureFit(m_texture))) {
+    if (textured() && (laidByItsOwn(m_mesh, textureFit(m_texture)) || !m_mesh.unbent.isEmpty())) {
         m_uvs.reserve(m_mesh.faces.cornerCount());
         for (const QVector<QVector2D> &face : std::as_const(laid))
             m_uvs += face;

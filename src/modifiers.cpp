@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <functional>
 
 #include "backend.h"
@@ -711,6 +712,56 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
     if (cut)
         *cut = object.evaluated->cut;
     return object.evaluated->result;
+}
+
+namespace {
+bool isBent(const SceneObject &object) {
+    if (!object.posed.isEmpty())
+        return true;
+    const QVector<float> weights = shapeWeights(object);
+    return std::any_of(weights.cbegin(), weights.cend(), [](float weight) { return weight != 0; });
+}
+} // namespace
+
+PolyMesh unbentMesh(const SceneObject &object) {
+    if (!isBent(object))
+        return evaluatedMesh(object);
+    // Asked for at every frame and the same at each, so the last few are held:
+    // what holds an evaluated mesh otherwise is the object, which is another
+    // one at every frame. Up to 32, and as many points as four large meshes have.
+    static QMutex mutex;
+    static std::deque<std::shared_ptr<const EvaluatedMeshCache>> held;
+    SceneObject still = object;
+    still.mesh = withoutShapes(object.mesh);
+    still.posed.clear();
+    still.evaluated = nullptr;
+    const PolyMesh mesh = evaluatedMesh(still);
+    if (const std::shared_ptr<const EvaluatedMeshCache> made = still.evaluated) {
+        const QMutexLocker lock(&mutex);
+        if (const auto had = std::find(held.begin(), held.end(), made); had != held.end())
+            held.erase(had);
+        held.push_front(made);
+        qsizetype points = 0;
+        size_t keep = 0;
+        for (const auto &one : held) {
+            points += one->result.vertices.size();
+            if (keep > 0 && (points > 4000000 || keep >= 32))
+                break;
+            ++keep;
+        }
+        held.resize(keep);
+    }
+    return mesh;
+}
+
+PolyMesh drawnMesh(const SceneObject &object) {
+    PolyMesh mesh = evaluatedMesh(object);
+    if (!isBent(object))
+        return mesh;
+    const PolyMesh still = unbentMesh(object);
+    if (still.vertices.size() == mesh.vertices.size() && still.faces == mesh.faces)
+        mesh.unbent = still.vertices;
+    return mesh;
 }
 
 QVector<ModifierTrouble> modifierTroubles(const SceneObject &object) {

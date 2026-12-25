@@ -121,20 +121,6 @@ QVector3D times(const QVector3D &a, const QVector3D &b) { return {a.x() * b.x(),
 
 QVector3D restScale(const SceneObject &object) { return object.hairScale.isNull() ? object.scale : object.hairScale; }
 
-bool followsPose(const SceneObject &object) {
-    if (!object.posed.isEmpty())
-        return true;
-    const QVector<float> weights = shapeWeights(object);
-    return std::any_of(weights.cbegin(), weights.cend(), [](float weight) { return weight != 0; });
-}
-
-PolyMesh restMesh(const SceneObject &object) {
-    if (!followsPose(object))
-        return evaluatedMesh(object);
-    Looks looks = Looks::of(object);
-    return applyModifiers(withoutShapes(object.mesh), object.modifiers, object.scale, nullptr, nullptr, object.pieces, nullptr, nullptr, &looks);
-}
-
 // Whether every edge has a face on either side of it, so there is an inside.
 // Points in one place count as one.
 bool isClosed(const PolyMesh &mesh) {
@@ -307,7 +293,7 @@ std::shared_ptr<const Roots> rootsOf(const SceneObject &object, const Hair &hair
     for (const MaterialPart &part : object.parts)
         made->partNames << part.name;
     made->shading = object.material.shading;
-    made->rest = restMesh(object);
+    made->rest = unbentMesh(object);
     const PolyMesh &mesh = made->rest;
     if (mesh.isEmpty()) {
         made->trouble = QStringLiteral("there is no surface for it to grow on");

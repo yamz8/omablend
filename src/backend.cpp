@@ -457,7 +457,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case MeshRole:
         if (object.id == sculptId())
             return QVariant::fromValue(sculptMesh());
-        return QVariant::fromValue(evaluatedMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
+        return QVariant::fromValue(drawnMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case OutlinedRole: return object.outlined;
