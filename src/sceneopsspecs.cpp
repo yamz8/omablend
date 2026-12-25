@@ -514,12 +514,26 @@ const QVector<OpSpec> &specs() {
         ops << OpSpec{"drape", "Let a mesh, most often a plane, fall over things as cloth until it lies still, and keep that shape: tablecloths, blankets, curtains.",
                       {objectField(), objectsField(),
                        {"over", Type::Refs, 0, 0, "what it falls on; default every other mesh seen. Begin with it just above and clear of them"},
-                       {"pins", Type::Pins, 0, 0, "points that stay where they are, as a curtain's upper corners: by their numbers before it is cut finer, or the nearest to a place in the scene"},
+                       {"pins", Type::Pins, 0, 0, "points that stay where they are, as a curtain's upper corners: by their numbers before it is cut finer, the nearest to a place in the scene, or all along a line between two places, [[x, y, z], [x, y, z]]"},
                        {"made", Type::Text, 0, 0, "cotton (default), silk, wool, denim, leather or rubber: how heavy, stiff and rough it is"},
                        {"detail", Type::Whole, 2, 240, "about how many pieces its longest side is cut into, as cloth folds only where it has points; default 60, some 10 seconds of work; twice as many take some 8 times as long"},
                        {"thickness", Type::Number, 0, 100, "how far it stays from what it lies on and from itself, in scene units; default 1/200 of its longest side"},
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "the frame the others are taken as they are at; default the scene's first"}},
                       "{\"op\": \"drape\", \"object\": \"Tablecloth\", \"over\": [\"Table\"], \"made\": \"silk\"}"};
+        ops << OpSpec{"cloth", "Let a mesh move as cloth over frames, in the wind and with what it hangs from and hits as those move: flags, capes, curtains, a cloth pulled off a table.",
+                      {objectField(), objectsField(),
+                       {"pins", Type::Pins, 0, 0, "points that are held, and go where the object itself or pinnedTo goes: by their numbers before it is cut finer, the nearest to a place in the scene as it is at from, or all along a line between two places, [[x, y, z], [x, y, z]]"},
+                       {"pinnedTo", Type::Ref, 0, 0, "an object or a bone the pins go with; default the cloth object, with its own keys and parent"},
+                       {"wind", Type::Vec3, 0, 0, "which way the air goes and how fast, units a second: 3 stirs a flag, 8 makes it stream, 15 is a storm; default still air"},
+                       {"gust", Type::Number, 0, 1, "how much the wind comes and goes; default 0.5"},
+                       {"over", Type::Refs, 0, 0, "what it hits, moving or not; default every other mesh seen. Begin with it clear of them"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "the frame it begins at, as its mesh is then; default the scene's first"},
+                       {"to", Type::Whole, Timing::minFrame, lastFrame, "the frame it ends at, and stays as it is then; default the scene's last"},
+                       {"before", Type::Whole, 0, 2000, "frames it is given to hang and settle first, unseen, with all else as at from; default 0"},
+                       {"made", Type::Text, 0, 0, "cotton (default), silk, wool, denim, leather or rubber"},
+                       {"detail", Type::Whole, 2, 240, "about how many pieces its longest side is cut into; default 40"},
+                       {"thickness", Type::Number, 0, 100, "how far it stays from what it hits and from itself, in scene units; default 1/200 of its longest side"}},
+                      "{\"op\": \"cloth\", \"object\": \"Flag\", \"pins\": [[[0, 2, 0], [0, 3, 0]]], \"wind\": [8, 0, 1], \"before\": 48}"};
         ops << OpSpec{"scene", "The render settings, the camera renders come from, and the frame range.",
                       {{"width", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "render width, default 1920"},
                        {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
@@ -647,7 +661,7 @@ QString typeText(const Field &field) {
     case Type::Points: return "[point, ...]";
     case Type::Made: return "material or {object: material}";
     case Type::Speeds: return "{object: [x, y, z] or {\"move\", \"turn\"}}";
-    case Type::Pins: return "[point or [x, y, z], ...]";
+    case Type::Pins: return "[point, [x, y, z] or [[x, y, z], [x, y, z]], ...]";
     case Type::Strokes: return "[{\"brush\", \"at\", \"radius\", \"amount\", \"falloff\", \"move\"}, ...]";
     case Type::Weight: return "a number or a formula";
     case Type::MirrorAxes: return "x, y, z or several, like \"xz\"";
@@ -822,7 +836,7 @@ static QString operationFor(const QString &name) {
         {"array", "modifier"}, {"mirror", "modifier"}, {"subdivision", "modifier"}, {"solidify", "modifier"}, {"camera", "add"}, {"light", "add"},
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
-        {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"cloth", "drape"}};
+        {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"}};
     return meant.value(name.toLower());
 }
 

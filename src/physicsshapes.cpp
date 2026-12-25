@@ -443,6 +443,7 @@ std::vector<Triangle> trianglesOf(const std::vector<Vec> &corners, bool *shut) {
         if (!(length(n) > 0) || t.point[0] == t.point[1] || t.point[1] == t.point[2] || t.point[2] == t.point[0])
             continue;
         t.normal = unit(n);
+        t.from = int(i / 3);
         const int which = int(made.size());
         made.push_back(t);
         for (int e = 0; e < 3; ++e) {

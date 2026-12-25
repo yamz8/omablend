@@ -329,6 +329,7 @@ QString speedProblem(const QJsonValue &speeds);
 QString pinsProblem(const QJsonValue &pins);
 bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 // What is wrong with a sculpt's strokes, or empty.
 QString strokesProblem(const QJsonValue &strokes);
 // The sculpt, remesh and simplify operations.

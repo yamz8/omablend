@@ -17,6 +17,7 @@ struct Triangle {
     int next[3] = {-1, -1, -1};         // The triangle on the other side of it,
     double bend[3] = {-1, -1, -1};      // and how alike the two look, 1 for flat or bent inward.
     int point[3] = {0, 0, 0};           // Corners in one place have one number.
+    int from = 0;                       // Which it was of the triangles given.
 };
 // The surface's triangles, less those of no size. shut says whether every
 // edge has a triangle on both sides, so that there is an inside.

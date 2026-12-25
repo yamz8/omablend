@@ -995,7 +995,7 @@ private slots:
         QVERIFY(some.err.contains("nonsense") && !some.err.contains("delete"));
         QVERIFY(some.out.contains("lathe: ") && some.out.contains("this is for remove") && some.out.contains("remove: "));
         // Each of those names leads to an operation there is.
-        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "cloth", "render", "path", "formula", "revolve"}) {
+        for (const char *name : {"move", "cut", "copy", "mirror", "cube", "animate", "group", "pipe", "flag", "render", "path", "formula", "revolve"}) {
             const Result led = run({"edit", "--ops-help", name});
             QVERIFY2(led.code == 0 && led.out.contains("this is for "), name);
         }
