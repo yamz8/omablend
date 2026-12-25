@@ -419,6 +419,29 @@ private slots:
         QVERIFY(backend.undoBytes() - before >= named(backend, "Ball").mesh.vertices.size() * qint64(sizeof(QVector3D)));
     }
 
+    // What the window and a plain render draw is the mesh as the frame has it,
+    // with nothing cutting or bending it, and by a formula as by keys.
+    void drawnAsTheFrameHasIt() {
+        Backend backend;
+        startPlates(backend, "{'op':'key','object':'Flat','channel':'shape.up','keys':[{'frame':1,'value':0,'ease':'linear'},{'frame':11,'value':1}]},"
+                             "{'op':'add','kind':'mesh','name':'Other','mesh':{'vertices':[[0,0,0],[1,0,0],[1,0,-1],[0,1,-1]],'faces':[[0,1,2,3]]}},"
+                             "{'op':'shape','object':'Other','name':'s','from':'Flat','weight':'frame / 10'}");
+        for (const char *name : {"Flat", "Other"}) {
+            int row = 0;
+            while (row < backend.rowCount() && backend.storedObjects()[row].name != QLatin1String(name))
+                ++row;
+            QVERIFY(row < backend.rowCount());
+            QVector<QVector<QVector3D>> drawn;
+            for (int frame : {1, 6, 11}) {
+                backend.setCurrentFrame(frame);
+                drawn << backend.data(backend.index(row), Backend::MeshRole).value<PolyMesh>().vertices;
+                QCOMPARE(drawn.last(), evaluatedMesh(shownAt(backend, name, frame)).vertices);
+            }
+            QVERIFY(drawn[0] != drawn[1]);
+            QVERIFY(drawn[1] != drawn[2]);
+        }
+    }
+
     void toGltfAndBack() {
         QTemporaryDir folder;
         Backend backend;

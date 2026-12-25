@@ -141,6 +141,7 @@ struct SceneObject {
     bool isCamera() const { return isCameraKind(kind); }
     bool isBone() const { return isBoneKind(kind); }
     // Whether its scale means anything, as it doesn't to a light or a camera.
+    bool hasShapes() const { return !mesh.shapes.isEmpty(); }
     bool hasSkin() const {
         return hasMesh() && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type == Modifier::Skin; });
     }

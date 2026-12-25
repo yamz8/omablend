@@ -438,8 +438,8 @@ int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid()
 QVariant Backend::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() >= count())
         return {};
-    // As shown at the current frame; the mesh is the stored object's, so a
-    // frame never makes it again (see shownscene.h).
+    // As shown at the current frame; the mesh is the stored object's unless the
+    // frame changes it, so no other is made again (see shownscene.h).
     const SceneObject &object = objects()[index.row()];
     switch (role) {
     case IdRole: return object.id;
@@ -450,8 +450,9 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
     case SelectedRole: return m_selected.contains(object.id);
-    // One that is cut is so by what is where the frame has it.
-    case MeshRole: return QVariant::fromValue(evaluatedMesh(known().cuts() ? object : m_objects[index.row()]));
+    // One that is cut is so by what is where the frame has it, and one with
+    // shapes shows as much of each as the frame says.
+    case MeshRole: return QVariant::fromValue(evaluatedMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case OutlinedRole: return object.outlined;
@@ -688,7 +689,7 @@ QVariantMap Backend::toMap(int row) const {
                                      {"side", modifier.side},
                                      {"rims", modifier.rims},
                                      {"even", modifier.even}};
-        const SceneObject &made = known().cuts() ? object : m_objects[row];
+        const SceneObject &made = known().cuts() || object.hasShapes() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
         for (qsizetype i = 0; i < modifiers.size(); ++i) {
