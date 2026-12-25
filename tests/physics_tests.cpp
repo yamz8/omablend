@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <sched.h>
+#include <sys/resource.h>
 
 #include "backend.h"
 #include "physics.h"
@@ -118,6 +119,19 @@ Cloth sheet(int across, double size, double height) {
             cloth.slants.push_back({at(i + 1, j), at(i, j + 1)});
         }
     return cloth;
+}
+// A ball of small faces, so that what slides over it goes over many between two looks.
+std::vector<Vec> fineBall(const Vec &middle, double radius, int around) {
+    const auto at = [&](int i, int j) {
+        const double a = 2 * M_PI * (i % around) / around, b = M_PI * j / around;
+        return middle + Vec{std::sin(b) * std::cos(a), std::cos(b), std::sin(b) * std::sin(a)} * radius;
+    };
+    std::vector<Vec> corners;
+    for (int i = 0; i < around; ++i)
+        for (int j = 0; j < around; ++j)
+            for (const auto &[di, dj] : std::initializer_list<std::pair<int, int>>{{0, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}, {1, 1}})
+                corners.push_back(at(i + di, j + dj));
+    return corners;
 }
 std::vector<Vec> surfaceOfBox(const Vec &half) {
     std::vector<Vec> corners;
@@ -558,6 +572,53 @@ private slots:
             pushed = std::max(pushed, p.x());
         }
         QVERIFY2(pushed > 0.35f, qPrintable(QString::number(pushed)));
+    }
+
+    // One corner that goes fast must not have all of the cloth looked at against all of
+    // the body: that took gigabytes, and the machine with it.
+    void aFastCornerTakesLittleMemory() {
+        const auto most = [] {
+            rusage used{};
+            getrusage(RUSAGE_SELF, &used);
+            return used.ru_maxrss / 1024;
+        };
+        const std::vector<Vec> body = fineBall({}, 0.4, 80);
+        Cloth cloth = sheet(36, 1.2, 0.45);
+        cloth.pinned = {0};
+        Flow how;
+        how.frames = 3;
+        how.at = [&](int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *pinned) {
+            *surfaces = {body};
+            // Out and back, thirty units a second.
+            pinned->push_back(cloth.points[0] + Vec{0, frame % 2 ? 1.25 : 0, 0});
+        };
+        int frames = 0;
+        how.done = [&](int, const std::vector<Vec> &) { return ++frames < 9; };
+        const long before = most();
+        const Flowed done = flow(cloth, {body}, {0, -9.81, 0}, how);
+        QVERIFY2(most() - before < 300, qPrintable(QString("%1 MB").arg(most() - before)));
+        QVERIFY(!done.lost);
+        QCOMPARE(frames, 4);
+    }
+
+    // Nor may cloth that is torn apart by its pins: that is told, and what it took given back.
+    void clothThrownTooFastIsToldNotFollowed() {
+        const std::vector<Vec> body = fineBall({}, 0.4, 80);
+        Cloth cloth = sheet(36, 1.2, 0.45);
+        for (int i = 0; i < int(cloth.points.size()); i += 2)
+            cloth.pinned.push_back(i);
+        Flow how;
+        how.frames = 3;
+        how.at = [&](int frame, std::vector<std::vector<Vec>> *surfaces, std::vector<Vec> *pinned) {
+            *surfaces = {body};
+            for (int i : cloth.pinned)
+                pinned->push_back(cloth.points[size_t(i)] + Vec{(i % 4 ? 200.0 : -200.0) * frame, 0, 0});
+        };
+        int last = 0;
+        how.done = [&](int frame, const std::vector<Vec> &) { last = frame; return true; };
+        const Flowed done = flow(cloth, {body}, {0, -9.81, 0}, how);
+        QVERIFY(done.lost);
+        QCOMPARE(done.lostAt, last + 1);
     }
 
     void clothSaysWhatIsWrong() {

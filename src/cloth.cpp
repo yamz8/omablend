@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -90,10 +92,15 @@ public:
 
 private:
     void tie();
-    void lookAround(double atLeast = 0);
+    void lookAround(double atLeast = 0, double h = 0);
+    void pace();
+    double roomOf(int point) const { return how ? rooms[size_t(point)] : room; }
+    // Beside that, how much nearer a triangle may come by itself.
+    double comes(int triangle) const { return facePace.empty() ? 0 : 2 * facePace[size_t(triangle)] * lasts; }
+    bool usedUp(double most, double seconds) const;
     void step(double h);
     void setRate(double rate);
-    void sortSurfaces();
+    void sortSurfaces(bool moved = false); // Or, where they only moved a little since, sees to that alone.
     void moveSurfaces(double part, double h);
     void blow(double h);
     double stretched() const;
@@ -118,6 +125,7 @@ private:
     std::vector<bool> shut;
     Tree faceTree, edgeTree;
     std::vector<Edge> edges;
+    double crease = 0; // Two triangles more alike than this have no edge between them.
     struct Tip {
         Vec at, out;
         int triangle = 0, number = 0; // One that has it for a corner, and which,
@@ -128,6 +136,15 @@ private:
     std::vector<Close> close;
     std::vector<Both> both;
     double room = 0, used = 0;
+    // Of cloth that is watched each point and each triangle has room of its own: one that whips
+    // round, or a foot that swings, must not have everything looked at as if it all went as fast.
+    // How fast they go is beside the cloth as a whole, as what wears it mostly goes along.
+    std::vector<double> rooms, facePace;
+    std::vector<Vec> lookedAt;
+    Vec drift;
+    double lasts = 0;
+    std::atomic<long> kept{0};
+    bool lost = false; // Thrown so far or so fast that it can't be followed.
     std::vector<Tether> tethers;
     bool looked = false;
 
@@ -139,6 +156,7 @@ private:
     std::vector<char> moves;            // Of each triangle, in this frame.
     std::vector<std::array<Vec, 3>> went; // How far its corners went in this step.
     double surfaceSpeed = 0, clock = 0, m_part = 0;
+    int steps = 1; // To a frame.
 };
 
 Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfaces, const Vec &gravity, const Flow *flow)
@@ -228,7 +246,8 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
         }
         // Edges and corners that a cloth's own points could straddle. A thread from one side
         // of a crease to the other dips under it by more the longer it is and the sharper the crease.
-        const double dips = std::min(1.0, 0.5 * reach / (0.7 * spacing)), crease = how ? std::max(0.966, 1 - 2 * dips * dips) : 0.966;
+        const double dips = std::min(1.0, 0.5 * reach / (0.7 * spacing));
+        crease = how ? std::max(0.966, 1 - 2 * dips * dips) : 0.966;
         for (size_t i = size_t(first); i < surface.size(); ++i)
             for (int e = 0; e < 3; ++e) {
                 const Triangle &t = surface[i];
@@ -246,22 +265,25 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
     sortSurfaces();
 }
 
-void Draping::sortSurfaces() {
+void Draping::sortSurfaces(bool moved) {
     std::vector<Box> boxes;
+    boxes.reserve(std::max(surface.size(), edges.size()));
     for (const Triangle &t : surface) {
         Box box;
         for (const Vec &c : t.corner)
             box.add(c);
+        box.grow(comes(int(boxes.size())));
         boxes.push_back(box);
     }
-    faceTree.build(boxes);
+    moved ? faceTree.refit(boxes) : faceTree.build(boxes);
     boxes.clear();
     for (const Edge &e : edges) {
         Box box;
         box.add(e.from), box.add(e.to);
+        box.grow(comes(e.triangle));
         boxes.push_back(box);
     }
-    edgeTree.build(boxes);
+    moved ? edgeTree.refit(boxes) : edgeTree.build(boxes);
 }
 
 void Draping::tie() {
@@ -296,19 +318,53 @@ void Draping::tie() {
     }
 }
 
+// Whether a point has gone so many times as far as the room it was given.
+bool Draping::usedUp(double most, double seconds) const {
+    for (size_t i = 0; i < x.size(); ++i)
+        if (const Vec d = x[i] - lookedAt[i] - drift * seconds; dot(d, d) > most * most * rooms[i] * rooms[i])
+            return true;
+    return false;
+}
+
+// More touches than this take half a gigabyte, and are never of cloth that hangs together:
+// a cape of 5 000 points has 30 000.
+constexpr long mostClose = 3000000;
+
 // Finds what may touch before the points have used up the room given them. Until then only
 // those pairs are looked at.
-void Draping::lookAround(double atLeast) {
+void Draping::lookAround(double atLeast, double h) {
     double fastest = 0;
+    drift = {};
+    if (how) {
+        for (const Vec &one : v)
+            drift += one * (1 / double(v.size()));
+        pace();
+    }
     for (const Vec &one : v)
-        fastest = std::max(fastest, dot(one, one));
-    room = std::max({0.3 * spacing, (std::sqrt(fastest) + surfaceSpeed) / 120, atLeast});
-    if (surfaceSpeed > 0)
-        sortSurfaces();
+        fastest = std::max(fastest, dot(one - drift, one - drift));
     used = 0;
-    // For how long that will do.
-    const double lasts = fastest > 0 ? std::min(room / std::sqrt(fastest), 0.05) : 0.05;
-    const double near = reach + 2 * room;
+    if (how) {
+        // For some four steps, longer where all goes slowly, and shorter where something would
+        // go far past its neighbours in that time.
+        double nearing = std::sqrt(fastest);
+        for (double one : facePace)
+            nearing = std::max(nearing, one);
+        const double passes = spacing / std::max(nearing, 1e-9);
+        lasts = std::clamp(passes, how->frameSeconds / steps, std::clamp(0.15 * passes, 1.0 / 120, 0.05));
+        room = 0;
+        rooms.resize(x.size());
+        for (size_t i = 0; i < x.size(); ++i) {
+            rooms[i] = std::max({0.3 * spacing, length(v[i] - drift) * lasts, atLeast > 0 ? 1.2 * length(before[i] - x[i] - drift * h) : 0.0});
+            room = std::max(room, rooms[i]);
+        }
+        lookedAt = x;
+    } else {
+        room = std::max({0.3 * spacing, std::sqrt(fastest) / 120, atLeast});
+        // For how long that will do.
+        lasts = fastest > 0 ? std::min(room / std::sqrt(fastest), 0.05) : 0.05;
+    }
+    if (how)
+        sortSurfaces(true);
     std::vector<Close> onFaces;
     onFaces.swap(close);
     onFaces.erase(std::find_if(onFaces.begin(), onFaces.end(), [](const Close &one) { return one.kind != Close::PointOnFace; }), onFaces.end());
@@ -321,32 +377,53 @@ void Draping::lookAround(double atLeast) {
         return part(p.x, dx) << 42 | part(p.y, dy) << 21 | part(p.z, dz);
     };
     std::vector<std::pair<std::uint64_t, int>> cells;
-    for (size_t i = 0; i < x.size(); ++i)
-        cells.push_back({cellOf(x[i], 0, 0, 0), int(i)});
-    std::sort(cells.begin(), cells.end());
+    Tree points;
+    if (how) {
+        // Few go fast, and cells would have to be as wide as those need.
+        std::vector<Box> boxes(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            boxes[i].add(x[i]), boxes[i].grow(apart / 2 + rooms[i]);
+        points.build(boxes);
+    } else {
+        for (size_t i = 0; i < x.size(); ++i)
+            cells.push_back({cellOf(x[i], 0, 0, 0), int(i)});
+        std::sort(cells.begin(), cells.end());
+    }
+    kept = 0;
     const std::vector<Vec> &rest = m_cloth.points;
     inRuns(qsizetype(x.size()), 500, [&](qsizetype begin, qsizetype end, int run) {
         std::vector<int> triangles;
-        for (qsizetype i = begin; i < end; ++i) {
+        for (qsizetype i = begin; i < end && kept < mostClose; ++i) {
             const Vec p = x[size_t(i)];
-            for (int dx = -1; dx <= 1; ++dx)
-                for (int dy = -1; dy <= 1; ++dy) {
-                    // Cells that follow each other along z lie together in the list, but where the numbers wrap.
-                    const std::uint64_t from = cellOf(p, dx, dy, -1), to = cellOf(p, dx, dy, 1);
-                    for (auto it = std::lower_bound(cells.begin(), cells.end(), std::make_pair(from, -1)); it != cells.end() && it->first <= to; ++it) {
-                        const int j = it->second;
-                        if (j <= int(i) || (light[size_t(i)] == 0 && light[size_t(j)] == 0))
-                            continue;
-                        const Vec d = x[size_t(j)] - p;
-                        if (dot(d, d) > cell * cell)
-                            continue;
-                        const double least = std::min(apart, length(rest[size_t(j)] - rest[size_t(i)]));
-                        // Most fall side by side, and won't meet however far they fall.
-                        if (length(d) - least > 2 * lasts * length(v[size_t(j)] - v[size_t(i)]) + 0.6 * spacing)
-                            continue;
-                        pairs[size_t(run)].push_back({int(i), j, least});
+            const size_t had = pairs[size_t(run)].size();
+            const double near = reach + 2 * roomOf(int(i));
+            const auto meets = [&](int j, double far) {
+                if (j <= int(i) || (light[size_t(i)] == 0 && light[size_t(j)] == 0))
+                    return;
+                const Vec d = x[size_t(j)] - p;
+                if (dot(d, d) > far * far)
+                    return;
+                const double least = std::min(apart, length(rest[size_t(j)] - rest[size_t(i)]));
+                // Most fall side by side, and won't meet however far they fall.
+                if (length(d) - least > 2 * lasts * length(v[size_t(j)] - v[size_t(i)]) + 0.6 * spacing)
+                    return;
+                pairs[size_t(run)].push_back({int(i), j, least});
+            };
+            if (how) {
+                Box box;
+                box.add(p);
+                box.grow(apart / 2 + rooms[size_t(i)]);
+                points.near(box, [&](int j) { meets(j, apart + rooms[size_t(i)] + rooms[size_t(j)]); });
+            } else {
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        // Cells that follow each other along z lie together in the list, but where the numbers wrap.
+                        const std::uint64_t from = cellOf(p, dx, dy, -1), to = cellOf(p, dx, dy, 1);
+                        for (auto it = std::lower_bound(cells.begin(), cells.end(), std::make_pair(from, -1)); it != cells.end() && it->first <= to; ++it)
+                            meets(it->second, cell);
                     }
-                }
+            }
+            kept += long(pairs[size_t(run)].size() - had) / 8; // They are as much smaller.
             if (light[size_t(i)] == 0)
                 continue;
             Box box;
@@ -366,7 +443,7 @@ void Draping::lookAround(double atLeast) {
                 double w[3];
                 const Vec on = nearestOn(p, one.corner[0], one.corner[1], one.corner[2], w), d = p - on;
                 const double far = length(d);
-                if (far > near)
+                if (far > near + comes(t))
                     continue;
                 seen.push_back({t, on, far, dot(d, one.normal), w[0] > 1e-9 && w[1] > 1e-9 && w[2] > 1e-9});
                 // Of two as near, the one it is most in front of or behind.
@@ -394,21 +471,42 @@ void Draping::lookAround(double atLeast) {
                 }
                 found[size_t(run)].push_back({Close::PointOnFace, int(i), {t.corner[0], t.corner[1], t.corner[2]}, t.normal * side, one.t, one.over || inside ? 1.0 : 0.0});
             }
+            kept += long(seen.size());
         }
     });
     both.clear();
     const auto collect = [&] {
+        size_t all = close.size();
+        for (const auto &some : found)
+            all += some.size();
+        close.reserve(all);
         for (auto &some : found)
-            close.insert(close.end(), some.begin(), some.end()), some.clear();
+            close.insert(close.end(), some.begin(), some.end()), std::vector<Close>().swap(some);
     };
     collect();
     for (const auto &some : pairs)
         both.insert(both.end(), some.begin(), some.end());
+    // Of a surface that bends every edge is kept, and those looked at that are folded now.
+    const bool bends = how && how->bends;
+    const auto folded = [&](const Edge &edge) {
+        const Triangle &t = surface[size_t(edge.triangle)];
+        if (t.next[edge.number] < 0)
+            return true;
+        const Triangle &o = surface[size_t(t.next[edge.number])];
+        if (dot(t.normal, o.normal) >= crease)
+            return false;
+        for (int c = 0; c < 3; ++c)
+            if (o.next[c] == edge.triangle)
+                return dot(t.normal, o.corner[(c + 2) % 3] - edge.from) < 0;
+        return true;
+    };
     if (!edges.empty())
         inRuns(qsizetype(own.size()), 1000, [&](qsizetype begin, qsizetype end, int run) {
             std::vector<int> some;
-            for (qsizetype i = begin; i < end; ++i) {
+            for (qsizetype i = begin; i < end && kept < mostClose; ++i) {
                 const Vec p = x[size_t(own[size_t(i)][0])], q = x[size_t(own[size_t(i)][1])];
+                const double near = reach + 2 * std::max(roomOf(own[size_t(i)][0]), roomOf(own[size_t(i)][1]));
+                const size_t had = found[size_t(run)].size();
                 Box box;
                 box.add(p), box.add(q);
                 box.grow(near);
@@ -420,7 +518,7 @@ void Draping::lookAround(double atLeast) {
                     double s, t;
                     nearestParts(p, q, edge.from, edge.to, &s, &t);
                     const Vec d = p + (q - p) * s - edge.from - (edge.to - edge.from) * t;
-                    if (length(d) > near)
+                    if (length(d) > near + comes(edge.triangle) || (bends && !folded(edge)))
                         continue;
                     // Where they cross, the way between them is square to both.
                     double side = 0;
@@ -430,16 +528,42 @@ void Draping::lookAround(double atLeast) {
                     }
                     found[size_t(run)].push_back({Close::ThreadOnEdge, int(i), {edge.from, edge.to, edge.side}, edge.out, e, side});
                 }
+                kept += long(found[size_t(run)].size() - had);
             }
         });
     collect();
     // A corner is near the triangles round the points near it.
     std::vector<int> some;
-    for (size_t number = 0; number < tips.size(); ++number) {
+    Tree sheet;
+    if (how && !tips.empty()) {
+        std::vector<Box> boxes;
+        for (const auto &t : m_cloth.triangles) {
+            Box box;
+            for (int p : t)
+                box.add(x[size_t(p)]);
+            box.grow(2 * std::max({rooms[size_t(t[0])], rooms[size_t(t[1])], rooms[size_t(t[2])]}));
+            boxes.push_back(box);
+        }
+        sheet.build(boxes);
+    }
+    for (size_t number = 0; number < tips.size() && kept < mostClose; ++number) {
         const Tip &tip = tips[number];
         some.clear();
-        const double far = near + 1.5 * spacing;
-        const int cellsOut = int(std::ceil(far / cell));
+        if (bends && shut[size_t(tip.triangle)]) {
+            Vec sum;
+            for (int t : tip.around)
+                sum += surface[size_t(t)].normal;
+            if (length(sum) >= 0.9 * double(tip.around.size()))
+                continue;
+        }
+        if (how) {
+            Box box;
+            box.add(tip.at);
+            box.grow(reach + comes(tip.triangle));
+            sheet.near(box, [&](int f) { some.push_back(f); });
+        }
+        const double far = reach + 2 * room + 1.5 * spacing;
+        const int cellsOut = how ? -1 : int(std::ceil(far / cell));
         for (int dx = -cellsOut; dx <= cellsOut; ++dx)
             for (int dy = -cellsOut; dy <= cellsOut; ++dy) {
                 const std::uint64_t from = cellOf(tip.at, dx, dy, -cellsOut), to = cellOf(tip.at, dx, dy, cellsOut);
@@ -452,14 +576,16 @@ void Draping::lookAround(double atLeast) {
             const auto &t = m_cloth.triangles[size_t(f)];
             double w[3];
             const Vec d = nearestOn(tip.at, x[size_t(t[0])], x[size_t(t[1])], x[size_t(t[2])], w) - tip.at;
-            if (length(d) > near)
+            if (length(d) > reach + 2 * std::max({roomOf(t[0]), roomOf(t[1]), roomOf(t[2])}) + comes(tip.triangle))
                 continue;
+            ++kept;
             const Vec a = x[size_t(t[0])];
             const bool in = length(d) < shallow && dot(d, tip.out) < -0.6 * length(d);
             const double side = dot(cross(x[size_t(t[1])] - a, x[size_t(t[2])] - a), in ? tip.out : d) >= 0 ? 1 : -1;
             close.push_back({Close::FaceOnCorner, f, {tip.at, {}, {}}, tip.out, int(number), w[0] > 0 && w[1] > 0 && w[2] > 0 ? side : 0});
         }
     }
+    lost = lost || kept >= mostClose;
 }
 
 // Moves a place between points, and holds it back from sliding as far as it is
@@ -557,9 +683,11 @@ void Draping::keepOut(const Close &one) {
 }
 
 void Draping::step(double h) {
-    if (!looked || used > room)
+    if (!looked || (how ? used > lasts || usedUp(1, used) : used > room))
         lookAround();
     looked = true;
+    if (lost)
+        return;
     // One that only has to come to rest is slowed whatever it does; one that is watched, by the air.
     const double slow = std::exp((how ? -0.1 : -1.0) * h);
     if (how)
@@ -631,10 +759,12 @@ void Draping::step(double h) {
     }
     // A corner that whips round goes farther than it was given room for: what it may
     // have gone through is looked for from where it was.
-    if (most = std::sqrt(most) + surfaceSpeed * h; used + most > 1.8 * room) {
+    if (most = std::sqrt(most); how ? usedUp(1.8, used + h) : used + most > 1.8 * room) {
         x.swap(before);
-        lookAround(1.2 * most);
+        lookAround(1.2 * most, h);
         x.swap(before);
+        if (lost)
+            return;
     }
     // Only now, so that which side of it the cloth is on was seen with both where they were.
     if (how && surfaceSpeed > 0)
@@ -646,8 +776,9 @@ void Draping::step(double h) {
         const Vec moved = x[i] - before[i];
         v[i] = moved * (1 / h);
         most = std::max(most, dot(moved, moved));
+        lost = lost || !std::isfinite(dot(moved, moved));
     }
-    used += std::sqrt(most) + surfaceSpeed * h;
+    used += how ? h : std::sqrt(most);
 }
 
 int Draping::throughSurfaces() const {
@@ -735,6 +866,18 @@ double Draping::stretched() const {
     return std::max(*most, 0.0);
 }
 
+// How fast the corners of every triangle go, beside the cloth.
+void Draping::pace() {
+    facePace.assign(surface.size(), length(drift));
+    for (size_t i = 0; i < surface.size() && !cornersNext.empty(); ++i) {
+        const size_t first = size_t(cornersFrom[size_t(surfaceOfTriangle[i])] + 3 * surface[i].from);
+        double most = 0;
+        for (size_t c = 0; c < 3; ++c)
+            most = std::max(most, length((cornersNext[first + c] - cornersNow[first + c]) * (1 / how->frameSeconds) - drift));
+        facePace[i] = most;
+    }
+}
+
 // The part of the way from this frame to the next that the surfaces have come.
 void Draping::moveSurfaces(double part, double h) {
     for (size_t i = 0; i < surface.size(); ++i) {
@@ -820,7 +963,7 @@ void Draping::blow(double h) {
 
 Flowed Draping::flow() {
     // As many steps to a frame as make 480 or more a second.
-    const int steps = std::max(1, int(std::ceil(480 * how->frameSeconds - 1e-6)));
+    steps = std::max(1, int(std::ceil(480 * how->frameSeconds - 1e-6)));
     const double h = how->frameSeconds / steps;
     setRate(1 / h);
     moves.assign(surface.size(), 0);
@@ -828,9 +971,9 @@ Flowed Draping::flow() {
     for (int p : m_cloth.pinned)
         pinnedNow.push_back(m_cloth.points[size_t(p)]);
     Flowed done;
-    for (int i = 0; i < int(how->before / h); ++i, clock += h)
+    for (int i = 0; i < int(how->before / h) && !lost; ++i, clock += h)
         step(h);
-    if (!how->done(0, x))
+    if (done.lost = lost; lost || !how->done(0, x))
         return done;
     for (int frame = 1; frame <= how->frames; ++frame) {
         std::vector<std::vector<Vec>> next;
@@ -848,18 +991,20 @@ Flowed Draping::flow() {
             moves[i] = far > 0;
             fastest = std::max(fastest, far);
         }
-        const double had = surfaceSpeed;
+        // What was found near was found for the speeds of the frame before.
+        looked = looked && !(fastest > 0 || surfaceSpeed > 0);
         surfaceSpeed = fastest / how->frameSeconds;
-        // What was found near was found for the speed it had.
-        if (surfaceSpeed > had)
-            looked = false;
-        for (int i = 1; i <= steps; ++i, clock += h) {
+        for (int i = 1; i <= steps && !lost; ++i, clock += h) {
             m_part = double(i) / steps;
             for (size_t p = 0; p < pinnedNow.size(); ++p) {
                 const Vec at = pinnedNow[p] + (pinnedNext[p] - pinnedNow[p]) * m_part;
                 v[size_t(m_cloth.pinned[p])] = (at - x[size_t(m_cloth.pinned[p])]) * (1 / h);
             }
             step(h);
+        }
+        if (lost) {
+            done.lost = true, done.lostAt = frame;
+            return done;
         }
         cornersNow = cornersNext, pinnedNow = pinnedNext;
         sortSurfaces();
@@ -886,6 +1031,8 @@ Settled Draping::settle(double seconds) {
     double calm = 0;
     for (int i = 0; i < int(seconds * rate) && !done.rests; ++i) {
         step(1 / rate);
+        if (done.lost = lost; lost)
+            return done;
         done.seconds = (i + 1) / rate;
         double sum = 0;
         for (const Vec &one : v)
