@@ -60,6 +60,6 @@ curtain something goes through, a sheet that falls off a table. A flag on a pole
 - Do it again after changing anything it hangs from or hits: it replaces what
   it did, and begins as its mesh was. It says at which frame it goes through
   something or is stretched: look at that one.
-- It is kept as a shape for every frame, `cloth 2` and so on. glTF carries them;
-  a USD export has the cloth as at rest, and says so. A long scene with a high
+- It is kept as a shape for every frame, `cloth 2` and so on. glTF carries them,
+  and USD has the cloth's points at every frame. A long scene with a high
   detail makes a large file.
