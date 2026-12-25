@@ -931,9 +931,9 @@ private:
         return moved;
     }
 
-    // Each takes about 200 bytes with its place in the tree, so this many fit
-    // in a gigabyte.
-    static constexpr qint64 mostHairSegments = 5000000;
+    // Each takes some 150 bytes with its place in the tree, so this many take
+    // under two gigabytes.
+    static constexpr qint64 mostHairSegments = 12000000;
 
     int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object); }
 
