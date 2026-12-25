@@ -757,7 +757,8 @@ ApplicationWindow {
             { name: memory.toolbar ? qsTr("Hide the toolbar") : qsTr("Show the toolbar"), key: "T", shortcut: toolbarKey, can: true },
             { name: qsTr("Keys and mouse"), key: "?", shortcut: helpKey, can: true }
         ]
-        onLeft: if (!win.occupied && !win.typing) viewport.forceActiveFocus()
+        // Closing can hand the keyboard to a button of a toolbar that is hidden.
+        onLeft: if (!win.occupied) viewport.forceActiveFocus()
     }
 
     HelpOverlay {
