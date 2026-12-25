@@ -87,11 +87,12 @@ WEIGHTS = {
         ("close", 2, "Its surface lies where the bird's does."), ("facing", 2, "Its surface faces as the bird's does."),
         ("tidy", 1, "Nothing else is there.")],
     "from-a-photo": [
-        ("camera", 5, "The camera is where the photograph was taken from, with its field of view."),
-        ("places", 6, "Each thing is where the photograph has it."), ("turns", 4, "Each is turned as it is there."),
-        ("standing", 2, "Each stands on what it stood on."), ("sun", 2, "The sun comes from where it did."),
-        ("likeness", 3, "The two pictures show the things at the same places and sizes."),
-        ("rest", 0, "The room is as it was, and nothing was added.")],
+        ("camera", 4, "The camera is where the photograph was taken from, with its field of view."),
+        ("sun", 2, "The sun comes from where it did."),
+        ("bounds", 6, "Each thing is where the photograph has it, and as large."),
+        ("space", 7, "Each fills the space it did: its form and the way it is turned."),
+        ("likeness", 3, "The two pictures show the things with the same outlines."),
+        ("rest", 0, "The room is as it was, and nothing else was added.")],
 }
 START = {"library": "library.omablend", "alcove": "room.omablend", "from-a-photo": "room.omablend"}
 # The pictures an agent finds in its folder.
@@ -457,13 +458,15 @@ VARIANTS = {
         "lifts-late": (dict(late=0.3), ["planted", "clear", "smooth", "together"]),
         "in-pieces": (dict(whole=False), ["one-skin", "joints", "together"])}),
     "from-a-photo": (from_a_photo, {
-        "by-eye": (dict(shift=0.04), ["places", "turns", "likeness"]),
+        "empty-table": (dict(count=0), ["bounds", "space", "likeness"]),
+        "blocks": (dict(blocks=True), ["bounds", "space", "likeness"]),
+        "by-eye": (dict(shift=0.03), ["bounds", "space", "likeness"]),
+        "too-large": (dict(size=1.15), ["bounds", "space", "likeness"]),
+        "not-turned": (dict(turn=False), ["bounds", "space", "likeness"]),
+        "not-stacked": (dict(stacked=False), ["bounds", "space"]),
         "camera-beside": (dict(seen_from=(1.0, 1.55, 1.75)), ["camera", "likeness"]),
-        "camera-left": (dict(camera=False), ["camera", "likeness"]),
-        "not-turned": (dict(turn=False), ["turns", "places", "likeness"]),
-        "not-stacked": (dict(stacked=False), ["places", "standing", "likeness"]),
         "sun-left": (dict(sun=False), ["sun"]),
-        "half-done": (dict(count=6), ["places", "turns", "standing", "likeness"]),
+        "half-done": (dict(count=5), ["bounds", "space", "likeness"]),
         "room-moved": (dict(nudged=True), ["rest"])}),
     "library": (library, {
         "tables-too": (dict(tables_too=True), ["rest"]), "not-sorted": (dict(order=False), ["shelf"]),

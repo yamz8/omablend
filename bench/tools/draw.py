@@ -54,8 +54,6 @@ def raster(corners, width, height):
     across a triangle on the picture (for a camera, one over the distance)."""
     depth, owner = array("d", [-1e30]) * (width * height), array("i", [-1]) * (width * height)
     for n, tri in enumerate(corners):
-        if tri is None:
-            continue
         (ax, ay, aw), (bx, by, bw), (cx, cy, cw) = tri
         area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
         if abs(area) < 1e-12:
@@ -94,6 +92,30 @@ def seen(view, p):
     return dot(d, view["right"]), dot(d, view["up"]), dot(d, view["back"])
 
 
+def in_front(view, triangles):
+    """The triangles cut off at a camera's near plane: a floor that runs on under the camera is seen up to there."""
+    if "fovY" not in view:
+        return triangles
+    out = []
+    for points, normals, color in triangles:
+        far = [-dot([a - b for a, b in zip(p, view["position"])], view["back"]) - 2 * NEAR for p in points]
+        if min(far) >= 0:
+            out.append((points, normals, color))
+            continue
+        kept = []
+        for i in range(3):
+            j = (i + 1) % 3
+            if far[i] >= 0:
+                kept.append((points[i], normals[i]))
+            if (far[i] >= 0) != (far[j] >= 0):
+                k = far[i] / (far[i] - far[j])
+                kept.append(tuple([a + k * (b - a) for a, b in zip(of[i], of[j])] for of in (points, normals)))
+        for i in range(1, len(kept) - 1):
+            three = (kept[0], kept[i], kept[i + 1])
+            out.append(([q[0] for q in three], [q[1] for q in three], color))
+    return out
+
+
 def linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
@@ -112,18 +134,15 @@ def draw(path, triangles, view, size, sun, ground="#ffffff", shadows=True, light
     def placed(p):
         s = seen(view, p)
         return s and (width / 2 + s[0] * scale, height / 2 - s[1] * scale, s[2])
-    corners = []
-    for points, _, _ in triangles:
-        at = [placed(p) for p in points]
-        # What reaches behind the camera is left out: the tasks' cameras stand clear of everything.
-        corners.append(None if None in at else at)
+    everything, triangles = triangles, in_front(view, triangles)
+    corners = [[placed(p) for p in points] for points, _, _ in triangles]
     depth, owner = raster(corners, width, height)
     sun = unit(sun)
     if shadows:
         # The same again as the sun sees it: what is nearest to it is lit.
         side = 5000
         eye = looking(sun)
-        flat = [[(dot(p, eye["right"]), dot(p, eye["up"]), dot(p, sun)) for p in t[0]] for t in triangles]
+        flat = [[(dot(p, eye["right"]), dot(p, eye["up"]), dot(p, sun)) for p in t[0]] for t in everything]
         us, vs = [q[0] for t in flat for q in t], [q[1] for t in flat for q in t]
         u0, v0, per = min(us), min(vs), (side - 4) / max(max(us) - min(us), max(vs) - min(vs))
         lit, _ = raster([[((u - u0) * per + 2, (v - v0) * per + 2, w) for u, v, w in t] for t in flat], side, side)

@@ -8,50 +8,13 @@
  "pictures": [
   "photo.png"
  ],
- "subjects": {
-  "things": [
-   10,
-   11,
-   12,
-   13,
-   14,
-   15,
-   16,
-   17,
-   18,
-   19,
-   20,
-   21
-  ]
- },
  "checks": [
   {
    "id": "camera",
    "type": "measure",
    "fn": "camera",
-   "weight": 5,
-   "says": "The camera is where the photograph was taken from, with its field of view."
-  },
-  {
-   "id": "places",
-   "type": "measure",
-   "fn": "places",
-   "weight": 6,
-   "says": "Each thing is where the photograph has it."
-  },
-  {
-   "id": "turns",
-   "type": "measure",
-   "fn": "turns",
    "weight": 4,
-   "says": "Each is turned as it is there."
-  },
-  {
-   "id": "standing",
-   "type": "measure",
-   "fn": "standing",
-   "weight": 2,
-   "says": "Each stands on what it stood on."
+   "says": "The camera is where the photograph was taken from, with its field of view."
   },
   {
    "id": "sun",
@@ -61,18 +24,32 @@
    "says": "The sun comes from where it did."
   },
   {
+   "id": "bounds",
+   "type": "measure",
+   "fn": "bounds",
+   "weight": 6,
+   "says": "Each thing is where the photograph has it, and as large."
+  },
+  {
+   "id": "space",
+   "type": "measure",
+   "fn": "space",
+   "weight": 7,
+   "says": "Each fills the space it did: its form and the way it is turned."
+  },
+  {
    "id": "likeness",
    "type": "measure",
    "fn": "likeness",
    "weight": 3,
-   "says": "The two pictures show the things at the same places and sizes."
+   "says": "The two pictures show the things with the same outlines."
   },
   {
    "id": "rest",
    "type": "measure",
    "fn": "rest",
    "weight": 0,
-   "says": "The room is as it was, and nothing was added.",
+   "says": "The room is as it was, and nothing else was added.",
    "multiplies": true
   }
  ]

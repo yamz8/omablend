@@ -19,14 +19,38 @@ SUN = (-0.62, 0.85, 0.42)
 SIZE = (1280, 960)
 
 
+def tube(path, radius, n=16):
+    """A closed bar along places in the plane z = 0."""
+    v, f = [], []
+    for i, (x, y) in enumerate(path):
+        (ax, ay), (bx, by) = path[max(0, i - 1)], path[min(len(path) - 1, i + 1)]
+        k = math.hypot(bx - ax, by - ay)
+        nx, ny = -(by - ay) / k, (bx - ax) / k
+        for j in range(n):
+            c, s = radius * math.cos(2 * math.pi * j / n), radius * math.sin(2 * math.pi * j / n)
+            v.append([x + c * nx, y + c * ny, s])
+    for i in range(len(path) - 1):
+        f += [[i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j] for j in range(n)]
+    return v, f + [list(range(n))[::-1], [(len(path) - 1) * n + j for j in range(n)]]
+
+
+def both(a, b):
+    """Two shapes in one object."""
+    return a[0] + b[0], a[1] + [[i + len(a[0]) for i in face] for face in b[1]]
+
+
 def mug():
-    def f(p):
-        r = math.hypot(p[0], p[2])
-        wall = max(r - 0.042, abs(p[1]) - 0.048)
-        hollow = max(r - 0.036, -0.040 - p[1])
-        ring = math.hypot(math.hypot((p[0] - 0.044) / 0.85, p[1]) - 0.029, p[2]) - 0.0065
-        return max(solid.join(wall, ring, 0.006), -hollow)
-    return solid.mesh(f, (-0.05, -0.055, -0.05), (0.09, 0.055, 0.05), 0.0048)
+    body = turned([(0, 0), (0.036, 0), (0.041, 0.004), (0.042, 0.012), (0.042, 0.094), (0.04, 0.096), (0.037, 0.094), (0.0365, 0.012),
+                   (0.033, 0.008), (0, 0.008)], 64)
+    turn = [math.pi * (0.5 - i / 24) for i in range(25)]
+    return both(body, tube([(0.04 + 0.03 * max(0.0, math.cos(a)), 0.05 + 0.029 * math.sin(a)) for a in turn], 0.0065))
+
+
+def lying(shape, radius):
+    """A thing that stood on y = 0 laid on its side, its foot toward -X, its middle over the origin."""
+    v, f = shape
+    half = max(p[1] for p in v) / 2
+    return [[y - half, radius - x, z] for x, y, z in v], f
 
 
 def teapot():
@@ -45,7 +69,7 @@ def turned(profile, n=48):
 
 
 # Each thing: its name, shape, colour, and in the photograph where its middle's foot is and which way it is turned.
-# What it stands on is worked out from the names: the table unless another is told.
+# The last says what it stands on, the table if nothing.
 def things():
     bottle = turned([(0, 0), (0.036, 0), (0.038, 0.01), (0.038, 0.17), (0.03, 0.2), (0.014, 0.23), (0.013, 0.29), (0.016, 0.292),
                      (0.016, 0.3), (0, 0.3)])
@@ -61,12 +85,9 @@ def things():
         ("mug", mug(), "#34569a", (0.27, 0.1), -62, None),
         ("bowl", bowl, "#e9e4d8", (-0.09, 0.17), 0, None),
         ("pear", pear, "#8fae3c", (-0.09, 0.17), 0, "bowl"),
-        ("bottle", bottle, "#2f6b3c", (0.33, -0.24), 0, None),
+        ("bottle", lying(bottle, 0.038), "#2f6b3c", (0.38, -0.2), 32, None),
         ("candlestick", stick, "#b08d57", (-0.2, -0.33), 0, None),
-        ("ball", sphere(0.036, 16, 32), "#d9702e", (0.17, -0.33), 0, None),
-        ("wedge", prism([(-0.07, 0), (0.07, 0), (-0.07, 0.075)], 0.06), "#7b4a86", (0.49, 0.02), 38, None),
-        ("box", box(0.13, 0.08, 0.09), "#5b3d28", (-0.6, 0.2), -52, None),
-        ("eraser", box(0.07, 0.022, 0.035), "#e58fa6", (0.12, 0.31), 71, None)]
+        ("wedge", prism([(-0.07, 0), (0.07, 0), (-0.07, 0.075)], 0.06), "#7b4a86", (0.49, 0.02), 38, None)]
 
 
 INSIDE = 0.012  # the bowl's bottom
@@ -100,31 +121,33 @@ def aim(way):
 
 
 def start():
-    """The room with everything in a row on the floor, the camera and the sun anywhere. Also which objects are the things."""
-    m, about = Model(width=SIZE[0], height=SIZE[1]), {"things": []}
+    """The room with nothing on the table, the camera and the sun anywhere."""
+    m = Model(width=SIZE[0], height=SIZE[1])
     room(m)
-    for i, (_, shape, color, _, _, _) in enumerate(things()):
-        about["things"].append(m.add("Thing %d" % (i + 1), shape, (round(-1.4 + 0.25 * i, 3), round(-lowest(shape), 6), 1.3), color=color))
     m.light("Sun", "sun", (2, 4, -0.5), aim((0.55, 0.8, -0.35)), 1.0)
     m.camera((0, 1.2, 3.6), (-4, 0, 0), 50)
-    return m, about
+    return m, {}
 
 
-def from_a_photo(camera=True, sun=True, shift=0.0, turn=True, stacked=True, count=12, off=None, nudged=False, seen_from=None):
-    m, about = start()
-    names, tops = [t[0] for t in things()], {}
-    for i, (name, shape, _, (x, z), yaw, on) in zip(about["things"], things()):
-        n = names.index(name)
+def from_a_photo(camera=True, sun=True, shift=0.0, turn=True, stacked=True, count=9, nudged=False, seen_from=None, size=1.0, blocks=False):
+    m, _ = start()
+    tops = {}
+    for n, (name, shape, color, (x, z), yaw, on) in enumerate(things()):
         base = TOP if on is None else TOP + INSIDE if on == "bowl" else tops[on]
-        tops[name] = base + highest(shape) - lowest(shape)
+        low = lowest(shape)
+        tops[name] = base + highest(shape) - low
         if n >= count:
             continue
         if not stacked:
             base = TOP
+        if blocks:
+            lo, hi = ([side(p[k] for p in shape[0]) for k in range(3)] for side in (min, max))
+            v, f = box(*[b - a for a, b in zip(lo, hi)])
+            shape = [[c + (a + b) / 2 for c, a, b in zip(p, lo, hi)] for p in v], f
         # Off by some way, each in another direction, as when places are judged by eye.
         a = 2.4 * n
-        m.objects[i]["position"] = [round(x + shift * math.cos(a), 5), round(base - lowest(shape), 6), round(z + shift * math.sin(a), 5)]
-        m.objects[i]["rotation"] = [0, yaw if turn else 0, 0]
+        m.add(name.capitalize(), shape, (round(x + shift * math.cos(a), 5), round(base - low * size, 6), round(z + shift * math.sin(a), 5)),
+              (0, yaw if turn else 0, 0), color, (size,) * 3)
     light, cam = m.named("Sun")[0], m.named("Camera")[0]
     if sun:
         light["rotation"] = aim(SUN)
@@ -137,11 +160,16 @@ def from_a_photo(camera=True, sun=True, shift=0.0, turn=True, stacked=True, coun
     return m
 
 
-def triangles_of(o):
-    """An object's triangles in the world with their normals: smooth, but where a shape has an edge."""
+def placed(o):
+    """An object's points in the world. All here are turned about the upright alone."""
     a = math.radians(o["rotation"][1])
     c, s = math.cos(a), math.sin(a)
-    points = [[c * x + s * z + o["position"][0], y + o["position"][1], -s * x + c * z + o["position"][2]] for x, y, z in o["vertices"]]
+    return [[c * x + s * z + o["position"][0], y + o["position"][1], -s * x + c * z + o["position"][2]] for x, y, z in o["vertices"]]
+
+
+def triangles_of(o):
+    """An object's triangles in the world with their normals: smooth, but where a shape has an edge."""
+    points = placed(o)
     cut = []
     for f in o["faces"]:
         for t in draw_cut(points, f):
@@ -187,17 +215,18 @@ def picture(path):
 
 
 def truth():
-    """What the photograph shows, for the scorer."""
+    """What the photograph shows, for the scorer: the camera, the way to the sun, and each thing's faces in the world."""
     m = from_a_photo()
     outward(m)
-    cam = m.named("Camera")[0]
+    cam, shapes = m.named("Camera")[0], []
+    for name, *_ in things():
+        o = m.named(name.capitalize())[0]
+        shapes.append({"name": name, "vertices": [[round(c, 5) for c in p] for p in placed(o)], "faces": o["faces"]})
     return {"camera": dict(draw.looking([a - b for a, b in zip(CAMERA["position"], CAMERA["aim"])]), position=cam["position"], fovY=cam["fov"]),
-            "sun": draw.unit(SUN),
-            "things": [{"name": t[0], "position": m.objects[i]["position"], "turn": m.objects[i]["rotation"][1],
-                        "round": t[4] == 0} for i, t in zip(start()[1]["things"], things())]}
+            "sun": draw.unit(SUN), "things": shapes}
 
 
 def write_truth(folder):
     with open(os.path.join(folder, "truth.json"), "w") as f:
-        json.dump(truth(), f, indent=1)
+        json.dump(truth(), f, separators=(",", ":"))
         f.write("\n")

@@ -1,114 +1,136 @@
-"""The photograph was drawn from known places (truth.json, written by tools/photo.py), so everything is held against
-those, by how far off it is. The things are found by their size and colour: they are only moved and turned."""
+"""The photograph was drawn from a known scene (truth.json, written by tools/photo.py), so everything is held against
+that. The things on the table are the agent's own: they are judged by the space they fill and by their bounds, never by
+how they were made or into how many parts."""
 
 import json
 import math
 import os
 
-from grading import mean, near, same_look
 import geometry
+from grading import mean, near, same_look
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "truth.json")) as f:
     TRUTH = json.load(f)
 
 
-def turned(p, degrees):
-    """A point turned about the upright, as an object is."""
-    a = math.radians(degrees)
-    c, s = math.cos(a), math.sin(a)
-    return [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]]
+class Thing:
+    """One of the things in the photograph."""
+    def __init__(self, data):
+        self.name, self.points = data["name"], data["vertices"]
+        self.solid = geometry.Solid([(self.name, data["vertices"], data["faces"])])
+        for p in self.solid.pieces:
+            fine(p)
+        self.triangles = [t for p in self.solid.pieces for t in p.triangles]
+        self.min = [min(p[k] for p in self.points) for k in range(3)]
+        self.max = [max(p[k] for p in self.points) for k in range(3)]
 
 
-def from_middle(piece):
-    return [geometry.sub(p, piece.middle) for p in piece.points]
+def fine(piece):
+    """A closed piece whose triangles are sorted into cells to its own measure: these things are small and round, and
+    a cell of the usual size would hold most of one."""
+    piece.cell = max(1e-4, max(b - a for a, b in zip(piece.min, piece.max)) / 40)
+    return piece
 
 
 def things(work):
-    """Each thing: (what the photograph shows, its piece in the start scene, its piece in the answer or None)."""
+    return work.once("things", lambda: [Thing(d) for d in TRUTH["things"]])
+
+
+def room(work):
+    """The start scene's pieces, each with the one like it in the answer or None, and the answer's own pieces."""
     def find():
-        out, taken = [], set()
-        for want, start in zip(TRUTH["things"], work.subject("things")):
-            best = None
-            for p in work.standing():
-                if id(p) in taken or p.volume is None or abs(p.volume / start.volume - 1) > 0.02 or not same_look(p, start):
+        left, pairs = list(work.pieces()), []
+        for p in work.start.pieces():
+            same = [q for q in left if math.dist(p.center, q.center) < 0.01 and math.dist(p.size, q.size) < 0.01 and same_look(p, q)]
+            if same:
+                left.remove(same[0])
+            pairs.append((p, same[0] if same else None))
+        # A piece of the room that was moved or painted is no thing on the table.
+        for p, q in pairs:
+            if q is None:
+                left = [r for r in left if math.dist(p.size, r.size) > 0.01]
+        return pairs, left
+    return work.once("room", find)
+
+
+def own(work):
+    """The answer's things: its own closed pieces."""
+    return [p for p in room(work)[1] if p.shape.closed]
+
+
+def share(a, b):
+    """The part of the space in either of two boxes that is in both."""
+    both = bulk_a = bulk_b = 1.0
+    for k in range(3):
+        both *= max(0.0, min(a.max[k], b.max[k]) - max(a.min[k], b.min[k]))
+        bulk_a, bulk_b = bulk_a * (a.max[k] - a.min[k]), bulk_b * (b.max[k] - b.min[k])
+    return both / max(1e-12, bulk_a + bulk_b - both)
+
+
+def belongs(work):
+    """Which of the answer's pieces make which thing: each goes to the thing whose bounds it fits best, or, where it
+    meets none, to the nearest within reach. The rest belong to none."""
+    def find():
+        out, rest = [[] for _ in things(work)], []
+        for p in own(work):
+            fits = [share(t, p) for t in things(work)]
+            best = max(range(len(fits)), key=lambda i: fits[i])
+            if fits[best] == 0:
+                far = [math.dist(p.center, [(a + b) / 2 for a, b in zip(t.min, t.max)]) for t in things(work)]
+                best = min(range(len(far)), key=lambda i: far[i])
+                if far[best] > 0.25:
+                    rest.append(p)
                     continue
-                # It stands upright: as high as it was, its middle as far up in it.
-                off = abs(p.size[1] - start.size[1]) + abs((p.middle[1] - p.min[1]) - (start.middle[1] - start.min[1]))
-                if off < 0.01 and (best is None or off < best[0]):
-                    best = (off, p)
-            if best:
-                taken.add(id(best[1]))
-            out.append((want, start, best and best[1]))
-        return out
-    return work.once("things", find)
+            out[best].append(p)
+        return out, rest
+    return work.once("belongs", find)
 
 
-def target(want, start):
-    """Where the photograph has a thing's points: in the start scene all stand square, so only the turn is new."""
-    here = work_origin(start)
-    return [[a + b for a, b in zip(turned(geometry.sub(p, here), want["turn"]), want["position"])] for p in start.points]
-
-
-def work_origin(start):
-    return [start.matrix[r][3] for r in range(3)]
-
-
-def middle_of(want, start):
-    return [a + b for a, b in zip(turned(geometry.sub(start.middle, work_origin(start)), want["turn"]), want["position"])]
-
-
-def off(want, start, piece):
-    return math.dist(piece.middle, middle_of(want, start))
-
-
-def places(work):
-    errors = [None if p is None else off(w, s, p) for w, s, p in things(work)]
-    credits = [0.0 if e is None else near(e, 0.008, 0.3) for e in errors]
+def bounds(work):
+    credits, errors = [], []
+    for thing, pieces in zip(things(work), belongs(work)[0]):
+        if not pieces:
+            credits.append(0.0)
+            errors.append(None)
+            continue
+        lo = [min(p.min[k] for p in pieces) for k in range(3)]
+        hi = [max(p.max[k] for p in pieces) for k in range(3)]
+        e = mean(abs(a - b) for a, b in zip(lo + hi, thing.min + thing.max))
+        credits.append(near(e, 0.003, 0.1))
+        errors.append(e)
     worst = max(range(len(errors)), key=lambda i: 9.0 if errors[i] is None else errors[i])
     known = [e for e in errors if e is not None]
-    return mean(credits), "off by %.3f in the mean, the %s most (%s)" % (
-        mean(known), TRUTH["things"][worst]["name"], "not found" if errors[worst] is None else "%.3f" % errors[worst])
+    return mean(credits), "%d of %d things there, their bounds off by %.4f in the mean, the %s most" % (
+        len(known), len(errors), mean(known), TRUTH["things"][worst]["name"])
 
 
-def profile(points):
-    """How far a thing reaches each way about its middle, a degree at a time."""
-    flat = [(p[0], p[2]) for p in points]
-    return [max(x * c + z * s for x, z in flat) for c, s in ((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in range(360))]
-
-
-def turn_error(want, start, piece):
-    """By how many degrees a thing is turned from how the photograph has it; the least, for one that looks the same
-    turned half round."""
-    real = profile([turned(p, want["turn"]) for p in from_middle(start)])
-    mine = profile(from_middle(piece))
-    errors = [sum(abs(mine[(a + d) % 360] - real[a]) for a in range(0, 360, 3)) / 120 for d in range(360)]
-    least, span = min(errors), max(errors) - min(errors)
-    return min(min(d, 360 - d) for d in range(360) if errors[d] <= least + 0.02 * span)
-
-
-def turns(work):
-    credits, worst = [], (0, None)
-    for want, start, piece in things(work):
-        if want["round"]:
-            continue
-        if piece is None:
-            credits.append(0.0)
-            continue
-        e = turn_error(want, start, piece)
-        worst = max(worst, (e, want["name"]), key=lambda w: w[0])
-        # A thing that isn't there yet hasn't been turned either.
-        credits.append(near(e, 2.01, 60) * min(1.0, 3 * near(off(want, start, piece), 0.008, 0.3)))
-    return mean(credits), "turned wrong by at most %d degrees%s" % (worst[0], worst[1] and " (the %s)" % worst[1] or "")
-
-
-def standing(work):
-    credits, wrong = [], []
-    for want, start, piece in things(work):
-        e = 9.0 if piece is None else abs(piece.min[1] - (want["position"][1] + start.min[1] - work_origin(start)[1]))
-        credits.append(near(e, 0.002, 0.05))
-        if credits[-1] < 0.999:
-            wrong.append(want["name"])
-    return mean(credits), "at the height of what they stand on, all but %s" % ", ".join(wrong) if wrong else "all at the height of what they stand on"
+def space(work):
+    """Thing by thing, the space both scenes fill over the space either does, in a box a little larger than it.
+    All else that is in there counts in both, so a pear in a bowl is held against a pear in a bowl."""
+    def find():
+        mine, out = [(p, fine(p.solid())) for p in own(work)], []
+        for thing in things(work):
+            lo, hi = [c - 0.012 for c in thing.min], [c + 0.012 for c in thing.max]
+            close = [s for p, s in mine if all(p.min[k] < hi[k] and p.max[k] > lo[k] for k in range(3))]
+            real = [t.solid for t in things(work) if all(t.min[k] < hi[k] and t.max[k] > lo[k] for k in range(3))]
+            cell = (math.prod(b - a for a, b in zip(lo, hi)) / 9000) ** (1 / 3)
+            n = [max(4, round((b - a) / cell)) for a, b in zip(lo, hi)]
+            both = either = 0
+            for i in range(n[0]):
+                for j in range(n[1]):
+                    for l in range(n[2]):
+                        # Off any even grid, as the faces of a box may lie on one.
+                        p = [a + (b - a) * (m + 0.5 + 0.13 * math.sin(7.1 * m + k)) / of
+                             for k, (a, b, m, of) in enumerate(zip(lo, hi, (i, j, l), n))]
+                        a, b = any(s.inside(p) for s in real), any(s.contains(p) for s in close)
+                        both += a and b
+                        either += a or b
+            out.append(both / either)
+        return out
+    shares = work.once("space", find)
+    worst = min(range(len(shares)), key=lambda i: shares[i])
+    return mean(max(0.0, min(1.0, (s - 0.1) / 0.8)) for s in shares), "they share %d%% of their space in the mean, the %s least with %d%%" % (
+        round(100 * mean(shares)), TRUTH["things"][worst]["name"], round(100 * shares[worst]))
 
 
 def on_picture(camera, p):
@@ -144,49 +166,44 @@ def sun(work):
     strongest = max(suns, key=lambda l: l["strength"])
     c = -geometry.dot(strongest["direction"], TRUTH["sun"])
     e = math.degrees(math.acos(max(-1.0, min(1.0, c))))
-    return near(e, 2, 45), "the sun comes from %.1f degrees beside where it did" % e
+    return near(e, 3, 45), "the sun comes from %.1f degrees beside where it did" % e
 
 
-def frame_of(points, view):
-    at = [on_picture(view, p) for p in points]
-    if None in at:
-        return None
-    return min(a[0] for a in at), min(a[1] for a in at), max(a[0] for a in at), max(a[1] for a in at)
+def mask(triangles, view, high=480):
+    """The squares of the picture that triangles cover."""
+    out, wide = set(), high * 4 // 3
+    for t in triangles:
+        at = [on_picture(view, p) for p in t]
+        if None in at:
+            continue
+        flat = [(wide / 2 + x * high / 2, high / 2 - y * high / 2) for x, y in at]
+        lo, hi = max(0, math.ceil(min(q[1] for q in flat) - 0.5)), min(high - 1, math.floor(max(q[1] for q in flat) - 0.5))
+        for row in range(lo, hi + 1):
+            y, xs = row + 0.5, []
+            for (x0, y0), (x1, y1) in zip(flat, flat[1:] + flat[:1]):
+                if (y0 <= y) != (y1 <= y):
+                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+            if xs:
+                out.update((row, c) for c in range(max(0, math.ceil(min(xs) - 0.5)), min(wide - 1, math.floor(max(xs) - 0.5)) + 1))
+    return out
 
 
 def likeness(work):
-    """What a look at the two pictures side by side says: each thing's place and size in the picture."""
+    """What a look at the two pictures side by side says of the things' outlines."""
     mine = work.scene.camera()
     if mine is None:
         return 0.0, "no camera"
-    shares = []
-    for want, start, piece in things(work):
-        a = frame_of(target(want, start), TRUTH["camera"])
-        b = None if piece is None else frame_of(piece.points, mine)
-        if b is None:
-            shares.append(0.0)
-            continue
-        both = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-        areas = sum((q[2] - q[0]) * (q[3] - q[1]) for q in (a, b))
-        shares.append(both / (areas - both))
-    return mean(max(0.0, min(1.0, (s - 0.2) / 0.75)) for s in shares), "the things' frames in the two pictures share %d%%" % round(100 * mean(shares))
+    a = mask([t for thing in things(work) for t in thing.triangles], TRUTH["camera"])
+    b = mask([t for p in own(work) for t in p.solid().triangles], mine)
+    s = len(a & b) / len(a | b)
+    return max(0.0, min(1.0, (s - 0.3) / 0.65)), "the things' outlines in the two pictures share %.1f%%" % (100 * s)
 
 
 def rest(work):
-    """A factor: the room and its furniture are as they were, and nothing was added. Lights and the camera are for the
-    checks above, as they are to be moved."""
-    mine = {id(s) for _, s, _ in things(work)}
-    # A thing that was changed, or left out, is for the checks of the things to say.
-    room = [p for p in work.start.pieces() if id(p) not in mine]
-    left = [p for p in work.pieces() if not any(p is q for _, _, q in things(work))]
-    gone = 0
-    for p in room:
-        same = [q for q in left if math.dist(p.center, q.center) < 0.01 and math.dist(p.size, q.size) < 0.01 and same_look(p, q)]
-        if same:
-            left.remove(same[0])
-        gone += not same
-    missing = sum(q is None for _, _, q in things(work))
-    wrong = max(gone, len(left) - missing)
-    more = len(work.scene.lights()) > 1
-    return max(0.0, 1 - 1.5 * wrong / len(room)) * (0.9 if more else 1.0), "%d of %d of the room's own pieces changed or gone, %d others there%s" % (
-        gone, len(room), max(0, len(left) - missing), ", and a second light" if more else "")
+    """A factor: the room and its furniture are as they were, and nothing but the things was added. The camera and the
+    sun are for the checks above."""
+    pairs, _ = room(work)
+    gone, more = sum(q is None for _, q in pairs), len(belongs(work)[1]) + sum(not p.shape.closed for p in room(work)[1])
+    lamps = len(work.scene.lights()) > 1
+    return max(0.0, 1 - 1.5 * gone / len(pairs) - 0.05 * more) * (0.9 if lamps else 1.0), "%d of %d of the room's pieces changed or gone, %d others there%s" % (
+        gone, len(pairs), more, ", and a second light" if lamps else "")
