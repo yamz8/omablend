@@ -246,7 +246,14 @@ Track thinned(Channel channel, int from, const QVector<QVector3D> &recorded, con
     if (last == 0)
         return track;
     const auto key = [&](int at) { return Key{from + at, recorded[at], Ease::Through}; };
-    track.keys = {key(0), key(last)};
+    // A blow shows as a sharp bend. With keys on both sides of it, what comes
+    // between two blows is a plain fall or rise, which one ease says whole.
+    const auto bend = [&](int f) { return f < 1 || f >= last ? 0.0 : off(recorded[f - 1] + recorded[f + 1] - recorded[f], f); };
+    track.keys = {key(0)};
+    for (int f = 1; f < last; ++f)
+        if (bend(f) > 3 * std::max(bend(f - 2), bend(f + 2)) + 2)
+            track.keys << key(f);
+    track.keys << key(last);
     const auto worst = [&](int k, int *where) {
         double most = 0;
         const int begin = track.keys[k].frame - from, end = track.keys[k + 1].frame - from;
@@ -261,35 +268,74 @@ Track thinned(Channel channel, int from, const QVector<QVector3D> &recorded, con
         }
         return most;
     };
+    // From a frame, the farthest that one ease alone goes to.
+    const auto reach = [&](int f, int end, Ease *how) {
+        for (int to = std::min(end, f + 240); to > f + 1; --to)
+            for (Ease ease : {Ease::EaseIn, Ease::EaseOut, Ease::Linear}) {
+                bool fits = true;
+                for (int at = f + 1; at < to && fits; ++at) {
+                    const float t = float(at - f) / float(to - f), s = ease == Ease::EaseIn ? t * t : ease == Ease::EaseOut ? t * (2 - t) : t;
+                    fits = off(recorded[f] + (recorded[to] - recorded[f]) * s, at) <= 1;
+                }
+                if (fits) {
+                    *how = ease;
+                    return to;
+                }
+            }
+        *how = Ease::Linear;
+        return f + 1;
+    };
     // An ease changes how fast the keys at its ends are gone through, so those beside it are looked at again.
-    for (bool again = true; again;) {
-        again = false;
-        for (int k = 0; k + 1 < track.keys.size(); ++k) {
-            int where = 0;
-            if (worst(k, &where) <= 1)
-                continue;
-            Ease best = track.keys[k].ease;
-            double least = 1;
-            bool found = false;
-            for (Ease ease : {Ease::Linear, Ease::EaseIn, Ease::EaseOut}) {
-                if (track.keys[k].ease != Ease::Through)
-                    break;
-                track.keys[k].ease = ease;
-                const double beside = std::max(k > 0 ? worst(k - 1, nullptr) : 0.0, k + 2 < track.keys.size() ? worst(k + 1, nullptr) : 0.0);
-                if (const double most = std::max(worst(k, nullptr), beside); most <= least)
-                    least = most, best = ease, found = true;
+    const QVector<Key> blows = track.keys;
+    const auto refine = [&] {
+        for (bool again = true; again;) {
+            again = false;
+            for (int k = 0; k + 1 < track.keys.size(); ++k) {
+                int where = 0;
+                if (worst(k, &where) <= 1)
+                    continue;
+                Ease best = track.keys[k].ease;
+                double least = 1;
+                bool found = false;
+                for (Ease ease : {Ease::Linear, Ease::EaseIn, Ease::EaseOut}) {
+                    if (track.keys[k].ease != Ease::Through)
+                        break;
+                    track.keys[k].ease = ease;
+                    const double beside = std::max(k > 0 ? worst(k - 1, nullptr) : 0.0, k + 2 < track.keys.size() ? worst(k + 1, nullptr) : 0.0);
+                    if (const double most = std::max(worst(k, nullptr), beside); most <= least)
+                        least = most, best = ease, found = true;
+                    track.keys[k].ease = Ease::Through;
+                }
+                again = true;
+                if (found) {
+                    track.keys[k].ease = best;
+                    continue;
+                }
                 track.keys[k].ease = Ease::Through;
+                track.keys.insert(k + 1, key(where));
+                ++k;
             }
-            again = true;
-            if (found) {
-                track.keys[k].ease = best;
-                continue;
-            }
-            track.keys[k].ease = Ease::Through;
-            track.keys.insert(k + 1, key(where));
-            ++k;
         }
+    };
+    refine();
+    // Between two blows, take the plain eases where they need fewer keys.
+    QVector<Key> fewest;
+    for (int k = 0; k + 1 < blows.size(); ++k) {
+        const int begin = blows[k].frame - from, end = blows[k + 1].frame - from;
+        QVector<Key> plain, curved;
+        for (int f = begin; f < end;) {
+            Key next = key(f);
+            f = reach(f, end, &next.ease);
+            plain << next;
+        }
+        for (const Key &one : std::as_const(track.keys))
+            if (one.frame >= blows[k].frame && one.frame < blows[k + 1].frame)
+                curved << one;
+        fewest << (plain.size() < curved.size() ? plain : curved);
     }
+    fewest << blows.last();
+    track.keys = fewest;
+    refine();
     return track;
 }
 
@@ -392,9 +438,12 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
         if (part)
             continue;
         QVector<int> own{id};
-        for (int child : backend.descendantsOf({id}))
-            if (!own.contains(child))
-                own << child;
+        // In the scene's order, as a set has another on every run, and what is
+        // worked out in another order ends a little elsewhere.
+        const QSet<int> under = backend.descendantsOf({id});
+        for (const SceneObject &object : run.stored())
+            if (object.id != id && under.contains(object.id))
+                own << object.id;
         movers << id;
         members.insert(id, own);
         for (int one : std::as_const(own))

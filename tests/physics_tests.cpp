@@ -373,6 +373,26 @@ private slots:
         QVERIFY2(std::abs(high - 0.95f) < 0.01f, qPrintable(QString::number(high)));
     }
 
+    // Objects have other ids in each of these, which must change nothing.
+    void sceneComesOutTheSameEachTime() {
+        QVector<Track> first;
+        for (int i = 0; i < 4; ++i) {
+            Backend backend;
+            apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [20, 1, 20]},
+                {'op': 'add', 'kind': 'cube', 'name': 'Seat', 'position': [0, 2, 0], 'scale': [1, 0.1, 1]},
+                {'op': 'add', 'kind': 'cube', 'name': 'L1', 'position': [0.4, 1.5, 0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+                {'op': 'add', 'kind': 'cube', 'name': 'L2', 'position': [-0.4, 1.5, 0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+                {'op': 'add', 'kind': 'cube', 'name': 'L3', 'position': [0, 1.5, -0.4], 'scale': [0.1, 0.9, 0.1], 'parent': 'Seat'},
+                {'op': 'set', 'object': 'Seat', 'rotation': [30, 0, 40]},
+                {'op': 'simulate', 'object': 'Seat', 'from': 1, 'to': 72}])");
+            const QVector<Track> tracks = named(backend.storedObjects(), "Seat").tracks;
+            QVERIFY(!tracks.isEmpty());
+            if (i == 0)
+                first = tracks;
+            QVERIFY(tracks == first);
+        }
+    }
+
     void simulateRefusesWhatCannotFall() {
         Backend backend;
         apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'add', 'kind': 'point', 'name': 'Lamp'},
