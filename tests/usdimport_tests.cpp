@@ -661,6 +661,29 @@ private slots:
         QCOMPARE(model.objects[1].name, "one");
     }
 
+    // One long name said over and over is a small file that would fill the
+    // memory, each path being written out.
+    void longNamesOverAndOver() {
+        const QByteArray prim = "/" + QByteArray(100 * 1000, 'a');
+        constexpr int times = 200 * 1000;
+        for (const bool inReferences : {false, true}) {
+            Crate made;
+            made.specs << Crate::Spec{"/", Crate::Root, {{"metersPerUnit", made.put(9, bytes(1.0))}, {"upAxis", made.word("Y")}}};
+            // The empty path is the first, and the top the second.
+            const QByteArray one = inReferences ? bytes<quint32>(0) + bytes<quint32>(2) + bytes(0.0) + bytes(1.0) + bytes<quint64>(0) : bytes<quint32>(2);
+            made.strings << 0;
+            const quint64 list = made.put(inReferences ? 35 : 34, '\2' + bytes<quint64>(times) + one.repeated(times));
+            made.specs << Crate::Spec{prim, Crate::Prim, {{"specifier", Crate::rep(42, 0, Crate::inlined)}}};
+            if (inReferences)
+                made.specs.last().fields << qMakePair(QByteArray("references"), list);
+            else
+                made.specs << Crate::Spec{prim + ".to", Crate::Relationship, {{"targetPaths", list}}};
+            const ObjImport model = import(made.made(), "long.usdc");
+            QVERIFY(!model.ok());
+            QVERIFY2(whyOf(model).contains("more than Omablend imports"), qPrintable(whyOf(model)));
+        }
+    }
+
     void thereAndBack_data() {
         QTest::addColumn<QString>("name");
         QTest::newRow("text") << "scene.usda";

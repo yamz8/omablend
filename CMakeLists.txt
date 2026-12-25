@@ -102,6 +102,13 @@ foreach(test omablend_tests scene_tests viewport_tests flow_tests stage_tests)
   set_tests_properties(${test} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endforeach()
 
+# The window as it is drawn: the viewport's own picture beside a render's, the
+# recipe board while others edit, and very large scenes and recipes.
+add_executable(window_tests tests/window_tests.cpp src/resources.qrc)
+target_link_libraries(window_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME window_tests COMMAND window_tests)
+set_tests_properties(window_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # The environment: its field, the probes baked for a sky or an image and
 # their cache, and the field through edit, describe and the window.
 add_executable(environment_tests tests/environment_tests.cpp src/resources.qrc)
@@ -165,6 +172,11 @@ add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Recipes as objects wear them, and those Omablend comes with.
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME physics_tests COMMAND physics_tests)
+set_tests_properties(physics_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 add_executable(bones_tests tests/bones_tests.cpp)
 target_link_libraries(bones_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME bones_tests COMMAND bones_tests)

@@ -17,6 +17,10 @@ TextField {
     // in the list or the viewport can move the selection while the field
     // still has it, and the edit belongs to the object it started on.
     property int editId: -1
+    // What of it the field edits, for one whose place on the panel can come to
+    // stand for something else while it is typed in; taken at the same time.
+    property var subject
+    property var editSubject
     // Every object selected then, for a field that edits them all.
     property var editIds: []
     // The text when editing started. Only a text the user changed commits, so
@@ -62,6 +66,7 @@ TextField {
     onActiveFocusChanged: {
         if (activeFocus) {
             editId = backend.selectedId
+            editSubject = subject
             // A copy, so it stays the selection editing began with.
             editIds = Array.from(backend.selectedIds)
             if (formula !== "")

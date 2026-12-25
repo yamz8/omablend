@@ -1010,8 +1010,9 @@ their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
 (and stderr) has a sentence for each thing that didn't come in as it was, such
-as skins, animation, or an image of which parts are metal, which becomes one
-`metallic` value: read it before saying the model is all there.
+as animation, or an image of which parts are metal, which becomes one
+`metallic` value: read it before saying the model is all there. A figure comes
+with its bones and its skin, standing as it was bound: `pose` it.
 
 `omablend import model.fbx model.omablend --json` does the same for an FBX,
 text or binary. It comes in Y up and in metres, whatever the file is in, with
@@ -1080,17 +1081,23 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
    {"name": "Hips", "head": [0, 0.8, 0], "tail": [0, 1.3, 0]},
    {"name": "Thigh.L", "parent": "Hips", "head": [0.18, 0.84, 0], "tail": [0.18, 0.47, 0.02]},
    {"name": "Shin.L", "parent": "Thigh.L", "tail": [0.18, 0.1, 0]},
-   {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]}]},
+   {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]},
+   {"name": "Step.L", "head": [0.18, 0, 0.25], "tail": [0.18, 0, 0.45]}]},
  {"op": "skin", "object": "Walker", "root": "Hips"},
- {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, 0, 0]},
-   "Thigh.L": [25, 0, 0], "Shin.L": [-5, 0, 0], "Foot.L": [5, 0, 0],
-   "Thigh.R": [-18, 0, 0], "Shin.R": [-18, 0, 0], "Foot.R": [12, 0, 0]}},
- {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, 0, 0.3]},
-   "Thigh.L": [3, 0, 0], "Shin.L": [-6, 0, 0], "Foot.L": [3, 0, 0],
-   "Thigh.R": [20, 0, 0], "Shin.R": [-55, 0, 0], "Foot.R": [15, 0, 0]}},
- {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.6]}}},
- {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.9]}}},
- {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, 0, 1.2]}}},
+ {"op": "reach", "object": "Foot.L", "target": "Step.L", "turn": true},
+ {"op": "reach", "object": "Foot.R", "target": "Step.R", "turn": true},
+ {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, -0.06, 0]},
+   "Step.L": {"move": [0, 0, 0.25], "turn": [0, 0, 0]},
+   "Step.R": {"move": [0, 0, -0.25], "turn": [-20, 0, 0]}}},
+ {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, -0.02, 0.25]},
+   "Step.L": {"move": [0, 0, 0.25], "turn": [0, 0, 0]},
+   "Step.R": {"move": [0, 0.1, 0.25], "turn": [-25, 0, 0]}}},
+ {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, -0.06, 0.5]},
+   "Step.L": {"move": [0, 0, 0.25]}, "Step.R": {"move": [0, 0, 0.75]}}},
+ {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, -0.02, 0.75]},
+   "Step.L": {"move": [0, 0.1, 0.75]}, "Step.R": {"move": [0, 0, 0.75]}}},
+ {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, -0.06, 1]},
+   "Step.L": {"move": [0, 0, 1.25]}, "Step.R": {"move": [0, 0, 0.75]}}},
  {"op": "add", "kind": "plane", "name": "Floor", "scale": [6, 1, 6], "color": "#8d949c"},
  {"op": "add", "kind": "sun", "position": [3, 5, 2], "lookAt": [0, 0, 0]},
  {"op": "add", "kind": "camera", "position": [3.4, 1.2, 2.4], "lookAt": [0, 0.65, 0.6], "fov": 32}]
@@ -1118,11 +1125,65 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
 - `from` takes a pose from another frame and `flip` turns it left for right:
   the second step of a walk is the first one flipped, and its last frame is
   its first.
-- Nothing holds a foot to the floor: check with `omablend look --frame N` from
-  the side at several frames, and set the hips' `move` and the joints until it
-  neither slides nor sinks.
-- glTF takes bones, skins and their motion along. USD, OBJ and STL have the
+- `reach` has a foot or a hand go with another object, its target, and bends
+  the two bones above it (`bones` for more) to bring it there. The end does
+  what the target has moved and turned since rest, so at rest nothing moves,
+  wherever the target stands. Key the target and the hips, not the leg: a
+  planted foot is two keys with the same `move`, and stays put to a fraction
+  of a millimetre. `turn` keeps the foot flat, or rolls it on its ball where the
+  target stands there. A channel holds its first key before it: give `turn`
+  in the first pose too. A limb bends the way it is bent at rest, so model
+  a knee a little forward and an elbow a little back, or give a `pole` to bend
+  towards. What is too far off is pointed at, unless it may `stretch`: lower
+  the hips. No target can be under its own limb. Keys can't turn a reach on
+  or off.
+- In the window, a bone that a skin follows gets a key when it is dragged, so
+  the mesh bends; with the skin turned off it is moved in the mesh instead.
+- glTF takes bones, skins and their motion along, a reach as the motion it
+  makes, and brings bones and skins back in, without the motion. USD, OBJ and STL have the
   mesh as it is at rest. Motion blur doesn't blur a bend, only whole objects.
+
+### Things that fall: simulate and drape
+
+`simulate` lets objects fall, hit each other and come to rest as solid things,
+and writes what they did as ordinary keys, so renders, exports and motion blur
+need nothing more. A wall of blocks and a ball thrown at it:
+
+```json
+[{"op": "simulate", "objects": [{"collection": "Wall"}, "Ball"],
+  "made": {"Ball": "metal", "all": "wood"}, "speed": {"Ball": [9, 2, 0]}}]
+```
+
+- Put things where they start, in scene units as metres: at ten times the size
+  they fall as slowly as something huge does. Leave them clear of each other
+  or just touching; what is in something else is pushed out, and named.
+- What isn't in `objects` stands still, or goes where its own keys take it and
+  pushes what it hits. Without a floor, things fall for ever (`fellOff`).
+- Children go with their parent as one body. A chair of several parts must be
+  parented, or it falls to pieces.
+- **Read the lines it prints:** how many are at rest at the end, what still
+  moves (a later `to`, or a longer scene), what fell off, what never moved.
+- What moves hits things as if its hollows were filled (`hollowsFilled`); what
+  stands still has its true shape, so balls stay in a bowl. A cup that must
+  catch something while it moves is best made of several closed parts.
+- Do it again after changing anything: keys from `from` on are replaced. The
+  same scene gives the same result each time.
+
+`drape` lets a mesh, most often a plane, fall as cloth until it lies still, and
+keeps that shape as its mesh. It is no animation:
+
+```json
+[{"op": "add", "kind": "plane", "name": "Tablecloth", "position": [0, 0.78, 0], "scale": [2.1, 1, 1.5]},
+ {"op": "drape", "object": "Tablecloth"}]
+```
+
+- Start it just above what it is to lie on and clear of everything; it is cut
+  finer by itself (`detail`). It takes some 10 seconds, more with a high detail.
+- `pins` keep points where they are: `[[-0.5, 2, 0], [0.5, 2, 0]]` hangs a
+  curtain or a flag by its corners.
+- `throughOthers` or `throughItself` in the result mean it isn't clean: look
+  closely there, and try a higher `detail` or `thickness`.
+- Drape after `simulate`, with `frame` the last one, to lay cloth on what fell.
 
 ## Building and changing a scene: edit, describe, look
 
@@ -1146,9 +1207,9 @@ accepted.
 - `--out other.omablend` writes elsewhere.
 - `--ops file.json` reads from a file.
 - `--dry-run` checks and reports without writing.
-- `omablend edit --ops-help lathe` (or several names) prints an operation's
-  every field with its type, range and an example; without a name it prints them
-  all, without examples: some 7,000 tokens, so ask for the ones you need.
+- `omablend edit --ops-help` says in a line each what operations there are.
+  `--ops-help lathe` (or several names) prints an operation's every field with
+  its type, range and an example: ask for those you need before you use them.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
@@ -1253,7 +1314,7 @@ positions in scene units, Y up; angles in degrees):
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: adds what a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj `file` holds. The
-  result's `leftOut` says what didn't come in (skins, animation). Its images go
+  result's `leftOut` says what didn't come in (animation but a USD's, an FBX's or a USD's skins). Its images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: the children go to its parent.
 - `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),
@@ -1300,6 +1361,7 @@ positions in scene units, Y up; angles in degrees):
 - `number`: gives objects numbers by name; `drive`: has formulas set their
   channels: see "Numbers and formulas" above. A text is a formula, `null`
   removes one.
+- `reach`: has a limb of bones bring its end to an object: see "Characters" above.
 - `follow`: puts objects on a curve: see "Following a path" above.
 - `retime`: moves keys in time, all channels alike: see "Changing the timing"
   above.

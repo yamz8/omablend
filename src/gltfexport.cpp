@@ -351,7 +351,9 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                                                  double(rotation.scalar())}},
                          {"scale", toArray(object.scale)}};
         // A joint is a node like any other; what makes it one is the skin.
+        // How long a bone is, glTF has no word for.
         if (object.isBone()) {
+            node.insert("extras", QJsonObject{{"omablend", QJsonObject{{"length", double(object.length)}}}});
             roots << int(nodes.size());
             nodes << node;
             continue;

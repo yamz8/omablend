@@ -249,6 +249,9 @@ private:
     QByteArray token(quint32 at) const { return at < quint32(m_tokens.size()) ? m_tokens[at] : QByteArray(); }
     QByteArray string(quint32 at) const { return at < quint32(m_strings.size()) ? token(m_strings[at]) : QByteArray(); }
     QByteArray pathText(quint32 at) const;
+    bool path(Cursor *at, QByteArray *out);
+    // What stopped it: a limit passed, or what the file says.
+    bool stopped() { return meter->exceeded.isEmpty() ? broken() : refuseLimit(); }
 
     // The items of one of a list edit's lists, each read by `one`.
     template <typename Item, typename One>
@@ -434,6 +437,13 @@ QByteArray CrateLayer::pathText(quint32 at) const {
     return out.isEmpty() ? QByteArray("/") : out;
 }
 
+// The path something names, by its number. A small file can name one long path
+// any number of times, and each is written out, so its length counts.
+bool CrateLayer::path(Cursor *at, QByteArray *out) {
+    *out = pathText(at->next<quint32>());
+    return at->ok && meter->takeWork(out->size() / 32);
+}
+
 double CrateLayer::real(Rep rep) const {
     const Shape shape = shapeOf(rep.type());
     if (rep.isArray() || shape.count != 1)
@@ -502,7 +512,7 @@ bool CrateLayer::edit(Rep rep, UsdListEdit<Item> *out, const One &one) {
         for (quint64 n = 0; n < count; ++n) {
             Item item;
             if (!one(&at, &item) || !at.ok)
-                return broken();
+                return stopped();
             *lists[i] << item;
         }
     }
@@ -514,7 +524,8 @@ bool CrateLayer::edit(Rep rep, UsdListEdit<Item> *out, const One &one) {
 
 bool CrateLayer::arc(Cursor *at, bool isPayload, UsdArc *out) {
     out->file = string(at->next<quint32>());
-    out->prim = pathText(at->next<quint32>());
+    if (!path(at, &out->prim))
+        return false;
     if (out->prim == "/")
         out->prim.clear();
     if (!isPayload || !isBefore(8)) {
@@ -552,10 +563,7 @@ bool CrateLayer::take(int specAt, int kind, quint32 set) {
         const QByteArray &name = m_tokens[m_fieldNames[field]];
         const Rep rep{m_fieldValues[field]};
         const UsdRaw raw{true, rep.bits, 0};
-        const auto named = [this](Cursor *at, QByteArray *out) {
-            *out = pathText(at->next<quint32>());
-            return at->ok;
-        };
+        const auto named = [this](Cursor *at, QByteArray *out) { return path(at, out); };
         if (isProperty) {
             if (name == "typeName") {
                 made.type = wordOf(rep);
@@ -609,7 +617,7 @@ bool CrateLayer::take(int specAt, int kind, quint32 set) {
             Cursor at = from(rep.payload());
             UsdArc one;
             if (!arc(&at, true, &one))
-                return broken();
+                return stopped();
             spec.payloads.explicitly = true;
             spec.payloads.items = {one};
         } else if (name == "inheritPaths" && rep.type() == PathListOp) {
@@ -711,6 +719,8 @@ bool CrateLayer::loadSpecs() {
                 return broken();
             const QByteArray set = inside.left(equals).trimmed(), choice = inside.mid(equals + 1).trimmed();
             auto &variants = specs[size_t(parent)].variants;
+            if (!meter->takeWork(variants.size() / 8))
+                return refuseLimit();
             auto found = std::find_if(variants.begin(), variants.end(), [&](const auto &one) { return one.first == set; });
             if (found == variants.end())
                 variants << qMakePair(set, QHash<QByteArray, int>()), found = variants.end() - 1;

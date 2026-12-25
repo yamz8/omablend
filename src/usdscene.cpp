@@ -504,6 +504,9 @@ bool UsdScene::expand(std::vector<Source> *sources) {
                 for (const Source &source : own) {
                     const auto &here = specOf(source).*edit;
                     for (const auto &item : here.items) {
+                        // Each is held against all those before it.
+                        if (!spend(1 + (met.size() + removed.size()) / 8))
+                            return;
                         if (!removed.contains(item) && !met.contains(item)) {
                             met << item;
                             addArc(&groups, int(done), source, kind, arcOf(item));
