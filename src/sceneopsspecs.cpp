@@ -234,7 +234,8 @@ const QVector<OpSpec> &specs() {
                         "brush: " + brushNames().join(", ") + ". at: a place, or several for a line through them, each [x, y, z] in the scene, "
                         "[\"front\", right, up] as a look from that side shows it, from the object's position, or [\"toward\", x, y, z], the way out from its "
                         "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units. amount: how far out, or in below 0, for draw, inflate, "
-                        "crease, rough; a share, 0 to 1, for smooth, flatten, pinch, mask (below 0 undoes the last two). move: [x, y, z], for grab. falloff: " + falloffNames().join(", ")},
+                        "crease, rough; a share, 0 to 1, for smooth, flatten, pinch, mask (below 0 undoes the last two). move: [x, y, z], for grab. falloff: " + falloffNames().join(", ")
+                        + ". pressure: how much of the amount at each place, 0 to 1"},
                        {"mirror", Type::MirrorAxes, 0, 0, "do each stroke on both sides, across the object's own axis"}},
                       "{\"op\": \"sculpt\", \"object\": \"Head\", \"mirror\": \"x\", \"strokes\": [{\"brush\": \"draw\", \"at\": [[\"front\", 0, 0.1], "
                       "[\"front\", 0, -0.1]], \"radius\": 0.1, \"amount\": 0.08}, {\"brush\": \"smooth\", \"at\": \"all\", \"radius\": 0.05}]}"};

@@ -5,7 +5,9 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <iterator>
 #include <numeric>
+#include <utility>
 
 #include "parallel.h"
 
@@ -169,53 +171,70 @@ bool falloffFromName(const QString &name, Falloff *falloff) { return named(fallo
 QStringList falloffNames() { return listOf(falloffs); }
 bool movesByLength(Brush brush) { return brush == Brush::Draw || brush == Brush::Inflate || brush == Brush::Crease || brush == Brush::Rough; }
 
+float usualAmount(Brush brush, float radius) {
+    switch (brush) {
+    case Brush::Draw:
+    case Brush::Inflate:
+    case Brush::Rough: return radius / 4;
+    case Brush::Crease: return -radius / 4;
+    case Brush::Smooth:
+    case Brush::Pinch: return 0.5f;
+    default: return 1;
+    }
+}
+Falloff usualFalloff(Brush brush) { return brush == Brush::Crease ? Falloff::Sharp : Falloff::Smooth; }
+
 // The line of a stroke, or of one of its mirror images.
 struct Sculptor::Path {
     std::vector<V> at, normal;
     // How far over the line the plane to flatten to lies.
     std::vector<float> lift;
+    std::vector<float> pressure;
+    V turn; // What makes this image of what was drawn.
     V move;
     struct Near {
         float distance = inf;
         V at, normal;
-        float lift = 0;
+        float lift = 0, pressure = 1;
     };
-    float awaySquaredFrom(const V &low, const V &high) const {
-        // Of the pieces' own boxes: near enough to pass a leaf by.
-        float least = inf;
-        for (size_t i = 0; i < std::max<size_t>(1, at.size() - 1); ++i) {
-            const V &p = at[i], &q = at[std::min(i + 1, at.size() - 1)];
-            float sum = 0;
-            for (int k = 0; k < 3; ++k) {
-                const float away = std::max({0.0f, low[k] - std::max(p[k], q[k]), std::min(p[k], q[k]) - high[k]});
-                sum += away * away;
-            }
-            least = std::min(least, sum);
+    size_t pieces() const { return std::max<size_t>(1, at.size() - 1); }
+    float awaySquaredFrom(const V &low, const V &high, size_t piece) const {
+        // Of the piece's own box: near enough to pass a leaf by.
+        const V &p = at[piece], &q = at[std::min(piece + 1, at.size() - 1)];
+        float sum = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float away = std::max({0.0f, low[k] - std::max(p[k], q[k]), std::min(p[k], q[k]) - high[k]});
+            sum += away * away;
         }
-        return least;
+        return sum;
     }
-    Near near(const V &p) const {
+    // The nearest of these pieces, which are all that come within reach.
+    Near near(const V &p, const std::vector<int> &some) const {
         Near best;
         float least = inf;
         size_t piece = 0;
         float share = 0;
-        for (size_t i = 0; i < std::max<size_t>(1, at.size() - 1); ++i) {
-            const V along = at[std::min(i + 1, at.size() - 1)] - at[i];
-            const float t = std::clamp(dot(p - at[i], along) / std::max(along.lengthSquared(), 1e-30f), 0.0f, 1.0f);
-            const float away = (at[i] + along * t - p).lengthSquared();
+        for (int i : some) {
+            const V along = at[std::min(size_t(i) + 1, at.size() - 1)] - at[size_t(i)];
+            const float t = std::clamp(dot(p - at[size_t(i)], along) / std::max(along.lengthSquared(), 1e-30f), 0.0f, 1.0f);
+            const float away = (at[size_t(i)] + along * t - p).lengthSquared();
             if (away < least)
-                least = away, piece = i, share = t;
+                least = away, piece = size_t(i), share = t;
         }
+        if (least == inf)
+            return best;
         const size_t other = std::min(piece + 1, at.size() - 1);
         best.distance = std::sqrt(least);
         best.at = at[piece] + (at[other] - at[piece]) * share;
-        if (!normal.empty())
-            best.normal = unitVector(normal[piece] * (1 - share) + normal[other] * share);
-        if (!lift.empty())
-            best.lift = lift[piece] * (1 - share) + lift[other] * share;
+        best.normal = unitVector(normal[piece] * (1 - share) + normal[other] * share);
+        best.lift = lift[piece] * (1 - share) + lift[other] * share;
+        if (!pressure.empty())
+            best.pressure = pressure[piece] * (1 - share) + pressure[other] * share;
         return best;
     }
 };
+
+Sculptor::~Sculptor() = default;
 
 Sculptor::Sculptor(const PolyMesh &mesh, bool inward) : m_mesh(mesh), m_around(vertexFaces(mesh)), m_facing(inward ? -1 : 1) {
     const int faces = int(m_mesh.faces.size());
@@ -253,6 +272,8 @@ Sculptor::Sculptor(const PolyMesh &mesh, bool inward) : m_mesh(mesh), m_around(v
         m_firstPoint.push_back(int(m_points.size()));
     }
     std::fill(m_local.begin(), m_local.end(), -1);
+    m_normals.resize(size_t(m_mesh.vertices.size()));
+    m_wokenAt.assign(m_leaves.size(), 0);
     inRuns(qsizetype(m_leaves.size()), 64, [&](qsizetype begin, qsizetype end, int) {
         for (qsizetype l = begin; l < end; ++l)
             enclose(&m_nodes[size_t(m_leaves[size_t(l)])]);
@@ -310,6 +331,7 @@ void Sculptor::enclose(Node *node) const {
 }
 
 void Sculptor::refit(const std::vector<int> &moved) {
+    ++m_state;
     std::vector<char> stale(m_leaves.size());
     for (int vertex : moved)
         for (const auto &corner : m_around->at(vertex))
@@ -432,13 +454,17 @@ Sculptor::Hit Sculptor::nearest(const QVector3D &point) const {
     return hit;
 }
 
+namespace {
+int stepsBetween(const V &a, const V &b, float step) { return std::clamp(int(std::ceil((b - a).length() / std::max(step, 1e-6f))), 1, 400); }
+} // namespace
+
 QVector<QVector3D> lineThrough(const QVector<QVector3D> &points, float step) {
     QVector<QVector3D> line;
     const qsizetype last = points.size() - 1;
     for (qsizetype i = 0; i < last; ++i) {
         // Each piece is bent by the points on both sides of it.
         const V b = points[i], c = points[i + 1], a = i ? points[i - 1] : b * 2 - c, d = i + 2 <= last ? points[i + 2] : c * 2 - b;
-        const int steps = std::clamp(int(std::ceil((c - b).length() / std::max(step, 1e-6f))), 1, 400);
+        const int steps = stepsBetween(b, c, step);
         for (int s = 0; s < steps; ++s) {
             const float t = float(s) / float(steps);
             line << (b * 2 + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * (t * t) + (b * 3 - a - c * 3 + d) * (t * t * t)) * 0.5f;
@@ -446,6 +472,20 @@ QVector<QVector3D> lineThrough(const QVector<QVector3D> &points, float step) {
     }
     if (last >= 0)
         line << points[last];
+    return line;
+}
+
+QVector<float> pressuresThrough(const QVector<QVector3D> &points, const QVector<float> &pressure, float step) {
+    QVector<float> line;
+    if (pressure.size() != points.size())
+        return line;
+    for (qsizetype i = 0; i + 1 < points.size(); ++i) {
+        const int steps = stepsBetween(points[i], points[i + 1], step);
+        for (int s = 0; s < steps; ++s)
+            line << pressure[i] + (pressure[i + 1] - pressure[i]) * float(s) / float(steps);
+    }
+    if (!points.isEmpty())
+        line << pressure.last();
     return line;
 }
 
@@ -457,195 +497,452 @@ QVector<QVector3D> Sculptor::along(const QVector<QVector3D> &points, float radiu
     return line;
 }
 
-Sculptor::Result Sculptor::apply(const Stroke &stroke) {
-    Result result;
-    const float radius = stroke.radius;
-    if (!(radius > 0) || !std::isfinite(radius) || !std::isfinite(stroke.amount)) {
-        result.error = "a stroke needs a radius above 0";
-        return result;
-    }
-    if (stroke.everywhere && (stroke.brush == Brush::Draw || stroke.brush == Brush::Crease || stroke.brush == Brush::Flatten || stroke.brush == Brush::Pinch || stroke.brush == Brush::Grab)) {
-        result.error = QString("%1 needs a place: only inflate, smooth, rough and mask go over all of it").arg(brushName(stroke.brush));
-        return result;
-    }
-    if (!stroke.everywhere && stroke.points.isEmpty()) {
-        result.error = "a stroke needs at least one point";
-        return result;
-    }
+QString Sculptor::troubleWith(const Stroke &stroke) const {
+    if (!(stroke.radius > 0) || !std::isfinite(stroke.radius) || !std::isfinite(stroke.amount))
+        return "a stroke needs a radius above 0";
+    if (stroke.everywhere && (stroke.brush == Brush::Draw || stroke.brush == Brush::Crease || stroke.brush == Brush::Flatten || stroke.brush == Brush::Pinch || stroke.brush == Brush::Grab))
+        return QString("%1 needs a place: only inflate, smooth, rough and mask go over all of it").arg(brushName(stroke.brush));
+    if (!stroke.everywhere && stroke.points.isEmpty())
+        return "a stroke needs at least one point";
+    return {};
+}
 
-    // The line and its mirror images.
+// The line and its mirror images.
+std::vector<Sculptor::Path> Sculptor::pathsOf(const Stroke &stroke) const {
     std::vector<Path> paths;
-    if (!stroke.everywhere)
-        for (int image = 0; image < 8; ++image) {
-            if (image & ~stroke.mirror)
-                continue;
-            const V turn(image & 1 ? -1 : 1, image & 2 ? -1 : 1, image & 4 ? -1 : 1);
-            Path path;
-            for (const V &point : stroke.points)
-                path.at.push_back(stroke.centre + (point - stroke.centre) * turn);
-            path.move = stroke.move * turn;
-            paths.push_back(path);
-        }
-
-    // The leaves within reach, and then their points, in the leaves' order.
-    std::vector<int> leaves;
-    for (size_t l = 0; l < m_leaves.size(); ++l) {
-        const Node &node = m_nodes[size_t(m_leaves[l])];
-        bool within = stroke.everywhere;
-        for (size_t p = 0; p < paths.size() && !within; ++p)
-            within = paths[p].awaySquaredFrom(node.low, node.high) < radius * radius;
-        if (within)
-            leaves.push_back(int(l));
+    if (stroke.everywhere)
+        return paths;
+    for (int image = 0; image < 8; ++image) {
+        if (image & ~stroke.mirror)
+            continue;
+        Path path;
+        path.turn = V(image & 1 ? -1 : 1, image & 2 ? -1 : 1, image & 4 ? -1 : 1);
+        for (const V &point : stroke.points)
+            path.at.push_back(stroke.centre + (point - stroke.centre) * path.turn);
+        if (stroke.pressure.size() == stroke.points.size())
+            path.pressure.assign(stroke.pressure.cbegin(), stroke.pressure.cend());
+        path.move = stroke.move * path.turn;
+        paths.push_back(path);
     }
-    const PolyMesh &mesh = m_mesh;
-    std::vector<std::vector<int>> found(static_cast<size_t>(mostRuns()));
-    inRuns(qsizetype(leaves.size()), 8, [&](qsizetype begin, qsizetype end, int run) {
-        for (qsizetype l = begin; l < end; ++l)
-            for (int i = m_firstPoint[size_t(leaves[size_t(l)])]; i < m_firstPoint[size_t(leaves[size_t(l)]) + 1]; ++i) {
-                const int vertex = m_points[size_t(i)];
-                bool within = stroke.everywhere;
-                for (size_t p = 0; p < paths.size() && !within; ++p)
-                    within = paths[p].near(mesh.vertices.at(vertex)).distance < radius;
-                if (within)
-                    found[size_t(run)].push_back(vertex);
-            }
-    });
-    std::vector<int> reached;
-    for (const std::vector<int> &some : found)
-        reached.insert(reached.end(), some.begin(), some.end());
-    const qsizetype count = qsizetype(reached.size());
-    if (!count)
-        return result;
-    std::vector<V> normals(static_cast<size_t>(count));
-    inRuns(count, 2000, [&](qsizetype begin, qsizetype end, int) {
-        for (qsizetype i = begin; i < end; ++i)
-            normals[size_t(i)] = normalAt(reached[size_t(i)]);
-    });
+    return paths;
+}
 
-    // Which way the surface faces on the whole at each step of the line, and
-    // for flattening the middle of what is there: of what faces as the surface
-    // does right at the line, so that the back of a thin thing has no say.
+// The leaves within reach of the lines from one of their pieces on, in order.
+std::vector<int> Sculptor::leavesNear(const std::vector<Path> &paths, float radius, size_t fromPiece) const {
+    std::vector<char> near(m_leaves.size());
+    std::array<int, mostLevels> stack;
+    for (const Path &path : paths)
+        for (size_t piece = fromPiece; !path.at.empty() && !m_nodes.empty() && piece < path.pieces(); ++piece) {
+            int waiting = 0;
+            stack[size_t(waiting++)] = 0;
+            while (waiting) {
+                const int at = stack[size_t(--waiting)];
+                const Node &node = m_nodes[size_t(at)];
+                if (path.awaySquaredFrom(node.low, node.high, piece) >= radius * radius)
+                    continue;
+                if (node.count) {
+                    near[size_t(node.leaf)] = 1;
+                } else {
+                    stack[size_t(waiting++)] = node.next;
+                    stack[size_t(waiting++)] = at + 1;
+                }
+            }
+        }
+    std::vector<int> leaves;
+    for (size_t l = 0; l < near.size(); ++l)
+        if (near[l])
+            leaves.push_back(int(l));
+    return leaves;
+}
+
+void Sculptor::wake(const std::vector<int> &leaves) {
+    std::vector<int> asleep;
+    for (int leaf : leaves)
+        if (m_wokenAt[size_t(leaf)] != m_state)
+            asleep.push_back(leaf);
+    // A point is one leaf's alone, so no two threads write the same.
+    inRuns(qsizetype(asleep.size()), 12, [&](qsizetype begin, qsizetype end, int) {
+        for (qsizetype l = begin; l < end; ++l) {
+            const size_t leaf = size_t(asleep[size_t(l)]);
+            for (int i = m_firstPoint[leaf]; i < m_firstPoint[leaf + 1]; ++i)
+                m_normals[size_t(m_points[size_t(i)])] = normalAt(m_points[size_t(i)]);
+            m_wokenAt[leaf] = m_state;
+        }
+    });
+}
+
+// Which way the surface faces on the whole at each step of the line from one
+// on, and for flattening the middle of what is there: of what faces as the
+// surface does right at the line, so that the back of a thin thing has no say.
+// The leaves within the stroke's reach are awake.
+void Sculptor::orient(Path *path, const Stroke &stroke, size_t from) const {
     const bool flatten = stroke.brush == Brush::Flatten;
-    for (Path &path : paths) {
-        path.normal.assign(path.at.size(), V());
-        std::vector<V> middles = path.at;
-        inRuns(qsizetype(path.at.size()), count > 4000 ? 1 : 1000, [&](qsizetype begin, qsizetype end, int) {
-            for (qsizetype s = begin; s < end; ++s) {
-                const V at = path.at[size_t(s)], facing = nearest(at).normal;
-                const float reach = flatten ? radius : radius * 0.6f;
-                V way = facing * 1e-6f, middle;
-                float sum = 0;
-                for (qsizetype i = 0; i < count; ++i) {
-                    const V &p = mesh.vertices.at(reached[size_t(i)]);
+    const float reach = flatten ? stroke.radius : stroke.radius * 0.6f;
+    path->normal.resize(path->at.size());
+    path->lift.resize(path->at.size());
+    inRuns(qsizetype(path->at.size() - from), 4, [&](qsizetype begin, qsizetype end, int) {
+        std::array<int, mostLevels> stack;
+        for (size_t s = from + size_t(begin); s < from + size_t(end); ++s) {
+            const V at = path->at[s], facing = nearest(at).normal;
+            V way = facing * 1e-6f, middle;
+            float sum = 0;
+            int waiting = 0;
+            stack[size_t(waiting++)] = 0;
+            while (waiting) {
+                const int number = stack[size_t(--waiting)];
+                const Node &node = m_nodes[size_t(number)];
+                if (awaySquared(node.low, node.high, at) >= reach * reach)
+                    continue;
+                if (!node.count) {
+                    stack[size_t(waiting++)] = node.next;
+                    stack[size_t(waiting++)] = number + 1;
+                    continue;
+                }
+                for (int i = m_firstPoint[size_t(node.leaf)]; i < m_firstPoint[size_t(node.leaf) + 1]; ++i) {
+                    const int vertex = m_points[size_t(i)];
+                    const V &p = m_mesh.vertices.at(vertex), &normal = m_normals[size_t(vertex)];
                     const float away = (p - at).lengthSquared();
-                    if (away >= reach * reach || dot(normals[size_t(i)], facing) <= 0)
+                    if (away >= reach * reach || dot(normal, facing) <= 0)
                         continue;
                     const float weight = left(Falloff::Smooth, std::sqrt(away) / reach);
-                    way += normals[size_t(i)] * weight;
+                    way += normal * weight;
                     middle += p * weight;
                     sum += weight;
                 }
-                path.normal[size_t(s)] = unitVector(way);
-                if (flatten && sum > 0)
-                    middles[size_t(s)] = middle / sum;
             }
-        });
-        // Flattening goes by the planes; the line itself is what the distance
-        // is from, so the middle is said as how far the plane is along its way.
-        path.lift.resize(path.at.size());
-        for (size_t s = 0; s < path.at.size(); ++s)
-            path.lift[s] = dot(middles[s] - path.at[s], path.normal[s]);
-    }
-
-    // A sharp tip narrower than the faces would be met by some points and missed
-    // by the next, a saw instead of a line: it is blunted by as much as they
-    // are apart.
-    float blunt = 0;
-    if (stroke.falloff == Falloff::Sharp && !stroke.everywhere)
-        blunt = std::min(spacingAt(nearest(stroke.points[0]).face) / radius, 0.5f);
-    const float tip = left(stroke.falloff, blunt);
-
-    const float *mask = m_mask.isEmpty() ? nullptr : m_mask.constData();
-    std::vector<float> weights(static_cast<size_t>(count));
-    std::vector<V> moved(static_cast<size_t>(count));
-    inRuns(count, 1000, [&](qsizetype begin, qsizetype end, int) {
-        for (qsizetype i = begin; i < end; ++i) {
-            const int vertex = reached[size_t(i)];
-            const V p = mesh.vertices.at(vertex), &normal = normals[size_t(i)];
-            const float loose = mask && stroke.brush != Brush::Mask ? 1 - mask[vertex] : 1;
-            V sum;
-            float whole = 0, most = 0;
-            if (stroke.everywhere) {
-                most = whole = 1;
-                if (stroke.brush == Brush::Inflate)
-                    sum = normal * stroke.amount;
-                else if (stroke.brush == Brush::Rough)
-                    sum = normal * (stroke.amount * roughness(p / radius));
-            }
-            // Where two mirror images meet each has its share, so that what is
-            // drawn on the middle is neither doubled nor creased there.
-            for (const Path &path : paths) {
-                const Path::Near near = path.near(p);
-                float weight = blunt > 0 ? left(stroke.falloff, std::hypot(near.distance / radius, blunt)) / tip : left(stroke.falloff, near.distance / radius);
-                // Not through to the far side of a thin thing.
-                if (stroke.brush != Brush::Grab)
-                    weight *= ramp(dot(normal, near.normal), -0.35f, 0.05f);
-                if (weight <= 0)
-                    continue;
-                V way;
-                const V in = near.at - p, across = in - near.normal * dot(in, near.normal);
-                switch (stroke.brush) {
-                case Brush::Draw: way = near.normal * stroke.amount; break;
-                case Brush::Inflate: way = normal * stroke.amount; break;
-                case Brush::Crease: way = near.normal * stroke.amount + across * 0.4f; break;
-                case Brush::Grab: way = path.move; break;
-                case Brush::Flatten: way = near.normal * ((dot(in, near.normal) + near.lift) * std::clamp(stroke.amount, 0.0f, 1.0f)); break;
-                case Brush::Pinch: way = across * (0.8f * std::clamp(stroke.amount, -1.0f, 1.0f)); break;
-                case Brush::Rough: way = normal * (stroke.amount * roughness(p / (radius * 0.4f))); break;
-                case Brush::Smooth:
-                case Brush::Mask: break;
-                }
-                sum += way * weight;
-                whole += weight;
-                most = std::max(most, weight);
-            }
-            weights[size_t(i)] = most * loose;
-            moved[size_t(i)] = whole > 0 ? p + sum * (most * loose / whole) : p;
+            path->normal[s] = unitVector(way);
+            // Flattening goes by the planes; the line itself is what the distance
+            // is from, so the middle is said as how far the plane is along its way.
+            path->lift[s] = flatten && sum > 0 ? dot(middle / sum - at, path->normal[s]) : 0;
         }
     });
-    if (stroke.brush == Brush::Mask) {
-        if (m_mask.isEmpty())
-            m_mask.fill(0, m_mesh.vertices.size());
-        for (qsizetype i = 0; i < count; ++i) {
-            float &held = m_mask[reached[size_t(i)]];
-            held = std::clamp(held + weights[size_t(i)] * stroke.amount, 0.0f, 1.0f);
-            result.points += weights[size_t(i)] > 0;
+}
+
+// A sharp tip narrower than the faces would be met by some points and missed
+// by the next, a saw instead of a line: it is blunted by as much as they
+// are apart.
+float Sculptor::bluntness(const Stroke &stroke) const {
+    if (stroke.falloff != Falloff::Sharp || stroke.everywhere)
+        return 0;
+    return std::min(spacingAt(nearest(stroke.points[0]).face) / stroke.radius, 0.5f);
+}
+
+Sculptor::Pushed Sculptor::push(const Stroke &stroke, const std::vector<Path> &paths, const std::vector<int> &leaves, float blunt, const QVector3D *others) {
+    const float radius = stroke.radius, tip = left(stroke.falloff, blunt);
+    const float *mask = m_mask.isEmpty() || stroke.brush == Brush::Mask ? nullptr : m_mask.constData();
+    std::vector<Pushed> found(static_cast<size_t>(mostRuns()));
+    inRuns(qsizetype(leaves.size()), 6, [&](qsizetype begin, qsizetype end, int run) {
+        Pushed &pushed = found[size_t(run)];
+        std::vector<std::vector<int>> pieces(paths.size());
+        for (qsizetype l = begin; l < end; ++l) {
+            const size_t leaf = size_t(leaves[size_t(l)]);
+            const Node &node = m_nodes[size_t(m_leaves[leaf])];
+            // A long line has only a few pieces near any one leaf.
+            for (size_t p = 0; p < paths.size(); ++p) {
+                pieces[p].clear();
+                for (size_t piece = 0; piece < paths[p].pieces(); ++piece)
+                    if (paths[p].awaySquaredFrom(node.low, node.high, piece) < radius * radius)
+                        pieces[p].push_back(int(piece));
+            }
+            for (int i = m_firstPoint[leaf]; i < m_firstPoint[leaf + 1]; ++i) {
+                const int vertex = m_points[size_t(i)];
+                const V p = m_mesh.vertices.at(vertex), &normal = m_normals[size_t(vertex)];
+                const float loose = mask ? 1 - mask[vertex] : 1;
+                V sum;
+                float whole = 0, most = 0;
+                bool within = stroke.everywhere;
+                if (stroke.everywhere) {
+                    most = whole = 1;
+                    if (stroke.brush == Brush::Inflate)
+                        sum = normal * stroke.amount;
+                    else if (stroke.brush == Brush::Rough)
+                        sum = normal * (stroke.amount * roughness(p / radius));
+                }
+                // Where two mirror images meet each has its share, so that what is
+                // drawn on the middle is neither doubled nor creased there.
+                for (size_t image = 0; image < paths.size(); ++image) {
+                    const Path &path = paths[image];
+                    const Path::Near near = path.near(p, pieces[image]);
+                    if (near.distance >= radius)
+                        continue;
+                    within = true;
+                    float weight = blunt > 0 ? left(stroke.falloff, std::hypot(near.distance / radius, blunt)) / tip : left(stroke.falloff, near.distance / radius);
+                    weight *= near.pressure;
+                    // Not through to the far side of a thin thing.
+                    if (stroke.brush != Brush::Grab)
+                        weight *= ramp(dot(normal, near.normal), -0.35f, 0.05f);
+                    if (weight <= 0)
+                        continue;
+                    V way;
+                    const V in = near.at - p, across = in - near.normal * dot(in, near.normal);
+                    switch (stroke.brush) {
+                    case Brush::Draw: way = near.normal * stroke.amount; break;
+                    case Brush::Inflate: way = normal * stroke.amount; break;
+                    case Brush::Crease: way = near.normal * stroke.amount + across * 0.4f; break;
+                    case Brush::Grab: way = path.move; break;
+                    case Brush::Flatten: way = near.normal * ((dot(in, near.normal) + near.lift) * std::clamp(stroke.amount, 0.0f, 1.0f)); break;
+                    case Brush::Pinch: way = across * (0.8f * std::clamp(stroke.amount, -1.0f, 1.0f)); break;
+                    case Brush::Rough: way = normal * (stroke.amount * roughness(p / (radius * 0.4f))); break;
+                    case Brush::Smooth:
+                    case Brush::Mask: break;
+                    }
+                    sum += way * weight;
+                    whole += weight;
+                    most = std::max(most, weight);
+                }
+                if (!within)
+                    continue;
+                pushed.points.push_back(vertex);
+                pushed.weights.push_back(most * loose);
+                pushed.moved.push_back(whole > 0 ? p + sum * (most * loose / whole) : p);
+            }
         }
-        return result;
+    });
+    Pushed all = std::move(found[0]);
+    for (size_t run = 1; run < found.size(); ++run) {
+        all.points.insert(all.points.end(), found[run].points.begin(), found[run].points.end());
+        all.weights.insert(all.weights.end(), found[run].weights.begin(), found[run].weights.end());
+        all.moved.insert(all.moved.end(), found[run].moved.begin(), found[run].moved.end());
     }
     if (stroke.brush == Brush::Smooth)
-        smooth(reached, weights, stroke, &moved);
+        smooth(all.points, all.weights, stroke, others, &all.moved);
+    return all;
+}
 
+Sculptor::Result Sculptor::apply(const Stroke &stroke) {
+    Result result;
+    result.error = troubleWith(stroke);
+    if (!result.ok())
+        return result;
+    std::vector<Path> paths = pathsOf(stroke);
+    std::vector<int> leaves;
+    if (stroke.everywhere) {
+        leaves.resize(m_leaves.size());
+        std::iota(leaves.begin(), leaves.end(), 0);
+    } else {
+        leaves = leavesNear(paths, stroke.radius, 0);
+    }
+    if (leaves.empty())
+        return result;
+    wake(leaves);
+    for (Path &path : paths)
+        orient(&path, stroke, 0);
+    const Pushed pushed = push(stroke, paths, leaves, bluntness(stroke), m_mesh.vertices.constData());
+    result.points = std::count_if(pushed.weights.begin(), pushed.weights.end(), [](float weight) { return weight > 0; });
+    if (stroke.brush == Brush::Mask) {
+        if (pushed.points.empty())
+            return result;
+        if (m_mask.isEmpty())
+            m_mask.fill(0, m_mesh.vertices.size());
+        float *held = m_mask.data();
+        for (size_t i = 0; i < pushed.points.size(); ++i)
+            held[pushed.points[i]] = std::clamp(held[pushed.points[i]] + pushed.weights[i] * stroke.amount, 0.0f, 1.0f);
+        return result;
+    }
     V *vertices = m_mesh.vertices.data();
     std::vector<int> changed;
-    for (qsizetype i = 0; i < count; ++i) {
-        V &vertex = vertices[reached[size_t(i)]];
-        result.points += weights[size_t(i)] > 0;
-        if (vertex == moved[size_t(i)])
+    for (size_t i = 0; i < pushed.points.size(); ++i) {
+        V &vertex = vertices[pushed.points[i]];
+        if (vertex == pushed.moved[i])
             continue;
-        vertex = moved[size_t(i)];
-        changed.push_back(reached[size_t(i)]);
+        vertex = pushed.moved[i];
+        changed.push_back(pushed.points[i]);
     }
     refit(changed);
+    if (!m_drawing)
+        m_shown.clear(); // Another stroke's, and out of date.
     return result;
+}
+
+void Sculptor::begin(const Stroke &stroke) {
+    if (m_drawing)
+        abandon();
+    m_drawing = true;
+    m_stroke = stroke;
+    m_stroke.everywhere = false;
+    m_stroke.points.clear();
+    m_stroke.pressure.clear();
+    m_unlaid.clear();
+    m_paths = pathsOf(m_stroke);
+    m_isTouched.resize(size_t(m_mesh.vertices.size()));
+    // Each kept from the last stroke, as it is again what the mesh has.
+    if (m_shown.size() != m_mesh.vertices.size())
+        m_shown = m_mesh.vertices;
+    m_shownMask = m_mask;
+}
+
+std::vector<int> Sculptor::extend(const QVector<QVector3D> &places, const QVector<float> &pressure, const QVector3D &move) {
+    std::vector<int> changed;
+    if (!m_drawing || places.isEmpty() || m_nodes.empty() || !(m_stroke.radius > 0))
+        return changed;
+    // The line is as it was up to where it changes, which is near its end: a new
+    // place bends the last piece before it, and none further back.
+    const float step = m_stroke.radius * 0.25f;
+    const QVector<V> unlaid = lineThrough(places, step);
+    QVector<float> pressed = pressuresThrough(places, pressure, step);
+    if (pressed.isEmpty() && !m_stroke.pressure.isEmpty())
+        pressed.fill(1, unlaid.size());
+    qsizetype same = 0;
+    if (pressed.isEmpty() == m_stroke.pressure.isEmpty())
+        while (same < std::min(unlaid.size(), m_unlaid.size()) && unlaid[same] == m_unlaid[same]
+               && (pressed.isEmpty() || pressed[same] == m_stroke.pressure[same]))
+            ++same;
+    const bool moves = m_stroke.brush == Brush::Grab && move != m_stroke.move;
+    if (same == unlaid.size() && same == m_unlaid.size() && !moves)
+        return changed;
+    const size_t firstPiece = same && !moves ? size_t(same) - 1 : 0;
+    std::vector<int> leaves = leavesNear(m_paths, m_stroke.radius, firstPiece);
+    m_stroke.points.resize(same);
+    for (qsizetype i = same; i < unlaid.size(); ++i) {
+        const Hit hit = nearest(unlaid[i]);
+        m_stroke.points << (hit.hits() ? hit.at : unlaid[i]);
+    }
+    if (!same)
+        m_blunt = bluntness(m_stroke);
+    m_stroke.pressure = pressed;
+    m_stroke.move = move;
+    m_unlaid = unlaid;
+    std::vector<Path> paths = pathsOf(m_stroke);
+    const std::vector<int> now = leavesNear(paths, m_stroke.radius, firstPiece);
+    std::vector<int> all;
+    std::set_union(leaves.begin(), leaves.end(), now.begin(), now.end(), std::back_inserter(all));
+    wake(all);
+    for (size_t p = 0; p < paths.size(); ++p) {
+        paths[p].normal.assign(m_paths[p].normal.begin(), m_paths[p].normal.begin() + same);
+        paths[p].lift.assign(m_paths[p].lift.begin(), m_paths[p].lift.begin() + same);
+        orient(&paths[p], m_stroke, size_t(same));
+    }
+    m_paths = std::move(paths);
+
+    // All the points of those leaves: one the line has left goes back.
+    const bool masks = m_stroke.brush == Brush::Mask;
+    if (masks && m_shownMask.isEmpty())
+        m_shownMask.fill(0, m_mesh.vertices.size());
+    const Pushed pushed = push(m_stroke, m_paths, all, m_blunt, m_shown.constData());
+    for (size_t i = 0; i < pushed.points.size(); ++i)
+        m_local[size_t(pushed.points[i])] = int(i);
+    V *shown = masks ? nullptr : m_shown.data();
+    float *held = masks ? m_shownMask.data() : nullptr;
+    for (int leaf : all)
+        for (int i = m_firstPoint[size_t(leaf)]; i < m_firstPoint[size_t(leaf) + 1]; ++i) {
+            const int vertex = m_points[size_t(i)];
+            const int at = std::exchange(m_local[size_t(vertex)], -1);
+            if (masks) {
+                const float before = m_mask.isEmpty() ? 0 : m_mask.at(vertex);
+                const float value = at < 0 ? before : std::clamp(before + pushed.weights[size_t(at)] * m_stroke.amount, 0.0f, 1.0f);
+                if (held[vertex] == value)
+                    continue;
+                held[vertex] = value;
+            } else {
+                const V &place = at < 0 ? m_mesh.vertices.at(vertex) : pushed.moved[size_t(at)];
+                if (shown[vertex] == place)
+                    continue;
+                shown[vertex] = place;
+            }
+            changed.push_back(vertex);
+            if (!std::exchange(m_isTouched[size_t(vertex)], char(1)))
+                m_touched.push_back(vertex);
+        }
+    return changed;
+}
+
+std::vector<int> Sculptor::finish(Result *result) {
+    if (!m_drawing)
+        return {};
+    std::vector<int> changed;
+    Result got;
+    if (m_stroke.brush == Brush::Smooth) {
+        // How often a stroke smooths goes by all it reaches, and as it was drawn
+        // it was smoothed a part at a time.
+        const std::vector<int> before = m_touched;
+        got = apply(m_stroke);
+        const V *vertices = std::as_const(m_mesh).vertices.constData();
+        V *shown = m_shown.data();
+        const auto settle = [&](int vertex) {
+            if (shown[vertex] != vertices[vertex])
+                shown[vertex] = vertices[vertex], changed.push_back(vertex);
+        };
+        for (int vertex : before)
+            settle(vertex);
+        for (int leaf : leavesNear(m_paths, m_stroke.radius * 1.5f, 0))
+            for (int i = m_firstPoint[size_t(leaf)]; i < m_firstPoint[size_t(leaf) + 1]; ++i)
+                settle(m_points[size_t(i)]);
+    } else if (m_stroke.brush == Brush::Mask) {
+        m_mask = m_shownMask;
+        got.points = qsizetype(m_touched.size());
+    } else if (!m_touched.empty()) {
+        V *vertices = m_mesh.vertices.data();
+        std::vector<int> moved;
+        for (int vertex : m_touched)
+            if (vertices[vertex] != m_shown.at(vertex))
+                vertices[vertex] = m_shown.at(vertex), moved.push_back(vertex);
+        got.points = qsizetype(moved.size());
+        refit(moved);
+    }
+    for (int vertex : m_touched)
+        m_isTouched[size_t(vertex)] = 0;
+    m_touched.clear();
+    m_drawing = false;
+    if (result)
+        *result = got;
+    return changed;
+}
+
+std::vector<int> Sculptor::abandon() {
+    std::vector<int> changed;
+    if (!m_drawing)
+        return changed;
+    changed.swap(m_touched);
+    V *shown = changed.empty() || m_stroke.brush == Brush::Mask ? nullptr : m_shown.data();
+    for (int vertex : changed) {
+        m_isTouched[size_t(vertex)] = 0;
+        if (shown)
+            shown[vertex] = m_mesh.vertices.at(vertex);
+    }
+    m_drawing = false;
+    return changed;
+}
+
+QVector3D Sculptor::shownAt(const Hit &hit) const {
+    if (!m_drawing || !hit.hits() || m_stroke.brush == Brush::Mask)
+        return hit.at;
+    // As the face's corners have moved, those nearest the place counting most.
+    const Face face = m_mesh.faces.at(hit.face);
+    V sum;
+    float whole = 0;
+    for (int vertex : face) {
+        const float weight = 1 / std::max((m_mesh.vertices.at(vertex) - hit.at).lengthSquared(), 1e-20f);
+        sum += (m_shown.at(vertex) - m_mesh.vertices.at(vertex)) * weight;
+        whole += weight;
+    }
+    return hit.at + sum / whole;
+}
+
+std::vector<int> Sculptor::moveTo(const QVector<QVector3D> &vertices) {
+    abandon();
+    std::vector<int> moved;
+    if (vertices.size() != m_mesh.vertices.size() || vertices.constData() == std::as_const(m_mesh).vertices.constData())
+        return moved;
+    const V *was = std::as_const(m_mesh).vertices.constData(), *now = vertices.constData();
+    for (qsizetype i = 0; i < vertices.size(); ++i)
+        if (was[i] != now[i])
+            moved.push_back(int(i));
+    m_mesh.vertices = vertices;
+    if (!m_shown.isEmpty()) {
+        V *shown = m_shown.data();
+        for (int vertex : moved)
+            shown[vertex] = now[vertex];
+    }
+    refit(moved);
+    return moved;
 }
 
 // Each point goes part of the way to the middle of its neighbours, over and
 // over: as often as it takes to even out what is smaller than the brush,
 // which on a fine mesh is many times.
-void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> &weights, const Stroke &stroke, std::vector<QVector3D> *moved) {
+void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> &weights, const Stroke &stroke, const QVector3D *others, std::vector<QVector3D> *moved) {
     const qsizetype count = qsizetype(reached.size());
-    const V *vertices = m_mesh.vertices.constData();
+    const V *vertices = std::as_const(m_mesh).vertices.constData();
     for (qsizetype i = 0; i < count; ++i)
         m_local[size_t(reached[size_t(i)])] = int(i);
     // Neighbours, those in the stroke by their place in it and the others,
@@ -709,22 +1006,39 @@ void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> 
     const double spacing = std::max(double(length) / 1e6 / double(neighbours.size()), 1e-5); // In radii.
     const float amount = std::clamp(stroke.amount, 0.0f, 1.0f), wide = float(0.3 / spacing);
     const int passes = std::clamp(int(std::lround(4 * amount * wide * wide)), int(std::ceil(4 * amount)), 300);
-    std::vector<V> now(static_cast<size_t>(count)), next(static_cast<size_t>(count));
+    // Four numbers a point, which a processor adds at once; and the neighbours
+    // that stay still behind those that move, so that all are found alike.
+    struct alignas(16) Four {
+        float at[4];
+    };
+    const auto four = [](const V &v) { return Four{{v.x(), v.y(), v.z(), 0}}; };
+    std::vector<Four> now(static_cast<size_t>(count));
     for (qsizetype i = 0; i < count; ++i)
-        now[size_t(i)] = vertices[reached[size_t(i)]];
+        now[size_t(i)] = four(vertices[reached[size_t(i)]]);
+    for (int &neighbour : neighbours)
+        if (neighbour < 0) {
+            now.push_back(four(others[-1 - neighbour]));
+            neighbour = int(now.size()) - 1;
+        }
+    std::vector<Four> next = now;
     for (int pass = 0; pass < passes; ++pass) {
         inRuns(count, 4000, [&](qsizetype begin, qsizetype end, int) {
+            const Four *from = now.data();
             for (qsizetype i = begin; i < end; ++i) {
-                V sum;
                 const int first = firstOf[size_t(i)], last = firstOf[size_t(i) + 1];
-                for (int k = first; k < last; ++k) {
-                    const int neighbour = neighbours[size_t(k)];
-                    sum += neighbour >= 0 ? now[size_t(neighbour)] : vertices[-1 - neighbour];
-                }
-                next[size_t(i)] = last > first ? now[size_t(i)] + (sum / float(last - first) - now[size_t(i)]) * (0.5f * weights[size_t(i)]) : now[size_t(i)];
+                if (last <= first)
+                    continue;
+                Four sum{};
+                for (int k = first; k < last; ++k)
+                    for (int n = 0; n < 4; ++n)
+                        sum.at[n] += from[neighbours[size_t(k)]].at[n];
+                const float share = 1 / float(last - first), way = 0.5f * weights[size_t(i)];
+                for (int n = 0; n < 4; ++n)
+                    next[size_t(i)].at[n] = from[i].at[n] + (sum.at[n] * share - from[i].at[n]) * way;
             }
         });
         now.swap(next);
     }
-    *moved = now;
+    for (qsizetype i = 0; i < count; ++i)
+        (*moved)[size_t(i)] = V(now[size_t(i)].at[0], now[size_t(i)].at[1], now[size_t(i)].at[2]);
 }
