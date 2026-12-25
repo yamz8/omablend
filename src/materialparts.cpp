@@ -63,6 +63,55 @@ QVector<int> partOfFaces(const PolyMesh &mesh, qsizetype count) {
     return any ? parts : QVector<int>();
 }
 
+WornMaterials wornMaterials(const SceneObject &object) {
+    WornMaterials worn;
+    const WornMaterial own{0, {}, object.color, object.material};
+    if (!object.hasMesh()) {
+        worn.list << own;
+        return worn;
+    }
+    const PolyMesh mesh = evaluatedMesh(object);
+    const QVector<MaterialPart> parts = shownParts(object);
+    const QVector<int> ofFaces = partOfFaces(mesh, parts.size());
+    QVector<bool> seen(parts.size() + 1, false);
+    for (int part : ofFaces)
+        seen[part] = true;
+    if (ofFaces.isEmpty() || seen[0])
+        worn.list << own;
+    for (qsizetype i = 0; i < parts.size(); ++i)
+        if (seen[i + 1])
+            worn.list << WornMaterial{int(i) + 1, parts[i].name, parts[i].color, parts[i].material};
+    if (worn.list.size() > 1)
+        worn.ofFaces = ofFaces;
+    return worn;
+}
+
+Mesh trianglesOfPart(const Mesh &surface, const QVector<int> &ofFaces, int part) {
+    if (ofFaces.isEmpty())
+        return surface;
+    Mesh made;
+    QVector<int> moved(surface.positions.size(), -1);
+    for (qsizetype t = 0; t < surface.faceOf.size(); ++t) {
+        if (ofFaces.value(surface.faceOf[t]) != part)
+            continue;
+        made.faceOf << surface.faceOf[t];
+        for (int c = 0; c < 3; ++c) {
+            const quint32 from = surface.indices[3 * t + c];
+            if (moved[from] < 0) {
+                moved[from] = int(made.positions.size());
+                made.positions << surface.positions[from];
+                made.normals << surface.normals[from];
+                if (!surface.texcoords.isEmpty())
+                    made.texcoords << surface.texcoords[from];
+                if (!surface.tangents.isEmpty())
+                    made.tangents << surface.tangents[from], made.binormals << surface.binormals[from];
+            }
+            made.indices << quint32(moved[from]);
+        }
+    }
+    return made;
+}
+
 void setPartOfFaces(PolyMesh *mesh, const QVector<int> &faces, int part) {
     Attribute *one = worn(mesh);
     if (!one) {

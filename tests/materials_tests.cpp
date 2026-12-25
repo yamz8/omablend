@@ -101,6 +101,34 @@ private slots:
         QCOMPARE(refused("\"metallic\": 1", "\"shading\": \"flat\""), QString("parts[1].shading"));
     }
 
+    void aSurfaceIsCutUpByWhatItWears() {
+        const SceneObject box = cube();
+        const WornMaterials worn = wornMaterials(box);
+        QCOMPARE(worn.list.size(), 3);
+        QCOMPARE(worn.list[0].part, 0);
+        QCOMPARE(worn.list[2].name, QString("Metal"));
+        const Mesh whole = triangulate(box.mesh, Shading::Smooth);
+        qsizetype triangles = 0;
+        for (const WornMaterial &one : worn.list) {
+            const Mesh piece = trianglesOfPart(whole, worn.ofFaces, one.part);
+            triangles += piece.faceOf.size();
+            // Its normals are the whole's, seam or no seam.
+            for (qsizetype i = 0; i < piece.positions.size(); ++i) {
+                bool found = false;
+                for (qsizetype j = 0; j < whole.positions.size(); ++j)
+                    found = found || (whole.positions[j] == piece.positions[i] && whole.normals[j] == piece.normals[i]);
+                QVERIFY(found);
+            }
+        }
+        QCOMPARE(triangles, whole.faceOf.size());
+        // One worn by every face leaves one material and nothing to cut.
+        SceneObject all = box;
+        setPartOfFaces(&all.mesh, {0, 1, 2, 3, 4, 5}, 2);
+        QCOMPARE(wornMaterials(all).list.size(), 1);
+        QCOMPARE(wornMaterials(all).list[0].name, QString("Metal"));
+        QVERIFY(wornMaterials(all).ofFaces.isEmpty());
+    }
+
     void modifiersCarryThem() {
         SceneObject box = cube();
         Modifier twice;

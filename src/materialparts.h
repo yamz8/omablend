@@ -81,6 +81,27 @@ int partNamed(const QVector<MaterialPart> &parts, const QString &name);
 // What the object is shown with: its own parts, then those its recipes bring.
 QVector<MaterialPart> shownParts(const SceneObject &object);
 
+// One material as it is worn: what to draw, trace or export an object in, a
+// piece for each. Every one of them but the first is a part's.
+struct WornMaterial {
+    int part = 0; // 0 for the object's own.
+    QString name; // The part's, empty for the object's own.
+    QColor color;
+    SurfaceMaterial material;
+};
+struct WornMaterials {
+    // Those some face wears, in order; always at least one.
+    QVector<WornMaterial> list;
+    // The part of each face of evaluatedMesh(), empty when there is only one.
+    QVector<int> ofFaces;
+};
+WornMaterials wornMaterials(const SceneObject &object);
+
+// The triangles of a surface whose faces wear this part, with the points they
+// use. Cut from the whole surface after its normals are made, so that it is as
+// smooth across the seam as it is elsewhere.
+Mesh trianglesOfPart(const Mesh &surface, const QVector<int> &ofFaces, int part);
+
 // The part each face of a mesh wears, 1 for the first of `count`, 0 for the
 // object's own material; empty when every face wears that one. A number that
 // names no part is 0.
