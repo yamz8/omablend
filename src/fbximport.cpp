@@ -130,11 +130,6 @@ struct Picture {
     QString name;
 };
 
-struct Part {
-    const ufbx_material *material = nullptr;
-    PolyMesh mesh;
-};
-
 class Reader {
 public:
     Reader(const QString &path, qint64 limit) : m_info(path), m_limit(limit) {}
@@ -165,7 +160,7 @@ private:
     void settleUnit();
     bool addNode(const ufbx_node *node, int above, int *row);
     bool addMesh(const ufbx_node *node, int above);
-    bool readParts(const ufbx_node *node, const Place &inner, QVector<Part> *parts);
+    bool readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces);
     bool addObject(const SceneObject &object);
     void addCamera(const ufbx_node *node, int above);
     void addLight(const ufbx_node *node, int above);
@@ -197,6 +192,7 @@ private:
     struct {
         QStringList textures;
         QStringList maps;
+        QStringList crowded; // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
         bool colors = false, skins = false, morphs = false, animation = false, lines = false, curves = false,
              orthographic = false, areas = false, levels = false, groups = false, subdivision = false;
@@ -353,9 +349,10 @@ bool Reader::addNode(const ufbx_node *node, int above, int *row) {
     return true;
 }
 
-// A mesh's polygons, apart by their materials, each moved by inner, which is
-// what the file moves only the shape by.
-bool Reader::readParts(const ufbx_node *node, const Place &inner, QVector<Part> *parts) {
+// A mesh's polygons, moved by inner, which is what the file moves only the shape
+// by, the materials they have, in the order the file lists them, and which of
+// those each has.
+bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces) {
     const ufbx_mesh *mesh = node->mesh;
     const QString where = QString("its mesh \"%1\"").arg(nameOf(node->name).left(60));
     // Counted before any of it is gone through: what is dropped takes time too.
@@ -366,99 +363,106 @@ bool Reader::readParts(const ufbx_node *node, const Place &inner, QVector<Part> 
     if (mesh->num_vertices > size_t(std::numeric_limits<int>::max()) || mesh->vertex_indices.count < mesh->num_indices)
         return refuse(where + " can't be read.");
 
-    // The faces of each material, in the order the materials are met. A node
-    // may give the mesh materials of its own, and one can be there twice.
-    std::vector<std::vector<uint32_t>> facesOf;
-    QHash<const ufbx_material *, int> partOf;
+    // A node may give the mesh materials of its own, and one can be there
+    // twice. A face that names none it has goes by the last place.
     const ufbx_material_list &materials = node->materials.count > 0 ? node->materials : mesh->materials;
+    const auto placeOfFace = [&](size_t f) {
+        return std::min(size_t(f < mesh->face_material.count ? mesh->face_material.data[f] : 0), materials.count);
+    };
+    std::vector<bool> used(materials.count + 1, false);
     for (size_t f = 0; f < mesh->faces.count; ++f) {
-        if (mesh->faces.data[f].num_indices < 3) {
+        if (mesh->faces.data[f].num_indices < 3)
             m_left.lines = true;
+        else
+            used[placeOfFace(f)] = true;
+    }
+    // Each with the coordinates its images lie by.
+    struct Look {
+        const Surface *surface;
+        const ufbx_vertex_vec2 *uvs;
+    };
+    std::vector<Look> looks;
+    std::vector<int> lookOf(used.size(), -1);
+    QHash<const ufbx_material *, int> met;
+    for (size_t place = 0; place < used.size(); ++place) {
+        if (!used[place])
             continue;
+        const ufbx_material *material = place < materials.count ? materials.data[place] : nullptr;
+        auto at = met.constFind(material);
+        if (at == met.constEnd()) {
+            Look look{&surface(material), mesh->vertex_uv.exists ? &mesh->vertex_uv : nullptr};
+            if (!look.surface->laying.set.isEmpty())
+                for (size_t i = 0; i < std::min(mesh->uv_sets.count, mostUvSets); ++i)
+                    if (const ufbx_uv_set &set = mesh->uv_sets.data[i]; set.vertex_uv.exists && text(set.name) == look.surface->laying.set)
+                        look.uvs = &set.vertex_uv;
+            at = met.insert(material, int(looks.size()));
+            looks.push_back(look);
+            *worn << material;
         }
-        const uint32_t slot = f < mesh->face_material.count ? mesh->face_material.data[f] : 0;
-        const ufbx_material *material = slot < materials.count ? materials.data[slot] : nullptr;
-        auto at = partOf.constFind(material);
-        if (at == partOf.constEnd()) {
-            at = partOf.insert(material, int(facesOf.size()));
-            facesOf.emplace_back();
-            Part part;
-            part.material = material;
-            *parts << part;
-            if (parts->size() > maxGltfObjects)
-                return refuse(QString("it has more than %1 objects, more than Omablend imports.").arg(maxGltfObjects));
-        }
-        facesOf[size_t(*at)].push_back(uint32_t(f));
+        lookOf[place] = *at;
     }
 
-    // Where each of the file's vertices is in the part being made, and the
+    // Where each of the file's vertices is in the mesh being made, and the
     // face it was last met in, so one that comes twice is seen.
     std::vector<int> vertexAt(mesh->num_vertices, -1);
     std::vector<uint32_t> metIn(mesh->num_vertices, UFBX_NO_INDEX);
-    for (int p = 0; p < parts->size(); ++p) {
-        Part &part = (*parts)[p];
-        const Surface &look = surface(part.material);
-        const ufbx_vertex_vec2 *uvs = mesh->vertex_uv.exists ? &mesh->vertex_uv : nullptr;
-        if (!look.laying.set.isEmpty())
-            for (size_t i = 0; i < std::min(mesh->uv_sets.count, mostUvSets); ++i)
-                if (const ufbx_uv_set &set = mesh->uv_sets.data[i]; set.vertex_uv.exists && text(set.name) == look.laying.set)
-                    uvs = &set.vertex_uv;
-        QVector<float> laid;
-        std::vector<uint32_t> used;
-        for (uint32_t f : facesOf[size_t(p)]) {
-            const ufbx_face face = mesh->faces.data[f];
-            if (face.index_begin > mesh->num_indices || face.num_indices > mesh->num_indices - face.index_begin)
-                return refuse(where + " can't be read.");
-            bool folded = false;
-            for (uint32_t i = 0; i < face.num_indices; ++i) {
-                const uint32_t vertex = mesh->vertex_indices.data[face.index_begin + i];
-                if (vertex >= mesh->num_vertices || vertex >= mesh->vertices.count)
-                    return refuse(where + " names a vertex it doesn't have.");
-                folded = folded || metIn[vertex] == f;
-                metIn[vertex] = f;
-            }
-            if (folded) {
-                ++droppedFaces;
-                continue;
-            }
-            QVector<int> corners;
-            corners.reserve(face.num_indices);
-            for (uint32_t i = 0; i < face.num_indices; ++i) {
-                const uint32_t corner = face.index_begin + i, vertex = mesh->vertex_indices.data[corner];
-                if (vertexAt[vertex] < 0) {
-                    const ufbx_vec3 &v = mesh->vertices.data[vertex];
-                    double moved[3];
-                    for (int r = 0; r < 3; ++r) {
-                        moved[r] = inner.m[r][0] * v.x + inner.m[r][1] * v.y + inner.m[r][2] * v.z + inner.at[r];
-                        if (!(std::abs(moved[r]) <= farthest))
-                            return refuse(where + " has a vertex that isn't three numbers, or is too far away.");
-                    }
-                    vertexAt[vertex] = int(part.mesh.vertices.size());
-                    // Adding zero makes -0 the same place as 0.
-                    part.mesh.vertices << QVector3D(float(moved[0]) + 0.0f, float(moved[1]) + 0.0f, float(moved[2]) + 0.0f);
-                    used.push_back(vertex);
-                }
-                corners << vertexAt[vertex];
-                if (!uvs)
-                    continue;
-                double u = 0, v = 0;
-                if (const uint32_t at = corner < uvs->indices.count ? uvs->indices.data[corner] : UFBX_NO_INDEX;
-                    at < uvs->values.count)
-                    u = uvs->values.data[at].x, v = uvs->values.data[at].y;
-                look.laying.lay(&u, &v);
-                const bool fine = std::abs(u) <= farthest && std::abs(v) <= farthest;
-                laid << (fine ? float(u) : 0) << (fine ? float(v) : 0);
-                const auto beyond = [](double at) { return at < -0.001 || at > 1.001; };
-                m_left.edges = m_left.edges || (!look.laying.repeats[0] && beyond(u)) || (!look.laying.repeats[1] && beyond(v));
-            }
-            part.mesh.faces << corners;
+    const bool hasUv = std::any_of(looks.cbegin(), looks.cend(), [](const Look &look) { return look.uvs; });
+    QVector<float> laid;
+    for (size_t f = 0; f < mesh->faces.count; ++f) {
+        const ufbx_face face = mesh->faces.data[f];
+        if (face.num_indices < 3)
+            continue;
+        const int place = lookOf[placeOfFace(f)];
+        const Look &look = looks[size_t(place)];
+        if (face.index_begin > mesh->num_indices || face.num_indices > mesh->num_indices - face.index_begin)
+            return refuse(where + " can't be read.");
+        bool folded = false;
+        for (uint32_t i = 0; i < face.num_indices; ++i) {
+            const uint32_t vertex = mesh->vertex_indices.data[face.index_begin + i];
+            if (vertex >= mesh->num_vertices || vertex >= mesh->vertices.count)
+                return refuse(where + " names a vertex it doesn't have.");
+            folded = folded || metIn[vertex] == f;
+            metIn[vertex] = uint32_t(f);
         }
-        if (uvs && !part.mesh.isEmpty())
-            part.mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, laid};
-        for (uint32_t vertex : used)
-            vertexAt[vertex] = -1;
+        if (folded) {
+            ++droppedFaces;
+            continue;
+        }
+        QVector<int> corners;
+        corners.reserve(face.num_indices);
+        for (uint32_t i = 0; i < face.num_indices; ++i) {
+            const uint32_t corner = face.index_begin + i, vertex = mesh->vertex_indices.data[corner];
+            if (vertexAt[vertex] < 0) {
+                const ufbx_vec3 &v = mesh->vertices.data[vertex];
+                double moved[3];
+                for (int r = 0; r < 3; ++r) {
+                    moved[r] = inner.m[r][0] * v.x + inner.m[r][1] * v.y + inner.m[r][2] * v.z + inner.at[r];
+                    if (!(std::abs(moved[r]) <= farthest))
+                        return refuse(where + " has a vertex that isn't three numbers, or is too far away.");
+                }
+                vertexAt[vertex] = int(out->vertices.size());
+                // Adding zero makes -0 the same place as 0.
+                out->vertices << QVector3D(float(moved[0]) + 0.0f, float(moved[1]) + 0.0f, float(moved[2]) + 0.0f);
+            }
+            corners << vertexAt[vertex];
+            if (!hasUv)
+                continue;
+            double u = 0, v = 0;
+            if (const uint32_t at = look.uvs && corner < look.uvs->indices.count ? look.uvs->indices.data[corner] : UFBX_NO_INDEX;
+                look.uvs && at < look.uvs->values.count)
+                u = look.uvs->values.data[at].x, v = look.uvs->values.data[at].y;
+            const Laying &laying = look.surface->laying;
+            laying.lay(&u, &v);
+            const bool fine = std::abs(u) <= farthest && std::abs(v) <= farthest;
+            laid << (fine ? float(u) : 0) << (fine ? float(v) : 0);
+            const auto beyond = [](double at) { return at < -0.001 || at > 1.001; };
+            m_left.edges = m_left.edges || (!laying.repeats[0] && beyond(u)) || (!laying.repeats[1] && beyond(v));
+        }
+        out->faces << corners;
+        *ofFaces << place;
     }
-    parts->removeIf([](const Part &part) { return part.mesh.isEmpty(); });
+    if (hasUv && !out->isEmpty())
+        out->attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, laid};
     return true;
 }
 
@@ -475,9 +479,13 @@ bool Reader::addMesh(const ufbx_node *node, int above) {
         part *= m_inShapes;
     if (!at.isWithinReach() || !inner.isWithinReach())
         return refuse(QString("its node \"%1\" is too far away or too large.").arg(nameOf(node->name).left(60)));
-    QVector<Part> parts;
-    if (!readParts(node, inner, &parts))
+    SceneObject object;
+    QVector<const ufbx_material *> worn;
+    QVector<int> ofFaces;
+    if (!readMesh(node, inner, &object.mesh, &worn, &ofFaces))
         return false;
+    if (object.mesh.isEmpty())
+        return true;
 
     QString name = nameOf(node->name);
     if (name.isEmpty())
@@ -495,45 +503,45 @@ bool Reader::addMesh(const ufbx_node *node, int above) {
     const ufbx_vec3 own = node->local_transform.scale;
     QVector3D rotation, scale(1, 1, 1);
     const bool whole = split(at, {own.x, own.y, own.z}, &rotation, &scale);
-    const int first = int(objects.size()) + 1;
-    for (int p = 0; p < parts.size(); ++p) {
-        const Part &part = parts[p];
-        m_facesPlaced += part.mesh.faces.size();
-        SceneObject object;
-        object.kind = importedKind;
-        object.name = name;
-        object.visible = node->visible;
-        object.parent = p == 0 ? above : first;
-        object.position = positionOf(at);
-        object.mesh = mirrored ? turnedOver(part.mesh) : part.mesh;
-        if (whole) {
-            object.rotation = rotation;
-            object.scale = scale;
-        } else {
-            object.mesh = baked(object.mesh, at);
-            for (const QVector3D &v : std::as_const(object.mesh.vertices))
-                if (!(std::abs(v.x()) <= farthest && std::abs(v.y()) <= farthest && std::abs(v.z()) <= farthest))
-                    return refuse(QString("its node \"%1\" is too far away or too large.").arg(name.left(60)));
-        }
-        if (part.material) {
-            const Surface &look = surface(part.material);
-            object.color = look.color;
-            object.material = look.material;
+    m_facesPlaced += object.mesh.faces.size();
+    object.kind = importedKind;
+    object.name = name;
+    object.visible = node->visible;
+    object.parent = above;
+    object.position = positionOf(at);
+    if (mirrored)
+        object.mesh = turnedOver(object.mesh);
+    if (whole) {
+        object.rotation = rotation;
+        object.scale = scale;
+    } else {
+        object.mesh = baked(object.mesh, at);
+        for (const QVector3D &v : std::as_const(object.mesh.vertices))
+            if (!(std::abs(v.x()) <= farthest && std::abs(v.y()) <= farthest && std::abs(v.z()) <= farthest))
+                return refuse(QString("its node \"%1\" is too far away or too large.").arg(name.left(60)));
+    }
+    QVector<ImportedLook> looks;
+    for (const ufbx_material *material : std::as_const(worn)) {
+        ImportedLook look;
+        if (material) {
+            const Surface &from = surface(material);
+            look = {nameOf(material->name), from.color, from.material};
             // As for a glTF: an image with nothing to say where it lies would
             // be laid by the shape, which is nothing like what the file shows.
             if (look.material.texture.isSet() && !ownTextureCoordinates(object.mesh)) {
-                object.material.texture = SceneTexture();
+                look.material.texture = SceneTexture();
                 m_left.unlaid = true;
             }
         }
-        if (parts.size() > 1) {
-            const QString called = part.material ? nameOf(part.material->name) : QString();
-            object.name += " " + (called.isEmpty() ? QString::number(p + 1) : called);
-        }
-        if (!addObject(object))
-            return false;
+        looks << look;
     }
-    return true;
+    // Of those whose faces weren't all left out.
+    int first = 0;
+    while (!ofFaces.contains(first))
+        ++first;
+    if (!wearLooks(&object, looks, ofFaces, first))
+        m_left.crowded << name;
+    return addObject(object);
 }
 
 void Reader::addCamera(const ufbx_node *node, int above) {
@@ -902,6 +910,8 @@ QStringList Reader::leftOut() const {
         out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
     if (m_left.layers)
         out << "Images laid over others were left out; the lowest is there alone.";
+    if (!m_left.crowded.isEmpty())
+        out << crowdedObjects(m_left.crowded);
     if (m_left.metal)
         out << "Images of which parts are metal were left out; each surface is as most of its image is.";
     if (m_left.cutouts)

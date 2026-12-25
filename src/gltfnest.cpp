@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "backend.h"
+#include "gltflayers.h"
 
 namespace {
 constexpr int Float = 5126;
@@ -414,8 +415,10 @@ void nameMaterials(QJsonObject *gltf) {
     for (qsizetype i = 0; i < materials.size(); ++i) {
         if (wearers[i].isEmpty())
             continue;
-        QString name = wearers[i].first();
-        if (wearers[i].size() > 1) {
+        // One of an object's parts has a name already.
+        const QString part = gltfPart(materials[i].toObject());
+        QString name = part.isEmpty() ? wearers[i].first() : part;
+        if (part.isEmpty() && wearers[i].size() > 1) {
             // What all of them begin with, if that says anything.
             QString plain = QString(name).remove(numbered);
             const bool alike = !plain.isEmpty() && std::all_of(wearers[i].cbegin(), wearers[i].cend(), [&](const QString &other) {

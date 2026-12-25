@@ -18,8 +18,9 @@
 // normalized and sparse ones. A vertex written several times, as glTF asks
 // where its normals or texture coordinates differ, becomes one again, so edit
 // mode gets a connected mesh; its faces are the file's triangles. A mesh of
-// several materials becomes an object for each of its primitives, named after
-// the node and the material. Colours, metallic and roughness come from each
+// several materials is one object with a part for each (see materialparts.h),
+// named after the material, but for the first, which is the object's own. In a
+// file of Omablend's own what was a part is one again. Colours, metallic and roughness come from each
 // material, and its glow with KHR_materials_emissive_strength. Perspective
 // cameras come in too, and KHR_lights_punctual's lights, whose units mean
 // nothing here: the brightest of a kind gets the strength a new one starts

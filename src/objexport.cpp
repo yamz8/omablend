@@ -6,7 +6,9 @@
 #include <QQuaternion>
 #include <QSaveFile>
 #include <QSet>
+#include <algorithm>
 
+#include "materialparts.h"
 #include "meshes.h"
 #include "sceneimage.h"
 #include "textureexport.h"
@@ -75,16 +77,16 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         placed.insert(path, name);
         return name;
     };
-    for (const SceneObject &object : objects) {
-        const QString name = uniqueName(object.name, &names);
-        const QColor color = object.color.toRgb();
+    // Writes a material, and returns whether it has a colour image.
+    auto writeMaterial = [&](const WornMaterial &one, const QString &name) {
+        const QColor color = one.color.toRgb();
         mtl += QString("\nnewmtl %1\nKa 0 0 0\nKd %2 %3 %4\nKs 0 0 0\nd %5\nillum 1\n")
                    .arg(name, number(color.redF()), number(color.greenF()), number(color.blueF()),
                         number(color.alphaF()));
         // The material as far as MTL goes: roughness and metallic in the
         // PBR extension's Pr and Pm, which Blender and others read, and a
         // glow as Ke, the colour it gives off.
-        const SurfaceMaterial &surface = object.material;
+        const SurfaceMaterial &surface = one.material;
         mtl += QString("Pr %1\nPm %2\n").arg(number(surface.roughness), number(surface.metallic));
         if (surface.emission > 0)
             mtl += QString("Ke %1 %2 %3\n")
@@ -112,6 +114,42 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
             if (const QString rough = place(texture.roughnessMap()); !rough.isEmpty())
                 mtl += "map_Pr " + clamp + rough + "\n";
         }
+        return textured;
+    };
+    // The groups are named first, so that no part takes a name from one.
+    QStringList groupNames;
+    for (const SceneObject &object : objects)
+        groupNames << uniqueName(object.name, &names);
+    struct WrittenPart {
+        MaterialPart part;
+        QString name;
+        bool textured;
+    };
+    QHash<QString, QVector<WrittenPart>> parts; // By the part's own name.
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        const SceneObject &object = objects[row];
+        const QString name = groupNames[row];
+        const WornMaterials worn = wornMaterials(object);
+        // What each of its materials is called, by the part.
+        QHash<int, QString> materialNames;
+        QHash<int, bool> imaged;
+        for (const WornMaterial &one : worn.list) {
+            if (one.part == 0) {
+                materialNames.insert(0, name);
+                imaged.insert(0, writeMaterial(one, name));
+                continue;
+            }
+            const MaterialPart part{one.name, one.color, one.material};
+            QVector<WrittenPart> &alike = parts[one.name];
+            auto known = std::find_if(alike.cbegin(), alike.cend(), [&](const WrittenPart &other) { return other.part == part; });
+            if (known == alike.cend()) {
+                const QString called = uniqueName(one.name, &names);
+                alike << WrittenPart{part, called, writeMaterial(one, called)};
+                known = alike.cend() - 1;
+            }
+            materialNames.insert(one.part, known->name);
+            imaged.insert(one.part, known->textured);
+        }
 
         // Scale, then rotate, then translate, as Qt Quick 3D's Node does.
         const QQuaternion rotation = QQuaternion::fromEulerAngles(object.rotation);
@@ -132,9 +170,10 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
 
         // What the window draws: the mesh with its modifiers applied.
         const PolyMesh mesh = evaluatedMesh(object);
-        // Its own texture coordinates go along with or without an image.
-        textured = textured || ownTextureCoordinates(mesh);
-        obj += "\no " + name + "\nusemtl " + name + "\n";
+        const int single = worn.list.first().part;
+        const auto partOf = [&](qsizetype face) { return worn.ofFaces.isEmpty() ? single : worn.ofFaces[face]; };
+        int current = mesh.faces.isEmpty() ? single : partOf(0);
+        obj += "\no " + name + "\nusemtl " + materialNames[current] + "\n";
         for (const QVector3D &p : mesh.vertices) {
             const QVector3D v = model.map(p);
             obj += "v " + number(v.x()) + ' ' + number(v.y()) + ' ' + number(v.z()) + '\n';
@@ -161,15 +200,20 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
                 normalOf[f] << *it;
             }
         }
-        // A textured object's coordinates, as the window draws it: OBJ's V
+        // A textured surface's coordinates, as the window draws it: OBJ's V
         // runs up the image, as the window's does. Each distinct one is
-        // written once.
+        // written once. The mesh's own go along with or without an image.
         QVector<QVector<int>> texcoordOf(mesh.faces.size());
         QHash<QString, int> writtenTexcoords;
-        if (textured) {
+        const bool ownCoordinates = ownTextureCoordinates(mesh);
+        for (const WornMaterial &one : worn.list) {
+            if (!imaged[one.part] && !ownCoordinates)
+                continue;
             const QVector<QVector<QVector2D>> uvs =
-                textureCoordinates(mesh, textureMapping(object.kind, object.scale, texture));
+                textureCoordinates(mesh, textureMapping(object.kind, object.scale, one.material.texture));
             for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+                if (partOf(f) != one.part)
+                    continue;
                 for (const QVector2D &uv : uvs[f]) {
                     const QString line = "vt " + number(uv.x()) + ' ' + number(uv.y()) + '\n';
                     auto it = writtenTexcoords.constFind(line);
@@ -186,10 +230,14 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         const bool mirrored = determinant < 0;
         for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
             const Face face = mesh.faces[f];
+            if (partOf(f) != current) {
+                current = partOf(f);
+                obj += "usemtl " + materialNames[current] + '\n';
+            }
             QString line = "f";
             for (qsizetype i = 0; i < face.size(); ++i) {
                 const qsizetype c = mirrored ? (face.size() - i) % face.size() : i;
-                if (textured)
+                if (!texcoordOf[f].isEmpty())
                     line += QString(" %1/%2/%3").arg(base + face[c]).arg(texcoordOf[f][c]).arg(normalOf[f][c]);
                 else
                     line += QString(" %1//%2").arg(base + face[c]).arg(normalOf[f][c]);

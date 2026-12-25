@@ -27,5 +27,6 @@ struct SceneObject;
 QVector<int> nestNodes(QJsonObject *gltf, QByteArray *bin, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex = {});
 
 // Names each material after what wears it: the object, or what the names of
-// several have in common, as "Leg" for "Leg 1" and "Leg 2".
+// several have in common, as "Leg" for "Leg 1" and "Leg 2". One of an object's
+// parts (see materialparts.h) has the part's name. No two have the same.
 void nameMaterials(QJsonObject *gltf);
