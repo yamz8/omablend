@@ -74,7 +74,8 @@ def leg(work):
 # --- Outlines ----------------------------------------------------------------------
 
 def outline(triangles, back):
-    """The squares of a fine grid that triangles cover, seen from a side: {row: [covered or not]} as sets."""
+    """The (row, column) squares of a fine grid whose middles triangles cover, seen from a side. The grid is a little
+    off the origin, so that no middle lies on an edge at a round place, where rounding would decide."""
     n = math.sqrt(sum(c * c for c in back))
     b = [c / n for c in back]
     up = (0, 1, 0) if abs(b[1]) < 0.999 else (0, 0, -1)
@@ -84,7 +85,7 @@ def outline(triangles, back):
     u = geometry.cross(b, r)
     out = set()
     for t in triangles:
-        flat = [(geometry.dot(p, r) / FINE, geometry.dot(p, u) / FINE) for p in t]
+        flat = [(geometry.dot(p, r) / FINE + 0.1373, geometry.dot(p, u) / FINE + 0.2719) for p in t]
         lo, hi = math.ceil(min(q[1] for q in flat) - 0.5), math.floor(max(q[1] for q in flat) - 0.5)
         for row in range(lo, hi + 1):
             y, at = row + 0.5, []
