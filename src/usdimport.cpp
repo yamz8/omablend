@@ -461,6 +461,10 @@ QString Reader::nameOf(int prim) {
 }
 
 bool Reader::bindingOf(int prim, int *material) {
+    if (!m_left.collections) {
+        const QVector<QByteArray> names = m_scene.propertiesOf(prim);
+        m_left.collections = std::any_of(names.cbegin(), names.cend(), [](const QByteArray &name) { return name.startsWith("material:binding:collection"); });
+    }
     for (const char *name : {"material:binding", "material:binding:preview", "material:binding:full"}) {
         const QVector<QByteArray> targets = m_scene.targets(prim, name);
         if (targets.isEmpty())

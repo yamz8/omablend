@@ -727,12 +727,12 @@ private slots:
 
     void saysWhatIsLeftOut() {
         const ObjImport model = import(upright + square("Plain", "color3f[] primvars:displayColor = [(1, 0, 0), (1, 0, 0), (1, 0, 0), (0, 0, 1)] (interpolation = \"vertex\")\n"
-                                                                 "token visibility.timeSamples = { 0: \"inherited\", 5: \"invisible\" }")
+                                                                 "token visibility.timeSamples = { 0: \"inherited\", 5: \"invisible\" }\nrel material:binding:collection:some = [</Plain.collection:some>, </Paint>]")
             + QByteArray(square("Smooth")).replace("\"none\"", "\"catmullClark\"") + "def Sphere \"Ball\" { double radius = 2 }\ndef BasisCurves \"Hair\" {}\n"
               "def SkelRoot \"Man\" { def Skeleton \"Bones\" {} }\n");
         QVERIFY2(model.ok(), qPrintable(whyOf(model)));
         QCOMPARE(model.objects.size(), 2);
-        for (const char *said : {"Vertex colours", "Of animation only", "Subdivision", "Sphere", "BasisCurves", "Bones"})
+        for (const char *said : {"Vertex colours", "Of animation only", "Subdivision", "Sphere", "BasisCurves", "Bones", "bound to collections"})
             QVERIFY2(says(model, said), qPrintable(QString(said) + " not in: " + model.leftOut.join('\n')));
     }
 
