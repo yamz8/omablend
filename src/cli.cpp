@@ -1363,10 +1363,17 @@ int help(const QStringList &arguments) {
     print(stdout, usage());
     return 0;
 }
+
+// A bare word that names no file is a command mistyped, not a scene: a scene
+// that isn't there yet has an ending or a folder.
+bool isMistyped(const QString &word) {
+    return !word.isEmpty() && !word.startsWith('-') && word != "open" && !commands.contains(word) && !word.contains('.') && !word.contains('/')
+        && !QFileInfo::exists(word);
+}
 } // namespace
 
 bool wantsWindow(const QStringList &arguments) {
-    if (!arguments.isEmpty() && commands.contains(arguments.first()))
+    if (!arguments.isEmpty() && (commands.contains(arguments.first()) || isMistyped(arguments.first())))
         return false;
     QStringList rest = arguments;
     if (!rest.isEmpty() && rest.first() == "open")
@@ -1424,5 +1431,7 @@ int runCli(const QStringList &arguments) {
         if (argument.startsWith('-'))
             return fail("Unknown option " + argument + ".\n\n" + usage());
     }
+    if (isMistyped(command))
+        return fail(QString("There is no command \"%1\", and no file of that name.\n\n").arg(command) + usage());
     return fail("Open one scene at a time.\n\n" + usage());
 }

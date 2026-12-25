@@ -1,6 +1,7 @@
 #include "modelling.h"
 
 #include <QtMath>
+#include <algorithm>
 #include <cmath>
 
 #include "meshes.h"
@@ -103,6 +104,12 @@ QSet<int> facesToward(const SceneObject &object, const QString &side) {
     return faces;
 }
 
+bool modifiersCanStay(const SceneObject &object, BooleanKind kind) {
+    return std::all_of(object.modifiers.cbegin(), object.modifiers.cend(), [kind](const Modifier &one) {
+        return !one.enabled || (kind != BooleanKind::Union && one.type == Modifier::Boolean && one.how != BooleanKind::Union);
+    });
+}
+
 ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind) {
     ShapeResult result;
     bool invertible = false;
@@ -111,7 +118,7 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
         result.error = object.name + "'s scale is 0 along an axis, which leaves it no inside";
         return result;
     }
-    result.mesh = object.mesh;
+    result.mesh = modifiersCanStay(object, kind) ? object.mesh : evaluatedMesh(object);
     for (const SceneObject &other : others) {
         const QMatrix4x4 into = back * objectTransform(other);
         // Its numbers name its own materials, not this object's.

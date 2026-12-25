@@ -227,6 +227,48 @@ private slots:
         QCOMPARE(found, wanted);
     }
 
+    // --out naming the scene itself is saving it over itself, whatever way it
+    // is spelled: nothing another writes meanwhile is lost, nor is what a
+    // window has.
+    void editsSavedOverTheSceneByNameAllLand() {
+        const QString file = scene({"A"});
+        QVERIFY(QFile::link(file, path("link.omablend")));
+        const QStringList ways{file, path("./scene.omablend"), path("link.omablend")};
+        std::vector<std::unique_ptr<Run>> runs;
+        for (int i = 0; i < 9; ++i)
+            runs.push_back(std::make_unique<Run>(QStringList{"edit", file, "--out", ways[i % 3]}, addOp("N" + QString::number(i))));
+        for (const auto &run : runs)
+            QVERIFY2(run->finish() == 0, run->err.constData());
+        QStringList all = namesIn(file);
+        all.sort();
+        QCOMPARE(all, (QStringList{"A", "N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"}));
+        QVERIFY(QFileInfo(path("link.omablend")).isSymLink());
+
+        Open open(file);
+        Run edit({"edit", file, "--out", ways[1], "--json"}, addOp("Seen"));
+        QVERIFY2(edit.finish() == 0, edit.err.constData());
+        QVERIFY(edit.json().value("inWindow").toBool());
+        QVERIFY(names(open.backend).contains("Seen"));
+
+        // Another file is still another file.
+        Run copy({"edit", file, "--out", path("other.omablend")}, addOp("Copy"));
+        QVERIFY2(copy.finish() == 0, copy.err.constData());
+        QVERIFY(namesIn(path("other.omablend")).contains("Copy") && !namesIn(file).contains("Copy"));
+    }
+
+    // A program that wasn't told of the runtime folder, as one started by cron,
+    // meets the others in the one the system made for the user.
+    void programsMeetWithoutBeingToldWhere() {
+        const QString theirs = m_runtime->path(), temporary = path("tmp"), none = path("none");
+        QCOMPARE(sceneRuntimePath(theirs, none, temporary), theirs + "/omablend");
+        QCOMPARE(sceneRuntimePath("", theirs, temporary), theirs + "/omablend");
+        QCOMPARE(sceneRuntimePath(none, theirs, temporary), theirs + "/omablend");
+        QVERIFY(sceneRuntimePath("", none, temporary).startsWith(temporary + "/omablend-"));
+        // One that is someone else's is no use.
+        if (QFileInfo("/").ownerId() != QFileInfo(theirs).ownerId())
+            QVERIFY(sceneRuntimePath("", "/", temporary).startsWith(temporary + "/omablend-"));
+    }
+
     void anEditWaitsForTheLock() {
         const QString file = scene({"A"});
         auto lock = std::make_unique<SceneLock>(file, 0);
@@ -790,17 +832,14 @@ private slots:
     void longPathsStillReachTheWindow_data() {
         QTest::addColumn<int>("scene");
         QTest::addColumn<int>("runtime"); // The length of its path.
-        QTest::addColumn<bool>("temporary");
-        QTest::newRow("a long scene path") << 3000 << 0 << false;
-        QTest::newRow("a long runtime folder") << 0 << 200 << false;
-        QTest::newRow("one just short enough") << 0 << 51 << false;
-        QTest::newRow("one just too long") << 0 << 52 << false;
-        QTest::newRow("a long temporary folder and no other") << 0 << 200 << true;
+        QTest::newRow("a long scene path") << 3000 << 0;
+        QTest::newRow("a long runtime folder") << 0 << 200;
+        QTest::newRow("one just short enough") << 0 << 51;
+        QTest::newRow("one just too long") << 0 << 52;
     }
     void longPathsStillReachTheWindow() {
         QFETCH(int, scene);
         QFETCH(int, runtime);
-        QFETCH(bool, temporary);
         const auto deep = [](QString folder, int letters) {
             for (; letters > 0; letters -= 100)
                 folder += '/' + QString(std::min(letters, 100), 'x');
@@ -808,11 +847,7 @@ private slots:
         };
         const QString folder = deep(m_dir->path(), scene), meeting = deep(m_runtime->path(), runtime - int(m_runtime->path().size()) - 1);
         QVERIFY(!folder.isEmpty() && !meeting.isEmpty());
-        const QByteArray before = qgetenv("TMPDIR");
-        const auto restore = qScopeGuard([&] { before.isNull() ? qunsetenv("TMPDIR") : qputenv("TMPDIR", before); });
-        if (temporary)
-            qunsetenv("XDG_RUNTIME_DIR");
-        qputenv(temporary ? "TMPDIR" : "XDG_RUNTIME_DIR", QFile::encodeName(meeting));
+        qputenv("XDG_RUNTIME_DIR", QFile::encodeName(meeting));
 
         const QString file = folder + "/scene.omablend";
         {

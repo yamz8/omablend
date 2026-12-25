@@ -46,16 +46,26 @@ bool Backend::paint(int id, const QString &name, const std::function<void(Materi
         return false;
     finishDrag();
     SceneObject object = m_objects[row];
+    // The faces' numbers are the mesh's and what they mean is the material's,
+    // so those that share the one and not the other are strangers here.
+    const QSet<int> users = known().usersOfMaterial(object.materialId) + QSet<int>{id};
+    const QSet<int> strangers = known().usersOfMesh(object.meshId) - users;
     int number = 0;
     if (!name.isEmpty()) {
         if (!partNameProblem(name).isEmpty())
             return false;
+        const qsizetype had = object.parts.size();
         MaterialPart part = partToEdit(object, name);
         if (edit)
             edit(part);
         number = putPart(&object, part);
         if (number == 0)
             return false;
+        // In a mesh it shares, faces may have this number already for what it
+        // is to another: they aren't what was asked to be painted.
+        if (number > had && !faces.isEmpty() && !strangers.isEmpty()
+            && std::any_of(strangers.cbegin(), strangers.cend(), [&](int other) { return std::as_const(m_objects)[rowOf(other)].parts.size() >= number; }))
+            renumberParts(&object.mesh, [had](int each) { return each > had ? 0 : each; });
     }
     if (!faces.isEmpty()) {
         setPartOfFaces(&object.mesh, faces, number);
@@ -67,8 +77,22 @@ bool Backend::paint(int id, const QString &name, const std::function<void(Materi
     if (object.parts == m_objects[row].parts && object.mesh == m_objects[row].mesh)
         return true;
     const Snapshot before = snapshot();
+    QVector<int> rows{row};
+    // Its faces now wear what the strangers' shouldn't, so the mesh is parted
+    // from theirs, and stays shared among those that wear the same.
+    if (object.mesh != m_objects[row].mesh && !strangers.isEmpty()) {
+        const QSet<int> together = known().usersOfMesh(object.meshId) & users;
+        object.meshId = freshId();
+        for (int user : together)
+            if (user != id) {
+                m_objects[rowOf(user)].mesh = object.mesh;
+                m_objects[rowOf(user)].meshId = object.meshId;
+                rows << rowOf(user);
+            }
+    }
     m_objects[row] = object;
-    changed(row);
+    for (int each : std::as_const(rows))
+        changed(each);
     record(before);
     return true;
 }

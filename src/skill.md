@@ -1117,7 +1117,10 @@ positions in scene units, Y up; angles in degrees):
   (`how`). They are removed unless `keep` is true. Every
   one must be solid (closed); a cutter should pass a little beyond the
   surface it cuts through. One that doesn't reach into the object is an
-  error, so nothing is lost when it is in the wrong place. With `"live":
+  error, so nothing is lost when it is in the wrong place. The object is
+  worked on as it is seen: a mirror, array, subdivision or recipe on it is
+  baked first, told in `modifiersApplied` (live cuts stay live). What is
+  joined to it takes on its material. With `"live":
   true` nothing is baked: each becomes a boolean modifier and a child of the
   object, so a window can be moved along its wall later. Prefer that for
   anything that may change; bake (`modifier` with `"apply": true`) before
@@ -1133,7 +1136,9 @@ positions in scene units, Y up; angles in degrees):
 - `attribute`: a named value on a mesh's points, edges, faces or corners
   (see "Attributes" above).
 - `paint`: gives some faces a material of their own by its name, or changes,
-  renames or removes one (see "Several materials on one object").
+  renames or removes one (see "Several materials on one object"). Which face
+  wears what is the mesh's: painting faces of an object that shares its mesh
+  and not its material gives it a mesh of its own, told in `noLongerShares`.
 - `unwrap`: lays the mesh out flat as its
   `uv` (see "Attributes"), so any shape takes a texture without stretching.
   The result's `unwrapped` gives `islands`, `coverage` (how much of the image
