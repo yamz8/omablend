@@ -14,7 +14,9 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 
+#include "importparts.h"
 #include "meshedit.h"
 #include "objexport.h"
 
@@ -107,9 +109,10 @@ template <typename Take> void eachLine(const QByteArray &data, Take take) {
     }
 }
 
-// The materials of an .mtl file by name: Kd as the colour, d as its opacity.
-// A file that can't be read gives none, and objects keep the default colour.
-QHash<QString, QColor> readMaterials(const QString &path, qint64 limit) {
+// The materials of an .mtl file by name: Kd as the colour, d as its opacity,
+// and in *order the names as they come. A file that can't be read gives none,
+// and objects keep the default colour.
+QHash<QString, QColor> readMaterials(const QString &path, qint64 limit, QStringList *order) {
     QHash<QString, QColor> materials;
     QFile file(path);
     if (file.size() > limit || !file.open(QIODevice::ReadOnly))
@@ -133,6 +136,7 @@ QHash<QString, QColor> readMaterials(const QString &path, qint64 limit) {
         if (w[0] == "newmtl") {
             finish();
             current = rest(line, w[0]);
+            *order << current;
             opacity = 1;
             hasColor = false;
         } else if (w[0] == "Kd" && w.size() >= 4) {
@@ -153,7 +157,10 @@ QHash<QString, QColor> readMaterials(const QString &path, qint64 limit) {
 struct Group {
     QString name;
     bool namedByObject = false; // By `o`, which a `g` doesn't rename.
-    QString material;
+    // What its faces use, in the order they do, and the place there of each
+    // face's.
+    QStringList materials;
+    QVector<int> ofFaces;
     QVector<QVector<int>> faces;
     // For each face its corners' texture coordinates, by number, -1 for a
     // corner given none.
@@ -191,19 +198,31 @@ ObjImport readObj(const QString &path, qint64 limit) {
     QVector<int> faceLines; // The line of each face in the file, for errors.
     QStringList libraries;
     QString material;
+    QHash<QString, int> placeOf; // Among the materials of the last group.
     int badVertex = 0, badIndex = 0;
 
     auto addFace = [&](const QVector<int> &face, const QVector<int> &uvs, int line) {
         Group &group = groups.last();
-        if (group.faces.isEmpty())
-            group.material = material;
+        // Runs of one are long, and a group may have any number.
+        if (group.ofFaces.isEmpty() || group.materials[group.ofFaces.last()] != material) {
+            auto known = placeOf.constFind(material);
+            if (known == placeOf.constEnd()) {
+                known = placeOf.insert(material, int(group.materials.size()));
+                group.materials << material;
+            }
+            group.ofFaces << *known;
+        } else {
+            group.ofFaces << group.ofFaces.last();
+        }
         group.faces << face;
         group.texcoords << uvs;
         faceLines << line;
     };
     auto startGroup = [&](const QString &groupName, bool byObject) {
-        if (!groups.last().faces.isEmpty())
+        if (!groups.last().faces.isEmpty()) {
             groups.append(Group());
+            placeOf.clear();
+        }
         Group &group = groups.last();
         if (byObject || !group.namedByObject) {
             group.name = groupName;
@@ -298,21 +317,28 @@ ObjImport readObj(const QString &path, qint64 limit) {
     }
 
     QHash<QString, QColor> materials;
+    QStringList listed;
     const QDir folder = info.absoluteDir();
     if (libraries.isEmpty())
         libraries << QFileInfo(mtlPathFor(path)).fileName();
     for (const QString &library : std::as_const(libraries)) {
-        const QHash<QString, QColor> read = readMaterials(folder.filePath(library), limit);
+        const QHash<QString, QColor> read = readMaterials(folder.filePath(library), limit, &listed);
         for (auto it = read.cbegin(); it != read.cend(); ++it)
             materials.insert(it.key(), it.value());
     }
+
+    QHash<QString, int> listedAt;
+    for (const QString &one : std::as_const(listed))
+        if (!listedAt.contains(one))
+            listedAt.insert(one, int(listedAt.size()));
+    QStringList crowded;
 
     // Each object takes the vertices its faces use, in the file's order, so
     // a mesh written by Omablend comes back numbered as it was.
     QVector<int> local(vertices.size(), -1);
     for (const Group &group : std::as_const(groups)) {
         QVector<QVector<int>> faces;
-        QVector<int> used;
+        QVector<int> used, ofFaces;
         QVector<float> uvValues;
         bool hasUv = false;
         for (qsizetype f = 0; f < group.faces.size(); ++f) {
@@ -342,6 +368,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
                 }
             }
             faces << face;
+            ofFaces << group.ofFaces[f];
             for (int uv : std::as_const(uvs)) {
                 const bool given = uv >= 0 && uv < texcoords.size();
                 hasUv = hasUv || given;
@@ -377,10 +404,32 @@ ObjImport readObj(const QString &path, qint64 limit) {
             object.mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, uvValues};
         for (int vertex : std::as_const(used))
             local[vertex] = -1;
-        if (auto it = materials.constFind(group.material); it != materials.constEnd())
-            object.color = *it;
+        // The object's own is the one named as it is, as writeObj() has it, or
+        // the first its faces use; its parts are in the library's order, and
+        // after them those it doesn't have.
+        QVector<int> order(group.materials.size()), placeIn(group.materials.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            return listedAt.value(group.materials[a], INT_MAX) < listedAt.value(group.materials[b], INT_MAX);
+        });
+        QVector<ImportedLook> looks;
+        for (const int at : std::as_const(order)) {
+            placeIn[at] = int(looks.size());
+            ImportedLook look;
+            look.name = group.materials[at];
+            look.color = materials.value(look.name, look.color);
+            looks << look;
+        }
+        const qsizetype named = group.namedByObject ? group.materials.indexOf(group.name) : -1;
+        const int own = placeIn[named >= 0 && ofFaces.contains(int(named)) ? int(named) : ofFaces.first()];
+        for (int &at : ofFaces)
+            at = placeIn[at];
+        if (!wearLooks(&object, looks, ofFaces, own))
+            crowded << object.name;
         result.objects << object;
     }
+    if (!crowded.isEmpty())
+        result.leftOut << crowdedObjects(crowded);
     if (result.objects.isEmpty())
         return fail(SceneError::ImportNoFaces);
     return result;

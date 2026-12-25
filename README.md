@@ -44,7 +44,8 @@ It does:
   any time, and new ones from nodes and formulas that you or an agent write.
 - Materials: colour, metallic, roughness, emission, glass, a clear coat, the
   sheen of cloth, light under the surface as in skin and wax, and flat, smooth
-  or automatic shading.
+  or automatic shading; several on one object, each worn by the faces you
+  choose.
 - Solid, wireframe and material preview views.
 - Scenes of many thousands of objects: like ones are drawn together, and far
   ones with fewer triangles.
@@ -459,6 +460,11 @@ and down to half as bright farther off. Blender's import takes a USD sun for
 four times as bright as the standard says, and doesn't read keys on lights,
 materials or visibility. `export` names what it leaves out on stderr, and as
 `leftOut` in `--json`.
+
+An object of several materials stays one object in glTF, USD and OBJ, with a
+primitive, a `GeomSubset` or a `usemtl` for each, and a part's material is named
+after the part. An import does the same the other way: the first material of a mesh is
+the object's own, and the others its parts.
 
 Importing a glTF or an FBX brings each material's colour, normal and roughness images.
 They go into a folder `textures` beside the scene, which names them there, so

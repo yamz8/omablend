@@ -229,7 +229,7 @@ ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<
 }
 
 // The recipe's shape, made with its own numbers and the pieces it names.
-ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said) {
+ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said, QVector<MaterialPart> *parts) {
     if (!modifier.recipe) {
         *said = QStringLiteral("it has no recipe");
         return ModifierTrouble::Unmade;
@@ -237,6 +237,7 @@ ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<Mod
     RecipeGiven given;
     given.numbers = modifier.numbers;
     given.base = *mesh;
+    given.parts = *parts;
     for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
         for (const ModifierPiece &piece : pieces)
             if (piece.key == it.value())
@@ -246,6 +247,7 @@ ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<Mod
     if (!made.ok())
         return ModifierTrouble::Unmade;
     *mesh = made.mesh;
+    *parts = made.parts;
     return ModifierTrouble::None;
 }
 
@@ -256,7 +258,11 @@ bool anyEnabled(const QVector<Modifier> &modifiers) {
 } // namespace
 
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
-                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said) {
+                        bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said,
+                        QVector<MaterialPart> *parts) {
+    QVector<MaterialPart> none;
+    if (!parts)
+        parts = &none;
     bool stopped = false, smoothed = false;
     PolyMesh mesh = base;
     QVector<ModifierTrouble> came(modifiers.size(), ModifierTrouble::None);
@@ -285,7 +291,7 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
             smoothed = smoothed && came[i] != ModifierTrouble::None;
             break;
         case Modifier::Recipe:
-            came[i] = cook(&mesh, modifier, pieces, &why[i]);
+            came[i] = cook(&mesh, modifier, pieces, &why[i], parts);
             smoothed = smoothed && came[i] != ModifierTrouble::None;
             break;
         }
@@ -348,6 +354,12 @@ bool EvaluatedMeshCache::holdsFor(const SceneObject &object) const {
     if (scale != object.scale
         && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &m) { return m.enabled && m.type == Modifier::Array; }))
         return false;
+    // A recipe's materials are told from the object's by name.
+    if (partNames.size() != object.parts.size())
+        return false;
+    for (qsizetype i = 0; i < partNames.size(); ++i)
+        if (partNames[i] != object.parts[i].name)
+            return false;
     return pieces == object.pieces;
 }
 
@@ -371,8 +383,12 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
         fresh->pieces = object.pieces;
+        for (const MaterialPart &part : object.parts)
+            fresh->partNames << part.name;
+        QVector<MaterialPart> parts = object.parts;
         fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
-                                       &fresh->troubles, &fresh->said);
+                                       &fresh->troubles, &fresh->said, &parts);
+        fresh->parts = parts.mid(object.parts.size());
         fresh->took = timer.elapsed();
         object.evaluated = fresh;
         keep(fresh);

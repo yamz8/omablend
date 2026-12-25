@@ -19,8 +19,10 @@
 // works out its own), points, lines, curves and surfaces, smoothing groups,
 // and every other statement. A face that folds back on itself (fewer than
 // three distinct corners, or a corner twice) can't be a polygon and is
-// dropped. An object that uses several materials takes the colour of the
-// first.
+// dropped. An object that uses several materials is one object with a part
+// for each (see materialparts.h and wearMaterials()), in the .mtl's order. Its
+// own material is the one named as it is, which is how writeObj() has it, or
+// else the first its faces use.
 //
 // Each `o`, and each `g` after faces, starts an object named after it; a
 // file with neither is one object named after the file. An object's mesh

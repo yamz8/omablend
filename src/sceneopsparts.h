@@ -25,6 +25,7 @@ enum class Type {
     RefOrNull,    // An object, or null for none.
     Group,        // A collection: its name, its path or "#id".
     GroupOrNull,
+    PartOrNull,   // One of an object's materials by name, or null for its own.
     Vec3,         // [x, y, z]
     Scale,        // A number for all three axes, or [x, y, z].
     Number,       // A number in [min, max].
@@ -143,6 +144,9 @@ QString modifierFieldOwner(const QString &field);
 // The fields of set (and add) that change a channel a key can drive, and
 // the channel each one drives.
 const QHash<QString, Channel> &channelFields();
+
+// The fields of paint that say how the material looks.
+const QStringList &paintLooks();
 
 // Pairs of fields that say the same thing two ways.
 const QVector<QPair<QString, QString>> &clashes();

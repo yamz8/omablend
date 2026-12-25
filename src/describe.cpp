@@ -25,6 +25,8 @@ using namespace describing;
 
 namespace describing {
 
+double typed(float value) { return clean(QString::number(value).toDouble()); }
+
 // A number as an agent wants to read it: worked-out values (a turned
 // corner, a sum of offsets) carry float noise in their last digits, so
 // they are put on the nearest hundred-thousandth, and -0 is 0.
@@ -49,10 +51,6 @@ void addPanel(const SceneObject &object, QJsonObject *light) {
 
 
 QJsonArray vec(const QVector3D &v) { return {clean(v.x()), clean(v.y()), clean(v.z())}; }
-
-// A value as it was typed, the short number a float holds, as check writes
-// it: 0.6, not 0.6000000238.
-double typed(float value) { return clean(QString::number(value).toDouble()); }
 
 } // namespace
 
@@ -430,6 +428,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             for (auto it = layers.begin(); it != layers.end(); ++it)
                 material.insert(it.key(), it.value());
             entry.insert("material", material);
+            if (const QJsonArray several = materialsReport(object, QFileInfo(file).absolutePath()); !several.isEmpty())
+                entry.insert("materials", several);
         } else {
             entry.insert("material", QJsonValue::Null);
         }
@@ -683,10 +683,20 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
             }
         }
     }
+    // Faces painted with a material the object hasn't got.
+    for (int row : std::as_const(meshRows)) {
+        const int most = highestPart(stored[row].mesh);
+        if (most > stored[row].parts.size())
+            warnings << warning("no-such-material",
+                                QString("%1 has faces painted with material %2 and has %3 besides its own: they are drawn in its own. "
+                                        "paint makes one, or null in its place gives them back.")
+                                    .arg(refPlain(stored, row)).arg(most).arg(stored[row].parts.size()),
+                                QJsonArray{ref(stored, row)});
+    }
     // An image a texture names that can't be read: the object is drawn
     // without it.
-    for (int row = 0; row < count; ++row) {
-        const QJsonValue report = textureReport(stored[row].material.texture, QFileInfo(file).absolutePath());
+    for (int row = 0; row < count; ++row) forEachTexture(stored[row], [&](const SceneTexture &texture) {
+        const QJsonValue report = textureReport(texture, QFileInfo(file).absolutePath());
         for (const QJsonValue &each : report.toObject().value("missing").toArray()) {
             const QJsonObject missing = each.toObject();
             warnings << warning("missing-image",
@@ -697,13 +707,13 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         }
         const QJsonArray pixels = report.toObject().value("pixels").toArray();
         const double shape = pixels.size() == 2 ? pixels[0].toDouble() / pixels[1].toDouble() : 1;
-        if (stored[row].material.texture.fit == TextureFit::Stretch && std::max(shape, 1 / shape) > 1.05)
+        if (texture.fit == TextureFit::Stretch && std::max(shape, 1 / shape) > 1.05)
             warnings << warning("image-squeezed",
                                 QString("%1's image is %2 x %3 pixels and is drawn in square tiles. \"fit\" in its texture: \"face\" lays it "
                                         "once over its broadest side, \"keep\" repeats it in its own proportions.")
                                     .arg(refPlain(stored, row)).arg(pixels[0].toInt()).arg(pixels[1].toInt()),
                                 QJsonArray{ref(stored, row)});
-    }
+    });
     QVector<float> largest;
     for (int row : std::as_const(meshRows)) {
         const QVector3D size = shapes[row].box.size();

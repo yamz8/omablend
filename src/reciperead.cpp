@@ -1,4 +1,6 @@
 #include "recipe.h"
+#include "sceneimage.h"
+#include "scenefileparts.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -250,6 +252,17 @@ private:
             numbers << Formula(double(words.indexOf(value.toString())));
             return true;
         }
+        case RecipeTakes::Material: {
+            QStringList known;
+            for (const MaterialPart &one : m_recipe.materials)
+                known << one.name;
+            if (known.isEmpty())
+                return wrong("the recipe has no \"materials\", {\"name\": {\"color\": \"#rrggbb\", ...}}");
+            if (!value.isString() || !known.contains(value.toString()))
+                return wrong("there is no material " + quoted(value.toString()) + "; " + oneOf(known));
+            node->links[name] << value.toString();
+            return true;
+        }
         case RecipeTakes::Input:
             if (const RecipeInput *input = m_recipe.input(value.toString()); !input || input->kind != RecipeInput::Object)
                 return wrong("the name of an input with \"object\": true is expected");
@@ -311,6 +324,15 @@ QJsonObject Recipe::toJson() const {
     QJsonObject json{{"name", name}}, given, made;
     if (!about.isEmpty())
         json.insert("about", about);
+    if (!materials.isEmpty()) {
+        QJsonObject named;
+        for (const QJsonValue &one : scenefile::partsToJson(materials)) {
+            QJsonObject entry = one.toObject();
+            const QString called = entry.take("name").toString();
+            named.insert(called, entry);
+        }
+        json.insert("materials", named);
+    }
     for (const RecipeInput &one : inputs) {
         if (one.kind == RecipeInput::Object) {
             QJsonObject fields{{"object", true}};
@@ -348,7 +370,7 @@ std::shared_ptr<const Recipe> Recipe::read(const QJsonValue &value, QString *why
     if (!value.isObject())
         return fail("a recipe is {\"name\", \"inputs\", \"nodes\", \"result\"}");
     const QJsonObject json = value.toObject();
-    static const QStringList known{"name", "about", "inputs", "nodes", "result"};
+    static const QStringList known{"name", "about", "materials", "inputs", "nodes", "result"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (!known.contains(it.key()))
             return fail("a recipe has no field " + quoted(it.key()) + "; " + oneOf(known));
@@ -359,6 +381,25 @@ std::shared_ptr<const Recipe> Recipe::read(const QJsonValue &value, QString *why
     if (json.contains("about") && !json.value("about").isString())
         return fail("about is text");
     recipe->about = json.value("about").toString();
+    if (json.contains("materials") && !json.value("materials").isObject())
+        return fail("materials is {\"name\": {\"color\": \"#rrggbb\", ...}, ...}");
+    const QJsonObject materials = json.value("materials").toObject();
+    if (materials.size() > maxMaterialParts)
+        return fail(QString("it has %1 materials, and %2 is the most").arg(materials.size()).arg(maxMaterialParts));
+    for (auto it = materials.begin(); it != materials.end(); ++it) {
+        QJsonObject entry = it.value().toObject();
+        if (!it.value().isObject() || entry.contains("name"))
+            return fail("material " + quoted(it.key()) + " is {\"color\": \"#rrggbb\", ...}, and its name is before it");
+        entry.insert("name", it.key());
+        QString field;
+        if (!scenefile::partsFromJson(QJsonArray{entry}, &recipe->materials, &field))
+            return fail("material " + quoted(it.key()) + ": " + field.section('.', 1) + " is wrong");
+        // A recipe goes from scene to scene, where a file wouldn't be found.
+        const SceneTexture &texture = recipe->materials.last().material.texture;
+        for (const QString &image : {texture.image, texture.normal, texture.roughness})
+            if (!image.isEmpty() && !sceneimage::isBuiltin(image))
+                return fail("material " + quoted(it.key()) + ": a recipe's images are builtin ones, like \"builtin:wood\"; give the object a material of this name for another");
+    }
     if (json.contains("inputs") && !json.value("inputs").isObject())
         return fail("inputs is {\"name\": value, ...}");
     const QJsonObject inputs = json.value("inputs").toObject(), nodes = json.value("nodes").toObject();
@@ -399,7 +440,7 @@ std::shared_ptr<const Recipe> Recipe::read(const QJsonValue &value, QString *why
         state[at] = Under;
         QStringList needs;
         for (const RecipeField &field : read[at].kind->fields) {
-            if (field.takes != RecipeTakes::Input)
+            if (field.takes != RecipeTakes::Input && field.takes != RecipeTakes::Material)
                 needs += read[at].links.value(field.name);
             for (const Formula &formula : read[at].numbers.value(field.name))
                 for (const QString &name : formula.names())
@@ -418,7 +459,7 @@ std::shared_ptr<const Recipe> Recipe::read(const QJsonValue &value, QString *why
             return fail("node " + quoted(loop) + " is made from itself, by way of what it names");
     for (const RecipeNode &node : std::as_const(recipe->nodes))
         for (const RecipeField &field : node.kind->fields) {
-            if (field.takes == RecipeTakes::Input)
+            if (field.takes == RecipeTakes::Input || field.takes == RecipeTakes::Material)
                 continue;
             for (const QString &name : node.links.value(field.name)) {
                 const RecipeNodeKind::Makes made = makes(*recipe, name);

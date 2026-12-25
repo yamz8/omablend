@@ -29,9 +29,9 @@ inline const QStringList rootFields{"format", "version", "objects", "meshes", "m
 inline const QStringList objectFields = QStringList{"id", "material", "name",      "kind",     "position", "rotation", "scale",   "color",
                                "mesh",      "visible",  "metallic", "roughness", "emission", "shading",
                                "transmission", "ior",
-                               "texture",   "modifiers", "parent",  "collection", "tracks", "numbers", "drives", "within", "follow", "along",   "light",   "camera"} + layerFields();
+                               "texture",   "parts",    "modifiers", "parent",  "collection", "tracks", "numbers", "drives", "within", "follow", "along",   "light",   "camera"} + layerFields();
 
-inline const QStringList materialFields = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
+inline const QStringList materialFields = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture", "parts"} + layerFields();
 
 inline const QStringList lightFields{"strength", "angle", "shadows", "width", "height", "shape"};
 
@@ -111,6 +111,10 @@ QJsonObject materialToJson(const QColor &color, const SurfaceMaterial &material)
 // number in its range, or left out for the default; one out of range is
 // refused rather than quietly clamped.
 bool materialFromJson(const QJsonObject &entry, QColor *color, SurfaceMaterial *material, QString *field);
+
+// The other materials an object has (see materialparts.h), in just the same way.
+QJsonArray partsToJson(const QVector<MaterialPart> &parts);
+bool partsFromJson(const QJsonValue &value, QVector<MaterialPart> *parts, QString *field);
 
 // What the boolean modifiers name, by lasting id: refused where it isn't
 // there, has no surface, or leads back to the object.

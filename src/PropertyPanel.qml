@@ -15,6 +15,8 @@ Item {
 
     property Item keyHome
     readonly property var selected: backend.selected
+    // Of the material chosen in the list, or the object's own.
+    readonly property color shownColor: backend.materialPart !== "" ? backend.selectedMaterial.color : selected.color || "transparent"
     readonly property bool hasSelection: selected.id !== undefined
     // A material slider is held; the window's single keys wait.
     readonly property bool materialDragging: materialSection.dragging
@@ -278,6 +280,12 @@ Item {
             }
         }
 
+        MaterialList {
+            objectName: "materialListSection"
+            Layout.fillWidth: true
+            keyHome: panel.keyHome
+        }
+
         ColumnLayout {
             Layout.fillWidth: true
             visible: panel.selected.kind !== "camera"
@@ -296,6 +304,7 @@ Item {
                     Layout.preferredHeight: 14
                     channel: "color"
                     keyHome: panel.keyHome
+                    visible: fits && backend.materialPart === ""
                 }
             }
 
@@ -312,7 +321,7 @@ Item {
                         id: swatch
                         required property color modelData
                         required property int index
-                        readonly property bool current: panel.hasSelection && Qt.colorEqual(panel.selected.color, modelData)
+                        readonly property bool current: panel.hasSelection && Qt.colorEqual(panel.shownColor, modelData)
                         objectName: "swatch" + index
                         width: 22
                         height: 22
@@ -340,7 +349,7 @@ Item {
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
                     radius: Math.min(4, theme.radius)
-                    color: panel.hasSelection ? panel.selected.color : "transparent"
+                    color: panel.hasSelection ? panel.shownColor : "transparent"
                     border.width: 1
                     border.color: theme.colors.selection
                 }
@@ -349,7 +358,7 @@ Item {
                     objectName: "colorField"
                     Layout.fillWidth: true
                     keyHome: panel.keyHome
-                    shown: panel.hasSelection ? String(panel.selected.color) : ""
+                    shown: panel.hasSelection ? String(panel.shownColor) : ""
                     onCommit: (id, text) => panel.applyColor(colorField.editIds, text)
                 }
             }

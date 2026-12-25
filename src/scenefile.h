@@ -69,6 +69,10 @@
 // rotation out of range, makes the file fail to open; an image that is
 // missing or can't be read doesn't, as the scene draws without it.
 //
+// An object may have more materials than its own, "parts", worn by the faces
+// its mesh says (see materialparts.h). An older Omablend opens it with every
+// face in the object's own.
+//
 // Lights and cameras are objects too, of kind "sun", "point", "spot", "area"
 // or "camera", with no mesh, a scale of [1, 1, 1], and their colour the
 // light's. A light may say how it shines, and a camera how wide it sees and

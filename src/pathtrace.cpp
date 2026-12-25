@@ -578,9 +578,30 @@ private:
 
 // What one scene leaves for the next, where one follows another (see
 // pathsession.h): the shapes, each with its tree, and the light around.
+// Numbers what is made from one mesh, a part of it by itself.
+class LikeBodies {
+public:
+    int numberOf(const SceneCopy::Body &body) {
+        const Of of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
+        const auto found = m_numbers.constFind(of);
+        return found != m_numbers.constEnd() ? *found : *m_numbers.insert(of, int(m_numbers.size()));
+    }
+    int find(const SceneCopy::Body &body) const {
+        const int mesh = m_meshes.find(body.mesh, body.shading, body.mapping);
+        return mesh < 0 ? -1 : m_numbers.value({mesh, partOf(body)}, -1);
+    }
+
+private:
+    using Of = QPair<int, int>;
+    // How many parts there are decides which numbers of the mesh name one.
+    static int partOf(const SceneCopy::Body &body) { return body.part < 0 ? -1 : body.partCount * 100000 + body.part; }
+    LikeMeshes m_meshes;
+    QHash<Of, int> m_numbers;
+};
+
 struct Kept {
     std::shared_ptr<RTCDeviceTy> device;
-    LikeMeshes like;
+    LikeBodies like;
     std::vector<std::shared_ptr<Form>> forms;
     Environment environment;
     bool studioKey = false;
@@ -733,13 +754,15 @@ public:
         for (Body &body : m_bodies) {
             const SceneCopy::Body &object = scene.bodies[body.from];
             // One that says nothing of sharing has its own.
-            const QString key = object.materialId.isEmpty() ? QString("row %1").arg(body.row) : object.materialId;
+            const QString key = object.materialId.isEmpty() ? QString("row %1/%2").arg(body.row).arg(object.partName) : object.materialId;
             if (!materials.contains(key)) {
                 materials.insert(key, int(materials.size()) + 1);
-                passes->materials << RenderPasses::SeenMaterial{int(materials.size()), object.materialId, object.color, {}};
+                passes->materials << RenderPasses::SeenMaterial{int(materials.size()), object.materialId, object.color, {}, object.partName};
             }
             body.material = materials.value(key);
-            passes->objects << RenderPasses::SeenObject{body.row + 1, body.material, object.name, object.key, 0, {}};
+            // One of several materials is a body for each, one after the other.
+            if (passes->objects.isEmpty() || passes->objects.last().number != body.row + 1)
+                passes->objects << RenderPasses::SeenObject{body.row + 1, body.material, object.name, object.key, 0, {}};
         }
     }
 
@@ -771,7 +794,7 @@ private:
             m_lamps.push_back(lamp);
     }
 
-    int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object.mesh, object.shading, object.mapping); }
+    int likeOf(const SceneCopy::Body &object) { return m_like.numberOf(object); }
 
     // How many objects have each mesh, to know which is worth holding once.
     void countCopies(const SceneCopy &scene, const Kept *kept) {
@@ -783,15 +806,17 @@ private:
         m_forms.resize(m_users.size());
         if (kept)
             for (const SceneCopy::Body &object : scene.bodies)
-                if (const int before = kept->like.find(object.mesh, object.shading, object.mapping); before >= 0)
+                if (const int before = kept->like.find(object); before >= 0)
                     m_forms[size_t(likeOf(object))] = kept->forms[size_t(before)];
     }
 
     // The mesh's triangles, moved to where place puts them, or where they
     // are in the object with none; null when it has none.
     std::shared_ptr<Form> formOf(const SceneCopy::Body &object, const QMatrix4x4 *place, const Body &body) {
-        const Mesh triangles = object.mapping ? triangulateTextured(object.mesh, object.shading, *object.mapping)
-                                              : triangulate(object.mesh, object.shading);
+        Mesh triangles = object.mapping ? triangulateTextured(object.mesh, object.shading, *object.mapping)
+                                        : triangulate(object.mesh, object.shading);
+        if (object.part >= 0)
+            triangles = trianglesOfPart(triangles, partOfFaces(object.mesh, object.partCount), object.part);
         if (triangles.indices.isEmpty())
             return nullptr;
         auto form = std::make_shared<Form>();
@@ -1616,7 +1641,7 @@ private:
     EmbreeScene m_embree;
     bool m_live = false;
     std::vector<Body> m_bodies;
-    LikeMeshes m_like;
+    LikeBodies m_like;
     std::vector<int> m_users;
     std::vector<std::shared_ptr<Form>> m_forms;
     std::vector<Lamp> m_lamps;

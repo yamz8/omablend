@@ -497,6 +497,7 @@ Item {
                 required property real itemClearcoatRoughness
                 required property string itemShading
                 required property var itemTexture
+                required property var itemParts
 
                 readonly property bool hasMesh: itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                                                 && itemKind !== "camera"
@@ -509,7 +510,7 @@ Item {
                 geometry: MeshGeometry {
                     id: surface
                     inBlocks: true
-                    mesh: itemMesh
+                    mesh: itemParts.length ? undefined : itemMesh
                     shading: itemShading
                     texture: itemTexture
                     kind: itemKind
@@ -529,6 +530,16 @@ Item {
                         geometry: modelData
                         materials: drawn
                     }
+                }
+                ObjectParts {
+                    parts: itemParts
+                    mesh: itemMesh
+                    shading: itemShading
+                    kind: itemKind
+                    objectScale: itemScale
+                    viewMode: objectMaterial.viewMode
+                    castsShadows: !itemOutlined
+                    instead: traced.shown && !inLines ? cutout : null
                 }
                 ObjectMaterial {
                     id: objectMaterial
