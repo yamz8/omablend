@@ -461,6 +461,14 @@ public:
     QStringList kinds() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
+    // How much memory the steps back may keep, in bytes: a large mesh edited
+    // for hours would otherwise fill the computer. Past it the oldest steps
+    // are let go, but never the newest.
+    static qint64 defaultUndoLimit();
+    qint64 undoLimit() const { return m_undoLimit; }
+    void setUndoLimit(qint64 bytes);
+    // What they keep now.
+    qint64 undoBytes() const;
     bool dirty() const { return m_dirty; }
     QString filePath() const { return m_filePath; }
     QString fileName() const;
@@ -1241,6 +1249,9 @@ private:
         Timing timing;
         Collections collections;
         Rules rules;
+        // The memory that goes when this step does, near enough, and how much
+        // of it could be worked out again: see weigh().
+        qint64 bytes = 0, spare = 0;
     };
 
     const SceneIndex &known() const;
@@ -1267,6 +1278,13 @@ private:
     Snapshot snapshot() const { return m_keepsHistory ? whole() : Snapshot(); }
     bool m_keepsHistory = true;
     void record(const Snapshot &before);
+    // Counts what the step keeps that the scene after it doesn't have as well.
+    static void weigh(Snapshot *step, const QVector<SceneObject> &after);
+    // Lets the oldest steps go, for as long as there is more than undoLimit().
+    void trimUndo();
+    // How many steps there have been, with those let go, which tells of a new
+    // one where the length of m_undo may not.
+    qsizetype stepsMade() const { return m_stepsGone + m_undo.size(); }
     void finishDrag();
     void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);
     // The material chosen in the panel, and whose it is.
@@ -1378,6 +1396,8 @@ private:
 
     QVector<Snapshot> m_undo;
     QVector<Snapshot> m_redo;
+    qsizetype m_stepsGone = 0;
+    qint64 m_undoLimit = defaultUndoLimit();
     // The objects being dragged, none when no drag is open, and the scene
     // from before the drag.
     QSet<int> m_dragIds;
