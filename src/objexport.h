@@ -12,7 +12,11 @@
 // and metallic (as Pr and Pm), and its glow (as Ke). A textured object
 // also gets its texture coordinates (vt), as the window draws them, and its
 // images, copied beside the .mtl (see placeImage()) and named there as
-// map_Kd, map_Bump and map_Pr.
+// map_Kd, map_Bump and map_Pr. An object of several materials (see
+// materialparts.h) is one group still, with a `usemtl` before each run of
+// faces that wear the same. Its own material is named as the group is, which
+// readObj() knows it by, and a part's after the part, with a number where the
+// name is taken; objects that have the same part share its material.
 
 // scene.obj's materials go in scene.mtl.
 QString mtlPathFor(const QString &objPath);

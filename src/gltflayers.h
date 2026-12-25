@@ -17,6 +17,12 @@
 // took to used, each once.
 void addGltfLayers(QJsonObject *material, const MaterialLayers &layers, QJsonArray *used);
 
+// Says, in the same place, that a material is one of an object's parts (see
+// materialparts.h) and what the part is called, so that our own import tells
+// it from the object's own; and that name, or an empty one.
+void markGltfPart(QJsonObject *material, const QString &name);
+QString gltfPart(const QJsonObject &material);
+
 // The layers a material has. An amount that an image spreads over the surface
 // is left out, as it alone would coat the whole.
 MaterialLayers gltfLayers(const QJsonObject &material);
