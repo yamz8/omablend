@@ -447,6 +447,33 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"skeleton\", \"mirror\": true, \"bones\": [{\"name\": \"Hips\", \"head\": [0, 1, 0], \"tail\": [0, 1.15, 0]}, "
                       "{\"name\": \"Thigh.L\", \"parent\": \"Hips\", \"head\": [0.1, 1, 0], \"tail\": [0.1, 0.52, 0.02]}, "
                       "{\"name\": \"Shin.L\", \"parent\": \"Thigh.L\", \"tail\": [0.1, 0.08, 0]}]}"};
+        ops << OpSpec{"hair", "Grow hair, fur or grass on a surface, which it then moves and bends with. Again changes only what is given: see omablend guide hair.",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "which hair, as one object may have a coat and a mane; default its only one, or \"Hair\""},
+                       {"strands", Type::Whole, 1, maxStrands, "how many; default 20000"},
+                       {"density", Type::Number, 0, 1e9, "or how many to a square unit"},
+                       {"length", Type::Number, 0, maxHairLength, "in scene units; default (and 0) what suits: 1/12 of the longest side"},
+                       {"thickness", Type::Number, 0, maxHairLength, "at the root, from side to side; default (and 0) what covers the surface at that many"},
+                       {"tipThickness", Type::Number, 0, maxHairLength, "default a quarter of the root's"},
+                       {"comb", Type::Comb, 0, 0, "the way it lies, [x, y, z] in the object's own axes, or a Vector3 attribute's name; null for none"},
+                       {"lift", Type::Number, 0, 90, "degrees it stands off the surface; default 90, combed 35"},
+                       {"droop", Type::Number, 0, 1, "how far it hangs down, 1 for long hair; it is kept out of the object itself; default 0"},
+                       {"curl", Type::Number, 0, 1, "default 0"},
+                       {"wave", Type::Number, 0, 1, "curl, but from side to side; default 0"},
+                       {"turns", Type::Number, 0.25, 12, "how many curls or waves along a strand; default 3"},
+                       {"clump", Type::Number, 0, 1, "how much it gathers in tufts; default 0"},
+                       {"clumpSize", Type::Whole, 2, maxStrands, "about how many strands to a tuft; default 40"},
+                       {"random", Type::Number, 0, 1, "how uneven; default 0.3"},
+                       {"color", Type::Color, 0, 0, "at the root; default a brown, #6b4a30"},
+                       {"tipColor", Type::ColorOrNull, 0, 0, "default the root's"},
+                       {"roughness", Type::Number, 0, 1, "how dull; default 0.3"},
+                       {"where", Type::NameOrNull, 0, 0, "a Number attribute, 0 to 1: how thickly it grows at each place"},
+                       {"lengthBy", Type::NameOrNull, 0, 0, "another: how much of its length it has there"},
+                       {"part", Type::NameOrNull, 0, 0, "only on the faces that wear this material of the object's"},
+                       {"seed", Type::Whole, 0, 1000000000, "another number, another arrangement; default 1"},
+                       {"rename", Type::Text, 0, 0, "a new name"},
+                       {"remove", Type::True, 0, 0, "take it off; without a name, all of it"}},
+                      "{\"op\": \"hair\", \"object\": \"Fox\", \"strands\": 40000, \"length\": 0.06, \"comb\": [0, -0.3, -1], \"clump\": 0.3, \"color\": \"#8a4a1c\", \"tipColor\": \"#d9a066\"}"};
         ops << OpSpec{"skin", "Have a mesh follow bones: a Skin modifier, and how much each bone holds each point. Again finds it anew.",
                       {objectField(), objectsField(),
                        {"root", Type::Ref, 0, 0, "a bone: it and all bones under it are followed"},
@@ -613,6 +640,9 @@ QString typeText(const Field &field) {
     case Type::Group: return "a collection's name";
     case Type::GroupOrNull: return "a collection's name, or null";
     case Type::PartOrNull: return "a name, or null for the object's own";
+    case Type::Comb: return "[x, y, z], a name, or null";
+    case Type::NameOrNull: return "a name, or null";
+    case Type::ColorOrNull: return "\"#rrggbb\" or [r, g, b] 0 to 1, or null";
     case Type::Vec3: return field.max > field.min ? "[x, y, z], each " + rangeText(field) : "[x, y, z]";
     case Type::Scale: return "number or [x, y, z]";
     case Type::Number: return rangeText(field);
@@ -836,7 +866,8 @@ static QString operationFor(const QString &name) {
         {"array", "modifier"}, {"mirror", "modifier"}, {"subdivision", "modifier"}, {"solidify", "modifier"}, {"camera", "add"}, {"light", "add"},
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
-        {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"}};
+        {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
+        {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"particles", "hair"}};
     return meant.value(name.toLower());
 }
 

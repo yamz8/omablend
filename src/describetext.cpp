@@ -393,6 +393,12 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             }
             detail << "modifiers " + mods.join(", ");
         }
+        if (o.contains("hair")) {
+            QStringList grows;
+            for (const QJsonValue &one : o.value("hair").toArray())
+                grows << QString("\"%1\" %2, %3").arg(one["name"].toString(), one["grows"].toString(), one["color"].toString());
+            detail << "hair " + grows.join("; ");
+        }
         if (parts.size() > 1 || o.contains("partsTruncated")) {
             const int total = int(parts.size()) + o.value("partsTruncated").toInt();
             QStringList where;
@@ -404,7 +410,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve")))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve") || o.contains("hair")))
             lines << "   " + detail.join("  ");
     }
 

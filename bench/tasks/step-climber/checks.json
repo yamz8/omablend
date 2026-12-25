@@ -1,0 +1,101 @@
+{
+ "task": "step-climber",
+ "tier": "graded",
+ "frames": {
+  "from": 1,
+  "to": 192
+ },
+ "checks": [
+  {
+   "id": "beginning",
+   "type": "measure",
+   "fn": "beginning",
+   "weight": 1,
+   "says": "It stands at the start with its legs, feet, trunk and head where the brief has them."
+  },
+  {
+   "id": "steps",
+   "type": "measure",
+   "fn": "steps",
+   "weight": 1,
+   "says": "The three steps."
+  },
+  {
+   "id": "one-skin",
+   "type": "measure",
+   "fn": "one_skin",
+   "weight": 5,
+   "says": "One closed skin that only bends, and nothing else."
+  },
+  {
+   "id": "arrives",
+   "type": "measure",
+   "fn": "arrives",
+   "weight": 3,
+   "says": "All four feet stand on the third step at the end."
+  },
+  {
+   "id": "planted",
+   "type": "measure",
+   "fn": "planted",
+   "weight": 5,
+   "says": "A foot that stands is flat and stays where it is."
+  },
+  {
+   "id": "support",
+   "type": "measure",
+   "fn": "support",
+   "weight": 2,
+   "says": "At least two feet stand at every frame."
+  },
+  {
+   "id": "clear",
+   "type": "measure",
+   "fn": "clear",
+   "weight": 4,
+   "says": "Nothing of it goes into the floor or a step."
+  },
+  {
+   "id": "lengths",
+   "type": "measure",
+   "fn": "lengths",
+   "weight": 4,
+   "says": "Shins and thighs keep their length."
+  },
+  {
+   "id": "joints",
+   "type": "measure",
+   "fn": "joints",
+   "weight": 4,
+   "says": "No leg is pinched where it bends."
+  },
+  {
+   "id": "knees",
+   "type": "measure",
+   "fn": "knees",
+   "weight": 2,
+   "says": "Every knee bends."
+  },
+  {
+   "id": "apart",
+   "type": "measure",
+   "fn": "apart",
+   "weight": 1,
+   "says": "No leg goes into another."
+  },
+  {
+   "id": "smooth",
+   "type": "measure",
+   "fn": "smooth",
+   "weight": 4,
+   "says": "Nothing jumps."
+  },
+  {
+   "id": "together",
+   "type": "measure",
+   "fn": "together",
+   "weight": 8,
+   "says": "All of that at once: the frames at which no rule is broken."
+  }
+ ]
+}

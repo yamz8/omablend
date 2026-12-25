@@ -81,6 +81,12 @@
 // line. An object that a moving parent carries stays put under it. What is
 // keyed of a material is in one of the object's own.
 //
+// A mesh that bones or its shapes bend, cloth among them, has its points, its
+// extent and its normals so too, a whole set for each frame, and is never
+// shared; the bones and the shapes themselves aren't there. It is as it is at
+// rest if its faces aren't the same at every frame, as when a cut goes through
+// it, since all that is said of them would have to change along.
+//
 // What has no time samples is as it is at rest. What the file can't hold is
 // said, the way lamps fade included.
 
@@ -88,6 +94,10 @@
 struct UsdStage {
     Timing timing;
     float aspect = 16.0f / 9; // The render's width by its height.
+    // The most bytes to hold of how meshes bend, for all their frames at once.
+    // One of 50,000 points takes 144 MB for 240 frames; what there is no room
+    // for is worked out three times instead of once.
+    qint64 held = 256 * 1024 * 1024;
 };
 
 // Finds a place for an image, by its path or a builtin's name, and returns

@@ -19,6 +19,11 @@ import sys
 BENCH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [BENCH, os.path.join(BENCH, "tools")]
 import neutral  # noqa: E402
+import carving  # noqa: E402
+import photo  # noqa: E402
+from carving import carved_bird  # noqa: E402
+from climber import step_climber  # noqa: E402
+from photo import from_a_photo  # noqa: E402
 from model import Model, box, cylinder, lathe, sphere, upright, prism, from_omablend  # noqa: E402
 
 WEIGHTS = {
@@ -66,15 +71,41 @@ WEIGHTS = {
         ("boards", 4, "Six boards evenly spaced up to 2.4."), ("paint", 1, "Its colour."),
         ("radiator", 2, "The radiator is gone."), ("vase", 3, "The vase that stood on it is still there and stands on something."),
         ("notes", 3, "The client is told what was wrong in the note."), ("rest", 0, "Everything else is as it was.")],
+    "step-climber": [
+        ("beginning", 1, "It stands at the start with its legs, feet, trunk and head where the brief has them."),
+        ("steps", 1, "The three steps."), ("one_skin", 5, "One closed skin that only bends, and nothing else."),
+        ("arrives", 3, "All four feet stand on the third step at the end."),
+        ("planted", 5, "A foot that stands is flat and stays where it is."), ("support", 2, "At least two feet stand at every frame."),
+        ("clear", 4, "Nothing of it goes into the floor or a step."), ("lengths", 4, "Shins and thighs keep their length."),
+        ("joints", 4, "No leg is pinched where it bends."), ("knees", 2, "Every knee bends."),
+        ("apart", 1, "No leg goes into another."), ("smooth", 4, "Nothing jumps."),
+        ("together", 8, "All of that at once: the frames at which no rule is broken.")],
+    "carved-bird": [
+        ("whole", 5, "The space it fills is the bird's."), ("head", 2, "The head, with its crest and beak, on its own."),
+        ("tail", 1, "The tail on its own."), ("wing", 3, "The open wing on its own."), ("leg", 1, "The leg and the foot on their own."),
+        ("pictured", 2, "Its outline from the side, head-on and from above."), ("others", 3, "Its outline from three sides not pictured."),
+        ("close", 2, "Its surface lies where the bird's does."), ("facing", 2, "Its surface faces as the bird's does."),
+        ("tidy", 1, "Nothing else is there.")],
+    "from-a-photo": [
+        ("camera", 4, "The camera is where the photograph was taken from, with its field of view."),
+        ("sun", 2, "The sun comes from where it did."),
+        ("bounds", 6, "Each thing is where the photograph has it, and as large."),
+        ("space", 7, "Each fills the space it did: its form and the way it is turned."),
+        ("likeness", 3, "The two pictures show the things with the same outlines."),
+        ("rest", 0, "The room is as it was, and nothing else was added.")],
 }
-START = {"library": "library.omablend", "alcove": "room.omablend"}
-FRAMES = {"crank": {"from": 1, "to": 97}, "stacker": {"from": 1, "to": 240}}
+START = {"library": "library.omablend", "alcove": "room.omablend", "from-a-photo": "room.omablend"}
+# The pictures an agent finds in its folder.
+PICTURES = {"carved-bird": [n + ".png" for n in carving.VIEWS], "from-a-photo": ["photo.png"]}
+FRAMES = {"crank": {"from": 1, "to": 97}, "stacker": {"from": 1, "to": 240}, "step-climber": {"from": 1, "to": 192}}
 
 
 def checks(task, subjects=None):
     out = {"task": task, "tier": "graded"}
     if task in START:
         out["start"] = {"file": "start.omablend", "as": START[task]}
+    if task in PICTURES:
+        out["pictures"] = PICTURES[task]
     if task in FRAMES:
         out["frames"] = FRAMES[task]
     if subjects:
@@ -386,6 +417,9 @@ def alcove(width=2.2, clear=None, vase="floor", remove=True, painted=True, nudge
 
 NOTES = "The alcove is 2.2 wide, not 2.4. Six boards up to 2.4 leave 0.432 clear, not 0.3. A vase stood on the radiator; it is on the floor.\n"
 
+BIRD = ["whole", "head", "tail", "wing", "leg", "pictured", "others", "close", "facing", "tidy"]
+WALK = ["one-skin", "planted", "clear", "lengths", "joints", "knees", "smooth", "together"]
+
 # Each wrong answer with the checks that should lose by it, and no others.
 VARIANTS = {
     "spiral-stair": (spiral_stair, {
@@ -408,6 +442,32 @@ VARIANTS = {
         "no-aisle": (dict(aisle=False), ["count", "aisle", "tidy"]),
         "all-face-front": (dict(face=False), ["seats", "backs"]),
         "ten-rows": (dict(rows=10), ["seats", "backs", "count", "aisle", "tiers", "colours", "tidy"])}),
+    "carved-bird": (carved_bird, {
+        "blocks": (dict(kind="blocks"), BIRD), "silhouettes": (dict(kind="silhouettes"), [c for c in BIRD if c != "pictured"]),
+        "no-wing": (dict(kind="no-wing"), ["whole", "wing", "pictured", "others", "tidy"]),
+        "mirrored": (dict(kind="mirrored"), BIRD), "small": (dict(kind="small"), BIRD),
+        "turned": (dict(kind="turned"), BIRD), "flat": (dict(kind="flat"), BIRD)}),
+    "step-climber": (step_climber, {
+        "stands-there": (dict(still=True), WALK + ["arrives", "support", "apart"]),
+        "glides": (dict(glide=True), WALK + ["arrives", "support", "apart"]),
+        "gives-up": (dict(moves=3), WALK + ["arrives", "support", "apart"]),
+        "feet-drift": (dict(slip=0.02), WALK + ["arrives", "support", "apart"]),
+        "legs-stretch": (dict(telescopic=True), ["lengths", "knees", "together"]),
+        "wrung-knees": (dict(twist=150), ["clear", "lengths", "joints", "smooth", "together"]),
+        "stutters": (dict(every=4), ["smooth", "together"]),
+        "lifts-late": (dict(late=0.3), ["planted", "clear", "smooth", "together"]),
+        "in-pieces": (dict(whole=False), ["one-skin", "joints", "together"])}),
+    "from-a-photo": (from_a_photo, {
+        "empty-table": (dict(count=0), ["bounds", "space", "likeness"]),
+        "blocks": (dict(blocks=True), ["bounds", "space", "likeness"]),
+        "by-eye": (dict(shift=0.03), ["bounds", "space", "likeness"]),
+        "too-large": (dict(size=1.15), ["bounds", "space", "likeness"]),
+        "not-turned": (dict(turn=False), ["bounds", "space", "likeness"]),
+        "not-stacked": (dict(stacked=False), ["bounds", "space"]),
+        "camera-beside": (dict(seen_from=(1.0, 1.55, 1.75)), ["camera", "likeness"]),
+        "sun-left": (dict(sun=False), ["sun"]),
+        "half-done": (dict(count=5), ["bounds", "space", "likeness"]),
+        "room-moved": (dict(nudged=True), ["rest"])}),
     "library": (library, {
         "tables-too": (dict(tables_too=True), ["rest"]), "not-sorted": (dict(order=False), ["shelf"]),
         "gaps": (dict(gaps=True), ["shelf"]), "lamp-left": (dict(lamp=False), ["lamp", "lamp-whole", "kept-look"]),
@@ -436,9 +496,15 @@ def main():
     for task in args or WEIGHTS:
         folder, subjects = os.path.join(BENCH, "tasks", task), None
         if task in START:
-            start, subjects = {"library": library_start, "alcove": alcove_start}[task]()
+            start, subjects = {"library": library_start, "alcove": alcove_start, "from-a-photo": photo.start}[task]()
             start.write(os.path.join(folder, "start.omablend"))
             start.write(os.path.join(folder, "start.blend"))
+        if task == "carved-bird":
+            carving.pictures(folder)
+            carving.write_mesh(folder)
+        if task == "from-a-photo":
+            photo.picture(os.path.join(folder, "photo.png"))
+            photo.write_truth(folder)
         with open(os.path.join(folder, "checks.json"), "w") as f:
             json.dump(checks(task, subjects), f, indent=1)
             f.write("\n")

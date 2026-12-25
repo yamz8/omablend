@@ -344,6 +344,12 @@ int check(const QStringList &arguments) {
                                                       {"faces", int(evaluated.faces.size())},
                                                       {"cut", cut}});
             }
+            if (!object.hairs.isEmpty()) {
+                QJsonArray hairs;
+                for (const Hair &hair : object.hairs)
+                    hairs << hairToJson(hair);
+                entry.insert("hair", hairs);
+            }
             if (parents[row] >= 0)
                 entry.insert("parent", parents[row]);
             if (!object.collection.isEmpty())
@@ -440,6 +446,8 @@ int check(const QStringList &arguments) {
                             .arg(evaluated.faces.size())
                             .arg(cut ? " (cut short at the limit)" : "");
             }
+            for (const Hair &hair : object.hairs)
+                line += QString("  hair \"%1\"").arg(hair.name);
             // The material only when it isn't the plain default, as the file does.
             const SurfaceMaterial &material = object.material;
             if (!material.isDefault())

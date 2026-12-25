@@ -318,6 +318,12 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         // Only an object with modifiers says so.
         if (object.hasMesh() && !object.modifiers.isEmpty())
             entry.insert("modifiers", modifiersToJson(object.modifiers, &recipes));
+        if (object.hasMesh() && !object.hairs.isEmpty()) {
+            QJsonArray hairs;
+            for (const Hair &hair : object.hairs)
+                hairs << hairToJson(hair);
+            entry.insert("hair", hairs);
+        }
         // The parent by its place in the list, as names needn't be unique;
         // only a linked object says so.
         if (parents[row] >= 0)
@@ -573,6 +579,20 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             }
             if (!modifiersFromJson(entry.value("modifiers"), number, recipes, &object.modifiers, error))
                 return false;
+        }
+        if (entry.contains("hair")) {
+            const QJsonArray hairs = entry.value("hair").toArray();
+            if (staged || bone || !entry.value("hair").isArray() || hairs.size() > maxHairs)
+                return bad("hair");
+            for (const QJsonValue &one : hairs) {
+                Hair hair;
+                QString why;
+                if (!one.isObject() || !hairFromJson(one.toObject(), &hair, &why))
+                    return bad(why.isEmpty() ? QStringLiteral("hair") : QStringLiteral("hair (%1)").arg(why));
+                if (std::any_of(object.hairs.cbegin(), object.hairs.cend(), [&](const Hair &had) { return had.name == hair.name; }))
+                    return bad(QStringLiteral("hair (two are called \"%1\")").arg(hair.name));
+                object.hairs << hair;
+            }
         }
         // The parent's place in the list, counting from 0. Kept for now as
         // the id the parent is read with, which is one more; it is checked

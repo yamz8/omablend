@@ -61,7 +61,7 @@ bool changesOverTime(const SceneObject &object, Channel channel, bool animated) 
 
 namespace {
 QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &format, bool materials) {
-    QStringList staged, bones, hidden, moving, inner, sheens, untinted, attributes;
+    QStringList staged, bones, hidden, moving, hairy, inner, sheens, untinted, attributes;
     const QVector<bool> animated = animatedRows(objects), bent = bentRows(objects, animated);
     for (int row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
@@ -77,6 +77,8 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
         }
         if (animated[row] || bent[row])
             moving << object.name;
+        if (!object.hairs.isEmpty())
+            hairy << object.name;
         // At rest is what the file has, whatever keys say of when it is seen.
         if (!object.inWindow())
             hidden << object.name;
@@ -108,6 +110,7 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
     say(staged, QStringLiteral("%1 has no lights or cameras, so these are left out: %2."));
     say(bones, QStringLiteral("%1 has no bones, so these are left out: %2."));
     say(moving, QStringLiteral("%1 can't move; these are as they are at rest: %2."));
+    say(hairy, QStringLiteral("%1 has no hair, so what grows on these is left out: %2."));
     say(hidden, QStringLiteral("Hidden objects are in the %1, where nothing hides them: %2."));
     say(inner, QStringLiteral("%1's materials have no subsurface, which is left out: %2."));
     say(sheens, QStringLiteral("%1 says how much sheen there is but not its colour or roughness, which are left out: %2."));

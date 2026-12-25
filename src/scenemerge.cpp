@@ -202,6 +202,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.length = merger.pick(b.length, m.length, t.length, "length");
     o.collection = merger.pick(b.collection, m.collection, t.collection, "collection");
     o.modifiers = merger.pick(b.modifiers, m.modifiers, t.modifiers, "modifiers");
+    o.hairs = merger.pick(b.hairs, m.hairs, t.hairs, "hair");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);
     // One side may have taken away a number the other gave keys.
     dropLostNumberKeys(&o);

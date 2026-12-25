@@ -394,6 +394,15 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return QStringList{"left", "center", "right"}.contains(value.toString()) || fail("left, center or right");
     case Type::Color:
         return color(value) || fail("a colour \"#rrggbb\", or [r, g, b] each from 0 to 1");
+    case Type::ColorOrNull:
+        return value.isNull() || color(value) || fail("a colour \"#rrggbb\", [r, g, b] each from 0 to 1, or null");
+    case Type::NameOrNull:
+        return value.isNull() || (value.isString() && !value.toString().trimmed().isEmpty()) || fail("a name, or null for none");
+    case Type::Comb: {
+        QVector3D way;
+        return value.isNull() || (value.isString() && !value.toString().trimmed().isEmpty()) || (vec3(value, &way) && !way.isNull())
+            || fail("a direction [x, y, z] in the object's own axes, the name of a Vector3 attribute, or null");
+    }
     case Type::Kind:
         if (value.isString() && kindNames().contains(value.toString()))
             return true;

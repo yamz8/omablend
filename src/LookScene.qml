@@ -49,6 +49,11 @@ Item {
         colors: look.colors
     }
 
+    ShownHair {
+        id: shownHair
+        scene: look.objects ?? null
+    }
+
     Q3D.View3D {
         id: solid
         anchors.fill: parent
@@ -101,6 +106,7 @@ Item {
             }
         }
         GroupedObjects { groups: objectGroups }
+        HairStrands { from: shownHair; pixels: look.height * Screen.devicePixelRatio }
         Q3D.Repeater3D {
             model: objectGroups.singles
             delegate: Q3D.Model {

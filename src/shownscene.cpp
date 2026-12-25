@@ -120,8 +120,12 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
         QVector<double> alongs;
         const QVector<Pose> poses = posesAt(animatedNodes(objects), frame, &alongs);
         for (qsizetype row = 0; row < shown.size(); ++row)
-            if (animated[row])
+            if (animated[row]) {
+                // Its hair grows and shrinks with it rather than anew.
+                if (!std::as_const(shown)[row].hairs.isEmpty())
+                    shown[row].hairScale = objects[row].scale;
                 setPose(&shown[row], poses[row]);
+            }
         settleInputs(&shown, alongs, frame);
         settleShapes(objects, &shown, alongs, frame);
         if (const int camera = cameraAt(objects, frame); camera >= 0)

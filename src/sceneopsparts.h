@@ -77,6 +77,9 @@ enum class Type {
     Pins,         // Vertex numbers or places.
     Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
     MirrorAxes,   // "x", or several of x, y and z.
+    Comb,         // [x, y, z], the name of an attribute, or null.
+    NameOrNull,   // A name, or null for none.
+    ColorOrNull,
     Weight,       // How much of a shape: a number, or a formula.
 };
 
@@ -318,6 +321,9 @@ void placeBone(QJsonObject *fields);
 // What is wrong with a skeleton's list of bones, or empty.
 QString bonesProblem(const QJsonValue &bones);
 bool applySkeleton(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+// Has a surface grow hair (see hair.h).
+bool applyHair(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+
 bool applySkin(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 // What is wrong with the bones a pose turns, or empty.
 QString poseProblem(const QJsonValue &bones);

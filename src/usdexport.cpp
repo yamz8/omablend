@@ -10,6 +10,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "scenefiletext.h"
 #include "shownscene.h"
 #include "sceneimage.h"
+#include "skin.h"
 #include "texcoords.h"
 #include "textureexport.h"
 #include "usdzfile.h"
@@ -126,6 +128,86 @@ bool changesMaterial(const SceneObject &object) {
         || changes(object, Channel::Emission);
 }
 
+// What a normal is said for: each face or each point where that says it all, and
+// otherwise each corner.
+struct NormalsOn {
+    bool faces = true, points = true;
+
+    // Leaves what holds for these as well.
+    void narrow(const PolyMesh &mesh, const QVector<QVector<QVector3D>> &corners) {
+        const auto alike = [](const QVector3D &a, const QVector3D &b) { return (a - b).lengthSquared() < 1e-12f; };
+        QVector<QVector3D> at(points ? mesh.vertices.size() : 0);
+        std::vector<bool> known(size_t(at.size()));
+        for (qsizetype f = 0; f < corners.size() && (faces || points); ++f) {
+            const Face face = mesh.faces[f];
+            for (qsizetype c = 0; c < face.size(); ++c) {
+                const QVector3D &normal = corners[f][c];
+                faces = faces && alike(normal, corners[f][0]);
+                if (!points)
+                    continue;
+                if (!known[size_t(face[c])])
+                    known[size_t(face[c])] = true, at[face[c]] = normal;
+                else
+                    points = alike(normal, at[face[c]]);
+            }
+        }
+    }
+    QByteArray interpolation() const { return faces ? "uniform" : points ? "vertex" : "faceVarying"; }
+    QVector<QVector3D> of(const PolyMesh &mesh, const QVector<QVector<QVector3D>> &corners) const {
+        QVector<QVector3D> said;
+        if (faces) {
+            said.reserve(corners.size());
+            for (const QVector<QVector3D> &face : corners)
+                said << face[0];
+        } else if (points) {
+            // The first that has the point says it.
+            said.resize(mesh.vertices.size());
+            for (qsizetype f = corners.size() - 1; f >= 0; --f)
+                for (qsizetype c = corners[f].size() - 1; c >= 0; --c)
+                    said[mesh.faces[f][c]] = corners[f][c];
+        } else {
+            said.reserve(mesh.faces.cornerCount());
+            for (const QVector<QVector3D> &face : corners)
+                said += face;
+        }
+        // One with no area has none, and gets one that points up.
+        for (QVector3D &normal : said) {
+            normal = unitVector(normal);
+            if (normal.isNull())
+                normal = {0, 1, 0};
+        }
+        return said;
+    }
+};
+
+using Points = QVector<QVector3D>;
+
+// The box around them, as its lowest and its highest corner.
+Points extentOf(const Points &points) {
+    QVector3D low = points.value(0), high = low;
+    for (const QVector3D &p : points)
+        for (int i = 0; i < 3; ++i)
+            low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
+    return {low, high};
+}
+
+// What is worked out for each frame, keeping the last three: samples() goes
+// through them in order and looks at the one before and the one after.
+class Recall {
+public:
+    explicit Recall(std::function<Points(qsizetype)> of) : m_of(std::move(of)) {}
+    const Points &operator()(qsizetype i) const {
+        auto &[at, points] = m_last[size_t(i) % 3];
+        if (at != i)
+            points = m_of(i), at = i;
+        return points;
+    }
+
+private:
+    std::function<Points(qsizetype)> m_of;
+    mutable std::array<std::pair<qsizetype, Points>, 3> m_last{{{-1, {}}, {-1, {}}, {-1, {}}}};
+};
+
 class Writer {
 public:
     Writer(const SceneSink &sink, const QVector<SceneObject> &objects, const UsdStage &stage, const UsdImagePlacer &place)
@@ -140,6 +222,9 @@ private:
         QVector<int> children;
         QByteArray name;
         int shape = -1; // Its mesh's number in m_shapes.
+        // Whether bones or its shapes bend its mesh, and it has the same faces
+        // at every frame; or that it bends and hasn't.
+        bool bends = false, remade = false;
         // The materials some face of it wears (see materialparts.h), and the
         // place in m_materials of each.
         WornMaterials worn;
@@ -173,6 +258,15 @@ private:
         }
     };
 
+    // A mesh that bends, through the scene's frames.
+    struct Bending {
+        NormalsOn on;
+        QVector<Points> extents;
+        // Empty when there is no room for them, and they are worked out again.
+        QVector<Points> points;
+        qint64 held = 0; // The room they take, in bytes.
+    };
+
     void arrange();
     void pose();
     void nameShapes();
@@ -185,6 +279,7 @@ private:
     void write(float number) { m_out.number(number); }
     void write(const QVector3D &v);
     void write(const QVector4D &v);
+    void write(const Points &all);
     void write(bool shown) { m_out.add(shown ? QByteArrayView("\"inherited\"") : QByteArrayView("\"invisible\"")); }
     template <typename Value>
     void value(int depth, QByteArrayView field, const Value &value);
@@ -209,9 +304,11 @@ private:
     void light(int depth, int row);
     void camera(int depth, int row);
     float lampRadius() const;
-    void shape(int depth, const Shape &shape, const Node *node = nullptr);
+    void shape(int depth, const Shape &shape, int row = -1);
     void subsets(int depth, const Shape &shape, const Node *node);
-    void normals(int depth, const Shape &shape);
+    void bend(int row);
+    Points pointsAt(int row, qsizetype i) const;
+    void normals(int depth, const Shape &shape, int row);
     void coordinates(int depth, const Shape &shape);
     void attribute(int depth, const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken);
     void creases(int depth, const PolyMesh &mesh, const Attribute &attribute);
@@ -232,6 +329,10 @@ private:
     // children, where that puts it, until they are written.
     QVector<QVector<Pose>> m_shown;
     QVector<std::vector<Place>> m_moved;
+    // The meshes that bend, by row, from when they were followed to when they
+    // are written.
+    QHash<int, Bending> m_bent;
+    qint64 m_held = 0; // All they hold.
     float m_lampRadius = 0;
     QStringList m_edgeAttributes, m_unfit;
 };
@@ -273,6 +374,16 @@ void Writer::write(const QVector4D &v) {
         m_out.number(v[i]);
     }
     m_out.add(')');
+}
+
+void Writer::write(const Points &all) {
+    m_out.add('[');
+    for (qsizetype i = 0; i < all.size(); ++i) {
+        if (i)
+            m_out.add(", ");
+        write(all[i]);
+    }
+    m_out.add(']');
 }
 
 template <typename Value>
@@ -472,6 +583,7 @@ void Writer::nameShapes() {
     // material's part. Which face wears which follows from the two.
     QHash<QVector<int>, int> numberOf;
     QVector<int> firsts;
+    const QVector<bool> bent = bentRows(m_objects, animatedRows(m_objects));
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (!object.isExported())
@@ -479,7 +591,7 @@ void Writer::nameShapes() {
         const PolyMesh mesh = evaluatedMesh(object);
         if (mesh.isEmpty())
             continue;
-        const Node &node = m_nodes[row];
+        Node &node = m_nodes[row];
         Shape shape{mesh, drawnShading(object), {}, {}, node.worn.ofFaces, 0, {}};
         QVector<int> key;
         for (qsizetype i = 0; i < node.materials.size(); ++i) {
@@ -489,14 +601,17 @@ void Writer::nameShapes() {
             if (node.materials.size() > 1)
                 shape.parts << node.worn.list[i].part, key << shape.parts.last();
         }
-        const int number = numberOf.value(key, int(m_shapes.size()));
+        // One that bends has a mesh of its own, whoever has the same at rest.
+        node.bends = bent[row];
+        const int number = node.bends ? int(m_shapes.size()) : numberOf.value(key, int(m_shapes.size()));
         if (number == m_shapes.size()) {
-            numberOf.insert(key, number);
+            if (!node.bends)
+                numberOf.insert(key, number);
             m_shapes << shape;
             firsts << row;
         }
         ++m_shapes[number].users;
-        m_nodes[row].shape = number;
+        node.shape = number;
     }
     QSet<QString> taken;
     for (int i = 0; i < m_shapes.size(); ++i)
@@ -865,7 +980,7 @@ void Writer::surface(int depth, int row) {
         line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
     }
     if (mesh.users == 1)
-        shape(depth + 1, mesh, &node);
+        shape(depth + 1, mesh, row);
     // The pieces of a shared one are there already, and what each is of is the
     // object's own.
     for (qsizetype i = 0; mesh.users > 1 && i < mesh.parts.size(); ++i) {
@@ -876,18 +991,70 @@ void Writer::surface(int depth, int row) {
     line(depth, "}");
 }
 
-// A mesh, with what its pieces are of when it is the one object's that is given.
-void Writer::shape(int depth, const Shape &shape, const Node *node) {
+// Follows the mesh of this row through every frame, and as many more that bend
+// as there is room for: the scene is worked out once for all of them.
+void Writer::bend(int row) {
+    const int first = m_stage.timing.first, frames = m_stage.timing.last - first + 1;
+    QVector<int> rows;
+    for (int next = 0; next < m_objects.size(); ++next) {
+        if (!m_nodes[next].bends || m_bent.contains(next))
+            continue;
+        const qint64 size = m_shapes[m_nodes[next].shape].mesh.vertices.size() * qint64(sizeof(QVector3D)) * frames;
+        const bool fits = m_held + size <= m_stage.held;
+        if (!fits && next != row)
+            continue;
+        m_bent[next].held = fits ? size : 0;
+        m_held += m_bent[next].held;
+        rows << next;
+    }
+    for (int i = 0; i < frames; ++i) {
+        const QVector<SceneObject> shown = shownScene(m_objects, first + i);
+        for (const int next : std::as_const(rows)) {
+            Node &node = m_nodes[next];
+            if (!node.bends)
+                continue;
+            const Shape &shape = m_shapes[node.shape];
+            const PolyMesh mesh = evaluatedMesh(shown[next]);
+            Bending &bent = m_bent[next];
+            // Values, materials and coordinates are all said for the faces at
+            // rest, so there is no telling them of others.
+            if (mesh.vertices.size() != shape.mesh.vertices.size() || mesh.faces != shape.mesh.faces) {
+                node.bends = false, node.remade = true;
+                m_held -= bent.held;
+                m_bent.remove(next);
+                continue;
+            }
+            if (bent.on.faces || bent.on.points)
+                bent.on.narrow(mesh, cornerNormals(mesh, shape.shading));
+            bent.extents << extentOf(mesh.vertices);
+            // While it stands still one does for every frame.
+            if (bent.held > 0)
+                bent.points << (i > 0 && bent.points.last() == mesh.vertices ? bent.points.last() : mesh.vertices);
+        }
+    }
+}
+
+Points Writer::pointsAt(int row, qsizetype i) const {
+    const Bending &bent = *m_bent.constFind(row);
+    return bent.held > 0 ? bent.points[i] : evaluatedMesh(shownScene(m_objects, m_stage.timing.first + int(i))[row]).vertices;
+}
+
+// A mesh, with what its pieces are of and how it bends when it is the one
+// object's in this row.
+void Writer::shape(int depth, const Shape &shape, int row) {
     const PolyMesh &mesh = shape.mesh;
-    QVector3D low = mesh.vertices.value(0), high = low;
-    for (const QVector3D &p : mesh.vertices)
-        for (int i = 0; i < 3; ++i)
-            low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
+    if (row >= 0 && m_nodes[row].bends && !m_bent.contains(row))
+        bend(row);
+    const auto bent = m_bent.constFind(row);
+    const bool bends = bent != m_bent.constEnd();
+    const Points extent = extentOf(mesh.vertices);
     // Both sides are drawn, as here, so an open mesh doesn't vanish from
     // behind. These are the faces themselves, not a cage to be smoothed.
     line(depth, "uniform bool doubleSided = 1");
     line(depth, "uniform token subdivisionScheme = \"none\"");
-    list(depth, "float3[] extent", 2, [&](qsizetype i) { write(i ? high : low); });
+    value(depth, "float3[] extent", extent);
+    if (bends)
+        samples(depth, "float3[] extent", extent, bent->extents.size(), [&](qsizetype i) { return bent->extents[i]; });
     list(depth, "int[] faceVertexCounts", mesh.faces.size(), [&](qsizetype i) { m_out.number(int(mesh.faces[i].size())); });
     m_out.spaces(4 * std::min(depth, 16));
     m_out.add("int[] faceVertexIndices = [");
@@ -901,8 +1068,14 @@ void Writer::shape(int depth, const Shape &shape, const Node *node) {
         }
     }
     m_out.add("]\n");
-    list(depth, "point3f[] points", mesh.vertices.size(), [&](qsizetype i) { write(mesh.vertices[i]); });
-    normals(depth, shape);
+    value(depth, "point3f[] points", mesh.vertices);
+    if (bends)
+        samples(depth, "point3f[] points", mesh.vertices, bent->extents.size(), Recall([&](qsizetype i) { return pointsAt(row, i); }));
+    normals(depth, shape, row);
+    if (bends) {
+        m_held -= bent->held;
+        m_bent.erase(bent);
+    }
     const bool laid = shape.isLaid();
     if (laid)
         coordinates(depth, shape);
@@ -925,7 +1098,7 @@ void Writer::shape(int depth, const Shape &shape, const Node *node) {
                 m_edgeAttributes << one.name;
         }
     }
-    subsets(depth, shape, node);
+    subsets(depth, shape, row >= 0 ? &m_nodes[row] : nullptr);
 }
 
 // The faces of each material, where there are several: every face in one.
@@ -950,43 +1123,22 @@ void Writer::subsets(int depth, const Shape &shape, const Node *node) {
     }
 }
 
-// The normals the window draws with, one for each face or each point where
-// that says it all, and otherwise one for each corner.
-void Writer::normals(int depth, const Shape &shape) {
-    const PolyMesh &mesh = shape.mesh;
-    const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shape.shading);
-    const auto alike = [](const QVector3D &a, const QVector3D &b) { return (a - b).lengthSquared() < 1e-12f; };
-    // One with no area has none, and gets one that points up.
-    const auto put = [&](const QVector3D &normal) {
-        const QVector3D unit = unitVector(normal);
-        write(unit.isNull() ? QVector3D(0, 1, 0) : unit);
-    };
-    bool byFace = true, byPoint = true;
-    QVector<QVector3D> points(mesh.vertices.size());
-    std::vector<bool> known(size_t(mesh.vertices.size()));
-    for (qsizetype f = 0; f < corners.size() && (byFace || byPoint); ++f) {
-        const Face face = mesh.faces[f];
-        for (qsizetype c = 0; c < face.size(); ++c) {
-            const QVector3D &normal = corners[f][c];
-            byFace = byFace && alike(normal, corners[f][0]);
-            if (!known[size_t(face[c])])
-                known[size_t(face[c])] = true, points[face[c]] = normal;
-            else
-                byPoint = byPoint && alike(normal, points[face[c]]);
-        }
-    }
-    if (byFace) {
-        list(depth, "normal3f[] normals", corners.size(), [&](qsizetype i) { put(corners[i][0]); }, {"interpolation = \"uniform\""});
-    } else if (byPoint) {
-        list(depth, "normal3f[] normals", points.size(), [&](qsizetype i) { put(points[i]); }, {"interpolation = \"vertex\""});
-    } else {
-        qsizetype face = 0, corner = 0;
-        list(depth, "normal3f[] normals", mesh.faces.cornerCount(), [&](qsizetype) {
-            put(corners[face][corner]);
-            if (++corner == corners[face].size())
-                ++face, corner = 0;
-        }, {"interpolation = \"faceVarying\""});
-    }
+// The normals the window draws with. What they are said for can't change with
+// time, so it is what does for every frame of a mesh that bends.
+void Writer::normals(int depth, const Shape &shape, int row) {
+    const QVector<QVector<QVector3D>> corners = cornerNormals(shape.mesh, shape.shading);
+    const auto bent = m_bent.constFind(row);
+    NormalsOn on = bent != m_bent.constEnd() ? bent->on : NormalsOn();
+    on.narrow(shape.mesh, corners);
+    const Points rest = on.of(shape.mesh, corners);
+    list(depth, "normal3f[] normals", rest.size(), [&](qsizetype i) { write(rest[i]); }, {"interpolation = \"" + on.interpolation() + '"'});
+    if (bent == m_bent.constEnd())
+        return;
+    PolyMesh mesh = shape.mesh;
+    samples(depth, "normal3f[] normals", rest, bent->extents.size(), Recall([&](qsizetype i) {
+        mesh.vertices = pointsAt(row, i);
+        return on.of(mesh, cornerNormals(mesh, shape.shading));
+    }));
 }
 
 // Where the texture's images lie, a corner at a time, V up them as in USD. Each
@@ -1092,13 +1244,15 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, lamps, glass, bones;
+    QStringList sheens, subsurfaces, lamps, glass, bones, hairy;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
         if (object.wanted && object.isBone())
             bones << object.name;
+        if (isWritten(object) && !object.hairs.isEmpty())
+            hairy << object.name;
         const auto wears = [&](float MaterialLayers::*layer) {
             const QVector<WornMaterial> &worn = m_nodes[row].worn.list;
             return std::any_of(worn.cbegin(), worn.cend(), [&](const WornMaterial &one) { return one.material.layers.*layer > 0; });
@@ -1116,18 +1270,23 @@ QStringList Writer::leftOut() const {
             said << sentence.arg(namedShort(names));
     };
     say(bones, QStringLiteral("Bones are left out: %1."));
-    QStringList bent;
-    const QVector<bool> bends = bentRows(m_objects, animatedRows(m_objects));
-    for (int row = 0; row < m_objects.size(); ++row)
-        if (bends[row] && isWritten(m_objects[row]))
-            bent << m_objects[row].name;
-    say(bent, QStringLiteral("Meshes that bones bend or whose shapes change stay as they are at rest; glTF has them move: %1."));
+    say(hairy, QStringLiteral("What grows on these, hair or grass, is left out: %1."));
+    QStringList remade;
+    // How these are cut goes along as they bend, or is told here.
+    QVector<SceneObject> others = m_objects;
+    for (int row = 0; row < m_objects.size(); ++row) {
+        if (m_nodes[row].remade)
+            remade << m_objects[row].name;
+        if (m_nodes[row].remade || m_nodes[row].bends)
+            others[row].wanted = false;
+    }
+    say(remade, QStringLiteral("Meshes that bend and don't have the same faces at every frame stay as they are at rest: %1."));
     say(lamps, QStringLiteral("Lamps fade faster in USD than here, by the square of the distance; they are as bright as here 3.2 units away, "
                               "brighter nearer and down to half as bright farther off: %1."));
     if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)
         said << QStringLiteral("USD has no cuts between cameras: %1 left out. The cameras are all there.")
                     .arg(cuts == 1 ? QStringLiteral("1 cut is") : QStringLiteral("%1 cuts are").arg(cuts));
-    say(cutWhileMoving(m_objects), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
+    say(cutWhileMoving(others), QStringLiteral("Cuts by or in what moves are as they are at rest: %1."));
     QStringList unread;
     for (auto image = m_images.cbegin(); image != m_images.cend(); ++image)
         if (image->isEmpty())

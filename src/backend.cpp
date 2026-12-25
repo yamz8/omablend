@@ -711,6 +711,7 @@ QVariantMap Backend::toMap(int row) const {
             modifiers[i] = modifier;
         }
         map.insert("modifiers", modifiers);
+        map.insert("hairs", hairsOf(made));
         map.insert("shapesOnly", object.tool);
         bool cut = false;
         const PolyMesh evaluated = evaluatedMesh(made, &cut);

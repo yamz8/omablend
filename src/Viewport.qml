@@ -405,6 +405,11 @@ Item {
     readonly property ObjectGroups objectGroups: groups
 
     // Under the 3D view, which is clear where it lets the picture through.
+    ShownHair {
+        id: shownHair
+        scene: backend
+    }
+
     TracedView {
         id: traced
         objectName: "tracedView"
@@ -645,6 +650,14 @@ Item {
             groups: viewport.objectGroups
             viewMode: viewport.drawMode
             instead: traced.shown ? cutout : null
+        }
+        // Fewer strands while something moves, as each step makes them anew.
+        // The brushes and edit mode work on the skin, which they would hide.
+        HairStrands {
+            visible: !traced.shown && viewport.viewMode !== "wireframe" && !backend.sculpting && !backend.editing
+            from: shownHair
+            most: tool.mode !== "" || backend.playing ? 6000 : 40000
+            pixels: view.height * Screen.devicePixelRatio
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {

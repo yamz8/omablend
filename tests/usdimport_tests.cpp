@@ -1035,6 +1035,39 @@ private slots:
         }
     }
 
+    // A file whose points change with time gives the mesh as it is at rest, says
+    // that it doesn't bend, and still has where the object goes.
+    void whatBendsStandsAtRest() {
+        Backend backend;
+        const QJsonArray ops{
+            QJsonObject{{"op", "add"}, {"kind", "cube"}, {"name", "Dough"}},
+            QJsonObject{{"op", "key"}, {"object", "Dough"}, {"channel", "position"}, {"frame", 1}, {"value", QJsonArray{0, 0, 0}}},
+            QJsonObject{{"op", "key"}, {"object", "Dough"}, {"channel", "position"}, {"frame", 30}, {"value", QJsonArray{4, 0, 0}}}};
+        QJsonArray results;
+        QString error;
+        int failedAt = 0;
+        QVERIFY2(applyOps(backend, ops, &results, &error, &failedAt), qPrintable(error));
+        QVector<SceneObject> objects = backend.storedObjects();
+        SceneObject &dough = objects[int(std::find_if(objects.cbegin(), objects.cend(), [](const SceneObject &one) { return one.name == "Dough"; }) - objects.cbegin())];
+        dough.mesh.shapes << ShapeKey{"swell", {0}, {{-1, -1, -1}}};
+        Track swell{Channel::Shape, {{1, {0.5f, 0, 0}, Ease::Linear}, {30, {1, 0, 0}, Ease::Linear}}};
+        swell.number = "swell";
+        dough.tracks << swell;
+        const QString path = QFileInfo(write({}, "bends.usda")).filePath();
+        QString why;
+        QVERIFY2(writeUsd(objects, {backend.timing()}, path, &why), qPrintable(why));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly) && file.readAll().contains("points.timeSamples"));
+        const ObjImport model = readUsd(path);
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        const SceneObject *is = named(model, "Dough");
+        QVERIFY(is);
+        QCOMPARE(is->mesh.vertices, dough.mesh.vertices);
+        NEAR(worldOf(*is, 5), worldOf(dough, 5));
+        QCOMPARE(is->tracks.size(), 1);
+        QVERIFY2(says(model, "Of animation only places, turns and scales came in"), qPrintable(model.leftOut.join('\n')));
+    }
+
     void saysWhatIsLeftOut() {
         const ObjImport model = import(upright + square("Plain", "color3f[] primvars:displayColor = [(1, 0, 0), (1, 0, 0), (1, 0, 0), (0, 0, 1)] (interpolation = \"vertex\")\n"
                                                                  "token visibility.timeSamples = { 0: \"inherited\", 5: \"invisible\" }\nrel material:binding:collection:some = [</Plain.collection:some>, </Paint>]")
