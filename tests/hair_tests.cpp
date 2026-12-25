@@ -69,6 +69,7 @@ float farFrom(const PolyMesh &mesh, const QVector3D &p) {
         }
     return best;
 }
+float linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 const QString ball = "{'op': 'add', 'kind': 'sphere', 'name': 'Ball'}";
 const QString eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 4], 'rotation': [0, 0, 0], 'fov': 30}";
 } // namespace
@@ -101,14 +102,18 @@ private slots:
         }
     }
 
+    // Nor does it matter how many threads there are: so few are all grown in
+    // one, and so many in as many as there are, and the first are the same.
     void moreStrandsKeepThoseThereWere() {
-        Backend backend;
-        QVERIFY(apply(backend, "[" + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 500, 'length': 0.1, 'thickness': 0.01}]"));
-        const auto few = hairStrands(named(backend, "Ball"), 0);
-        QVERIFY(apply(backend, "[{'op': 'hair', 'object': 'Ball', 'strands': 5000}]"));
-        const auto many = hairStrands(named(backend, "Ball"), 0);
-        QCOMPARE(many->count, 5000);
-        QCOMPARE(std::memcmp(few->points.data(), many->points.data(), few->points.size() * sizeof(float)), 0);
+        for (const char *how : {"", ", 'comb': [0, -1, 0], 'droop': 0.8, 'curl': 0.5, 'wave': 0.5, 'random': 1"}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[" + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 400, 'length': 0.3, 'thickness': 0.01" + how + "}]"));
+            const auto few = hairStrands(named(backend, "Ball"), 0);
+            QVERIFY(apply(backend, "[{'op': 'hair', 'object': 'Ball', 'strands': 40000}]"));
+            const auto many = hairStrands(named(backend, "Ball"), 0);
+            QCOMPARE(many->count, 40000);
+            QCOMPARE(std::memcmp(few->points.data(), many->points.data(), few->points.size() * sizeof(float)), 0);
+        }
     }
 
     // No bald rows between them: a ball cut into cells of some twenty strands
@@ -174,6 +179,27 @@ private slots:
         QVERIFY2(jumped == 0, qPrintable(QString("%1 points, the farthest %2").arg(jumped).arg(moved)));
     }
 
+    // Cloth moves by shapes, frame after frame, and what grows on it with it.
+    void rootsStayOnClothAsItFalls() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Rug', 'position': [0, 2, 0]}, {'op': 'scene', 'first': 1, 'last': 12},"
+                               "{'op': 'cloth', 'object': 'Rug', 'detail': 12, 'pins': [[[-0.5, 2, -0.5], [0.5, 2, -0.5]]]},"
+                               "{'op': 'hair', 'object': 'Rug', 'strands': 300, 'length': 0.05, 'comb': [0, 0, 1]}]"));
+        QVector3D first, last;
+        for (const int frame : {1, 4, 8, 12})
+            for (const SceneObject &object : backend.shownAt(frame)) {
+                if (object.name != "Rug")
+                    continue;
+                const auto hair = hairStrands(object, 0);
+                QVERIFY(hair && hair->count == 300);
+                const PolyMesh mesh = evaluatedMesh(object);
+                for (int i = 0; i < hair->count; i += 3)
+                    QVERIFY2(farFrom(mesh, pointOf(*hair, i, 0)) < 1e-4f, qPrintable(QString("frame %1, strand %2").arg(frame).arg(i)));
+                (frame == 1 ? first : last) = (hair->low + hair->high) / 2;
+            }
+        QVERIFY2((last - first).length() > 0.05f, "The cloth didn't move, so this shows nothing.");
+    }
+
     void aGrowingObjectKeepsItsStrands() {
         Backend backend;
         QVERIFY(apply(backend, "[" + ball + ", {'op': 'hair', 'object': 'Ball', 'strands': 100, 'length': 0.1},"
@@ -230,6 +256,17 @@ private slots:
         // Nothing of what was refused stuck.
         QCOMPARE(named(backend, "Box").hairs.size(), 1);
         QCOMPARE(named(backend, "Box").hairs[0].part, QString("Top"));
+    }
+
+    // Hair on a small patch covers what it hangs over, so long hair comes out
+    // thicker than short where nothing says how thick.
+    void longHairIsThickEnoughToCover() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + ball + ", {'op': 'paint', 'object': 'Ball', 'material': 'Scalp', 'faces': [0, 1, 2, 3]},"
+                               "{'op': 'hair', 'object': 'Ball', 'part': 'Scalp', 'strands': 10000, 'length': 0.9, 'droop': 1}]"));
+        const auto hair = hairStrands(named(backend, "Ball"), 0);
+        // Side by side, its strands go round the ball more than twice.
+        QVERIFY2(hair->thickness * 10000 > 2 * 3.14f, qPrintable(QString::number(hair->thickness)));
     }
 
     void nonsenseIsRefusedWithASentence() {
@@ -380,7 +417,7 @@ private slots:
         process.start(program, {"render", scene, picture, "--size", "320x240"});
         QVERIFY(process.waitForFinished(120000));
         const QByteArray said = process.readAllStandardError();
-        if (process.exitCode() != 0 && said.contains("graphics"))
+        if (process.exitCode() != 0 && said.contains("GPU"))
             SKIP_WITHOUT_GPU("No GPU renderer here, so the strand isn't drawn.");
         QVERIFY2(process.exitCode() == 0, said.constData());
         const QImage image(picture);
@@ -394,6 +431,42 @@ private slots:
         for (int x = 0; x < 320; ++x)
             wide += image.pixelColor(x, 120).alpha() > 127;
         QVERIFY2(wide >= 20 && wide <= 25, qPrintable(QString::number(wide)));
+    }
+
+    // Strands thinner than a pixel cover as much from afar as they do near:
+    // a red bed under blue hair is as blue either way.
+    void thinStrandsCoverAsMuchFromAfar() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty())
+            QSKIP("OMABLEND names no program to draw with.");
+        double covered[2] = {0, 0};
+        for (const int far : {0, 1}) {
+            Backend backend;
+            // Lying flat, so that how much they cover is the same from any
+            // distance, and as wide at the tip.
+            QVERIFY(apply(backend, QString("[{'op': 'add', 'kind': 'plane', 'name': 'Bed', 'scale': [4, 1, 4], 'color': '#ff0000'},"
+                                           "{'op': 'hair', 'object': 'Bed', 'strands': 20000, 'length': 0.2, 'thickness': 0.0025, 'tipThickness': 0.0025, 'random': 0, 'comb': [1, 0, 0], 'lift': 1, 'color': '#0000ff', 'roughness': 1},"
+                                           "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, %1, 0], 'rotation': [-90, 0, 0], 'fov': 20}, {'op': 'scene', 'view': 'standard'}]").arg(far ? 8 : 1)));
+            const QString scene = m_folder.filePath("bed.omablend"), picture = m_folder.filePath("bed.png");
+            QVERIFY(backend.saveAs(scene));
+            QProcess process;
+            process.start(program, {"render", scene, picture, "--size", "320x240"});
+            QVERIFY(process.waitForFinished(120000));
+            const QByteArray said = process.readAllStandardError();
+            if (process.exitCode() != 0 && said.contains("GPU"))
+                SKIP_WITHOUT_GPU("No GPU renderer here, so the strands aren't drawn.");
+            QVERIFY2(process.exitCode() == 0, said.constData());
+            const QImage image(picture);
+            double red = 0, blue = 0;
+            for (int y = 40; y < 200; ++y)
+                for (int x = 60; x < 260; ++x) {
+                    red += linear(image.pixelColor(x, y).redF());
+                    blue += linear(image.pixelColor(x, y).blueF());
+                }
+            covered[far] = blue / (red + blue);
+        }
+        QVERIFY2(covered[0] > 0.2 && covered[0] < 0.8, qPrintable(QString::number(covered[0])));
+        QVERIFY2(std::abs(covered[0] - covered[1]) < 0.1, qPrintable(QString("%1 near, %2 from afar").arg(covered[0]).arg(covered[1])));
     }
 
     // Not a promise of speed, which depends on what else runs, but told.

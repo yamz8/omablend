@@ -693,6 +693,86 @@ private slots:
         QVERIFY2(solid > 3 * material, qPrintable(QString::number(solid)));
         QVERIFY(w.clean());
     }
+
+    // Hair is seen where it grows, in the views that show the surfaces, and
+    // the window keeps up with it as it is turned, dragged and played.
+    void hairIsSeenAndKeepsUp() {
+        if (!s_draws)
+            SKIP_WITHOUT_GPU("No GPU renderer here, so the viewport isn't drawn.");
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1240, 1000);
+        QByteArray ops = "[{'op': 'add', 'kind': 'cylinder', 'name': 'Limb', 'scale': [0.4, 2, 0.4], 'position': [0, 1, 0], 'color': '#0000ff'}, {'op': 'remesh', 'object': 'Limb', 'size': 0.05},"
+                         "{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
+                         "{'op': 'skin', 'object': 'Limb', 'root': 'Upper'},"
+                         "{'op': 'hair', 'object': 'Limb', 'strands': 20000, 'length': 0.12, 'comb': [0, 1, 0], 'thickness': 0.02, 'color': '#ff0000', 'roughness': 1},"
+                         "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 120, 'bones': {'Lower': [0, 0, 85]}}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        w.backend.select(-1);
+        w.key(Qt::Key_Home);
+        const auto look = [&](const QString &mode) {
+            w.viewport()->setProperty("viewMode", mode);
+            QTest::qWait(400);
+            const auto grab = w.viewport()->grabToImage();
+            if (!grab || !QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000))
+                return QImage();
+            if (!s_out.isEmpty())
+                grab->image().save(s_out + "/hair-" + mode + ".png");
+            return grab->image();
+        };
+        // The limb is blue and its hair red, so what is red is hair.
+        const auto red = [](const QImage &image) {
+            int count = 0;
+            for (int y = 0; y < image.height(); y += 2)
+                for (int x = 0; x < image.width(); x += 2) {
+                    const QColor c = image.pixelColor(x, y);
+                    count += c.red() > 60 && c.red() > 2 * c.blue() && c.red() > 2 * c.green();
+                }
+            return count;
+        };
+        const int solid = red(look("solid")), material = red(look("material")), wires = red(look("wireframe"));
+        QVERIFY2(solid > 500 && material > 500, qPrintable(QString("%1, %2").arg(solid).arg(material)));
+        QVERIFY2(wires < solid / 10, qPrintable(QString::number(wires)));
+
+        w.viewport()->setProperty("viewMode", "solid");
+        const auto time = [&](const char *what, const std::function<void(int)> &go) {
+            w.window->grabWindow();
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 20; ++i) {
+                go(i);
+                QCoreApplication::processEvents();
+                w.window->grabWindow();
+            }
+            qInfo() << what << timer.elapsed() / 20.0 << "ms a picture";
+            return timer.elapsed() / 20 < 1000;
+        };
+        QVERIFY(time("standing still", [](int) {}));
+        QVERIFY(time("turned", [&](int i) { w.orbit()->setYaw(30 + i); }));
+        QVERIFY(time("bending", [&](int i) { w.backend.setCurrentFrame(20 + i); }));
+        w.backend.select(w.backend.storedObjects()[0].id);
+        QCOMPARE(w.backend.selected().value("hairs").toList().size(), 1);
+        // Its number of strands is typed in the panel.
+        QTRY_VERIFY(w.item("hair0_strands"));
+        QQuickItem *field = w.item("hair0_strands");
+        field->forceActiveFocus(Qt::TabFocusReason);
+        if (!s_out.isEmpty()) {
+            QTest::qWait(300);
+            const auto grab = w.item("hairSection")->grabToImage();
+            QVERIFY(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+            grab->image().save(s_out + "/hair-panel.png");
+        }
+        field->setProperty("text", "12000");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.storedObjects()[0].hairs[0].strands, 12000);
+        w.backend.removeHair(w.backend.storedObjects()[0].id, 0);
+        QVERIFY(time("bending without hair", [&](int i) { w.backend.setCurrentFrame(60 + i); }));
+        QVERIFY2(red(look("solid")) == 0, "Hair that was taken off is still drawn.");
+        QVERIFY(w.clean());
+    }
 };
 
 // Its own, as Qt Quick has to be told what to draw with before the first window:
