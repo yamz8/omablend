@@ -95,7 +95,7 @@
     "pillow_w": {"node": "number", "value": "min(0.7, width / in_a_row - 0.03)"},
     "pillow_d": {"node": "number", "value": "0.46"},
     "pillow_shape": {"node": "shift", "of": "mattress_soft_even", "by": ["x * pillow_w / 2 * (1 - 0.05 * (1 - z * z)) - x", "y * (0.008 + 0.075 * (max(1 - x * x, 0) * max(1 - z * z, 0)) ^ 0.42 * (1 + 0.16 * noise(x * 2.4, y * 3, z * 2.4))) - y", "z * pillow_d / 2 * (1 - 0.07 * (1 - x * x)) - z"]},
-    "pillows_at": {"node": "places", "count": "min(pillows, 2 * in_a_row)", "at": ["(index % in_a_row - (min(in_a_row, total - floor(index / in_a_row) * in_a_row) - 1) / 2) * width / in_a_row", "height + 0.02 + sin(lean) * pillow_d / 2 + cos(lean) * 0.05 + if(index < in_a_row, 0, cos(lean) * 0.13 - sin(lean) * slide)", "0.03 - length / 2 + cos(lean) * pillow_d / 2 + sin(lean) * 0.07 + if(index < in_a_row, 0, sin(lean) * 0.13 + cos(lean) * slide)"], "turn": ["lean", "(random(index) - 0.5) * 5", 0]},
+    "pillows_at": {"node": "places", "count": "min(pillows, 2 * in_a_row)", "at": ["(index % in_a_row - (min(in_a_row, total - floor(index / in_a_row) * in_a_row) - 1) / 2) * width / in_a_row", "height - 0.01 + sin(lean) * pillow_d / 2 + cos(lean) * 0.05 + if(index < in_a_row, 0, cos(lean) * 0.13 - sin(lean) * slide)", "0.03 - length / 2 + cos(lean) * pillow_d / 2 + sin(lean) * 0.07 + if(index < in_a_row, 0, sin(lean) * 0.13 + cos(lean) * slide)"], "turn": ["lean", "(random(index) - 0.5) * 5", 0]},
     "lean": {"node": "number", "value": "asin(clamp((board_high - height) / pillow_d * 1.1, 0, 0.84))"},
     "slide": {"node": "number", "value": "0.08 * smooth(20, 50, lean)"},
     "pillows_all": {"node": "copy", "of": "pillow_shape", "on": "pillows_at"},
