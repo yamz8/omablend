@@ -13,7 +13,8 @@
 
 // What reading a scene another tool wrote takes, whichever format it is in:
 // places worked out of a tree of matrices, and colours, glows and lights as
-// Omablend has them. Shared by gltfimport.cpp and fbximport.cpp.
+// Omablend has them. Shared by gltfimport.cpp, fbximport.cpp and
+// usdimport.cpp.
 
 // Further out than anything is, as readObj() has it.
 constexpr double farthest = 1e30;

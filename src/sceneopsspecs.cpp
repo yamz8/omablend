@@ -189,7 +189,7 @@ const QVector<OpSpec> &specs() {
                        {"letterSpacing", Type::Number, -1, 10, "more between letters, as a share of the size; default 0"},
                        {"steps", Type::Whole, 1, Text::maxSteps, "pieces each bend is drawn with; default 6"}},
                       "{\"op\": \"editText\", \"object\": \"Sign\", \"string\": \"CLOSED\"}"};
-        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX or OBJ file holds.",
+        ops << OpSpec{"import", "Add what a glTF (.glb, .gltf), FBX, USD or OBJ file holds.",
                       {{"file", Type::Text, 0, 0, "required: a local path, relative to the scene's folder"},
                        {"name", Type::Text, 0, 0, "the object's; with several, each one's own name follows it"},
                        {"position", Type::Vec3, 0, 0, "where the file's origin goes, default [0, 0, 0]"},

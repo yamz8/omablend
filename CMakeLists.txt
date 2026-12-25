@@ -291,6 +291,15 @@ add_test(NAME fbximport_tests COMMAND fbximport_tests)
 set_tests_properties(fbximport_tests PROPERTIES ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
+# USD import: text, crate and package, made by the test itself, what Omablend
+# exports read back, and broken ones.
+add_executable(usdimport_tests tests/usdimport_tests.cpp)
+target_link_libraries(usdimport_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(usdimport_tests omablend)
+add_test(NAME usdimport_tests COMMAND usdimport_tests)
+set_tests_properties(usdimport_tests PROPERTIES ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # Every kind of file there is to read, damaged at random.
 add_executable(badinput_tests tests/badinput_tests.cpp)
 target_link_libraries(badinput_tests PRIVATE omablend_core Qt6::Test)
