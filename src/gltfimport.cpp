@@ -53,6 +53,9 @@ constexpr qint64 maxElements = 8 * maxGltfFaces;
 constexpr qint64 maxHeld = 64ll * 1024 * 1024;
 // Of all moving nodes together, how many times each is worked out.
 constexpr qint64 maxPlacings = 2 * 1000 * 1000;
+// And of all shapes that change, how many weights: fifteen faces of fifty shapes
+// for as long as a track can be.
+constexpr qint64 maxWeighings = 8 * 1000 * 1000;
 
 // glTF's numbers for the types of an accessor's parts.
 enum Component { Byte = 5120, UnsignedByte = 5121, Short = 5122, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126 };
@@ -1879,7 +1882,7 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
     for (qsizetype row = 0; row < objects.size(); ++row)
         if (const auto found = moving.constFind(nodeOf[row]); found != moving.cend() && found->shapes)
             weighed += std::min<qint64>(objects[row].mesh.shapes.size(), found->shapes->width);
-    const qint64 most = std::min(maxPlacings / std::max<qint64>(1, moved.size()), maxHeld / std::max<qint64>(1, weighed));
+    const qint64 most = std::min(maxPlacings / std::max<qint64>(1, moved.size()), maxWeighings / std::max<qint64>(1, weighed));
     const int frames = int(std::clamp<qint64>(std::min(whole, most), 1, maxKeysPerTrack));
     m_left.longMotion = frames < whole;
 
@@ -1900,6 +1903,7 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
         if (invertible)
             between[row] = back * objectTransform(objects[row]);
     }
+    QVector<QVector<QVector<float>>> weighings(objects.size()); // By object and shape.
     for (int frame = 0; frame < frames; ++frame) {
         const double time = start + frame / double(fps);
         QHash<int, Place> places;
@@ -1937,8 +1941,9 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
             const SceneObject &object = objects[row];
             if (const auto found = moving.constFind(nodeOf[row]); found != moving.cend() && found->shapes && !object.mesh.shapes.isEmpty()) {
                 const std::vector<double> weights = found->shapes->at(time);
-                for (qsizetype s = 0; s < object.mesh.shapes.size() && s < qsizetype(weights.size()); ++s)
-                    seen[row].shapes[object.mesh.shapes[s].name] << float(std::clamp(weights[size_t(s)], -maxShapeWeight, maxShapeWeight));
+                weighings[row].resize(std::min(object.mesh.shapes.size(), qsizetype(weights.size())));
+                for (qsizetype s = 0; s < weighings[row].size(); ++s)
+                    weighings[row][s] << float(std::clamp(weights[size_t(s)], -maxShapeWeight, maxShapeWeight));
             }
             if (!placed[row])
                 continue;
@@ -1951,6 +1956,9 @@ bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
             seen[row].scales << (object.hasScale() ? scale : object.scale);
         }
     }
+    for (qsizetype row = 0; row < objects.size(); ++row)
+        for (qsizetype s = 0; s < weighings[row].size(); ++s)
+            seen[row].shapes.insert(objects[row].mesh.shapes[s].name, std::exchange(weighings[row][s], {}));
     giveMotion(&objects, seen, 1);
     timing = Timing{1, std::max(frames, 2), fps};
     return true;

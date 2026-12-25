@@ -762,7 +762,7 @@ private slots:
         QVERIFY2(result.ok(), qPrintable(why(result)));
         QCOMPARE(result.objects.size(), 50);
         QVERIFY2(leftOut.join(' ').contains("longer than Omablend takes"), qPrintable(leftOut.join(' ')));
-        QVERIFY(result.timing.last < 1000);
+        QVERIFY(result.timing.last < 200);
     }
 
     // As Blender writes what an empty holds many of.
