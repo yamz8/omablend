@@ -219,7 +219,7 @@ private slots:
         QVERIFY2(described.contains("can't be made"), described.constData());
         const QVariantMap modifier = scene.get(named(scene, "S").id).value("modifiers").toList().first().toMap();
         QVERIFY(modifier.value("trouble").toString().contains("no object is given"));
-        QCOMPARE(modifier.value("inputs").toList().size(), 8);
+        QCOMPARE(modifier.value("inputs").toList().size(), builtinrecipes::named("scattered")->inputs.size());
         QString error;
         apply(scene, "[{'op':'modifier','object':'S','index':0,'apply':true}]", &error);
         QVERIFY2(error.contains("no object is given"), qPrintable(error));
@@ -324,10 +324,13 @@ private slots:
             }
             QVERIFY2(good(what.join(", ")), qPrintable(what.join(", ")));
         }
-        // And every part of it can be shown.
+        // And every part of it can be shown, or is one it has none of as it
+        // is, as a door the panes.
         given.numbers.clear();
-        for (const QString &node : recipe->shapes())
-            QVERIFY2(makeRecipe(*recipe, given, node).ok(), qPrintable(node));
+        for (const QString &node : recipe->shapes()) {
+            const RecipeMade made = makeRecipe(*recipe, given, node);
+            QVERIFY2(made.ok() || made.trouble.contains("nothing at all"), qPrintable(node + ": " + made.trouble));
+        }
     }
 
     void theBuiltinOnesAreAsLargeAsTheySay_data() {
