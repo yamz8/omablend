@@ -226,12 +226,14 @@ Draping::Draping(const Cloth &cloth, const std::vector<std::vector<Vec>> &surfac
             surfaceOfTriangle.push_back(which);
             shut.push_back(closed);
         }
-        // Edges and corners that a cloth's own points could straddle.
+        // Edges and corners that a cloth's own points could straddle. A thread from one side
+        // of a crease to the other dips under it by more the longer it is and the sharper the crease.
+        const double dips = std::min(1.0, 0.5 * reach / (0.7 * spacing)), crease = how ? std::max(0.966, 1 - 2 * dips * dips) : 0.966;
         for (size_t i = size_t(first); i < surface.size(); ++i)
             for (int e = 0; e < 3; ++e) {
                 const Triangle &t = surface[i];
                 // One that bends may have an edge where it was flat.
-                if (t.next[e] < 0 || (t.next[e] > int(i) && (t.bend[e] < 0.966 || (how && how->bends))))
+                if (t.next[e] < 0 || (t.next[e] > int(i) && (t.bend[e] < crease || (how && how->bends))))
                     edges.push_back({t.corner[e], t.corner[(e + 1) % 3], closed ? unit(t.normal + surface[size_t(t.next[e])].normal, t.normal) : Vec{}, t.normal, int(i), e});
             }
         for (const auto &corner : corners)
@@ -588,10 +590,14 @@ void Draping::step(double h) {
     }
     // To and fro, so that a pull goes as far both ways, the slants once. The same every step:
     // one way in each step by turns would leave it trembling.
-    for (const Thread &t : threads)
-        hold(t);
-    for (size_t i = m_cloth.threads.size(); i-- > 0;)
-        hold(threads[i]);
+    // Wind pulls at light cloth many times harder than its weight does, and what
+    // moves pushes it: then a pull must go farther in one step.
+    for (int again = 0; again < (how ? 4 : 1); ++again) {
+        for (const Thread &t : threads)
+            hold(t);
+        for (size_t i = m_cloth.threads.size(); i-- > 0;)
+            hold(threads[i]);
+    }
     for (const Fold &fold : folds) {
         Vec &a = x[size_t(fold.point[0])], &b = x[size_t(fold.point[1])], &c = x[size_t(fold.point[2])], &d = x[size_t(fold.point[3])];
         const Vec bent = a * fold.part[0] + b * fold.part[1] + c * fold.part[2] + d * fold.part[3];

@@ -1027,6 +1027,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applySimulate(run, ids, op, outcome, error);
     if (name == "drape")
         return applyDrape(run, ids, op, outcome, error);
+    if (name == "cloth")
+        return applyCloth(run, ids, op, outcome, error);
     if (name == "clearAnimation")
         return applyClear(run, ids, op, outcome, error);
     *error = "there is no operation " + quoted(name);
@@ -1036,7 +1038,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // How many objects the operation changed beyond those it names, for sharing
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
-    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape"};
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape", "cloth"};
     static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);

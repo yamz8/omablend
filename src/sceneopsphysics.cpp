@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QQuaternion>
+#include <QRegularExpression>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,10 +15,12 @@
 #include "physics.h"
 #include "picking.h"
 #include "sceneops.h"
+#include "shapekeys.h"
 #include "shownscene.h"
 
 // The operations that let things fall (see physics.h): simulate, whose result is
-// ordinary keys, and drape, whose result is the cloth's own mesh.
+// ordinary keys, drape, whose result is the cloth's own mesh, and cloth, whose
+// result is a shape of it for every frame (see shapekeys.h) with keys on each.
 
 using namespace sceneops;
 
@@ -374,6 +377,143 @@ QVector<int> othersSeen(const QVector<SceneObject> &shown, const QSet<int> &with
     return ids;
 }
 
+// A mesh as cloth, cut finer where it is too coarse to fold.
+struct Made {
+    PolyMesh mesh;
+    physics::Cloth cloth; // In the scene's space.
+    QMatrix4x4 back;      // From there to the mesh's own.
+    float size = 0;       // Its longest side.
+};
+
+QString text(const QVector3D &p) { return QString("[%1, %2, %3]").arg(p.x()).arg(p.y()).arg(p.z()); }
+
+bool makeCloth(const SceneObject &object, const QJsonObject &op, int detailAtFirst, Made *made, QString *error) {
+    if (!object.hasMesh()) {
+        *error = QString("%1 is %2, and only a mesh can be cloth").arg(nameOf(object), kindOf(object));
+        return false;
+    }
+    const Fabric *fabric = &fabrics[0];
+    if (op.contains("made")) {
+        const QString name = op.value("made").toString();
+        const auto found = std::find_if(fabrics.begin(), fabrics.end(), [&](const Fabric &one) { return name == QLatin1String(one.name); });
+        if (found == fabrics.end()) {
+            *error = QString("made: %1 is none of %2%3").arg(quoted(name), namesOf(fabrics).join(", "), didYouMean(name, namesOf(fabrics)));
+            return false;
+        }
+        fabric = &*found;
+    }
+    if (std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type != Modifier::Subdivision && one.type != Modifier::Solidify; })) {
+        *error = QString("%1 has modifiers, which would change the shape it comes to: apply them first (a subdivision and a solidify may stay)").arg(nameOf(object));
+        return false;
+    }
+    const QMatrix4x4 place = objectTransform(object);
+    bool turnsBack = false;
+    made->back = place.inverted(&turnsBack);
+    if (!turnsBack) {
+        *error = QString("%1 has a scale of 0").arg(nameOf(object));
+        return false;
+    }
+    PolyMesh &mesh = made->mesh;
+    mesh = object.mesh;
+    const auto longest = [&] {
+        float most = 0;
+        for (const Face face : mesh.faces)
+            for (qsizetype c = 0; c < face.size(); ++c)
+                most = std::max(most, (place.map(mesh.vertices[face[c]]) - place.map(mesh.vertices[face[(c + 1) % face.size()]])).length());
+        return most;
+    };
+    QVector3D low(1e30f, 1e30f, 1e30f), high = -low;
+    for (const QVector3D &p : std::as_const(mesh.vertices))
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = std::min(low[axis], place.map(p)[axis]);
+            high[axis] = std::max(high[axis], place.map(p)[axis]);
+        }
+    const QVector3D box = high - low;
+    const float size = made->size = std::max({box.x(), box.y(), box.z()});
+    // Cloth folds only where it has points.
+    const int detail = op.value("detail").toInt(detailAtFirst);
+    constexpr int mostPoints = 60000;
+    while (longest() > 1.5f * size / float(detail) && mesh.vertices.size() * 4 < mostPoints) {
+        QSet<int> faces;
+        for (int f = 0; f < int(mesh.faces.size()); ++f)
+            faces.insert(f);
+        mesh = subdivideFaces(mesh, faces);
+    }
+    if (mesh.vertices.size() > mostPoints) {
+        *error = QString("%1 has %2 points, and cloth can have %3").arg(nameOf(object)).arg(mesh.vertices.size()).arg(mostPoints);
+        return false;
+    }
+    physics::Cloth &cloth = made->cloth;
+    for (const QVector3D &p : std::as_const(mesh.vertices))
+        cloth.points.push_back(toVec(place.map(p)));
+    QSet<MeshEdge> edges;
+    for (int f = 0; f < int(mesh.faces.size()); ++f) {
+        const Face face = mesh.faces.at(f);
+        for (const std::array<int, 3> &t : faceTriangles(mesh, f))
+            cloth.triangles.push_back(t);
+        const int count = int(face.size());
+        for (int c = 0; c < count; ++c) {
+            const int a = face[c], b = face[(c + 1) % count];
+            if (a != b && !edges.contains(makeEdge(a, b))) {
+                edges.insert(makeEdge(a, b));
+                cloth.threads.push_back({a, b});
+            }
+            // Every corner to the next but one holds the face as it is.
+            if (count > 3 && (count > 4 || c < 2))
+                cloth.slants.push_back({a, face[(c + 2) % count]});
+        }
+    }
+    const auto pinned = [&](int point) {
+        if (std::find(cloth.pinned.begin(), cloth.pinned.end(), point) == cloth.pinned.end())
+            cloth.pinned.push_back(point);
+    };
+    for (const QJsonValue &pin : op.value("pins").toArray()) {
+        if (const QJsonArray ends = pin.toArray(); ends.size() == 2) {
+            const physics::Vec from = toVec(vec(ends[0])), way = toVec(vec(ends[1])) - from;
+            const double near = 0.3 * double(longest());
+            const size_t had = cloth.pinned.size();
+            for (size_t i = 0; i < cloth.points.size(); ++i) {
+                const physics::Vec d = cloth.points[i] - from;
+                const double along = dot(way, way) > 0 ? std::clamp(dot(d, way) / dot(way, way), 0.0, 1.0) : 0;
+                if (length(d - way * along) <= near)
+                    pinned(int(i));
+            }
+            if (cloth.pinned.size() == had) {
+                *error = QString("pins: no point of %1 lies on the line from %2 to %3").arg(nameOf(object), text(vec(ends[0])), text(vec(ends[1])));
+                return false;
+            }
+            continue;
+        }
+        if (pin.isDouble() && pin.toInt() >= object.mesh.vertices.size()) {
+            *error = QString("pins: %1 has points 0 to %2, not %3").arg(nameOf(object)).arg(object.mesh.vertices.size() - 1).arg(pin.toInt());
+            return false;
+        }
+        const physics::Vec wanted = toVec(pin.isDouble() ? place.map(object.mesh.vertices[pin.toInt()]) : vec(pin));
+        const auto nearest = std::min_element(cloth.points.begin(), cloth.points.end(),
+                                              [&](const physics::Vec &a, const physics::Vec &b) { return length(a - wanted) < length(b - wanted); });
+        pinned(int(nearest - cloth.points.begin()));
+    }
+    cloth.thickness = op.value("thickness").toDouble(0.005 * double(size));
+    cloth.weight = fabric->weight, cloth.stiffness = fabric->stiffness, cloth.friction = fabric->friction;
+    return true;
+}
+
+// What it falls on: those named, or every other mesh seen.
+bool whatItHits(const Run &run, int id, const QVector<SceneObject> &shown, const QJsonObject &op, QVector<int> *over, QString *error) {
+    if (op.contains("over")) {
+        if (!run.resolveAll(op.value("over").toArray(), "over", over, error))
+            return false;
+        for (int one : std::as_const(*over))
+            if (one == id || !run.object(one).hasMesh()) {
+                *error = QString("over: %1 is %2").arg(nameOf(run.object(one)), one == id ? "the cloth itself" : kindOf(run.object(one)) + ", which has no surface to lie on");
+                return false;
+            }
+    } else {
+        *over = othersSeen(shown, {id});
+    }
+    return true;
+}
+
 } // namespace
 
 namespace sceneops {
@@ -408,10 +548,11 @@ QString speedProblem(const QJsonValue &value) {
 QString pinsProblem(const QJsonValue &value) {
     const QJsonArray list = value.toArray();
     if (!list.isEmpty() && std::all_of(list.begin(), list.end(), [](const QJsonValue &one) {
-            return vec3(one) || (one.isDouble() && one.toDouble() >= 0 && one.toDouble() == std::floor(one.toDouble()));
+            const QJsonArray ends = one.toArray();
+            return vec3(one) || (ends.size() == 2 && vec3(ends[0]) && vec3(ends[1])) || (one.isDouble() && one.toDouble() >= 0 && one.toDouble() == std::floor(one.toDouble()));
         }))
         return {};
-    return "a list of points by their numbers, or of places [x, y, z] in the scene, each holding the point nearest to it";
+    return "a list of points by their numbers, of places [x, y, z] in the scene, each holding the point nearest to it, or of lines [[x, y, z], [x, y, z]], each holding every point along it";
 }
 
 bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, Outcome *outcome, QString *error) {
@@ -674,118 +815,26 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
 bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const int frame = op.value("frame").toInt(run.first());
-    const Fabric *fabric = &fabrics[0];
-    if (op.contains("made")) {
-        const QString name = op.value("made").toString();
-        const auto found = std::find_if(fabrics.begin(), fabrics.end(), [&](const Fabric &one) { return name == QLatin1String(one.name); });
-        if (found == fabrics.end()) {
-            *error = QString("made: %1 is none of %2%3").arg(quoted(name), namesOf(fabrics).join(", "), didYouMean(name, namesOf(fabrics)));
-            return false;
-        }
-        fabric = &*found;
-    }
     QJsonArray all, words;
     // One after another, each over those before.
     for (int id : ids) {
         const QVector<SceneObject> shown = shownScene(run.stored(), frame);
         const SceneObject &object = shown[run.rowOf(id)];
-        if (!object.hasMesh()) {
-            *error = QString("%1 is %2, and only a mesh can be cloth").arg(nameOf(object), kindOf(object));
-            return false;
-        }
-        if (std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type != Modifier::Subdivision && one.type != Modifier::Solidify; })) {
-            *error = QString("%1 has modifiers, which would change the shape it comes to: apply them first (a subdivision and a solidify may stay)").arg(nameOf(object));
-            return false;
-        }
-        const QMatrix4x4 place = objectTransform(object);
-        bool turnsBack = false;
-        const QMatrix4x4 back = place.inverted(&turnsBack);
-        if (!turnsBack) {
-            *error = QString("%1 has a scale of 0").arg(nameOf(object));
-            return false;
-        }
-        PolyMesh mesh = object.mesh;
-        const auto longest = [&] {
-            float most = 0;
-            for (const Face face : mesh.faces)
-                for (qsizetype c = 0; c < face.size(); ++c)
-                    most = std::max(most, (place.map(mesh.vertices[face[c]]) - place.map(mesh.vertices[face[(c + 1) % face.size()]])).length());
-            return most;
-        };
-        QVector3D low(1e30f, 1e30f, 1e30f), high = -low;
-        for (const QVector3D &p : std::as_const(mesh.vertices))
-            for (int axis = 0; axis < 3; ++axis) {
-                low[axis] = std::min(low[axis], place.map(p)[axis]);
-                high[axis] = std::max(high[axis], place.map(p)[axis]);
-            }
-        const QVector3D box = high - low;
-        const float size = std::max({box.x(), box.y(), box.z()});
-        // Cloth folds only where it has points.
-        const int detail = op.value("detail").toInt(60);
-        constexpr int mostPoints = 60000;
-        while (longest() > 1.5f * size / float(detail) && mesh.vertices.size() * 4 < mostPoints) {
-            QSet<int> faces;
-            for (int f = 0; f < int(mesh.faces.size()); ++f)
-                faces.insert(f);
-            mesh = subdivideFaces(mesh, faces);
-        }
-        if (mesh.vertices.size() > mostPoints) {
-            *error = QString("%1 has %2 points, and cloth can have %3").arg(nameOf(object)).arg(mesh.vertices.size()).arg(mostPoints);
-            return false;
-        }
-        physics::Cloth cloth;
-        for (const QVector3D &p : std::as_const(mesh.vertices))
-            cloth.points.push_back(toVec(place.map(p)));
-        QSet<MeshEdge> edges;
-        for (int f = 0; f < int(mesh.faces.size()); ++f) {
-            const Face face = mesh.faces.at(f);
-            for (const std::array<int, 3> &t : faceTriangles(mesh, f))
-                cloth.triangles.push_back(t);
-            const int count = int(face.size());
-            for (int c = 0; c < count; ++c) {
-                const int a = face[c], b = face[(c + 1) % count];
-                if (a != b && !edges.contains(makeEdge(a, b))) {
-                    edges.insert(makeEdge(a, b));
-                    cloth.threads.push_back({a, b});
-                }
-                // Every corner to the next but one holds the face as it is.
-                if (count > 3 && (count > 4 || c < 2))
-                    cloth.slants.push_back({a, face[(c + 2) % count]});
-            }
-        }
-        for (const QJsonValue &pin : op.value("pins").toArray()) {
-            if (pin.isDouble() && pin.toInt() >= object.mesh.vertices.size()) {
-                *error = QString("pins: %1 has points 0 to %2, not %3").arg(nameOf(object)).arg(object.mesh.vertices.size() - 1).arg(pin.toInt());
-                return false;
-            }
-            const physics::Vec wanted = toVec(pin.isDouble() ? place.map(object.mesh.vertices[pin.toInt()]) : vec(pin));
-            const auto nearest = std::min_element(cloth.points.begin(), cloth.points.end(),
-                                                  [&](const physics::Vec &a, const physics::Vec &b) { return length(a - wanted) < length(b - wanted); });
-            cloth.pinned.push_back(int(nearest - cloth.points.begin()));
-        }
-        cloth.thickness = op.value("thickness").toDouble(0.005 * double(size));
-        cloth.weight = fabric->weight, cloth.stiffness = fabric->stiffness, cloth.friction = fabric->friction;
+        Made made;
         QVector<int> over;
-        if (op.contains("over")) {
-            if (!run.resolveAll(op.value("over").toArray(), "over", &over, error))
-                return false;
-            for (int one : std::as_const(over))
-                if (one == id || !run.object(one).hasMesh()) {
-                    *error = QString("over: %1 is %2").arg(nameOf(run.object(one)), one == id ? "the cloth itself" : kindOf(run.object(one)) + ", which has no surface to lie on");
-                    return false;
-                }
-        } else {
-            over = othersSeen(shown, {id});
-        }
+        if (!makeCloth(object, op, 60, &made, error) || !whatItHits(run, id, shown, op, &over, error))
+            return false;
+        PolyMesh &mesh = made.mesh;
+        const float size = made.size;
         std::vector<std::vector<physics::Vec>> surfaces;
         for (int one : std::as_const(over))
             surfaces.push_back(surfaceOf(shown[run.rowOf(one)], objectTransform(shown[run.rowOf(one)])));
-        const physics::Settled settled = physics::settle(cloth, surfaces, {0, -9.81, 0}, 12);
+        const physics::Settled settled = physics::settle(made.cloth, surfaces, {0, -9.81, 0}, 12);
         float bottom = 1e30f, top = -1e30f;
         for (int i = 0; i < mesh.vertices.size(); ++i) {
             const QVector3D p = fromVec(settled.points[size_t(i)]);
             bottom = std::min(bottom, p.y()), top = std::max(top, p.y());
-            mesh.vertices[i] = back.map(p);
+            mesh.vertices[i] = made.back.map(p);
         }
         mesh.makePlain();
         // Folds are round, however sharp they look at this many points.
@@ -817,6 +866,163 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             words << QString("it goes through itself in %1 places").arg(settled.crossed);
     }
     outcome->extra.insert("draped", all);
+    outcome->extra.insert("said", words);
+    outcome->ids = ids;
+    return true;
+}
+
+// The shapes cloth leaves, one a frame.
+const QString flowName("cloth %1");
+bool isFlowName(const QString &name) {
+    static const QRegularExpression made("^cloth \\d+$");
+    return made.match(name).hasMatch();
+}
+
+bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
+    Backend &backend = run.backend;
+    const Timing timing = backend.timing();
+    const int from = op.value("from").toInt(timing.first), to = op.value("to").toInt(std::max(timing.last, from + 1));
+    if (to <= from) {
+        *error = QString("to (%1) must be after from (%2)").arg(to).arg(from);
+        return false;
+    }
+    if (to - from >= maxShapeKeys) {
+        *error = QString("%1 frames are more than a mesh can hold shapes for: %2").arg(to - from).arg(maxShapeKeys - 1);
+        return false;
+    }
+    QJsonArray all, words;
+    for (int id : ids) {
+        // What it did before goes, so that doing it again begins where it began.
+        backend.editRigs({id}, [](SceneObject &one) {
+            for (const QString &name : one.rig.shapes.keys())
+                if (isFlowName(name))
+                    one.rig.shapes.remove(name);
+            one.tracks.removeIf([](const Track &track) { return track.channel == Channel::Shape && isFlowName(track.number); });
+            one.mesh.shapes.removeIf([](const ShapeKey &shape) { return isFlowName(shape.name); });
+            return true;
+        });
+        const QVector<SceneObject> stored = run.stored(), shown = shownScene(stored, from);
+        const int row = run.rowOf(id);
+        const SceneObject &object = shown[row];
+        if (!stored[row].mesh.shapes.isEmpty()) {
+            *error = QString("%1 has shapes of its own (%2), and cloth takes one for every frame: remove them first").arg(nameOf(object), stored[row].mesh.shapes.first().name);
+            return false;
+        }
+        Made made;
+        QVector<int> over;
+        if (!makeCloth(object, op, 40, &made, error) || !whatItHits(run, id, shown, op, &over, error))
+            return false;
+        int holder = id;
+        if (op.contains("pinnedTo")) {
+            if ((holder = run.resolve(op.value("pinnedTo"), "pinnedTo", error)) < 0)
+                return false;
+            if (made.cloth.pinned.empty()) {
+                *error = "pinnedTo says what the pins go with: say which points with pins";
+                return false;
+            }
+        }
+        const QMatrix4x4 held = objectTransform(shown[run.rowOf(holder)]).inverted();
+        const QVector<bool> animated = animatedRows(stored);
+        std::vector<std::vector<physics::Vec>> surfaces;
+        physics::Flow flow;
+        const QVector<SceneObject> later[2]{shownScene(stored, (from + to) / 2), shownScene(stored, to)};
+        for (int one : std::as_const(over)) {
+            const int other = run.rowOf(one);
+            surfaces.push_back(surfaceOf(shown[other], objectTransform(shown[other])));
+            for (const QVector<SceneObject> &then : later)
+                flow.bends = flow.bends || (animated[other] && evaluatedMesh(then[other]).vertices != evaluatedMesh(shown[other]).vertices);
+        }
+        const QVector3D wind = vec(op.value("wind"));
+        flow.frames = to - from;
+        flow.frameSeconds = 1.0 / timing.fps;
+        flow.before = op.value("before").toDouble() / timing.fps;
+        flow.wind = toVec(wind);
+        flow.gust = op.value("gust").toDouble(0.5);
+        QMatrix4x4 back = made.back;
+        QString trouble;
+        flow.at = [&](int frame, std::vector<std::vector<physics::Vec>> *next, std::vector<physics::Vec> *pinned) {
+            const QVector<SceneObject> now = shownScene(stored, from + frame);
+            for (size_t i = 0; i < surfaces.size(); ++i) {
+                const int other = run.rowOf(over[int(i)]);
+                if (!animated[other])
+                    continue;
+                std::vector<physics::Vec> moved = surfaceOf(now[other], objectTransform(now[other]));
+                if (moved.size() != surfaces[i].size())
+                    trouble = QString("%1 has other faces at frame %2 than at %3, so the cloth can't follow it: leave it out of over").arg(nameOf(now[other])).arg(from + frame).arg(from);
+                else
+                    surfaces[i] = std::move(moved);
+            }
+            *next = surfaces;
+            const QMatrix4x4 went = objectTransform(now[run.rowOf(holder)]) * held;
+            for (int point : made.cloth.pinned)
+                pinned->push_back(toVec(went.map(fromVec(made.cloth.points[size_t(point)]))));
+            back = objectTransform(now[row]).inverted();
+        };
+        PolyMesh &mesh = made.mesh;
+        mesh.makePlain();
+        QVector<Track> tracks;
+        QVector3D low(1e30f, 1e30f, 1e30f), high = -low;
+        flow.done = [&](int frame, const std::vector<physics::Vec> &points) {
+            QVector<QVector3D> moves(mesh.vertices.size());
+            for (int i = 0; i < mesh.vertices.size(); ++i) {
+                const QVector3D p = fromVec(points[size_t(i)]);
+                for (int axis = 0; axis < 3; ++axis)
+                    low[axis] = std::min(low[axis], p[axis]), high[axis] = std::max(high[axis], p[axis]);
+                moves[i] = back.map(p) - mesh.vertices[i];
+            }
+            if (frame > 0 || flow.before > 0) {
+                const int at = from + frame;
+                const QString name = flowName.arg(at);
+                mesh.shapes << shapeKeyOf(name, moves);
+                Track track;
+                track.channel = Channel::Shape, track.number = name;
+                if (frame > 0)
+                    track.keys << Key{at - 1, {}, Ease::Linear};
+                track.keys << Key{at, {1, 0, 0}, Ease::Linear};
+                if (at < to)
+                    track.keys << Key{at + 1, {}, Ease::Linear};
+                tracks << track;
+            }
+            return trouble.isEmpty();
+        };
+        const physics::Flowed flowed = physics::flow(made.cloth, surfaces, {0, -9.81, 0}, flow);
+        if (!trouble.isEmpty()) {
+            *error = trouble;
+            return false;
+        }
+        if (object.material.shading == Shading::Auto)
+            backend.setShading({id}, shadingName(Shading::Smooth));
+        if (!backend.setMesh(id, mesh)) {
+            *error = QString("%1 came to shapes that can't be kept").arg(nameOf(object));
+            return false;
+        }
+        backend.editRigs({id}, [&](SceneObject &one) {
+            one.tracks << tracks;
+            return true;
+        });
+        QJsonObject said{{"object", object.name}, {"points", int(mesh.vertices.size())}, {"pinned", int(made.cloth.pinned.size())},
+                         {"first", from}, {"last", to}, {"speedAtEnd", rounded(flowed.fastest)},
+                         {"min", QJsonArray{rounded(double(low.x())), rounded(double(low.y())), rounded(double(low.z()))}},
+                         {"max", QJsonArray{rounded(double(high.x())), rounded(double(high.y())), rounded(double(high.z()))}}};
+        words << QString("%1 moves as cloth over frames %2-%3: %4 points, %5 pinned, within %6 to %7").arg(object.name).arg(from).arg(to).arg(mesh.vertices.size())
+                     .arg(made.cloth.pinned.size()).arg(text(low), text(high));
+        if (flowed.stretched > 0.05) {
+            said.insert("stretched", rounded(flowed.stretched));
+            words << QString("it is stretched by up to %1 %: what pulls it goes fast or far").arg(rounded(100 * flowed.stretched));
+        }
+        if (flowed.through > 0) {
+            said.insert("throughOthers", QJsonObject{{"threads", flowed.through}, {"frame", flowed.throughAt}});
+            words << QString("it goes through what it hits, worst at frame %1 in %2 places: look there; begin with it clear of everything, or give a higher detail or thickness").arg(flowed.throughAt).arg(flowed.through);
+        }
+        if (flowed.crossed > 0) {
+            said.insert("throughItself", QJsonObject{{"threads", flowed.crossed}, {"frame", flowed.crossedAt}});
+            words << QString("it goes through itself, worst at frame %1 in %2 places").arg(flowed.crossedAt).arg(flowed.crossed);
+        }
+        if (low.y() < -100 * made.size)
+            words << QString("nothing stopped %1: put it over something, or pin it").arg(object.name);
+        all << said;
+    }
+    outcome->extra.insert("cloth", all);
     outcome->extra.insert("said", words);
     outcome->ids = ids;
     return true;

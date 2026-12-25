@@ -70,8 +70,8 @@ is one text file written whole.
   remeshing, with brushes in the window, bevels and walls as modifiers (here), knife, bridge, brushes that
   make faces as they go.
 - **Motion:** a graph of the keys' curves, bones, skinning, limbs that reach, shape keys, rigid
-  bodies and cloth that comes to rest (here), constraints, cloth that moves, hair
-  and particles.
+  bodies, cloth that comes to rest and cloth that moves, with wind (here),
+  constraints, hair and particles.
 - **Exchange:** textures from and to glTF, FBX import, and USD export and import with lights,
   cameras and keys (here); skins from USD, `.blend` through an installed Blender.
 

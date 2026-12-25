@@ -44,6 +44,16 @@ const SceneObject &named(const QVector<SceneObject> &objects, const QString &nam
     qFatal("No object named %s", qPrintable(name));
 }
 QJsonObject simulated(const QJsonArray &results) { return results.last().toObject().value("simulated").toObject(); }
+QJsonObject flowed(const QJsonArray &results) { return results.last().toObject().value("cloth").toArray().first().toObject(); }
+// Where the object's points are in the scene at a frame.
+QVector<QVector3D> pointsAt(const Backend &backend, const QString &name, int frame) {
+    const SceneObject object = named(shownScene(backend.storedObjects(), frame), name);
+    const QMatrix4x4 place = objectTransform(object);
+    QVector<QVector3D> points;
+    for (const QVector3D &p : evaluatedMesh(object).vertices)
+        points << place.map(p);
+    return points;
+}
 QJsonObject draped(const QJsonArray &results) { return results.last().toObject().value("draped").toArray().first().toObject(); }
 
 // A square of floor, tipped about z.
@@ -451,6 +461,99 @@ private slots:
         for (const QVector3D &p : flag.mesh.vertices)
             low = std::min(low, place.map(p).y());
         QVERIFY2(low > 0.95f && low < 1.3f, qPrintable(QString::number(low)));
+    }
+
+    // A ball goes through a hanging curtain: it is pushed aside, stays out of the
+    // ball at every frame, and hangs again after.
+    void aCurtainGivesWay() {
+        Backend backend;
+        const char *cloth = "[{'op': 'cloth', 'object': 'Curtain', 'detail': 20, 'pins': [[[0, 2, -0.5], [0, 2, 0.5]]]}]";
+        apply(backend, R"([{'op': 'scene', 'first': 1, 'last': 72}, {'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [-1, 1.3, 0], 'scale': 0.5},
+            {'op': 'key', 'object': 'Ball', 'channel': 'position', 'frame': 1, 'value': [-1, 1.3, 0]},
+            {'op': 'key', 'object': 'Ball', 'channel': 'position', 'frame': 40, 'value': [1.5, 1.3, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Curtain', 'position': [0, 1.5, 0], 'rotation': [90, 90, 0]}])");
+        const QJsonObject said = flowed(apply(backend, cloth));
+        QVERIFY2(!said.isEmpty() && !said.contains("throughOthers") && !said.contains("stretched"), QJsonDocument(said).toJson().constData());
+        const QVector<QVector3D> first = pointsAt(backend, "Curtain", 1);
+        float pushed = 0;
+        for (int frame = 1; frame <= 72; ++frame) {
+            const QVector<QVector3D> now = pointsAt(backend, "Curtain", frame);
+            const QVector3D ball = named(shownScene(backend.storedObjects(), frame), "Ball").position;
+            QCOMPARE(now.size(), first.size());
+            for (int i = 0; i < now.size(); ++i) {
+                // The ball's flat faces lie a little inside its radius.
+                QVERIFY2((now[i] - ball).length() > 0.247f, qPrintable(QString("point %1 at frame %2").arg(i).arg(frame)));
+                if (first[i].y() > 1.999f)
+                    QVERIFY((now[i] - first[i]).length() < 1e-4f);
+                pushed = std::max(pushed, now[i].x());
+            }
+        }
+        QVERIFY(pushed > 0.3f);
+        for (const QVector3D &p : pointsAt(backend, "Curtain", 72))
+            QVERIFY(std::abs(p.x()) < 0.35f);
+        // Doing it again begins with the cloth as it was, and gives the very same.
+        const PolyMesh once = named(backend.storedObjects(), "Curtain").mesh;
+        QCOMPARE(once.shapes.size(), 71);
+        apply(backend, cloth);
+        QVERIFY(named(backend.storedObjects(), "Curtain").mesh == once);
+        QCOMPARE(named(backend.storedObjects(), "Curtain").tracks.size(), 71);
+    }
+
+    void windCarriesAFlag() {
+        const auto far = [](const char *wind) {
+            Backend backend;
+            apply(backend, QByteArray(R"([{'op': 'scene', 'first': 1, 'last': 48}, {'op': 'add', 'kind': 'plane', 'name': 'Flag', 'position': [0.5, 2, 0], 'rotation': [90, 0, 0]},
+                {'op': 'cloth', 'object': 'Flag', 'detail': 14, 'pins': [[[0, 1.5, 0], [0, 2.5, 0]]], 'before': 48, 'gust': 0.3, 'wind': )").append(wind).append("}]").constData());
+            QVector3D middle;
+            const QVector<QVector3D> points = pointsAt(backend, "Flag", 48);
+            for (const QVector3D &p : points)
+                middle += p / float(points.size());
+            return middle;
+        };
+        const QVector3D still = far("[0, 0, 0]"), blown = far("[9, 0, 0]"), aside = far("[0, 0, 9]");
+        QVERIFY2(blown.x() > still.x() + 0.1f && blown.y() > still.y() + 0.1f, qPrintable(QString("%1 %2, %3 %4").arg(still.x()).arg(still.y()).arg(blown.x()).arg(blown.y())));
+        QVERIFY(aside.z() > 0.2f);
+    }
+
+    // A cape goes with the bone it hangs from, and stays out of the body the bones bend.
+    void aCapeGoesWithABone() {
+        Backend backend;
+        QString why;
+        const QJsonArray results = apply(backend, R"([{'op': 'scene', 'first': 1, 'last': 36},
+            {'op': 'add', 'kind': 'bone', 'name': 'Hip', 'position': [0, 0, 0], 'length': 1},
+            {'op': 'add', 'kind': 'bone', 'name': 'Chest', 'position': [0, 1, 0], 'length': 1, 'parent': 'Hip'},
+            {'op': 'key', 'object': 'Chest', 'channel': 'rotation', 'frame': 6, 'value': [0, 0, 0]},
+            {'op': 'key', 'object': 'Chest', 'channel': 'rotation', 'frame': 24, 'value': [0, 0, -50]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Cape', 'position': [-0.3, 1.4, 0], 'rotation': [90, 90, 0]},
+            {'op': 'cloth', 'object': 'Cape', 'detail': 12, 'pins': [[[-0.3, 1.9, -0.5], [-0.3, 1.9, 0.5]]], 'pinnedTo': 'Chest'}])", &why);
+        QVERIFY2(!results.isEmpty(), qPrintable(why));
+        const QVector<QVector3D> first = pointsAt(backend, "Cape", 1), last = pointsAt(backend, "Cape", 36);
+        const QVector<SceneObject> began = shownScene(backend.storedObjects(), 1), ended = shownScene(backend.storedObjects(), 36);
+        const QMatrix4x4 went = objectTransform(named(ended, "Chest")) * objectTransform(named(began, "Chest")).inverted();
+        int held = 0;
+        for (int i = 0; i < first.size(); ++i)
+            if (first[i].y() > 1.899f) {
+                ++held;
+                QVERIFY((last[i] - went.map(first[i])).length() < 1e-3f);
+                QVERIFY((last[i] - first[i]).length() > 0.3f);
+            }
+        QVERIFY(held > 8);
+    }
+
+    void clothSaysWhatIsWrong() {
+        Backend backend;
+        apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Sheet'}, {'op': 'add', 'kind': 'sun', 'name': 'Sun'}]");
+        const auto why = [&](const char *ops) {
+            QString error;
+            apply(backend, ops, &error);
+            return error;
+        };
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sun'}]").contains("only a mesh"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'from': 9, 'to': 9}]").contains("after from"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'from': 1, 'to': 4000}]").contains("frames are more"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pinnedTo': 'Sun'}]").contains("with pins"));
+        QVERIFY(why("[{'op': 'cloth', 'object': 'Sheet', 'pins': [[[5, 5, 5], [6, 5, 5]]]}]").contains("no point of"));
+        QVERIFY(why("[{'op': 'shape', 'object': 'Sheet', 'name': 'Bulge'}, {'op': 'cloth', 'object': 'Sheet'}]").contains("shapes of its own"));
     }
 };
 
