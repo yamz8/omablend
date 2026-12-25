@@ -1,0 +1,59 @@
+{
+ "task": "crank",
+ "tier": "graded",
+ "frames": {
+  "from": 1,
+  "to": 97
+ },
+ "checks": [
+  {
+   "id": "pin",
+   "type": "measure",
+   "fn": "pin",
+   "weight": 3,
+   "says": "The pin goes round evenly, right at every frame."
+  },
+  {
+   "id": "connecting-rod",
+   "type": "measure",
+   "fn": "connecting_rod",
+   "weight": 4,
+   "says": "The rod joins pin and piston at every frame."
+  },
+  {
+   "id": "piston",
+   "type": "measure",
+   "fn": "piston",
+   "weight": 4,
+   "says": "The piston is where the rod puts it at every frame."
+  },
+  {
+   "id": "pushed",
+   "type": "measure",
+   "fn": "pushed",
+   "weight": 4,
+   "says": "The block waits, is pushed, and stays."
+  },
+  {
+   "id": "contact",
+   "type": "measure",
+   "fn": "contact",
+   "weight": 2,
+   "says": "Piston and block touch while pushing and never go into each other."
+  },
+  {
+   "id": "timing",
+   "type": "measure",
+   "fn": "timing",
+   "weight": 1,
+   "says": "Frames 1 to 97 at 24."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}

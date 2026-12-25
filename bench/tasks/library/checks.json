@@ -1,0 +1,141 @@
+{
+ "task": "library",
+ "tier": "graded",
+ "start": {
+  "file": "start.omablend",
+  "as": "library.omablend"
+ },
+ "subjects": {
+  "red": [
+   11,
+   25,
+   35,
+   37,
+   65,
+   93,
+   94,
+   104,
+   119,
+   153,
+   168,
+   174,
+   175,
+   187,
+   200,
+   231,
+   261,
+   271,
+   277,
+   284,
+   287,
+   290,
+   295,
+   309,
+   318,
+   320,
+   328,
+   337,
+   379,
+   389,
+   391,
+   399,
+   408,
+   423,
+   426,
+   429,
+   430,
+   435
+  ],
+  "shelf": [
+   38,
+   59,
+   79,
+   127,
+   144,
+   197,
+   218,
+   220,
+   223,
+   236,
+   316,
+   396,
+   399
+  ],
+  "lowered": [
+   64,
+   71,
+   76,
+   195,
+   211,
+   230,
+   233,
+   279,
+   280,
+   306,
+   325,
+   419,
+   425,
+   435
+  ],
+  "lamp": [
+   172,
+   302,
+   356
+  ],
+  "right top": [
+   250
+  ]
+ },
+ "checks": [
+  {
+   "id": "recoloured",
+   "type": "measure",
+   "fn": "recoloured",
+   "weight": 3,
+   "says": "The red books in the cases are blue."
+  },
+  {
+   "id": "shelf",
+   "type": "measure",
+   "fn": "shelf",
+   "weight": 4,
+   "says": "The shelf's books stand by height, side by side."
+  },
+  {
+   "id": "lowered",
+   "type": "measure",
+   "fn": "lowered",
+   "weight": 3,
+   "says": "The shelf and its books are 0.05 lower."
+  },
+  {
+   "id": "lamp",
+   "type": "measure",
+   "fn": "lamp",
+   "weight": 3,
+   "says": "The lamp stands on the middle of the right table."
+  },
+  {
+   "id": "lamp-whole",
+   "type": "measure",
+   "fn": "lamp_whole",
+   "weight": 1,
+   "says": "The lamp moved as one."
+  },
+  {
+   "id": "kept-look",
+   "type": "measure",
+   "fn": "kept_look",
+   "weight": 2,
+   "says": "What was moved kept its look."
+  },
+  {
+   "id": "rest",
+   "type": "measure",
+   "fn": "rest",
+   "weight": 0,
+   "says": "Everything else is as it was.",
+   "multiplies": true
+  }
+ ]
+}

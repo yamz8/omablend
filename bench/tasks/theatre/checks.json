@@ -1,0 +1,69 @@
+{
+ "task": "theatre",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "seats",
+   "type": "measure",
+   "fn": "seats",
+   "weight": 5,
+   "says": "Every seat in its place, facing the stage."
+  },
+  {
+   "id": "backs",
+   "type": "measure",
+   "fn": "backs",
+   "weight": 4,
+   "says": "Every back at the rear of its seat."
+  },
+  {
+   "id": "count",
+   "type": "measure",
+   "fn": "count",
+   "weight": 2,
+   "says": "The right number of seats and backs."
+  },
+  {
+   "id": "aisle",
+   "type": "measure",
+   "fn": "aisle",
+   "weight": 1,
+   "says": "The aisle is free."
+  },
+  {
+   "id": "tiers",
+   "type": "measure",
+   "fn": "tiers",
+   "weight": 3,
+   "says": "Thirteen tiers."
+  },
+  {
+   "id": "stage",
+   "type": "measure",
+   "fn": "stage",
+   "weight": 1,
+   "says": "The stage."
+  },
+  {
+   "id": "colours",
+   "type": "measure",
+   "fn": "colours",
+   "weight": 2,
+   "says": "Rows red and blue in turn."
+  },
+  {
+   "id": "view",
+   "type": "measure",
+   "fn": "view",
+   "weight": 2,
+   "says": "The camera in the aisle at row 14."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}

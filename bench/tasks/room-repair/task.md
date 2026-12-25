@@ -1,7 +1,7 @@
 # Room repair
 
 The scene `room.omablend` in your working folder is a furnished living and
-dining room, Y up, the floor at y = 0. Some things in it are wrong, in ways
+dining room, [[Y up|Z up]], the floor at [[y = 0|z = 0]]. Some things in it are wrong, in ways
 anyone would notice in a real room. Find them and put them right, and save the
 room over the same file.
 

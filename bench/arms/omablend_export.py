@@ -14,6 +14,7 @@ import math
 import os
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 AGREE = 0.002
 
@@ -205,8 +206,14 @@ def export(scene_path, frames, omablend):
             "render": {"width": render.get("width", 1920), "height": render.get("height", 1080)},
             "frames": {}, "meshes": [], "notes": []}
     known = {}
-    for f in sorted(set(frames or [first]) | {first}):
-        now = base if f == base.get("frame", first) else json.loads(run([omablend, "describe", scene_path, "--json", "--frame", str(f)]))
+    wanted = sorted(set(frames or [first]) | {first})
+
+    def described(f):
+        return base if f == base.get("frame", first) else json.loads(run([omablend, "describe", scene_path, "--json", "--frame", str(f)]))
+    with ThreadPoolExecutor(2) as pool:
+        poses = dict(zip(wanted, pool.map(described, wanted)))
+    for f in wanted:
+        now = poses[f]
         meshes = shared
         if meshes is None:
             meshes = export_meshes(omablend, posed(scene, now), now)

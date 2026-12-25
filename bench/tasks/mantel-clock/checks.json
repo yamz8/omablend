@@ -1,0 +1,76 @@
+{
+ "task": "mantel-clock",
+ "tier": "graded",
+ "checks": [
+  {
+   "id": "case",
+   "type": "measure",
+   "fn": "case",
+   "weight": 2,
+   "says": "The case on its four balls."
+  },
+  {
+   "id": "face",
+   "type": "measure",
+   "fn": "face",
+   "weight": 2,
+   "says": "The dial, the bezel and the glass."
+  },
+  {
+   "id": "marks",
+   "type": "measure",
+   "fn": "marks",
+   "weight": 2,
+   "says": "Twelve hour marks, four of them wider."
+  },
+  {
+   "id": "hand-shapes",
+   "type": "measure",
+   "fn": "hand_shapes",
+   "weight": 2,
+   "says": "The hands' measures, each from the axis outwards."
+  },
+  {
+   "id": "time-shown",
+   "type": "measure",
+   "fn": "time_shown",
+   "weight": 4,
+   "says": "Each hand's angle at 10:08:37."
+  },
+  {
+   "id": "layers",
+   "type": "measure",
+   "fn": "layers",
+   "weight": 2,
+   "says": "Marks, hands and glass in order, not touching."
+  },
+  {
+   "id": "looks-metal",
+   "type": "measure",
+   "fn": "looks_metal",
+   "weight": 2,
+   "says": "Brass balls and bezel."
+  },
+  {
+   "id": "looks-glass",
+   "type": "measure",
+   "fn": "looks_glass",
+   "weight": 2,
+   "says": "Clear glass."
+  },
+  {
+   "id": "looks-rest",
+   "type": "measure",
+   "fn": "looks_rest",
+   "weight": 2,
+   "says": "The other parts' colours."
+  },
+  {
+   "id": "tidy",
+   "type": "measure",
+   "fn": "tidy",
+   "weight": 1,
+   "says": "Nothing else is there."
+  }
+ ]
+}

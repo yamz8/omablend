@@ -4,7 +4,65 @@ One **run** is one agent, given one task on one tool surface, from a fresh
 start to the word DONE. A **comparison** is a set of runs over the same tasks
 on two surfaces with the same model and settings, summarised together.
 
+## Omablend against Blender
+
+The comparison that answers "is an agent better off with Omablend than with
+Blender?". Not run yet. Two arms: `tools` (below) and `blender`, whose agent
+gets the same task in Blender's axes, Blender 5.3 behind a wrapper that only
+runs it in the background, and no guide.
+
+1. **Lay it out.** The same model and settings for both arms:
+
+   ```sh
+   export OMABLEND=~/.local/bin/omablend
+   python3 bench/plan.py blender-1 --surfaces tools,blender --runs 5 --model <model id> \
+       --tasks spiral-stair,bracket,mantel-clock,crank,stacker,library,theatre,alcove
+   ```
+
+   makes `/tmp/omablend-bench/blender-1/` with 80 folders and prompts, and
+   `plan.md`, which lists them in the order to run and the command that records
+   each. `/tmp` does not survive a reboot: give `--root` a lasting folder
+   outside the repository for a comparison worth keeping.
+2. **Run each prompt** in a fresh agent of that model with nothing else in its
+   context: from a Claude Code session, one general-purpose subagent (Agent
+   tool) per prompt, whose whole prompt is "Read `<...>.prompt.txt` and do what
+   it says". No agent may be told of the comparison. Run at most two at a time,
+   one of each arm, so that both wait equally for the machine.
+   *Turn the installed `omablend` skill off first* (move
+   `~/.claude/skills/omablend` aside, or run on an account without it): its
+   description asks to be used for any 3D scene, which would lead a Blender
+   agent astray and give an Omablend agent its guide twice.
+3. **Record each** with the command in `plan.md`, putting the run's transcript
+   in place of TRANSCRIPT. A subagent's is
+   `~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl`. This
+   scores the scene and writes the wall time, tokens in (fresh, written to the
+   cache, read from it) and out, tool calls, failed ones, and the program's own
+   calls and failures.
+4. **Discard and repeat** a run cut off by a limit or an error of the service;
+   one whose `programCalls` is empty, or whose transcript shows the other
+   arm's program, used the wrong one. Keep and count a run that was merely bad:
+   one that saved nothing scores 0.
+5. **Summarise** with `summarise.py`, and compare **within each task**: the
+   difference of the two arms' means for each task, then the mean of those
+   differences and their spread.
+
+**How many runs.** 8 tasks × 2 arms × 5 runs = **80 runs**. If one run's score
+varies by about 10 points around its task's mean (`score sd` in the summary
+will say), 40 runs an arm show a difference of about 6 points in the mean
+score and not a smaller one; 3 runs each (48 in all) about 8. Time and tokens
+vary by a third or so from run to run, so 80 runs show a difference of about a
+fifth in those. Decide the number before looking at any result, and report
+all three (score, time, tokens), whichever way they point: an arm may win one
+and lose another. To say something about agents and not about one model, do it
+again with a second, weaker one.
+
+**What it can't say.** That an arm is better at anything the eight tasks don't
+ask for. README.md lists what could still favour one of them; name those beside
+any result.
+
 ## The two surfaces
+
+The rest of this file is about comparing two ways of using Omablend.
 
 - **baseline**: the agent writes the `.omablend` JSON itself, and may only
   `check` and `render` it, looking at the PNGs. Its guide is the skill as it
@@ -130,18 +188,20 @@ render` or `look` yourself from a shell without one, prefix `DISPLAY=:0`.
        --scene /tmp/omablend-bench/first/baseline-table-1/table.omablend \
        --seconds 412 --tool-calls 23 --output-tokens 18400 --model <model id>
    ```
+   (or `--transcript <file>` for the last line's figures and more)
    which scores the scene, checks it loads, counts the wrapper's log, and
    appends one line to
    `bench/results/<date>-<label>.jsonl`:
    ```json
    {"date": "2026-12-15", "label": "first", "surface": "baseline", "task": "table", "run": 1,
     "model": "...", "score": 88.2, "loads": true, "seconds": 412, "toolCalls": 23,
-    "outputTokens": 18400, "omablendCalls": {"check": 6, "render": 3},
+    "outputTokens": 18400, "inputTokens": 210, "cacheWrite": 61000, "cacheRead": 840000,
+    "toolFailures": 1, "programCalls": {"check": 6, "render": 3}, "programFailures": 0,
     "failed": ["clutter"], "error": null, "scene": "...",
     "commit": "abc1234", "note": null}
    ```
    A run that saved nothing, or saved a file that doesn't load, scores 0. A
-   run whose `omablendCalls` has a `refused ...` tried to leave its surface;
+   run whose `programCalls` (`omablendCalls` in older results) has a `refused ...` tried to leave its surface;
    note it, and if the refusal changed what the agent did, run it again. A run
    with no calls logged, or fewer than its transcript shows, used some other
    `omablend` (an installed one, on the `PATH`), which is an older version and

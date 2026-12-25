@@ -172,7 +172,7 @@ def point(v):
 
 def read_frame(scene, shapes, skipped):
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    objects, lights = [], []
+    objects, lights, seen = [], [], set()
     for inst in depsgraph.object_instances:
         ob = inst.object
         world = inst.matrix_world.copy()
@@ -201,8 +201,16 @@ def read_frame(scene, shapes, skipped):
             if made and mesh is not None:
                 ob.to_mesh_clear()
             continue
+        # A curve or a text is listed twice, as itself and as the mesh made of it.
+        shape, spot = shapes.add(mesh), tuple(round(c, 6) for row in world for c in row)
+        if ob.original.type != "MESH":
+            if (ob.original.name, shape, spot) in seen:
+                if made:
+                    ob.to_mesh_clear()
+                continue
+            seen.add((ob.original.name, shape, spot))
         slots = [s.material for s in ob.material_slots] or list(mesh.materials) or [None]
-        objects.append({"name": ob.name, "mesh": shapes.add(mesh), "matrix": rows(turned(world)),
+        objects.append({"name": ob.name, "mesh": shape, "matrix": rows(turned(world)),
                         "materials": [material(m) for m in slots]})
         if made:
             ob.to_mesh_clear()

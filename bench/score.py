@@ -322,6 +322,7 @@ class Context:
         self.tol = task.get("tolerance", TOL)
         self._parts = {}
         self._claimed, self._start, self._handle = {}, None, False
+        self.measures = None
 
     def start(self, frame):
         """The task's start scene through describe, read from bench/tasks/<id>/, never from the run's copy."""
@@ -1255,6 +1256,14 @@ def reader(task, scene, omablend=None, blender=None):
     return neutral.NeutralDescriber(os.path.abspath(scene), frames_needed(task), omablend or DEFAULT_OMABLEND, blender)
 
 
+def measure(c, ctx):
+    """A graded task's own check: a function of tasks/<id>/measure.py, giving a credit from 0 to 1 and what it measured."""
+    if ctx.measures is None:
+        import grading
+        ctx.measures = grading.load(ctx.task, ctx.describer)
+    return ctx.measures(c["fn"])
+
+
 def load_task(task_id):
     path = os.path.join(BENCH, "tasks", task_id, "checks.json")
     if not os.path.exists(path):
@@ -1282,10 +1291,10 @@ def score(task, describer):
         return 1 + max([depth_of(by_id[a], seen + (c["id"],)) for a in c.get("after", []) if a in by_id
                         and a not in seen] or [0])
     for c in sorted(task["checks"], key=lambda c: (c["type"] in MULTIPLIERS, depth_of(c))):
-        fn = CHECKS[c["type"]]
-        if c["type"] in MULTIPLIERS:
+        fn = CHECKS.get(c["type"])
+        if c["type"] in MULTIPLIERS or c.get("multiplies"):
             try:
-                value, measured = fn(c, ctx, None)
+                value, measured = measure(c, ctx) if c["type"] == "measure" else fn(c, ctx, None)
             except SceneUnreadable as e:
                 value, measured = 0.0, "the scene can't be read: %s" % e
             factor *= value
@@ -1294,6 +1303,16 @@ def score(task, describer):
             continue
         weight = c.get("weight", 1)
         total += weight
+        if c["type"] == "measure":
+            try:
+                credit, measured = measure(c, ctx)
+            except SceneUnreadable as e:
+                credit, measured = 0.0, "the scene can't be read: %s" % e
+            credit = max(0.0, min(1.0, credit))
+            got += weight * credit
+            results.append({"id": c["id"], "passed": credit >= 0.999, "credit": round(credit, 3), "weight": weight,
+                            "says": c["says"], "measured": measured})
+            continue
         before = [a for a in c.get("after", []) if a not in passed]
         if before:
             # A check that nothing else is there means nothing until what should be there is.
@@ -1342,7 +1361,8 @@ def report_text(task_id, scene, result):
         if "factor" in r:
             lines.append("  %s [x%s] %s\n         %s" % ("KEPT" if r["passed"] else "LOST", fmt(r["factor"]), r["says"], r["measured"]))
             continue
-        lines.append("  %s [%g] %s\n         %s" % ("PASS" if r["passed"] else "FAIL", r["weight"], r["says"], r["measured"]))
+        verdict = "PASS" if r["passed"] else "PART %d%%" % round(100 * r["credit"]) if r.get("credit") else "FAIL"
+        lines.append("  %s [%g] %s\n         %s" % (verdict, r["weight"], r["says"], r["measured"]))
     lines.append("score %g / 100" % result["score"])
     return "\n".join(lines)
 
