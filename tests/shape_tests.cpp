@@ -199,6 +199,7 @@ private slots:
         Backend backend;
         startPlates(backend);
         const int id = named(backend, "Flat").id;
+        backend.select(id);
         const auto weight = [&] { return named(backend.objects(), "Flat").rig.shapes.value("up").value; };
         for (double at : {0.2, 0.5, 0.8})
             backend.previewShapeWeight(id, "up", at);

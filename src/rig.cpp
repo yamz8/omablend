@@ -609,6 +609,9 @@ std::array<double, 4> bendOf(const QVector<SceneObject> &rest, const QVector<Sce
     std::array<double, 4> bend{qRadiansToDegrees(2 * std::atan2(sine, cosine))};
     for (int i = 0; i < 3; ++i)
         bend[size_t(i) + 1] = qRadiansToDegrees(2 * std::atan2(double(turn.vector()[i]), cosine));
+    // A bone at rest is bent by nothing, and not by what rounding leaves.
+    for (double &one : bend)
+        one = std::round(one * 1000) / 1000;
     return bend;
 }
 } // namespace
