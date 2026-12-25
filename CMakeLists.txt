@@ -172,6 +172,11 @@ add_test(NAME groups_tests COMMAND groups_tests)
 set_tests_properties(groups_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Recipes as objects wear them, and those Omablend comes with.
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME physics_tests COMMAND physics_tests)
+set_tests_properties(physics_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 add_executable(bones_tests tests/bones_tests.cpp)
 target_link_libraries(bones_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME bones_tests COMMAND bones_tests)

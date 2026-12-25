@@ -474,6 +474,28 @@ const QVector<OpSpec> &specs() {
                       {objectField(), objectsField(),
                        {"frame", Type::Whole, Timing::minFrame, lastFrame, "default the first frame"}},
                       "{\"op\": \"clearAnimation\", \"object\": \"Ball\", \"frame\": 24}"};
+        ops << OpSpec{"simulate", "Let solid objects fall, collide, stack and roll until they lie still; what they do becomes ordinary keys.",
+                      {objectField(), objectsField(),
+                       {"still", Type::Refs, 0, 0, "what they hit, in its true shape: it stands still, or goes where its own keys take it and pushes them; "
+                        "default every other mesh seen. Something must be under them, or they fall for ever"},
+                       {"from", Type::Whole, Timing::minFrame, lastFrame, "the frame it begins at, with everything where it is then; default the scene's first. Their position and rotation keys from there on are replaced, earlier ones kept"},
+                       {"to", Type::Whole, Timing::minFrame, lastFrame, "the frame it ends at; default the scene's last. The result says what still moves then: give it more"},
+                       {"made", Type::Made, 0, 0, "wood (default), metal, stone, glass, plastic, rubber, ice, foam, or numbers of your own: {\"density\": 600, \"friction\": 0.5, \"bounce\": 0.25}, "
+                        "density in kilograms a cubic unit, bounce 0 to 1. One for all, or one each by the name of an object or a collection, "
+                        "still ones too, with \"all\" for the others: {\"Ball\": \"rubber\", \"all\": \"wood\"}"},
+                       {"speed", Type::Speeds, 0, 0, "how fast each goes at the start, by its name or its collection's: units a second, {\"Ball\": [5, 0, 0]}, or with a spin in degrees a second about the scene's axes, "
+                        "{\"Ball\": {\"move\": [5, 0, 0], \"turn\": [0, 90, 0]}}; left out, one with keys before from goes on as they had it going, and others start at rest"},
+                       {"gravity", Type::Vec3, 0, 0, "units a second, each second; default [0, -9.81, 0], for a scene in metres"}},
+                      "{\"op\": \"simulate\", \"objects\": [{\"collection\": \"Blocks\"}, \"Ball\"], \"made\": {\"Ball\": \"metal\"}, \"speed\": {\"Ball\": [6, 0, 0]}}"};
+        ops << OpSpec{"drape", "Let a mesh, most often a plane, fall over things as cloth until it lies still, and keep that shape: tablecloths, blankets, curtains.",
+                      {objectField(), objectsField(),
+                       {"over", Type::Refs, 0, 0, "what it falls on; default every other mesh seen. Begin with it just above and clear of them"},
+                       {"pins", Type::Pins, 0, 0, "points that stay where they are, as a curtain's upper corners: by their numbers before it is cut finer, or the nearest to a place in the scene"},
+                       {"made", Type::Text, 0, 0, "cotton (default), silk, wool, denim, leather or rubber: how heavy, stiff and rough it is"},
+                       {"detail", Type::Whole, 2, 240, "about how many pieces its longest side is cut into, as cloth folds only where it has points; default 60, some 10 seconds of work; twice as many take some 8 times as long"},
+                       {"thickness", Type::Number, 0, 100, "how far it stays from what it lies on and from itself, in scene units; default 1/200 of its longest side"},
+                       {"frame", Type::Whole, Timing::minFrame, lastFrame, "the frame the others are taken as they are at; default the scene's first"}},
+                      "{\"op\": \"drape\", \"object\": \"Tablecloth\", \"over\": [\"Table\"], \"made\": \"silk\"}"};
         ops << OpSpec{"scene", "The render settings, the camera renders come from, and the frame range.",
                       {{"width", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "render width, default 1920"},
                        {"height", Type::Whole, RenderSettings::minSize, RenderSettings::maxSize, "default 1080"},
@@ -599,6 +621,9 @@ QString typeText(const Field &field) {
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
     case Type::Values: return "[value, ...]";
     case Type::Points: return "[point, ...]";
+    case Type::Made: return "material or {object: material}";
+    case Type::Speeds: return "{object: [x, y, z] or {\"move\", \"turn\"}}";
+    case Type::Pins: return "[point or [x, y, z], ...]";
     case Type::Strokes: return "[{\"brush\", \"at\", \"radius\", \"amount\", \"falloff\", \"move\"}, ...]";
     case Type::MirrorAxes: return "x, y, z or several, like \"xz\"";
     }
