@@ -400,6 +400,7 @@ void Backend::putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPar
     SceneObject object = std::as_const(m_objects)[row];
     object.mesh = withoutUnusedVertices(mesh);
     object.mesh.makePlain();
+    dropLostShapes(&object);
     QVector<int> rows{row};
     if (parts != object.parts) {
         object.parts = parts;

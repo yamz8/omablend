@@ -64,7 +64,7 @@ namespace backendparts {
 // One channel of a stored object set to a value given as shown: a key at
 // the frame when the object has a track of the channel, else the rest value
 // by `rest`. Whether it changed anything.
-bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D &value,
+bool keyOrRest(SceneObject *object, const Keyed &channel, int frame, const QVector3D &value,
                const std::function<void()> &rest) {
     if (trackFor(object->tracks, channel))
         return setKey(&object->tracks, channel, frame, value, easeFor(object->tracks, channel, frame));
@@ -87,6 +87,7 @@ void takeMesh(SceneObject *object, const SceneObject &from) {
     object->kind = from.kind;
     object->mesh = from.mesh;
     object->meshId = from.meshId;
+    dropLostShapes(object);
 }
 
 } // namespace

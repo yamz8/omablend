@@ -1010,9 +1010,12 @@ their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
 (and stderr) has a sentence for each thing that didn't come in as it was, such
-as animation, or an image of which parts are metal, which becomes one
+as a second animation, or an image of which parts are metal, which becomes one
 `metallic` value: read it before saying the model is all there. A figure comes
-with its bones and its skin, standing as it was bound: `pose` it.
+with its bones, its skin and its shapes, standing as it was bound: `pose` it. The
+file's first animation comes as keys, from frame 1 at the file's own speed, and the
+scene's range is set to it; added to a scene that moves already, it goes by that
+scene's range and speed.
 
 `omablend import model.fbx model.omablend --json` does the same for an FBX,
 text or binary. It comes in Y up and in metres, whatever the file is in, with
@@ -1131,8 +1134,8 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   or off.
 - In the window, a bone that a skin follows gets a key when it is dragged, so
   the mesh bends; with the skin turned off it is moved in the mesh instead.
-- glTF takes bones, skins and their motion along, a reach as the motion it
-  makes, and brings bones and skins back in, without the motion. USD, OBJ and STL have the
+- glTF takes bones, skins, shapes and their motion along, a reach as the motion it
+  makes, and brings them back in as keys. USD, OBJ and STL have the
   mesh as it is at rest. Motion blur doesn't blur a bend, only whole objects.
 
 ## Building and changing a scene: edit, describe, look
@@ -1264,7 +1267,7 @@ positions in scene units, Y up; angles in degrees):
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
 - `import`: adds what a .glb, .gltf, .fbx or .obj `file` holds. The result's
-  `leftOut` says what didn't come in (animation, an FBX's skins). A glTF's or FBX's images go
+  `leftOut` says what didn't come in (a second animation, an FBX's skins). A glTF's or FBX's images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: the children go to its parent.
 - `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),
@@ -1385,6 +1388,35 @@ join a solid with `boolean`, `remesh` the two into one skin and `smooth` where
 they met. `remesh` keeps materials, weights and texture coordinates as near as
 it can, but values on edges are lost (told in `lost`) and hard edges come out
 rounded. When the shape is done, `simplify` it to the `faces` it needs.
+
+### Shapes: a smile, a blink, a joint that keeps its form
+
+A mesh can hold other forms of itself, each with a name, and show any of them by
+a `weight`: 0 is none of it, 1 all, and they add up. Sculpt straight into one, or
+edit a duplicate and take it `from` that (the points must be the same ones):
+
+```json
+[{"op": "sculpt", "object": "Head", "shape": "smile", "mirror": "x", "strokes": [
+   {"brush": "grab", "at": ["front", 0.12, -0.15], "radius": 0.1, "move": [0.03, 0.04, 0]}]},
+ {"op": "key", "object": "Head", "channel": "shape.smile", "keys": [
+   {"frame": 1, "value": 0}, {"frame": 12, "value": 1}]},
+ {"op": "shape", "object": "Arm", "name": "elbow", "bone": "Lower.L", "weight": "min(bend / 90, 1)"}]
+```
+
+- Sculpting into a shape works on the mesh with all of that shape, and leaves
+  the mesh itself as it is. To see it, give it `weight` 1 for the while.
+- A `weight` that is a formula can go by a number of another object, as one
+  slider for a whole face does, or by how far a `bone` is bent: `bend`, in
+  degrees, never below 0, or `bendX`, `bendY`, `bendZ` about its own axes. That is
+  how an elbow is kept from thinning or a shoulder from sinking: bend it, see
+  what is wrong, and sculpt that into a shape the bend brings in.
+- Shapes come before the modifiers and the skin, so half a face and a `mirror`
+  smiles on both sides, and it is the unbent arm that is sculpted.
+- Finish the mesh first. `remesh`, `simplify`, `inset` and the like carry shapes
+  along as near as they can; what can't is refused, and says so.
+- `describe --json` tells an object's `shapes`, their weights and how many
+  points each moves. glTF takes them out and in as morph targets, with their
+  keys; USD, OBJ and STL have the mesh as it is at rest.
 
 ### omablend describe
 

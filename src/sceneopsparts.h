@@ -74,6 +74,7 @@ enum class Type {
     Points,       // A list of vertex numbers.
     Strokes,      // What sculpt does, one after another: {"brush", "at", "radius", ...}.
     MirrorAxes,   // "x", or several of x, y and z.
+    Weight,       // How much of a shape: a number, or a formula.
 };
 
 struct Field {
@@ -298,6 +299,7 @@ QString setUndone(const SceneObject &object, const QVector3D &asked);
 // The number and drive operations, and follow.
 bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyShapeOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);

@@ -335,6 +335,11 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].enabled && before.modifiers[i].type == Modifier::Skin)
                         *error += ": a skin follows its bones and has nothing to bake at rest; apply those before it, or remove it";
+                PolyMesh made;
+                QVector<ShapeKey> shapes;
+                QString why;
+                if (!before.mesh.shapes.isEmpty() && !shapesThrough(before, index + 1, &made, &shapes, &why))
+                    *error += ": " + why + ", so its shapes can't come along; remove that one first with the shape operation";
                 const QVector<ModifierTrouble> troubles = modifierTroubles(before);
                 for (int i = 0; i <= index; ++i)
                     if (before.modifiers[i].type == Modifier::Boolean && troubles.value(i) != ModifierTrouble::None) {

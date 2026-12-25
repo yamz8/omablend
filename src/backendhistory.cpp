@@ -25,6 +25,10 @@ void visitMesh(const PolyMesh &mesh, const Visit &visit) {
     mesh.faces.eachArray(visit);
     for (const Attribute &attribute : mesh.attributes)
         visitArray(attribute.values, visit);
+    for (const ShapeKey &shape : mesh.shapes) {
+        visitArray(shape.points, visit);
+        visitArray(shape.moves, visit);
+    }
 }
 
 // The large arrays an object holds by itself.
@@ -59,7 +63,8 @@ void visitMade(const SceneObject &object, const Visit &visit) {
 // every step, so it looks at no more than the lists they are in.
 bool holdsTheSame(const SceneObject &a, const SceneObject &b) {
     return a.mesh.vertices.constData() == b.mesh.vertices.constData() && a.mesh.faces.isSameAs(b.mesh.faces)
-        && a.mesh.attributes.constData() == b.mesh.attributes.constData() && a.pieces.constData() == b.pieces.constData()
+        && a.mesh.attributes.constData() == b.mesh.attributes.constData() && a.mesh.shapes.constData() == b.mesh.shapes.constData()
+        && a.pieces.constData() == b.pieces.constData()
         && a.tracks.constData() == b.tracks.constData() && a.evaluated == b.evaluated && (!b.evaluated || b.evaluated->holdsFor(b));
 }
 } // namespace

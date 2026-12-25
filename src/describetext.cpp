@@ -260,6 +260,14 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
         };
         if (o.contains("numbers"))
             line += "  numbers " + named(o.value("numbers").toObject());
+        if (const QJsonObject shapes = o.value("shapes").toObject(); !shapes.isEmpty()) {
+            QStringList said;
+            for (auto it = shapes.begin(); it != shapes.end(); ++it) {
+                const QJsonObject one = it.value().toObject();
+                said << it.key() + ' ' + QString::number(one.value("weight").toDouble()) + (one.contains("formula") ? " = " + one.value("formula").toString() : QString());
+            }
+            line += "  shapes " + said.join(", ");
+        }
         if (o.contains("drives"))
             line += "  driven " + named(o.value("drives").toObject());
         for (const QJsonValue &wrong : o.value("trouble").toArray())

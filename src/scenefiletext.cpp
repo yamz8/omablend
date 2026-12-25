@@ -169,6 +169,22 @@ void writeMesh(const PolyMesh &mesh, int indent, TextOut *out) {
         writeList(face.constData(), face.size(), out);
     });
     out->add(",\n");
+    if (!mesh.shapes.isEmpty()) {
+        writeLines("shapes", mesh.shapes.size(), indent + 4, out, [&](qsizetype i) {
+            const PackedShape shape = packed(mesh.shapes[i]);
+            const QByteArray name = QJsonDocument(QJsonArray{mesh.shapes[i].name}).toJson(QJsonDocument::Compact);
+            out->add("{\"moved\": ");
+            out->number(int(shape.moved));
+            out->add(", \"moves\": \"" + shape.moves + "\", \"name\": ");
+            out->add(QByteArrayView(name).sliced(1, name.size() - 2));
+            if (!shape.points.isEmpty())
+                out->add(", \"points\": \"" + shape.points + '"');
+            out->add(", \"step\": ");
+            out->number(shape.step);
+            out->add('}');
+        });
+        out->add(",\n");
+    }
     writeLines("vertices", mesh.vertices.size(), indent + 4, out, [&](qsizetype v) {
         const QVector3D &vertex = mesh.vertices[v];
         const float parts[]{vertex.x(), vertex.y(), vertex.z()};
@@ -522,6 +538,39 @@ bool readAttribute(Walk *walk, WrittenAttribute *written) {
         && written->fields.contains("values") && !written->attribute.name.isEmpty();
 }
 
+// A shape as it is written, before it is held up against the points.
+bool readShape(Walk *walk, QString *name, PackedShape *shape) {
+    QStringList fields;
+    const auto whole = [&](double least, double most, double *number) { return walk->number(number) && *number == std::floor(*number) && *number >= least && *number <= most; };
+    const bool read = walk->members([&](QByteArrayView key) {
+        const QString field = QString::fromUtf8(key);
+        if (fields.contains(field))
+            return false;
+        fields << field;
+        double number = 0;
+        if (key == "moved" || key == "step") {
+            if (!whole(key == "step" ? -1000 : 0, std::numeric_limits<int>::max(), &number))
+                return false;
+            if (key == "step")
+                shape->step = int(number);
+            else
+                shape->moved = qsizetype(number);
+            return true;
+        }
+        QByteArrayView text;
+        if ((key != "name" && key != "points" && key != "moves") || !walk->string(&text))
+            return false;
+        if (key == "name") {
+            const QJsonDocument quoted = QJsonDocument::fromJson("[\"" + text.toByteArray() + "\"]");
+            *name = quoted.array().at(0).toString();
+            return quoted.isArray();
+        }
+        (key == "points" ? shape->points : shape->moves) = text.toByteArray();
+        return true;
+    });
+    return read && fields.contains("name") && fields.contains("moved") && fields.contains("moves") && fields.contains("step");
+}
+
 // Gives the mesh the attribute, if all of it fits.
 bool takeAttribute(WrittenAttribute *written, PolyMesh *mesh) {
     Attribute &attribute = written->attribute;
@@ -561,7 +610,8 @@ bool takeAttribute(WrittenAttribute *written, PolyMesh *mesh) {
 bool readMesh(Walk *walk, PolyMesh *mesh) {
     PolyMesh read;
     QVector<WrittenAttribute> attributes;
-    bool vertices = false, faces = false, more = false;
+    QVector<QPair<QString, PackedShape>> shapes;
+    bool vertices = false, faces = false, more = false, shaped = false;
     const bool whole = walk->members([&](QByteArrayView key) {
         if (key == "vertices")
             return !std::exchange(vertices, true) && readVertices(walk, &read.vertices);
@@ -572,6 +622,11 @@ bool readMesh(Walk *walk, PolyMesh *mesh) {
                 attributes.emplaceBack();
                 return readAttribute(walk, &attributes.last());
             });
+        if (key == "shapes")
+            return !std::exchange(shaped, true) && walk->entries([&] {
+                shapes.emplaceBack();
+                return shapes.size() <= maxShapeKeys && readShape(walk, &shapes.last().first, &shapes.last().second);
+            });
         return false;
     });
     if (!whole || !vertices || !faces || !isValidMesh(read))
@@ -579,6 +634,15 @@ bool readMesh(Walk *walk, PolyMesh *mesh) {
     for (WrittenAttribute &attribute : attributes)
         if (!takeAttribute(&attribute, &read))
             return false;
+    for (const auto &[name, held] : std::as_const(shapes)) {
+        ShapeKey shape;
+        shape.name = name;
+        if (!unpacked(held, read.vertices.size(), &shape))
+            return false;
+        read.shapes << shape;
+    }
+    if (!shapesFit(read))
+        return false;
     *mesh = withoutUnusedVertices(read);
     return true;
 }

@@ -157,7 +157,7 @@ bool parseMesh(const QJsonValue &value, PolyMesh *out, QString *why) {
 
 // A key's value for a channel, from what an operation gives.
 bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString *why) {
-    const QString name = channel == Channel::Number ? QString("a number") : channelName(channel);
+    const QString name = channel == Channel::Number ? QString("a number") : channel == Channel::Shape ? QString("a shape") : channelName(channel);
     switch (channel) {
     case Channel::Position:
     case Channel::Rotation:
@@ -207,6 +207,8 @@ bool keyValue(Channel channel, const QJsonValue &value, QVector3D *out, QString 
             high = maxBlur;
         else if (channel == Channel::Along || channel == Channel::Number)
             low = -maxAlong, high = maxAlong;
+        else if (channel == Channel::Shape)
+            low = -maxShapeWeight, high = maxShapeWeight;
         if (isFinite(value) && value.toDouble() >= low && value.toDouble() <= high) {
             if (out)
                 *out = {float(value.toDouble()), 0, 0};
@@ -314,6 +316,9 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         return (!axes.isEmpty() && std::all_of(axes.begin(), axes.end(), [](QChar axis) { return QString("xyz").contains(axis); }))
             || fail("\"x\", \"y\", \"z\", or several of them together like \"xz\"");
     }
+    case Type::Weight:
+        return (value.isString() && !value.toString().trimmed().isEmpty()) || (isFinite(value) && std::abs(value.toDouble()) <= maxShapeWeight)
+            || fail(QString("a number, 0 not at all and 1 all of it, and from %1 to %2, or a formula").arg(number(-maxShapeWeight), number(maxShapeWeight)));
     case Type::CurvePoints: {
         QString problem;
         return isCurvePoints(value, &problem) || fail("points a curve can go through: " + problem);
@@ -407,7 +412,7 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             (*why)[0] = why->at(0).toUpper();
             return false;
         }
-        *why = QString("channel must be one of %1, or number and the name of a number of the object's, like \"number.width\", not %2.%3")
+        *why = QString("channel must be one of %1, or a number or a shape of the object's by name, like \"number.width\" or \"shape.smile\", not %2.%3")
                    .arg(channelNames().join(", "), shown(value), didYouMean(value.toString(), channelNames()));
         return false;
     }
@@ -911,6 +916,22 @@ bool checkShape(QJsonObject *op, QString *why) {
         *why = name == "number" ? "number needs \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}"
                                 : "drive needs \"drives\": {\"position.x\": \"width / 2\"}";
         return false;
+    }
+    if (name == "shape") {
+        const bool only = op->contains("remove") || op->contains("rename");
+        if (const QString named = op->value(op->contains("rename") ? "rename" : "name").toString(); !isShapeName(named)) {
+            *why = op->contains("name") ? QString("a shape's name is at most %1 letters, and some that can be seen").arg(maxShapeName) : QString("shape needs name");
+            return false;
+        }
+        for (const char *field : {"from", "weight", "bone"})
+            if (only && op->contains(field)) {
+                *why = QString("%1 can't go with %2: give that in an operation of its own").arg(op->contains("remove") ? "remove" : "rename", field);
+                return false;
+            }
+        if (op->contains("remove") && op->contains("rename")) {
+            *why = "a shape is either removed or renamed";
+            return false;
+        }
     }
     if (name == "reach" && op->size() == 2) {
         *why = "reach changes nothing: give target, bones, pole, stretch or turn";

@@ -5,6 +5,7 @@
 #include "gltflayers.h"
 #include "gltfstage.h"
 #include "importimages.h"
+#include "importmotion.h"
 #include "importparts.h"
 #include "sceneindex.h"
 #include "skin.h"
@@ -29,10 +30,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "lights.h"
 #include "meshedit.h"
+#include "picking.h"
 
 namespace {
 // The text of a file, or of a .glb's first chunk. The numbers in it take
@@ -46,6 +51,8 @@ constexpr qint64 maxPrimitives = 200 * 1000;
 constexpr qint64 maxElements = 8 * maxGltfFaces;
 // Of the weights of one mesh, a number for each point and joint that holds any.
 constexpr qint64 maxHeld = 64ll * 1024 * 1024;
+// Of all moving nodes together, how many times each is worked out.
+constexpr qint64 maxPlacings = 2 * 1000 * 1000;
 
 // glTF's numbers for the types of an accessor's parts.
 enum Component { Byte = 5120, UnsignedByte = 5121, Short = 5122, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126 };
@@ -92,9 +99,17 @@ template <size_t N> bool readNumbers(const QJsonValue &value, std::array<double,
 // file: a vertex split for its normals is written with the same bytes.
 struct Spot {
     float x, y, z;
-    bool operator==(const Spot &other) const { return x == other.x && y == other.y && z == other.z; }
+    // Where its shapes take it: the two lips of a shut mouth are in one place, and
+    // not one point.
+    QVector<QVector3D> moves = {};
+    bool operator==(const Spot &other) const { return x == other.x && y == other.y && z == other.z && moves == other.moves; }
 };
-size_t qHash(const Spot &spot, size_t seed = 0) { return qHashMulti(seed, spot.x, spot.y, spot.z); }
+size_t qHash(const Spot &spot, size_t seed = 0) {
+    size_t hash = qHashMulti(seed, spot.x, spot.y, spot.z);
+    for (const QVector3D &move : spot.moves)
+        hash = qHashMulti(hash, move.x() + 0.0f, move.y() + 0.0f, move.z() + 0.0f);
+    return hash;
+}
 
 // An accessor, checked: every element it names is inside its buffer.
 struct Accessor {
@@ -172,6 +187,7 @@ public:
 
     bool read(const QString &path);
     QVector<SceneObject> objects;
+    std::optional<Timing> timing; // Of its motion, where it has any.
     int droppedFaces = 0;
     ImageStore images;
     SceneError error; // Without the file's name.
@@ -221,6 +237,7 @@ private:
     bool findBones(const QVector<int> &order);
     void addBone(int index, const QString &name);
     bool addMesh(int node, const QString &where);
+    bool readMotion(const QVector<int> &order, const QVector<int> &nodeOf);
     bool addCamera(const QJsonObject &camera, const QString &name, const Place &place);
     void addLight(const QJsonObject &light, const QString &name, const Place &place);
 
@@ -236,7 +253,7 @@ private:
     bool m_hasBin = false;
 
     QJsonArray m_accessors, m_views, m_buffers, m_meshes, m_materials, m_nodes, m_skins, m_cameras, m_lights,
-        m_textures, m_images, m_samplers;
+        m_textures, m_images, m_samplers, m_animations;
     QHash<int, QByteArray> m_bufferData;
     QHash<int, QByteArray> m_imageFiles; // Images from files beside this one.
     // These hand out their entries, which adding another never moves.
@@ -250,6 +267,7 @@ private:
         QString key, name;
         QVector3D position, rotation;
         float length = 1;
+        Place bound;
     };
     QHash<int, Joint> m_joints;
     QVector<QPair<int, double>> m_intensities; // A light's row, and its strength in the file.
@@ -261,9 +279,10 @@ private:
         QStringList maps;     // Kinds of image a surface here has none of.
         QStringList crowded;  // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
-        bool colors = false, skins = false, weights = false, morphs = false, animation = false, compressed = false,
+        bool colors = false, skins = false, weights = false, morphs = false, motion = false, longMotion = false, compressed = false,
              lines = false, orthographic = false;
-        QStringList extensions;
+        QStringList extensions, clips;
+        QString clip; // The motion taken, where there were others.
     } m_left;
 };
 
@@ -313,7 +332,7 @@ bool Reader::read(const QString &path) {
     m_images = root.value("images").toArray();
     m_samplers = root.value("samplers").toArray();
     m_lights = root.value("extensions").toObject().value("KHR_lights_punctual").toObject().value("lights").toArray();
-    m_left.animation = !root.value("animations").toArray().isEmpty();
+    m_animations = root.value("animations").toArray();
     // An extension the file can't do without that isn't one of those read
     // here, or only about looks or motion, is said.
     for (const QJsonValue &value : root.value("extensionsRequired").toArray()) {
@@ -412,7 +431,7 @@ bool Reader::read(const QString &path) {
         if (up >= 0 && firstOf.contains(up))
             objects[row].parent = firstOf.value(up) + 1;
     }
-    return true;
+    return readMotion(order, nodeOf);
 }
 
 // A .glb's description and its binary chunk, or a .gltf, which is all
@@ -697,7 +716,6 @@ bool Reader::readPrimitive(const QJsonObject &primitive, const QString &where, Q
         return true;
     }
     m_left.colors = m_left.colors || attributes.contains("COLOR_0");
-    m_left.morphs = m_left.morphs || !primitive.value("targets").toArray().isEmpty();
 
     const Accessor *corners = nullptr;
     if (!accessor(positionsAt, "VEC3", positions) || (indicesAt >= 0 && !accessor(indicesAt, "SCALAR", &corners)))
@@ -792,6 +810,15 @@ bool Reader::readMesh(int index, const Model **out) {
     // any of them.
     QVector<float> uv;
     bool hasUv = false;
+    // Its other shapes: how far each vertex goes, shape by shape.
+    qsizetype shapes = 0;
+    for (const QJsonValue &primitive : primitives)
+        shapes = std::max(shapes, primitive.toObject().value("targets").toArray().size());
+    if (shapes > maxShapeKeys) {
+        m_left.morphs = true;
+        shapes = maxShapeKeys;
+    }
+    QVector<QVector<QVector3D>> moves(shapes);
     QVector<QVector<QPair<int, float>>> held; // What holds each vertex, for a skin.
     // The materials in the order they are met, whether the file says where the
     // images of each lie, and which of them each face has.
@@ -830,6 +857,24 @@ bool Reader::readMesh(int index, const Model **out) {
             else
                 m_left.weights = true;
         }
+        QVector<const Accessor *> targets;
+        const QJsonArray named = primitives[p].toObject().value("targets").toArray();
+        for (qsizetype s = 0; positions && s < shapes; ++s) {
+            const double at = named.at(s).toObject().value("POSITION").toDouble(-1);
+            const Accessor *far = nullptr;
+            if (at >= 0 && at < double(m_accessors.size()) && !isCompressed(int(at))) {
+                const SceneError before = error;
+                if (!accessor(int(at), "VEC3", &far) || far->count < positions->count || far->component == UnsignedInt) {
+                    error = before;
+                    far = nullptr;
+                }
+            }
+            m_left.morphs = m_left.morphs || (!far && named.at(s).toObject().contains("POSITION"));
+            targets << far;
+        }
+        // Any number of shapes can name the same few numbers.
+        if (qint64(shapes) * (mesh.vertices.size() + (positions ? std::min<qint64>(positions->count, 3 * triangles.size()) : 0)) > maxHeld)
+            return refuse(QString("its mesh %1 has too many morph targets for its size.").arg(index));
         QHash<quint32, int> vertexOf;
         for (const std::array<quint32, 3> &triangle : std::as_const(triangles)) {
             QVector<int> face;
@@ -841,11 +886,21 @@ bool Reader::readMesh(int index, const Model **out) {
                     if (!(std::abs(x) <= farthest && std::abs(y) <= farthest && std::abs(z) <= farthest))
                         return refuse(QString("%1 has a vertex that isn't three numbers.").arg(where));
                     // Adding zero makes -0 the same place as 0.
-                    const Spot spot{float(x) + 0.0f, float(y) + 0.0f, float(z) + 0.0f};
+                    Spot spot{float(x) + 0.0f, float(y) + 0.0f, float(z) + 0.0f};
+                    spot.moves.reserve(targets.size());
+                    for (const Accessor *target : std::as_const(targets)) {
+                        QVector3D move;
+                        for (int axis = 0; target && axis < 3; ++axis)
+                            if (const double far = target->part(corner, axis); std::abs(far) <= farthest)
+                                move[axis] = float(far);
+                        spot.moves << move;
+                    }
                     auto at = vertexAt.constFind(spot);
                     if (at == vertexAt.constEnd()) {
                         at = vertexAt.insert(spot, int(mesh.vertices.size()));
                         mesh.vertices << QVector3D(spot.x, spot.y, spot.z);
+                        for (qsizetype s = 0; s < shapes; ++s)
+                            moves[s] << spot.moves.value(s);
                         for (const auto &[joints, weights] : std::as_const(holds))
                             for (int c = 0; c < 4; ++c)
                                 if (const double weight = weights->part(corner, c), joint = joints->part(corner, c);
@@ -897,6 +952,17 @@ bool Reader::readMesh(int index, const Model **out) {
             model.joints << it.key();
             mesh.attributes << Attribute{weightPrefix + QString::number(it.key()), AttributeOn::Point, AttributeType::Number, it.value()};
         }
+    }
+    const QJsonArray called = m_meshes[index].toObject().value("extras").toObject().value("targetNames").toArray();
+    for (qsizetype s = 0; s < shapes; ++s) {
+        QString name = called.at(s).toString().trimmed().left(maxShapeName - 10);
+        if (!isShapeName(name))
+            name = QString("Shape %1").arg(s + 1);
+        const QString first = name;
+        for (int i = 2; shapeNamed(mesh, name); ++i)
+            name = QString("%1 %2").arg(first).arg(i);
+        mesh.shapes << shapeKeyOf(name, moves[s]);
+        moves[s].clear();
     }
     // A corner only of faces left out belongs to none.
     mesh = withoutUnusedVertices(mesh);
@@ -1442,6 +1508,7 @@ bool Reader::findBones(const QVector<int> &order) {
         Joint joint;
         joint.key = freshId();
         joint.position = positionOf(place);
+        joint.bound = place;
         QVector3D scale;
         Place square = place;
         const bool whole = split(square, {1, 1, 1}, &joint.rotation, &scale);
@@ -1549,6 +1616,14 @@ bool Reader::addMesh(int index, const QString &where) {
         object.modifiers << bends;
     else if (skin >= 0)
         m_left.skins = true;
+    // How much of each shape shows: the node says, or else the mesh.
+    const QJsonArray shown = node.contains("weights") ? node.value("weights").toArray() : m_meshes[mesh].toObject().value("weights").toArray();
+    for (qsizetype s = 0; s < object.mesh.shapes.size() && s < shown.size(); ++s)
+        if (const double weight = shown[s].toDouble(); weight != 0 && std::isfinite(weight)) {
+            RigShape shape;
+            shape.value = std::clamp(weight, -maxShapeWeight, maxShapeWeight);
+            object.rig.shapes.insert(object.mesh.shapes[s].name, shape);
+        }
     object.name = name;
     object.position = positionOf(at);
     if (whole) {
@@ -1621,6 +1696,257 @@ void Reader::addLight(const QJsonObject &light, const QString &name, const Place
     objects << object;
 }
 
+namespace {
+QMatrix4x4 matrixOf(const Place &place) {
+    QMatrix4x4 matrix;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            matrix(r, c) = float(place.m[r][c]);
+        matrix(r, 3) = float(place.at[r]);
+    }
+    return matrix;
+}
+Place placeOf(const QMatrix4x4 &matrix) {
+    Place place;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            place.m[r][c] = double(matrix(r, c));
+        place.at[r] = double(matrix(r, 3));
+    }
+    return place;
+}
+
+// One thing of one node over time.
+struct Curve4 {
+    std::shared_ptr<const std::vector<double>> times;
+    const Accessor *values = nullptr;
+    int width = 3; // How many numbers it has at a time.
+    bool steps = false, cubic = false, turns = false;
+
+    std::vector<double> at(double time) const {
+        const std::vector<double> &line = *times;
+        const size_t next = size_t(std::upper_bound(line.begin(), line.end(), time) - line.begin());
+        const size_t from = next == 0 ? 0 : next - 1, to = std::min(next, line.size() - 1);
+        const double span = line[to] - line[from], share = span > 0 && time > line[from] ? (time - line[from]) / span : 0;
+        // A cubic has the speed coming in, the value and the speed going out.
+        const auto number = [&](size_t key, int which, int part) {
+            const qint64 value = qint64(key) * (cubic ? 3 : 1) + (cubic ? part : 0);
+            const double read = values->part(value * perElement() + which / perValue(), which % perValue());
+            return std::abs(read) <= farthest ? read : 0.0;
+        };
+        std::vector<double> out(size_t(width), 0.0);
+        double along = 0;
+        for (int i = 0; turns && i < width; ++i)
+            along += number(from, i, 1) * number(to, i, 1);
+        for (int i = 0; i < width; ++i) {
+            const double a = number(from, i, 1);
+            double b = number(to, i, 1);
+            if (steps || share <= 0) {
+                out[size_t(i)] = a;
+            } else if (cubic) {
+                const double t = share, t2 = t * t, t3 = t2 * t;
+                out[size_t(i)] = (2 * t3 - 3 * t2 + 1) * a + span * (t3 - 2 * t2 + t) * number(from, i, 2) + (3 * t2 - 2 * t3) * b + span * (t3 - t2) * number(to, i, 0);
+            } else if (turns) {
+                // Evenly round the shorter way.
+                if (along < 0)
+                    b = -b;
+                const double angle = std::acos(std::min(1.0, std::abs(along)));
+                out[size_t(i)] = angle < 1e-4 ? a + (b - a) * share : (std::sin((1 - share) * angle) * a + std::sin(share * angle) * b) / std::sin(angle);
+            } else {
+                out[size_t(i)] = a + (b - a) * share;
+            }
+        }
+        return out;
+    }
+    // Places and turns are an element each, and weights as many elements as there are shapes.
+    int perValue() const { return scalar ? 1 : width; }
+    int perElement() const { return scalar ? width : 1; }
+    bool scalar = false;
+};
+} // namespace
+
+// What the file has move: where each object is at every frame, as keys. A file
+// may have many animations. The first is taken, and with it any that are of other
+// nodes altogether, as Blender writes one for each object.
+bool Reader::readMotion(const QVector<int> &order, const QVector<int> &nodeOf) {
+    struct Moves {
+        std::optional<Curve4> place, turn, size, shapes;
+    };
+    QHash<int, Moves> moving;
+    std::unordered_map<int, std::shared_ptr<const std::vector<double>>> lines;
+    // The times of a sampler, or null for some that make no sense.
+    const auto lineOf = [&](int index) -> std::shared_ptr<const std::vector<double>> {
+        if (const auto found = lines.find(index); found != lines.end())
+            return found->second;
+        std::shared_ptr<std::vector<double>> line;
+        const Accessor *times = nullptr;
+        if (!isCompressed(index) && accessor(index, "SCALAR", &times) && times->component != UnsignedInt && spend(times->count)) {
+            line = std::make_shared<std::vector<double>>();
+            for (qint64 i = 0; i < times->count; ++i) {
+                const double time = times->part(i, 0);
+                if (!(time >= 0 && time <= 1e6) || (i && time < line->back())) {
+                    line = nullptr;
+                    break;
+                }
+                line->push_back(time);
+            }
+        }
+        return lines[index] = line;
+    };
+    const SceneError before = error;
+    bool first = true;
+    for (qsizetype a = 0; a < m_animations.size(); ++a) {
+        const QJsonObject animation = m_animations[a].toObject();
+        const QJsonArray samplers = animation.value("samplers").toArray();
+        QHash<int, Moves> own;
+        bool shares = false;
+        for (const QJsonValue &one : animation.value("channels").toArray()) {
+            const QJsonObject channel = one.toObject(), target = channel.value("target").toObject();
+            const int node = target.value("node").toInt(-1);
+            const QString path = target.value("path").toString();
+            // Of a node that isn't in the scene, it moves nothing that is seen.
+            if (node >= 0 && !m_places.contains(node))
+                continue;
+            const QJsonObject sampler = samplers.at(channel.value("sampler").toInt(-1)).toObject();
+            const int input = sampler.value("input").toInt(-1), output = sampler.value("output").toInt(-1);
+            const QString how = sampler.value("interpolation").toString("LINEAR");
+            Curve4 curve;
+            curve.steps = how == "STEP";
+            curve.cubic = how == "CUBICSPLINE";
+            curve.turns = path == "rotation";
+            curve.scalar = path == "weights";
+            curve.width = curve.turns ? 4 : 3;
+            if (curve.scalar)
+                curve.width = int(std::min<qsizetype>(maxShapeKeys, m_meshes.at(m_nodes.at(node).toObject().value("mesh").toInt(-1)).toObject()
+                                                                        .value("primitives").toArray().at(0).toObject().value("targets").toArray().size()));
+            const bool known = curve.scalar || curve.turns || path == "translation" || path == "scale";
+            if (node < 0 || !known || curve.width < 1 || input < 0 || input >= m_accessors.size() || output < 0 || output >= m_accessors.size() || isCompressed(output)
+                || !(curve.times = lineOf(input)) || !accessor(output, curve.scalar ? "SCALAR" : curve.turns ? "VEC4" : "VEC3", &curve.values)
+                || curve.values->component == UnsignedInt
+                || curve.values->count < qint64(curve.times->size()) * (curve.cubic ? 3 : 1) * curve.perElement()) {
+                m_left.motion = true;
+                error = before;
+                continue;
+            }
+            shares |= moving.contains(node);
+            Moves &moves = own[node];
+            (curve.scalar ? moves.shapes : curve.turns ? moves.turn : path == "scale" ? moves.size : moves.place) = curve;
+        }
+        if (own.isEmpty())
+            continue;
+        QString name = animation.value("name").toString().trimmed().left(60);
+        if (name.isEmpty())
+            name = QString("animation %1").arg(a + 1);
+        if (!first && shares) {
+            if (m_left.clips.size() < 20)
+                m_left.clips << name;
+            continue;
+        }
+        if (std::exchange(first, false))
+            m_left.clip = name;
+        moving.insert(own);
+    }
+    if (moving.isEmpty())
+        return true;
+
+    QVector<double> times;
+    double start = 1e9, end = 0;
+    for (const Moves &moves : std::as_const(moving))
+        for (const auto &curve : {moves.place, moves.turn, moves.size, moves.shapes})
+            if (curve)
+                start = std::min(start, curve->times->front()), end = std::max(end, curve->times->back());
+    for (const auto &[index, line] : lines)
+        for (size_t i = 0; line && i < line->size() && times.size() < 100000; ++i)
+            times << line->at(i) - start;
+    const int fps = frameRateOf(times);
+
+    // What moves goes for all below it, and every bone, since a figure may stand
+    // otherwise in the file than it did when it was bound.
+    QHash<int, int> above;
+    QSet<int> moved;
+    for (int index : order) {
+        if (moving.contains(index) || m_joints.contains(index) || moved.contains(above.value(index, -1)))
+            moved << index;
+        for (const QJsonValue &child : m_nodes[index].toObject().value("children").toArray())
+            above.insert(child.toInt(-1), index);
+    }
+    const qint64 whole = qint64(std::ceil((end - start) * fps - 0.01)) + 1;
+    const int frames = int(std::clamp<qint64>(std::min<qint64>(whole, maxPlacings / std::max<qsizetype>(1, moved.size())), 1, maxKeysPerTrack));
+    m_left.longMotion = frames < whole;
+
+    // An object isn't turned as its node is: a bone points another way, and a
+    // camera's node may be stretched. What lies between stays the same.
+    QVector<QMatrix4x4> between(objects.size());
+    QVector<SeenMotion> seen(objects.size());
+    QVector<bool> placed(objects.size(), false);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        const int node = nodeOf[row];
+        // A mesh that bones hold goes where they take it, and not with its node.
+        if (!moved.contains(node) || objects[row].hasSkin())
+            continue;
+        placed[row] = true;
+        const Place rest = objects[row].isBone() ? m_joints.value(node).bound : m_places.value(node);
+        bool invertible = false;
+        const QMatrix4x4 back = matrixOf(rest).inverted(&invertible);
+        if (invertible)
+            between[row] = back * objectTransform(objects[row]);
+    }
+    for (int frame = 0; frame < frames; ++frame) {
+        const double time = start + frame / double(fps);
+        QHash<int, Place> places;
+        for (int index : order) {
+            if (!moved.contains(index))
+                continue;
+            QJsonObject node = m_nodes[index].toObject();
+            const auto found = moving.constFind(index);
+            if (found != moving.cend() && (found->place || found->turn || found->size)) {
+                const auto put = [&](const char *field, const std::optional<Curve4> &curve) {
+                    if (!curve)
+                        return;
+                    QJsonArray numbers;
+                    for (double part : curve->at(time))
+                        numbers << part;
+                    node.insert(QLatin1StringView(field), numbers);
+                };
+                put("translation", found->place);
+                put("rotation", found->turn);
+                put("scale", found->size);
+                node.remove("matrix");
+            }
+            Place own;
+            Vector signs;
+            if (!local(node, QString("its node %1").arg(index), &own, &signs))
+                return false;
+            const int up = above.value(index, -1);
+            if (up >= 0)
+                own = (places.contains(up) ? places.value(up) : m_places.value(up)) * own;
+            if (!own.isWithinReach())
+                return refuse(QString("its node %1 is too far away or too large.").arg(index));
+            places.insert(index, own);
+        }
+        for (qsizetype row = 0; row < objects.size(); ++row) {
+            const SceneObject &object = objects[row];
+            if (const auto found = moving.constFind(nodeOf[row]); found != moving.cend() && found->shapes && !object.mesh.shapes.isEmpty()) {
+                const std::vector<double> weights = found->shapes->at(time);
+                for (qsizetype s = 0; s < object.mesh.shapes.size() && s < qsizetype(weights.size()); ++s)
+                    seen[row].shapes[object.mesh.shapes[s].name] << float(std::clamp(weights[size_t(s)], -maxShapeWeight, maxShapeWeight));
+            }
+            if (!placed[row])
+                continue;
+            const Place at = placeOf(matrixOf(places.value(nodeOf[row])) * between[row]);
+            QVector3D rotation = object.rotation, scale = object.scale;
+            const auto sign = [](float part) { return part < 0 ? -1.0 : 1.0; };
+            split(at, {sign(object.scale.x()), sign(object.scale.y()), sign(object.scale.z())}, &rotation, &scale);
+            seen[row].positions << positionOf(at);
+            seen[row].rotations << rotation;
+            seen[row].scales << (object.hasScale() ? scale : object.scale);
+        }
+    }
+    giveMotion(&objects, seen, 1);
+    timing = Timing{1, std::max(frames, 2), fps};
+    return true;
+}
+
 QStringList Reader::leftOut() const {
     QStringList out;
     if (m_left.compressed)
@@ -1650,9 +1976,13 @@ QStringList Reader::leftOut() const {
     if (m_left.weights)
         out << "Some of the weights of skins couldn't be read and were left out.";
     if (m_left.morphs)
-        out << "Morph targets were left out; shapes are as they are without them.";
-    if (m_left.animation)
-        out << "Animation was left out; everything stands where the file has it at rest.";
+        out << "Some morph targets couldn't be read and were left out.";
+    if (!m_left.clips.isEmpty())
+        out << QString("The file has several animations, and a scene has one: \"%1\" came in, and these were left out: %2.").arg(m_left.clip, m_left.clips.join(", "));
+    if (m_left.motion)
+        out << "Some of the animation couldn't be read or isn't of places, turns, sizes and shapes, and was left out.";
+    if (m_left.longMotion)
+        out << "The animation is longer than Omablend takes, and was cut off.";
     if (m_left.orthographic)
         out << "Orthographic cameras were left out.";
     if (!m_intensities.isEmpty())
@@ -1680,6 +2010,7 @@ bool readGltf(const QString &path, ObjImport *result, SceneError *error, QString
         result->objects = reader.objects;
         result->droppedFaces = reader.droppedFaces;
         result->images = reader.images.images;
+        result->timing = reader.timing;
         if (leftOut)
             *leftOut = reader.leftOut();
     } else {

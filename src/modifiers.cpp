@@ -369,10 +369,13 @@ SkinBase startOf(const PolyMesh &base, const QVector<Modifier> &modifiers, const
 
 // The mesh as it comes to the skin that is the modifier in this place.
 std::shared_ptr<const SkinBase> skinBaseOf(const PolyMesh &base, const QVector<Modifier> &modifiers, qsizetype skin, const QVector3D &scale,
-                                           const QVector<ModifierPiece> &pieces, const Looks &looks) {
+                                           const QVector<ModifierPiece> &pieces, const Looks &looks, const SkinBase *held = nullptr) {
     auto made = std::make_shared<SkinBase>(startOf(base, modifiers, looks));
     applySome(made.get(), modifiers, 0, skin, scale, pieces);
-    made->weights = skinWeights(made->mesh, modifiers[skin].bones, &made->loose);
+    if (held)
+        made->weights = held->weights, made->loose = held->loose;
+    else
+        made->weights = skinWeights(made->mesh, modifiers[skin].bones, &made->loose);
     if (made->loose == made->mesh.vertices.size())
         made->troubles[skin] = ModifierTrouble::Unheld;
     return made;
@@ -476,6 +479,15 @@ std::shared_ptr<const SkinBase> skinLike(const SceneObject &object) {
             return kept->skin;
     return nullptr;
 }
+
+// What its bones hold is the same whatever its shapes do, as long as nothing
+// comes between those and the skin, so a face that talks isn't asked again at
+// every frame which bone holds what.
+const SkinBase *heldAlike(const SceneObject &object, qsizetype skin) {
+    const auto &kept = object.evaluated;
+    const bool first = std::none_of(object.modifiers.cbegin(), object.modifiers.cbegin() + skin, [](const Modifier &m) { return m.enabled; });
+    return first && kept && kept->skin && kept->modifiers == object.modifiers && kept->base == object.mesh ? kept->skin.get() : nullptr;
+}
 } // namespace
 
 // Comparing with a mesh that shares its data is instant, so a cache that still
@@ -483,7 +495,7 @@ std::shared_ptr<const SkinBase> skinLike(const SceneObject &object) {
 // Whether it is of the same mesh and modifiers, wherever the bones are and
 // whatever its colours.
 bool EvaluatedMeshCache::sameButPosed(const SceneObject &object) const {
-    if (modifiers != object.modifiers || base != object.mesh)
+    if (modifiers != object.modifiers || base != object.mesh || shapes != shapeWeights(object))
         return false;
     // Only an array's step is measured in the scene.
     if (scale != object.scale
@@ -558,7 +570,8 @@ std::shared_ptr<const EvaluatedMeshCache> EvaluatedMeshCache::again(const SceneO
 PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
     if (cut)
         *cut = false;
-    if (!object.hasMesh() || !anyEnabled(object.modifiers))
+    const QVector<float> shapes = shapeWeights(object);
+    if (!object.hasMesh() || (shapes.isEmpty() && !anyEnabled(object.modifiers)))
         return object.mesh;
     const std::shared_ptr<const EvaluatedMeshCache> &kept = object.evaluated;
     if (!kept || !kept->holdsFor(object)) {
@@ -581,6 +594,8 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         timer.start();
         auto fresh = std::make_shared<EvaluatedMeshCache>();
         fresh->base = object.mesh;
+        fresh->shapes = shapes;
+        const PolyMesh start = shapedBy(object.mesh, shapes);
         fresh->modifiers = object.modifiers;
         fresh->scale = object.scale;
         fresh->pieces = object.pieces;
@@ -589,14 +604,14 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         if (const qsizetype skin = skinAt(object.modifiers); skin >= 0) {
             fresh->skin = skinLike(object);
             if (!fresh->skin)
-                fresh->skin = skinBaseOf(object.mesh, object.modifiers, skin, object.scale, object.pieces, fresh->given);
+                fresh->skin = skinBaseOf(start, object.modifiers, skin, object.scale, object.pieces, fresh->given, heldAlike(object, skin));
             const SkinBase made = fromSkin(*fresh->skin, object.modifiers, skin, object.scale, object.pieces, object.posed);
             fresh->result = made.mesh;
             fresh->cut = made.cut, fresh->subdivided = made.subdivided;
             fresh->troubles = made.troubles, fresh->said = made.said;
             fresh->looks = made.looks;
         } else {
-            fresh->result = applyModifiers(object.mesh, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
+            fresh->result = applyModifiers(start, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
                                            &fresh->troubles, &fresh->said, &fresh->looks);
         }
         fresh->took = timer.elapsed();

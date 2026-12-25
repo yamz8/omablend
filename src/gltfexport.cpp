@@ -97,6 +97,7 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     // so its piece goes by all of them.
     struct Geometry {
         int positions = -1, normals = -1, texcoords = -1, indices = -1, vertices = 0, triangles = 0;
+        QJsonArray targets = {}; // Its shapes, as morph targets.
     };
     LikeMeshes like;
     QHash<QVector<int>, Geometry> geometries;
@@ -314,8 +315,8 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         }
         return weights;
     };
-    const auto writeWeights = [&](const PolyMesh &shape, const Mesh &drawn, const SkinWeights &held, QJsonObject *attributes) {
-        // Which point each drawn vertex is: that of its face in its place.
+    // Which point each drawn vertex is: that of its face in its place.
+    const auto pointsOf = [](const PolyMesh &shape, const Mesh &drawn) {
         QVector<int> pointOf(drawn.positions.size(), -1);
         for (qsizetype i = 0; i < drawn.indices.size(); ++i) {
             int &point = pointOf[drawn.indices[i]];
@@ -325,6 +326,84 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                 if (shape.vertices[v] == drawn.positions[drawn.indices[i]])
                     point = v;
         }
+        return pointOf;
+    };
+    // How far each vertex goes. Where most stay, only those that don't are written.
+    const auto writeMoves = [&](const QVector<QVector3D> &moves, bool bounds) {
+        QVector<quint32> moved;
+        QVector3D low = moves.value(0), high = low;
+        for (qsizetype i = 0; i < moves.size(); ++i) {
+            if (!moves[i].isNull())
+                moved << quint32(i);
+            for (int axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], moves[i][axis]);
+                high[axis] = std::max(high[axis], moves[i][axis]);
+            }
+        }
+        QJsonObject entry{{"componentType", Float}, {"count", int(moves.size())}, {"type", "VEC3"}};
+        if (bounds) {
+            entry.insert("min", toArray(low));
+            entry.insert("max", toArray(high));
+        }
+        const auto put = [&](const QVector3D &move) {
+            for (int axis = 0; axis < 3; ++axis)
+                append(&bin, move[axis]);
+        };
+        if (moved.size() * 4 > moves.size() * 3) {
+            const qsizetype from = bin.size();
+            for (const QVector3D &move : moves)
+                put(move);
+            entry.insert("bufferView", view(from, ArrayBuffer));
+        } else if (!moved.isEmpty()) {
+            qsizetype from = bin.size();
+            for (quint32 i : std::as_const(moved))
+                append(&bin, i);
+            const int indices = view(from, 0);
+            from = bin.size();
+            for (quint32 i : std::as_const(moved))
+                put(moves[i]);
+            entry.insert("sparse", QJsonObject{{"count", int(moved.size())}, {"indices", QJsonObject{{"bufferView", indices}, {"componentType", UnsignedInt}}},
+                                               {"values", QJsonObject{{"bufferView", view(from, 0)}}}});
+        }
+        accessors << entry;
+        return int(accessors.size() - 1);
+    };
+    // A shape's moves, and how its light changes: a viewer adds the normals up too.
+    const auto writeTargets = [&](const PolyMesh &shape, const Mesh &drawn) {
+        const QVector<int> pointOf = pointsOf(shape, drawn);
+        const auto normalsOf = [&](const QVector<QVector3D> &positions) {
+            QVector<QVector3D> normals(positions.size());
+            for (qsizetype i = 0; i + 2 < drawn.indices.size(); i += 3) {
+                const quint32 a = drawn.indices[i], b = drawn.indices[i + 1], c = drawn.indices[i + 2];
+                const QVector3D normal = QVector3D::crossProduct(positions[b] - positions[a], positions[c] - positions[a]);
+                for (quint32 corner : {a, b, c})
+                    normals[corner] += normal;
+            }
+            for (QVector3D &normal : normals)
+                normal.normalize();
+            return normals;
+        };
+        const QVector<QVector3D> normals = normalsOf(drawn.positions);
+        QJsonArray targets;
+        for (const ShapeKey &one : shape.shapes) {
+            const QVector<QVector3D> moves = movesOf(one, shape.vertices.size());
+            QVector<QVector3D> far(drawn.positions.size()), positions = drawn.positions;
+            for (qsizetype i = 0; i < far.size(); ++i)
+                if (pointOf[i] >= 0)
+                    positions[i] += far[i] = moves[pointOf[i]];
+            QVector<QVector3D> turned = normalsOf(positions);
+            for (qsizetype i = 0; i < turned.size(); ++i) {
+                turned[i] -= normals[i];
+                // What rounding makes of a face that stays isn't worth its bytes.
+                if (turned[i].lengthSquared() < 1e-10f)
+                    turned[i] = {};
+            }
+            targets << QJsonObject{{"POSITION", writeMoves(far, true)}, {"NORMAL", writeMoves(turned, false)}};
+        }
+        return targets;
+    };
+    const auto writeWeights = [&](const PolyMesh &shape, const Mesh &drawn, const SkinWeights &held, QJsonObject *attributes) {
+        const QVector<int> pointOf = pointsOf(shape, drawn);
         qsizetype from = bin.size();
         for (int point : std::as_const(pointOf))
             for (int i = 0; i < mostInfluences; ++i) {
@@ -377,7 +456,20 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         // node's triangles the other way when its transform mirrors them.
         // A mesh's own coordinates go along whether or not it has a texture,
         // for the next program to use, and as they are when it has none.
-        const PolyMesh shape = evaluatedMesh(object);
+        PolyMesh shape = evaluatedMesh(object);
+        // Its shapes go along as they come through its modifiers, and the mesh as
+        // it is with none of them.
+        if (!object.mesh.shapes.isEmpty()) {
+            PolyMesh plain;
+            QVector<ShapeKey> shapes;
+            QString why;
+            if (shapesThrough(object, object.modifiers.size(), &plain, &shapes, &why) && plain.faces == shape.faces) {
+                shape = plain;
+                shape.shapes = shapes;
+            } else {
+                shape = withoutShapes(shape);
+            }
+        }
         const WornMaterials worn = wornMaterials(object);
         // The mesh is written as it is at rest, and how the bones hold it: a
         // viewer has each point where the bones take it, wherever the node is.
@@ -416,7 +508,11 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                 if (surfaceOf == whole.constEnd())
                     surfaceOf = whole.insert(kind, mapping ? triangulateTextured(shape, drawnShading(object), *mapping)
                                                            : triangulate(shape, drawnShading(object)));
-                geometry = geometries.insert(piece, write(trianglesOfPart(*surfaceOf, worn.ofFaces, one.part)));
+                const Mesh drawn = trianglesOfPart(*surfaceOf, worn.ofFaces, one.part);
+                Geometry written = write(drawn);
+                if (written.indices >= 0 && !shape.shapes.isEmpty())
+                    written.targets = writeTargets(shape, drawn);
+                geometry = geometries.insert(piece, written);
             }
             if (geometry->indices < 0)
                 continue;
@@ -432,10 +528,10 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
                 writeWeights(shape, drawn, held, &attributes);
                 key << QPair<int, int>(attributes.value("JOINTS_0").toInt(), -1);
             }
-            primitives << QJsonObject{{"attributes", attributes},
-                                      {"indices", geometry->indices},
-                                      {"material", material},
-                                      {"mode", Triangles}};
+            QJsonObject primitive{{"attributes", attributes}, {"indices", geometry->indices}, {"material", material}, {"mode", Triangles}};
+            if (!geometry->targets.isEmpty())
+                primitive.insert("targets", geometry->targets);
+            primitives << primitive;
             key << QPair<int, int>(geometry->positions, material);
             counted.vertices += geometry->vertices;
             counted.triangles += geometry->triangles;
@@ -443,10 +539,25 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         if (!primitives.isEmpty()) {
             auto made = meshOf.constFind(key);
             if (made == meshOf.constEnd()) {
-                meshes << QJsonObject{{"name", object.name}, {"primitives", primitives}};
+                QJsonObject mesh{{"name", object.name}, {"primitives", primitives}};
+                if (!shape.shapes.isEmpty()) {
+                    QJsonArray names, none;
+                    for (const ShapeKey &one : std::as_const(shape.shapes))
+                        names << one.name, none << 0;
+                    // glTF has no place for their names, and this is where all look.
+                    mesh.insert("extras", QJsonObject{{"targetNames", names}});
+                    mesh.insert("weights", none);
+                }
+                meshes << mesh;
                 made = meshOf.insert(key, int(meshes.size() - 1));
             }
             node.insert("mesh", *made);
+            if (const QVector<float> weights = shapeWeights(object); !shape.shapes.isEmpty() && !weights.isEmpty()) {
+                QJsonArray list;
+                for (float weight : weights)
+                    list << shortest(weight);
+                node.insert("weights", list);
+            }
             if (!held.isEmpty()) {
                 const qsizetype from = bin.size();
                 const QMatrix4x4 place = objectTransform(object);
@@ -541,6 +652,91 @@ QByteArray packGlb(const QJsonObject &root, QByteArray bin) {
 }
 } // namespace
 
+namespace {
+// How much of its shapes each object shows over the range, as a channel of the
+// one animation; how many objects that is.
+int appendShapes(Gltf *gltf, const QVector<SceneObject> &objects, const QVector<int> &nodeIndex, const Timing &timing) {
+    const QJsonArray nodes = gltf->json.value("nodes").toArray(), meshes = gltf->json.value("meshes").toArray();
+    QVector<int> rows;
+    for (int row = 0; row < objects.size(); ++row) {
+        const SceneObject &object = objects[row];
+        const bool changes = std::any_of(object.tracks.cbegin(), object.tracks.cend(), [](const Track &track) { return track.channel == Channel::Shape; })
+            || std::any_of(object.rig.shapes.cbegin(), object.rig.shapes.cend(), [](const RigShape &shape) { return !shape.text.isEmpty(); });
+        if (nodeIndex[row] < 0 || !changes)
+            continue;
+        const QJsonObject mesh = meshes.at(nodes.at(nodeIndex[row]).toObject().value("mesh").toInt(-1)).toObject();
+        if (!mesh.value("primitives").toArray().at(0).toObject().value("targets").toArray().isEmpty())
+            rows << row;
+    }
+    if (rows.isEmpty())
+        return 0;
+    const int frames = std::max(1, timing.last - timing.first + 1);
+    QVector<QVector<float>> over(rows.size());
+    QVector<bool> moves(rows.size(), false);
+    for (int k = 0; k < frames; ++k) {
+        const QVector<SceneObject> shown = shownScene(objects, timing.first + k);
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            QVector<float> weights = shapeWeights(shown[rows[i]]);
+            weights.resize(objects[rows[i]].mesh.shapes.size());
+            for (qsizetype s = 0; s < weights.size() && k > 0; ++s)
+                moves[i] |= weights[s] != over[i][s];
+            over[i] << weights;
+        }
+    }
+    QJsonArray views = gltf->json.value("bufferViews").toArray(), accessors = gltf->json.value("accessors").toArray(), animations = gltf->json.value("animations").toArray();
+    QByteArray &bin = gltf->bin;
+    pad(&bin, '\0');
+    const auto numbers = [&](const QVector<float> &values) {
+        const qsizetype from = bin.size();
+        for (float value : values)
+            append(&bin, value);
+        views << QJsonObject{{"buffer", 0}, {"byteOffset", int(from)}, {"byteLength", int(bin.size() - from)}};
+        accessors << QJsonObject{{"bufferView", int(views.size() - 1)}, {"componentType", Float}, {"count", int(values.size())}, {"type", "SCALAR"}};
+        return int(accessors.size() - 1);
+    };
+    QJsonObject animation = animations.isEmpty() ? QJsonObject{{"name", "Animation"}} : animations[0].toObject();
+    QJsonArray channels = animation.value("channels").toArray(), samplers = animation.value("samplers").toArray();
+    // The time line the places have, where there is one.
+    int times = samplers.isEmpty() ? -1 : samplers[0].toObject().value("input").toInt();
+    int animated = 0;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        // One that stays has it all said by its node, unless a key has it
+        // stay at something else than it has at rest.
+        QVector<float> rest = shapeWeights(objects[rows[i]]);
+        rest.resize(objects[rows[i]].mesh.shapes.size());
+        if (!moves[i] && over[i].mid(0, rest.size()) == rest)
+            continue;
+        if (times < 0) {
+            QVector<float> line;
+            for (int k = 0; k < frames; ++k)
+                line << float(k / double(std::max(timing.fps, 1)));
+            times = numbers(line);
+            QJsonObject entry = accessors[times].toObject();
+            entry.insert("min", QJsonArray{0.0});
+            entry.insert("max", QJsonArray{double(line.last())});
+            accessors[times] = entry;
+        }
+        const int node = nodeIndex[rows[i]];
+        animated += std::none_of(channels.cbegin(), channels.cend(), [&](const QJsonValue &one) { return one.toObject().value("target").toObject().value("node").toInt() == node; });
+        samplers << QJsonObject{{"input", times}, {"output", numbers(over[i])}, {"interpolation", "LINEAR"}};
+        channels << QJsonObject{{"sampler", int(samplers.size() - 1)}, {"target", QJsonObject{{"node", node}, {"path", "weights"}}}};
+    }
+    if (channels.isEmpty())
+        return 0;
+    animation.insert("channels", channels);
+    animation.insert("samplers", samplers);
+    if (animations.isEmpty())
+        animations << animation;
+    else
+        animations[0] = animation;
+    gltf->json.insert("animations", animations);
+    gltf->json.insert("bufferViews", views);
+    gltf->json.insert("accessors", accessors);
+    gltf->json.insert("buffers", QJsonArray{QJsonObject{{"byteLength", int(bin.size())}}});
+    return animated;
+}
+} // namespace
+
 QVector<SceneObject> gltfObjects(const QVector<SceneObject> &objects) {
     QVector<SceneObject> written;
     for (const SceneObject &object : objects)
@@ -571,6 +767,7 @@ QByteArray sceneGlbBytes(const QVector<SceneObject> &objects, const Timing &timi
     // channels.
     if (isAnimated(objects)) {
         gltf.counts.animated = appendAnimation(&gltf.json, &gltf.bin, animatedNodes(objects), nodeIndex, timing);
+        gltf.counts.animated += appendShapes(&gltf, objects, nodeIndex, timing);
         if (gltf.counts.animated > 0)
             gltf.counts.frames = std::max(1, timing.last - timing.first + 1);
     }

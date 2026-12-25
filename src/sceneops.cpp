@@ -1013,6 +1013,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyModifierOp(run, ids, op, outcome, error);
     if (name == "number" || name == "drive")
         return applyFormulas(run, ids, op, outcome, error);
+    if (name == "shape")
+        return applyShapeOp(run, ids, op, outcome, error);
     if (name == "reach")
         return applyReachOp(run, ids, op, outcome, error);
     if (name == "follow")
@@ -1030,7 +1032,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // How many objects the operation changed beyond those it names, for sharing
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
-    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "remesh", "simplify"};
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "shape", "remesh", "simplify"};
     static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);
@@ -1119,7 +1121,25 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
     for (qsizetype i = 0; i < checked.size(); ++i) {
         Outcome outcome;
         QString why;
-        if (!applyOne(run, checked[i], &outcome, &why)) {
+        // Few operations can't take shapes along; one that would leave a mesh
+        // without them says so, as work is easily lost and not missed for long.
+        QHash<int, QVector<ShapeKey>> shapes;
+        if (const QString name = checked[i].value("op").toString(); name != "shape" && name != "link")
+            for (const SceneObject &object : run.stored())
+                if (!object.mesh.shapes.isEmpty())
+                    shapes.insert(object.id, object.mesh.shapes);
+        const auto keptShapes = [&] {
+            for (auto it = shapes.cbegin(); it != shapes.cend(); ++it)
+                if (run.rowOf(it.key()) >= 0)
+                    for (const ShapeKey &shape : *it)
+                        if (const SceneObject &object = run.object(it.key()); !shapeNamed(object.mesh, shape.name)) {
+                            why = QString("%1 has a shape \"%2\", which this can't take along: remove its shapes first with the shape operation, or do this before making them")
+                                      .arg(nameOf(object), shape.name);
+                            return false;
+                        }
+            return true;
+        };
+        if (!applyOne(run, checked[i], &outcome, &why) || !keptShapes()) {
             *failedAt = int(i);
             *error = opLabel(int(i), ops[i]) + ": " + sentence(why);
             return false;

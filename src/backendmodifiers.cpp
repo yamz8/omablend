@@ -701,7 +701,13 @@ bool Backend::bakeModifier(int id, int index) {
             object.meshId = freshId();
         bool smoothed = false;
         Looks looks = Looks::of(object);
-        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &looks);
+        PolyMesh made;
+        QVector<ShapeKey> shapes;
+        QString why;
+        if (!object.mesh.shapes.isEmpty() && !shapesThrough(object, index + 1, &made, &shapes, &why))
+            return false;
+        object.mesh = applyModifiers(withoutShapes(object.mesh), object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &looks);
+        object.mesh.shapes = shapes;
         object.mesh.makePlain();
         // What a recipe or another solid brought is now the object's own.
         if (looks.parts != object.parts) {

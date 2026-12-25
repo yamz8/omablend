@@ -214,7 +214,7 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
                         Looks *looks = nullptr, const QVector<QMatrix4x4> &posed = {});
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
-// modifiers applied. With none enabled it is the object's mesh itself,
+// shapes added (see shapekeys.h) and its modifiers applied. With none of either it is the object's mesh itself,
 // sharing its data. The result is kept with the object and worked out again
 // only when its mesh, its modifiers or what they depend on change: the
 // object's scale for an array, and for a boolean the pieces the object was
@@ -252,6 +252,7 @@ struct SkinBase {
 // from, to tell whether it still holds, and the result.
 struct EvaluatedMeshCache {
     PolyMesh base;
+    QVector<float> shapes; // How much of each of its shapes was added.
     QVector<Modifier> modifiers;
     QVector3D scale;
     QVector<ModifierPiece> pieces;

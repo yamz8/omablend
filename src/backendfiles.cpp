@@ -157,7 +157,9 @@ bool Backend::applyImport(const ObjImport &result) {
         setError(result.error.kind, result.error.args);
         return false;
     }
-    addObjects(result.objects);
+    ObjImport model = result;
+    const std::optional<Timing> own = fitMotion(&model, m_objects, m_timing);
+    addObjects(model.objects, own);
     clearError();
     // Set once the objects are in, as the step they make clears it.
     setNotice(result.droppedFaces, result.file);
@@ -167,8 +169,9 @@ bool Backend::applyImport(const ObjImport &result) {
     return true;
 }
 
-// Objects from elsewhere, added at the end as one step, the last selected.
-void Backend::addObjects(QVector<SceneObject> objects) {
+// Objects from elsewhere, added at the end as one step, the last selected, and
+// with them the range and speed of their motion, if the scene is to take that.
+void Backend::addObjects(QVector<SceneObject> objects, const std::optional<Timing> &timing) {
     if (objects.isEmpty())
         return;
     finishDrag();
@@ -185,6 +188,8 @@ void Backend::addObjects(QVector<SceneObject> objects) {
     }
     insert(count(), objects);
     emit countChanged();
+    if (timing)
+        restoreTiming(clamped(*timing));
     record(before);
     select(objects.last().id);
 }

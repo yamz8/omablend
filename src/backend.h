@@ -1163,12 +1163,21 @@ public:
     Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
-    void addObjects(QVector<SceneObject> objects);
+    void addObjects(QVector<SceneObject> objects, const std::optional<Timing> &timing = {});
     // Has a formula set one of an object's fields, or nothing any more when it
     // is empty: "position.x", "along", "number.width" for a number of its own, or
     // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.
     Q_INVOKABLE bool setFormula(int id, const QString &target, const QString &text);
     Q_INVOKABLE bool setNumber(int id, const QString &name, double value);
+    // How much of one of its shapes an object shows (see shapekeys.h): as a step, or
+    // as part of a slider's drag, which commitMaterial() ends.
+    Q_INVOKABLE bool setShapeWeight(int id, const QString &name, double value);
+    Q_INVOKABLE void previewShapeWeight(int id, const QString &name, double value);
+    Q_INVOKABLE bool removeShape(int id, const QString &name);
+    // The other one selected, where the active one can take its form as a shape, or
+    // -1. The ids are an argument so that a binding goes by them.
+    Q_INVOKABLE int shapeToTake(const QList<int> &ids) const;
+    Q_INVOKABLE bool takeShape();
     // The curve selected along with the active object, which it could follow, or
     // -1. The selection is an argument so that a binding asks again.
     Q_INVOKABLE int pathToFollow(const QList<int> &selection) const;

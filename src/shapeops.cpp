@@ -9,6 +9,7 @@
 
 #include "attributejson.h"
 #include "attributes.h"
+#include "importmotion.h"
 #include "heldimages.h"
 #include "importimages.h"
 #include "modelling.h"
@@ -437,9 +438,21 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
             object.rotation = tidyAngles((turn * QQuaternion::fromEulerAngles(object.rotation)).toEulerAngles());
         if (object.hasScale())
             object.scale *= scale;
+        // Its keys are places in the scene too.
+        for (Track &track : object.tracks)
+            for (Key &key : track.keys) {
+                if (track.channel == Channel::Position)
+                    key.value = vector("position") + turn.rotatedVector(key.value * scale);
+                else if (track.channel == Channel::Scale)
+                    key.value *= scale;
+                else if (track.channel == Channel::Rotation && turned)
+                    key.value = nearestTurn((turn * QQuaternion::fromEulerAngles(key.value)).toEulerAngles(),
+                                            &key == track.keys.constData() ? object.rotation : (&key - 1)->value);
+            }
     }
     const int before = backend.count();
-    backend.addObjects(model.objects);
+    const std::optional<Timing> own = fitMotion(&model, backend.storedObjects(), backend.timing());
+    backend.addObjects(model.objects, own);
     for (int row = before; row < backend.count(); ++row)
         *ids << backend.storedObjects()[row].id;
     if (op.contains("name")) {

@@ -733,13 +733,12 @@ private slots:
         QStringList leftOut;
         const ObjImport result = import(maker.glb(), &leftOut);
         QVERIFY2(result.ok(), qPrintable(why(result)));
-        QCOMPARE(leftOut.size(), 5);
+        QCOMPARE(leftOut.size(), 4);
         QVERIFY(leftOut[0].startsWith("Points and lines"));
         QVERIFY(leftOut[1].startsWith("Textures"));
         QVERIFY(leftOut[2].startsWith("Vertex colours"));
-        QVERIFY(leftOut[3].startsWith("Morph targets"));
-        QVERIFY(leftOut[4].contains("EXT_mesh_wobble"));
-        QVERIFY(!leftOut[4].contains("unlit"));
+        QVERIFY(leftOut[3].contains("EXT_mesh_wobble"));
+        QVERIFY(!leftOut[3].contains("unlit"));
     }
 
     void compressedMeshes() {

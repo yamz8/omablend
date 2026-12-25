@@ -627,7 +627,7 @@ int importModel(const QStringList &arguments) {
     Command command("import",
                     "Turn a glTF (.glb, .gltf), an FBX or a Wavefront OBJ into a new scene. From glTF and FBX come each node's mesh, "
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
-                    "a glTF also brings bones and skins. Animation and an FBX's skins are left out, and it says so. An FBX also brings which object each is parented to, "
+                    "a glTF also brings bones, skins, shapes (morph targets) and its first animation. An FBX's skins and animation are left out, and it says so. An FBX also brings which object each is parented to, "
                     "and is turned to Y up and measured in metres. The images are written into a folder \"textures\" "
                     "beside the scene. From an OBJ, each o or g group becomes an object, with its "
                     "materials and their images when the .mtl is beside it, and its texture coordinates. Normals, lines and "
