@@ -25,6 +25,7 @@
 #include "meshedit.h"
 #include "meshes.h"
 #include "scenefile.h"
+#include "shownscene.h"
 
 namespace {
 enum { I8 = 5120, U8 = 5121, I16 = 5122, U16 = 5123, U32 = 5125, F32 = 5126 };
@@ -682,9 +683,86 @@ private slots:
         QVERIFY2(result.ok(), qPrintable(why(result)));
         QCOMPARE(result.objects[0].position, QVector3D(0, 1, 0));
         QCOMPARE(result.objects[0].scale, QVector3D(0.01f, 0.01f, 0.01f));
-        QCOMPARE(leftOut.size(), 2);
+        QCOMPARE(leftOut.size(), 1); // An animation of nothing is no loss.
         QVERIFY(leftOut[0].startsWith("Skins"));
-        QVERIFY(leftOut[1].startsWith("Animation"));
+    }
+
+    // Every way between keys, a speed told by the times alone, shapes without
+    // names, and of two animations of one node the first.
+    void motionBecomesKeys() {
+        Maker maker;
+        const auto floats = [&](const QVector<double> &numbers, const char *type, int count) {
+            return maker.accessor({{"bufferView", maker.view(packed(numbers, F32))}, {"componentType", F32}, {"count", count}, {"type", type}});
+        };
+        const int positions = maker.positions({0, 0, 0, 1, 0, 0, 0, 1, 0});
+        QJsonObject primitive = Maker::primitive(positions);
+        primitive.insert("targets", QJsonArray{QJsonObject{{"POSITION", maker.positions({0, 0, 1, 0, 0, 0, 0, 0, 0})}},
+                                               QJsonObject{{"POSITION", maker.positions({0, 0, 0, 0, 0, 2, 0, 0, 0})}}});
+        maker.node({{"name", "Slider"}, {"mesh", maker.mesh({primitive})}, {"weights", QJsonArray{0, 0.25}}});
+        maker.node({{"name", "Hopper"}, {"mesh", maker.triangle()}});
+        const double half = std::sqrt(0.5);
+        const int whole = floats({0, 1}, "SCALAR", 2), uneven = floats({0, 0.3, 1}, "SCALAR", 3);
+        const auto sampler = [](int input, int output, const char *how) { return QJsonObject{{"input", input}, {"output", output}, {"interpolation", how}}; };
+        const auto channel = [](int sampler, int node, const char *path) {
+            return QJsonObject{{"sampler", sampler}, {"target", QJsonObject{{"node", node}, {"path", path}}}};
+        };
+        const int there = floats({0, 0, 0, 9, 0, 0}, "VEC3", 2);
+        maker.more = {{"animations", QJsonArray{
+            QJsonObject{{"name", "Go"},
+                        {"samplers", QJsonArray{sampler(whole, floats({0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}, "VEC3", 6), "CUBICSPLINE"),
+                                                sampler(whole, floats({0, 0, 0, 1, 0, half, 0, half}, "VEC4", 2), "LINEAR"),
+                                                sampler(whole, floats({0, 0, 1, 0.5}, "SCALAR", 4), "LINEAR"),
+                                                sampler(uneven, floats({0, 0, 0, 0, 1, 0, 0, 2, 0}, "VEC3", 3), "STEP")}},
+                        {"channels", QJsonArray{channel(0, 0, "translation"), channel(1, 0, "rotation"), channel(2, 0, "weights"), channel(3, 1, "translation")}}},
+            QJsonObject{{"name", "Rest"}, {"samplers", QJsonArray{sampler(whole, there, "LINEAR")}}, {"channels", QJsonArray{channel(0, 1, "translation")}}},
+            QJsonObject{{"name", "Broken"}, {"samplers", QJsonArray{sampler(there, whole, "LINEAR")}}, {"channels", QJsonArray{channel(0, 1, "scale")}}}}}};
+        QStringList leftOut;
+        const ObjImport result = import(maker.glb(), &leftOut);
+        QVERIFY2(result.ok(), qPrintable(why(result)));
+        QVERIFY(result.keyed);
+        QCOMPARE(result.timing.fps, 30);
+        QCOMPARE(result.timing.last, 31);
+        QCOMPARE(leftOut.size(), 2);
+        QVERIFY2(leftOut[0].contains("\"Go\"") && leftOut[0].contains("Rest"), qPrintable(leftOut[0]));
+        QCOMPARE(result.objects[0].mesh.shapes.size(), 2);
+        QCOMPARE(result.objects[0].mesh.shapes[1].name, QString("Shape 2"));
+        const auto at = [&](int row, double frame) { return shownScene(result.objects, frame)[row]; };
+        // Leaving at 8 a second and coming in at 0: 4 (3t² - 2t³) + 8 (t³ - 2t² + t).
+        QVERIFY(std::abs(modelOf(at(0, 16)).map(at(0, 16).mesh.vertices[0]).x() - 3) < 0.01f);
+        QCOMPARE(at(0, 16).rig.shapes["Shape 1"].value, 0.5);
+        QCOMPARE(at(0, 1).rig.shapes["Shape 2"].value, 0.0);
+        QCOMPARE(at(0, 31).rig.shapes["Shape 2"].value, 0.5);
+        QVERIFY(near(at(0, 31).rotation, {0, 90, 0}, 0.05f));
+        QVERIFY(near(at(1, 9).position - at(1, 1).position, {0, 0, 0}));
+        QVERIFY(near(at(1, 10).position - at(1, 1).position, {0, 1, 0}));
+        QVERIFY(near(at(1, 31).position - at(1, 1).position, {0, 2, 0}));
+    }
+
+    // A small file can ask for a weight for each of thousands of shapes on many
+    // objects at every frame, which would fill the memory.
+    void weightsAreHeldToALimit() {
+        Maker maker;
+        QJsonObject primitive = Maker::primitive(maker.positions({0, 0, 0, 1, 0, 0, 0, 1, 0}));
+        const QJsonObject target{{"POSITION", maker.positions({0, 0, 1, 0, 0, 0, 0, 0, 0})}};
+        QJsonArray targets;
+        for (int i = 0; i < maxShapeKeys; ++i)
+            targets << target;
+        primitive.insert("targets", targets);
+        const int mesh = maker.mesh({primitive});
+        const auto floats = [&](const QVector<double> &numbers) {
+            return maker.accessor({{"bufferView", maker.view(packed(numbers, F32))}, {"componentType", F32}, {"count", int(numbers.size())}, {"type", "SCALAR"}});
+        };
+        const QJsonObject sampler{{"input", floats({0, 200})}, {"output", floats(QVector<double>(2 * maxShapeKeys, 1))}};
+        QJsonArray channels;
+        for (int i = 0; i < 50; ++i)
+            channels << QJsonObject{{"sampler", 0}, {"target", QJsonObject{{"node", maker.node({{"mesh", mesh}})}, {"path", "weights"}}}};
+        maker.more = {{"animations", QJsonArray{QJsonObject{{"samplers", QJsonArray{sampler}}, {"channels", channels}}}}};
+        QStringList leftOut;
+        const ObjImport result = import(maker.glb(), &leftOut);
+        QVERIFY2(result.ok(), qPrintable(why(result)));
+        QCOMPARE(result.objects.size(), 50);
+        QVERIFY2(leftOut.join(' ').contains("longer than Omablend takes"), qPrintable(leftOut.join(' ')));
+        QVERIFY(result.timing.last < 200);
     }
 
     // As Blender writes what an empty holds many of.
@@ -733,13 +811,12 @@ private slots:
         QStringList leftOut;
         const ObjImport result = import(maker.glb(), &leftOut);
         QVERIFY2(result.ok(), qPrintable(why(result)));
-        QCOMPARE(leftOut.size(), 5);
+        QCOMPARE(leftOut.size(), 4);
         QVERIFY(leftOut[0].startsWith("Points and lines"));
         QVERIFY(leftOut[1].startsWith("Textures"));
         QVERIFY(leftOut[2].startsWith("Vertex colours"));
-        QVERIFY(leftOut[3].startsWith("Morph targets"));
-        QVERIFY(leftOut[4].contains("EXT_mesh_wobble"));
-        QVERIFY(!leftOut[4].contains("unlit"));
+        QVERIFY(leftOut[3].contains("EXT_mesh_wobble"));
+        QVERIFY(!leftOut[3].contains("unlit"));
     }
 
     void compressedMeshes() {

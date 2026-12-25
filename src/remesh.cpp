@@ -443,6 +443,11 @@ bool isIn(const Bits &bits, qint64 node) { return bits[size_t(node >> 6)] >> (no
 float usualRemeshSize(const PolyMesh &mesh) { return Extent(mesh).longest() / 80; }
 
 Remeshed remeshed(const PolyMesh &mesh, float size) {
+    if (!mesh.shapes.isEmpty()) {
+        Remeshed made = remeshed(withShapesLent(mesh), size);
+        takeShapesBack(&made.mesh);
+        return made;
+    }
     Remeshed result;
     const Extent extent(mesh);
     if (mesh.isEmpty() || !(extent.longest() > 0)) {
@@ -782,6 +787,11 @@ struct Quadric {
 } // namespace
 
 Remeshed simplified(const PolyMesh &mesh, int faces) {
+    if (!mesh.shapes.isEmpty()) {
+        Remeshed made = simplified(withShapesLent(mesh), faces);
+        takeShapesBack(&made.mesh);
+        return made;
+    }
     Remeshed result;
     const Cut cut = cutUp(mesh);
     if (faces < 4) {

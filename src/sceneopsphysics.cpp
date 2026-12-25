@@ -693,8 +693,8 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             *error = QString("%1 is %2, and only a mesh can be cloth").arg(nameOf(object), kindOf(object));
             return false;
         }
-        if (std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type != Modifier::Subdivision; })) {
-            *error = QString("%1 has modifiers, which would change the shape it comes to: apply them first (a subdivision may stay)").arg(nameOf(object));
+        if (std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type != Modifier::Subdivision && one.type != Modifier::Solidify; })) {
+            *error = QString("%1 has modifiers, which would change the shape it comes to: apply them first (a subdivision and a solidify may stay)").arg(nameOf(object));
             return false;
         }
         const QMatrix4x4 place = objectTransform(object);

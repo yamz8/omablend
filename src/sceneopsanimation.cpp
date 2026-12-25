@@ -199,6 +199,7 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
                 keyValue(channel.channel, entry.value("value"), &value, error);
             else
                 value = channel.channel == Channel::Number ? QVector3D(float(numberAt(now, channel.number, frame)), 0, 0)
+                    : channel.channel == Channel::Shape ? QVector3D(float(shapeAt(now, channel.number, frame)), 0, 0)
                                                    : channelValue(ownPose(now, frame), channel.channel);
             const Track *track = trackFor(now.tracks, channel);
             const QString ease = entry.value("ease").toString();

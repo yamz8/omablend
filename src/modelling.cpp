@@ -44,7 +44,17 @@ ShapeResult shapedAtScale(const SceneObject &object, const std::function<ShapeRe
     PolyMesh sized = object.mesh;
     for (QVector3D &vertex : sized.vertices)
         vertex *= scale;
+    if (!sized.shapes.isEmpty()) {
+        QMatrix4x4 larger;
+        larger.scale(scale);
+        transformShapes(&sized, larger);
+    }
     ShapeResult result = shape(sized);
+    if (!result.mesh.shapes.isEmpty()) {
+        QMatrix4x4 smaller;
+        smaller.scale(QVector3D(1, 1, 1) / scale);
+        transformShapes(&result.mesh, smaller);
+    }
     for (qsizetype i = 0; i < result.mesh.vertices.size(); ++i) {
         // A vertex left where it was goes back exactly, not nearly.
         QVector3D &vertex = result.mesh.vertices[i];
@@ -133,7 +143,7 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
     for (const SceneObject &other : others) {
         const QMatrix4x4 into = back * objectTransform(other);
         // Its numbers name its own materials, not this object's.
-        PolyMesh mesh = withoutParts(evaluatedMesh(other));
+        PolyMesh mesh = withoutShapes(withoutParts(evaluatedMesh(other)));
         for (QVector3D &vertex : mesh.vertices)
             vertex = into.map(vertex);
         const PolyMesh before = result.mesh;

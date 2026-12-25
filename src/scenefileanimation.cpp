@@ -65,6 +65,9 @@ void channelRange(Channel channel, float *low, float *high) {
     case Channel::Number:
         *low = float(-maxAlong), *high = float(maxAlong);
         break;
+    case Channel::Shape:
+        *low = float(-maxShapeWeight), *high = float(maxShapeWeight);
+        break;
     default:
         break;
     }
@@ -135,7 +138,7 @@ bool tracksFromJson(const QJsonValue &value, const SceneObject &object, const QS
         }
         track.channel = keyed.channel;
         track.number = keyed.number;
-        if ((keyed.channel == Channel::Number && !object.rig.numbers.contains(keyed.number)) || !channelFits(track.channel, object.hasMesh(), object.isLight(), object.isCamera())) {
+        if ((keyed.channel == Channel::Number && !object.rig.numbers.contains(keyed.number)) || (keyed.channel == Channel::Shape && !shapeNamed(object.mesh, keyed.number)) || !channelFits(track.channel, object.hasMesh(), object.isLight(), object.isCamera())) {
             *error = {SceneError::UnfitChannel, {number, object.kind, name}};
             return false;
         }

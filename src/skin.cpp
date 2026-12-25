@@ -188,7 +188,13 @@ void settleSkins(const QVector<SceneObject> &rest, QVector<SceneObject> *shown) 
 QVector<bool> bentRows(const QVector<SceneObject> &objects, const QVector<bool> &animated) {
     QVector<bool> bent(objects.size(), false);
     QHash<QString, int> rows;
-    for (qsizetype row = 0; row < objects.size(); ++row)
+    const bool any = animated.contains(true);
+    for (qsizetype row = 0; row < objects.size(); ++row) {
+        const Rig &rig = objects[row].rig;
+        bent[row] = std::any_of(objects[row].tracks.cbegin(), objects[row].tracks.cend(), [](const Track &track) { return track.channel == Channel::Shape; })
+            || std::any_of(rig.shapes.cbegin(), rig.shapes.cend(), [&](const RigShape &shape) { return any && !shape.text.isEmpty() && !shape.formula.isConstant(); });
+        if (bent[row])
+            continue;
         if (const Modifier *skin = skinOf(objects[row])) {
             if (rows.isEmpty())
                 rows = rowsOfBones(objects);
@@ -197,5 +203,6 @@ QVector<bool> bentRows(const QVector<SceneObject> &objects, const QVector<bool> 
                 return bone >= 0 && animated[bone];
             });
         }
+    }
     return bent;
 }

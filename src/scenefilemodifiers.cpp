@@ -98,6 +98,22 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *reci
             entry.insert("bones", bones);
             break;
         }
+        case Modifier::Bevel:
+            entry.insert("width", shortest(modifier.width));
+            entry.insert("segments", modifier.segments);
+            if (modifier.marks.isEmpty())
+                entry.insert("angle", shortest(modifier.angle));
+            else
+                entry.insert("marks", modifier.marks);
+            break;
+        case Modifier::Solidify:
+            entry.insert("thickness", shortest(modifier.thickness));
+            entry.insert("side", shortest(modifier.side));
+            if (!modifier.rims)
+                entry.insert("rims", false);
+            if (!modifier.even)
+                entry.insert("even", false);
+            break;
         }
         if (!modifier.enabled)
             entry.insert("enabled", false);
@@ -138,7 +154,12 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
             return bad("enabled");
         modifier.enabled = entry.value("enabled").toBool(true);
         // The other types' fields are refused rather than dropped.
-        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "wears", "recipe", "inputs", "shows", "bones", "method"};
+        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "wears", "recipe", "inputs", "shows", "bones", "method",
+                           "width", "segments", "angle", "marks", "thickness", "side", "rims", "even"};
+        const auto its = [&](const QStringList &fields) {
+            for (const QString &field : fields)
+                others.removeOne(field);
+        };
         switch (modifier.type) {
         case Modifier::Mirror: others.removeOne("axes"); break;
         case Modifier::Array: others.removeOne("count"), others.removeOne("offset"); break;
@@ -146,6 +167,8 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
         case Modifier::Boolean: others.removeOne("how"), others.removeOne("with"), others.removeOne("keep"), others.removeOne("wears"); break;
         case Modifier::Recipe: others.removeOne("recipe"), others.removeOne("inputs"), others.removeOne("shows"); break;
         case Modifier::Skin: others.removeOne("bones"), others.removeOne("method"); break;
+        case Modifier::Bevel: its({"width", "segments", "angle", "marks"}); break;
+        case Modifier::Solidify: its({"thickness", "side", "rims", "even"}); break;
         }
         for (const QString &field : std::as_const(others))
             if (entry.contains(field))
@@ -220,6 +243,39 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
             // One mesh follows one set of bones.
             if (bones.isEmpty() || std::any_of(modifiers->cbegin(), modifiers->cend(), [](const Modifier &other) { return other.type == Modifier::Skin; }))
                 return bad("bones");
+        } else if (modifier.type == Modifier::Bevel || modifier.type == Modifier::Solidify) {
+            // What is left out is as a new one has it.
+            const auto number = [&](const char *field, double low, double high, float *into) {
+                if (!entry.contains(QLatin1String(field)))
+                    return true;
+                const double value = entry.value(QLatin1String(field)).toDouble(low - 1);
+                *into = float(value);
+                return entry.value(QLatin1String(field)).isDouble() && value >= low && value <= high;
+            };
+            const auto flag = [&](const char *field, bool *into) {
+                *into = entry.value(QLatin1String(field)).toBool(*into);
+                return !entry.contains(QLatin1String(field)) || entry.value(QLatin1String(field)).isBool();
+            };
+            if (!number("width", 0, maxModifierWidth, &modifier.width))
+                return bad("width");
+            if (!number("angle", 0, 180, &modifier.angle))
+                return bad("angle");
+            const double segments = entry.value("segments").toDouble(entry.contains("segments") ? 0 : 1);
+            if (segments != std::floor(segments) || segments < 1 || segments > maxBevelSegments)
+                return bad("segments");
+            modifier.segments = int(segments);
+            // Marks say which edges, so an angle beside them would mean nothing.
+            if (entry.contains("marks") && (entry.value("marks").toString().isEmpty() || entry.contains("angle")))
+                return bad("marks");
+            modifier.marks = entry.value("marks").toString();
+            if (!number("thickness", 0, maxModifierWidth, &modifier.thickness))
+                return bad("thickness");
+            if (!number("side", -1, 1, &modifier.side))
+                return bad("side");
+            if (!flag("rims", &modifier.rims))
+                return bad("rims");
+            if (!flag("even", &modifier.even))
+                return bad("even");
         } else if (modifier.type == Modifier::Subdivision) {
             const double levels = entry.value("levels").toDouble(-1);
             if (!entry.value("levels").isDouble() || levels != std::floor(levels) || levels < 1

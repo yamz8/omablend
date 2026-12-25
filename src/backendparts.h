@@ -22,7 +22,7 @@ bool sameShown(const SceneObject &a, const SceneObject &b);
 // One channel of a stored object set to a value given as shown: a key at
 // the frame when the object has a track of the channel, else the rest value
 // by `rest`. Whether it changed anything.
-bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D &value,
+bool keyOrRest(SceneObject *object, const Keyed &channel, int frame, const QVector3D &value,
                const std::function<void()> &rest);
 
 QVector3D colorValue(const QColor &color);

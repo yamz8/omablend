@@ -58,5 +58,5 @@ bool setAutomaticWeights(SceneObject *object, const QVector<const SceneObject *>
 // the list `rest` at some frame, row by row.
 void settleSkins(const QVector<SceneObject> &rest, QVector<SceneObject> *shown);
 // The rows whose mesh changes its shape with the frame, as a bone it follows
-// moves; which of the list move is as animatedRows() has it.
+// moves or more or less of one of its shapes shows; which of the list move is as animatedRows() has it.
 QVector<bool> bentRows(const QVector<SceneObject> &objects, const QVector<bool> &animated);

@@ -249,15 +249,18 @@ bool channelFromName(const QString &name, Channel *channel) {
 }
 
 QString keyedName(const Keyed &keyed) {
-    return keyed.channel == Channel::Number ? "number." + keyed.number : channelName(keyed.channel);
+    return keyed.channel == Channel::Number ? "number." + keyed.number
+        : keyed.channel == Channel::Shape   ? "shape." + keyed.number
+                                            : channelName(keyed.channel);
 }
 
 bool keyedFromName(const QString &name, Keyed *keyed) {
     keyed->number.clear();
-    if (!name.startsWith("number."))
+    const bool shape = name.startsWith("shape.");
+    if (!shape && !name.startsWith("number."))
         return channelFromName(name, &keyed->channel);
-    keyed->channel = Channel::Number;
-    keyed->number = name.mid(7);
+    keyed->channel = shape ? Channel::Shape : Channel::Number;
+    keyed->number = name.mid(shape ? 6 : 7);
     return !keyed->number.isEmpty();
 }
 
@@ -316,6 +319,8 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera) {
     case Channel::Blur:
     case Channel::Active:
         return isCamera;
+    case Channel::Shape:
+        return hasMesh;
     case Channel::Along:
     case Channel::Number:
         return true;
@@ -410,8 +415,9 @@ QVector3D channelValue(const Pose &pose, Channel channel) {
         return {1, 0, 0};
     case Channel::Along:
         return {pose.along, 0, 0};
-    // A number isn't of the pose: a RigScope has it.
+    // A number isn't of the pose: a RigScope has it. Nor is a shape.
     case Channel::Number:
+    case Channel::Shape:
         return {};
     }
     return {};
@@ -462,6 +468,7 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value) {
         break;
     case Channel::Active:
     case Channel::Number:
+    case Channel::Shape:
         break;
     case Channel::Along:
         pose->along = value.x();

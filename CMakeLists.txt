@@ -166,6 +166,12 @@ target_link_libraries(sharing_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME sharing_tests COMMAND sharing_tests)
 set_tests_properties(sharing_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# The forms a mesh can take, and how much of each shows.
+add_executable(shape_tests tests/shape_tests.cpp)
+target_link_libraries(shape_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME shape_tests COMMAND shape_tests)
+set_tests_properties(shape_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # What the window draws together, and more simply from afar.
 add_executable(groups_tests tests/groups_tests.cpp)
 target_link_libraries(groups_tests PRIVATE omablend_core Qt6::Test)
@@ -186,6 +192,11 @@ add_executable(rig_tests tests/rig_tests.cpp)
 target_link_libraries(rig_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME rig_tests COMMAND rig_tests)
 set_tests_properties(rig_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+add_executable(edgemodifier_tests tests/edgemodifier_tests.cpp)
+target_link_libraries(edgemodifier_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME edgemodifier_tests COMMAND edgemodifier_tests)
+set_tests_properties(edgemodifier_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 add_executable(sculpt_tests tests/sculpt_tests.cpp)
 target_link_libraries(sculpt_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME sculpt_tests COMMAND sculpt_tests)

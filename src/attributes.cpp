@@ -112,7 +112,7 @@ PolyMesh turnedOver(const PolyMesh &mesh) {
 
 Origins Origins::same(const PolyMesh &mesh) {
     Origins origins;
-    if (mesh.attributes.isEmpty())
+    if (mesh.attributes.isEmpty() && mesh.shapes.isEmpty())
         return origins;
     for (int v = 0; v < mesh.vertices.size(); ++v)
         origins.addVertex(v);
@@ -133,7 +133,13 @@ void Origins::addAmong(const int *begin, const int *end) {
 }
 
 void carry(const PolyMesh &before, PolyMesh *after, const Origins &origins) {
+    if (!before.shapes.isEmpty()) {
+        carry(withShapesLent(before), after, origins);
+        takeShapesBack(after);
+        return;
+    }
     after->attributes.clear();
+    after->shapes.clear();
     if (before.attributes.isEmpty())
         return;
     Q_ASSERT(origins.vertexCount() == after->vertices.size() && origins.faceCount() == after->faces.size());
@@ -397,7 +403,19 @@ private:
 } // namespace
 
 void carryByPlace(const QVector<const PolyMesh *> &before, PolyMesh *after) {
+    if (std::any_of(before.cbegin(), before.cend(), [](const PolyMesh *mesh) { return !mesh->shapes.isEmpty(); })) {
+        QVector<PolyMesh> lent;
+        for (const PolyMesh *mesh : before)
+            lent << withShapesLent(*mesh);
+        QVector<const PolyMesh *> all;
+        for (const PolyMesh &mesh : std::as_const(lent))
+            all << &mesh;
+        carryByPlace(all, after);
+        takeShapesBack(after);
+        return;
+    }
     after->attributes.clear();
+    after->shapes.clear();
     // Every attribute any of them has, and which of each mesh's it is.
     QVector<QVector<const Attribute *>> of;
     for (qsizetype m = 0; m < before.size(); ++m) {

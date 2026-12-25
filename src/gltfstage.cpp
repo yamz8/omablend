@@ -91,7 +91,7 @@ bool takeOwnCamera(const QJsonObject &entry, SceneObject *camera) {
 }
 
 QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
-    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched, thinned;
+    QStringList lamps, panels, dark, unshadowed, hidden, still, blurred, inner, attributes, switched, thinned, unshaped;
     const QVector<bool> animated = animatedRows(objects);
     const bool moving = isAnimated(objects);
     for (int row = 0; row < objects.size(); ++row) {
@@ -122,6 +122,11 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
         } else {
             if (hiddenForGood)
                 hidden << object.name;
+            PolyMesh plain;
+            QVector<ShapeKey> shapes;
+            QString why;
+            if (!object.mesh.shapes.isEmpty() && !shapesThrough(object, object.modifiers.size(), &plain, &shapes, &why))
+                unshaped << object.name;
             const QVector<WornMaterial> worn = wornMaterials(object).list;
             if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.layers.subsurface > 0; }))
                 inner << object.name;
@@ -150,7 +155,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     };
     say(panels, QStringLiteral("glTF has no area lights, so these are left out: %1. USD has them."));
     say(thinned, QStringLiteral("glTF bends every skin the linear way; those set to keep their volume are thinner at a twisted joint there: %1."));
-    say(still, QStringLiteral("glTF animates only place, turn and size; what else changes is left out, and these stay as they are at rest: %1."));
+    say(still, QStringLiteral("glTF animates only place, turn, size and shapes; what else changes is left out, and these stay as they are at rest: %1."));
     say(switched, QStringLiteral("glTF can't switch a light on and off; these are always on: %1."));
     if (const qsizetype cuts = cameraCuts(objects).size(); cuts > 0)
         said << QStringLiteral("glTF has no cuts between cameras: %1 left out. The cameras are all there.")
@@ -163,6 +168,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
     say(blurred, QStringLiteral("glTF's cameras have no depth of field; focus and blur are kept for Omablend alone: %1."));
     say(hidden, QStringLiteral("Hidden objects are in the file, where nothing hides them: %1."));
     say(inner, QStringLiteral("glTF has no subsurface yet; it is kept for Omablend alone: %1."));
+    say(unshaped, QStringLiteral("Shapes are left out where the modifiers make other points with one than without, as a cut does: %1."));
     say(attributes, QStringLiteral("Attributes other than uv are left out: %1."));
     return said;
 }

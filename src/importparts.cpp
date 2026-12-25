@@ -139,6 +139,13 @@ PolyMesh baked(PolyMesh mesh, const Place &place) {
                       float(place.m[1][0] * x + place.m[1][1] * y + place.m[1][2] * z),
                       float(place.m[2][0] * x + place.m[2][1] * y + place.m[2][2] * z));
     }
+    if (!mesh.shapes.isEmpty()) {
+        QMatrix4x4 turn;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                turn(r, c) = float(place.m[r][c]);
+        transformShapes(&mesh, turn);
+    }
     // One that mirrors turns every face inside out; wound the other way
     // they face out again.
     const Vector a{place.m[0][0], place.m[1][0], place.m[2][0]}, b{place.m[0][1], place.m[1][1], place.m[2][1]},

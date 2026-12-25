@@ -16,8 +16,9 @@
 // 0 or 1 and always steps. Active is a cut to a camera: its keys are always 1,
 // and the camera with the latest one is the one looked through until another
 // has one (cameraAt() in shownscene.h), so it is no part of a pose. Along is how far
-// something has come along the path it follows (see rig.h).
-enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active, Along, Number };
+// something has come along the path it follows (see rig.h). Shape is how much of
+// a shape its mesh shows, by the shape's name (see shapekeys.h).
+enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active, Along, Number, Shape };
 
 // How the value travels from a key to the next one: a key's ease is about
 // what comes after it, and the last key's is about nothing.
@@ -64,7 +65,7 @@ struct Keyed {
 struct Track {
     Channel channel = Channel::Position;
     QVector<Key> keys;
-    QString number; // The number's name, for Channel::Number alone.
+    QString number; // The number's or the shape's name, for Channel::Number and Channel::Shape alone.
     Keyed of() const { return {channel, number}; }
     bool operator==(const Track &other) const { return channel == other.channel && number == other.number && keys == other.keys; }
     bool operator!=(const Track &other) const { return !(*this == other); }
@@ -110,8 +111,8 @@ struct Pose {
 // "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce".
 QString channelName(Channel channel);
 bool channelFromName(const QString &name, Channel *channel);
-// The same with the numbers among them: "number.width". Whether an object has
-// one of that name is for the caller to see.
+// The same with the numbers and shapes among them: "number.width", "shape.smile".
+// Whether an object has one of that name is for the caller to see.
 QString keyedName(const Keyed &keyed);
 bool keyedFromName(const QString &name, Keyed *keyed);
 QString easeName(Ease ease);

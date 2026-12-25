@@ -8,6 +8,7 @@
 // Numbers, formulas and paths in the file (see rig.h):
 //
 //   "numbers": {"width": 2.1, "seat": "width / 3"},
+//   "shapes": {"smile": 0.5, "elbow": {"weight": "min(bend / 90, 1)", "bone": "<id>"}},
 //   "drives": {"position.x": "seat / 2", "along": "frame * 0.1"},
 //   "within": [0, 90, 0],
 //   "follow": {"path": "<id>", "behind": "<id>", "gap": 2, "offset": [0, 0.1, 0],
@@ -29,6 +30,13 @@ void rigToJson(const Rig &rig, QJsonObject *entry) {
         drives.insert(rigTargetName(drive.target), drive.text);
     if (!numbers.isEmpty())
         entry->insert("numbers", numbers);
+    QJsonObject shapes;
+    for (auto it = rig.shapes.cbegin(); it != rig.shapes.cend(); ++it) {
+        const QJsonValue weight = it->text.isEmpty() ? QJsonValue(it->value) : QJsonValue(it->text);
+        shapes.insert(it.key(), it->bone.isEmpty() ? weight : QJsonValue(QJsonObject{{"weight", weight}, {"bone", it->bone}}));
+    }
+    if (!shapes.isEmpty())
+        entry->insert("shapes", shapes);
     if (!drives.isEmpty())
         entry->insert("drives", drives);
     if (rig.drivesChannel(Channel::Rotation) && !rig.within.isNull())
@@ -80,6 +88,20 @@ bool rigFromJson(const QJsonObject &entry, Rig *rig, QString *field) {
             || (it.value().isString() && !Formula::read(number.text, &number.formula, &why)))
             return bad("numbers." + it.key());
         rig->numbers.insert(it.key(), number);
+    }
+    const QJsonObject shapes = entry.value("shapes").toObject();
+    if (entry.contains("shapes") && !entry.value("shapes").isObject())
+        return bad("shapes");
+    for (auto it = shapes.begin(); it != shapes.end(); ++it) {
+        const QJsonValue weight = it.value().isObject() ? it.value().toObject().value("weight") : it.value();
+        RigShape shape;
+        shape.value = weight.toDouble();
+        shape.text = weight.toString();
+        shape.bone = it.value().toObject().value("bone").toString();
+        if (!isShapeName(it.key()) || (!weight.isDouble() && !weight.isString()) || std::abs(shape.value) > maxShapeWeight
+            || (weight.isString() && !Formula::read(shape.text, &shape.formula, &why)))
+            return bad("shapes." + it.key());
+        rig->shapes.insert(it.key(), shape);
     }
     for (auto it = drives.begin(); it != drives.end(); ++it) {
         RigDrive drive;
