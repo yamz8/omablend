@@ -1,0 +1,42 @@
+name: Set up a machine
+description: Everything the app is built and tested with, a user and a locale like a desktop's, and the compiler's cache.
+runs:
+  using: composite
+  steps:
+    - name: Install the package's dependencies
+      shell: bash
+      # Once the package is in omarchy-pkgs, its PKGBUILD is the one list of what the app needs and CI reads it. Until then, the list below stands in for it.
+      run: |
+        if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
+          source "$RUNNER_TEMP/PKGBUILD"
+        else
+          depends=(qt6-base qt6-declarative qt6-quick3d qt6-wayland embree openimagedenoise ffmpeg hicolor-icon-theme)
+          makedepends=(cmake)
+          checkdepends=(ttf-liberation)
+        fi
+        deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
+        # The machines have no graphics card, so what the tests draw is drawn by Mesa's software driver, which needs a display to work on.
+        pacman -S --noconfirm --needed base-devel cmake ninja ccache dbus mesa xorg-server-xvfb xorg-xauth "${deps[@]%%[<>=]*}"
+
+    - name: Set up a user and a locale like a desktop's
+      shell: bash
+      # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
+      run: |
+        useradd -m tester
+        groupadd other
+        usermod -aG other tester
+        chown -R tester .
+        sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+        locale-gen
+
+    - name: Build through the compiler's cache
+      shell: bash
+      # rcc writes the date of every file into what it makes, which is another on each machine, so it is given one.
+      run: |
+        {
+          echo "QT_RCC_SOURCE_DATE_OVERRIDE=1"
+          echo "CCACHE_DIR=$PWD/ccache"
+          echo "CMAKE_GENERATOR=Ninja"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
