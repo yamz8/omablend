@@ -389,8 +389,10 @@ private slots:
         const EdgeResult thick = solidified(makePrimitive("cube"), options);
         QVERIFY(thick.least < 0.2f);
         QCOMPARE(problemWith(thick.mesh), QString());
-        // It didn't turn inside out: the hollow is still a hollow.
-        QVERIFY(meshVolume(thick.mesh) < 1 && meshVolume(thick.mesh) > 0.9);
+        // It doesn't come out on the other side: there is no hollow left.
+        QVERIFY(std::abs(meshVolume(thick.mesh) - 1) < 1e-5);
+        for (int v = 8; v < 16; ++v)
+            QVERIFY(thick.mesh.vertices[v].length() < 1e-5f);
     }
 
     void wallsAreClosedWhateverTheyAreMadeFrom() {

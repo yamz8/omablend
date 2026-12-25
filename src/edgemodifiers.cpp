@@ -1017,82 +1017,118 @@ EdgeResult solidified(const PolyMesh &mesh, const SolidifyOptions &options) {
     }
 
     // Nothing may move so far that a side of a face turns round, or the face
-    // turns over. What is tiny beside both the wall and the mesh is let go:
-    // holding its corners would pinch the wall over nothing anyone can see.
+    // turns over. Where the two ends of a side go nearly the same way, as
+    // round a curve with a facet narrower than the wall takes off it, or the
+    // side is shorter than the wall is thick, as in a plate too thin to be
+    // hollow, they meet halfway and stay together. Otherwise both move less.
     const double front = thickness * (1 + side) / 2, behind = -thickness * (1 - side) / 2;
-    const double tiny = std::min(0.1 * thickness, 0.01 * extentOf(mesh));
-    std::vector<double> reach(size_t(points), 1);
-    std::vector<char> active(size_t(faces), 1);
-    for (int round = 0; round < 200; ++round) {
-        std::vector<char> moved(size_t(points), 0);
-        bool any = false;
+    PolyMesh made;
+    made.vertices.reserve(qsizetype(points) * 2);
+    struct Wall {
+        double far;
+        std::vector<int> up;                   // Which corners are together,
+        std::vector<std::vector<int>> members; // and all of each lot by one of them.
+        std::vector<Vec> place;
+        std::vector<char> moved;
+        int of(int v) {
+            while (up[size_t(v)] != v)
+                v = up[size_t(v)] = up[size_t(up[size_t(v)])];
+            return v;
+        }
+        const Vec &at(int v) { return place[size_t(of(v))]; }
+    };
+    for (double far : {front, behind}) {
+        if (far == 0) {
+            made.vertices += mesh.vertices;
+            continue;
+        }
+        Wall wall{far, std::vector<int>(size_t(points)), {}, {}, {}};
+        std::iota(wall.up.begin(), wall.up.end(), 0);
+        for (int v = 0; v < points; ++v) {
+            wall.members.push_back({v});
+            wall.place.push_back(Vec(mesh.vertices[v]) + ways[size_t(v)] * far);
+        }
         const auto giveWay = [&](int v, double by) {
-            reach[size_t(v)] *= by;
-            moved[size_t(v)] = 1;
-            any = true;
+            v = wall.of(v);
+            Vec home;
+            for (int one : wall.members[size_t(v)])
+                home = home + Vec(mesh.vertices[one]) * (1.0 / double(wall.members[size_t(v)].size()));
+            wall.place[size_t(v)] = home + (wall.place[size_t(v)] - home) * by;
+            wall.moved[size_t(v)] = 1;
         };
-        for (int f = 0; f < faces; ++f) {
-            if (!active[size_t(f)] || slivers[size_t(f)])
-                continue;
-            const int begin = weave.first[size_t(f)], end = weave.first[size_t(f) + 1];
-            bool turned = false;
-            for (double far : {front, behind}) {
-                for (int s = begin; far != 0 && s < end; ++s) {
+        std::vector<char> active(size_t(faces), 1);
+        for (int round = 0; round < 200; ++round) {
+            wall.moved.assign(size_t(points), 0);
+            for (int f = 0; f < faces; ++f) {
+                if (!active[size_t(f)] || slivers[size_t(f)])
+                    continue;
+                const int begin = weave.first[size_t(f)], end = weave.first[size_t(f) + 1];
+                bool turned = false;
+                for (int s = begin; s < end; ++s) {
                     const int a = weave.from[size_t(s)], b = weave.to(s);
-                    const Vec along = Vec(mesh.vertices[b]) - Vec(mesh.vertices[a]);
-                    const double l = length(along);
-                    if (l < tiny)
+                    int x = wall.of(a), y = wall.of(b);
+                    if (x == y)
                         continue;
-                    const double spent = dot(ways[size_t(a)] * reach[size_t(a)] - ways[size_t(b)] * reach[size_t(b)], along) * far / l;
-                    if (spent <= 0.95 * l * 1.0001)
+                    const Vec along = Vec(mesh.vertices[b]) - Vec(mesh.vertices[a]);
+                    const double l2 = dot(along, along), left = dot(wall.at(b) - wall.at(a), along);
+                    if (left > 0.05 * l2 * 0.9999)
                         continue;
                     turned = true;
-                    giveWay(a, 0.95 * l / spent);
-                    giveWay(b, 0.95 * l / spent);
+                    if (dot(unit(ways[size_t(a)]), unit(ways[size_t(b)])) > 0.8 || l2 < thickness * thickness) {
+                        std::vector<int> &more = wall.members[size_t(x)], &less = wall.members[size_t(y)];
+                        const double share = double(more.size()) / double(more.size() + less.size());
+                        const Vec middle = wall.place[size_t(x)] * share + wall.place[size_t(y)] * (1 - share);
+                        if (more.size() < less.size())
+                            std::swap(x, y);
+                        std::vector<int> &into = wall.members[size_t(x)], &from = wall.members[size_t(y)];
+                        into.insert(into.end(), from.begin(), from.end());
+                        from.clear();
+                        wall.up[size_t(y)] = x;
+                        wall.place[size_t(x)] = middle;
+                        wall.moved[size_t(x)] = 1;
+                        continue;
+                    }
+                    const double by = std::max(0.5, 0.95 / (1 - left / l2));
+                    giveWay(a, by);
+                    giveWay(b, by);
                 }
-            }
-            if (turned || length(areas[size_t(f)]) < tiny * tiny)
-                continue;
-            for (double far : {front, behind}) {
-                if (far == 0)
+                if (turned)
                     continue;
                 Vec area;
-                const auto at = [&](int s) {
-                    const int v = weave.from[size_t(s)];
-                    return Vec(mesh.vertices[v]) + ways[size_t(v)] * (reach[size_t(v)] * far);
-                };
-                const Vec origin = at(begin);
+                const Vec origin = wall.at(weave.from[size_t(begin)]);
                 for (int s = begin + 1; s + 1 < end; ++s)
-                    area = area + cross(at(s) - origin, at(s + 1) - origin);
-                if (dot(area, areas[size_t(f)]) > 0)
+                    area = area + cross(wall.at(weave.from[size_t(s)]) - origin, wall.at(weave.from[size_t(s) + 1]) - origin);
+                // One that is drawn together altogether faces no way at all.
+                if (dot(area, areas[size_t(f)]) > -1e-6 * dot(areas[size_t(f)], areas[size_t(f)]))
                     continue;
+                QSet<int> theirs;
                 for (int s = begin; s < end; ++s)
-                    giveWay(weave.from[size_t(s)], 0.85);
-                break;
+                    theirs << wall.of(weave.from[size_t(s)]);
+                for (int one : std::as_const(theirs))
+                    giveWay(one, 0.85);
             }
+            std::fill(active.begin(), active.end(), 0);
+            bool any = false;
+            for (int s = 0; s < weave.count(); ++s)
+                if (wall.moved[size_t(wall.of(weave.from[size_t(s)]))])
+                    active[size_t(weave.faceOf[size_t(s)])] = 1, any = true;
+            if (!any)
+                break;
         }
-        if (!any)
-            break;
-        std::fill(active.begin(), active.end(), 0);
-        for (int s = 0; s < weave.count(); ++s)
-            if (moved[size_t(weave.from[size_t(s)])])
-                active[size_t(weave.faceOf[size_t(s)])] = 1;
+        for (int v = 0; v < points; ++v) {
+            made.vertices << wall.at(v).point();
+            // How far it went the way it was to go, of all there was to go.
+            const Vec way = ways[size_t(v)] * far;
+            if (const double whole = dot(way, way); whole > 0)
+                result.least = std::min(result.least, std::max(0.0f, float(dot(wall.at(v) - Vec(mesh.vertices[v]), way) / whole)));
+        }
     }
 
-    PolyMesh made;
     Origins origins = Origins::same(mesh);
     const bool carries = !mesh.attributes.isEmpty();
-    made.vertices.reserve(qsizetype(points) * 2);
-    for (double far : {front, behind})
-        for (int v = 0; v < points; ++v) {
-            const double by = reach[size_t(v)] * far;
-            made.vertices << (by == 0 ? mesh.vertices[v] : (Vec(mesh.vertices[v]) + ways[size_t(v)] * by).point());
-        }
-    for (int v = 0; v < points; ++v) {
-        result.least = std::min(result.least, float(reach[size_t(v)]));
+    for (int v = 0; v < points; ++v)
         if (carries)
             origins.addVertex(v);
-    }
     made.faces = mesh.faces;
     for (int f = 0; f < faces; ++f) {
         QVector<int> face = mesh.faces[f];

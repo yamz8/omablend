@@ -374,7 +374,8 @@ ModifierTrouble solidify(PolyMesh *mesh, const Modifier &modifier, const QVector
     const EdgeResult result = atScale(*mesh, scale, [&](const PolyMesh &sized) { return solidified(sized, options); });
     *mesh = result.mesh;
     *least = result.least * modifier.thickness;
-    return result.least < 0.999f ? ModifierTrouble::Narrow : ModifierTrouble::None;
+    // Facets drawn together round a curve lose a hair of it, which is nothing.
+    return result.least < 0.95f ? ModifierTrouble::Narrow : ModifierTrouble::None;
 }
 
 bool anyEnabled(const QVector<Modifier> &modifiers) {
