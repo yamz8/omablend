@@ -687,6 +687,40 @@ private slots:
         QVERIFY(leftOut[1].startsWith("Animation"));
     }
 
+    // As Blender writes what an empty holds many of.
+    void instancesAreObjects() {
+        Maker maker;
+        const auto vectors = [&](const QVector<double> &numbers, const char *type, int count) {
+            return maker.accessor({{"bufferView", maker.view(packed(numbers, F32))}, {"componentType", F32}, {"count", count}, {"type", type}});
+        };
+        const double half = std::sqrt(0.5);
+        const QJsonObject places{{"TRANSLATION", vectors({1, 0, 0, 0, 0, 3}, "VEC3", 2)},
+                                 {"ROTATION", vectors({0, 0, 0, 1, 0, half, 0, half}, "VEC4", 2)},
+                                 {"SCALE", vectors({1, 1, 1, 1, 2, 1}, "VEC3", 2)}};
+        maker.node({{"name", "Row"}, {"mesh", maker.triangle()}, {"translation", QJsonArray{0, 5, 0}},
+                    {"extensions", QJsonObject{{"EXT_mesh_gpu_instancing", QJsonObject{{"attributes", places}}}}}});
+        maker.more = {{"extensionsRequired", QJsonArray{"EXT_mesh_gpu_instancing"}}};
+        QStringList leftOut;
+        const ObjImport result = import(maker.glb(), &leftOut);
+        QVERIFY2(result.ok(), qPrintable(why(result)));
+        QCOMPARE(leftOut, QStringList());
+        QCOMPARE(result.objects.size(), 2);
+        QCOMPARE(result.objects[0].name, QString("Row 1"));
+        QCOMPARE(result.objects[1].name, QString("Row 2"));
+        // The corner at 1, 0, 0 of each.
+        const auto holds = [](const SceneObject &object, const QVector3D &point) {
+            QMatrix4x4 model;
+            model.translate(object.position);
+            model.rotate(QQuaternion::fromEulerAngles(object.rotation));
+            model.scale(object.scale);
+            return std::any_of(object.mesh.vertices.cbegin(), object.mesh.vertices.cend(),
+                               [&](const QVector3D &v) { return (model.map(v) - point).length() < 1e-4f; });
+        };
+        QVERIFY(holds(result.objects[0], {2, 5, 0}));
+        QVERIFY(holds(result.objects[1], {0, 5, 2}));
+        QVERIFY(holds(result.objects[1], {0, 7, 3}));
+    }
+
     void whatIsLeftOutIsSaid() {
         Maker maker;
         maker.materials = {QJsonObject{{"normalTexture", QJsonObject{{"index", 0}}}}};
@@ -695,7 +729,7 @@ private slots:
         primitive.insert("attributes", QJsonObject{{"POSITION", positions}, {"COLOR_0", positions}});
         primitive.insert("targets", QJsonArray{QJsonObject{{"POSITION", positions}}});
         maker.node({{"mesh", maker.mesh({primitive, Maker::primitive(positions, -1, 0, 1)})}});
-        maker.more = {{"extensionsRequired", QJsonArray{"KHR_materials_unlit", "EXT_mesh_gpu_instancing"}}};
+        maker.more = {{"extensionsRequired", QJsonArray{"KHR_materials_unlit", "EXT_mesh_wobble"}}};
         QStringList leftOut;
         const ObjImport result = import(maker.glb(), &leftOut);
         QVERIFY2(result.ok(), qPrintable(why(result)));
@@ -704,7 +738,7 @@ private slots:
         QVERIFY(leftOut[1].startsWith("Textures"));
         QVERIFY(leftOut[2].startsWith("Vertex colours"));
         QVERIFY(leftOut[3].startsWith("Morph targets"));
-        QVERIFY(leftOut[4].contains("EXT_mesh_gpu_instancing"));
+        QVERIFY(leftOut[4].contains("EXT_mesh_wobble"));
         QVERIFY(!leftOut[4].contains("unlit"));
     }
 
