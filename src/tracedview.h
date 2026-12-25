@@ -72,6 +72,14 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData &data) override;
 
 private:
+    struct ParticlesAt {
+        int frame = 0;
+        Timing timing;
+        QVector<SceneObject> stored;
+        bool operator==(const ParticlesAt &other) const { return frame == other.frame && timing == other.timing && stored == other.stored; }
+    };
+    ParticlesAt particlesNow() const;
+    ParticlesAt m_particles;
     // The view as it is now, looked through a camera or not.
     LiveView viewNow() const;
     // Something may have changed. If it did, the picture is of what was, and

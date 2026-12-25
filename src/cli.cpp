@@ -35,6 +35,7 @@
 #include "exposure.h"
 #include "framelist.h"
 #include "particlescene.h"
+#include "shownparticles.h"
 #include "pathmotion.h"
 #include "offscreenrender.h"
 #include "pathtrace.h"
@@ -996,6 +997,8 @@ int render(const QStringList &arguments) {
     const QString shutterNote = traced || backend.shutter() <= 0 || (!isAnimated(stored) && !hasParticles(stored))
                                     ? QString()
                                     : QString("Motion blur: the scene's shutter, open for %1 of a frame, shows only with --traced.").arg(backend.shutter());
+    // Of the frame that was drawn last.
+    const auto fewerNote = [&] { return traced ? QString() : ShownParticles::notAllDrawn(backend); };
     // The scene as it shows now, traced.
     const auto drawTraced = [&](bool tell) {
         const QVector<SceneObject> objects = backend.objects();
@@ -1169,7 +1172,7 @@ int render(const QStringList &arguments) {
             if (trace.passes)
                 result.insert("passes", QJsonArray::fromStringList(passesWritten));
             QJsonArray warnings;
-            for (const QString &note : {layersNote, shutterNote})
+            for (const QString &note : {layersNote, shutterNote, fewerNote()})
                 if (!note.isEmpty())
                     warnings << note;
             if (!warnings.isEmpty())
@@ -1201,7 +1204,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, shutterNote})
+        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, shutterNote, fewerNote()})
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1318,7 +1321,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote})
+        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote, fewerNote()})
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1352,6 +1355,8 @@ int render(const QStringList &arguments) {
             print(stdout, layersNote);
         if (!shutterNote.isEmpty())
             print(stdout, shutterNote);
+        if (const QString fewer = fewerNote(); !fewer.isEmpty())
+            print(stdout, fewer);
     }
     return 0;
 }

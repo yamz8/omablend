@@ -773,6 +773,110 @@ private slots:
         QVERIFY2(red(look("solid")) == 0, "Hair that was taken off is still drawn.");
         QVERIFY(w.clean());
     }
+    // What an object gives off is seen in the views that show the surfaces, and
+    // a hundred thousand of them are drawn at a rate that can be played.
+    void particlesAreSeenAndKeepUp() {
+        if (!s_draws)
+            SKIP_WITHOUT_GPU("No GPU renderer here, so the viewport isn't drawn.");
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1240, 1000);
+        QByteArray ops = "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'scale': [6, 0.2, 6], 'position': [0, -0.1, 0], 'color': '#0000ff'}, {'op': 'add', 'kind': 'plane', 'name': 'Cloud', 'position': [0, 2, 0], 'scale': [3, 1, 3], 'color': '#0000ff'},"
+                         "{'op': 'particles', 'object': 'Cloud', 'name': 'Drops', 'rate': 500, 'from': -60, 'life': 2, 'size': 0.06, 'color': '#ff0000', 'roughness': 1, 'direction': [0, -1, 0], 'over': ['Floor']}]";
+        const auto apply = [&](QByteArray text) {
+            QJsonArray results;
+            QString error;
+            int failedAt = -1;
+            const bool ok = applyOps(w.backend, QJsonDocument::fromJson(text.replace('\'', '"')).array(), &results, &error, &failedAt);
+            if (!ok)
+                qWarning() << error;
+            return ok;
+        };
+        QVERIFY(apply(ops));
+        w.backend.select(-1);
+        w.key(Qt::Key_Home);
+        const auto look = [&](const QString &mode, const QString &name) {
+            w.viewport()->setProperty("viewMode", mode);
+            QTest::qWait(500);
+            const auto grab = w.viewport()->grabToImage();
+            if (!grab || !QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000))
+                return 0;
+            if (!s_out.isEmpty())
+                grab->image().save(s_out + "/particles-" + name + ".png");
+            int count = 0;
+            for (int y = 0; y < grab->image().height(); y += 2)
+                for (int x = 0; x < grab->image().width(); x += 2) {
+                    const QColor c = grab->image().pixelColor(x, y);
+                    count += c.red() > 60 && c.red() > 2 * c.blue() && c.red() > 2 * c.green();
+                }
+            return count;
+        };
+        const int solid = look("solid", "solid"), material = look("material", "material"), wires = look("wireframe", "wireframe");
+        QVERIFY2(solid > 500 && material > 500, qPrintable(QString("%1, %2").arg(solid).arg(material)));
+        QVERIFY2(wires < solid / 10, qPrintable(QString::number(wires)));
+        // Each of the ways they look is drawn in their colour.
+        for (const QByteArray shape : {"streak", "flake", "square", "puff"}) {
+            QVERIFY(apply("[{'op': 'particles', 'object': 'Cloud', 'look': '" + shape + "', 'size': 0.15, 'opacity': 0.9}]"));
+            QVERIFY2(look("solid", shape) > 500, shape.constData());
+        }
+        QVERIFY(apply("[{'op': 'add', 'kind': 'cone', 'name': 'Thing', 'scale': 0.1, 'visible': false, 'color': '#ff0000'}, {'op': 'particles', 'object': 'Cloud', 'copies': 'Thing', 'color': null, 'size': 1}]"));
+        QVERIFY(look("solid", "copies") > 500);
+        QVERIFY(look("material", "copies-material") > 500);
+
+        QVERIFY(apply("[{'op': 'particles', 'object': 'Cloud', 'copies': null, 'look': 'ball', 'size': 0.02, 'rate': 50000, 'color': '#ff0000'}]"));
+        w.viewport()->setProperty("viewMode", "solid");
+        const auto working = [&] { return w.item("shownParticles")->property("working").toBool(); };
+        QTest::qWait(50);
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(QTest::qWaitFor([&] { return !working(); }, 60000));
+        qInfo() << "the first frame of 100000 after" << timer.elapsed() << "ms";
+        const auto time = [&](const char *what, const std::function<void(int)> &go) {
+            w.window->grabWindow();
+            timer.restart();
+            qint64 longest = 0;
+            for (int i = 0; i < 20; ++i) {
+                QElapsedTimer one;
+                one.start();
+                go(i);
+                QCoreApplication::processEvents();
+                w.window->grabWindow();
+                longest = std::max(longest, one.elapsed());
+            }
+            qInfo() << what << timer.elapsed() / 20.0 << "ms a picture, at most" << longest;
+            return longest < 2000;
+        };
+        QVERIFY(time("100000 turned", [&](int i) { w.orbit()->setYaw(30 + i); }));
+        QVERIFY(time("100000 a frame on", [&](int i) {
+            w.backend.setCurrentFrame(2 + i);
+            QVERIFY(QTest::qWaitFor([&] { return !working(); }, 60000));
+        }));
+        // Far on, the window goes on being drawn while they are worked out.
+        w.backend.setCurrentFrame(100);
+        QTRY_VERIFY_WITH_TIMEOUT(!working(), 60000);
+
+        w.backend.select(w.backend.storedObjects()[1].id);
+        QTRY_VERIFY(w.item("particles0_rate"));
+        QQuickItem *field = w.item("particles0_rate");
+        field->forceActiveFocus(Qt::TabFocusReason);
+        if (!s_out.isEmpty()) {
+            QTest::qWait(300);
+            const auto grab = w.item("particleSection")->grabToImage();
+            QVERIFY(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+            grab->image().save(s_out + "/particles-panel.png");
+        }
+        field->setProperty("text", "120");
+        w.key(Qt::Key_Return);
+        QCOMPARE(w.backend.storedObjects()[1].particles[0].rate, 120.0);
+        w.backend.setParticleNumber(w.backend.selectedId(), 0, "life", -3);
+        QCOMPARE(w.backend.storedObjects()[1].particles[0].life, 2.0f);
+        QCOMPARE(w.backend.addParticles(w.backend.selectedId()), 1);
+        QCOMPARE(w.backend.storedObjects()[1].particles[1].name, QString("Particles"));
+        w.backend.removeParticles(w.backend.selectedId(), 1);
+        w.backend.removeParticles(w.backend.selectedId(), 0);
+        QVERIFY2(look("solid", "none") == 0, "Particles that were taken off are still drawn.");
+        QVERIFY(w.clean());
+    }
 };
 
 // Its own, as Qt Quick has to be told what to draw with before the first window:

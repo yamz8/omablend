@@ -18,6 +18,7 @@
 
 #include "backend.h"
 #include "describe.h"
+#include "gpu.h"
 #include "leftout.h"
 #include "modifiers.h"
 #include "particles.h"
@@ -29,6 +30,7 @@
 #include "scenediff.h"
 #include "scenemerge.h"
 #include "sceneops.h"
+#include "shownparticles.h"
 #include "shownscene.h"
 
 using particlesim::Grain;
@@ -684,6 +686,75 @@ private slots:
             // 48 pixels are 2.14 units, so a tenth is 2 of them, and half a frame of the way 5.6.
             const int still = width(traced(backend, 2, darkness(), 64)), open = width(traced(backend, 2, darkness(), 64, 0.5));
             QVERIFY2(still >= 1 && still <= 4 && open >= still + 3 && open <= still + 8, qPrintable(QString("%1: %2 and %3").arg(look).arg(still).arg(open)));
+        }
+    }
+
+    // The plain render has each kind where it is, in its colour.
+    void thePlainRenderDrawsThem() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty())
+            QSKIP("OMABLEND names no program to draw with.");
+        for (const QString look : {"'look': 'ball', 'size': 0.5", "'look': 'streak', 'size': 0.5", "'look': 'puff', 'size': 0.7, 'opacity': 0.95", "'copies': 'Bead', 'size': 1", "'look': 'flake', 'size': 0.6, 'ahead': true, 'speed': 0.001, 'direction': [0, 1, 0]"}) {
+            Backend backend;
+            QVERIFY(apply(backend, "[" + eye + ", {'op': 'scene', 'transparent': true}, {'op': 'add', 'kind': 'cube', 'name': 'Bead', 'scale': 0.5, 'visible': false, 'position': [0, 3, 0]}, {'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false,"
+                                   "'count': 1, 'speed': 0, 'gravity': 0, 'sizeSpread': 0, 'color': '#ff0000', " + look + "}]"));
+            const QString scene = m_folder.filePath("one.omablend"), picture = m_folder.filePath("one.png");
+            QVERIFY(backend.saveAs(scene));
+            QProcess process;
+            process.start(program, {"render", scene, picture, "--size", "320x240"});
+            QVERIFY(process.waitForFinished(120000));
+            const QByteArray said = process.readAllStandardError();
+            if (process.exitCode() != 0 && said.contains("GPU"))
+                SKIP_WITHOUT_GPU("No GPU renderer here, so nothing is drawn.");
+            QVERIFY2(process.exitCode() == 0, said.constData());
+            const QImage image(picture);
+            const QRgb middle = image.pixel(160, 120);
+            QVERIFY2(qAlpha(middle) > 200 && qRed(middle) > 60 && qRed(middle) > 3 * qBlue(middle), qPrintable(look + ' ' + QColor::fromRgba(middle).name(QColor::HexArgb)));
+            QCOMPARE(qAlpha(image.pixel(60, 120)), 0);
+            QCOMPARE(qAlpha(image.pixel(160, 20)), 0);
+        }
+    }
+
+    // There may be more than a graphics card draws at ease, which is said.
+    void moreThanAreDrawnIsSaid() {
+        Backend backend;
+        QVERIFY(apply(backend, "[" + box + ", {'op': 'particles', 'object': 'Box', 'count': 200000, 'gravity': 0}]"));
+        backend.setCurrentFrame(2);
+        QCOMPARE(ShownParticles::notAllDrawn(backend), QString());
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Box', 'count': 300000}]"));
+        QCOMPARE(ShownParticles::notAllDrawn(backend), QString("Particles: only about 200000 of the 300000 of \"Box\" are drawn here. --traced has them all."));
+    }
+
+    // A small scene with a lamp that casts shadows is drawn larger, its eye
+    // with it: what is given off must be as large in the picture as without.
+    void aLampLeavesTheirSize() {
+        const QString program = qEnvironmentVariable("OMABLEND");
+        if (program.isEmpty())
+            QSKIP("OMABLEND names no program to draw with.");
+        for (const QString look : {"'look': 'ball'", "'look': 'streak'", "'look': 'puff', 'opacity': 0.95"}) {
+            int wide[2] = {0, 0}, high[2] = {0, 0};
+            for (const int shadows : {0, 1}) {
+                Backend backend;
+                QVERIFY(apply(backend, "[" + eye + ", {'op': 'scene', 'transparent': true}, {'op': 'add', 'kind': 'cube', 'name': 'Bead', 'scale': 0.1, 'position': [0.9, 0.7, 0]}, {'op': 'add', 'kind': 'sphere', 'name': 'Dot', 'scale': 0.001},"
+                                       "{'op': 'add', 'kind': 'point', 'position': [0.3, 0.2, 0.8], 'shadows': " + (shadows ? "true" : "false") + "}, {'op': 'particles', 'object': 'Dot', 'emitFrom': 'point', 'showEmitter': false,"
+                                       "'count': 1, 'speed': 0, 'gravity': 0, 'sizeSpread': 0, 'size': 0.5, 'color': '#ff0000', " + look + "}]"));
+                const QString scene = m_folder.filePath("lamp.omablend"), picture = m_folder.filePath("lamp.png");
+                QVERIFY(backend.saveAs(scene));
+                QProcess process;
+                process.start(program, {"render", scene, picture, "--size", "320x240"});
+                QVERIFY(process.waitForFinished(120000));
+                const QByteArray said = process.readAllStandardError();
+                if (process.exitCode() != 0 && said.contains("GPU"))
+                    SKIP_WITHOUT_GPU("No GPU renderer here, so nothing is drawn.");
+                QVERIFY2(process.exitCode() == 0, said.constData());
+                const QImage image(picture);
+                for (int x = 80; x < 240; ++x)
+                    wide[shadows] += qAlpha(image.pixel(x, 120)) > 100;
+                for (int y = 40; y < 200; ++y)
+                    high[shadows] += qAlpha(image.pixel(160, y)) > 100;
+            }
+            const QString sizes = QStringLiteral("%1: %2x%3 without shadows, %4x%5 with").arg(look).arg(wide[0]).arg(high[0]).arg(wide[1]).arg(high[1]);
+            QVERIFY2(wide[0] > 20 && std::abs(wide[0] - wide[1]) <= 2 && std::abs(high[0] - high[1]) <= 2, qPrintable(sizes));
         }
     }
 };

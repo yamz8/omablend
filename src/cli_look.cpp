@@ -12,6 +12,7 @@
 #include "backend.h"
 #include "livesession.h"
 #include "look.h"
+#include "particlescene.h"
 #include "lookrender.h"
 
 // `omablend look`: the scene from several sides on one sheet, for an agent
@@ -141,7 +142,18 @@ int lookCommand(const QStringList &arguments) {
     // One slot more than the views, for the legend.
     const SheetLayout layout = sheetLayout(int(names.size()) + 1, tile, captionHeight);
     const QSize picture = layout.pictures.first().size();
-    const LookBox box = lookBounds(objects, focus), scene = lookBounds(objects);
+    LookBox box = lookBounds(objects, focus), scene = lookBounds(objects);
+    // What an object gives off is seen with it, and may be all there is to see.
+    std::vector<ParticleCloud> clouds;
+    if (hasParticles(objects))
+        particleClouds(backend.storedObjects(), objects, backend.timing(), backend.currentFrame(), &clouds);
+    for (const ParticleCloud &cloud : clouds) {
+        QVector3D low, high;
+        mostOf(cloud, &low, &high);
+        for (LookBox *one : {&box, &scene})
+            if (one == &scene || focus.isEmpty() || focus.contains(cloud.row))
+                one->add(low), one->add(high);
+    }
     LookBox all = scene;
     all.add(box);
     const double pixelsPerUnit = commonPixelsPerUnit(box, names, picture);

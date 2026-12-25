@@ -5,7 +5,11 @@
         <file alias="cutout.frag">cutout.frag</file>
         <file alias="hair.vert">hair.vert</file>
         <file alias="hair.frag">hair.frag</file>
+        <file alias="particles.vert">particles.vert</file>
+        <file alias="particles.frag">particles.frag</file>
+        <file alias="puffs.frag">puffs.frag</file>
         <file alias="HairStrands.qml">HairStrands.qml</file>
+        <file alias="ParticleClouds.qml">ParticleClouds.qml</file>
         <file alias="grid.frag">grid.frag</file>
         <file alias="editoverlay.vert">editoverlay.vert</file>
         <file alias="editoverlay.frag">editoverlay.frag</file>
