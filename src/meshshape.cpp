@@ -1,6 +1,7 @@
 #include "meshshape.h"
 
 #include "attributes.h"
+#include "bevelcore.h"
 
 #include <QHash>
 
@@ -368,22 +369,64 @@ struct Fan {
     QVector<QVector<int>> arcs;
     // What takes the vertex's place in face i, in the face's order.
     QVector<QVector<int>> instead;
+    // The share of the width there is room for here.
+    double reach = 1;
 };
+
+// A side of a polygon on its way to being cut back, and the two corners of
+// the mesh whose bevels move its ends.
+struct MovedSide {
+    double x1, y1, x2, y2;
+    int from, to;
+};
+
+// The first two of these sides found to cross, or none. Sides that only
+// touch don't cross.
+QPair<int, int> crossing(const QVector<MovedSide> &sides) {
+    QVector<int> order(sides.size());
+    std::iota(order.begin(), order.end(), 0);
+    const auto left = [&](int i) { return std::min(sides[i].x1, sides[i].x2); };
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return left(a) < left(b); });
+    const auto turn = [](const MovedSide &s, double x, double y) {
+        const double t = (s.x2 - s.x1) * (y - s.y1) - (s.y2 - s.y1) * (x - s.x1);
+        return t > 0 ? 1 : t < 0 ? -1 : 0;
+    };
+    for (qsizetype i = 0; i < order.size(); ++i) {
+        const MovedSide &a = sides[order[i]];
+        const double right = std::max(a.x1, a.x2), low = std::min(a.y1, a.y2), high = std::max(a.y1, a.y2);
+        for (qsizetype j = i + 1; j < order.size() && left(order[j]) <= right; ++j) {
+            const MovedSide &b = sides[order[j]];
+            if (std::min(b.y1, b.y2) > high || std::max(b.y1, b.y2) < low)
+                continue;
+            if (turn(a, b.x1, b.y1) * turn(a, b.x2, b.y2) < 0 && turn(b, a.x1, a.y1) * turn(b, a.x2, a.y2) < 0)
+                return {order[i], order[j]};
+        }
+    }
+    return {-1, -1};
+}
 
 } // namespace
 
-static ShapeResult bevelEdgesBare(const PolyMesh &mesh, const QSet<MeshEdge> &edges, float width, int segments) {
+BevelCut bevelCut(const BevelAsk &ask) {
+    const PolyMesh &mesh = ask.mesh;
+    const float width = ask.width;
+    const int segments = ask.segments;
+    BevelCut cut;
+    const auto failed = [&](const QString &why) {
+        cut.shape = ::failed(why);
+        return cut;
+    };
     if (!(width > 0) || !std::isfinite(width))
         return failed("A bevel needs a width above 0.");
     if (segments < 1 || segments > maxBevelSegments)
         return failed(QString("A bevel has 1 to %1 segments, not %2.").arg(maxBevelSegments).arg(segments));
     const Sides sides(mesh);
     const auto bevelled = [&](const Side &side) {
-        return edges.contains(makeEdge(sides.from(side), sides.to(side))) && sides.across(side).exists();
+        return ask.shares.contains(makeEdge(sides.from(side), sides.to(side))) && sides.across(side).exists();
     };
     QVector<Vec> normals;
     for (int f = 0; f < mesh.faces.size(); ++f)
-        normals << unit(areaVector(cornersOf(mesh, f)));
+        normals << (ask.normals.isEmpty() ? unit(areaVector(cornersOf(mesh, f))) : unit(Vec(ask.normals[f])));
 
     // Every fan a bevelled edge ends in, and which corner is where in one.
     QVector<Fan> fans;
@@ -457,29 +500,46 @@ static ShapeResult bevelEdgesBare(const PolyMesh &mesh, const QSet<MeshEdge> &ed
         // Face i's corner between two bevelled edges is where lines a width
         // in from each meet; beside one, the other edge is followed to
         // where such a line crosses it.
+        const auto shareOf = [&](int i) {
+            const Side side = i < n ? sides.previous(fan.corners[i]) : fan.corners[n - 1];
+            return double(ask.shares.value(makeEdge(sides.from(side), sides.to(side))));
+        };
         fan.cornerStep.resize(n);
         fan.slideStep.resize(n + 1);
         QVector<int> asked(n + 1, 0);
+        double widest = 0;
+        for (int i = 0; i <= n; ++i)
+            if (fan.kinds[i] == Fan::Bevelled)
+                widest = std::max(widest, shareOf(i));
         for (int i = 0; i < n; ++i) {
             const Vec normal = normals[fan.corners[i].face];
             const Vec in = fan.ways[i], out = fan.ways[i + 1];
             const Vec a = unit(cross(normal, in * -1)), b = unit(cross(normal, out));
             const bool left = fan.kinds[i] == Fan::Bevelled, right = fan.kinds[i + 1] == Fan::Bevelled;
             fan.cornerStep[i] = (a + b) * (1 / std::max(0.05, 1 + dot(a, b)));
+            if (left && right) {
+                const double x = shareOf(i), y = shareOf(i + 1), along = dot(a, b), apart = 1 - along * along;
+                // Two that run nearly straight on from each other have no
+                // corner to speak of, so there one tapers into the other.
+                if (x == y || apart < 0.06)
+                    fan.cornerStep[i] = fan.cornerStep[i] * ((x + y) / 2);
+                else
+                    fan.cornerStep[i] = (a * (x - y * along) + b * (y - x * along)) * (1 / apart);
+            }
             const double sine = dot(cross(out, in), normal);
             const double slide = sine > 0.17 ? 1 / sine : 1;
-            const auto ask = [&](int edge) {
+            const auto slideBy = [&](int edge, double share) {
                 edge = edgeAt(edge);
-                fan.slideStep[edge] = fan.slideStep[edge] + fan.ways[edge] * slide;
+                fan.slideStep[edge] = fan.slideStep[edge] + fan.ways[edge] * (slide * share);
                 ++asked[edge];
             };
             if (left && !right)
-                ask(i + 1);
+                slideBy(i + 1, shareOf(i));
             if (right && !left)
-                ask(i);
+                slideBy(i, shareOf(i + 1));
         }
         for (int i = 0; i <= n; ++i)
-            fan.slideStep[i] = asked[i] ? fan.slideStep[i] * (1.0 / asked[i]) : fan.ways[i];
+            fan.slideStep[i] = asked[i] ? fan.slideStep[i] * (1.0 / asked[i]) : fan.ways[i] * widest;
         if (fan.closed)
             fan.slideStep[n] = fan.slideStep[0];
     }
@@ -493,43 +553,137 @@ static ShapeResult bevelEdgesBare(const PolyMesh &mesh, const QSet<MeshEdge> &ed
         const Fan &fan = fans[f];
         const bool left = fan.kinds[i] == Fan::Bevelled, right = fan.kinds[i + 1] == Fan::Bevelled;
         if (left && right)
-            return QVector<Vec>{fan.cornerStep[i]};
+            return QVector<Vec>{fan.cornerStep[i] * fan.reach};
         QVector<Vec> steps;
         if (!left)
-            steps << (fan.kinds[i] == Fan::Slid ? fan.slideStep[i] : Vec());
+            steps << (fan.kinds[i] == Fan::Slid ? fan.slideStep[i] * fan.reach : Vec());
         if (!right)
-            steps << (fan.kinds[i + 1] == Fan::Slid ? fan.slideStep[i + 1] : Vec());
+            steps << (fan.kinds[i + 1] == Fan::Slid ? fan.slideStep[i + 1] * fan.reach : Vec());
         return steps;
     };
     QSet<int> touched;
     for (const Fan &fan : std::as_const(fans))
         for (const Side &corner : fan.corners)
             touched.insert(corner.face);
-    double most = width;
-    for (int f : std::as_const(touched)) {
-        for (int i = 0; i < mesh.faces[f].size(); ++i) {
-            const Side side{f, i};
-            const Vec along = Vec(mesh.vertices[sides.to(side)]) - Vec(mesh.vertices[sides.from(side)]);
-            const double spent = dot(stepsAt(side).last() - stepsAt(sides.next(side)).first(), unit(along));
-            if (spent > 0)
-                most = std::min(most, 0.98 * length(along) / spent);
-        }
-    }
-    const double used = fitting(most, [&](double by) {
-        for (int f : std::as_const(touched)) {
-            QVector<Vec> points;
+    double used = width;
+    if (ask.locally) {
+        // Whatever turns round or runs into another part of its face has the
+        // corners that move it give way, until nothing does.
+        QHash<int, QVector<int>> outlines; // Of each region touched.
+        for (int f = 0; f < mesh.faces.size(); ++f)
+            if (touched.contains(f))
+                outlines[ask.regions.isEmpty() ? f : ask.regions[f]] << f;
+        if (!ask.regions.isEmpty())
+            for (int f = 0; f < mesh.faces.size(); ++f)
+                if (!touched.contains(f) && outlines.contains(ask.regions[f]))
+                    outlines[ask.regions[f]] << f;
+        QHash<int, QVector<int>> regionsOfFan;
+        for (int f : std::as_const(touched))
             for (int i = 0; i < mesh.faces[f].size(); ++i)
-                for (const Vec &step : stepsAt({f, i}))
-                    points << Vec(mesh.vertices[mesh.faces[f][i]]) + step * by;
-            if (normals[f].x == 0 && normals[f].y == 0 && normals[f].z == 0)
-                continue;
-            if (!keepsItsShape(points, normals[f]))
-                return false;
+                if (const int fan = placeOf[sides.number({f, i})].first; fan >= 0)
+                    regionsOfFan[fan] << (ask.regions.isEmpty() ? f : ask.regions[f]);
+        QList<int> waiting = outlines.keys();
+        std::sort(waiting.begin(), waiting.end());
+        QSet<int> hopeless; // They cross themselves as they are.
+        const auto fanAt = [&](const Side &side) { return placeOf[sides.number(side)].first; };
+        for (int round = 0; round < 200 && !waiting.isEmpty(); ++round) {
+            QSet<int> moved;
+            const auto giveWay = [&](int fan, double by) {
+                if (fan < 0)
+                    return;
+                fans[fan].reach *= by;
+                moved.insert(fan);
+            };
+            for (int region : std::as_const(waiting)) {
+                const QVector<int> &faces = outlines[region];
+                const Vec normal = normals[faces.first()];
+                bool turned = false;
+                for (int f : faces) {
+                    for (int i = 0; i < mesh.faces[f].size(); ++i) {
+                        const Side side{f, i}, next = sides.next(side);
+                        const Vec along = Vec(mesh.vertices[sides.to(side)]) - Vec(mesh.vertices[sides.from(side)]);
+                        const double spent = dot(stepsAt(side).last() - stepsAt(next).first(), unit(along)) * width;
+                        if (spent <= 0.98 * length(along) * 1.0001)
+                            continue;
+                        turned = true;
+                        giveWay(fanAt(side), 0.98 * length(along) / spent);
+                        if (fanAt(next) != fanAt(side))
+                            giveWay(fanAt(next), 0.98 * length(along) / spent);
+                    }
+                }
+                if (turned || hopeless.contains(region) || length(normal) == 0)
+                    continue;
+                const Vec u = unit(cross(normal, std::abs(normal.x) < 0.9 ? Vec(1, 0, 0) : Vec(0, 1, 0))), v = cross(normal, u);
+                const Vec origin(mesh.vertices[mesh.faces[faces.first()][0]]);
+                const auto sidesNow = [&](double by) {
+                    QVector<MovedSide> all;
+                    for (int f : faces) {
+                        QVector<QPair<Vec, int>> points;
+                        for (int i = 0; i < mesh.faces[f].size(); ++i)
+                            for (const Vec &step : stepsAt({f, i}))
+                                points.append({Vec(mesh.vertices[mesh.faces[f][i]]) + step * by - origin, fanAt({f, i})});
+                        for (qsizetype i = 0; i < points.size(); ++i) {
+                            const auto &[a, from] = points[i];
+                            const auto &[b, to] = points[(i + 1) % points.size()];
+                            all << MovedSide{dot(a, u), dot(a, v), dot(b, u), dot(b, v), from, to};
+                        }
+                    }
+                    return all;
+                };
+                const QVector<MovedSide> now = sidesNow(width);
+                const auto [a, b] = crossing(now);
+                if (a < 0)
+                    continue;
+                if (crossing(sidesNow(0)).first >= 0) {
+                    hopeless.insert(region);
+                    continue;
+                }
+                QSet<int> four{now[a].from, now[a].to, now[b].from, now[b].to};
+                for (int fan : std::as_const(four))
+                    giveWay(fan, 0.85);
+            }
+            QSet<int> again;
+            for (int fan : std::as_const(moved))
+                for (int region : std::as_const(regionsOfFan[fan]))
+                    again.insert(region);
+            waiting = again.values();
+            std::sort(waiting.begin(), waiting.end());
         }
-        return true;
-    });
-    if (!(used > 0))
-        return failed("The faces beside these edges are too thin or bent to bevel.");
+        for (Fan &fan : fans) {
+            for (Vec &step : fan.cornerStep)
+                step = step * fan.reach;
+            for (Vec &step : fan.slideStep)
+                step = step * fan.reach;
+            if (fan.reach < 0.999)
+                cut.held.insert(fan.vertex, std::min(float(fan.reach), cut.held.value(fan.vertex, 1)));
+        }
+    } else {
+        double most = width;
+        for (int f : std::as_const(touched)) {
+            for (int i = 0; i < mesh.faces[f].size(); ++i) {
+                const Side side{f, i};
+                const Vec along = Vec(mesh.vertices[sides.to(side)]) - Vec(mesh.vertices[sides.from(side)]);
+                const double spent = dot(stepsAt(side).last() - stepsAt(sides.next(side)).first(), unit(along));
+                if (spent > 0)
+                    most = std::min(most, 0.98 * length(along) / spent);
+            }
+        }
+        used = fitting(most, [&](double by) {
+            for (int f : std::as_const(touched)) {
+                QVector<Vec> points;
+                for (int i = 0; i < mesh.faces[f].size(); ++i)
+                    for (const Vec &step : stepsAt({f, i}))
+                        points << Vec(mesh.vertices[mesh.faces[f][i]]) + step * by;
+                if (normals[f].x == 0 && normals[f].y == 0 && normals[f].z == 0)
+                    continue;
+                if (!keepsItsShape(points, normals[f]))
+                    return false;
+            }
+            return true;
+        });
+        if (!(used > 0))
+            return failed("The faces beside these edges are too thin or bent to bevel.");
+    }
     result.used = float(used);
 
     QSet<int> made;
@@ -728,11 +882,18 @@ static ShapeResult bevelEdgesBare(const PolyMesh &mesh, const QSet<MeshEdge> &ed
     result.faces = made;
     if (!isValidMesh(result.mesh) || (isClosedMesh(mesh) && !isClosedMesh(result.mesh)))
         return failed("These edges meet in a way that can't be bevelled together. Bevel fewer of them at a time.");
-    return result;
+    cut.shape = result;
+    return cut;
 }
 
 ShapeResult bevelEdges(const PolyMesh &mesh, const QSet<MeshEdge> &edges, float width, int segments) {
-    ShapeResult result = bevelEdgesBare(withoutAttributes(mesh), edges, width, segments);
+    BevelAsk ask;
+    ask.mesh = withoutAttributes(mesh);
+    for (const MeshEdge &edge : edges)
+        ask.shares.insert(edge, 1);
+    ask.width = width;
+    ask.segments = segments;
+    ShapeResult result = bevelCut(ask).shape;
     if (result.ok())
         carryByPlace({&mesh}, &result.mesh);
     return result;
