@@ -41,9 +41,10 @@ bool fromArray(const QJsonValue &value, QVector3D *vector) {
         return false;
     float parts[3];
     for (int i = 0; i < 3; ++i) {
-        if (!array[i].isDouble() || !std::isfinite(array[i].toDouble()))
-            return false;
         parts[i] = float(array[i].toDouble());
+        // One like 1e300 is a number in the file and infinite here.
+        if (!array[i].isDouble() || !std::isfinite(parts[i]))
+            return false;
     }
     *vector = {parts[0], parts[1], parts[2]};
     return true;
