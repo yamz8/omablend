@@ -17,6 +17,10 @@ struct SeenMotion {
     bool isPlaced() const { return !positions.isEmpty(); }
 };
 
+// Of all shapes that change in a file, how many weights are worked out: fifteen faces
+// of fifty shapes for as long as a track can be.
+inline constexpr qint64 maxWeighings = 8 * 1000 * 1000;
+
 // How many frames a second the times, in seconds, were made at: the first of the
 // usual ones that has them all on whole frames, or 30.
 int frameRateOf(const QVector<double> &times);

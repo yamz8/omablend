@@ -39,6 +39,9 @@ constexpr size_t mostUvSets = 64;
 constexpr qint64 maxHeld = 64ll * 1024 * 1024;
 // How many times anything in the file is worked out for its motion.
 constexpr qint64 maxPlacings = 2 * 1000 * 1000;
+// How many shapes that change are followed, of all objects together: each takes
+// room of its own, even for one frame.
+constexpr qint64 maxWeighed = maxWeighings / 16;
 
 QString text(const ufbx_string &string) { return QString::fromUtf8(string.data, qsizetype(string.length)); }
 QString nameOf(const ufbx_string &string) { return text(string).trimmed(); }
@@ -215,7 +218,7 @@ private:
         QStringList maps;
         QStringList crowded; // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
-        bool colors = false, skins = false, morphs = false, caches = false, between = false, broken = false, animation = false, longMotion = false, lines = false, curves = false,
+        bool colors = false, skins = false, morphs = false, caches = false, between = false, broken = false, manyShapes = false, animation = false, longMotion = false, lines = false, curves = false,
              orthographic = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
         QStringList clips;
         QString clip; // The motion taken, where there were others.
@@ -491,7 +494,34 @@ bool Reader::readMotion() {
     if (!std::isfinite(begin) || !(whole >= 1))
         return true;
     // Everything in the file is worked out again for each frame.
-    const double most = double(maxPlacings) / double(std::max<size_t>(1, m_scene->elements.count));
+    // And every object that has a mesh with shapes keeps a weight for each that
+    // changes, however few elements the file has: many can share one mesh.
+    struct Weighed {
+        qsizetype row, shape;
+        uint32_t channel;
+        QVector<float> weights;
+    };
+    std::vector<Weighed> weighed;
+    for (qsizetype row = 0; shaped && row < objects.size(); ++row) {
+        const ufbx_mesh *mesh = m_nodeOf[row]->mesh;
+        if (!mesh)
+            continue;
+        qsizetype s = 0; // As takeShapes has them.
+        for (const ufbx_blend_deformer *deformer : mesh->blend_deformers)
+            for (const ufbx_blend_channel *channel : deformer->channels) {
+                if (!channel->target_shape || s >= objects[row].mesh.shapes.size())
+                    continue;
+                const qsizetype shape = s++;
+                if (!keyed.contains(&channel->element))
+                    continue;
+                if (qint64(weighed.size()) < maxWeighed)
+                    weighed.push_back({row, shape, channel->typed_id, {}});
+                else
+                    m_left.manyShapes = true;
+            }
+    }
+    const double most = std::min(double(maxPlacings) / double(std::max<size_t>(1, m_scene->elements.count)),
+                                 std::floor(double(maxWeighings) / double(std::max<size_t>(1, weighed.size()))));
     const int frames = int(std::clamp(std::min(whole, most), 1.0, double(maxKeysPerTrack)));
     m_left.longMotion = frames < whole;
 
@@ -526,16 +556,10 @@ bool Reader::readMotion() {
             m_left.broken = true;
             return true;
         }
+        for (Weighed &one : weighed)
+            one.weights << float(within(now->blend_channels.data[one.channel]->weight, -maxShapeWeight, maxShapeWeight, 0));
         for (qsizetype row = 0; row < objects.size(); ++row) {
             const ufbx_node *node = m_nodeOf[row];
-            if (shaped && !objects[row].mesh.shapes.isEmpty() && node->mesh) {
-                size_t s = 0;
-                for (const ufbx_blend_deformer *deformer : node->mesh->blend_deformers)
-                    for (const ufbx_blend_channel *channel : deformer->channels)
-                        if (channel->target_shape && s < size_t(objects[row].mesh.shapes.size()))
-                            seen[row].shapes[objects[row].mesh.shapes[qsizetype(s++)].name]
-                                << float(within(now->blend_channels.data[channel->typed_id]->weight, -maxShapeWeight, maxShapeWeight, 0));
-            }
             if (!goes[row])
                 continue;
             const Place at = placeOf(now->nodes.data[node->typed_id]->node_to_world);
@@ -544,6 +568,8 @@ bool Reader::readMotion() {
             seeAt(objects[row], placeOf(matrixOf(at) * between[row]), &seen[row]);
         }
     }
+    for (Weighed &one : weighed)
+        seen[one.row].shapes.insert(objects[one.row].mesh.shapes[one.shape].name, std::exchange(one.weights, {}));
     giveMotion(&objects, seen, 1);
     timing = Timing{1, std::max(frames, 2), fps};
     return true;
@@ -770,6 +796,10 @@ bool Reader::takeSkin(const ufbx_mesh *mesh, const std::vector<int> &vertexAt, S
 
 // Its blend shapes, and how much of each shows.
 bool Reader::takeShapes(const ufbx_mesh *mesh, const Place &inner, const std::vector<int> &vertexAt, SceneObject *object) {
+    // Thousands can have one name, and looking through them all for each number
+    // tried would take minutes.
+    QSet<QString> names;
+    QHash<QString, int> tried;
     for (const ufbx_blend_deformer *deformer : mesh->blend_deformers)
         for (const ufbx_blend_channel *channel : deformer->channels) {
             const ufbx_blend_shape *target = channel->target_shape;
@@ -796,8 +826,9 @@ bool Reader::takeShapes(const ufbx_mesh *mesh, const Place &inner, const std::ve
             const QString plain = (nameOf(channel->name).isEmpty() ? nameOf(target->name) : nameOf(channel->name)).left(maxShapeName - 10);
             const QString first = isShapeName(plain) ? plain : QString("Shape %1").arg(object->mesh.shapes.size() + 1);
             QString name = first;
-            for (int n = 2; shapeNamed(object->mesh, name); ++n)
-                name = QString("%1 %2").arg(first).arg(n);
+            for (int &n = tried[first]; names.contains(name);)
+                name = QString("%1 %2").arg(first).arg(std::max(++n, 2));
+            names.insert(name);
             object->mesh.shapes << shapeKeyOf(name, moves);
             RigShape shown;
             shown.value = within(channel->weight, -maxShapeWeight, maxShapeWeight, 0);
@@ -1305,6 +1336,8 @@ QStringList Reader::leftOut() const {
         out << "Animation of anything but places, turns, sizes and shapes was left out.";
     if (m_left.broken)
         out << "Animation was left out, as it can't be read; everything stands where the file has it at rest.";
+    if (m_left.manyShapes)
+        out << "More shapes change than Omablend takes, and the motion of some was left out.";
     if (m_left.longMotion)
         out << "The animation is longer than Omablend takes, and was cut off.";
     if (m_left.levels)

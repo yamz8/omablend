@@ -13,6 +13,7 @@
 #include "modifiers.h"
 #include "picking.h"
 #include "sceneops.h"
+#include "importmotion.h"
 #include "shapekeys.h"
 #include "shownscene.h"
 #include "texcoords.h"
@@ -746,6 +747,46 @@ private slots:
         QVERIFY(near(end[2], {1, 1, 0}, 1e-3f));
         QVERIFY(near(end[3], {-1, 0, -1}, 1e-3f));
         QVERIFY(near(end[0], {-1, 1, 1}, 1e-3f));
+    }
+
+    // A small file can ask for a weight for each of thousands of shapes on many
+    // objects at every frame, which would fill the memory.
+    void weightsAreHeldToALimit() {
+        const int objects = 50;
+        Fbx fbx;
+        fbx.mesh(20, "0,0,0, 1,0,0, 0,1,0", "0,1,-3");
+        for (int i = 0; i < objects; ++i) {
+            fbx.node(100 + i, "Face", "Mesh", 0);
+            fbx.connect(20, 100 + i);
+        }
+        fbx.objects += "Deformer: 45, \"Deformer::Shapes\", \"BlendShape\" {\nVersion: 100\n}\n"
+                       "Geometry: 43, \"Geometry::Smile\", \"Shape\" {\nVersion: 100\n" + Fbx::list("Indexes", "0") + Fbx::list("Vertices", "0,0,1") + "}\n"
+                       "AnimationStack: 50, \"AnimStack::Long\", \"\" {\nProperties70: {\nP: \"LocalStop\", \"KTime\", \"Time\", \"\",9237231600000\n}\n}\n"
+                       "AnimationLayer: 51, \"AnimLayer::Base\", \"\" {\n}\n"
+                       "AnimationCurveNode: 60, \"AnimCurveNode::T\", \"\" {\nProperties70: {\n" + number("d|DeformPercent", 0) + "}\n}\n"
+                       "AnimationCurve: 61, \"AnimCurve::\", \"\" {\nDefault: 0\nKeyVer: 4008\n" + Fbx::list("KeyTime", "0,9237231600000")
+            + Fbx::list("KeyValueFloat", "0,100") + Fbx::list("KeyAttrFlags", "4") + Fbx::list("KeyAttrDataFloat", "0,0,0,0") + Fbx::list("KeyAttrRefCount", "2") + "}\n";
+        fbx.connect(45, 20);
+        fbx.connect(51, 50);
+        fbx.connect(60, 51);
+        fbx.connect(61, 60, "d|DeformPercent");
+        // All of one name, and moved by one curve.
+        for (int i = 0; i < maxShapeKeys; ++i) {
+            fbx.objects += "Deformer: " + QByteArray::number(1000 + i) + ", \"SubDeformer::Smile\", \"BlendShapeChannel\" {\nVersion: 100\nDeformPercent: 0\n"
+                + Fbx::list("FullWeights", "100") + "}\n";
+            fbx.connect(43, 1000 + i);
+            fbx.connect(1000 + i, 45);
+            fbx.connect(60, 1000 + i, "DeformPercent");
+        }
+        const ObjImport model = import(fbx);
+        QVERIFY2(model.ok(), qPrintable(model.error.args.join(' ')));
+        QCOMPARE(model.objects.size(), objects);
+        const SceneObject &last = model.objects.last();
+        QCOMPARE(last.mesh.shapes.size(), maxShapeKeys);
+        QCOMPARE(last.mesh.shapes[2].name, "Smile 3");
+        QCOMPARE(last.tracks.size(), maxShapeKeys);
+        QVERIFY2(says(model, "longer than Omablend takes"), qPrintable(model.leftOut.join(' ')));
+        QCOMPARE(qint64(model.timing.last), maxWeighings / (objects * maxShapeKeys));
     }
 
     // The same with its numbers changed at random: read or refused, whatever they say.
