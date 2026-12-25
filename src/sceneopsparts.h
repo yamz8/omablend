@@ -81,6 +81,8 @@ struct Field {
     Type type;
     double min = 0, max = 0;
     QString help;
+    // The rest of it, told only where the operation is asked for by itself.
+    QString more = {};
 };
 
 struct OpSpec {

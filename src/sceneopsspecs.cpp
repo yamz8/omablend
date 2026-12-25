@@ -227,21 +227,22 @@ const QVector<OpSpec> &specs() {
                         "linked to object; move or change one and the cut follows; default false"}},
                       "{\"op\": \"boolean\", \"object\": \"Wall\", \"with\": [\"Window\", \"Door\"], \"live\": true}"};
 
-        ops << OpSpec{"sculpt", "Push, smooth and roughen a mesh by strokes on its surface. It moves points and makes none: remesh first for enough of them.",
+        ops << OpSpec{"sculpt", "Push, smooth or roughen a surface by strokes. It moves points and makes none: remesh first.",
                       {objectField(), objectsField(),
                        {"strokes", Type::Strokes, 0, 0,
-                        "required. brush: " + brushNames().join(", ") + ". at: a place, or several for a line through them, each [x, y, z] in the scene, "
-                        "[\"front\", right, up] as that side's view shows it from the object's position, or [\"toward\", x, y, z], a way out from its "
-                        "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units; amount: how far out, or in below 0, for draw, inflate, "
-                        "crease, rough; else a share, 0 to 1. move [x, y, z]: for grab. falloff: " + falloffNames().join(", ")},
-                       {"mirror", Type::MirrorAxes, 0, 0, "do every stroke on both sides of the object's own x = 0, say"}},
+                        "required, large shapes first; what a stroke takes: --ops-help sculpt",
+                        "brush: " + brushNames().join(", ") + ". at: a place, or several for a line through them, each [x, y, z] in the scene, "
+                        "[\"front\", right, up] as a look from that side shows it, from the object's position, or [\"toward\", x, y, z], the way out from its "
+                        "middle; \"all\" for inflate, smooth, rough, mask. radius: in scene units. amount: how far out, or in below 0, for draw, inflate, "
+                        "crease, rough; a share, 0 to 1, for smooth, flatten, pinch, mask (below 0 undoes the last two). move: [x, y, z], for grab. falloff: " + falloffNames().join(", ")},
+                       {"mirror", Type::MirrorAxes, 0, 0, "do each stroke on both sides, across the object's own axis"}},
                       "{\"op\": \"sculpt\", \"object\": \"Head\", \"mirror\": \"x\", \"strokes\": [{\"brush\": \"draw\", \"at\": [[\"front\", 0, 0.1], "
                       "[\"front\", 0, -0.1]], \"radius\": 0.1, \"amount\": 0.08}, {\"brush\": \"smooth\", \"at\": \"all\", \"radius\": 0.05}]}"};
         ops << OpSpec{"remesh", "Make a solid's faces anew as even quads, to sculpt; parts that overlap become one skin.",
                       {objectField(), objectsField(),
-                       {"size", Type::Number, 0.00001, 10000, "a face's side in scene units, a fifth of the smallest brush or less; default its longest side / 80"}},
+                       {"size", Type::Number, 0.00001, 10000, "a face's side in scene units, a fifth of the smallest brush; default its longest side / 80"}},
                       "{\"op\": \"remesh\", \"object\": \"Head\", \"size\": 0.02}"};
-        ops << OpSpec{"simplify", "Make do with fewer faces, triangles, keeping the shape as well as they can.",
+        ops << OpSpec{"simplify", "Make do with fewer faces, as triangles.",
                       {objectField(), objectsField(), {"faces", Type::Whole, 4, 10000000, "required: how many"}},
                       "{\"op\": \"simplify\", \"object\": \"Rock\", \"faces\": 2000}"};
 
@@ -673,6 +674,8 @@ bool sameField(const Field &a, const Field &b) {
     return a.name == b.name && a.type == b.type && a.min == b.min && a.max == b.max && a.help == b.help;
 }
 
+const QString bothObjects = QStringLiteral("object or objects");
+
 // What an operation's fields come to when nothing is said twice: its own, and
 // which of those another says already it takes as well.
 struct OwnFields {
@@ -693,7 +696,7 @@ OwnFields ownFields(const OpSpec &spec) {
     }
     QStringList also;
     if (one)
-        also << (several ? "object or objects" : "object");
+        also << (several ? bothObjects : "object");
     // Those of add's that are the same here, once there are too many to say
     // again.
     const OpSpec *add = specFor("add");
@@ -719,12 +722,18 @@ OwnFields ownFields(const OpSpec &spec) {
 // By itself an operation has its example, and its fields in columns. Among all
 // the others it has neither, as an agent's shell cuts off what is too long.
 QStringList opLines(const OpSpec &spec, bool alone = true) {
-    QStringList lines{QString("%1: %2").arg(spec.name, spec.summary)};
-    const OwnFields fields = ownFields(spec);
+    OwnFields fields = ownFields(spec);
+    // Most take these, so among the others a star says it.
+    const bool star = !alone && fields.also == bothObjects;
+    if (star)
+        fields.also.clear();
+    QStringList lines{QString("%1%2: %3").arg(spec.name, star ? "*" : "", spec.summary)};
     for (const Field &field : fields.own) {
-        QString line = QString("  %1  %2").arg(field.name, alone ? -10 : 0).arg(typeText(field));
+        QString line = QString(alone ? "  %1  %2" : " %1  %2").arg(field.name, alone ? -10 : 0).arg(typeText(field));
         if (!field.help.isEmpty())
             line += "; " + field.help;
+        if (alone && !field.more.isEmpty())
+            line += ". " + field.more;
         lines << line;
     }
     if (!fields.also.isEmpty())
@@ -777,7 +786,7 @@ QString opsReference() {
         "only \"key\" starts keys.",
         "fieldOfView, spotAngle and castsShadow are read as fov, angle and shadows.",
         "",
-        "Said once for all that take them:",
+        "Said once for all that take them; a * after an operation's name says it takes the one or the other:",
         "  object      " + typeText(objectField()) + "; " + objectField().help,
         "  objects     " + typeText(objectsField()) + "; several, instead of object",
         "One part at a time, with an example: --ops-help lathe, or several names; --ops-help notes is what follows the operations.",
