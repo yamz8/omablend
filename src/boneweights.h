@@ -21,7 +21,8 @@ struct BoneSegment {
 
 struct WeightOptions {
     // How firmly each bone holds what is nearest to it. Higher keeps the joints
-    // tight, lower spreads them out. 1 is as the paper and Blender have it.
+    // tight, lower spreads them out. 1 is as Blender has it; the paper's own is
+    // a quarter.
     float heat = 1;
     // A bone that holds a point less than this lets go of it, fading out from
     // twice as much, so that far bones don't tug a little at everything.

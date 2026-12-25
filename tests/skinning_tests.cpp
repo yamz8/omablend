@@ -162,8 +162,8 @@ private slots:
         QCOMPARE(weightOf(result.weights, rings * around, 1), 1.0f);
     }
 
-    // On an endless tube the warmth is w'' = (w - p) / r^2, whose answer is
-    // 1 - exp(-y / r) / 2 above the joint.
+    // On an endless tube the warmth is w'' = 4 (w - p) / r^2, whose answer is
+    // 1 - exp(-2 y / r) / 2 above the joint.
     void theWarmthIsWhatTheEquationSays() {
         const int around = 48, rings = 400;
         const float radius = 0.1f;
@@ -174,13 +174,13 @@ private slots:
         VERIFY_SOUND(result, mesh, twoBones);
         for (int r = rings / 2; r <= rings * 3 / 4; ++r) {
             const float y = -1 + 2.0f * r / rings;
-            QVERIFY2(std::abs(weightOf(result.weights, r * around, 1) - (1 - std::exp(-y / radius) / 2)) < 0.004f, qPrintable(QString::number(y)));
+            QVERIFY2(std::abs(weightOf(result.weights, r * around, 1) - (1 - std::exp(-2 * y / radius) / 2)) < 0.004f, qPrintable(QString::number(y)));
         }
         // Four times the heat is a joint half as wide.
         options.heat = 4;
         const WeightResult tight = automaticWeights(mesh, twoBones, options);
         const int ring = rings / 2 + 10;
-        QVERIFY(std::abs(weightOf(tight.weights, ring * around, 1) - (1 - std::exp(-2 * 0.05f / radius) / 2)) < 0.006f);
+        QVERIFY(std::abs(weightOf(tight.weights, ring * around, 1) - (1 - std::exp(-4 * 0.05f / radius) / 2)) < 0.006f);
     }
 
     void oneLegDoesNotPullTheOther() {
