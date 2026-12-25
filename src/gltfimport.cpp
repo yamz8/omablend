@@ -2010,7 +2010,8 @@ bool readGltf(const QString &path, ObjImport *result, SceneError *error, QString
         result->objects = reader.objects;
         result->droppedFaces = reader.droppedFaces;
         result->images = reader.images.images;
-        result->timing = reader.timing;
+        result->keyed = reader.timing.has_value();
+        result->timing = reader.timing.value_or(Timing());
         if (leftOut)
             *leftOut = reader.leftOut();
     } else {

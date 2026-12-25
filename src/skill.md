@@ -5,7 +5,7 @@ description: |
   (.omablend files) from the command line. Use for ANY request to make or
   change a 3D scene, model or animation, to inspect, validate, or convert an
   .omablend scene, to turn one into Wavefront OBJ, glTF (.glb), USD (.usda, .usdz) or STL for
-  another 3D tool or a 3D printer, to turn a glTF, FBX or OBJ into a scene, to
+  another 3D tool or a 3D printer, to turn a glTF, FBX, USD or OBJ into a scene, to
   work on the scene a person has open in the Omablend window, or to render
   a scene's camera view to a PNG, or its animation to a PNG sequence or an
   MP4 video.
@@ -1014,8 +1014,8 @@ as a second animation, or an image of which parts are metal, which becomes one
 `metallic` value: read it before saying the model is all there. A figure comes
 with its bones, its skin and its shapes, standing as it was bound: `pose` it. The
 file's first animation comes as keys, from frame 1 at the file's own speed, and the
-scene's range is set to it; added to a scene that moves already, it goes by that
-scene's range and speed.
+scene's range is set to it; a scene that moves already keeps its own range and
+speed, and `leftOut` says so where the two speeds differ.
 
 `omablend import model.fbx model.omablend --json` does the same for an FBX,
 text or binary. It comes in Y up and in metres, whatever the file is in, with
@@ -1026,6 +1026,14 @@ are taken out of the file, or found beside it, in `textures` or in the
 bones, skins and blend shapes are left out. Many tools leave each object
 turned by -90 about X and its shape lying down: go by `describe`'s bounds, not
 by an object's own axes.
+
+`omablend import model.usdz model.omablend --json` does the same for a USD
+(`.usd`, `.usda`, `.usdc`, `.usdz`), with its references, instances and chosen
+variants worked in. Files it names are read only from its own folder and those
+below; what couldn't be had is in `leftOut`. Moving, turning and sizing come in
+as keys, and the file's frames and speed too when the scene has no keys. Bones,
+blend shapes, curves, plain solids (`Sphere`, `Cube`), vertex colours and
+subdivision don't, and `leftOut` says so.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
@@ -1138,6 +1146,48 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   makes, and brings them back in as keys. USD, OBJ and STL have the
   mesh as it is at rest. Motion blur doesn't blur a bend, only whole objects.
 
+### Things that fall: simulate and drape
+
+`simulate` lets objects fall, hit each other and come to rest as solid things,
+and writes what they did as ordinary keys, so renders, exports and motion blur
+need nothing more. A wall of blocks and a ball thrown at it:
+
+```json
+[{"op": "simulate", "objects": [{"collection": "Wall"}, "Ball"],
+  "made": {"Ball": "metal", "all": "wood"}, "speed": {"Ball": [9, 2, 0]}}]
+```
+
+- Put things where they start, in scene units as metres: at ten times the size
+  they fall as slowly as something huge does. Leave them clear of each other
+  or just touching; what is in something else is pushed out, and named.
+- What isn't in `objects` stands still, or goes where its own keys take it and
+  pushes what it hits. Without a floor, things fall for ever (`fellOff`).
+- Children go with their parent as one body. A chair of several parts must be
+  parented, or it falls to pieces.
+- **Read the lines it prints:** how many are at rest at the end, what still
+  moves (a later `to`, or a longer scene), what fell off, what never moved.
+- What moves hits things as if its hollows were filled (`hollowsFilled`); what
+  stands still has its true shape, so balls stay in a bowl. A cup that must
+  catch something while it moves is best made of several closed parts.
+- Do it again after changing anything: keys from `from` on are replaced. The
+  same scene gives the same result each time.
+
+`drape` lets a mesh, most often a plane, fall as cloth until it lies still, and
+keeps that shape as its mesh. It is no animation:
+
+```json
+[{"op": "add", "kind": "plane", "name": "Tablecloth", "position": [0, 0.78, 0], "scale": [2.1, 1, 1.5]},
+ {"op": "drape", "object": "Tablecloth"}]
+```
+
+- Start it just above what it is to lie on and clear of everything; it is cut
+  finer by itself (`detail`). It takes some 10 seconds, more with a high detail.
+- `pins` keep points where they are: `[[-0.5, 2, 0], [0.5, 2, 0]]` hangs a
+  curtain or a flag by its corners.
+- `throughOthers` or `throughItself` in the result mean it isn't clean: look
+  closely there, and try a higher `detail` or `thickness`.
+- Drape after `simulate`, with `frame` the last one, to lay cloth on what fell.
+
 ## Building and changing a scene: edit, describe, look
 
 Build a scene with `omablend edit`, check it in numbers with `omablend
@@ -1160,9 +1210,9 @@ accepted.
 - `--out other.omablend` writes elsewhere.
 - `--ops file.json` reads from a file.
 - `--dry-run` checks and reports without writing.
-- `omablend edit --ops-help lathe` (or several names) prints an operation's
-  every field with its type, range and an example; without a name it prints them
-  all, without examples: some 7,000 tokens, so ask for the ones you need.
+- `omablend edit --ops-help` says in a line each what operations there are.
+  `--ops-help lathe` (or several names) prints an operation's every field with
+  its type, range and an example: ask for those you need before you use them.
 
 An object is named by its index in `objects` (as the list stands at that
 point in the batch) or by its name, when only one object has it.
@@ -1266,8 +1316,8 @@ positions in scene units, Y up; angles in degrees):
   where it parts, mark edges first with an `attribute` named `seam`, a `flag`
   on `edge`: a tube wants both rims and one line along its back. Unwrap last,
   after the shape is done; before applying modifiers is fine, they carry it.
-- `import`: adds what a .glb, .gltf, .fbx or .obj `file` holds. The result's
-  `leftOut` says what didn't come in (a second animation, an FBX's skins). A glTF's or FBX's images go
+- `import`: adds what a .glb, .gltf, .fbx, .usda, .usdc, .usdz or .obj `file` holds. The
+  result's `leftOut` says what didn't come in (an FBX's animation, its skins or a USD's). Its images go
   to `textures/` beside the scene when the edit is saved.
 - `remove`: the children go to its parent.
 - `duplicate`: `offset` (copy i is moved i × offset), `count` (to 10,000),
@@ -1597,7 +1647,7 @@ two or three, show the picture, and take what the person chooses.
   `--picture out.png` saves the window as they see it.
 - They can call you from the window: `/` there sends a request to their
   Omarchy agent with the scene and what is selected.
-- `omablend import model.glb scene.omablend` turns a glTF, FBX or OBJ into a new
-  scene; the `import` operation adds one to a scene that is there.
+- `omablend import model.glb scene.omablend` turns a glTF, FBX, USD or OBJ into a
+  new scene; the `import` operation adds one to a scene that is there.
 - Every command takes `--json`, exits 0 on success and 1 on failure, and writes
   errors to stderr. `omablend help <command>` lists a command's options.

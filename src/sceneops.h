@@ -42,10 +42,11 @@ QStringList cutShort(const QVector<SceneObject> &objects);
 
 // Every operation with its fields, one line each: what `edit --help` shows.
 QString opsSummary();
-// Every operation with every field's type, range and default, and an
-// example of each: what `edit --ops-help` prints.
+// Every operation in a line of what it does, to choose from: what
+// `edit --ops-help` prints.
 QString opsReference();
-// Only these operations, by name, "notes" being what follows them all: the
-// values of keys, and textures. Empty with *error set when there is no such.
+// These operations, by name, with every field's type, range and default, and an
+// example of each. "notes" is what goes for several, the values of keys, and
+// textures; "all" is all of it. Empty with *error set when there is no such.
 QString opsReference(const QStringList &parts, QString *error);
 QString opsNotes();

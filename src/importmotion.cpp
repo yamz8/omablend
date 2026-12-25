@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "objimport.h"
 #include "picking.h"
 #include "shownscene.h"
 
@@ -125,32 +124,4 @@ void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, 
         if (rest[row].hasScale())
             giveKeys(&object, Channel::Scale, scales, rest[row].scale, 2e-4f * std::max(1e-3f, rest[row].scale.length()), first);
     }
-}
-
-void retime(QVector<SceneObject> *objects, int fps, int to, int first) {
-    if (fps == to && first == 1)
-        return;
-    for (SceneObject &object : *objects)
-        for (Track &track : object.tracks) {
-            QVector<Key> keys;
-            for (Key key : std::as_const(track.keys)) {
-                const double frame = first + (key.frame - 1) * double(to) / std::max(fps, 1);
-                key.frame = int(std::clamp(std::round(frame), double(Timing::minFrame), double(Timing::maxFrame)));
-                // Of two that land on one frame, the later is what goes on.
-                if (!keys.isEmpty() && keys.last().frame == key.frame)
-                    keys.last() = key;
-                else
-                    keys << key;
-            }
-            track.keys = keys;
-        }
-}
-
-std::optional<Timing> fitMotion(ObjImport *model, const QVector<SceneObject> &scene, const Timing &timing) {
-    if (!model->timing)
-        return std::nullopt;
-    if (!isAnimated(scene))
-        return model->timing;
-    retime(&model->objects, model->timing->fps, timing.fps, timing.first);
-    return std::nullopt;
 }

@@ -378,8 +378,8 @@ private slots:
         QCOMPARE(back.mesh.shapes.size(), 2);
         QCOMPARE(back.mesh.shapes[0].name, QString("up"));
         QCOMPARE(back.rig.shapes["still"].value, 0.25);
-        QVERIFY(model.timing.has_value());
-        QCOMPARE(model.timing->last, 21);
+        QVERIFY(model.keyed);
+        QCOMPARE(model.timing.last, 21);
         for (double frame : {1.0, 6.0, 13.0, 21.0})
             QVERIFY(apart(worldPoints(shownAt(backend, "Flat", frame)), worldPoints(shownScene(model.objects, frame)[0])) < 2e-3f);
     }
@@ -401,7 +401,7 @@ private slots:
                        "{'op':'key','object':'Cup','channel':'scale','keys':[{'frame':1,'value':[1,1,1]},{'frame':25,'value':[0.5,2,0.5]}]}]");
         const ObjImport model = throughGltf(backend, folder.filePath("walk.glb"));
         QVERIFY2(model.ok(), qPrintable(model.error.args.join(' ')));
-        QVERIFY(model.timing && model.timing->fps == 24 && model.timing->last == 25);
+        QVERIFY(model.keyed && model.timing.fps == 24 && model.timing.last == 25);
         Backend other;
         other.newScene();
         QVERIFY(other.importModel(folder.filePath("walk.glb")));
@@ -419,14 +419,15 @@ private slots:
         // One step to undo, the range and all.
         other.undo();
         QCOMPARE(other.storedObjects().size(), Backend().storedObjects().size());
-        // In a scene that moves already it goes by that scene's speed.
+        // A scene that moves already keeps its own range, and it is said that the speeds differ.
         Backend busy;
         busy.newScene();
         apply(busy, "[{'op':'scene','first':10,'last':100,'fps':48},{'op':'add','kind':'cube','name':'Box'},"
                     "{'op':'key','object':'Box','channel':'position','keys':[{'frame':10,'value':[0,0,0]},{'frame':90,'value':[9,0,0]}]}]");
+        QCOMPARE(busy.leftOutOf(model).size(), 1);
         QVERIFY(busy.importModel(folder.filePath("walk.glb")));
         QCOMPARE(busy.timing().first, 10);
-        QVERIFY(apart(worldPoints(shownAt(backend, "Cup", 13)), worldPoints(shownAt(busy, "Cup", 34))) < 5e-3f);
+        QVERIFY(apart(worldPoints(shownAt(backend, "Cup", 13)), worldPoints(shownAt(busy, "Cup", 13))) < 5e-3f);
     }
 
     // Numbers changed at random in a file that moves: whatever they say, it is

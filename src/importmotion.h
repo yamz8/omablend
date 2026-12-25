@@ -26,7 +26,3 @@ int frameRateOf(const QVector<double> &times);
 // as many as it takes: where a line from one key to the next has it right, those
 // between are left out.
 void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, int first);
-
-// The keys of objects made at one frame rate moved to another, frame 1 of
-// theirs going to `first`.
-void retime(QVector<SceneObject> *objects, int fps, int to, int first);

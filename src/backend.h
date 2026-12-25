@@ -705,6 +705,9 @@ public:
     // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
     // "removeInput", "node", ...}, and what comes back has "trouble", in English as
     // everything about a recipe is, and the "name" of what was changed.
+    // recipeStamp is another number whenever the board would be another one, and
+    // costs next to nothing, so that dragging the object leaves the board alone.
+    Q_INVOKABLE int recipeStamp(int id, int index) const;
     Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
     Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
     Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
@@ -1163,7 +1166,11 @@ public:
     Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
-    void addObjects(QVector<SceneObject> objects, const std::optional<Timing> &timing = {});
+    // The range and speed of their keys, if given, become the scene's when it
+    // has no keys of its own.
+    void addObjects(QVector<SceneObject> objects, const Timing *timing = nullptr);
+    // What an import will have to say once it is in this scene.
+    QStringList leftOutOf(const ObjImport &model) const;
     // Has a formula set one of an object's fields, or nothing any more when it
     // is empty: "position.x", "along", "number.width" for a number of its own, or
     // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.
@@ -1563,6 +1570,10 @@ private:
     bool m_announcing = false;
     // Whether the shown objects are just those last told of.
     mutable bool m_announcedAll = false;
+    // See recipeStamp().
+    mutable std::shared_ptr<const Recipe> m_stamped;
+    mutable QString m_stampedShows;
+    mutable int m_stamp = 0;
 
     // The keys as last told of, to notify only on a change.
     QVector<QVector<Track>> m_seenTracks;

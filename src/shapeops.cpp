@@ -9,7 +9,6 @@
 
 #include "attributejson.h"
 #include "attributes.h"
-#include "importmotion.h"
 #include "shownscene.h"
 #include "heldimages.h"
 #include "importimages.h"
@@ -18,6 +17,7 @@
 #include "materialparts.h"
 #include "picking.h"
 #include "sceneopsparts.h"
+#include "shownscene.h"
 
 namespace {
 bool isPoints(const QJsonValue &value, int numbers, int atLeast) {
@@ -411,6 +411,25 @@ bool combineObjects(Backend &backend, const SceneObject &object, const QVector<S
     return backend.setMesh(object.id, result.mesh, &parts);
 }
 
+static Track turnedTrack(const Track &track, const QQuaternion &turn) {
+    Track out = track;
+    if (track.keys.isEmpty())
+        return out;
+    const int first = track.keys.first().frame, last = track.keys.last().frame;
+    if (last - first < maxKeysPerTrack) {
+        out.keys.clear();
+        for (int frame = first; frame <= last; ++frame) {
+            QVector3D angles;
+            valueAt(track, frame, &angles);
+            out.keys << Key{frame, angles, Ease::Linear};
+        }
+    }
+    QVector3D before = out.keys.first().value;
+    for (Key &key : out.keys)
+        key.value = before = nearestSameTurn(tidyAngles((turn * QQuaternion::fromEulerAngles(key.value)).toEulerAngles()), before);
+    return out;
+}
+
 bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStringList *leftOut, QString *error) {
     const QString file = op.value("file").toString();
     const QString path = QDir::cleanPath(QDir(backend.imageFolder()).absoluteFilePath(file));
@@ -424,7 +443,7 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
             error->chop(1);
         return false;
     }
-    *leftOut = model.leftOut;
+    *leftOut = backend.leftOutOf(model);
     // Moved, turned and sized as one thing, about the file's own origin.
     const auto vector = [&](const char *field) {
         const QJsonArray v = op.value(field).toArray();
@@ -439,21 +458,21 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
             object.rotation = tidyAngles((turn * QQuaternion::fromEulerAngles(object.rotation)).toEulerAngles());
         if (object.hasScale())
             object.scale *= scale;
-        // Its keys are places in the scene too.
-        for (Track &track : object.tracks)
+        for (Track &track : object.tracks) {
+            // Angles that go straight from one to the next don't once they are
+            // turned, so each frame between has a key.
+            if (track.channel == Channel::Rotation && turned)
+                track = turnedTrack(track, turn);
             for (Key &key : track.keys) {
                 if (track.channel == Channel::Position)
                     key.value = vector("position") + turn.rotatedVector(key.value * scale);
                 else if (track.channel == Channel::Scale)
                     key.value *= scale;
-                else if (track.channel == Channel::Rotation && turned)
-                    key.value = nearestSameTurn((turn * QQuaternion::fromEulerAngles(key.value)).toEulerAngles(),
-                                            &key == track.keys.constData() ? object.rotation : (&key - 1)->value);
             }
+        }
     }
     const int before = backend.count();
-    const std::optional<Timing> own = fitMotion(&model, backend.storedObjects(), backend.timing());
-    backend.addObjects(model.objects, own);
+    backend.addObjects(model.objects, model.keyed ? &model.timing : nullptr);
     for (int row = before; row < backend.count(); ++row)
         *ids << backend.storedObjects()[row].id;
     if (op.contains("name")) {

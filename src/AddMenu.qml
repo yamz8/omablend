@@ -25,6 +25,10 @@ Popup {
     // A digit's kind, 0 being the tenth.
     function chooseDigit(digit) { choose(allKinds.indexOf(digits[(digit + 9) % 10])) }
 
+    // The rows close up in a window too short for them, so the last is never out of it.
+    readonly property real around: implicitHeight - allKinds.length * rowHeight
+    property real rowHeight: 32
+
     // The chosen kind, for the window to add.
     signal chosen(string kind)
 
@@ -52,6 +56,7 @@ Popup {
     // inside the window either way.
     function openAt(point) {
         current = 0
+        rowHeight = Math.max(20, Math.min(32, Math.floor((parent.height - 16 - around) / allKinds.length)))
         const w = implicitWidth, h = implicitHeight
         const area = parent
         const x = point ? point.x : (area.width - w) / 2
@@ -184,7 +189,7 @@ Popup {
         objectName: "add_" + modelData
         Layout.fillWidth: true
         implicitWidth: entryRow.implicitWidth + 24
-        implicitHeight: 32
+        implicitHeight: menu.rowHeight
         radius: Math.min(4, theme.radius)
         color: current ? theme.accent : "transparent"
 

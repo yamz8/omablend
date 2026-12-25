@@ -27,6 +27,12 @@
 
 using namespace backendparts;
 
+namespace {
+bool hasKeys(const QVector<SceneObject> &objects) {
+    return std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return !object.tracks.isEmpty(); });
+}
+} // namespace
+
 void Backend::exportOnly(const QSet<int> &ids) {
     for (SceneObject &object : m_objects) {
         object.wanted = ids.contains(object.id);
@@ -157,21 +163,19 @@ bool Backend::applyImport(const ObjImport &result) {
         setError(result.error.kind, result.error.args);
         return false;
     }
-    ObjImport model = result;
-    const std::optional<Timing> own = fitMotion(&model, m_objects, m_timing);
-    addObjects(model.objects, own);
+    const QStringList leftOut = leftOutOf(result);
+    addObjects(result.objects, result.keyed ? &result.timing : nullptr);
     clearError();
     // Set once the objects are in, as the step they make clears it.
     setNotice(result.droppedFaces, result.file);
-    m_leftOut = result.leftOut;
+    m_leftOut = leftOut;
     if (!m_leftOut.isEmpty() && result.droppedFaces == 0)
         setFileNotice(FileNotice::LeftOut);
     return true;
 }
 
-// Objects from elsewhere, added at the end as one step, the last selected, and
-// with them the range and speed of their motion, if the scene is to take that.
-void Backend::addObjects(QVector<SceneObject> objects, const std::optional<Timing> &timing) {
+// Objects from elsewhere, added at the end as one step, the last selected.
+void Backend::addObjects(QVector<SceneObject> objects, const Timing *timing) {
     if (objects.isEmpty())
         return;
     finishDrag();
@@ -186,12 +190,19 @@ void Backend::addObjects(QVector<SceneObject> objects, const std::optional<Timin
         // The scene goes on looking through its own camera, if it has one.
         object.activeCamera = object.activeCamera && !hasCamera;
     }
+    if (timing && !hasKeys(m_objects))
+        restoreTiming(clamped(*timing));
     insert(count(), objects);
     emit countChanged();
-    if (timing)
-        restoreTiming(clamped(*timing));
     record(before);
     select(objects.last().id);
+}
+
+QStringList Backend::leftOutOf(const ObjImport &model) const {
+    QStringList out = model.leftOut;
+    if (model.keyed && hasKeys(m_objects) && model.timing.fps != m_timing.fps)
+        out << QString("The file's motion is at %1 frames a second and plays at this scene's %2.").arg(model.timing.fps).arg(m_timing.fps);
+    return out;
 }
 
 // Where a dialog starts: beside the scene, or in Documents for a new one.
