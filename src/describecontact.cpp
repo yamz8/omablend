@@ -34,14 +34,6 @@ bool patchesMeet(const Patch &a, const Patch &b, float tol) {
     return spansMeet(a.x0, a.x1, b.x0, b.x1, tol) && spansMeet(a.z0, a.z1, b.z0, b.z1, tol);
 }
 
-} // namespace describing
-
-namespace {
-
-} // namespace
-
-namespace describing {
-
 float toleranceOf(const Shape &a, const Shape &b) { return std::min(a.tolerance, b.tolerance); }
 
 } // namespace describing
