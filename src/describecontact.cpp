@@ -1,18 +1,16 @@
 #include "describeparts.h"
 
-#include <QHash>
-#include <QMatrix4x4>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
-#include <unordered_set>
+#include <map>
+#include <unordered_map>
 
 #include "backend.h"
 #include "cuts.h"
 #include "describe.h"
-#include "modifiers.h"
 #include "parallel.h"
-#include "picking.h"
 
 // What touches, overlaps and rests on what, part by part.
 
@@ -40,299 +38,11 @@ bool patchesMeet(const Patch &a, const Patch &b, float tol) {
 
 namespace {
 
-// A direction with its sign put so that it and its opposite are one key,
-// on a grid of about a twentieth of a degree.
-quint64 directionKey(QVector3D d) {
-    for (int i = 0; i < 3; ++i) {
-        if (std::abs(d[i]) > 1e-6f) {
-            if (d[i] < 0)
-                d = -d;
-            break;
-        }
-    }
-    auto q = [](float c) { return quint64(std::lround(c * 1024) + 2048); };
-    return q(d.x()) << 24 | q(d.y()) << 12 | q(d.z());
-}
-
-// The edge directions a part keeps for the separating-axis test's cross
-// products: a box has 3, a cylinder of 32 sides 17; a ball has hundreds,
-// and then its face normals alone are tested.
-constexpr int maxEdgeDirections = 64;
-
 } // namespace
 
 namespace describing {
 
 float toleranceOf(const Shape &a, const Shape &b) { return std::min(a.tolerance, b.tolerance); }
-
-} // namespace describing
-
-namespace {
-
-int findRoot(QVector<int> &up, int v) {
-    while (up[v] != v) {
-        up[v] = up[up[v]];
-        v = up[v];
-    }
-    return v;
-}
-
-} // namespace
-
-namespace describing {
-
-const TriangleTree *surfaceOf(const Shape &shape, const Part &part) {
-    std::call_once(part.surface->once, [&] {
-        qsizetype count = 0;
-        for (int f : part.faces)
-            count += shape.world.faces[f].size() - 2;
-        if (count > mostTriangles || count < 1)
-            return;
-        QVector<QVector3D> corners;
-        corners.reserve(3 * count);
-        const QVector<QVector3D> &points = shape.world.vertices;
-        for (int f : part.faces) {
-            const Face face = shape.world.faces[f];
-            if (face.size() == 3) {
-                corners << points[face[0]] << points[face[1]] << points[face[2]];
-                continue;
-            }
-            for (const std::array<int, 3> &cut : faceTriangles(shape.world, f))
-                corners << points[cut[0]] << points[cut[1]] << points[cut[2]];
-        }
-        if (!corners.isEmpty())
-            part.surface->tree.emplace(corners, part.closed);
-    });
-    return part.surface->tree ? &*part.surface->tree : nullptr;
-}
-
-} // namespace describing
-
-namespace {
-
-// A closed part that faces inwards is the wall of a hollow, a room's or a
-// bottle's, which no face joins to the outside. It becomes part of the surface
-// it is hollowed out of, so what is in the hollow isn't in the solid.
-void joinHollows(Shape &shape) {
-    QVector<int> hollows, solids;
-    for (int p = 0; shape.parts.size() > 1 && p < shape.parts.size(); ++p) {
-        const Part &part = shape.parts[p];
-        if (!part.closed)
-            continue;
-        const QVector3D middle = part.box.center();
-        double volume = 0;
-        for (int f : part.faces) {
-            const Face face = shape.world.faces[f];
-            for (int c = 1; c + 1 < face.size(); ++c)
-                volume += QVector3D::dotProduct(shape.world.vertices[face[0]] - middle,
-                                                QVector3D::crossProduct(shape.world.vertices[face[c]] - middle, shape.world.vertices[face[c + 1]] - middle));
-        }
-        (volume < 0 ? hollows : solids) << p;
-    }
-    // A mirrored object faces inwards all over, and has no hollows for that.
-    if (solids.isEmpty())
-        return;
-    for (int hollow : std::as_const(hollows)) {
-        Part &wall = shape.parts[hollow];
-        int around = -1;
-        for (int p : std::as_const(solids)) {
-            const Box &box = shape.parts[p].box;
-            bool holds = true;
-            for (int i = 0; i < 3; ++i)
-                holds = holds && box.min[i] <= wall.box.min[i] && box.max[i] >= wall.box.max[i];
-            if (holds && (around < 0 || box.size().length() < shape.parts[around].box.size().length()))
-                around = p;
-        }
-        if (around < 0)
-            continue;
-        shape.parts[around].faces << wall.faces;
-        shape.parts[around].convex = false;
-        // By itself it is only a surface, with nothing in it.
-        wall.closed = wall.convex = false;
-    }
-}
-
-// Finds which parts have an inside and which are their own hulls, by their
-// edges: one that is shared by two faces that lean away from each other all
-// the way round, in one piece with no hole through it, bends nowhere inwards.
-void judgeParts(Shape &shape, const QVector<int> &partOf) {
-    struct Side {
-        quint64 edge;
-        int face;
-        bool forward;
-    };
-    const PolyMesh &world = shape.world;
-    std::vector<Side> sides;
-    sides.reserve(size_t(world.faces.size()) * 4);
-    for (int f = 0; f < world.faces.size(); ++f) {
-        const Face face = world.faces[f];
-        for (int c = 0; c < face.size(); ++c) {
-            const quint64 a = quint32(face[c]), b = quint32(face[(c + 1) % face.size()]);
-            sides.push_back({a < b ? a << 32 | b : b << 32 | a, f, a < b});
-        }
-    }
-    std::sort(sides.begin(), sides.end(), [](const Side &a, const Side &b) { return a.edge < b.edge; });
-    const qsizetype count = shape.parts.size();
-    std::vector<bool> closed(count, true), convex(count, true);
-    std::vector<int> edges(count, 0);
-    std::vector<QVector<std::pair<int, int>>> rims(count);
-    for (size_t i = 0; i < sides.size();) {
-        size_t j = i;
-        int balance = 0;
-        for (; j < sides.size() && sides[j].edge == sides[i].edge; ++j)
-            balance += sides[j].forward ? 1 : -1;
-        const int part = partOf[world.faces[sides[i].face].first()];
-        ++edges[part];
-        if (balance != 0) {
-            closed[part] = false;
-            rims[part] << std::pair(int(sides[i].edge >> 32), int(sides[i].edge & 0xffffffff));
-        } else if (j - i != 2) {
-            convex[part] = false;
-        } else if (convex[part]) {
-            const QVector3D size = shape.parts[part].box.size();
-            const float slack = 1e-4f * std::max({size.x(), size.y(), size.z()});
-            const int f = sides[i].face, g = sides[i + 1].face;
-            const QVector3D lean = faceNormal(world, f).normalized(), back = faceNormal(world, g).normalized();
-            const QVector3D along = faceCenter(world, g) - faceCenter(world, f);
-            convex[part] = QVector3D::dotProduct(lean, along) <= slack && QVector3D::dotProduct(back, along) >= -slack;
-        }
-        i = j;
-    }
-    for (int p = 0; p < count; ++p) {
-        Part &part = shape.parts[p];
-        part.closed = closed[p];
-        if (part.closed) {
-            part.convex = convex[p] && part.points.size() - edges[p] + part.faces.size() == 2;
-            continue;
-        }
-        // An open one is its own hull only when it is flat and its rim bends
-        // one way: every point on one side of each stretch of it.
-        constexpr qsizetype most = 256;
-        part.convex = part.normals.size() == 1 && rims[p].size() <= most;
-        const QVector3D size = part.box.size();
-        const float slack = 1e-4f * std::max({size.x(), size.y(), size.z()});
-        for (const auto &[a, b] : std::as_const(rims[p])) {
-            if (!part.convex)
-                break;
-            const QVector3D from = world.vertices[a];
-            const QVector3D across = QVector3D::crossProduct(part.normals.first(), world.vertices[b] - from).normalized();
-            float least = 0, farthest = 0;
-            for (const auto &[c, d] : std::as_const(rims[p])) {
-                const float side = QVector3D::dotProduct(across, world.vertices[c] - from);
-                least = std::min(least, side);
-                farthest = std::max(farthest, side);
-                Q_UNUSED(d)
-            }
-            part.convex = least >= -slack || farthest <= slack;
-        }
-    }
-    joinHollows(shape);
-}
-
-} // namespace
-
-namespace describing {
-
-Shape makeShape(const SceneObject &object) {
-    Shape shape;
-    shape.visible = object.visible;
-    if (!object.hasMesh())
-        return shape;
-    shape.mesh = true;
-    const PolyMesh evaluated = evaluatedMesh(object, &shape.cut);
-    shape.vertices = int(evaluated.vertices.size());
-    shape.faces = int(evaluated.faces.size());
-    const QMatrix4x4 transform = objectTransform(object);
-    shape.world.faces = evaluated.faces;
-    shape.world.vertices.reserve(evaluated.vertices.size());
-    for (const QVector3D &v : evaluated.vertices)
-        shape.world.vertices << transform.map(v);
-    const QVector<QVector3D> &points = shape.world.vertices;
-
-    // The pieces: vertices joined by sharing a face.
-    const int count = int(points.size());
-    QVector<int> up(count);
-    for (int v = 0; v < count; ++v)
-        up[v] = v;
-    QVector<bool> used(count, false);
-    for (const Face face : evaluated.faces) {
-        for (int corner : face) {
-            used[corner] = true;
-            const int a = findRoot(up, face.first()), b = findRoot(up, corner);
-            if (a != b)
-                up[b] = a;
-        }
-    }
-    QHash<int, int> partOfRoot;
-    QVector<int> partOf(count, -1);
-    // Numbered in the order their first faces come, so the original of an
-    // array is part 0 and its copies follow.
-    for (const Face face : evaluated.faces) {
-        const int root = findRoot(up, face.first());
-        if (!partOfRoot.contains(root)) {
-            partOfRoot.insert(root, int(shape.parts.size()));
-            shape.parts.append(Part());
-        }
-    }
-    for (int v = 0; v < count; ++v) {
-        if (!used[v])
-            continue;
-        partOf[v] = partOfRoot.value(findRoot(up, v));
-        Part &part = shape.parts[partOf[v]];
-        part.points << points[v];
-        part.box.add(points[v]);
-        shape.box.add(points[v]);
-    }
-    QVector<std::unordered_set<quint64>> normalKeys(shape.parts.size()), edgeKeys(shape.parts.size());
-    for (int f = 0; f < evaluated.faces.size(); ++f) {
-        const Face face = evaluated.faces[f];
-        const int p = partOf[face.first()];
-        Part &part = shape.parts[p];
-        part.faces << f;
-        const QVector3D normal = faceNormal(shape.world, f);
-        if (normal.lengthSquared() > 1e-18f) {
-            const QVector3D n = normal.normalized();
-            if (normalKeys[p].insert(directionKey(n)).second)
-                part.normals << n;
-        }
-        if (part.manyEdges)
-            continue;
-        for (int c = 0; c < face.size(); ++c) {
-            const QVector3D d = points[face[(c + 1) % face.size()]] - points[face[c]];
-            if (d.lengthSquared() <= 1e-18f)
-                continue;
-            const QVector3D e = unitVector(d);
-            if (edgeKeys[p].insert(directionKey(e)).second)
-                part.edges << e;
-        }
-        if (part.edges.size() > maxEdgeDirections) {
-            part.manyEdges = true;
-            part.edges.clear();
-        }
-    }
-    if (shape.box.valid()) {
-        const QVector3D size = shape.box.size();
-        shape.tolerance = std::clamp(describeToleranceShare * std::max({size.x(), size.y(), size.z()}), describeLeastTolerance,
-                                     describeTolerance);
-    }
-    const float tol = shape.tolerance;
-    for (Part &part : shape.parts) {
-        for (const QVector3D &p : std::as_const(part.points)) {
-            if (p.y() <= part.box.min.y() + tol)
-                part.bottom.add(p);
-            if (p.y() >= part.box.max.y() - tol)
-                part.top.add(p);
-        }
-    }
-    judgeParts(shape, partOf);
-    for (int v = 0; v < count; ++v)
-        if (used[v] && points[v].y() <= shape.box.min.y() + tol)
-            shape.bottom.add(points[v]);
-    for (int v = 0; v < count; ++v)
-        if (used[v] && points[v].y() >= shape.box.max.y() - tol)
-            shape.top.add(points[v]);
-    return shape;
-}
 
 } // namespace describing
 
@@ -356,7 +66,7 @@ const QVector<QVector3D> &fixedAxes() {
 // far one must move to come clear along that axis (the depth); negative,
 // how far apart they are along the axis that parts them best.
 // sampled, if given, is set when the normals had to be sampled.
-float leastOverlap(const Part &a, const Part &b, float tol, double pairBudget, bool *sampled) {
+float leastOverlap(const Placed::Piece &a, const Placed::Piece &b, float tol, double pairBudget, bool *sampled) {
     QVector<QVector3D> axes = fixedAxes();
     const double points = double(a.points.size() + b.points.size());
     const int normals = int(a.normals.size() + b.normals.size());
@@ -406,10 +116,10 @@ int candidatePairs(const Shape &a, const Shape &b) {
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return 0;
     for (const Part &pa : a.parts) {
-        if (boxGap(pa.box, b.box) > tol)
+        if (pa.wall || boxGap(pa.box, b.box) > tol)
             continue;
         for (const Part &pb : b.parts)
-            pairs += boxGap(pa.box, pb.box) <= tol;
+            pairs += !pb.wall && boxGap(pa.box, pb.box) <= tol;
     }
     return pairs;
 }
@@ -417,7 +127,8 @@ int candidatePairs(const Shape &a, const Shape &b) {
 namespace {
 
 // How one part meets another, told as the whole pair is.
-PairResult compareParts(const Shape &a, const Part &pa, const Shape &b, const Part &pb, float tol, double pairBudget) {
+PairResult compareParts(const Shape &a, int i, const Shape &b, int j, float tol, double pairBudget) {
+    const Part &pa = a.parts[i], &pb = b.parts[j];
     PairResult result;
     const auto fromBoxes = [&] {
         Box where;
@@ -431,8 +142,12 @@ PairResult compareParts(const Shape &a, const Part &pa, const Shape &b, const Pa
         }
         return where;
     };
+    bool manyEdges = false;
     const auto byHulls = [&] {
-        const float least = leastOverlap(pa, pb, tol, pairBudget, &result.sampled);
+        const auto ofA = placedOf(a), ofB = placedOf(b);
+        const Placed::Piece &one = ofA->pieces[size_t(i)], &other = ofB->pieces[size_t(j)];
+        const float least = leastOverlap(one, other, tol, pairBudget, &result.sampled);
+        manyEdges = one.manyEdges || other.manyEdges;
         result.contact = least < -tol ? Contact::Apart : least > tol ? Contact::Overlapping : Contact::Touching;
         result.depth = std::max(0.0f, least);
         result.where = fromBoxes();
@@ -442,7 +157,7 @@ PairResult compareParts(const Shape &a, const Part &pa, const Shape &b, const Pa
         byHulls();
         // The hulls apart are the parts apart; and flat sides with few edges
         // leave nothing to miss.
-        if (result.contact == Contact::Apart || (!pa.manyEdges && !pb.manyEdges && !result.sampled))
+        if (result.contact == Contact::Apart || (!manyEdges && !result.sampled))
             return result;
         // Round ones have so many sides that no way between them is far from
         // one that was tried: what that hides is only a small overlap.
@@ -451,7 +166,7 @@ PairResult compareParts(const Shape &a, const Part &pa, const Shape &b, const Pa
         if (!result.sampled && result.depth > std::max(2 * tol, 0.1f * thin))
             return result;
     }
-    const TriangleTree *ta = surfaceOf(a, pa), *tb = surfaceOf(b, pb);
+    const auto ta = surfaceOf(a, i), tb = surfaceOf(b, j);
     if (!ta || !tb) {
         if (!hulls)
             byHulls();
@@ -477,13 +192,14 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
     PairResult result;
     if (!a.box.valid() || !b.box.valid() || boxGap(a.box, b.box) > tol)
         return result;
-    for (const Part &pa : a.parts) {
-        if (boxGap(pa.box, b.box) > tol)
+    for (int i = 0; i < a.parts.size(); ++i) {
+        const Part &pa = a.parts[i];
+        if (pa.wall || boxGap(pa.box, b.box) > tol)
             continue;
-        for (const Part &pb : b.parts) {
-            if (boxGap(pa.box, pb.box) > tol)
+        for (int j = 0; j < b.parts.size(); ++j) {
+            if (b.parts[j].wall || boxGap(pa.box, b.parts[j].box) > tol)
                 continue;
-            const PairResult one = compareParts(a, pa, b, pb, tol, pairBudget);
+            const PairResult one = compareParts(a, i, b, j, tol, pairBudget);
             result.sampled = result.sampled || one.sampled;
             result.byHull = result.byHull || one.byHull;
             if (one.contact == Contact::Overlapping) {
@@ -503,32 +219,105 @@ PairResult compare(const Shape &a, const Shape &b, double pairBudget) {
     return result;
 }
 
-bool restsOn(const Shape &a, const Shape &b, Contact contact) {
+Stand restsOn(const Shape &a, const Shape &b, Contact contact) {
     const float tol = toleranceOf(a, b);
-    for (const Part &pa : a.parts) {
-        for (const Part &pb : b.parts) {
+    Stand stand = Stand::None;
+    for (int i = 0; i < a.parts.size(); ++i) {
+        const Part &pa = a.parts[i];
+        for (int j = 0; j < b.parts.size(); ++j) {
+            const Part &pb = b.parts[j];
+            if (pa.wall || pb.wall)
+                continue;
             // By their levels, where neither is hollow.
+            const bool hulls = pa.convex && pb.convex;
             const bool level = std::abs(pa.box.min.y() - pb.box.max.y()) <= tol && patchesMeet(pa.bottom, pb.top, tol);
-            const TriangleTree *ta = nullptr, *tb = nullptr;
-            if (!(pa.convex && pb.convex) && contact != Contact::Apart && boxGap(pa.box, pb.box) <= tol) {
-                ta = surfaceOf(a, pa);
-                tb = surfaceOf(b, pb);
-            }
+            if (level && hulls)
+                return Stand::Stands;
+            // And between two that are level all over they say all there is.
+            if (contact == Contact::Apart || (pa.levelUnder && pb.levelOver) || boxGap(pa.box, pb.box) > tol)
+                continue;
+            const auto ta = surfaceOf(a, i), tb = surfaceOf(b, j);
             if (!ta || !tb) {
-                if (level && ((pa.convex && pb.convex) || contact != Contact::Apart))
-                    return true;
+                if (level)
+                    return Stand::Stands;
                 continue;
             }
             float drop = 0;
-            if (dropOnto(*ta, *tb, tol, &drop) && std::abs(drop) <= tol * 1.01f)
-                return true;
+            if (!hulls && dropOnto(*ta, *tb, tol, &drop) && std::abs(drop) <= tol * 1.01f)
+                return Stand::Stands;
             // Two rims that cross meet at points no ray goes through.
             if (level && contact == Contact::Touching && contactOf(*ta, *tb, tol).touching)
-                return true;
+                return Stand::Stands;
+            if (contact == Contact::Touching && stand == Stand::None && carriedBy(*ta, *tb, tol))
+                stand = Stand::Leans;
         }
     }
-    return false;
+    return stand;
 }
+
+namespace {
+
+// See fallsOnto().
+void fallOf(const QVector<Shape> &shapes, const QVector<int> &others, int row, Support *support) {
+    const Shape &shape = shapes[row];
+    const float half = shape.box.size().y() / 2;
+    const Patch mine{shape.box.min.x(), shape.box.max.x(), shape.box.min.z(), shape.box.max.z()};
+    const auto groundOf = [](const Box &box) { return Patch{box.min.x(), box.max.x(), box.min.z(), box.max.z()}; };
+    struct Candidate {
+        float least;
+        int row, part;
+    };
+    std::vector<Candidate> candidates;
+    for (int other : others) {
+        if (other == row)
+            continue;
+        const float tol = toleranceOf(shape, shapes[other]);
+        // What is within it would come along.
+        if (isIn(shapes[other].box, shape.box, tol) || shapes[other].box.min.y() > shape.box.max.y() || !patchesMeet(mine, groundOf(shapes[other].box), tol))
+            continue;
+        for (int p = 0; p < shapes[other].parts.size(); ++p) {
+            const Part &part = shapes[other].parts[p];
+            const float away = std::max(0.0f, shape.box.min.y() - part.box.max.y());
+            if (!part.wall && away < support->belowGap && part.box.min.y() <= shape.box.max.y() && patchesMeet(mine, groundOf(part.box), tol))
+                candidates.push_back({away, other, p});
+        }
+    }
+    std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.least < b.least; });
+    for (const Candidate &one : candidates) {
+        const Shape &other = shapes[one.row];
+        const Part &part = other.parts[one.part];
+        const float tol = toleranceOf(shape, other);
+        const auto consider = [&](float away) {
+            if (std::abs(away) < std::abs(support->belowGap)) {
+                support->belowGap = away;
+                support->below = one.row;
+            }
+        };
+        for (int p = 0; p < shape.parts.size(); ++p) {
+            const Part &own = shape.parts[p];
+            const float away = own.box.min.y() - part.box.max.y(), nearest = std::abs(support->belowGap);
+            if (own.wall || away >= nearest || own.box.max.y() < part.box.min.y() || !patchesMeet(groundOf(own.box), groundOf(part.box), tol))
+                continue;
+            if (own.levelUnder && part.levelOver) {
+                if (away > tol)
+                    consider(away);
+                continue;
+            }
+            const auto its = surfaceOf(other, one.part), tree = surfaceOf(shape, p);
+            if (!its || !tree)
+                continue;
+            if (boxGap(own.box, part.box) <= tol && compareParts(shape, p, other, one.part, tol, minPairBudget).contact == Contact::Overlapping) {
+                // Sunk counts while most of it stands out above.
+                if (const float in = riseClear(*tree, *its, tol, std::min(half, nearest)); in > tol && in < half)
+                    consider(-in);
+                continue;
+            }
+            consider(fallOnto(*tree, *its, tol, nearest));
+        }
+    }
+}
+
+} // namespace
 
 Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int row) {
     const Shape &shape = shapes[row];
@@ -538,33 +327,37 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
     // The parts that reach its lowest or highest level, and whether their
     // levels say all there is to say of them.
     const auto reaching = [&](bool upwards) {
-        QVector<const Part *> parts;
-        for (const Part &part : shape.parts)
-            if (upwards ? part.box.max.y() >= top - shape.tolerance : part.box.min.y() <= bottom + shape.tolerance)
-                parts << &part;
+        QVector<int> parts;
+        for (int p = 0; p < shape.parts.size(); ++p)
+            if (shape.parts[p].wall)
+                continue;
+            else if (upwards ? shape.parts[p].box.max.y() >= top - shape.tolerance : shape.parts[p].box.min.y() <= bottom + shape.tolerance)
+                parts << p;
         return parts;
     };
     for (const bool upwards : {false, true}) {
-        const QVector<const Part *> mine = reaching(upwards);
-        const bool plain = std::all_of(mine.cbegin(), mine.cend(), [](const Part *part) { return part->convex; });
+        const QVector<int> mine = reaching(upwards);
+        const bool plain = std::all_of(mine.cbegin(), mine.cend(), [&](int part) { return shape.parts[part].convex; });
         const Patch &patch = upwards ? shape.top : shape.bottom;
         struct Candidate {
             float least;
-            int row;
-            const Part *part;
+            int row, part;
         };
         std::vector<Candidate> candidates;
         for (int other : others) {
             if (other == row)
                 continue;
             const float tol = toleranceOf(shape, shapes[other]);
-            for (const Part &part : shapes[other].parts) {
+            for (int p = 0; p < shapes[other].parts.size(); ++p) {
+                const Part &part = shapes[other].parts[p];
+                if (part.wall)
+                    continue;
                 const Patch ground{part.box.min.x(), part.box.max.x(), part.box.min.z(), part.box.max.z()};
                 if (!patchesMeet(patch, ground, tol))
                     continue;
                 // No part of it is nearer than its box.
                 const float away = upwards ? part.box.min.y() - top : bottom - part.box.max.y();
-                candidates.push_back({std::max(0.0f, away), other, &part});
+                candidates.push_back({std::max(0.0f, away), other, p});
             }
         }
         std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.least < b.least; });
@@ -574,7 +367,7 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
             if (one.least > std::abs(gap) + 1e-5f)
                 break;
             const Shape &other = shapes[one.row];
-            const Part &part = *one.part;
+            const Part &part = other.parts[one.part];
             const float tol = toleranceOf(shape, other);
             // How far the part's surface is from the level, below 0 inside it.
             const auto consider = [&](float away) {
@@ -591,15 +384,15 @@ Support supportOf(const QVector<Shape> &shapes, const QVector<int> &others, int 
                     found = one.row;
                 }
             };
-            const TriangleTree *its = part.convex && plain ? nullptr : surfaceOf(other, part);
+            const auto its = part.convex && plain ? nullptr : surfaceOf(other, one.part);
             if (!its) {
                 if (patchesMeet(patch, upwards ? part.bottom : part.top, tol))
                     consider(upwards ? part.box.min.y() - top : bottom - part.box.max.y());
                 continue;
             }
-            for (const Part *own : mine) {
+            for (int own : mine) {
                 float drop = 0;
-                if (const TriangleTree *tree = surfaceOf(shape, *own); tree && dropOnto(*tree, *its, tol, &drop, upwards))
+                if (const auto tree = surfaceOf(shape, own); tree && dropOnto(*tree, *its, tol, &drop, upwards))
                     consider(drop);
             }
         }
@@ -623,6 +416,15 @@ QVector<Support> supportsOf(const QVector<Shape> &shapes, const QVector<int> &ro
     return supports;
 }
 
+void fallsOnto(const QVector<Shape> &shapes, const QVector<int> &rows, const QVector<int> &floating, QVector<Support> *supports) {
+    Support *result = supports->data();
+    std::atomic<qsizetype> next{0};
+    inRuns(floating.size(), 8, [&](qsizetype, qsizetype, int) {
+        for (qsizetype i; (i = next++) < floating.size();)
+            fallOf(shapes, rows, floating[i], &result[floating[i]]);
+    });
+}
+
 QVector<QPair<int, int>> nearPairs(const QVector<Shape> &shapes, const QVector<int> &rows) {
     // Along X, one that begins after another ends is near neither it nor any
     // that ended before.
@@ -643,30 +445,72 @@ QVector<QPair<int, int>> nearPairs(const QVector<Shape> &shapes, const QVector<i
     return pairs;
 }
 
-QVector<PairContact> contactsAmong(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed, bool resting) {
+namespace {
+
+// For each shape the first of those that are the same mesh in the same place,
+// itself where there is no other.
+std::vector<int> firstInPlace(const QVector<Shape> &shapes) {
+    std::vector<int> first(size_t(shapes.size()));
+    std::map<std::pair<const Cast *, std::array<float, 16>>, int> seen;
+    for (int row = 0; row < shapes.size(); ++row) {
+        first[size_t(row)] = row;
+        if (!shapes[row].cast)
+            continue;
+        std::array<float, 16> place;
+        std::copy_n(shapes[row].transform.constData(), 16, place.begin());
+        first[size_t(row)] = seen.try_emplace({shapes[row].cast.get(), place}, row).first->second;
+    }
+    return first;
+}
+
+} // namespace
+
+void meetings(const QVector<Shape> &shapes, const QVector<QPair<int, int>> &pairs, const QVector<bool> &listed,
+              const std::function<void(int a, int b, const PairContact &)> &tell, bool resting) {
     // Counted whether listed or not, so a pair gets the same answer with
     // --object as without.
     double candidates = 0;
     for (const auto &[a, b] : pairs)
         candidates += candidatePairs(shapes[a], shapes[b]);
     const double budget = std::clamp(sceneBudget / std::max(1.0, candidates), minPairBudget, maxPairBudget);
-    QVector<PairContact> contacts(pairs.size());
-    PairContact *result = contacts.data();
-    std::atomic<int> next{0};
-    inRuns(pairs.size(), 8, [&](qsizetype, qsizetype, int) {
-        for (int i; (i = next++) < pairs.size();) {
-            const auto [a, b] = pairs[i];
+    constexpr qsizetype stretch = 1 << 16;
+    std::vector<PairContact> contacts(size_t(std::min(stretch, pairs.size())));
+    // Copies left in one place meet each other, and all else, in the same way, so
+    // a thousand of them are compared once and not half a million times.
+    const std::vector<int> first = firstInPlace(shapes);
+    std::vector<qsizetype> alike(contacts.size()), distinct;
+    std::unordered_map<quint64, qsizetype> compared;
+    for (qsizetype from = 0; from < pairs.size(); from += stretch) {
+        const qsizetype count = std::min(stretch, pairs.size() - from);
+        std::fill(contacts.begin(), contacts.end(), PairContact());
+        compared.clear();
+        distinct.clear();
+        for (qsizetype i = 0; i < count; ++i) {
+            const auto [a, b] = pairs[from + i];
+            alike[size_t(i)] = i;
             if (!listed[a] && !listed[b])
                 continue;
-            PairContact &one = result[i];
-            one.result = compare(shapes[a], shapes[b], budget);
-            if (!resting)
-                continue;
-            one.aOnB = restsOn(shapes[a], shapes[b], one.result.contact);
-            one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact);
+            const quint64 key = quint64(first[size_t(a)]) << 32 | quint64(first[size_t(b)]);
+            alike[size_t(i)] = compared.try_emplace(key, i).first->second;
+            if (alike[size_t(i)] == i)
+                distinct.push_back(i);
         }
-    });
-    return contacts;
+        std::atomic<qsizetype> next{0};
+        inRuns(qsizetype(distinct.size()), 8, [&](qsizetype, qsizetype, int) {
+            for (qsizetype at; (at = next++) < qsizetype(distinct.size());) {
+                const qsizetype i = distinct[size_t(at)];
+                const auto [a, b] = pairs[from + i];
+                PairContact &one = contacts[size_t(i)];
+                one.result = compare(shapes[a], shapes[b], budget);
+                if (!resting)
+                    continue;
+                one.aOnB = restsOn(shapes[a], shapes[b], one.result.contact);
+                one.bOnA = restsOn(shapes[b], shapes[a], one.result.contact);
+            }
+        });
+        for (qsizetype i = 0; i < count; ++i)
+            tell(pairs[from + i].first, pairs[from + i].second, contacts[size_t(alike[size_t(i)])]);
+    }
 }
 
 QVector<PairResult> contactsOfPairs(const QVector<SceneObject> &shown, const QVector<QPair<int, int>> &pairs) {
@@ -677,23 +521,15 @@ QVector<PairResult> contactsOfPairs(const QVector<SceneObject> &shown, const QVe
     }
     std::sort(named.begin(), named.end());
     named.erase(std::unique(named.begin(), named.end()), named.end());
-    QVector<Shape> shapes(shown.size());
-    Shape *made = shapes.data();
-    std::atomic<int> next{0};
-    inRuns(qsizetype(named.size()), 8, [&](qsizetype, qsizetype, int) {
-        for (int i; (i = next++) < int(named.size());)
-            made[named[i]] = makeShape(shown[named[i]]);
-    });
-    const QVector<PairContact> contacts = contactsAmong(shapes, pairs, QVector<bool>(shown.size(), true), false);
+    const QVector<Shape> shapes = shapesOf(shown, QVector<int>(named.cbegin(), named.cend()));
     QVector<PairResult> results;
     results.reserve(pairs.size());
-    for (int i = 0; i < pairs.size(); ++i) {
-        const auto [a, b] = pairs[i];
-        PairResult one = contacts[i].result;
+    meetings(shapes, pairs, QVector<bool>(shown.size(), true), [&](int a, int b, const PairContact &contact) {
+        PairResult one = contact.result;
         if (one.contact == Contact::Overlapping && (hasCutOut(shown, shown[a], b) || hasCutOut(shown, shown[b], a)))
             one.contact = Contact::Touching;
         results << one;
-    }
+    }, false);
     return results;
 }
 

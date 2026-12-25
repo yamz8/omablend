@@ -186,6 +186,8 @@ QString briefText(const QJsonObject &description, const SceneReading &reading, c
     if (const QStringList rest = restText(reading, told); !rest.isEmpty())
         lines << (worst.isEmpty() ? "Likely meant:" : "The rest is likely meant:") << rest;
 
+    lines << leftOutText(description);
+
     lines << "What there is, each read as one thing [places in the list]:";
     const bool camera = description.value("camera").isObject();
     for (qsizetype i = 0; i < std::min<qsizetype>(reading.things.size(), mostThingLines); ++i)

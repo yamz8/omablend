@@ -260,8 +260,11 @@ private:
     void floats(Finding &one) {
         const int group = m_held.of(one.a);
         one.weight = 5;
-        if (m_grounded.contains(group))
+        if (m_grounded.contains(group)) {
+            if (!m_nearby[one.a].isEmpty())
+                one.text += ", held by what it touches";
             return;
+        }
         one.loose = true;
         const QVector<int> &members = m_members[group];
         // Told once for all that hang together, by the lowest of them.

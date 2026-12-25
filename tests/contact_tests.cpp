@@ -153,6 +153,87 @@ private slots:
         QCOMPARE(pairs(d, "touching"), QStringList{"Room+Table"});
     }
 
+    // A hollow solid stands where it stands, not on what lies in its hollow,
+    // though that touches the hollow's wall.
+    void aHollowSolidDoesNotRestOnWhatIsInIt() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'scale': 2, 'position': [0, 1, 0]},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Cut', 'position': [0, 1, 0]},"
+                              "{'op': 'boolean', 'object': 'A', 'with': ['Cut']},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'S', 'scale': 0.3, 'position': [0, 0.65, 0]}]"), QString());
+        QJsonObject d = described(backend);
+        QCOMPARE(names(named(d, "S").value("restsOn")), QStringList{"A"});
+        QCOMPARE(names(named(d, "A").value("restsOn")), QStringList());
+        QCOMPARE(named(d, "A").value("onFloor").toBool(), true);
+        // As tall as the hollow, it touches the ceiling too, which still
+        // doesn't stand on it.
+        QCOMPARE(run(backend, "[{'op': 'set', 'object': 'S', 'scale': [0.3, 1, 0.3], 'position': [0, 1, 0]}]"), QString());
+        d = described(backend);
+        QCOMPARE(names(named(d, "S").value("restsOn")), QStringList{"A"});
+        QCOMPARE(names(named(d, "A").value("restsOn")), QStringList());
+    }
+
+    // What lies flush on a leaning board is carried by it, though the board's
+    // highest point is over the box's lowest.
+    void whatLiesOnASlopeRestsOnIt() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Board', 'scale': [2, 0.1, 1], 'position': [0, 1, 0], 'rotation': [0, 0, 10]},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'scale': 0.4, 'rotation': [0, 0, 10], 'position': [-0.0434, 1.2462, 0]}]"), QString());
+        QJsonObject d = described(backend);
+        QCOMPARE(pairs(d, "touching"), QStringList{"Board+Box"});
+        QCOMPARE(names(named(d, "Box").value("restsOn")), QStringList{"Board"});
+        QCOMPARE(names(named(d, "Board").value("restsOn")), QStringList());
+        QCOMPARE(named(d, "Box").value("below").toObject().value("gap").toDouble(), 0.0);
+        QVERIFY2(!describeText(d).contains("floats 1.015"), qPrintable(describeText(d)));
+        // Higher up, it would fall to the board and not to the floor.
+        QCOMPARE(run(backend, "[{'op': 'set', 'object': 'Box', 'move': [0, 0.1, 0]}]"), QString());
+        QJsonObject below = named(described(backend), "Box").value("below").toObject();
+        QCOMPARE(below.value("object").toObject().value("name").toString(), QString("Board"));
+        QVERIFY2(std::abs(below.value("gap").toDouble() - 0.1) < 0.003, qPrintable(QString::number(below.value("gap").toDouble())));
+        // And lower, it is sunk into the board by as much.
+        QCOMPARE(run(backend, "[{'op': 'set', 'object': 'Box', 'move': [0, -0.13, 0]}]"), QString());
+        below = named(described(backend), "Box").value("below").toObject();
+        QCOMPARE(below.value("object").toObject().value("name").toString(), QString("Board"));
+        QVERIFY2(std::abs(below.value("gap").toDouble() + 0.03) < 0.003, qPrintable(QString::number(below.value("gap").toDouble())));
+    }
+
+    // A ball touches a ramp of 45 degrees beside its lowest point.
+    void aBallRestsOnARamp() {
+        Backend backend;
+        const double up = 2 + 0.55 * std::sqrt(0.5), aside = -0.55 * std::sqrt(0.5);
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Ramp', 'scale': [4, 0.1, 2], 'position': [0, 2, 0], 'rotation': [0, 0, 45]},"
+                              "{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [" + QByteArray::number(aside) + ", " + QByteArray::number(up) + ", 0]}]"), QString());
+        QCOMPARE(names(named(described(backend), "Ball").value("restsOn")), QStringList{"Ramp"});
+    }
+
+    // What leans on a wall, hangs on it or stands beside another isn't carried.
+    void anUprightSideCarriesNothing() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'scale': [4, 4, 0.2], 'position': [0, 2, 0]},"
+                              "{'op': 'add', 'kind': 'cube', 'name': 'Picture', 'scale': [1, 1, 0.05], 'position': [0, 2, 0.125]}]"), QString());
+        const QJsonObject d = described(backend);
+        QCOMPARE(pairs(d, "touching"), QStringList{"Wall+Picture"});
+        QCOMPARE(names(named(d, "Picture").value("restsOn")), QStringList());
+        const QJsonObject below = named(d, "Picture").value("below").toObject();
+        QCOMPARE(below.value("floor").toBool(), true);
+        QVERIFY(std::abs(below.value("gap").toDouble() - 1.5) < 0.001);
+        // It says what holds it instead.
+        const QString text = describeText(d);
+        QVERIFY2(text.contains("floats 1.5 above the floor, touching Wall [0]"), qPrintable(text));
+    }
+
+    // A plate that a peg goes through isn't over the peg.
+    void aPlateDoesNotFloatOverThePegThroughIt() {
+        Backend backend;
+        QCOMPARE(run(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Plate', 'scale': [2, 0.2, 2], 'position': [0, 1, 0]},"
+                              "{'op': 'add', 'kind': 'cylinder', 'name': 'Cut', 'scale': [0.5, 1, 0.5], 'position': [0, 1, 0]},"
+                              "{'op': 'boolean', 'object': 'Plate', 'with': ['Cut']},"
+                              "{'op': 'add', 'kind': 'cylinder', 'name': 'Peg', 'scale': [0.5, 1, 0.5], 'position': [0, 1, 0]}]"), QString());
+        const QJsonObject below = named(described(backend), "Plate").value("below").toObject();
+        QCOMPARE(below.value("floor").toBool(), true);
+        QVERIFY2(std::abs(below.value("gap").toDouble() - 0.9) < 0.002, qPrintable(QString::number(below.value("gap").toDouble())));
+    }
+
     // One of a million and a half triangles is measured by its hull, and the
     // description says so.
     void theMethodIsSaid() {
