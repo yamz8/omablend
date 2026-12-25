@@ -314,9 +314,18 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
     QStringList names;
     for (const MaterialPart &part : shown)
         names << part.name;
+    // Where it is another object's, which is joined in and stays editable.
+    const auto joinedFrom = [&]() -> QString {
+        const QString key = cameFrom(object, name);
+        const int row = key.isEmpty() ? -1 : backend.rowOf(backend.withKey(key));
+        return row < 0 ? QString()
+                       : quoted(name) + " comes from " + quoted(backend.storedObjects()[row].name) + ", which is joined to it: change it there, or apply the boolean first";
+    };
     if (op.contains("remove")) {
         if (backend.removePart(object.id, name))
             return true;
+        if (const QString joined = joinedFrom(); !joined.isEmpty())
+            return fail(joined);
         if (names.contains(name))
             return fail(quoted(name) + " comes from its recipe, so it can be changed but not removed");
         return fail(names.isEmpty() ? QString("it has no material but its own") : QString("it has no material %1; it has %2").arg(quoted(name), names.join(", ")));
@@ -324,6 +333,8 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
     QSet<int> faces;
     if (op.contains("faces") && !chosenFaces(object, op.value("faces"), &faces, error))
         return false;
+    if (const QString joined = joinedFrom(); !joined.isEmpty())
+        return fail(joined);
     if (!name.isEmpty() && partNamed(object.parts, name) < 0 && object.parts.size() >= maxMaterialParts)
         return fail(QString("it has %1 materials, and that is the most one object can have").arg(maxMaterialParts));
     const QStringList layers = layerFields();
@@ -373,7 +384,7 @@ bool unwrapObject(Backend &backend, const SceneObject &object, const QJsonObject
     return backend.setMesh(object.id, result.mesh);
 }
 
-bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how,
+bool combineObjects(Backend &backend, const SceneObject &object, const QVector<SceneObject> &others, const QString &how, const QString &wears,
                     QString *error) {
     BooleanKind kind = BooleanKind::Difference;
     booleanFromName(how, &kind);
@@ -387,12 +398,15 @@ bool combineObjects(Backend &backend, const SceneObject &object, const QVector<S
             return false;
         }
     }
-    const ShapeResult result = combined(object, others, kind);
+    Modifier::Wears worn = Modifier::Wears::Usual;
+    wearsFromName(wears, &worn);
+    QVector<MaterialPart> parts;
+    const ShapeResult result = combined(object, others, kind, worn, &parts);
     if (!result.ok()) {
         *error = quoted(object.name) + ": " + result.error;
         return false;
     }
-    return backend.setMesh(object.id, result.mesh);
+    return backend.setMesh(object.id, result.mesh, &parts);
 }
 
 bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStringList *leftOut, QString *error) {

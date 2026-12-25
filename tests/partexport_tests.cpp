@@ -16,6 +16,7 @@
 #include <numeric>
 
 #include "backend.h"
+#include "cuts.h"
 #include "gltfexport.h"
 #include "gltfimport.h"
 #include "materialparts.h"
@@ -322,6 +323,39 @@ private slots:
         QCOMPARE(model.objects.size(), 1);
         QCOMPARE(model.objects[0].parts.size(), 2);
         QCOMPARE(looksOf(model.objects[0]), looksOf(object));
+    }
+
+    // One of another colour joined in, live and undrawn itself.
+    void aJoinedSolidIsInEveryFile() {
+        SceneObject body = cube(1), knob = cube(2);
+        body.parts.clear(), body.mesh = makePrimitive("cube"), body.material = {}, body.color = QColor("#00ff00"), body.name = "Body";
+        knob.name = "Knob", knob.color = QColor("#ff00ff"), knob.position = {0.5f, 0, 0}, knob.scale = {0.5f, 0.5f, 0.5f};
+        knob.meshId = "n", knob.materialId = "t";
+        Modifier join;
+        join.type = Modifier::Boolean, join.how = BooleanKind::Union, join.with = knob.key;
+        body.modifiers = {join};
+        QVector<SceneObject> objects{body, knob};
+        settleCuts(&objects);
+        QVERIFY(objects[1].tool);
+        // The knob's glass and planks are seen, and what is its own.
+        QCOMPARE(wornMaterials(objects[0]).list.size(), 4);
+        const QVector<SceneObject> shown{objects[0]};
+        const Glb glb(glbBytes(shown));
+        QStringList names;
+        for (const QJsonValue &one : glb.primitives(0))
+            names << glb.materialName(one);
+        names.sort();
+        QCOMPARE(names, (QStringList{"Body", "Glass", "Knob", "Oak"}));
+        const QByteArray usd = usda(shown);
+        QCOMPARE(usd.count("def GeomSubset"), 4);
+        QCOMPARE(usd.count("def Material \""), 4);
+        const auto [text, library] = obj(shown);
+        QCOMPARE(library.count("newmtl"), 4);
+        QVERIFY(text.contains("\nusemtl Knob\n"));
+        ObjImport model;
+        QVERIFY(readGltf(write("joined.glb", glbBytes(shown)), &model));
+        QCOMPARE(model.objects.size(), 1);
+        QCOMPARE(model.objects[0].parts.size(), 3);
     }
 
     void usdBindsTheFacesOfEach() {

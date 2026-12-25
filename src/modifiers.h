@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "meshboolean.h"
+#include "joinparts.h"
 #include "materialparts.h"
 #include "meshes.h"
 #include "recipe.h"
@@ -45,7 +46,10 @@ struct SceneObject;
 // named by its lasting id, and stays an object of its own: move, turn or
 // reshape it, or animate it, and the cut follows (see cuts.h). Where it can't
 // be done, as when a surface is open or the two don't meet, the mesh goes on
-// to the next modifier as it was, and modifierTroubles() says why.
+// to the next modifier as it was, and modifierTroubles() says why. What comes
+// of the other keeps the other's materials when it is joined in, and is of the
+// object's own where it cut or where the two overlap, unless `wears` says the
+// one or the other (see joinparts.h).
 //
 // Recipe makes a shape from numbers by a graph of nodes (see recipe.h), in
 // place of the mesh as it stands, which it may use too. The numbers and the
@@ -69,6 +73,13 @@ struct Modifier {
     BooleanKind how = BooleanKind::Difference;
     QString with;
     bool keep = false;
+    enum class Wears { Usual, Own, Other };
+    Wears wears = Wears::Usual;
+    // Whether the other's materials come along.
+    bool bringsLooks() const { return type == Boolean && broughtFor(how, wears); }
+    static bool broughtFor(BooleanKind how, Wears wears) {
+        return wears == Wears::Other || (wears == Wears::Usual && how == BooleanKind::Union);
+    }
     // A recipe, never null for one; those that wear the same share it.
     std::shared_ptr<const ::Recipe> recipe;
     QMap<QString, double> numbers;  // By the input's name.
@@ -86,7 +97,7 @@ struct Modifier {
     bool operator==(const Modifier &other) const {
         return type == other.type && enabled == other.enabled && axes[0] == other.axes[0]
             && axes[1] == other.axes[1] && axes[2] == other.axes[2] && count == other.count && offset == other.offset
-            && levels == other.levels && how == other.how && with == other.with && keep == other.keep
+            && levels == other.levels && how == other.how && with == other.with && keep == other.keep && wears == other.wears
             && numbers == other.numbers && formulas == other.formulas && objects == other.objects && shows == other.shows
             && (recipe == other.recipe || (recipe && other.recipe && *recipe == *other.recipe));
     }
@@ -118,9 +129,15 @@ struct ModifierPiece {
     QString key, name;
     PolyMesh mesh;
     QMatrix4x4 into;
+    // Its materials, for a boolean they come along with; empty for one that
+    // has no use for them, whose object needn't hear of a new colour.
+    Brought brought = {};
 
+    bool sameShape(const ModifierPiece &other) const {
+        return key == other.key && into == other.into && brought.ofFaces == other.brought.ofFaces && mesh == other.mesh;
+    }
     // The name is only for saying which it was.
-    bool operator==(const ModifierPiece &other) const { return key == other.key && into == other.into && mesh == other.mesh; }
+    bool operator==(const ModifierPiece &other) const { return sameShape(other) && brought.looks == other.brought.looks; }
     bool operator!=(const ModifierPiece &other) const { return !(*this == other); }
 };
 
@@ -134,6 +151,7 @@ enum class ModifierTrouble {
     Missed,      // The other doesn't reach into it.
     NothingLeft, // There would be nothing left of the object.
     Failed,      // The two meet in a way that couldn't be worked out.
+    Crowded,     // The two have more materials than one object can.
     Unmade,      // A recipe can't be made: recipeTroubles() says why.
 };
 
@@ -144,6 +162,23 @@ bool modifierTypeFromName(const QString &name, Modifier::Type *type);
 
 // "union", "difference" and "intersection".
 QString booleanName(BooleanKind kind);
+// "own" and "other", and "" for as is usual.
+QString wearsName(Modifier::Wears wears);
+bool wearsFromName(const QString &name, Modifier::Wears *wears);
+
+// The materials an object has as its modifiers are applied: given with its own,
+// and gets those that recipes and booleans bring.
+struct Looks {
+    MaterialPart own;             // How the object looks itself.
+    QVector<MaterialPart> parts;  // Its parts, then those brought.
+    QVector<QString> from;        // For each part, the lasting id of the object it came from, or empty.
+    // For each modifier, what a boolean's bringing them came to, and what a
+    // recipe brought.
+    QVector<Joining> joinings;
+    QVector<QVector<MaterialPart>> recipes;
+
+    static Looks of(const SceneObject &object);
+};
 
 // The enabled modifiers of the list applied to base, in order, for an
 // object of this scale. The result's first vertices are base's, one for
@@ -158,12 +193,12 @@ QString booleanName(BooleanKind kind);
 // it adding copies or levels; subdividedOut, whether a subdivision made at
 // least one level that no boolean has cut into since; troubles, one for each
 // modifier of the list, and said what is wrong with each recipe. pieces are
-// what the booleans and recipes name. parts are the object's own, for a recipe's
-// materials to be matched with by name, and get those it brings added.
+// what the booleans and recipes name. looks are the object's own, for a recipe's
+// materials to be matched with by name, and get those that come added.
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale,
                         bool *cut = nullptr, bool *subdividedOut = nullptr, const QVector<ModifierPiece> &pieces = {},
                         QVector<ModifierTrouble> *troubles = nullptr, QStringList *said = nullptr,
-                        QVector<MaterialPart> *parts = nullptr);
+                        Looks *looks = nullptr);
 
 // The object's mesh as drawn, exported and picked: its own mesh with its
 // modifiers applied. With none enabled it is the object's mesh itself,
@@ -200,11 +235,19 @@ struct EvaluatedMeshCache {
     bool subdivided = false;
     QVector<ModifierTrouble> troubles;
     QStringList said;
-    // The names of the parts the object had, which a recipe's are matched
-    // with, and the parts the recipes brought (see materialparts.h).
-    QStringList partNames;
-    QVector<MaterialPart> parts;
+    // How the object looked, whose parts a recipe's are matched with by name
+    // and a joined solid's by how they look, and all it has with those that
+    // came (see materialparts.h).
+    Looks given, looks;
 
     qint64 took = 0; // Milliseconds it took to make.
     bool holdsFor(const SceneObject &object) const;
+    // Whether it holds but for how things look. Then again() is the same shape
+    // with the looks as they are now, or null where they number the faces
+    // otherwise: a colour that is keyed needn't have a solid joined again at
+    // every frame.
+    bool sameShapeFor(const SceneObject &object) const;
+    std::shared_ptr<const EvaluatedMeshCache> again(const SceneObject &object) const;
+    // Those the object didn't have itself.
+    QVector<MaterialPart> broughtParts() const { return looks.parts.mid(given.parts.size()); }
 };

@@ -137,8 +137,12 @@ QVector<int> settleCuts(QVector<SceneObject> *objects, const std::function<int(c
             piece.name = list[other].name;
             if (!placeWithin(list[row], list[other], &piece.into))
                 continue;
-            // Its materials are numbered by its own parts, which mean nothing here.
+            // Its materials are numbered by its own parts, which mean nothing here:
+            // a boolean they come along with is told of them beside it.
             piece.mesh = withoutParts(evaluatedMesh(list[other]));
+            if (std::any_of(list[row].modifiers.cbegin(), list[row].modifiers.cend(),
+                            [&](const Modifier &modifier) { return modifier.enabled && modifier.bringsLooks() && modifier.with == key; }))
+                piece.brought = broughtBy(list[other]);
             // A recipe can follow the curve itself, whatever is done to its mesh.
             piece.mesh.curve = list[other].mesh.curve;
             pieces << piece;

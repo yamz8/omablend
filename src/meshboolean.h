@@ -25,7 +25,9 @@ enum class BooleanKind { Union, Difference, Intersection };
 //
 // Faces nothing cut stay the polygons they were. What is left of a cut one
 // is joined up again into as few polygons as it takes, with faces of the
-// other solid that carry straight on from it. `faces` are those that came
+// other solid that carry straight on from it, as long as they wear the same
+// material, by the numbers both have in "material" (see materialparts.h).
+// `faces` are those that came
 // from b alone: the walls of a hole it cut, say. It is an error for nothing
 // to be left.
 ShapeResult meshBoolean(const PolyMesh &a, const PolyMesh &b, BooleanKind kind);

@@ -103,6 +103,7 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("how", booleanName(modifier.how));
             entry.insert("with", modifier.with);
             entry.insert("keep", modifier.keep);
+            entry.insert("wears", modifier.bringsLooks() ? "other" : "own");
             break;
         case Modifier::Recipe: {
             entry.insert("recipe", modifier.recipe->name);

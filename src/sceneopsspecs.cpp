@@ -211,6 +211,9 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Refs, 0, 0, "required: the other objects, as a list; they are removed unless keep is given"},
                        {"how", Type::Combine, 0, 0, "default difference: object with the others cut out of it"},
                        {"keep", Type::Bool, 0, 0, "leave the other objects in the scene; default false"},
+                       {"wears", Type::Wears, 0, 0,
+                        "whose materials the faces that come from the others have: their own (other), the default for union, or object's (own), the "
+                        "default for the rest"},
                        {"live", Type::Bool, 0, 0,
                         "stay editable: a boolean modifier for each of the others, which stay in the scene undrawn (drawn with keep) and "
                         "linked to object; move or change one and the cut follows; default false"}},
@@ -339,6 +342,7 @@ const QVector<OpSpec> &specs() {
                        {"with", Type::Ref, 0, 0, "boolean: required, the object to cut by or join; it stays, undrawn, and the cut follows it"},
                        {"how", Type::Combine, 0, 0, "boolean: default difference"},
                        {"keep", Type::Bool, 0, 0, "boolean: draw the other object as well; default false"},
+                       {"wears", Type::Wears, 0, 0, "boolean: whose materials the faces from the other object have; default other for union, own for the rest"},
                        {"recipe", Type::Recipe, 0, 0,
                         "recipe: required, what makes the shape: \"builtin:stairs\", the name of one the scene has, or a whole one (omablend recipe)"},
                        {"inputs", Type::Inputs, 0, 0, "recipe: its numbers and objects, {\"steps\": 12, \"curve\": \"Path\"}; a number can be a formula, as drive takes; null puts one back"},
@@ -523,6 +527,7 @@ QString typeText(const Field &field) {
     case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
     case Type::Share: return "both|mesh|material";
     case Type::Combine: return "difference|union|intersection";
+    case Type::Wears: return "own|other";
     case Type::AttributeOn: return "point|edge|face|corner";
     case Type::AttributeType: return "number|whole|flag|vector2|vector3|color";
     case Type::Values: return "[value, ...]";

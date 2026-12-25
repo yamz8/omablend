@@ -467,6 +467,7 @@ QString Backend::error() const {
     case SceneError::ModifiersStay: return tr("%1's modifiers can't be applied, which it needs first: %2").arg(arg(0), arg(1));
     case SceneError::CutLoop: return tr("%1 is itself shaped by %2, so it can't shape it in turn.").arg(arg(0), arg(1));
     case SceneError::ManyCuts: return tr("%1 can have %2 modifiers at most.").arg(arg(0), arg(1));
+    case SceneError::ManyMaterials: return tr("Together they have more than %2 materials, the most %1 can have.").arg(arg(0), arg(1));
     case SceneError::CutMissed: return tr("%1 doesn't reach into %2, so there is nothing to cut out.").arg(arg(0), arg(1));
     case SceneError::ImportFormat: return tr("%1 isn't a file Omablend can import: it reads glTF (.glb and .gltf), FBX and OBJ.").arg(arg(0));
     case SceneError::NoAgent: return tr("Omarchy's agent launcher, omarchy-agent-prompt, didn't start.");
@@ -617,7 +618,8 @@ QVariantMap Backend::toMap(int row) const {
                                      {"how", booleanName(modifier.how)},
                                      {"withId", modifier.with.isEmpty() ? -1 : withKey(modifier.with)},
                                      {"withName", rowOf(withKey(modifier.with)) < 0 ? QString() : m_objects[rowOf(withKey(modifier.with))].name},
-                                     {"keep", modifier.keep}};
+                                     {"keep", modifier.keep},
+                                     {"brings", modifier.bringsLooks()}};
         const SceneObject &made = known().cuts() ? object : m_objects[row];
         const QVector<ModifierTrouble> troubles = modifierTroubles(made);
         const QStringList said = recipeTroubles(made);
@@ -725,6 +727,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::OtherOpen: return tr("%1 has an open edge, so it has no inside to cut or join with.").arg(with);
     case ModifierTrouble::Missed: return tr("%1 doesn't reach into this object.").arg(with);
     case ModifierTrouble::NothingLeft: return tr("Nothing would be left, so it is shown whole.");
+    case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Failed: return tr("These two meet in a way that couldn't be worked out. Move one a little.");
     }

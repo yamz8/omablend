@@ -329,6 +329,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
         BooleanKind kind;
         return booleanFromName(value.toString(), &kind) || fail("difference, union or intersection");
     }
+    case Type::Wears: {
+        Modifier::Wears wears;
+        return wearsFromName(value.toString(), &wears) || fail("own or other");
+    }
     case Type::AttributeOn: {
         ::AttributeOn on;
         return attributeOnFromName(value.toString(), &on) || fail("point, edge, face or corner");
@@ -543,7 +547,7 @@ int modifierFieldType(const QString &field) {
         return Modifier::Array;
     if (field == "levels")
         return Modifier::Subdivision;
-    if (field == "with" || field == "how" || field == "keep")
+    if (field == "with" || field == "how" || field == "keep" || field == "wears")
         return Modifier::Boolean;
     if (field == "recipe" || field == "inputs" || field == "shows")
         return Modifier::Recipe;
@@ -832,7 +836,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
         if (op->contains("remove") || op->contains("apply")) {
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "recipe", "inputs", "shows"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows"})
                 if (op->contains(field)) {
                     *why = QString("%1 can't go with %2: change the modifier in an operation of its own")
                                .arg(op->contains("remove") ? "remove" : "apply", field);
@@ -845,10 +849,10 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         if (op->contains("index") && !op->contains("type") && !op->contains("remove") && !op->contains("apply")) {
             bool any = false;
-            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "recipe", "inputs", "shows"})
+            for (const char *field : {"enabled", "axes", "count", "offset", "levels", "with", "how", "keep", "wears", "recipe", "inputs", "shows"})
                 any |= op->contains(field);
             if (!any) {
-                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, recipe, inputs, shows, remove or apply";
+                *why = "modifier with an index changes nothing: give enabled, axes, count, offset, levels, with, how, keep, wears, recipe, inputs, shows, remove or apply";
                 return false;
             }
         }

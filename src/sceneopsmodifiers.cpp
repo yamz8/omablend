@@ -173,6 +173,8 @@ bool configureModifier(Run &run, int id, int index, const QJsonObject &fields, Q
         backend.setBooleanHow(id, index, fields.value("how").toString());
     if (fields.contains("keep"))
         backend.setBooleanKeep(id, index, fields.value("keep").toBool());
+    if (Modifier::Wears wears; fields.contains("wears") && wearsFromName(fields.value("wears").toString(), &wears))
+        backend.setBooleanWears(id, index, wears);
     if (fields.contains("recipe") && !run.object(id).modifiers[index].recipe)
         return false;
     if (fields.contains("recipe")) {

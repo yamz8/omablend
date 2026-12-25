@@ -65,6 +65,7 @@ enum class Type {
     Edges,        // "sharp", a side's name, or a list of [a, b].
     Share,        // mesh, material or both.
     Combine,      // union, difference or intersection.
+    Wears,        // own or other.
     AttributeOn,  // point, edge, face or corner.
     AttributeType,
     Values,       // An attribute's values, checked with its type and mesh.

@@ -8,11 +8,14 @@
 
 #include "attributes.h"
 #include "backend.h"
+#include "texcoords.h"
 #include "cuts.h"
 #include "describe.h"
 #include "materialparts.h"
 #include "meshes.h"
+#include "meshshape.h"
 #include "modifiers.h"
+#include "picking.h"
 #include "recipe.h"
 #include "scenediff.h"
 #include "scenefile.h"
@@ -51,6 +54,51 @@ std::shared_ptr<const Recipe> table() {
         qWarning().noquote() << why;
     return recipe;
 }
+
+QString apply(Backend &scene, const char *ops, QJsonArray *results = nullptr) {
+    QJsonArray made;
+    QString why;
+    int failedAt = -1;
+    applyOps(scene, QJsonDocument::fromJson(QByteArray(ops).replace('\'', '"')).array(), &made, &why, &failedAt);
+    if (results)
+        *results = made;
+    return why;
+}
+const SceneObject &named(const Backend &scene, const QString &name) {
+    for (const SceneObject &object : scene.storedObjects())
+        if (object.name == name)
+            return object;
+    qFatal("No object named %s", qPrintable(name));
+}
+// How much of the surface wears each colour, by its name.
+QMap<QString, double> areas(const SceneObject &object) {
+    QMap<QString, double> sums;
+    const PolyMesh mesh = evaluatedMesh(object);
+    const QVector<MaterialPart> parts = shownParts(object);
+    const QVector<int> worn = partOfFaces(mesh, parts.size());
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        QVector3D sum;
+        const Face face = std::as_const(mesh.faces)[f];
+        for (qsizetype c = 1; c + 1 < face.size(); ++c)
+            sum += QVector3D::crossProduct(mesh.vertices[face[c]] - mesh.vertices[face[0]], mesh.vertices[face[c + 1]] - mesh.vertices[face[0]]);
+        const int part = worn.value(f);
+        sums[(part == 0 ? object.color : parts[part - 1].color).name()] += double(sum.length()) / 2;
+    }
+    for (double &sum : sums)
+        sum = std::round(sum * 1000) / 1000;
+    return sums;
+}
+using Areas = QMap<QString, double>;
+QStringList names(const SceneObject &object) {
+    QStringList list;
+    for (const MaterialPart &one : shownParts(object))
+        list << one.name;
+    return list;
+}
+// A green body with a red knob half in its right side, whose top is blue.
+const char *bodyAndKnob = "[{'op':'add','kind':'cube','name':'Body','color':'#00ff00'},"
+                          " {'op':'add','kind':'cube','name':'Knob','color':'#ff0000','scale':[0.5,0.5,0.5],'position':[0.5,0,0]},"
+                          " {'op':'paint','object':'Knob','material':'Cap','color':'#0000ff','faces':'top'}]";
 } // namespace
 
 class MaterialsTests : public QObject {
@@ -343,6 +391,267 @@ private slots:
         const SceneObject &object = scene.storedObjects().first();
         QCOMPARE(object.parts.size(), 2);
         QCOMPARE(partOfFaces(object.mesh, 2).count(partNamed(object.parts, "Wood") + 1), 6);
+    }
+
+    void aUnionKeepsBothsMaterials() {
+        // 6 less the quarter the knob covers; its end, and three sides of
+        // half its length, and its top.
+        const Areas all{{"#00ff00", 5.75}, {"#ff0000", 0.625}, {"#0000ff", 0.125}};
+        Backend live, baked;
+        QCOMPARE(apply(live, bodyAndKnob), QString());
+        QCOMPARE(apply(baked, bodyAndKnob), QString());
+        QCOMPARE(apply(live, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union','live':true}]"), QString());
+        QCOMPARE(apply(baked, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union'}]"), QString());
+        QCOMPARE(areas(named(live, "Body")), all);
+        QCOMPARE(areas(named(baked, "Body")), all);
+        QCOMPARE(names(named(live, "Body")), (QStringList{"Knob", "Cap"}));
+        QVERIFY(named(live, "Body").parts.isEmpty());
+        QCOMPARE(named(baked, "Body").parts, shownParts(named(live, "Body")));
+        const PolyMesh shown = evaluatedMesh(named(live, "Body"));
+        QCOMPARE(named(baked, "Body").mesh, shown);
+        // Baked later, it is the same.
+        const int id = named(live, "Body").id;
+        QVERIFY(live.applyModifier(id, 0));
+        QCOMPARE(named(live, "Body").mesh, shown);
+        QCOMPARE(named(live, "Body").parts, named(baked, "Body").parts);
+        QCOMPARE(live.count(), 1);
+        live.undo();
+        QVERIFY(named(live, "Body").parts.isEmpty());
+        QCOMPARE(areas(named(live, "Body")), all);
+        baked.undo();
+        QCOMPARE(baked.count(), 2);
+        QVERIFY(named(baked, "Body").parts.isEmpty());
+        QCOMPARE(areas(named(baked, "Body")), (Areas{{"#00ff00", 6}}));
+        baked.redo();
+        QCOMPARE(areas(named(baked, "Body")), all);
+    }
+
+    void theWindowJoinsTheSame() {
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        scene.select(named(scene, "Body").id);
+        scene.selectObjects({named(scene, "Knob").id, named(scene, "Body").id});
+        QCOMPARE(scene.selectedId(), named(scene, "Body").id);
+        QVERIFY(scene.combineSelected("union"));
+        QCOMPARE(areas(named(scene, "Body")), (Areas{{"#00ff00", 5.75}, {"#ff0000", 0.625}, {"#0000ff", 0.125}}));
+        scene.undo();
+        QCOMPARE(scene.count(), 2);
+        QVERIFY(named(scene, "Body").parts.isEmpty());
+    }
+
+    void aCutIsInWhicheverIsAskedFor() {
+        for (const bool live : {true, false}) {
+            const auto cut = [&](const QByteArray &wears, const QByteArray &how = "difference") {
+                Backend scene;
+                apply(scene, bodyAndKnob);
+                const QByteArray op = "[{'op':'boolean','object':'Body','with':['Knob'],'how':'" + how + "'" + wears + (live ? ",'live':true}]" : "}]");
+                const QString why = apply(scene, op.constData());
+                if (!why.isEmpty())
+                    qWarning().noquote() << why;
+                return areas(named(scene, "Body"));
+            };
+            QCOMPARE(cut(""), (Areas{{"#00ff00", 6.5}}));
+            QCOMPARE(cut(",'wears':'own'"), (Areas{{"#00ff00", 6.5}}));
+            QCOMPARE(cut(",'wears':'other'"), (Areas{{"#00ff00", 5.75}, {"#ff0000", 0.625}, {"#0000ff", 0.125}}));
+            QCOMPARE(cut(",'wears':'own'", "union"), (Areas{{"#00ff00", 6.5}}));
+            QCOMPARE(cut("", "intersection"), (Areas{{"#00ff00", 1}}));
+            QCOMPARE(cut(",'wears':'other'", "intersection"), (Areas{{"#00ff00", 0.25}, {"#ff0000", 0.625}, {"#0000ff", 0.125}}));
+        }
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        QVERIFY(apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'wears':'red'}]").contains("own or other"));
+        QCOMPARE(apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'live':true},{'op':'modifier','object':'Body','index':0,'wears':'other'}]"), QString());
+        QVector<SceneObject> read;
+        SceneError error;
+        QVERIFY(sceneFromJson(scene.sceneData({}), &read, &error));
+        QCOMPARE(read[0].modifiers, named(scene, "Body").modifiers);
+        QCOMPARE(areas(read[0]).size(), 3);
+        scene.setBooleanBrings(named(scene, "Body").id, 0, false);
+        QVERIFY(!scene.sceneData({}).contains("wears"));
+        QCOMPARE(areas(named(scene, "Body")).size(), 1);
+    }
+
+    // Flush faces are joined into one only where they are of one material.
+    void aFlushSeamStays() {
+        const char *bars = "[{'op':'add','kind':'cube','name':'A','color':'#00ff00'},"
+                           " {'op':'add','kind':'cube','name':'B','color':'%1','position':[0.75,0,0]},"
+                           " {'op':'boolean','object':'A','with':['B'],'how':'union','live':true}]";
+        Backend scene;
+        QCOMPARE(apply(scene, QByteArray(bars).replace("%1", "#ff0000").constData()), QString());
+        QCOMPARE(areas(named(scene, "A")), (Areas{{"#00ff00", 5}, {"#ff0000", 4}}));
+        QCOMPARE(evaluatedMesh(named(scene, "A")).faces.size(), 10);
+        QVERIFY(isClosedMesh(evaluatedMesh(named(scene, "A"))));
+        // The same look is the same material, and nothing is as it wasn't.
+        apply(scene, "[{'op':'set','object':'B','color':'#00ff00'}]");
+        QCOMPARE(evaluatedMesh(named(scene, "A")).faces.size(), 6);
+        QVERIFY(shownParts(named(scene, "A")).isEmpty());
+        QVERIFY(evaluatedMesh(named(scene, "A")).attributes.isEmpty());
+        // Its own colour changed, they are two again.
+        apply(scene, "[{'op':'set','object':'A','color':'#0000ff'}]");
+        QCOMPARE(areas(named(scene, "A")), (Areas{{"#0000ff", 5}, {"#00ff00", 4}}));
+        QCOMPARE(names(named(scene, "A")), QStringList{"B"});
+
+        // One that lies flat on a top of two materials, all but touching it,
+        // leaves both of them where they were.
+        for (const float gap : {0.0f, 2e-7f, -2e-7f, 1e-6f}) {
+            SceneObject slab, box;
+            slab.mesh = makePrimitive("cube");
+            slab.color = QColor("#00ff00"), slab.parts = {part("Half", "#0000ff")};
+            const ShapeResult halves = loopCut(slab.mesh, makeEdge(slab.mesh.faces[4][0], slab.mesh.faces[4][1]), 1);
+            QVERIFY(halves.ok());
+            slab.mesh = halves.mesh;
+            for (int f = 0; f < slab.mesh.faces.size(); ++f)
+                if (faceCenter(slab.mesh, f).x() + faceCenter(slab.mesh, f).z() > 0.1f)
+                    setPartOfFaces(&slab.mesh, {f}, 1);
+            slab.key = "a", slab.kind = "cube", slab.id = 1, slab.name = "Slab";
+            box = slab;
+            box.mesh = makePrimitive("cube"), box.parts.clear(), box.color = QColor("#ff0000");
+            box.key = "b", box.id = 2, box.name = "Box", box.scale = {0.25f, 1, 0.25f}, box.position = {0.3f, 1 + gap, 0.3f};
+            Modifier join;
+            join.type = Modifier::Boolean, join.how = BooleanKind::Union, join.with = "b";
+            slab.modifiers = {join};
+            const Areas was = areas([&] { SceneObject bare = slab; bare.modifiers.clear(); return bare; }());
+            QVector<SceneObject> objects{slab, box};
+            settleCuts(&objects);
+            QCOMPARE(modifierTroubles(objects[0]).value(0), ModifierTrouble::None);
+            const Areas now = areas(objects[0]);
+            QVERIFY(std::abs(now.value("#ff0000") - 1.0625) < 0.0011);
+            QCOMPARE(now.value("#00ff00"), was.value("#00ff00"));
+            QVERIFY(std::abs(now.value("#0000ff") - was.value("#0000ff") + 0.0625) < 0.0011);
+        }
+    }
+
+    void namesThatClash() {
+        Backend scene;
+        apply(scene, "[{'op':'add','kind':'cube','name':'Table','color':'#ffffff'},{'op':'paint','object':'Table','material':'Legs','color':'#111111','faces':'top'},"
+                     " {'op':'add','kind':'cube','name':'B','color':'#ffffff','position':[0.9,0.1,0.1]},{'op':'paint','object':'B','material':'Legs','color':'#222222','faces':'top'},"
+                     " {'op':'add','kind':'cube','name':'C','color':'#333333','position':[-0.9,0.2,0.2]},{'op':'paint','object':'C','material':'Legs','color':'#111111','faces':'top'},"
+                     " {'op':'add','kind':'cube','name':'D','color':'#333333','position':[0.1,0.3,0.9]},{'op':'paint','object':'D','material':'Legs','color':'#222222','faces':'top'},"
+                     " {'op':'boolean','object':'Table','with':['B','C','D'],'how':'union'}]");
+        QCOMPARE(names(named(scene, "Table")), (QStringList{"Legs", "Legs 2", "C"}));
+        QCOMPARE(named(scene, "Table").parts[1].color, QColor("#222222"));
+    }
+
+    // What no face is left of doesn't come, and more than there is room for is refused.
+    void onlyWhatIsSeenComes() {
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        const int knob = named(scene, "Knob").id, body = named(scene, "Body").id;
+        // The left side is inside the body.
+        QVERIFY(scene.paint(knob, "Hidden", {}, {3}));
+        apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union','live':true}]");
+        QCOMPARE(names(named(scene, "Body")), (QStringList{"Knob", "Cap"}));
+        for (int i = 0; i < maxMaterialParts - 1; ++i)
+            QVERIFY(scene.paint(body, QString("P%1").arg(i), [i](MaterialPart &one) { one.color = QColor(i, 0, 9); }, {}));
+        QCOMPARE(modifierTroubles(named(scene, "Body")).value(0), ModifierTrouble::Crowded);
+        QCOMPARE(evaluatedMesh(named(scene, "Body")), named(scene, "Body").mesh);
+        apply(scene, "[{'op':'modifier','object':'Body','index':0,'remove':true}]");
+        QVERIFY(apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union'}]").contains("64"));
+        QCOMPARE(scene.count(), 2);
+        scene.removePart(body, "P0");
+        QCOMPARE(apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union'}]"), QString());
+        QCOMPARE(named(scene, "Body").parts.size(), maxMaterialParts);
+    }
+
+    // A number that named nothing isn't taken for what comes.
+    void strayNumbersStayStray() {
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        PolyMesh mesh = named(scene, "Body").mesh;
+        setPartOfFaces(&mesh, {0}, 1);
+        scene.setMesh(named(scene, "Body").id, mesh);
+        apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union'}]");
+        QCOMPARE(areas(named(scene, "Body")), (Areas{{"#00ff00", 5.75}, {"#ff0000", 0.625}, {"#0000ff", 0.125}}));
+    }
+
+    void aLiveJoinFollowsTheOther() {
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union','live':true}]");
+        const PolyMesh was = evaluatedMesh(named(scene, "Body"));
+        apply(scene, "[{'op':'set','object':'Knob','color':'#ffff00'}]");
+        QCOMPARE(areas(named(scene, "Body")).value("#ffff00"), 0.625);
+        // Only the colour is new, so the solids weren't joined again.
+        QCOMPARE(evaluatedMesh(named(scene, "Body")).vertices.constData(), was.vertices.constData());
+        const QString why = apply(scene, "[{'op':'paint','object':'Body','material':'Knob','color':'#123456'}]");
+        QVERIFY2(why.contains("change it there"), qPrintable(why));
+        QVERIFY(apply(scene, "[{'op':'paint','object':'Body','material':'Knob','remove':true}]").contains("change it there"));
+        // A material of the object's own comes before them.
+        QCOMPARE(apply(scene, "[{'op':'paint','object':'Body','material':'Lid','color':'#123456','faces':'top'}]"), QString());
+        QCOMPARE(names(named(scene, "Body")), (QStringList{"Lid", "Knob", "Cap"}));
+        QCOMPARE(areas(named(scene, "Body")), (Areas{{"#00ff00", 4.75}, {"#123456", 1}, {"#ffff00", 0.625}, {"#0000ff", 0.125}}));
+        const QJsonArray objects = describeScene(scene.storedObjects(), {}, 1, "box.omablend", {}).value("objects").toArray();
+        const QJsonArray materials = objects[0].toObject().value("materials").toArray();
+        QCOMPARE(materials.size(), 4);
+        QCOMPARE(materials[2].toObject().value("joinedFrom").toString(), QString("Knob"));
+        QVERIFY(!materials[2].toObject().contains("fromRecipe"));
+        QVERIFY(!materials[1].toObject().contains("joinedFrom"));
+        // The window chooses it on the knob, not here.
+        scene.select(named(scene, "Body").id);
+        scene.setMaterialPart("Knob");
+        QCOMPARE(scene.materialPart(), QString());
+        scene.setMaterialPart("Lid");
+        QCOMPARE(scene.materialPart(), QString("Lid"));
+    }
+
+    void aKeyedColourIsFollowed() {
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union','live':true},"
+                     " {'op':'key','object':'Knob','channel':'color','keys':[{'frame':1,'value':'#ff0000'},{'frame':11,'value':'#00ff00','ease':'linear'}]}]");
+        const QVector<SceneObject> first = scene.shownAt(1), last = scene.shownAt(11);
+        QCOMPARE(areas(first[0]).value("#ff0000"), 0.625);
+        // By then it is as green as the body.
+        QCOMPARE(areas(last[0]), (Areas{{"#00ff00", 6.375}, {"#0000ff", 0.125}}));
+        QCOMPARE(names(last[0]), QStringList{"Cap"});
+        scene.setCurrentFrame(6);
+        QCOMPARE(shownParts(scene.objects()[0]).first().color, scene.objects()[1].color);
+    }
+
+    // The mesh's numbers are only for those that share the material as well.
+    void whatSharesTheMesh() {
+        Backend scene;
+        apply(scene, bodyAndKnob);
+        apply(scene, "[{'op':'duplicate','object':'Body','name':'Twin','offset':[5,0,0],'linked':true},"
+                     " {'op':'duplicate','object':'Body','name':'Other','offset':[10,0,0]},"
+                     " {'op':'link','object':'Other','to':'Body','share':'mesh'},{'op':'set','object':'Other','color':'#777777'}]");
+        QCOMPARE(named(scene, "Other").meshId, named(scene, "Body").meshId);
+        QJsonArray results;
+        QCOMPARE(apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union'}]", &results), QString());
+        QCOMPARE(results[0].toObject().value("noLongerShares").toArray(), QJsonArray{"Body"});
+        const Areas all{{"#00ff00", 5.75}, {"#ff0000", 0.625}, {"#0000ff", 0.125}};
+        QCOMPARE(areas(named(scene, "Body")), all);
+        QCOMPARE(areas(named(scene, "Twin")), all);
+        QCOMPARE(named(scene, "Twin").meshId, named(scene, "Body").meshId);
+        QCOMPARE(areas(named(scene, "Other")), (Areas{{"#777777", 6}}));
+        scene.undo();
+        QCOMPARE(areas(named(scene, "Twin")), (Areas{{"#00ff00", 6}}));
+    }
+
+    // Coordinates one of them has don't take the other's texture away.
+    void texturesLieAsTheyDid() {
+        for (const bool knobHas : {true, false}) {
+            Backend scene;
+            apply(scene, bodyAndKnob);
+            apply(scene, "[{'op':'set','object':'Body','texture':{'image':'builtin:wood','size':2}},{'op':'set','object':'Knob','texture':{'image':'builtin:brick','size':0.5}}]");
+            QCOMPARE(apply(scene, knobHas ? "[{'op':'unwrap','object':'Knob'}]" : "[{'op':'unwrap','object':'Body'}]"), QString());
+            QCOMPARE(apply(scene, "[{'op':'boolean','object':'Body','with':['Knob'],'how':'union'}]"), QString());
+            const SceneObject body = named(scene, "Body");
+            QVERIFY(ownTextureCoordinates(body.mesh));
+            const QVector<int> worn = partOfFaces(body.mesh, body.parts.size());
+            const auto laid = textureCoordinates(body.mesh, TextureMapping());
+            for (int f = 0; f < laid.size(); ++f) {
+                if (worn.value(f) == 2)
+                    continue;
+                // Spread over the face rather than all at one place.
+                double area = 0;
+                for (qsizetype c = 1; c + 1 < laid[f].size(); ++c) {
+                    const QVector2D a = laid[f][c] - laid[f][0], b = laid[f][c + 1] - laid[f][0];
+                    area += double(a.x() * b.y() - a.y() * b.x()) / 2;
+                }
+                QVERIFY2(std::abs(area) > 1e-4, qPrintable(QString::number(f)));
+            }
+        }
     }
 };
 

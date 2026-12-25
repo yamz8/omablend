@@ -378,6 +378,24 @@ void Backend::setBooleanKeep(int id, int index, bool keep) {
     });
 }
 
+void Backend::setBooleanWears(int id, int index, Modifier::Wears wears) {
+    editModifiers(id, [&](SceneObject &object) {
+        if (index < 0 || index >= object.modifiers.size() || object.modifiers[index].type != Modifier::Boolean)
+            return false;
+        object.modifiers[index].wears = wears;
+        return true;
+    });
+}
+
+void Backend::setBooleanBrings(int id, int index, bool brings) {
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size())
+        return;
+    // As is usual is said by not saying it.
+    const bool usual = Modifier::broughtFor(m_objects[row].modifiers[index].how, Modifier::Wears::Usual);
+    setBooleanWears(id, index, brings == usual ? Modifier::Wears::Usual : brings ? Modifier::Wears::Other : Modifier::Wears::Own);
+}
+
 int Backend::addRecipe(int id, const std::shared_ptr<const Recipe> &recipe) {
     int index = -1;
     if (recipe)
@@ -627,12 +645,12 @@ bool Backend::bakeModifier(int id, int index) {
         if (meshUsers(id) > 1)
             object.meshId = freshId();
         bool smoothed = false;
-        QVector<MaterialPart> parts = object.parts;
-        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &parts);
+        Looks looks = Looks::of(object);
+        object.mesh = applyModifiers(object.mesh, object.modifiers.mid(0, index + 1), object.scale, nullptr, &smoothed, object.pieces, nullptr, nullptr, &looks);
         object.mesh.makePlain();
-        // What a recipe brought is now the object's own.
-        if (parts != object.parts) {
-            object.parts = parts;
+        // What a recipe or another solid brought is now the object's own.
+        if (looks.parts != object.parts) {
+            object.parts = looks.parts;
             if (materialUsers(id) > 1)
                 object.materialId = freshId();
         }
@@ -719,9 +737,12 @@ bool Backend::combineSelected(const QString &how) {
             return false;
         }
     }
-    const ShapeResult result = combined(object, others, kind);
+    QVector<MaterialPart> parts;
+    const ShapeResult result = combined(object, others, kind, Modifier::Wears::Usual, &parts);
     if (!result.ok()) {
-        if (result.missed.isEmpty())
+        if (result.crowded)
+            setError(SceneError::ManyMaterials, {object.name, QString::number(maxMaterialParts)});
+        else if (result.missed.isEmpty())
             setError(SceneError::NothingLeft, {object.name});
         else
             setError(SceneError::CutMissed, {result.missed, object.name});
@@ -745,10 +766,7 @@ bool Backend::combineSelected(const QString &how) {
             return false;
         }
     }
-    const int now = rowOf(object.id);
-    m_objects[now].mesh = withoutUnusedVertices(result.mesh);
-    m_objects[now].mesh.makePlain();
-    changed(now);
+    putJoined(rowOf(object.id), result.mesh, parts);
     for (const SceneObject &other : std::as_const(others))
         remove(other.id);
     m_undo = undone;

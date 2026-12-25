@@ -899,8 +899,10 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             for (int other : std::as_const(others)) {
                 if (!canCutBy(run, object, other, error))
                     return false;
-                const QJsonObject fields{{"type", "boolean"}, {"with", '#' + run.object(other).key},
+                QJsonObject fields{{"type", "boolean"}, {"with", '#' + run.object(other).key},
                                          {"how", op.value("how").toString("difference")}, {"keep", op.value("keep").toBool()}};
+                if (op.contains("wears"))
+                    fields.insert("wears", op.value("wears"));
                 if (addModifier(run, object, fields, error) < 0)
                     return false;
                 backend.hangOn(other, object);
@@ -926,8 +928,12 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
                     baked << modifierTypeName(modifiers[i].type);
             outcome->extra.insert("modifiersApplied", baked);
         }
-        if (!combineObjects(backend, SceneObject(run.object(object)), solids, how, error))
+        const QString mesh = run.object(object).meshId;
+        const int shared = backend.meshUsers(object);
+        if (!combineObjects(backend, SceneObject(run.object(object)), solids, how, op.value("wears").toString(), error))
             return false;
+        if (shared > 1 && run.object(object).meshId != mesh)
+            outcome->extra.insert("noLongerShares", QJsonArray{run.object(object).name});
         if (!op.value("keep").toBool())
             for (int other : std::as_const(others))
                 backend.remove(other);

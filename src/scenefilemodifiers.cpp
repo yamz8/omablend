@@ -71,6 +71,8 @@ QJsonArray modifiersToJson(const QVector<Modifier> &modifiers, RecipeTable *reci
             entry.insert("with", modifier.with);
             if (modifier.keep)
                 entry.insert("keep", true);
+            if (modifier.wears != Modifier::Wears::Usual)
+                entry.insert("wears", wearsName(modifier.wears));
             break;
         case Modifier::Recipe: {
             entry.insert("recipe", recipes->nameOf(modifier.recipe));
@@ -128,12 +130,12 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
             return bad("enabled");
         modifier.enabled = entry.value("enabled").toBool(true);
         // The other types' fields are refused rather than dropped.
-        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "recipe", "inputs", "shows"};
+        QStringList others{"axes", "count", "offset", "levels", "how", "with", "keep", "wears", "recipe", "inputs", "shows"};
         switch (modifier.type) {
         case Modifier::Mirror: others.removeOne("axes"); break;
         case Modifier::Array: others.removeOne("count"), others.removeOne("offset"); break;
         case Modifier::Subdivision: others.removeOne("levels"); break;
-        case Modifier::Boolean: others.removeOne("how"), others.removeOne("with"), others.removeOne("keep"); break;
+        case Modifier::Boolean: others.removeOne("how"), others.removeOne("with"), others.removeOne("keep"), others.removeOne("wears"); break;
         case Modifier::Recipe: others.removeOne("recipe"), others.removeOne("inputs"), others.removeOne("shows"); break;
         }
         for (const QString &field : std::as_const(others))
@@ -154,6 +156,8 @@ bool modifiersFromJson(const QJsonValue &value, const QString &number, const Rea
             if (entry.contains("keep") && !entry.value("keep").isBool())
                 return bad("keep");
             modifier.keep = entry.value("keep").toBool();
+            if (entry.contains("wears") && !wearsFromName(entry.value("wears").toString(), &modifier.wears))
+                return bad("wears");
             // Looked up once every object is read: what it names may come
             // after it. A place in the list is as good as a lasting id.
             const QJsonValue with = entry.value("with");

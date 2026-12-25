@@ -162,6 +162,14 @@ them in the `whole` attribute `material` on `face`: 1 for the first, 2 for the
 second, 0 for the object's own. Give a `mesh` that attribute and `paint` the
 names in that order to make a shape with its materials at once.
 
+An object joined into another brings its materials: its own is named after it
+("Knob"), unless the other looks the same or has one that does, and its parts
+keep their names, numbered where one that looks different has the name
+("Legs 2"). While the join is live they follow that object, so change them
+there: `describe` says `joinedFrom`. Once baked they are the object's, to
+`paint`. Together they can have 64. A texture that isn't laid by a `uv` is laid
+anew over the whole.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json
@@ -296,7 +304,9 @@ the `mesh` the file holds:
   isn't drawn, exported or rendered, unless `"keep": true`. Both must be
   solid (closed), and two objects can't cut each other, round any number of
   others either. One that can't be done leaves the object as it was, and
-  `describe` warns why.
+  `describe` warns why. `"wears"` says whose materials the faces that come of
+  the other have, `own` or `other`: left out, the other's for a union and this
+  object's own for the rest.
 - `"enabled": false` keeps a modifier without applying it; leave it out
   for true.
 
@@ -1120,7 +1130,10 @@ positions in scene units, Y up; angles in degrees):
   error, so nothing is lost when it is in the wrong place. The object is
   worked on as it is seen: a mirror, array, subdivision or recipe on it is
   baked first, told in `modifiersApplied` (live cuts stay live). What is
-  joined to it takes on its material. With `"live":
+  joined to it keeps its own materials, which become the object's (see
+  "Several materials on one object"); the walls of a cut and an overlap are in
+  the object's own. `"wears": "own"` or `"other"` asks for the one or the other:
+  `other` on a difference gives a hole the cutter's colour. With `"live":
   true` nothing is baked: each becomes a boolean modifier and a child of the
   object, so a window can be moved along its wall later. Prefer that for
   anything that may change; bake (`modifier` with `"apply": true`) before

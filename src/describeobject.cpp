@@ -83,8 +83,13 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
             entry.insert("ior", typed(m.ior));
         if (m.texture.isSet())
             entry.insert("texture", textureReport(m.texture, folder));
-        if (i >= object.parts.size())
+        if (const QString key = cameFrom(object, shown[i].name); !key.isEmpty()) {
+            for (const ModifierPiece &piece : object.pieces)
+                if (piece.key == key)
+                    entry.insert("joinedFrom", piece.name);
+        } else if (i >= object.parts.size()) {
             entry.insert("fromRecipe", true);
+        }
         list << entry;
     }
     return list;
@@ -113,6 +118,7 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             const int with = rowWith(stored, modifier.with);
             entry.insert("with", with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
             entry.insert("keep", modifier.keep);
+            entry.insert("wears", modifier.bringsLooks() ? "other" : "own");
             if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
                 entry.insert("trouble", trouble);
             break;

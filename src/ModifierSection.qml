@@ -352,6 +352,14 @@ ColumnLayout {
                         onActivated: backend.setBooleanKeep(section.selected.id, card.index, !on)
                     }
                 }
+                // Whether the other's materials come with it.
+                PanelButton {
+                    objectName: "modifier" + card.index + "Brings"
+                    visible: card.combines
+                    text: qsTr("With its materials")
+                    on: card.modifier.brings === true
+                    onActivated: backend.setBooleanBrings(section.selected.id, card.index, !on)
+                }
                 // The board of what it is made by.
                 PanelButton {
                     objectName: "modifier" + card.index + "Nodes"
