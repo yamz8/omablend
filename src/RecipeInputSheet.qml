@@ -102,7 +102,7 @@ ColumnLayout {
         Layout.fillWidth: true
         keyHome: sheet.keyHome
         shown: ""
-        placeholderText: qsTr("Add one: width = 2.1")
+        emptyText: qsTr("Add one: width = 2.1")
         subject: sheet.board.subject("")
         onCommit: (id, typed) => {
             const parts = typed.match(/^\s*([^=\s]+)\s*(?:=\s*(.+))?$/)

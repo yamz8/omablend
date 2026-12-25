@@ -34,7 +34,7 @@ void MAIN()
         if (UV0.y > 0.0) {
             float grown = (length(toScene[0].xyz) + length(toScene[1].xyz) + length(toScene[2].xyz)) / 3.0;
             float apart = UV0.y * grown / (2.0 * reach);
-            size = clamp(apart * 0.4, vertexSize * 0.4, vertexSize);
+            size = clamp(apart * 0.28, vertexSize * 0.4, vertexSize);
         }
         here += (right * across + up * along) * size * reach;
     }

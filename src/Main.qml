@@ -61,6 +61,24 @@ ApplicationWindow {
     // line waits for it, and is told which it is (see livesession.h).
     readonly property string sceneHolder: renderAnimation.busy ? "render"
         : awaitingDialog || renderAnimation.active || unsavedDialog.active || diskDialog.active || recoveryDialog.active ? "dialog" : ""
+    // Material's tooltips are grey whatever the theme, and in a light one their
+    // words were as dark. All of them are one, so it is dressed here.
+    Component {
+        id: tipGround
+        Rectangle {
+            color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08))
+            border.color: theme.colors.selection
+            radius: Math.min(4, theme.radius)
+        }
+    }
+    Component.onCompleted: {
+        const tip = viewport.ToolTip.toolTip
+        tip.background = tipGround.createObject(win.contentItem)
+        tip.font.pixelSize = 12
+        tip.padding = 6
+        tip.leftPadding = 10
+        tip.rightPadding = 10
+    }
     function drawsIn(view) { return view.canRender !== false }
 
     // In edit mode the viewport owns Delete, Backspace and Escape, which act

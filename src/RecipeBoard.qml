@@ -187,9 +187,15 @@ FocusScope {
         // Back to as high as it comes by itself.
         onDoubleClicked: { board.draggedHeight = 0; board.heightChosen(0) }
     }
+    Shortcut { sequence: "Ctrl+Up"; enabled: canvas.activeFocus; onActivated: board.higher(24) }
+    Shortcut { sequence: "Ctrl+Down"; enabled: canvas.activeFocus; onActivated: board.higher(-24) }
+    function higher(by) {
+        draggedHeight = height + by
+        settle()
+    }
     function settle() {
         if (draggedHeight > 0)
-            heightChosen(height)
+            heightChosen(draggedHeight)
         draggedHeight = 0
     }
 
@@ -318,10 +324,6 @@ FocusScope {
                 Keys.onPressed: event => {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && board.narrow && board.any) {
                         board.toFields()
-                        event.accepted = true
-                    } else if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && event.modifiers === Qt.ControlModifier) {
-                        board.draggedHeight = board.height + (event.key === Qt.Key_Up ? 24 : -24)
-                        board.settle()
                         event.accepted = true
                     } else if (event.key === Qt.Key_A && event.modifiers === Qt.NoModifier) {
                         kindMenu.popup(addButton, 0, addButton.height)

@@ -13,6 +13,7 @@
 #include "offscreenrender.h"
 #include "recipe.h"
 #include "sceneops.h"
+#include "viewportgeometry.h"
 #include "windowmemory.h"
 
 namespace {
@@ -347,7 +348,7 @@ private slots:
         QTRY_VERIFY(w.window->findChild<QObject *>("addMenu")->property("opened").toBool());
         w.key(Qt::Key_1);
         QTRY_COMPARE(w.backend.count(), 1);
-        QTRY_VERIFY(w.idle());
+        QTRY_VERIFY(!w.window->findChild<QObject *>("addMenu")->property("visible").toBool());
         const int cube = w.backend.selectedId();
         const QVector3D from = position(w.backend, cube);
         w.click(w.item("toolGrab"));
@@ -397,7 +398,8 @@ private slots:
         w.key(Qt::Key_F10);
         QTRY_VERIFY(w.window->findChild<QObject *>("mainMenu")->property("opened").toBool());
         w.key(Qt::Key_Escape);
-        QTRY_VERIFY(w.idle());
+        QTRY_VERIFY(!w.window->findChild<QObject *>("mainMenu")->property("visible").toBool());
+        QTRY_VERIFY(w.viewport()->hasActiveFocus() && w.idle());
         w.key(Qt::Key_T);
         QVERIFY(w.item("toolbar")->isVisible());
         QVERIFY(w.clean());
@@ -429,20 +431,23 @@ private slots:
         }
         QCOMPARE(named, 12);
         const auto open = [&] {
+            // Until it, or another menu, has faded it takes the clicks.
+            if (!QTest::qWaitFor([&] { return w.idle() && !menu->property("visible").toBool(); }))
+                return false;
             w.click(w.item("toolMenu"));
             return QTest::qWaitFor([&] { return menu->property("opened").toBool(); });
         };
         QVERIFY(open());
+        if (!s_out.isEmpty())
+            w.window->grabWindow().save(s_out + "/menu-640.png");
         // All of it is in the smallest window.
         auto *last = w.item("menu_?");
         QVERIFY(last->mapToScene({0, last->height()}).y() <= w.window->height());
         w.click(w.item("menu_Ctrl+Z"));
         QTRY_COMPARE(w.backend.count(), 0);
-        QTRY_VERIFY(w.idle());
         QVERIFY(open());
         w.click(w.item("menu_Ctrl+Shift+Z"));
         QTRY_COMPARE(w.backend.count(), 1);
-        QTRY_VERIFY(w.idle());
         QVERIFY(open());
         // New, Open, Import, Save, with the keyboard; what can't be done is passed by.
         for (int i = 0; i < 3; ++i)
@@ -450,7 +455,6 @@ private slots:
         w.key(Qt::Key_Return);
         QTRY_COMPARE(w.picker.asked, QStringList{"save"});
         w.picker.dismiss();
-        QTRY_VERIFY(w.idle());
         QVERIFY(open());
         w.click(w.item("menu_Ctrl+E"));
         QTRY_VERIFY(w.window->findChild<QObject *>("exportMenu")->property("opened").toBool());
@@ -486,7 +490,12 @@ private slots:
         QVERIFY(w.item("recipeBoardSheet")->isVisible());
         QVERIFY(!w.item("recipeBoardCanvas")->isVisible());
         QVERIFY(w.item("recipeBoardBack")->hasActiveFocus());
-        w.edit("recipeField_size_x", "3");
+        w.item("recipeField_size_x")->forceActiveFocus();
+        w.key(Qt::Key_A, Qt::ControlModifier);
+        w.type("3");
+        if (!s_out.isEmpty())
+            w.window->grabWindow().save(s_out + "/fields-640.png");
+        w.key(Qt::Key_Return);
         QCOMPARE(w.backend.storedObjects()[0].modifiers[0].recipe->node("treads")->written.value("size").toArray()[0].toDouble(), 3.0);
         QVERIFY(w.item("recipeBoardBack")->hasActiveFocus());
         w.key(Qt::Key_Escape);
@@ -506,6 +515,53 @@ private slots:
         QTRY_VERIFY(std::abs(board->height() - high - 36) <= 2);
         QCOMPARE(w.window->findChild<QObject *>("windowMemory")->property("boardHeight").toInt(), qRound(board->height()));
         QVERIFY(w.clean());
+    }
+
+    // Eight small curves say little: the status line names the one pointed at, or
+    // the selected key's own.
+    void theEaseHasAName() {
+        Flow w;
+        QVERIFY(w.load());
+        w.backend.add("cube", {0, 0.5f, 0});
+        w.key(Qt::Key_I);
+        QCOMPARE(w.text("statusQuiet"), QString());
+        const int frame = w.backend.currentFrame();
+        w.window->setProperty("keySelection", QVariantList{frame});
+        w.backend.setKeyEase({frame}, "linear");
+        QTRY_COMPARE_WITH_TIMEOUT(w.text("statusQuiet"), QString("Between keys: Linear"), 2000);
+        // A platform without a screen has no hovering unless asked for.
+        w.item("timelineEase-bounce")->setProperty("hoverEnabled", true);
+        QTest::mouseMove(w.window, w.center(w.item("timelineEase-bounce")));
+        QTRY_COMPARE(w.text("statusQuiet"), QString("Between keys: Bounce"));
+        QTest::mouseMove(w.window, w.center(w.viewport()));
+        QTRY_COMPARE(w.text("statusQuiet"), QString("Between keys: Linear"));
+        QVERIFY(w.clean());
+    }
+
+    // Each vertex's square is told how near its nearest neighbour is, so that it
+    // is drawn smaller where they are dense.
+    void editPointsKnowTheirRoom() {
+        Backend backend;
+        backend.add("cube");
+        const int cube = backend.selectedId();
+        EditOverlayGeometry wire;
+        wire.setPart("wire");
+        wire.setScene(&backend);
+        const auto rooms = [&] {
+            QSet<int> found;
+            const QByteArray data = wire.vertexData();
+            const auto *at = reinterpret_cast<const float *>(data.constData());
+            for (qsizetype i = 0; i + 8 <= data.size() / qsizetype(sizeof(float)); i += 8)
+                if (at[i + 6] >= 2)
+                    found << qRound(at[i + 7] * 1000);
+            return found;
+        };
+        backend.setEditing(true);
+        QCOMPARE(rooms(), QSet<int>{1000});
+        backend.selectAllElements();
+        backend.subdivideElements();
+        QCOMPARE(backend.get(cube).value("name").toString(), QString("Cube"));
+        QCOMPARE(rooms(), QSet<int>{500});
     }
 
     void theWindowRemembers() {

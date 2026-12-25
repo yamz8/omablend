@@ -161,7 +161,7 @@ ColumnLayout {
         Layout.fillWidth: true
         keyHome: section.keyHome
         shown: section.text.font || ""
-        placeholderText: qsTr("Omablend's own")
+        emptyText: qsTr("Omablend's own")
         onCommit: (id, text) => backend.setTextValue(id, "font", text)
     }
     Label {
