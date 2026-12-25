@@ -25,6 +25,7 @@
 #include "lights.h"
 #include "meshedit.h"
 #include "materiallayers.h"
+#include "materialparts.h"
 #include "retime.h"
 #include "meshes.h"
 #include "modifiers.h"
@@ -35,39 +36,6 @@
 // Takes a scene's bytes as they are written, a piece at a time, or is false to
 // stop, as when a disk is full.
 using SceneSink = std::function<bool(QByteArrayView)>;
-
-// How an object's surface looks beyond its colour: how metallic it is and
-// how rough, from 0 to 1, how strongly it glows in its own colour, from 0
-// up, and how its faces are shaded. The defaults look as objects did before
-// there were materials.
-struct SurfaceMaterial {
-    static constexpr float defaultRoughness = 0.6f;
-    // Far brighter than anything needs; a guard against a typo of a few
-    // extra digits rather than a limit anyone should meet.
-    static constexpr float maxEmission = 1000;
-    float metallic = 0;
-    float roughness = defaultRoughness;
-    float emission = 0;
-    // How much light goes through rather than being scattered, 0 for none to
-    // 1 for clear glass, tinted by the colour; and how strongly it bends
-    // there: 1 not at all, water 1.33, glass 1.5, diamond 2.4.
-    static constexpr float defaultIor = 1.5f, minIor = 1, maxIor = 3;
-    float transmission = 0;
-    float ior = defaultIor;
-    Shading shading = Shading::Auto;
-    // A clear coat, a sheen and light under the skin (see materiallayers.h).
-    MaterialLayers layers;
-    // An image on the surface (see texture.h); unset for none.
-    SceneTexture texture;
-
-    bool isDefault() const { return *this == SurfaceMaterial(); }
-    bool operator==(const SurfaceMaterial &other) const {
-        return metallic == other.metallic && roughness == other.roughness && emission == other.emission
-            && transmission == other.transmission && ior == other.ior && shading == other.shading
-            && layers == other.layers && texture == other.texture;
-    }
-    bool operator!=(const SurfaceMaterial &other) const { return !(*this == other); }
-};
 
 // One object in the scene. Rotation is Euler angles in degrees, applied the
 // way Qt Quick 3D's Node.eulerRotation and QQuaternion::fromEulerAngles(x, y, z)
@@ -93,6 +61,7 @@ struct SceneObject {
     // saved, listed, and exported.
     bool visible = true;
     SurfaceMaterial material;
+    QVector<MaterialPart> parts;
 
     // A light's settings (its colour is `color`), and a camera's. Each kind
     // keeps the others' at their defaults. A hidden light doesn't light the
@@ -113,7 +82,7 @@ struct SceneObject {
     // object's own place in the scene, and moving the parent carries it.
     int parent = 0;
     // Which mesh and which material it uses, by lasting id. Objects with the
-    // same id share it: `mesh` and `kind`, or `color` and `material`, are the
+    // same id share it: `mesh` and `kind`, or `color`, `material` and `parts`, are the
     // same in each, and the Backend keeps them so when one is changed. Empty
     // for a light or a camera.
     QString meshId, materialId;
@@ -168,7 +137,7 @@ struct SceneObject {
     bool sameContent(const SceneObject &other) const {
         return parent == other.parent && collection == other.collection && name == other.name && kind == other.kind && position == other.position && rotation == other.rotation
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
-            && material == other.material && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
+            && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;
@@ -295,6 +264,10 @@ class Backend : public QAbstractListModel {
     // The object whose material the panel shows, like `selected`: the active
     // object when it has a mesh, else the first selected one that has, and
     // empty when the selection holds no mesh (only lights and cameras).
+    // Which of that object's materials it shows, and what the colour, the
+    // material and the texture set by the window change: one's name, or empty
+    // for the object's own.
+    Q_PROPERTY(QString materialPart READ materialPart WRITE setMaterialPart NOTIFY selectedMaterialChanged)
     Q_PROPERTY(QVariantMap selectedMaterial READ selectedMaterial NOTIFY selectedMaterialChanged)
     Q_PROPERTY(QStringList kinds READ kinds CONSTANT)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
@@ -355,6 +328,8 @@ class Backend : public QAbstractListModel {
     // "plain" (nothing to do), "filmic", and the rows "red", "green" and
     // "blue" of what the light is multiplied by.
     Q_PROPERTY(QVariantMap pictureView READ pictureViewMap NOTIFY renderSettingsChanged)
+    // How much of a frame a traced render's shutter is open, 0 to 1.
+    Q_PROPERTY(double shutter READ shutter NOTIFY renderSettingsChanged)
     // The environment (environment.h) as a map of its fields, the image
     // absolute, for the window.
     Q_PROPERTY(QVariantMap environment READ environmentMap NOTIFY renderSettingsChanged)
@@ -430,7 +405,7 @@ public:
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
                 StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
-                ParentRole, ParentNameRole, TextureRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
+                ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
     // Without a picker the choose* actions finish as not ok with an error,
@@ -463,6 +438,8 @@ public:
     bool isSelected(int id) const { return m_selected.contains(id); }
     QVariantMap selected() const;
     QVariantMap selectedMaterial() const;
+    QString materialPart() const;
+    void setMaterialPart(const QString &name);
     int materialSourceId() const;
     QStringList kinds() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
@@ -595,6 +572,18 @@ public:
     // shading is "auto", "flat" or "smooth".
     // The fields of materiallayers.h go the same way, each number held to its
     // own range, and the colours among them through setMaterialColor().
+    // Several materials on one object (see materialparts.h). Has the object's
+    // part of this name changed by edit, making it when there is none, and
+    // the faces given wear it; with no name the faces wear the object's own
+    // again. Each of the three is one undo step, and false when it can't be.
+    bool paint(int id, const QString &name, const std::function<void(MaterialPart &)> &edit, const QVector<int> &faces);
+    // Its faces wear the object's own, or the recipe's of that name.
+    Q_INVOKABLE bool removePart(int id, const QString &name);
+    Q_INVOKABLE bool renamePart(int id, const QString &name, const QString &to);
+    // One more for the selected object, as it looks itself, chosen and worn by
+    // the faces selected in edit mode; and the chosen one worn by those.
+    Q_INVOKABLE void addMaterialPart();
+    Q_INVOKABLE void paintSelectedFaces();
     Q_INVOKABLE void setMaterial(const QList<int> &ids, const QString &field, double value);
     Q_INVOKABLE void setMaterialColor(const QList<int> &ids, const QString &field, const QColor &color);
     Q_INVOKABLE void setShading(const QList<int> &ids, const QString &shading);
@@ -673,6 +662,14 @@ public:
     Q_INVOKABLE void setRecipeNumber(int id, int index, const QString &input, double number);
     Q_INVOKABLE bool setRecipeObject(int id, int index, const QString &input, int other);
     Q_INVOKABLE void setRecipeShows(int id, int index, const QString &node);
+    // A recipe as a board of nodes, and a change to it: see recipegraph.h. The
+    // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
+    // "removeInput", "node", ...}, and what comes back has "trouble", in English as
+    // everything about a recipe is, and the "name" of what was changed.
+    Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
+    Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
+    Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
+    QVariantList recipeNodeKinds() const;
     // The recipe of this name that an object of the scene wears, or null.
     std::shared_ptr<const Recipe> recipeNamed(const QString &name) const;
     Q_INVOKABLE void removeModifier(int id, int index);
@@ -928,6 +925,9 @@ public:
     // Changes the fields given ("exposure", "view", "whiteBalance"), numbers
     // clamped to their range, as a step.
     Q_INVOKABLE void setPictureView(const QVariantMap &changes);
+    double shutter() const { return m_render.shutter; }
+    // Clamped to its range, as a step.
+    Q_INVOKABLE void setShutter(double share);
     // The colour that the view turns into this one.
     Q_INVOKABLE QColor beforeView(const QColor &color) const { return m_render.view.before(color); }
     // The environment: setEnvironment() changes the fields given (kind,
@@ -1237,6 +1237,13 @@ private:
     void record(const Snapshot &before);
     void finishDrag();
     void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);
+    // The material chosen in the panel, and whose it is.
+    QString m_part;
+    int m_partOf = -1;
+    // Whether a change to these objects is one to that material.
+    bool changesPart(const QList<int> &ids) const;
+    void addPartsTo(QVariantMap *map, const SceneObject &object) const;
+    void addMaterialTo(QVariantMap *map, const SurfaceMaterial &material) const;
     void applyMaterial(const QList<int> &ids, const QString &field, const QVariant &value, bool preview);
     bool editTextures(const QList<int> &ids, const std::function<bool(SceneTexture &)> &edit);
     void setNotice(int droppedFaces, const QString &file);

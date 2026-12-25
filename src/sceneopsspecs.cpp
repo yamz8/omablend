@@ -232,6 +232,22 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"attribute\", \"object\": \"Box\", \"name\": \"paint\", \"on\": \"face\", \"type\": \"color\", "
                       "\"faces\": \"top\", \"value\": [1, 0, 0, 1]}"};
 
+        QVector<Field> paint{
+            objectField(), objectsField(),
+            {"material", Type::PartOrNull, 0, 0, "required: its name on the object, made if there is none and starting plain; one a recipe brings is taken over"},
+            {"faces", Type::Faces, 0, 0, "which wear it, taken from what they wore; without it only the material changes"},
+        };
+        for (const Field &field : lookFields())
+            if (paintLooks().contains(field.name))
+                paint << field;
+        paint += {{"rename", Type::Text, 0, 0, "its new name"},
+                  {"remove", Type::True, 0, 0, "remove it: its faces go back to the object's own"}};
+        ops << OpSpec{"paint",
+                      "Give some of an object's faces a material of their own: a chair's legs, a window's pane. The object's own colour and "
+                      "material, which set changes, are on the rest. How it is shaded stays the whole object's, and these have no keys.",
+                      paint,
+                      "{\"op\": \"paint\", \"object\": \"Table\", \"material\": \"Top\", \"faces\": \"top\", \"texture\": {\"image\": \"builtin:wood\"}}"};
+
         ops << OpSpec{"unwrap",
                       "Lay a mesh out flat for a texture, as its \"uv\": parted along edges marked in the flag attribute \"seam\", "
                       "and where its faces turn away from one another.",
@@ -401,6 +417,8 @@ const QVector<OpSpec> &specs() {
                         "filmic lets highlights roll off to white, as a new scene has it; standard ends at white, as an old one does"},
                        {"whiteBalance", Type::Number, PictureView::coolest, PictureView::warmest,
                         "the temperature in kelvin of the light that comes out white, 6500 (default) for daylight, 3200 for lamplight"},
+                       {"shutter", Type::Number, 0, RenderSettings::maxShutter,
+                        "motion blur, in traced renders: the share of a frame the shutter is open, around its middle; default 0 (none), 0.5 as on film"},
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
@@ -448,7 +466,7 @@ namespace sceneops {
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
 
 QStringList channelNames() {
-    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active"};
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
 }
 
 QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
@@ -465,6 +483,7 @@ QString typeText(const Field &field) {
     case Type::RefOrNull: return "index or name, or null";
     case Type::Group: return "a collection's name";
     case Type::GroupOrNull: return "a collection's name, or null";
+    case Type::PartOrNull: return "a name, or null for the object's own";
     case Type::Vec3: return field.max > field.min ? "[x, y, z], each " + rangeText(field) : "[x, y, z]";
     case Type::Scale: return "number or [x, y, z]";
     case Type::Number: return rangeText(field);
@@ -475,7 +494,7 @@ QString typeText(const Field &field) {
     case Type::Color: return "\"#rrggbb\" or [r, g, b] 0 to 1";
     case Type::Kind: return kindNames().join("|");
     case Type::Shading: return "auto|flat|smooth";
-    case Type::Channel: return channelNames().join("|");
+    case Type::Channel: return channelNames().join("|") + "|number.<name>";
     case Type::Ease: return easeNames().join("|");
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
     case Type::Target: return "[x, y, z], index, name or {\"collection\": name}";
@@ -522,6 +541,11 @@ QString textureHelp() {
 
 // The fields of set (and add) that change a channel a key can drive, and
 // the channel each one drives.
+const QStringList &paintLooks() {
+    static const QStringList list = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "texture"} + layerFields();
+    return list;
+}
+
 const QHash<QString, Channel> &channelFields() {
     static const QHash<QString, Channel> map{
         {"position", Channel::Position}, {"move", Channel::Position},       {"restOn", Channel::Position},

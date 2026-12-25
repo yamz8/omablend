@@ -144,15 +144,21 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
     // scene to load its meshes; Qt Quick 3D draws a whole frame at once,
     // shadows and all. After, two for the frame just shown to be drawn.
     const int wanted = w.frames + (starting ? 3 : 2);
+    // Several renders at once, as agents run them, can keep each other
+    // waiting for the graphics card far longer than one takes.
+    constexpr int patience = 120000;
+    const QString late = "No frame was drawn within two minutes; the computer may be busy with other renders.";
     const auto drawsInSoftware = [&] {
         return w.window.rendererInterface() && software(w.window.rendererInterface()->graphicsApi());
     };
     w.window.update();
-    if (!waitFor([&] { return w.frames >= wanted || drawsInSoftware() || w.failed; }, 20000) || w.failed) {
+    if (!waitFor([&] { return w.frames >= wanted || drawsInSoftware() || w.failed; }, patience) || w.failed) {
         if (w.failed) {
             *detail = w.error;
             return fail(SceneError::RenderNeedsGpu);
         }
+        if (!drawsInSoftware())
+            *detail = late;
         return fail(drawsInSoftware() ? SceneError::RenderNeedsGpu : SceneError::RenderFailed);
     }
     if (drawsInSoftware())
@@ -182,7 +188,9 @@ QImage OffscreenRenderer::draw(const QSize &size, const QVariantMap &properties,
     bool ready = false;
     if (grab)
         QObject::connect(grab.data(), &QQuickItemGrabResult::ready, &w.window, [&] { ready = true; });
-    if (!grab || !waitFor([&] { return ready; }, 20000) || grab->image().isNull())
+    if (grab && !waitFor([&] { return ready; }, patience))
+        *detail = late;
+    if (!grab || !ready || grab->image().isNull())
         return fail(SceneError::RenderFailed);
     return grab->image();
 }

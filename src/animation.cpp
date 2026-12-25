@@ -53,10 +53,10 @@ QVector<Key>::const_iterator keyAtOrAfter(const QVector<Key> &keys, int frame) {
     return std::lower_bound(keys.cbegin(), keys.cend(), frame, [](const Key &k, int f) { return k.frame < f; });
 }
 
-// The index of the track for a channel, or -1.
-qsizetype trackIndex(const QVector<Track> &tracks, Channel channel) {
+// The index of the track for a channel or a number, or -1.
+qsizetype trackIndex(const QVector<Track> &tracks, const Keyed &channel) {
     for (qsizetype i = 0; i < tracks.size(); ++i)
-        if (tracks[i].channel == channel)
+        if (tracks[i].channel == channel.channel && tracks[i].number == channel.number)
             return i;
     return -1;
 }
@@ -81,19 +81,24 @@ bool putKey(Track *track, const Key &key) {
     return true;
 }
 
+bool comesBefore(const Track &track, const Keyed &channel) {
+    return track.channel != channel.channel ? track.channel < channel.channel : track.number < channel.number;
+}
+
 void dropEmptyTracks(QVector<Track> *tracks) {
     tracks->removeIf([](const Track &t) { return t.keys.isEmpty(); });
 }
 
-// The track for a channel, made empty in channel order if there is none.
-Track *trackToWrite(QVector<Track> *tracks, Channel channel) {
+// The track for a channel, made empty in channel order if there is none, the
+// numbers last and by name.
+Track *trackToWrite(QVector<Track> *tracks, const Keyed &channel) {
     const qsizetype found = trackIndex(*tracks, channel);
     if (found >= 0)
         return &(*tracks)[found];
     qsizetype at = 0;
-    while (at < tracks->size() && int((*tracks)[at].channel) < int(channel))
+    while (at < tracks->size() && comesBefore((*tracks)[at], channel))
         ++at;
-    tracks->insert(at, Track{channel, {}});
+    tracks->insert(at, Track{channel.channel, {}, channel.number});
     return &(*tracks)[at];
 }
 
@@ -243,6 +248,19 @@ bool channelFromName(const QString &name, Channel *channel) {
     return false;
 }
 
+QString keyedName(const Keyed &keyed) {
+    return keyed.channel == Channel::Number ? "number." + keyed.number : channelName(keyed.channel);
+}
+
+bool keyedFromName(const QString &name, Keyed *keyed) {
+    keyed->number.clear();
+    if (!name.startsWith("number."))
+        return channelFromName(name, &keyed->channel);
+    keyed->channel = Channel::Number;
+    keyed->number = name.mid(7);
+    return !keyed->number.isEmpty();
+}
+
 QString easeName(Ease ease) {
     for (const EaseEntry &entry : easeEntries)
         if (entry.ease == ease)
@@ -299,6 +317,7 @@ bool channelFits(Channel channel, bool hasMesh, bool isLight, bool isCamera) {
     case Channel::Active:
         return isCamera;
     case Channel::Along:
+    case Channel::Number:
         return true;
     }
     return false;
@@ -391,6 +410,9 @@ QVector3D channelValue(const Pose &pose, Channel channel) {
         return {1, 0, 0};
     case Channel::Along:
         return {pose.along, 0, 0};
+    // A number isn't of the pose: a RigScope has it.
+    case Channel::Number:
+        return {};
     }
     return {};
 }
@@ -439,6 +461,7 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value) {
         pose->visible = value.x() >= 0.5f;
         break;
     case Channel::Active:
+    case Channel::Number:
         break;
     case Channel::Along:
         pose->along = value.x();
@@ -446,7 +469,7 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value) {
     }
 }
 
-bool setKey(QVector<Track> *tracks, Channel channel, int frame, const QVector3D &value, Ease ease) {
+bool setKey(QVector<Track> *tracks, const Keyed &channel, int frame, const QVector3D &value, Ease ease) {
     if (!frameInRange(frame) || !finite(value))
         return false;
     const qsizetype found = trackIndex(*tracks, channel);
@@ -455,10 +478,10 @@ bool setKey(QVector<Track> *tracks, Channel channel, int frame, const QVector3D 
         if (track.keys.size() >= maxKeysPerTrack && keyIndex(track, frame) < 0)
             return false;
     }
-    return putKey(trackToWrite(tracks, channel), Key{frame, normalized(channel, value), ease});
+    return putKey(trackToWrite(tracks, channel), Key{frame, normalized(channel.channel, value), ease});
 }
 
-bool removeKey(QVector<Track> *tracks, Channel channel, int frame) {
+bool removeKey(QVector<Track> *tracks, const Keyed &channel, int frame) {
     const qsizetype found = trackIndex(*tracks, channel);
     if (found < 0)
         return false;
@@ -470,8 +493,8 @@ bool removeKey(QVector<Track> *tracks, Channel channel, int frame) {
     return true;
 }
 
-bool dropTrack(QVector<Track> *tracks, Channel channel) {
-    return tracks->removeIf([channel](const Track &track) { return track.channel == channel; }) > 0;
+bool dropTrack(QVector<Track> *tracks, const Keyed &channel) {
+    return tracks->removeIf([&channel](const Track &track) { return track.of() == channel; }) > 0;
 }
 
 bool removeKeysAt(QVector<Track> *tracks, int frame) {
@@ -503,7 +526,7 @@ bool setEase(QVector<Track> *tracks, int frame, Ease ease) {
     return changed;
 }
 
-Ease easeFor(const QVector<Track> &tracks, Channel channel, int frame) {
+Ease easeFor(const QVector<Track> &tracks, const Keyed &channel, int frame) {
     const Track *track = trackFor(tracks, channel);
     if (!track || track->keys.isEmpty())
         return Ease::Smooth;
@@ -514,12 +537,12 @@ Ease easeFor(const QVector<Track> &tracks, Channel channel, int frame) {
     return beside.ease == Ease::Through ? Ease::Through : Ease::Smooth;
 }
 
-bool hasKey(const QVector<Track> &tracks, Channel channel, int frame) {
+bool hasKey(const QVector<Track> &tracks, const Keyed &channel, int frame) {
     const Track *track = trackFor(tracks, channel);
     return track && keyIndex(*track, frame) >= 0;
 }
 
-const Track *trackFor(const QVector<Track> &tracks, Channel channel) {
+const Track *trackFor(const QVector<Track> &tracks, const Keyed &channel) {
     const qsizetype found = trackIndex(tracks, channel);
     return found >= 0 ? &tracks[found] : nullptr;
 }

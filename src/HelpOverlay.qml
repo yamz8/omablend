@@ -86,6 +86,7 @@ Popup {
                 { keys: "Alt+H", action: qsTr("Show every object") },
                 { keys: "M", action: qsTr("Put the selection in a collection") },
                 { keys: "K", action: qsTr("Have the scene keep something as it is") },
+                { keys: "N", action: qsTr("The nodes of its recipe") },
                 { keys: "V", action: qsTr("Compare the scene's variants and take from them") },
                 { keys: "B", action: qsTr("See the scene as it was before an agent's change, or after") },
                 { keys: "Shift+B", action: qsTr("Dismiss an agent's change") },

@@ -69,6 +69,10 @@
 // rotation out of range, makes the file fail to open; an image that is
 // missing or can't be read doesn't, as the scene draws without it.
 //
+// An object may have more materials than its own, "parts", worn by the faces
+// its mesh says (see materialparts.h). An older Omablend opens it with every
+// face in the object's own.
+//
 // Lights and cameras are objects too, of kind "sun", "point", "spot", "area"
 // or "camera", with no mesh, a scale of [1, 1, 1], and their colour the
 // light's. A light may say how it shines, and a camera how wide it sees and
@@ -91,11 +95,12 @@
 //   "render": {"width": 1280, "height": 720, "background": "#202020",
 //              "transparent": true,
 //              "exposure": 1, "view": "filmic", "whiteBalance": 3200,
-//              "studioKey": "auto"}
+//              "shutter": 0.5, "studioKey": "auto"}
 //
 // "exposure", "view" and "whiteBalance" are how the light becomes a picture
-// (see pictureview.h), and "studioKey" whether the studio's key light shines
-// (see environment.h). A file that leaves them out is drawn as it always
+// (see pictureview.h), "shutter" how much of a frame, 0 to 1, a traced render
+// smears what moves over (see pathmotion.h), and "studioKey" whether the
+// studio's key light shines (see environment.h). A file that leaves them out is drawn as it always
 // was; a new scene is made with "filmic" and "auto", so its file says so.
 //
 // These needed no new version either: a file without them opens as before,

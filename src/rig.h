@@ -21,7 +21,8 @@ struct SceneObject;
 // Its own formulas and those of everything under it, by parent, may use them,
 // the nearest of a name counting. So a sofa is its frame with the numbers, and
 // cushions, legs and throw as its children, and a copy of it has a width of its
-// own. A number may be a formula itself, "width / seats"; of its own name in
+// own. A number can have keys like any channel, as "number.width", and all that is
+// made of it moves. It may be a formula itself, "width / seats"; of its own name in
 // that, the one further up is meant.
 //
 // A formula drives one number of an object: "position.x", "scale.y",
@@ -135,6 +136,8 @@ struct RigNode {
     // The path, where it is a curve.
     std::shared_ptr<const RigPath> measured;
     bool looksBack = false; // A camera or a light, which faces along -Z.
+    // The keys its numbers may have, or null for them as they are at rest.
+    const QVector<Track> *tracks = nullptr;
 };
 
 // The numbers known to a row, looked up from it upward.
@@ -182,12 +185,20 @@ bool hasRigs(const QVector<SceneObject> &objects);
 // Puts every object where its rig has it at rest, its children going along, and
 // says which rows changed. Inputs of recipes that are formulas are set too.
 QVector<int> settleRigs(QVector<SceneObject> *objects);
-// The same inputs at a frame, for objects already posed.
+// The same inputs at a frame, for objects already posed, with what their numbers
+// are then and how far along they are.
 void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, double frame);
 
 // Has them go without a path or one to keep behind that is gone, standing where
 // they are, and says which did.
 QVector<int> dropLostPaths(QVector<SceneObject> *objects);
+// Whether the object can have keys on it: a channel of its kind, or a number of
+// its own that is no formula.
+bool canKey(const SceneObject &object, const Keyed &channel);
+// What a number of its own is at a frame, by its keys if it has any.
+double numberAt(const SceneObject &object, const QString &name, double frame);
+// Takes away the keys of numbers the object doesn't have.
+bool dropLostNumberKeys(SceneObject *object);
 // Those that copies name instead of the originals, by lasting id.
 void exchangePaths(Rig *rig, const QHash<QString, QString> &keys);
 

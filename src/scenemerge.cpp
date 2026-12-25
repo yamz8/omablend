@@ -98,16 +98,17 @@ struct Shape {
 struct Surface {
     QColor color;
     SurfaceMaterial material;
-    bool operator==(const Surface &o) const { return color == o.color && material == o.material; }
+    QVector<MaterialPart> parts;
+    bool operator==(const Surface &o) const { return color == o.color && material == o.material && parts == o.parts; }
 };
 Shape shapeOf(const SceneObject &object) { return {object.kind, object.mesh}; }
-Surface surfaceOf(const SceneObject &object) { return {object.color, object.material}; }
+Surface surfaceOf(const SceneObject &object) { return {object.color, object.material, object.parts}; }
 
 QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVector<Track> &mine, const QVector<Track> &theirs) {
     // Channel by channel, one without a track counting as an empty one.
     const auto of = [](const QVector<Track> &tracks, const Track &like) {
         for (const Track &track : tracks)
-            if (track.channel == like.channel)
+            if (track.of() == like.of())
                 return track;
         Track none = like;
         none.keys.clear();
@@ -116,7 +117,7 @@ QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVe
     QVector<Track> merged;
     QVector<Track> all = mine;
     for (const Track &track : theirs)
-        if (std::none_of(mine.cbegin(), mine.cend(), [&](const Track &one) { return one.channel == track.channel; }))
+        if (std::none_of(mine.cbegin(), mine.cend(), [&](const Track &one) { return one.of() == track.of(); }))
             all << track;
     for (const Track &track : std::as_const(all))
         if (const Track one = merger.pick(of(base, track), of(mine, track), of(theirs, track), "animation"); !one.keys.isEmpty())
@@ -176,6 +177,7 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.mesh = shape.mesh;
     o.color = merger.pick(b.color, m.color, t.color, "color");
     o.material = merger.pick(b.material, m.material, t.material, "material");
+    o.parts = merger.pick(b.parts, m.parts, t.parts, "parts");
     o.visible = merger.pick(b.visible, m.visible, t.visible, "visible");
     o.strength = merger.pick(b.strength, m.strength, t.strength, "strength");
     o.spotAngle = merger.pick(b.spotAngle, m.spotAngle, t.spotAngle, "angle");
@@ -187,6 +189,8 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.collection = merger.pick(b.collection, m.collection, t.collection, "collection");
     o.modifiers = merger.pick(b.modifiers, m.modifiers, t.modifiers, "modifiers");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);
+    // One side may have taken away a number the other gave keys.
+    dropLostNumberKeys(&o);
     o.extra = merger.pick(b.extra, m.extra, t.extra, "notes");
     merged.parent = merger.pick(base.parent, mine.parent, theirs.parent, "parent");
     // Who shares with whom is no question to put to anyone: what each looks
@@ -325,6 +329,7 @@ void mergeSettings(Merger &merger, const SceneState &base, const SceneState &min
     r.view.exposure = merger.pick(b.view.exposure, m.view.exposure, t.view.exposure, "exposure");
     r.view.filmic = merger.pick(b.view.filmic, m.view.filmic, t.view.filmic, "view");
     r.view.whiteBalance = merger.pick(b.view.whiteBalance, m.view.whiteBalance, t.view.whiteBalance, "whiteBalance");
+    r.shutter = merger.pick(b.shutter, m.shutter, t.shutter, "shutter");
     r.environment = merger.pick(b.environment, m.environment, t.environment, "environment");
     const Timing &tb = base.timing, &tm = mine.timing, &tt = theirs.timing;
     const auto range = merger.pick(std::pair(tb.first, tb.last), std::pair(tm.first, tm.last), std::pair(tt.first, tt.last), "frames");
@@ -447,7 +452,7 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
     settleShared<Shape>(&merged, order, shapes, fixed, &Entry::mesh, &SceneObject::meshId, shapeOf,
                         [](SceneObject *object, const Shape &shape) { object->kind = shape.kind, object->mesh = shape.mesh; });
     settleShared<Surface>(&merged, order, surfaces, fixed, &Entry::material, &SceneObject::materialId, surfaceOf,
-                          [](SceneObject *object, const Surface &surface) { object->color = surface.color, object->material = surface.material; });
+                          [](SceneObject *object, const Surface &surface) { object->color = surface.color, object->material = surface.material, object->parts = surface.parts; });
 
     // A parent that is gone is none, and one that would lead back to its
     // child, as when each side hung one of two on the other, is mine's.

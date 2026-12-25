@@ -136,6 +136,32 @@ glass (`transmission` 1) shows none of the three. None can be keyed.
 Only objects with a mesh have a material: on a light or a camera these fields
 make the file fail to check.
 
+#### Several materials on one object
+
+A table's top and its legs, a window's frame and its pane: give the faces a
+material by name with the operation `paint`, rather than making an object of
+each.
+
+```json
+[{"op": "paint", "object": "Table", "material": "Top", "faces": "top", "texture": {"image": "builtin:wood"}},
+ {"op": "paint", "object": "Table", "material": "Top", "roughness": 0.3},
+ {"op": "paint", "object": "Table", "material": null, "faces": [7, 8]}]
+```
+
+The first makes "Top" and has faces wear it, the second changes it, and the
+third gives two faces back to the object's own material, which `set` changes.
+`rename` and `remove` do as they say. `faces` are the object's own, before its
+modifiers, which carry the materials along. Faces are smoothed across the
+seam. `shading` is the whole object's, and only its own material can be keyed.
+`describe` lists an object's `materials` with how many faces wear each, once
+it has any but its own.
+
+In the file they stand with the material as `"parts": [{"name": "Top",
+"color": "#aa5522", "roughness": 0.3}]`, and the mesh says which faces wear
+them in the `whole` attribute `material` on `face`: 1 for the first, 2 for the
+second, 0 for the object's own. Give a `mesh` that attribute and `paint` the
+names in that order to make a shape with its materials at once.
+
 An object with a mesh may carry a `"texture"`, an image on its surface:
 
 ```json
@@ -228,7 +254,8 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
 - `uv`, a `vector2` on corners, is where a texture lies: U along the image,
   V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
   laid by its shape, as above; remove it to go back to that. glTF and OBJ
-  bring it in and take it out. Omablend draws by no other attribute yet:
+  bring it in and take it out. `material` says which of the object's
+  materials a face wears. Omablend draws by no other attribute yet:
   the rest are kept for you to read, and go along in a USD file, where a
   `number` on edges named `crease`, 0 to 1, is USD's own crease.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
@@ -315,9 +342,14 @@ to a mesh worked out in a script.
   lie on, the curve a fence follows. Move or reshape that one, and the shape
   follows. It stays visible; hide it with `"visible": false` if it is only a
   guide.
-- One object has one material. To give parts of a recipe their own, have two
-  objects wear it with the same inputs and set `shows` to another node on
-  each: `"shows": "case"` and `"shows": "books"`.
+- A recipe can name `materials` and paint its parts with them (a node
+  `paint`): the window's panes are in its `Glass`, the bookcase's books in its
+  `Books`, a staircase's rail in its `Rail`, and the rest in the object's own.
+  `{"op": "paint", "object": "Stairs", "material": "Rail", "color": "#b08d57"}`
+  changes one on that object alone.
+- To place or hide a part by itself, have two objects wear the recipe with the
+  same inputs and set `shows` to another node on each: `"shows": "case"` and
+  `"shows": "books"`.
 - A recipe written whole in an operation belongs to the scene by its name.
   Another object wears it by that name, and the `recipe` operation changes it
   for all of them at once.
@@ -358,6 +390,10 @@ at its top, and have formulas place and size its parts. Then "make the sofa
   say there, or its rest: `"value + 0.05 * sin(frame * 15)"`) and `along` (see
   below). Functions are those of recipes; angles are in degrees.
 - A recipe's number can be one too: `"inputs": {"steps": "round(height / 0.18)"}`.
+- A number can have keys, on the channel `number.` and its name, and then all
+  that is made of it moves, a recipe's shape as well: `{"op": "key", "object":
+  "Curtain rail", "channel": "number.open", "keys": [{"frame": 1, "value": 0},
+  {"frame": 60, "value": 1}]}`. One that is a formula can't.
 - What a formula sets can't be set by hand: the refusal names the formula.
   `null` takes a formula or a number away, and the object stays where it is.
 
@@ -647,6 +683,31 @@ settled. `look` never blurs. `focus` and `blur` can be keyed like `fov`, for
 a focus pull: `{"op": "key", "object": "Camera", "channel": "focus", "keys":
 [{"frame": 1, "value": 2.5}, {"frame": 48, "value": 9}]}`.
 
+#### Motion blur
+
+`{"op": "scene", "shutter": 0.5}` has a traced render smear what moves, as a
+camera does. `shutter` is the share of a frame it is open, 0 (the default, no
+blur) to 1, half of it before the frame and half after; 0.5 is what film uses.
+Set it for a scene with animation that is to be rendered with `--traced`:
+
+- Things that move, turn, change size, go with a parent, a formula or a path are
+  all blurred along the way they really go, a wheel round its arc. So are lamps
+  and what glows, with their light, and a camera that moves, turns, zooms or
+  changes focus, together with its depth of field.
+- What jumps isn't smeared: at `constant` keys, `visible` keys and cuts between
+  cameras the frame has only what is there from that frame on.
+- Colours, materials, a light's strength, and shapes that change (a Boolean
+  whose cutter moves, a recipe with a formula) are those of the frame itself.
+  An image that repeats is stretched with a thing that grows meanwhile.
+- **Only `--traced` shows it.** A plain render draws a still and says so in its
+  `warnings`; the window's traced view shows stills too. `look` never blurs.
+- It takes more samples to be as clean where much is smeared: give `--samples
+  256` or more. With `--passes`, light, albedo and normal are blurred; `depth`,
+  `position` and the ids are those of the frame itself, which the smear reaches
+  beyond.
+- A very bright glowing thing leaves a paler streak than on film, as no path
+  counts for more than a few times white.
+
 ### Animation
 
 Objects can be animated with keyframes. The scene's frame range and speed
@@ -673,7 +734,8 @@ key per frame:
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
   mesh; `strength` on a light; `fov`, `focus`, `blur` and `active` on a
-  camera.
+  camera; `along` on what follows a path; and `number.width` and the like on
+  an object with numbers of its own.
 - `active` cuts between cameras: a key on it (its value is always `true`)
   has the scene looked through that camera from its frame until another
   camera has one. Before the first cut it is the scene's own active camera.
@@ -770,7 +832,9 @@ You may write or edit the file directly. Then:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
      colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
-     `Ke`. Normals follow each object's shading. `--json` reports the
+     `Ke`. An object of several materials is one group with a `usemtl` before
+     each run of faces, a part's material named after the part ("Legs", or
+     "Legs_2" where that is taken). Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
    - `.glb` writes binary glTF 2.0 in one file: a node per object under its
      parent's, with its position, rotation and scale (one with children has its
@@ -778,12 +842,14 @@ You may write or edit the file directly. Then:
      and one whose size is animated or that is hidden for a while passes its
      children on to the parent above, told in `leftOut`), triangles with normals as
      each object's shading has them, and a material per distinct colour and
-     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2), with its metallic, roughness and emissive factors (a glow over
+     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2, and a
+     part's after the part), with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
      use their glTF extensions; glTF has none for subsurface yet, so it is
      kept in the material's `extras`, which only Omablend reads. A texture's
      images are embedded, with the coordinates they are drawn by. Y up, metres,
-     as the scene is.
+     as the scene is. An object of several materials is one mesh with a
+     primitive for each, so it is one object in the next program too.
      Cameras go along, and lights but area lights as `KHR_lights_punctual`
      (`lights` and `cameras` in `--json` count them). Their strength suits viewers where a
      brightness of 1 is white, as three.js; lamps fade by the square of the
@@ -810,7 +876,9 @@ You may write or edit the file directly. Then:
      anew; `displayName` and `userProperties:omablend:name` and `:id` hold the
      name and id as they are. A mesh several objects share is written once and
      referred to. Attributes on points, faces and corners are primvars (`uv`
-     is `st`). A material is a `UsdPreviewSurface` with its colour, metallic,
+     is `st`). An object of several materials is one mesh with a `GeomSubset`
+     bound to each (`Part_0` is the object's own, `Part_1` its first part), and
+     `st` has every face as its own material's texture lies. A material is a `UsdPreviewSurface` with its colour, metallic,
      roughness, glow, ior and clear coat; `transmission` becomes a lower
      opacity. A hidden object is there, invisible, and doesn't hide its
      children. An object with children has its scale on its mesh, not on its
@@ -827,7 +895,8 @@ You may write or edit the file directly. Then:
      far off, so in a scene of small things turn them down there.
      `userProperties:omablend:strength` holds the strength as it was.
      Every key goes along too, a sample per frame where something changes: place,
-     turn, scale, visibility, colour, material, light and camera settings.
+     turn, scale, visibility, colour, material, light and camera settings. Keys
+     on colour and material are the object's own, not its parts'.
      Blender's import reads those of objects and cameras but not of lights,
      materials or visibility, keeps its own frame rate, and makes a USD sun
      four times too bright: divide its strength by 4 there. The environment
@@ -851,7 +920,8 @@ and says `Indoors:`), preview with `--traced --seconds 5 --size 640x360`, and fi
 with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
 times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
-exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
+exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
+and `"shutter"` in that when the scene has motion blur.
 
 **What is that in the picture?** Add `--passes` to a traced render and it
 writes `out.exr` beside `out.png`; then ask by pixel, from the top left:
@@ -918,10 +988,10 @@ An image that can't be read is left out of an export: stderr says which, and
 `--json` lists them as `missingImages`.
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
-glTF into a new scene: an object for each mesh (one for each material, where a
-mesh has several), its perspective cameras and its lights (those of a `.glb`
+glTF into a new scene: an object for each mesh, its perspective cameras and its lights (those of a `.glb`
 of Omablend's own with their strength, shadows, focus and blur as they were).
-Its materials bring
+A mesh of several materials is one object: the first is its own, and the others
+are its `parts`, named as in the file, 64 at most. Materials bring
 their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
@@ -942,7 +1012,8 @@ by an object's own axes.
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
 named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it, with its texture coordinates as the `uv`
+when the `.mtl` is beside it, with a part for each further material its faces
+use, and with its texture coordinates as the `uv`
 attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
@@ -1061,6 +1132,8 @@ positions in scene units, Y up; angles in degrees):
   3 left, 4 top, 5 bottom).
 - `attribute`: a named value on a mesh's points, edges, faces or corners
   (see "Attributes" above).
+- `paint`: gives some faces a material of their own by its name, or changes,
+  renames or removes one (see "Several materials on one object").
 - `unwrap`: lays the mesh out flat as its
   `uv` (see "Attributes"), so any shape takes a texture without stretching.
   The result's `unwrapped` gives `islands`, `coverage` (how much of the image
@@ -1122,8 +1195,8 @@ positions in scene units, Y up; angles in degrees):
 - `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:
   all of them, keeping one frame's pose.
 - `scene`: the render's size and background, `exposure`, `view` and
-  `whiteBalance` (see "The picture"; none can be keyed), the `camera` renders come from, the
-  frame range, and the whole `environment`.
+  `whiteBalance` (see "The picture") and `shutter` (see "Motion blur"; none can be
+  keyed), the `camera` renders come from, the frame range, and the whole `environment`.
 
 Values go in exactly as given. A channel that has keys needs `"frame": n`,
 which sets a key there, or `"rest": true`, which changes the value under the
@@ -1167,12 +1240,21 @@ Run it after every change and read it before rendering:
   "0.015 short of Seat above" on a leg means the leg is short. Within 0.005
   counts as touching, or within a fiftieth of an object's longest side when
   that is less, so a scene built in metres is judged as closely.
+- "rests on" holds on a slope too: a box flush on a tilted board, a ball on a
+  ramp. A side within 10 degrees of upright carries nothing, so what hangs on
+  or leans against a wall reads "floats 1.5 above the floor, touching Wall":
+  that is right when the wall is meant to hold it. How far it floats is how
+  far it would fall before any of its underside met something.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
   (touching is fine). They are measured on the meshes' own triangles, so a vase
   in a bowl rests on the bowl's inside and a post through a ring touches
   nothing. Two pieces of over 1.5 million triangles together are measured by
   their convex hulls instead, which fill a hollow; that is said where it
   happens (`byHull`).
+- With over 50,000 pairs that overlap, or that touch, each object keeps only
+  its few deepest and the text says how many aren't listed
+  (`overlapsLeftOut`, `touchingLeftOut` and an object's `restsOnLeftOut` in
+  the JSON). Objects in exactly the same place share one warning.
 - "not drawn: only shapes Wall" marks an object that a boolean modifier cuts
   or joins with (`onlyShapes` in the JSON). It still has a place and can be
   moved. A boolean that does nothing is a warning, with why, and so is a recipe

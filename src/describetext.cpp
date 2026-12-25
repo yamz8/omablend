@@ -1,5 +1,6 @@
 #include "describeparts.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QStringList>
 #include <algorithm>
@@ -89,6 +90,8 @@ QStringList stageText(const QJsonObject &d) {
         lines << QString("picture %1, exposure %2 stops, white balance %3 K")
                      .arg(picture.value("view").toString(), num(picture.value("exposure").toDouble()),
                           num(picture.value("whiteBalance").toDouble()));
+    if (const double shutter = d.value("picture").toObject().value("shutter").toDouble(); shutter > 0)
+        lines << QString("shutter open for %1 of a frame: traced renders blur what moves").arg(num(shutter));
     const QJsonObject environment = d.value("environment").toObject();
     if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
         || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
@@ -124,6 +127,17 @@ QStringList stageText(const QJsonObject &d) {
     return lines;
 }
 
+// What is said when there were too many pairs to tell them all.
+QStringList leftOutText(const QJsonObject &d) {
+    const QJsonObject relations = d.value("relations").toObject();
+    QStringList lines;
+    for (const auto &[key, what] : {std::pair("overlapsLeftOut", "overlap"), std::pair("touchingLeftOut", "touch")})
+        if (const int count = relations.value(QLatin1String(key)).toInt())
+            lines << QString("%1 more pairs %2 and aren't listed: each object keeps the first of its own%3.")
+                         .arg(count).arg(what, key[0] == 'o' ? ", the deepest first" : "");
+    return lines;
+}
+
 } // namespace describing
 
 QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accepted) {
@@ -133,6 +147,24 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
     };
     QStringList lines{headText(d)};
     const QJsonArray objects = d.value("objects").toArray();
+    // What each meets, as what floats over the ground may hang on a wall.
+    QHash<int, QStringList> touched, entered;
+    for (const auto &[kind, met] : {std::pair("touching", &touched), std::pair("overlaps", &entered)}) {
+        for (const QJsonValue &value : d.value("relations").toObject().value(QLatin1String(kind)).toArray()) {
+            const QJsonValue a = value.toObject().value("a"), b = value.toObject().value("b");
+            (*met)[a.toObject().value("index").toInt()] << refText(b);
+            (*met)[b.toObject().value("index").toInt()] << refText(a);
+        }
+    }
+    const auto alsoMeets = [&](int row) {
+        QString said;
+        for (const auto &[word, met] : {std::pair("touching", &touched), std::pair("overlapping", &entered)}) {
+            const QStringList names = met->value(row);
+            if (!names.isEmpty())
+                said += QString(", %1 %2").arg(word, names.mid(0, 3).join(", ")) + (names.size() > 3 ? QString(" and %1 more").arg(names.size() - 3) : QString());
+        }
+        return said;
+    };
     for (const QJsonValue &value : objects) {
         const QJsonObject o = value.toObject();
         QString line = QString("%1  %2  %3").arg(o.value("index").toInt()).arg(o.value("name").toString(), o.value("kind").toString());
@@ -151,7 +183,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             if (o.value("onFloor").toBool())
                 support << "on the floor";
             if (!rests.isEmpty())
-                support << "rests on " + refsText(rests);
+                support << "rests on " + refsText(rests)
+                        + (o.contains("restsOnLeftOut") ? QString(" and %1 more").arg(o.value("restsOnLeftOut").toInt()) : QString());
             if (support.isEmpty()) {
                 const QJsonObject below = o.value("below").toObject();
                 const double gap = below.value("gap").toDouble();
@@ -159,7 +192,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                 if (isQuiet(gap > 0 ? "floats" : "sunk", o.value("index").toInt(), below.value("object")))
                     line += "  accepted as it is";
                 else if (gap > 0)
-                    line += QString("  floats %1 above %2").arg(gapText(gap), what);
+                    line += QString("  floats %1 above %2").arg(gapText(gap), what) + alsoMeets(o.value("index").toInt());
                 else
                     line += QString("  sunk %1 into %2").arg(gapText(-gap), what);
             } else {
@@ -254,6 +287,14 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
         const QString texture = textureText(o.value("material").toObject().value("texture"));
         if (!texture.isEmpty())
             detail << texture;
+        QStringList worn;
+        for (const QJsonValue &one : o.value("materials").toArray()) {
+            const QString images = textureText(one["texture"]);
+            worn << QString("%1 on %2 face%3%4").arg(one["name"].isNull() ? "its own" : '"' + one["name"].toString() + "\" " + one["color"].toString())
+                        .arg(one["faces"].toInt()).arg(one["faces"].toInt() == 1 ? "" : "s", images.isEmpty() ? QString() : " (" + images + ")");
+        }
+        if (!worn.isEmpty())
+            detail << "materials " + worn.join(", ");
         if (o.contains("curve")) {
             const QJsonObject curve = o.value("curve").toObject();
             detail << QString("%1curve through %2 points, %3 long, %4")
@@ -329,7 +370,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || o.contains("onlyShapes") || o.contains("curve")))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve")))
             lines << "   " + detail.join("  ");
     }
 
@@ -350,6 +391,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             lines << QString("touch    %1 and %2").arg(refText(o.value("a")), refText(o.value("b")));
         }
     }
+    lines << leftOutText(d);
     const auto byHull = [](const QJsonArray &pairs) {
         return std::count_if(pairs.begin(), pairs.end(), [](const QJsonValue &pair) { return pair.toObject().contains("byHull"); });
     };

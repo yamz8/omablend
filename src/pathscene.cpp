@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "depthoffield.h"
+#include "materialparts.h"
 #include "modifiers.h"
 #include "picking.h"
 #include "textureexport.h"
@@ -19,7 +20,7 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
         if (!object.visible)
             continue;
         if (object.isLight()) {
-            copy.lamps << Lamp{object.kind, object.color, object.position, object.rotation, object.strength, object.spotAngle, object.castsShadow, object.panel};
+            copy.lamps << Lamp{object.kind, object.color, object.position, object.rotation, object.strength, object.spotAngle, object.castsShadow, object.panel, int(row), {}};
             continue;
         }
         if (!object.hasMesh())
@@ -29,14 +30,22 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
         if (body.mesh.isEmpty())
             continue;
         body.shading = drawnShading(object);
-        if (const SceneTexture &texture = object.material.texture; texture.isSet())
-            body.mapping = textureMapping(object.kind, object.scale, texture);
         body.place = objectTransform(object);
-        body.color = object.color;
-        body.material = object.material;
         body.row = int(row);
         body.name = object.name, body.key = object.key, body.materialId = object.materialId;
-        copy.bodies << body;
+        const WornMaterials worn = wornMaterials(object);
+        body.partCount = worn.ofFaces.isEmpty() ? 0 : int(shownParts(object).size());
+        for (const WornMaterial &one : worn.list) {
+            body.color = one.color;
+            body.material = one.material;
+            body.part = worn.ofFaces.isEmpty() ? -1 : one.part;
+            body.partName = one.name;
+            body.mapping.reset();
+            if (one.material.texture.isSet())
+                body.mapping = textureMapping(object.kind, object.scale, one.material.texture);
+            body.materialId = one.part == 0 || object.materialId.isEmpty() ? object.materialId : object.materialId + '/' + one.name;
+            copy.bodies << body;
+        }
     }
     return copy;
 }
@@ -45,17 +54,17 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
     return environment == other.environment && studioKey == other.studioKey
         && std::equal(lamps.cbegin(), lamps.cend(), other.lamps.cbegin(), other.lamps.cend(), [](const Lamp &a, const Lamp &b) {
                return a.kind == b.kind && a.color == b.color && a.position == b.position && a.rotation == b.rotation && a.strength == b.strength
-                   && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel;
+                   && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel && a.during == b.during;
            })
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
-                   && a.mapping == b.mapping && a.mesh == b.mesh;
+                   && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh;
            });
 }
 
 Eye Eye::of(const SceneObject &camera, const QVector<SceneObject> &shown) {
     return {camera.position, QQuaternion::fromEulerAngles(camera.rotation), camera.fieldOfView, camera.blur,
-            camera.blur > 0 ? float(focusOf(shown, camera)) : 0, {0, 0, 1, 1}};
+            camera.blur > 0 ? float(focusOf(shown, camera)) : 0, {0, 0, 1, 1}, {}};
 }
 
 } // namespace PathTrace

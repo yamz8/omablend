@@ -25,7 +25,7 @@ QJsonArray tracksToJson(const QVector<Track> &tracks) {
                                                                      : QJsonValue(shortest(key.value.x()));
             keys << QJsonObject{{"frame", key.frame}, {"value", value}, {"ease", easeName(key.ease)}};
         }
-        list << QJsonObject{{"channel", channelName(track.channel)}, {"keys", keys}};
+        list << QJsonObject{{"channel", keyedName(track.of())}, {"keys", keys}};
     }
     return list;
 }
@@ -62,6 +62,7 @@ void channelRange(Channel channel, float *low, float *high) {
         *low = 0, *high = maxBlur;
         break;
     case Channel::Along:
+    case Channel::Number:
         *low = float(-maxAlong), *high = float(maxAlong);
         break;
     default:
@@ -127,15 +128,18 @@ bool tracksFromJson(const QJsonValue &value, const SceneObject &object, const QS
             return bad("channel");
         Track track;
         const QString name = entry.value("channel").toString();
-        if (!channelFromName(name, &track.channel)) {
+        Keyed keyed;
+        if (!keyedFromName(name, &keyed)) {
             *error = {SceneError::UnknownChannel, {number, place, name}};
             return false;
         }
-        if (!channelFits(track.channel, object.hasMesh(), object.isLight(), object.isCamera())) {
+        track.channel = keyed.channel;
+        track.number = keyed.number;
+        if ((keyed.channel == Channel::Number && !object.rig.numbers.contains(keyed.number)) || !channelFits(track.channel, object.hasMesh(), object.isLight(), object.isCamera())) {
             *error = {SceneError::UnfitChannel, {number, object.kind, name}};
             return false;
         }
-        if (trackFor(read, track.channel)) {
+        if (trackFor(read, keyed)) {
             *error = {SceneError::DuplicateChannel, {number, name}};
             return false;
         }
@@ -184,7 +188,7 @@ bool tracksFromJson(const QJsonValue &value, const SceneObject &object, const QS
     }
     // Kept in channel order, as editing keeps them, so a file with its
     // tracks in another order reads as the same scene.
-    std::stable_sort(read.begin(), read.end(), [](const Track &a, const Track &b) { return a.channel < b.channel; });
+    std::stable_sort(read.begin(), read.end(), [](const Track &a, const Track &b) { return a.channel != b.channel ? a.channel < b.channel : a.number < b.number; });
     *tracks = read;
     return true;
 }

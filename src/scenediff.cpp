@@ -156,7 +156,7 @@ QJsonObject trackChanges(const Track &before, const Track &after) {
     std::sort(rest.begin(), rest.end());
     for (int frame : std::as_const(rest))
         added << frame;
-    QJsonObject json{{"channel", channelName(after.keys.isEmpty() ? before.channel : after.channel)}};
+    QJsonObject json{{"channel", keyedName(after.keys.isEmpty() ? before.of() : after.of())}};
     for (const auto &[name, list] : {qMakePair(QString("moved"), moved), qMakePair(QString("added"), added), qMakePair(QString("removed"), removed),
                                      qMakePair(QString("changed"), changed)})
         if (!list.isEmpty())
@@ -166,9 +166,16 @@ QJsonObject trackChanges(const Track &before, const Track &after) {
 
 QJsonArray animationChanges(const QVector<Track> &before, const QVector<Track> &after) {
     QJsonArray channels;
-    for (int c = int(Channel::Position); c <= int(Channel::Along); ++c) {
-        const Track none{Channel(c), {}};
-        const Track *a = trackFor(before, Channel(c)), *b = trackFor(after, Channel(c));
+    QVector<Keyed> all;
+    for (int c = int(Channel::Position); c <= int(Channel::Along); ++c)
+        all << Channel(c);
+    for (const QVector<Track> *tracks : {&before, &after})
+        for (const Track &track : *tracks)
+            if (track.channel == Channel::Number && !all.contains(track.of()))
+                all << track.of();
+    for (const Keyed &one : std::as_const(all)) {
+        const Track none{one.channel, {}, one.number};
+        const Track *a = trackFor(before, one), *b = trackFor(after, one);
         if ((a || b) && !(a && b && *a == *b))
             channels << trackChanges(a ? *a : none, b ? *b : none);
     }
@@ -207,6 +214,16 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
     // Whatever else a material holds, as its texture.
     if (!(m == n) && !c.how.contains("changed the material of"))
         c.note("changed the texture of");
+    for (const MaterialPart &part : b.parts)
+        if (const int was = partNamed(a.parts, part.name); was < 0)
+            c.note("gave a material \"" + part.name + "\" to");
+        else if (a.parts[was] != part)
+            c.note("changed the material \"" + part.name + "\" of");
+    for (const MaterialPart &part : a.parts)
+        if (partNamed(b.parts, part.name) < 0)
+            c.note("took the material \"" + part.name + "\" from");
+    if (a.parts != b.parts && a.parts.size() == b.parts.size() && c.how.isEmpty())
+        c.note("reordered the materials of");
     if (a.visible != b.visible)
         c.field(b.visible ? "showed" : "hid", "visible", a.visible, b.visible);
     c.number("changed the light of", "strength", a.strength, b.strength);
@@ -514,6 +531,7 @@ QJsonObject diffScenes(const SceneState &before, const SceneState &after, bool m
     setting("exposure", before.render.view.exposure, after.render.view.exposure);
     setting("view", viewName(before.render.view.filmic), viewName(after.render.view.filmic));
     setting("whiteBalance", before.render.view.whiteBalance, after.render.view.whiteBalance);
+    setting("shutter", before.render.shutter, after.render.shutter);
     if (!(before.render.environment == after.render.environment))
         scene.insert("environment", QJsonObject{{"from", before.render.environment.kind}, {"to", after.render.environment.kind}});
     setting("first", before.timing.first, after.timing.first);

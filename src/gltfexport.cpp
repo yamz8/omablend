@@ -88,13 +88,16 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
     bool glass = false;
     QJsonArray layerExtensions;
     // Objects with the same geometry share its accessors, and those with the
-    // same material too share the whole mesh.
+    // same materials too share the whole mesh. A geometry goes by its number in
+    // `like`, and a piece of one, cut out for one of several materials, by
+    // its part as well; the object's own material has the faces no part is on,
+    // so its piece goes by all of them.
     struct Geometry {
         int positions = -1, normals = -1, texcoords = -1, indices = -1, vertices = 0, triangles = 0;
     };
     LikeMeshes like;
-    QVector<Geometry> geometries;
-    QHash<QPair<int, int>, int> meshOf;
+    QHash<QVector<int>, Geometry> geometries;
+    QHash<QVector<QPair<int, int>>, int> meshOf; // By the number of each primitive's positions, and its material.
 
     // A buffer view over what was just appended to the buffer.
     // An image's view has no target.
@@ -146,6 +149,137 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
         return index;
     };
 
+    // Writes a surface, or gives one with no indices for one with no triangles.
+    auto write = [&](const Mesh &mesh) {
+        Geometry made;
+        if (mesh.indices.isEmpty())
+            return made;
+        const int vertexCount = int(mesh.positions.size());
+        qsizetype from = bin.size();
+        QVector3D low = mesh.positions.first(), high = low;
+        for (const QVector3D &p : mesh.positions) {
+            append(&bin, p.x());
+            append(&bin, p.y());
+            append(&bin, p.z());
+            low = QVector3D(std::min(low.x(), p.x()), std::min(low.y(), p.y()), std::min(low.z(), p.z()));
+            high = QVector3D(std::max(high.x(), p.x()), std::max(high.y(), p.y()), std::max(high.z(), p.z()));
+        }
+        accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
+                                 {"count", vertexCount}, {"type", "VEC3"},
+                                 {"min", toArray(low)}, {"max", toArray(high)}};
+        const int positions = int(accessors.size() - 1);
+
+        // glTF wants unit normals; a face with no area has none, so it
+        // gets one that points up rather than a zero.
+        from = bin.size();
+        for (QVector3D n : mesh.normals) {
+            n = n.lengthSquared() > 1e-12f ? n.normalized() : QVector3D(0, 1, 0);
+            append(&bin, n.x());
+            append(&bin, n.y());
+            append(&bin, n.z());
+        }
+        accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
+                                 {"count", vertexCount}, {"type", "VEC3"}};
+        const int normals = int(accessors.size() - 1);
+
+        // glTF's V runs down the image, the window's up it. Tangents are
+        // left to the viewer, which works them out from these as glTF
+        // asks (MikkTSpace), in its own convention.
+        int texcoords = -1;
+        if (!mesh.texcoords.isEmpty()) {
+            from = bin.size();
+            for (const QVector2D &uv : mesh.texcoords) {
+                append(&bin, uv.x());
+                append(&bin, 1 - uv.y());
+            }
+            accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
+                                     {"count", vertexCount}, {"type", "VEC2"}};
+            texcoords = int(accessors.size() - 1);
+        }
+
+        from = bin.size();
+        for (quint32 index : mesh.indices)
+            append(&bin, index);
+        accessors << QJsonObject{{"bufferView", view(from, ElementArrayBuffer)}, {"componentType", UnsignedInt},
+                                 {"count", int(mesh.indices.size())}, {"type", "SCALAR"}};
+        const int indices = int(accessors.size() - 1);
+        made = {positions, normals, texcoords, indices, vertexCount, int(mesh.indices.size() / 3)};
+        return made;
+    };
+
+    // The number of the material for a surface, whose colour image is written
+    // by now. laid is whether there are coordinates to lay images by.
+    auto materialFor = [&](const WornMaterial &one, bool laid, int colorTexture) {
+        const QColor color = one.color.toRgb();
+        const SurfaceMaterial &surface = one.material;
+        const SceneTexture &texture = surface.texture;
+        const bool once = liesOnce(texture.fit);
+        const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false, once) : -1;
+        const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true, once) : -1;
+        const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
+            + QString(" %1 %2 ").arg(surface.transmission).arg(surface.ior) + layersText(surface.layers)
+            + (laid ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString())
+            // A part's isn't shared with what looks the same by another name.
+            + (one.part > 0 ? " part " + one.name : QString());
+        auto found = materialOf.constFind(key);
+        if (found == materialOf.constEnd()) {
+            // As the viewport draws it, with both sides drawn, so an open
+            // mesh doesn't vanish from behind.
+            const QJsonArray linearColor{linear(color.redF()), linear(color.greenF()), linear(color.blueF())};
+            QJsonObject material{{"name", color.name(color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
+                                 {"pbrMetallicRoughness",
+                                  QJsonObject{{"baseColorFactor", QJsonArray{linearColor[0], linearColor[1],
+                                                                             linearColor[2], color.alphaF()}},
+                                              {"metallicFactor", shortest(surface.metallic)},
+                                              {"roughnessFactor", shortest(surface.roughness)}}},
+                                 {"doubleSided", true}};
+            if (color.alpha() < 255)
+                material.insert("alphaMode", "BLEND");
+            if (laid) {
+                QJsonObject pbr = material.value("pbrMetallicRoughness").toObject();
+                if (colorTexture >= 0)
+                    pbr.insert("baseColorTexture", QJsonObject{{"index", colorTexture}});
+                if (roughnessTexture >= 0)
+                    pbr.insert("metallicRoughnessTexture", QJsonObject{{"index", roughnessTexture}});
+                material.insert("pbrMetallicRoughness", pbr);
+                if (normalTexture >= 0)
+                    material.insert("normalTexture", QJsonObject{{"index", normalTexture}});
+            }
+            // The object glows in its own colour. glTF holds the factor
+            // to 1, so a stronger glow keeps the colour there and says
+            // how much stronger with the emissive strength extension.
+            if (surface.emission > 0) {
+                const double factor = std::min(double(surface.emission), 1.0);
+                material.insert("emissiveFactor", QJsonArray{linearColor[0].toDouble() * factor,
+                                                             linearColor[1].toDouble() * factor,
+                                                             linearColor[2].toDouble() * factor});
+                // It glows with its image, where it has one.
+                if (laid && colorTexture >= 0)
+                    material.insert("emissiveTexture", QJsonObject{{"index", colorTexture}});
+                if (surface.emission > 1) {
+                    material.insert("extensions",
+                                    QJsonObject{{"KHR_materials_emissive_strength",
+                                                 QJsonObject{{"emissiveStrength", shortest(surface.emission)}}}});
+                    emissiveStrength = true;
+                }
+            }
+            // Glass, as the transmission and ior extensions have it.
+            if (surface.transmission > 0) {
+                QJsonObject extensions = material.value("extensions").toObject();
+                extensions.insert("KHR_materials_transmission", QJsonObject{{"transmissionFactor", shortest(surface.transmission)}});
+                extensions.insert("KHR_materials_ior", QJsonObject{{"ior", shortest(surface.ior)}});
+                material.insert("extensions", extensions);
+                glass = true;
+            }
+            addGltfLayers(&material, surface.layers, &layerExtensions);
+            if (one.part > 0)
+                markGltfPart(&material, one.name);
+            materials << material;
+            found = materialOf.insert(key, int(materials.size() - 1));
+        }
+        return *found;
+    };
+
     for (const SceneObject &object : objects) {
         // Qt's quaternion is scalar first; glTF's puts it last.
         const QQuaternion rotation = QQuaternion::fromEulerAngles(object.rotation).normalized();
@@ -171,157 +305,66 @@ Gltf gltfOf(const QVector<SceneObject> &objects, float aspect) {
 
         // A mirroring scale needs nothing here: glTF has the viewer wind a
         // node's triangles the other way when its transform mirrors them.
-        // A textured object's coordinates are the window's (see
-        // texcoords.h), made at its own scale.
-        const SceneTexture &texture = object.material.texture;
-        const bool once = liesOnce(texture.fit);
-        const int colorTexture = texture.isSet() ? textureFor(texture.image, false, once) : -1;
         // A mesh's own coordinates go along whether or not it has a texture,
         // for the next program to use, and as they are when it has none.
         const PolyMesh shape = evaluatedMesh(object);
-        std::optional<TextureMapping> mapping;
-        if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false, once) >= 0
-                                                                     || textureFor(texture.roughnessMap(), true, once) >= 0)))
-            mapping = textureMapping(object.kind, object.scale, texture);
-        const int kind = like.numberOf(shape, drawnShading(object), mapping);
-        if (kind == geometries.size()) {
-            geometries << Geometry();
-            const Mesh mesh = mapping ? triangulateTextured(shape, drawnShading(object), *mapping) : triangulate(shape, drawnShading(object));
-            if (!mesh.indices.isEmpty()) {
-                const int vertexCount = int(mesh.positions.size());
-                qsizetype from = bin.size();
-                QVector3D low = mesh.positions.first(), high = low;
-                for (const QVector3D &p : mesh.positions) {
-                    append(&bin, p.x());
-                    append(&bin, p.y());
-                    append(&bin, p.z());
-                    low = QVector3D(std::min(low.x(), p.x()), std::min(low.y(), p.y()), std::min(low.z(), p.z()));
-                    high = QVector3D(std::max(high.x(), p.x()), std::max(high.y(), p.y()), std::max(high.z(), p.z()));
-                }
-                accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
-                                         {"count", vertexCount}, {"type", "VEC3"},
-                                         {"min", toArray(low)}, {"max", toArray(high)}};
-                const int positions = int(accessors.size() - 1);
-
-                // glTF wants unit normals; a face with no area has none, so it
-                // gets one that points up rather than a zero.
-                from = bin.size();
-                for (QVector3D n : mesh.normals) {
-                    n = n.lengthSquared() > 1e-12f ? n.normalized() : QVector3D(0, 1, 0);
-                    append(&bin, n.x());
-                    append(&bin, n.y());
-                    append(&bin, n.z());
-                }
-                accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
-                                         {"count", vertexCount}, {"type", "VEC3"}};
-                const int normals = int(accessors.size() - 1);
-
-                // glTF's V runs down the image, the window's up it. Tangents are
-                // left to the viewer, which works them out from these as glTF
-                // asks (MikkTSpace), in its own convention.
-                int texcoords = -1;
-                if (!mesh.texcoords.isEmpty()) {
-                    from = bin.size();
-                    for (const QVector2D &uv : mesh.texcoords) {
-                        append(&bin, uv.x());
-                        append(&bin, 1 - uv.y());
-                    }
-                    accessors << QJsonObject{{"bufferView", view(from, ArrayBuffer)}, {"componentType", Float},
-                                             {"count", vertexCount}, {"type", "VEC2"}};
-                    texcoords = int(accessors.size() - 1);
-                }
-
-                from = bin.size();
-                for (quint32 index : mesh.indices)
-                    append(&bin, index);
-                accessors << QJsonObject{{"bufferView", view(from, ElementArrayBuffer)}, {"componentType", UnsignedInt},
-                                         {"count", int(mesh.indices.size())}, {"type", "SCALAR"}};
-                const int indices = int(accessors.size() - 1);
-                geometries.last() = {positions, normals, texcoords, indices, vertexCount, int(mesh.indices.size() / 3)};
+        const WornMaterials worn = wornMaterials(object);
+        // One primitive for each material, all of one mesh, so that it is one
+        // object in the next program too.
+        QHash<int, Mesh> whole;
+        QVector<QPair<int, int>> key;
+        QJsonArray primitives;
+        for (const WornMaterial &one : worn.list) {
+            const SurfaceMaterial &surface = one.material;
+            // A textured surface's coordinates are the window's (see
+            // texcoords.h), made at the object's own scale.
+            const SceneTexture &texture = surface.texture;
+            const bool once = liesOnce(texture.fit);
+            const int colorTexture = texture.isSet() ? textureFor(texture.image, false, once) : -1;
+            std::optional<TextureMapping> mapping;
+            if (colorTexture >= 0 || ownTextureCoordinates(shape) || (texture.isSet() && (textureFor(texture.normalMap(), false, once) >= 0
+                                                                         || textureFor(texture.roughnessMap(), true, once) >= 0)))
+                mapping = textureMapping(object.kind, object.scale, texture);
+            const int kind = like.numberOf(shape, drawnShading(object), mapping);
+            QVector<int> piece{kind};
+            if (worn.list.size() > 1) {
+                piece << one.part;
+                if (one.part == 0)
+                    for (const WornMaterial &other : worn.list)
+                        piece << other.part;
             }
+            auto geometry = geometries.constFind(piece);
+            if (geometry == geometries.constEnd()) {
+                // Each piece is cut from the whole surface, laid as this
+                // material's texture lies: its normals then run on across the
+                // seam, and the coordinates are its own.
+                auto surfaceOf = whole.constFind(kind);
+                if (surfaceOf == whole.constEnd())
+                    surfaceOf = whole.insert(kind, mapping ? triangulateTextured(shape, drawnShading(object), *mapping)
+                                                           : triangulate(shape, drawnShading(object)));
+                geometry = geometries.insert(piece, write(trianglesOfPart(*surfaceOf, worn.ofFaces, one.part)));
+            }
+            if (geometry->indices < 0)
+                continue;
+            const int material = materialFor(one, geometry->texcoords >= 0, colorTexture);
+            QJsonObject attributes{{"POSITION", geometry->positions}, {"NORMAL", geometry->normals}};
+            if (geometry->texcoords >= 0)
+                attributes.insert("TEXCOORD_0", geometry->texcoords);
+            primitives << QJsonObject{{"attributes", attributes},
+                                      {"indices", geometry->indices},
+                                      {"material", material},
+                                      {"mode", Triangles}};
+            key << QPair<int, int>(geometry->positions, material);
+            counted.vertices += geometry->vertices;
+            counted.triangles += geometry->triangles;
         }
-        if (const Geometry &geometry = geometries[kind]; geometry.indices >= 0) {
-            const int texcoords = geometry.texcoords;
-            const QColor color = object.color.toRgb();
-            const SurfaceMaterial &surface = object.material;
-            const int normalTexture = texture.isSet() ? textureFor(texture.normalMap(), false, once) : -1;
-            const int roughnessTexture = texture.isSet() ? textureFor(texture.roughnessMap(), true, once) : -1;
-            const QString key = QString("%1 %2 %3 %4").arg(color.rgba()).arg(surface.metallic).arg(surface.roughness).arg(surface.emission)
-                + QString(" %1 %2 ").arg(surface.transmission).arg(surface.ior) + layersText(surface.layers)
-                + (texcoords >= 0 ? QString(" %1 %2 %3").arg(colorTexture).arg(normalTexture).arg(roughnessTexture) : QString());
-            auto found = materialOf.constFind(key);
-            if (found == materialOf.constEnd()) {
-                // As the viewport draws it, with both sides drawn, so an open
-                // mesh doesn't vanish from behind.
-                const QJsonArray linearColor{linear(color.redF()), linear(color.greenF()), linear(color.blueF())};
-                QJsonObject material{{"name", color.name(color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
-                                     {"pbrMetallicRoughness",
-                                      QJsonObject{{"baseColorFactor", QJsonArray{linearColor[0], linearColor[1],
-                                                                                 linearColor[2], color.alphaF()}},
-                                                  {"metallicFactor", shortest(surface.metallic)},
-                                                  {"roughnessFactor", shortest(surface.roughness)}}},
-                                     {"doubleSided", true}};
-                if (color.alpha() < 255)
-                    material.insert("alphaMode", "BLEND");
-                if (texcoords >= 0) {
-                    QJsonObject pbr = material.value("pbrMetallicRoughness").toObject();
-                    if (colorTexture >= 0)
-                        pbr.insert("baseColorTexture", QJsonObject{{"index", colorTexture}});
-                    if (roughnessTexture >= 0)
-                        pbr.insert("metallicRoughnessTexture", QJsonObject{{"index", roughnessTexture}});
-                    material.insert("pbrMetallicRoughness", pbr);
-                    if (normalTexture >= 0)
-                        material.insert("normalTexture", QJsonObject{{"index", normalTexture}});
-                }
-                // The object glows in its own colour. glTF holds the factor
-                // to 1, so a stronger glow keeps the colour there and says
-                // how much stronger with the emissive strength extension.
-                if (surface.emission > 0) {
-                    const double factor = std::min(double(surface.emission), 1.0);
-                    material.insert("emissiveFactor", QJsonArray{linearColor[0].toDouble() * factor,
-                                                                 linearColor[1].toDouble() * factor,
-                                                                 linearColor[2].toDouble() * factor});
-                    // It glows with its image, where it has one.
-                    if (texcoords >= 0 && colorTexture >= 0)
-                        material.insert("emissiveTexture", QJsonObject{{"index", colorTexture}});
-                    if (surface.emission > 1) {
-                        material.insert("extensions",
-                                        QJsonObject{{"KHR_materials_emissive_strength",
-                                                     QJsonObject{{"emissiveStrength", shortest(surface.emission)}}}});
-                        emissiveStrength = true;
-                    }
-                }
-                // Glass, as the transmission and ior extensions have it.
-                if (surface.transmission > 0) {
-                    QJsonObject extensions = material.value("extensions").toObject();
-                    extensions.insert("KHR_materials_transmission", QJsonObject{{"transmissionFactor", shortest(surface.transmission)}});
-                    extensions.insert("KHR_materials_ior", QJsonObject{{"ior", shortest(surface.ior)}});
-                    material.insert("extensions", extensions);
-                    glass = true;
-                }
-                addGltfLayers(&material, surface.layers, &layerExtensions);
-                materials << material;
-                found = materialOf.insert(key, int(materials.size() - 1));
-            }
-
-            const auto made = meshOf.constFind({kind, *found});
+        if (!primitives.isEmpty()) {
+            auto made = meshOf.constFind(key);
             if (made == meshOf.constEnd()) {
-                QJsonObject attributes{{"POSITION", geometry.positions}, {"NORMAL", geometry.normals}};
-                if (texcoords >= 0)
-                    attributes.insert("TEXCOORD_0", texcoords);
-                meshes << QJsonObject{{"name", object.name},
-                                      {"primitives", QJsonArray{QJsonObject{
-                                                         {"attributes", attributes},
-                                                         {"indices", geometry.indices},
-                                                         {"material", *found},
-                                                         {"mode", Triangles}}}}};
-                meshOf.insert({kind, *found}, int(meshes.size() - 1));
-                node.insert("mesh", int(meshes.size() - 1));
-            } else {
-                node.insert("mesh", *made);
+                meshes << QJsonObject{{"name", object.name}, {"primitives", primitives}};
+                made = meshOf.insert(key, int(meshes.size() - 1));
             }
-            counted.vertices += geometry.vertices;
-            counted.triangles += geometry.triangles;
+            node.insert("mesh", *made);
         }
         roots << int(nodes.size());
         nodes << node;

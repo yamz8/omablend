@@ -14,6 +14,7 @@ namespace backendparts {
 inline const QList<int> shownRoles{Backend::PositionRole, Backend::RotationRole, Backend::ScaleRole,
                             Backend::ColorRole,    Backend::VisibleRole,  Backend::MetallicRole,
                             Backend::RoughnessRole, Backend::EmissionRole, Backend::StrengthRole,
+                            Backend::PartsRole,
                             Backend::FieldOfViewRole, Backend::OutlinedRole, Backend::ActiveCameraRole};
 
 bool sameShown(const SceneObject &a, const SceneObject &b);
@@ -25,6 +26,13 @@ bool keyOrRest(SceneObject *object, Channel channel, int frame, const QVector3D 
                const std::function<void()> &rest);
 
 QVector3D colorValue(const QColor &color);
+
+// The object's own part of this name, to be changed. One that only a recipe
+// brings is taken over as the recipe has it, and one there is none of yet
+// starts plain.
+MaterialPart partToEdit(const SceneObject &object, const QString &name);
+// Has the object hold it: its number, from 1, or 0 when there is no room.
+int putPart(SceneObject *object, MaterialPart part);
 
 void takeMaterial(SceneObject *object, const SceneObject &from);
 

@@ -33,6 +33,10 @@ class MeshGeometry : public QQuick3DGeometry {
     Q_PROPERTY(QVariant mesh READ mesh WRITE setMesh NOTIFY meshChanged)
     Q_PROPERTY(QString shading READ shading WRITE setShading NOTIFY shadingChanged)
     Q_PROPERTY(QVariantMap texture READ texture WRITE setTexture NOTIFY textureChanged)
+    // Only the faces that wear this material of partCount (see
+    // materialparts.h), 0 for the object's own; -1, the default, for all.
+    Q_PROPERTY(int part READ part WRITE setPart NOTIFY partChanged)
+    Q_PROPERTY(int partCount READ partCount WRITE setPartCount NOTIFY partChanged)
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
     // For a view it is dragged in: a very large mesh is drawn by blocks, a
     // geometry for each part of it, so that a change sends the graphics card
@@ -50,6 +54,10 @@ public:
     void setShading(const QString &shading);
     QVariantMap texture() const { return m_texture; }
     void setTexture(const QVariantMap &texture);
+    int part() const { return m_part; }
+    void setPart(int part);
+    int partCount() const { return m_partCount; }
+    void setPartCount(int count);
     QString kind() const { return m_kind; }
     void setKind(const QString &kind);
     QVector3D objectScale() const { return m_scale; }
@@ -66,6 +74,7 @@ signals:
     void shadingChanged();
     void textureChanged();
     void kindChanged();
+    void partChanged();
     void objectScaleChanged();
     void inBlocksChanged();
     void blocksChanged();
@@ -97,6 +106,7 @@ private:
     Shading m_shading = Shading::Auto;
     QVariantMap m_texture;
     QString m_kind;
+    int m_part = -1, m_partCount = 0;
     QVector3D m_scale{1, 1, 1};
     bool m_built = false;
     // Made once a large mesh starts to change shape.

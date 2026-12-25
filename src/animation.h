@@ -17,7 +17,7 @@
 // and the camera with the latest one is the one looked through until another
 // has one (cameraAt() in shownscene.h), so it is no part of a pose. Along is how far
 // something has come along the path it follows (see rig.h).
-enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active, Along };
+enum class Channel { Position, Rotation, Scale, Color, Metallic, Roughness, Emission, Strength, FieldOfView, Focus, Blur, Visible, Active, Along, Number };
 
 // How the value travels from a key to the next one: a key's ease is about
 // what comes after it, and the last key's is about nothing.
@@ -49,11 +49,24 @@ struct Key {
     bool operator!=(const Key &other) const { return !(*this == other); }
 };
 
+// What a track is about: a channel, of which an object has at most one track
+// each, or one of the object's own numbers (see rig.h), each a track of its own.
+// A channel alone is taken wherever one of these is asked for.
+struct Keyed {
+    Channel channel = Channel::Position;
+    QString number;
+    Keyed(Channel which = Channel::Position, const QString &name = {}) : channel(which), number(name) {}
+    bool operator==(const Keyed &other) const { return channel == other.channel && number == other.number; }
+    bool operator!=(const Keyed &other) const { return !(*this == other); }
+};
+
 // Keys are kept sorted by frame, one per frame.
 struct Track {
     Channel channel = Channel::Position;
     QVector<Key> keys;
-    bool operator==(const Track &other) const { return channel == other.channel && keys == other.keys; }
+    QString number; // The number's name, for Channel::Number alone.
+    Keyed of() const { return {channel, number}; }
+    bool operator==(const Track &other) const { return channel == other.channel && number == other.number && keys == other.keys; }
     bool operator!=(const Track &other) const { return !(*this == other); }
 };
 
@@ -97,6 +110,10 @@ struct Pose {
 // "linear", "smooth", "through", "easeIn", "easeOut", "overshoot", "bounce".
 QString channelName(Channel channel);
 bool channelFromName(const QString &name, Channel *channel);
+// The same with the numbers among them: "number.width". Whether an object has
+// one of that name is for the caller to see.
+QString keyedName(const Keyed &keyed);
+bool keyedFromName(const QString &name, Keyed *keyed);
 QString easeName(Ease ease);
 bool easeFromName(const QString &name, Ease *ease);
 // Every ease's name, in the order they are offered.
@@ -130,10 +147,10 @@ void setChannelValue(Pose *pose, Channel channel, const QVector3D &value);
 // x >= 0.5 and 0 otherwise, and Active always 1. A track holds at most maxKeysPerTrack keys: a
 // new key past that is refused, replacing one is not, and a copy that would
 // overfill any track changes nothing at all.
-bool setKey(QVector<Track> *tracks, Channel channel, int frame, const QVector3D &value, Ease ease = Ease::Smooth);
-bool removeKey(QVector<Track> *tracks, Channel channel, int frame);
+bool setKey(QVector<Track> *tracks, const Keyed &channel, int frame, const QVector3D &value, Ease ease = Ease::Smooth);
+bool removeKey(QVector<Track> *tracks, const Keyed &channel, int frame);
 bool removeKeysAt(QVector<Track> *tracks, int frame);
-bool dropTrack(QVector<Track> *tracks, Channel channel);
+bool dropTrack(QVector<Track> *tracks, const Keyed &channel);
 // Moves every key at `from` to `to`, replacing keys already there.
 bool moveKeys(QVector<Track> *tracks, int from, int to);
 // Copies every key at `from` to `to`, replacing keys already there.
@@ -142,9 +159,9 @@ bool setEase(QVector<Track> *tracks, int frame, Ease ease);
 // The ease a key set at the frame has when none is asked for: that of the key
 // there, or Through where the move it lands in is one, which it would
 // otherwise bring to a stop, or Smooth.
-Ease easeFor(const QVector<Track> &tracks, Channel channel, int frame);
-bool hasKey(const QVector<Track> &tracks, Channel channel, int frame);
-const Track *trackFor(const QVector<Track> &tracks, Channel channel);
+Ease easeFor(const QVector<Track> &tracks, const Keyed &channel, int frame);
+bool hasKey(const QVector<Track> &tracks, const Keyed &channel, int frame);
+const Track *trackFor(const QVector<Track> &tracks, const Keyed &channel);
 // Every frame that has a key on any track, ascending, each once.
 QVector<int> keyFrames(const QVector<Track> &tracks);
 // The nearest key frame strictly after or before `frame`, or -1.

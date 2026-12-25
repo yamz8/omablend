@@ -22,6 +22,7 @@
 #include "leftout.h"
 #include "lightlevel.h"
 #include "likemeshes.h"
+#include "materialparts.h"
 #include "meshedit.h"
 #include "scenefiletext.h"
 #include "shownscene.h"
@@ -138,7 +139,10 @@ private:
         QVector<int> children;
         QByteArray name;
         int shape = -1; // Its mesh's number in m_shapes.
-        int material = -1; // Its place in m_materials.
+        // The materials some face of it wears (see materialparts.h), and the
+        // place in m_materials of each.
+        WornMaterials worn;
+        QVector<int> materials;
     };
     // What the file calls a material's images, empty for none.
     struct Maps {
@@ -150,20 +154,30 @@ private:
         int row; // The first that has it.
         QByteArray name;
         Maps maps;
+        WornMaterial look;
     };
     struct Shape {
         PolyMesh mesh;
         Shading shading;
-        std::optional<TextureMapping> mapping; // For a texture, if it has one.
+        // For the texture of each of its materials, if it has one.
+        QVector<std::optional<TextureMapping>> mappings;
+        // Those materials by their parts, and the part of each face; that is
+        // empty when there is only one.
+        QVector<int> parts, ofFaces;
         int users = 0;
         QByteArray name; // Of the class, when it has several users.
+
+        bool isLaid() const {
+            return std::any_of(mappings.cbegin(), mappings.cend(), [](const auto &mapping) { return mapping.has_value(); });
+        }
     };
 
     void arrange();
     void pose();
     void nameShapes();
     QString imageNamed(const QString &path);
-    std::optional<TextureMapping> mappingOf(const SceneObject &object, const PolyMesh &mesh, const Maps &maps) const;
+    int materialOf(int row, const WornMaterial &look, QHash<QString, QVector<int>> *known, QSet<QString> *taken);
+    std::optional<TextureMapping> mappingOf(const SceneObject &object, const PolyMesh &mesh, const Material &material) const;
     void line(int depth, QByteArrayView text);
     void open(int depth, QByteArrayView prim, const QList<QByteArray> &metadata = {});
     // A value, as a field has it.
@@ -179,6 +193,9 @@ private:
     // Both, for one that is worked out from the pose of the object in a row.
     template <typename Of>
     void varying(int depth, QByteArrayView field, int row, const Of &of);
+    // For a material: a part's never changes, as keys are on the object's own.
+    template <typename Of>
+    void varying(int depth, QByteArrayView field, const Material &material, const Of &of);
     template <typename Entry>
     void list(int depth, QByteArrayView name, qsizetype count, const Entry &entry, const QList<QByteArray> &metadata = {});
 
@@ -191,7 +208,8 @@ private:
     void light(int depth, int row);
     void camera(int depth, int row);
     float lampRadius() const;
-    void shape(int depth, const Shape &shape);
+    void shape(int depth, const Shape &shape, const Node *node = nullptr);
+    void subsets(int depth, const Shape &shape, const Node *node);
     void normals(int depth, const Shape &shape);
     void coordinates(int depth, const Shape &shape);
     void attribute(int depth, const PolyMesh &mesh, const Attribute &attribute, QSet<QString> *taken);
@@ -297,6 +315,20 @@ void Writer::varying(int depth, QByteArrayView field, int row, const Of &of) {
     samples(depth, field, rest, shown.size(), [&](qsizetype i) { return of(shown[i]); });
 }
 
+template <typename Of>
+void Writer::varying(int depth, QByteArrayView field, const Material &material, const Of &of) {
+    if (material.look.part == 0) {
+        varying(depth, field, material.row, of);
+        return;
+    }
+    Pose pose;
+    pose.color = material.look.color;
+    pose.metallic = material.look.material.metallic;
+    pose.roughness = material.look.material.roughness;
+    pose.emission = material.look.material.emission;
+    value(depth, field, of(pose));
+}
+
 template <typename Entry>
 void Writer::list(int depth, QByteArrayView name, qsizetype count, const Entry &entry, const QList<QByteArray> &metadata) {
     m_out.spaces(4 * std::min(depth, 16));
@@ -334,7 +366,7 @@ void Writer::arrange() {
                 m_nodes[at].written = true;
 
     QSet<QString> taken{QStringLiteral("Materials")}, materials;
-    QHash<QString, int> byId;
+    QHash<QString, QVector<int>> byId;
     for (int row = 0; row < m_objects.size(); ++row) {
         Node &node = m_nodes[row];
         if (!node.written)
@@ -345,19 +377,33 @@ void Writer::arrange() {
         (node.parent >= 0 ? m_nodes[node.parent].children : m_roots) << row;
         if (!object.isExported())
             continue;
-        // Keys are the object's own, so its material is then too.
-        const QString id = object.materialId.isEmpty() || changesMaterial(object) ? QStringLiteral("of %1").arg(row) : object.materialId;
-        auto found = byId.constFind(id);
-        if (found == byId.constEnd()) {
-            found = byId.insert(id, int(m_materials.size()));
-            Material made{row, freeOf(QStringLiteral("Material_") + plainName(id, QStringLiteral("0")), &materials), {}};
-            if (const SceneTexture &texture = object.material.texture; texture.isSet())
-                made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap()),
-                             liesOnce(texture.fit)};
-            m_materials << made;
-        }
-        node.material = *found;
+        node.worn = wornMaterials(object);
+        for (const WornMaterial &look : std::as_const(node.worn.list))
+            node.materials << materialOf(row, look, &byId, &materials);
     }
+}
+
+// The place in m_materials of what an object wears, which others that wear the
+// same have too.
+int Writer::materialOf(int row, const WornMaterial &look, QHash<QString, QVector<int>> *known, QSet<QString> *taken) {
+    const SceneObject &object = m_objects[row];
+    // Keys are the object's own, so its material is then too, but not its parts.
+    const bool own = object.materialId.isEmpty() || (look.part == 0 && changesMaterial(object));
+    const QString id = own ? QStringLiteral("of %1").arg(row) : object.materialId;
+    QVector<int> &places = (*known)[look.part == 0 ? id : id + u'\n' + look.name];
+    // Recipes may bring objects of one material parts that only share a name.
+    for (const int place : std::as_const(places))
+        if (const WornMaterial &other = m_materials[place].look; look.part == 0 || (other.color == look.color && other.material == look.material))
+            return place;
+    QString name = QStringLiteral("Material_") + plainName(id, QStringLiteral("0"));
+    if (look.part > 0)
+        name += u'_' + plainName(look.name, QStringLiteral("Part"));
+    Material made{row, freeOf(name, taken), {}, look};
+    if (const SceneTexture &texture = look.material.texture; texture.isSet())
+        made.maps = {imageNamed(texture.image), imageNamed(texture.normalMap()), imageNamed(texture.roughnessMap()), liesOnce(texture.fit)};
+    places << int(m_materials.size());
+    m_materials << made;
+    return places.last();
 }
 
 // How each row that moves is shown, frame by frame.
@@ -399,13 +445,13 @@ QString Writer::imageNamed(const QString &path) {
     return *found;
 }
 
-// How the object's texture lies, or nothing when the mesh's own coordinates,
+// How a texture lies on the object, or nothing when the mesh's own coordinates,
 // if it has them, are as they should be: then it is still one with every
 // other object that has the mesh.
-std::optional<TextureMapping> Writer::mappingOf(const SceneObject &object, const PolyMesh &mesh, const Maps &maps) const {
-    if (!maps.any())
+std::optional<TextureMapping> Writer::mappingOf(const SceneObject &object, const PolyMesh &mesh, const Material &material) const {
+    if (!material.maps.any())
         return std::nullopt;
-    TextureMapping mapping = textureMapping(object.kind, object.scale, object.material.texture);
+    TextureMapping mapping = textureMapping(object.kind, object.scale, material.look.material.texture);
     if (laidByItsOwn(mesh, mapping.fit)) {
         if (mapping.size == 1 && mapping.rotation == 0)
             return std::nullopt;
@@ -421,6 +467,9 @@ std::optional<TextureMapping> Writer::mappingOf(const SceneObject &object, const
 
 void Writer::nameShapes() {
     LikeMeshes like;
+    // By the number of the mesh as each of its materials lies on it, and that
+    // material's part. Which face wears which follows from the two.
+    QHash<QVector<int>, int> numberOf;
     QVector<int> firsts;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
@@ -429,10 +478,20 @@ void Writer::nameShapes() {
         const PolyMesh mesh = evaluatedMesh(object);
         if (mesh.isEmpty())
             continue;
-        const auto mapping = mappingOf(object, mesh, m_materials[m_nodes[row].material].maps);
-        const int number = like.numberOf(mesh, drawnShading(object), mapping);
+        const Node &node = m_nodes[row];
+        Shape shape{mesh, drawnShading(object), {}, {}, node.worn.ofFaces, 0, {}};
+        QVector<int> key;
+        for (qsizetype i = 0; i < node.materials.size(); ++i) {
+            shape.mappings << mappingOf(object, mesh, m_materials[node.materials[i]]);
+            key << like.numberOf(mesh, shape.shading, shape.mappings.last());
+            // With only one it doesn't matter which part that is.
+            if (node.materials.size() > 1)
+                shape.parts << node.worn.list[i].part, key << shape.parts.last();
+        }
+        const int number = numberOf.value(key, int(m_shapes.size()));
         if (number == m_shapes.size()) {
-            m_shapes << Shape{mesh, drawnShading(object), mapping, 0, {}};
+            numberOf.insert(key, number);
+            m_shapes << shape;
             firsts << row;
         }
         ++m_shapes[number].users;
@@ -511,15 +570,15 @@ bool Writer::write() {
 }
 
 void Writer::material(int depth, const Material &material) {
-    const SceneObject &object = m_objects[material.row];
     const QByteArray &name = material.name;
     const Maps &maps = material.maps;
-    const SurfaceMaterial &surface = object.material;
+    const SurfaceMaterial &surface = material.look.material;
     const auto colorOf = [](const Pose &pose) { return linear(pose.color); };
     const auto numeric = [&](QByteArrayView field, float number) {
         value(depth + 1, field, number);
     };
-    open(depth, "def Material \"" + name + '"');
+    open(depth, "def Material \"" + name + '"',
+         material.look.part > 0 ? QList<QByteArray>{"displayName = " + quoted(material.look.name)} : QList<QByteArray>());
     line(depth + 1, "token outputs:surface.connect = </Scene/Materials/" + name + "/Surface.outputs:surface>");
     // What a UsdPreviewSurface has no place for, or, as with glass, mixes with
     // something else.
@@ -543,24 +602,24 @@ void Writer::material(int depth, const Material &material) {
         line(depth + 1, input + ".connect = </Scene/Materials/" + name + '/' + output + '>');
     };
     if (maps.color.isEmpty())
-        varying(depth + 1, "color3f inputs:diffuseColor", material.row, colorOf);
+        varying(depth + 1, "color3f inputs:diffuseColor", material, colorOf);
     else
         from("color3f inputs:diffuseColor", "Color.outputs:rgb");
-    const bool glows = surface.emission > 0 || trackFor(object.tracks, Channel::Emission);
+    const bool glows = surface.emission > 0 || (material.look.part == 0 && trackFor(m_objects[material.row].tracks, Channel::Emission));
     if (glows && !maps.color.isEmpty())
         from("color3f inputs:emissiveColor", "Glow.outputs:rgb");
     else if (glows)
-        varying(depth + 1, "color3f inputs:emissiveColor", material.row, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
-    varying(depth + 1, "float inputs:metallic", material.row, [](const Pose &pose) { return pose.metallic; });
+        varying(depth + 1, "color3f inputs:emissiveColor", material, [](const Pose &pose) { return linear(pose.color) * pose.emission; });
+    varying(depth + 1, "float inputs:metallic", material, [](const Pose &pose) { return pose.metallic; });
     if (maps.roughness.isEmpty())
-        varying(depth + 1, "float inputs:roughness", material.row, [](const Pose &pose) { return pose.roughness; });
+        varying(depth + 1, "float inputs:roughness", material, [](const Pose &pose) { return pose.roughness; });
     else
         from("float inputs:roughness", "Roughness.outputs:r");
     if (!maps.normal.isEmpty())
         from("normal3f inputs:normal", "Normal.outputs:rgb");
     if (surface.ior != SurfaceMaterial::defaultIor)
         numeric("float inputs:ior", surface.ior);
-    if (const float opacity = float(object.color.alphaF()) * (1 - surface.transmission); opacity < 1)
+    if (const float opacity = float(material.look.color.alphaF()) * (1 - surface.transmission); opacity < 1)
         numeric("float inputs:opacity", opacity);
     if (layers.clearcoat > 0) {
         numeric("float inputs:clearcoat", layers.clearcoat);
@@ -601,7 +660,7 @@ void Writer::image(int depth, const Material &material, const char *name, const 
     const QByteArray wrap = material.maps.once ? "\"clamp\"" : "\"repeat\"";
     line(depth + 1, "token inputs:wrapS = " + wrap);
     line(depth + 1, "token inputs:wrapT = " + wrap);
-    varying(depth + 1, "float4 inputs:scale", material.row, scale);
+    varying(depth + 1, "float4 inputs:scale", material, scale);
     // A normal map's 0 to 1 stands for -1 to 1.
     if (qstrcmp(name, "Normal") == 0)
         line(depth + 1, "float4 inputs:bias = (-1, -1, -1, 0)");
@@ -798,18 +857,26 @@ void Writer::surface(int depth, int row) {
         metadata << "prepend references = </Meshes/" + mesh.name + '>';
     m_out.add('\n');
     open(depth, "def Mesh \"" + node.name + '"', metadata);
-    line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node.material].name + '>');
+    line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node.materials.first()].name + '>');
     visibility(depth + 1, row);
     if (!node.children.isEmpty()) {
         varying(depth + 1, "float3 xformOp:scale", row, [](const Pose &pose) { return pose.scale; });
         line(depth + 1, "uniform token[] xformOpOrder = [\"xformOp:scale\"]");
     }
     if (mesh.users == 1)
-        shape(depth + 1, mesh);
+        shape(depth + 1, mesh, &node);
+    // The pieces of a shared one are there already, and what each is of is the
+    // object's own.
+    for (qsizetype i = 0; mesh.users > 1 && i < mesh.parts.size(); ++i) {
+        open(depth + 1, "over \"Part_" + QByteArray::number(mesh.parts[i]) + '"', {"prepend apiSchemas = [\"MaterialBindingAPI\"]"});
+        line(depth + 2, "rel material:binding = </Scene/Materials/" + m_materials[node.materials[i]].name + '>');
+        line(depth + 1, "}");
+    }
     line(depth, "}");
 }
 
-void Writer::shape(int depth, const Shape &shape) {
+// A mesh, with what its pieces are of when it is the one object's that is given.
+void Writer::shape(int depth, const Shape &shape, const Node *node) {
     const PolyMesh &mesh = shape.mesh;
     QVector3D low = mesh.vertices.value(0), high = low;
     for (const QVector3D &p : mesh.vertices)
@@ -835,14 +902,17 @@ void Writer::shape(int depth, const Shape &shape) {
     m_out.add("]\n");
     list(depth, "point3f[] points", mesh.vertices.size(), [&](qsizetype i) { write(mesh.vertices[i]); });
     normals(depth, shape);
-    if (shape.mapping)
+    const bool laid = shape.isLaid();
+    if (laid)
         coordinates(depth, shape);
 
     // Its own texture coordinates come first, so nothing else is called st.
     QSet<QString> taken{QStringLiteral("st"), QStringLiteral("normals"), QStringLiteral("displayColor"), QStringLiteral("displayOpacity")};
     for (const Attribute &one : mesh.attributes) {
-        if (shape.mapping && &one == ownTextureCoordinates(mesh))
+        if (laid && &one == ownTextureCoordinates(mesh))
             continue; // Laid already, as its texture has them.
+        if (!shape.parts.isEmpty() && one.name == materialAttribute)
+            continue; // Said by the subsets.
         if (one.values.size() != countOn(mesh, one.on) * one.width())
             m_unfit << one.name;
         else if (one.on != AttributeOn::Edge)
@@ -853,6 +923,29 @@ void Writer::shape(int depth, const Shape &shape) {
             else if (!m_edgeAttributes.contains(one.name))
                 m_edgeAttributes << one.name;
         }
+    }
+    subsets(depth, shape, node);
+}
+
+// The faces of each material, where there are several: every face in one.
+void Writer::subsets(int depth, const Shape &shape, const Node *node) {
+    if (shape.parts.isEmpty())
+        return;
+    line(depth, "uniform token subsetFamily:materialBind:familyType = \"partition\"");
+    for (qsizetype i = 0; i < shape.parts.size(); ++i) {
+        const int part = shape.parts[i];
+        QVector<int> faces;
+        for (qsizetype f = 0; f < shape.ofFaces.size(); ++f)
+            if (shape.ofFaces[f] == part)
+                faces << int(f);
+        open(depth, "def GeomSubset \"Part_" + QByteArray::number(part) + '"',
+             node ? QList<QByteArray>{"prepend apiSchemas = [\"MaterialBindingAPI\"]"} : QList<QByteArray>());
+        if (node)
+            line(depth + 1, "rel material:binding = </Scene/Materials/" + m_materials[node->materials[i]].name + '>');
+        line(depth + 1, "uniform token elementType = \"face\"");
+        line(depth + 1, "uniform token familyName = \"materialBind\"");
+        list(depth + 1, "int[] indices", faces.size(), [&](qsizetype at) { m_out.number(faces[at]); });
+        line(depth, "}");
     }
 }
 
@@ -895,9 +988,35 @@ void Writer::normals(int depth, const Shape &shape) {
     }
 }
 
-// Where the texture's images lie, a corner at a time, V up them as in USD.
+// Where the texture's images lie, a corner at a time, V up them as in USD. Each
+// face has them as its own material's texture lies, so that one set does for
+// all of them: many programs read no other than st.
 void Writer::coordinates(int depth, const Shape &shape) {
-    const QVector<QVector<QVector2D>> corners = textureCoordinates(shape.mesh, *shape.mapping);
+    QVector<QVector<QVector2D>> corners;
+    if (shape.parts.isEmpty()) {
+        corners = textureCoordinates(shape.mesh, *shape.mappings.first());
+    } else {
+        // One without an image has the mesh's own, if there are any.
+        const Attribute *own = ownTextureCoordinates(shape.mesh);
+        qsizetype at = 0;
+        for (const Face face : shape.mesh.faces) {
+            QVector<QVector2D> plain(face.size());
+            for (QVector2D &corner : plain) {
+                if (own)
+                    corner = {own->values[at], own->values[at + 1]};
+                at += 2;
+            }
+            corners << plain;
+        }
+        for (qsizetype i = 0; i < shape.parts.size(); ++i) {
+            if (!shape.mappings[i])
+                continue;
+            const QVector<QVector<QVector2D>> laid = textureCoordinates(shape.mesh, *shape.mappings[i]);
+            for (qsizetype f = 0; f < corners.size(); ++f)
+                if (shape.ofFaces[f] == shape.parts[i])
+                    corners[f] = laid[f];
+        }
+    }
     qsizetype face = 0, corner = 0;
     list(depth, "texCoord2f[] primvars:st", shape.mesh.faces.cornerCount(), [&](qsizetype) {
         const QVector2D &at = corners[face][corner];
@@ -973,14 +1092,17 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 
 QStringList Writer::leftOut() const {
     QStringList sheens, subsurfaces, lamps;
-    for (const SceneObject &object : m_objects) {
+    for (int row = 0; row < m_objects.size(); ++row) {
+        const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
-        if (!object.isExported())
-            continue;
-        if (object.material.layers.sheen > 0)
+        const auto wears = [&](float MaterialLayers::*layer) {
+            const QVector<WornMaterial> &worn = m_nodes[row].worn.list;
+            return std::any_of(worn.cbegin(), worn.cend(), [&](const WornMaterial &one) { return one.material.layers.*layer > 0; });
+        };
+        if (wears(&MaterialLayers::sheen))
             sheens << object.name;
-        if (object.material.layers.subsurface > 0)
+        if (wears(&MaterialLayers::subsurface))
             subsurfaces << object.name;
     }
     QStringList said;

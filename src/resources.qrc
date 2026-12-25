@@ -30,6 +30,8 @@
         <file alias="VariantsView.qml">VariantsView.qml</file>
         <file alias="ObjectList.qml">ObjectList.qml</file>
         <file alias="GroupedObjects.qml">GroupedObjects.qml</file>
+        <file alias="MaterialList.qml">MaterialList.qml</file>
+        <file alias="ObjectParts.qml">ObjectParts.qml</file>
         <file alias="ObjectMaterial.qml">ObjectMaterial.qml</file>
         <file alias="PanelSwitch.qml">PanelSwitch.qml</file>
         <file alias="PropertyField.qml">PropertyField.qml</file>
@@ -57,6 +59,9 @@
         <file alias="backdrop.frag">backdrop.frag</file>
         <file alias="develop.frag">develop.frag</file>
         <file alias="RetimeDialog.qml">RetimeDialog.qml</file>
+        <file alias="RecipeBoard.qml">RecipeBoard.qml</file>
+        <file alias="RecipeNodeSheet.qml">RecipeNodeSheet.qml</file>
+        <file alias="RecipeInputSheet.qml">RecipeInputSheet.qml</file>
         <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="AskDialog.qml">AskDialog.qml</file>
         <file alias="RecoveryDialog.qml">RecoveryDialog.qml</file>

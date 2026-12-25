@@ -25,6 +25,7 @@ enum class Type {
     RefOrNull,    // An object, or null for none.
     Group,        // A collection: its name, its path or "#id".
     GroupOrNull,
+    PartOrNull,   // One of an object's materials by name, or null for its own.
     Vec3,         // [x, y, z]
     Scale,        // A number for all three axes, or [x, y, z].
     Number,       // A number in [min, max].
@@ -143,6 +144,9 @@ QString modifierFieldOwner(const QString &field);
 // The fields of set (and add) that change a channel a key can drive, and
 // the channel each one drives.
 const QHash<QString, Channel> &channelFields();
+
+// The fields of paint that say how the material looks.
+const QStringList &paintLooks();
 
 // Pairs of fields that say the same thing two ways.
 const QVector<QPair<QString, QString>> &clashes();
@@ -280,7 +284,7 @@ bool applyModifierOp(Run &run, const QVector<int> &ids, const QJsonObject &op, O
 bool formulaFits(const Run &run, int id, const QString &text, QString *why);
 // Why a channel of an object can't be given keys, or a value of its own, as a
 // formula or its path has it; empty when it can.
-QString keyRefused(const SceneObject &object, Channel channel);
+QString keyRefused(const SceneObject &object, const Keyed &channel);
 QString setRefused(const SceneObject &object, Channel channel);
 // The same after it was put somewhere, where a formula has one axis of it.
 QString setUndone(const SceneObject &object, const QVector3D &asked);

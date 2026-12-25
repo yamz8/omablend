@@ -17,12 +17,12 @@
 // its parent's scale all worked in; what a file moves only the shape by is
 // worked into the shape. Where a parent's stretch shears it, the shape itself
 // is stretched and only the position kept, as for a glTF. A mesh keeps its
-// polygons and its vertices. One of several materials becomes an object for
-// each, named after the node and the material.
+// polygons and its vertices. One of several materials is one object with a
+// part for each (see materialparts.h), named after the material, but for the
+// first the file lists for it that a face has, which is the object's own.
 //
-// An object is parented to the nearest object above it in the file, and the
-// further pieces of a mesh of several materials to the first, so moving one
-// carries what it carried there. A node that is neither a mesh, a light nor a
+// An object is parented to the nearest object above it in the file, so moving
+// one carries what it carried there. A node that is neither a mesh, a light nor a
 // camera isn't kept, as everything stands where it stood without it.
 //
 // A file in centimetres has either shapes in centimetres under nodes of scale

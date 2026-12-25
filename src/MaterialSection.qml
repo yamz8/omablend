@@ -160,7 +160,7 @@ ColumnLayout {
         KeyMarker {
             channel: row.field
             keyHome: section.keyHome
-            visible: fits && section.selected.id === backend.selectedId
+            visible: fits && section.selected.id === backend.selectedId && backend.materialPart === ""
         }
     }
 

@@ -522,7 +522,7 @@ private slots:
         // Tab from the name walks down to the color, which the short window
         // has scrolled out of sight.
         QTest::keyClick(w.window, Qt::Key_F2);
-        for (int i = 0; i < 10; ++i)
+        for (int i = 0; i < 11; ++i)
             QTest::keyClick(w.window, Qt::Key_Tab);
         QQuickItem *color = w.item("colorField");
         QVERIFY(color->hasActiveFocus());
