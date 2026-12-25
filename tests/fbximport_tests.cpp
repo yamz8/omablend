@@ -403,7 +403,7 @@ private slots:
         QVERIFY(!model.objects[0].visible);
     }
 
-    void materialsApart() {
+    void materialsAreParts() {
         Fbx fbx;
         fbx.node(10, "Box", "Mesh", 0);
         fbx.mesh(20, "0,0,0, 1,0,0, 1,0,-1, 0,0,-1, 2,0,0, 2,0,-1", "0,1,2,-4, 1,4,5,-3, 0,1,-3",
@@ -417,16 +417,17 @@ private slots:
         fbx.square(21, 11);
         const ObjImport model = import(fbx);
         QVERIFY(model.ok());
-        QCOMPARE(model.objects.size(), 3);
-        QCOMPARE(model.objects[0].name, "Box Green");
-        QCOMPARE(model.objects[0].color, QColor(0, 255, 0));
-        QCOMPARE(model.objects[0].mesh.faces.size(), 2);
-        QCOMPARE(model.objects[0].mesh.vertices.size(), 4);
-        QCOMPARE(model.objects[1].name, "Box Red");
-        QCOMPARE(model.objects[1].color, QColor(255, 0, 0));
-        // The rest of the box, and what hung on it, go with its first piece.
+        QCOMPARE(model.objects.size(), 2);
+        // The first the file lists is the box's own, whichever face comes first.
+        QCOMPARE(model.objects[0].name, "Box");
+        QCOMPARE(model.objects[0].color, QColor(255, 0, 0));
+        QCOMPARE(model.objects[0].mesh.faces.size(), 3);
+        QCOMPARE(model.objects[0].mesh.vertices.size(), 6);
+        QCOMPARE(model.objects[0].parts.size(), 1);
+        QCOMPARE(model.objects[0].parts[0].name, "Green");
+        QCOMPARE(model.objects[0].parts[0].color, QColor(0, 255, 0));
+        QCOMPARE(partOfFaces(model.objects[0].mesh, 1), (QVector<int>{1, 0, 1}));
         QCOMPARE(model.objects[1].parent, 1);
-        QCOMPARE(model.objects[2].parent, 1);
     }
 
     void surfaces() {

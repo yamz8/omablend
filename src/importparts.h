@@ -67,6 +67,24 @@ QColor colorOf(const Vector &linear, double alpha = 1);
 void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);
 // A normal map with its strength worked into it.
 QImage strengthened(const QImage &normals, double strength);
+// One of the materials a file's mesh wears.
+struct ImportedLook {
+    QString name; // The file's, or empty.
+    QColor color = SceneObject().color;
+    SurfaceMaterial material;
+};
+// Gives an object with its mesh these materials, in the file's order, ofFaces
+// having the place in the list of each face's. The one at `own` becomes the
+// object's own, and the others, but for those no face wears, its parts (see
+// materialparts.h), named as the file has them, with a number where a name
+// comes twice; -1 makes parts of all. Readers give the first as its own: tools
+// put what a thing is mostly made of first, it is what the object was coloured
+// by when Omablend had no parts, and unlike the most worn one it doesn't change
+// when a face does. False when there are more parts than an object may have:
+// the most worn are kept, and the faces of the others have the object's own.
+bool wearLooks(SceneObject *object, const QVector<ImportedLook> &looks, const QVector<int> &ofFaces, int own);
+// The sentence for leftOut on the objects that had more.
+QString crowdedObjects(const QStringList &names);
 // Gives the lights of these rows Omablend's own strengths, as other tools'
 // units mean nothing here: the brightest of a kind gets the one a new light
 // starts with, and the others theirs in the proportions of the file.
