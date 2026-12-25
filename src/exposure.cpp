@@ -140,7 +140,7 @@ QString Exposure::verdict() const {
 QString Exposure::advice() const {
     const QString leftOut = glowLeftOut ? "the background and what glows" : "the background";
     const auto operation = [this] { return QString("{\"op\": \"scene\", \"exposure\": %1}").arg(*better); };
-    const QString lighting = "(omablend skill, \"Lighting that works the first time\")";
+    const QString lighting = "(omablend guide lights)";
     if (blownOut > tooBright) {
         const QString found = QString("Too bright: %1 of the picture (leaving out %2) is blown out to white. ").arg(percent(blownOut), leftOut);
         const QString lights = "lower the strongest lights, as the lights on a surface should add up to a brightness of about 1 " + lighting;

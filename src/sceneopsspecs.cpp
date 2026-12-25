@@ -438,7 +438,7 @@ const QVector<OpSpec> &specs() {
                        {"stretch", Type::Bool, 0, 0, "to what is too far off"},
                        {"turn", Type::Bool, 0, 0, "with the target, as a planted foot"}},
                       "{\"op\": \"reach\", \"object\": \"Foot.L\", \"target\": \"Foot target.L\", \"turn\": true}"};
-        ops << OpSpec{"skeleton", "Add a whole tree of bones at once, to shape a mesh with: see the skill's Characters.",
+        ops << OpSpec{"skeleton", "Add a whole tree of bones at once, to shape a mesh with: see omablend guide characters.",
                       {{"bones", Type::Bones, 0, 0,
                         "required: name and tail of each, head unless it goes on from its parent's tail, parent by name, and roll about its length"},
                        {"mirror", Type::True, 0, 0, "a .R across x = 0 for every .L that has none, and the other way"},

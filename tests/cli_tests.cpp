@@ -571,6 +571,38 @@ private slots:
         QCOMPARE(run({"skill", "remove"}).code, 1);
     }
 
+    // An agent reads the skill whole for every task, and its shell shows it some
+    // 30,000 characters of a command at most.
+    void theGuideComesInPieces() {
+        const QString skill = run({"skill"}).out;
+        QVERIFY2(skill.size() < 12000, qPrintable(QString::number(skill.size())));
+        const Result list = run({"guide"});
+        QCOMPARE(list.code, 0);
+        QStringList topics;
+        for (const QString &line : QString::fromUtf8(list.out).split('\n', Qt::SkipEmptyParts))
+            topics << line.section(' ', 0, 0);
+        QVERIFY(topics.size() > 20);
+        QString all = skill;
+        for (const QString &topic : std::as_const(topics)) {
+            QVERIFY2(skill.contains("- `" + topic + "`: "), qPrintable(topic));
+            const Result printed = run({"guide", topic});
+            QCOMPARE(printed.code, 0);
+            QVERIFY2(printed.out.startsWith("# ") && printed.out.size() < 20000, qPrintable(topic));
+            all += printed.out;
+        }
+        // What the texts send the reader to is there.
+        const QRegularExpression sent("omablend\\s+guide\\s+([a-z ]+)`");
+        for (auto it = sent.globalMatch(all); it.hasNext();)
+            for (const QString &topic : it.next().captured(1).split(' ', Qt::SkipEmptyParts))
+                QVERIFY2(topics.contains(topic), qPrintable(topic));
+
+        const Result two = run({"guide", "lights", "look"});
+        QVERIFY(two.out.contains("# Lights") && two.out.contains("# omablend look"));
+        const Result wrong = run({"guide", "lights", "lighting"});
+        QCOMPARE(wrong.code, 1);
+        QVERIFY(wrong.out.isEmpty() && wrong.err.contains("lighting") && wrong.err.contains("materials"));
+    }
+
     // Lights, cameras and rendering.
 
     void checkListsLightsCamerasAndTheRender() {
@@ -748,7 +780,7 @@ private slots:
                                     "verdict"}));
         QCOMPARE(json.value("blownOut").toDouble(), 1.0);
         QCOMPARE(json.value("verdict").toString(), QString("too bright"));
-        QVERIFY(json.value("advice").toString().contains("Lighting that works the first time"));
+        QVERIFY(json.value("advice").toString().contains("omablend guide lights"));
         image.fill(qRgb(120, 120, 120));
         QVERIFY(measureExposure(image, QColor("#404040"), false).toJson().value("advice").isNull());
         // render's help says what it reports.

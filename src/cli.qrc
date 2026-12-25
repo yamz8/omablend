@@ -1,5 +1,27 @@
 <RCC>
     <qresource prefix="/">
         <file alias="skill.md">skill.md</file>
+        <file>guide/operations.md</file>
+        <file>guide/modifiers.md</file>
+        <file>guide/materials.md</file>
+        <file>guide/recipes.md</file>
+        <file>guide/formulas.md</file>
+        <file>guide/follow.md</file>
+        <file>guide/lights.md</file>
+        <file>guide/picture.md</file>
+        <file>guide/animation.md</file>
+        <file>guide/characters.md</file>
+        <file>guide/shapes.md</file>
+        <file>guide/sculpt.md</file>
+        <file>guide/physics.md</file>
+        <file>guide/render.md</file>
+        <file>guide/describe.md</file>
+        <file>guide/look.md</file>
+        <file>guide/diff.md</file>
+        <file>guide/variants.md</file>
+        <file>guide/person.md</file>
+        <file>guide/import.md</file>
+        <file>guide/export.md</file>
+        <file>guide/file.md</file>
     </qresource>
 </RCC>

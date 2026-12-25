@@ -471,11 +471,12 @@ omablend render scene.omablend out.png --traced --passes   # and out.exr: depth,
 omablend pixel out.exr 320,180                 # which object is at a pixel, and where in the scene
 omablend recipe                                # shapes made from numbers; --nodes: what they are written from
 omablend skill install                         # the skill for coding agents
+omablend guide lights animation                # more of it, by topic
 ```
 
 Every command takes `--json`, exits 0 or 1, and writes errors to stderr;
-`omablend help <command>` lists its options. `omablend skill` prints the
-scene format for agents.
+`omablend help <command>` lists its options. `omablend skill` prints
+the guide for agents, and `omablend guide` the topics that go deeper.
 
 While a window has the scene open, the commands work on it there: `edit`
 appears in the window at once, saved too unless you have unsaved changes, and
@@ -490,8 +491,8 @@ visibility, a cut to a camera), each a list of keys with a frame, a value and
 an ease (constant, linear, smooth, through, easeIn, easeOut, overshoot or
 bounce). Keys are world-space values like the object's
 own, which are its rest pose. A scene without animation writes neither, so
-older files are written back byte for byte. `omablend skill` has the
-details and `omablend check` lists and counts the keys.
+older files are written back byte for byte. `omablend guide animation`
+has the details and `omablend check` lists and counts the keys.
 
 `render` draws one frame (the first, or `--frame N`), the scene's whole
 range with `--frames` (or `--frames 10-20`, `1,40,90`, `1-216/24`), one PNG per frame named after

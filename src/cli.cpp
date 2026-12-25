@@ -44,7 +44,7 @@
 namespace {
 QString objectCount(int count) { return QString(count == 1 ? "%1 object" : "%1 objects").arg(count); }
 
-const QStringList commands{"check", "describe", "diff", "edit", "export", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
+const QStringList commands{"check", "describe", "diff", "edit", "export", "guide", "import", "look", "pixel", "recipe", "render", "session", "skill", "variant", "help"};
 
 void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
 void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(object).toJson().constData()); }
@@ -72,7 +72,8 @@ QString usage() {
            "  render <scene> <out.mp4>     Render its animation to a video; --frames for a PNG each\n"
            "  session [scene]              Say what the person has open, selected and in view\n"
            "  variant <what> <scene>       Try something on copies of a scene, compare them, and take what is good\n"
-           "  skill [install]              Print the skill for coding agents, or install it\n\n"
+           "  skill [install]              Print the skill for coding agents, or install it\n"
+           "  guide [<topic>...]           Print more of it: animation, lights, modifiers ...\n\n"
            "Options:\n"
            "  -h, --help                   Show this help\n"
            "  -v, --version                Show the version";
@@ -1387,6 +1388,39 @@ int render(const QStringList &arguments) {
     return 0;
 }
 
+// The skill is read whole at the start of every task, so it is kept short, and
+// what only some tasks need is printed from here.
+int guide(const QStringList &arguments) {
+    Command command("guide", "Print topics of the guide that the skill leaves out, or with none say what topics there are.");
+    command.parser.addPositionalArgument("topic", "One or more topics, or all", "[<topic>...]");
+    command.parser.process(arguments);
+    QStringList topics;
+    for (const QString &name : QDir(":/guide").entryList(QDir::Files, QDir::Name))
+        topics << name.chopped(3);
+    QStringList wanted = command.parser.positionalArguments().mid(1);
+    if (wanted.isEmpty()) {
+        for (const QString &topic : std::as_const(topics)) {
+            QFile file(":/guide/" + topic + ".md");
+            if (file.open(QIODevice::ReadOnly))
+                print(stdout, topic.leftJustified(12) + QString::fromUtf8(file.readLine()).mid(2).trimmed());
+        }
+        return 0;
+    }
+    if (wanted == QStringList{"all"})
+        wanted = topics;
+    for (const QString &topic : std::as_const(wanted))
+        if (!topics.contains(topic))
+            return fail(QString("There is no topic \"%1\". There are: %2.").arg(topic, topics.join(", ")));
+    wanted.removeDuplicates();
+    for (qsizetype i = 0; i < wanted.size(); ++i) {
+        QFile file(":/guide/" + wanted[i] + ".md");
+        if (!file.open(QIODevice::ReadOnly))
+            return fail("This build of omablend has no guide bundled.");
+        fputs((i ? "\n" : "") + file.readAll(), stdout);
+    }
+    return 0;
+}
+
 // As Hype does: one shared copy, linked into Claude Code, found directly by Codex.
 int skill(const QStringList &arguments) {
     Command command("skill", "Print the agent skill, or install it for your coding agents with: skill install.");
@@ -1478,6 +1512,8 @@ int runCli(const QStringList &arguments) {
         return render(arguments);
     if (command == "session")
         return sessionCommand(arguments);
+    if (command == "guide")
+        return guide(arguments);
     if (command == "skill")
         return skill(arguments);
     if (command == "recipe")
