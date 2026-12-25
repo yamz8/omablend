@@ -2098,7 +2098,7 @@ private slots:
         QCOMPARE(w.text("roughnessField"), QString("0,60"));
         QCOMPARE(w.text("statusView"), QString("Massiv"));
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 11; ++i)
+        for (int i = 0; i < 12; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("0,25");
@@ -2281,7 +2281,7 @@ private slots:
         // The keyboard reaches the add buttons by Tab, after the shading.
         // While one holds it the window's single keys wait.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 20; ++i)
+        for (int i = 0; i < 21; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("addArray")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2316,7 +2316,7 @@ private slots:
         // window's keys stay dead while typing, and Escape puts it back.
         QVERIFY(w.item("modifier0Count")->property("visible").toBool());
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Count")->hasActiveFocus());
         w.key(Qt::Key_Up);
@@ -2329,7 +2329,7 @@ private slots:
         QCOMPARE(modifier(0).value("count").toInt(), 6);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.type("9x");
         w.key(Qt::Key_Delete);
@@ -2342,7 +2342,7 @@ private slots:
 
         // The offset, in the next three fields.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 28; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0OffsetY")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2352,7 +2352,7 @@ private slots:
         QCOMPARE(w.text("modifier0OffsetY"), QString("2.50"));
         // Up and Down nudge an offset by a tenth, one step with the Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 28; ++i)
+        for (int i = 0; i < 29; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Up);
         w.key(Qt::Key_Up);
@@ -2527,7 +2527,7 @@ private slots:
         // Tab reaches the levels past the add buttons and the card's
         // switch, Apply and Remove. A level typed commits on Return.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         w.key(Qt::Key_A, Qt::ControlModifier);
@@ -2541,7 +2541,7 @@ private slots:
         // While typing the window's single keys are dead; Up and Down nudge
         // within 1 to 4, and one Return is one step.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         QVERIFY(w.item("modifier0Levels")->hasActiveFocus());
         QVERIFY(w.window->property("typing").toBool());
@@ -2564,7 +2564,7 @@ private slots:
         // Typed past the top, it is held there, and the same again is no
         // step; Escape puts back what was typed.
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_A, Qt::ControlModifier);
         w.type("9");
@@ -2572,7 +2572,7 @@ private slots:
         QCOMPARE(modifier(0).value("levels").toInt(), 4);
         QCOMPARE(undoSteps(w.backend), start + 3);
         w.key(Qt::Key_F2);
-        for (int i = 0; i < 26; ++i)
+        for (int i = 0; i < 27; ++i)
             w.key(Qt::Key_Tab);
         w.key(Qt::Key_Down);
         w.key(Qt::Key_Escape);

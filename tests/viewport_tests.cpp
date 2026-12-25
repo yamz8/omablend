@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuick3DObject>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QSignalSpy>
@@ -33,6 +34,7 @@
 #include "transformtool.h"
 #include "viewportgeometry.h"
 #include "meshgeometry.h"
+#include "materialparts.h"
 #include "meshshape.h"
 #include "studioprobe.h"
 
@@ -101,6 +103,40 @@ class ViewportTests : public QObject {
 
 private slots:
     void initTestCase() { registerQmlTypes(); }
+
+    // A piece for each material some face wears, which stay as an object is
+    // dragged: making them anew for every step of it would be slow.
+    void anObjectsMaterialsAreDrawnInPieces() {
+        Window w;
+        QVERIFY(w.load());
+        const int cube = w.backend.add("cube");
+        const int plain = w.backend.add("sphere");
+        QVERIFY(w.backend.paint(cube, "Lid", [](MaterialPart &part) { part.color = QColor("#ff0000"); }, {4}));
+        QTest::qWait(50);
+        auto *objects = w.root->findChild<QObject *>("meshObjects");
+        QVERIFY(objects);
+        const auto pieces = [&](int row) {
+            QQuick3DObject *object = nullptr;
+            QMetaObject::invokeMethod(objects, "objectAt", Q_RETURN_ARG(QQuick3DObject *, object), Q_ARG(int, row));
+            QVector<QPair<QObject *, qsizetype>> found;
+            for (MeshGeometry *geometry : object->findChildren<MeshGeometry *>())
+                if (geometry->part() >= 0)
+                    found << qMakePair(geometry, geometry->indexData().size() / 12);
+            std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
+            return found;
+        };
+        const auto before = pieces(0);
+        QCOMPARE(before.size(), 2);
+        QCOMPARE(before[0].second, 2);
+        QCOMPARE(before[1].second, 10);
+        QVERIFY(pieces(1).isEmpty());
+        w.backend.previewTransform(cube, {1, 2, 3}, {}, {1, 1, 1});
+        w.backend.previewTransform(cube, {1.5f, 2, 3}, {0, 20, 0}, {1, 1, 1});
+        w.backend.setTransform(plain, {3, 2, 3}, {}, {1, 1, 1});
+        QTest::qWait(50);
+        QCOMPARE(pieces(0), before);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
 
     // The camera.
 
