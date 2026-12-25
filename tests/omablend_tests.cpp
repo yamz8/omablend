@@ -550,12 +550,12 @@ private slots:
         QObject *menu = w.popup("addMenu");
 
         // Over the viewport, the menu opens where the pointer is.
-        QTest::mouseMove(w.window, QPoint(120, 140));
+        QTest::mouseMove(w.window, QPoint(120, 100));
         QTRY_VERIFY(w.window->property("pointerOverView").toBool());
         QTest::keyClick(w.window, Qt::Key_Space);
         QTRY_VERIFY(menu->property("opened").toBool());
         QCOMPARE(menu->property("x").toReal(), 120.0);
-        QCOMPARE(menu->property("y").toReal(), 140.0);
+        QCOMPARE(menu->property("y").toReal(), 100.0);
         QTest::keyClick(w.window, Qt::Key_Escape);
         QTRY_VERIFY(!menu->property("visible").toBool());
 

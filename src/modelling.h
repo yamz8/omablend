@@ -36,6 +36,8 @@ QSet<int> facesToward(const SceneObject &object, const QString &side);
 bool modifiersCanStay(const SceneObject &object, BooleanKind kind);
 // The object joined with, cut by or kept only inside the others, all as they
 // stand in the scene with their modifiers; its own are left out where they can
-// stay on it. In the object's own space.
-ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind);
+// stay on it. In the object's own space. `parts` are then the object's parts
+// that the result's faces are numbered by, those that came along among them.
+ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind, Modifier::Wears wears,
+                     QVector<MaterialPart> *parts);
 bool booleanFromName(const QString &name, BooleanKind *kind);

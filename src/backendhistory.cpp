@@ -46,6 +46,11 @@ void visitMade(const SceneObject &object, const Visit &visit) {
         return;
     visitMesh(object.evaluated->base, visit);
     visitMesh(object.evaluated->result, visit);
+    if (object.evaluated->skin) {
+        visitMesh(object.evaluated->skin->mesh, visit);
+        visitArray(object.evaluated->skin->weights.bones, visit);
+        visitArray(object.evaluated->skin->weights.weights, visit);
+    }
     for (const ModifierPiece &piece : object.evaluated->pieces)
         visitMesh(piece.mesh, visit);
 }

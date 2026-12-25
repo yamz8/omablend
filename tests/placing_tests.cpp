@@ -141,11 +141,12 @@ private slots:
     // The whole reference says a common field once; a part has all of its own.
     void theReferenceComesInParts() {
         const QString whole = opsReference();
-        QVERIFY2(whole.size() < 32000, qPrintable(QString::number(whole.size())));
+        // More than 30000 characters and an agent's shell cuts the end off.
+        QVERIFY2(whole.size() < 30000, qPrintable(QString::number(whole.size())));
         QString error;
         const QString lathe = opsReference({"lathe"}, &error);
         QCOMPARE(error, QString());
-        QVERIFY(lathe.contains("profile") && lathe.contains("thickness") && lathe.contains("color"));
+        QVERIFY(lathe.contains("e.g.") && lathe.contains("profile") && lathe.contains("thickness") && lathe.contains("color"));
         QVERIFY(!lathe.contains("restitution") && lathe.size() < whole.size() / 3);
         opsReference({"lathee"}, &error);
         QVERIFY2(error.contains("lathee"), qPrintable(error));

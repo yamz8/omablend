@@ -106,11 +106,13 @@ QSet<int> facesToward(const SceneObject &object, const QString &side) {
 
 bool modifiersCanStay(const SceneObject &object, BooleanKind kind) {
     return std::all_of(object.modifiers.cbegin(), object.modifiers.cend(), [kind](const Modifier &one) {
-        return !one.enabled || (kind != BooleanKind::Union && one.type == Modifier::Boolean && one.how != BooleanKind::Union);
+        // A skin does nothing at rest, which is where this is worked out.
+        return !one.enabled || one.type == Modifier::Skin || (kind != BooleanKind::Union && one.type == Modifier::Boolean && one.how != BooleanKind::Union);
     });
 }
 
-ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind) {
+ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &others, BooleanKind kind, Modifier::Wears wears,
+                     QVector<MaterialPart> *parts) {
     ShapeResult result;
     bool invertible = false;
     const QMatrix4x4 back = objectTransform(object).inverted(&invertible);
@@ -118,7 +120,9 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
         result.error = object.name + "'s scale is 0 along an axis, which leaves it no inside";
         return result;
     }
-    result.mesh = modifiersCanStay(object, kind) ? object.mesh : evaluatedMesh(object);
+    const bool stay = modifiersCanStay(object, kind);
+    result.mesh = stay ? object.mesh : evaluatedMesh(object);
+    *parts = stay ? object.parts : shownParts(object);
     for (const SceneObject &other : others) {
         const QMatrix4x4 into = back * objectTransform(other);
         // Its numbers name its own materials, not this object's.
@@ -126,7 +130,9 @@ ShapeResult combined(const SceneObject &object, const QVector<SceneObject> &othe
         for (QVector3D &vertex : mesh.vertices)
             vertex = into.map(vertex);
         const PolyMesh before = result.mesh;
-        result = meshBoolean(before, mesh, kind);
+        result = Modifier::broughtFor(kind, wears)
+            ? joinWithLooks(before, mesh, kind, broughtBy(other), object.scale, ownLook(object), parts)
+            : meshBoolean(before, mesh, kind);
         if (!result.ok())
             return result;
         // A cutter that never reaches the solid, or only touches a face of

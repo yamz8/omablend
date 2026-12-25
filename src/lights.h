@@ -108,6 +108,7 @@ constexpr double gizmoCenterTolerance = 12;
 constexpr double gizmoLineTolerance = 6;
 // An area light's is its own surface, in scene units, so it is as large as
 // what it shines from.
+// A bone's is as long as the bone, drawn here one unit long, up its Y axis.
 QVector<QVector3D> gizmoLines(const QString &kind, float spotAngle, float fieldOfView, float aspect, const LightPanel &panel = {});
 // The scene units one of the gizmo's is, where that many go to a pixel.
 double gizmoScale(const QString &kind, double unitsPerPixel);

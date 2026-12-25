@@ -9,12 +9,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImage>
 #include <algorithm>
 #include <charconv>
 #include <climits>
 #include <cmath>
 #include <cstring>
 #include <numeric>
+#include <optional>
 
 #include "importparts.h"
 #include "meshedit.h"
@@ -72,6 +74,15 @@ bool parseFloat(Span word, float *value) {
     return true;
 }
 
+// Where a comment starts in a line, or its end. A # inside a word is a part of
+// it, as in the "Part_#2" that Blender writes for "Part #2".
+const char *commentIn(const Span &line) {
+    for (const char *p = line.begin; p < line.end; ++p)
+        if (*p == '#' && (p == line.begin || isSpace(p[-1])))
+            return p;
+    return line.end;
+}
+
 // Calls take(line, number) for each logical line: comments cut off, a line
 // ending in a backslash joined to the next, and Windows line endings taken
 // the same as Unix ones. The number is the line's first in the file.
@@ -89,8 +100,7 @@ template <typename Take> void eachLine(const QByteArray &data, Take take) {
         ++number;
         Span line{p, lineEnd};
         p = newline ? newline + 1 : end;
-        if (const char *hash = static_cast<const char *>(memchr(line.begin, '#', size_t(line.end - line.begin))))
-            line.end = hash;
+        line.end = commentIn(line);
         while (line.end > line.begin && isSpace(line.end[-1]))
             --line.end;
         const bool continues = line.end > line.begin && line.end[-1] == '\\';
@@ -109,48 +119,362 @@ template <typename Take> void eachLine(const QByteArray &data, Take take) {
     }
 }
 
-// The materials of an .mtl file by name: Kd as the colour, d as its opacity,
-// and in *order the names as they come. A file that can't be read gives none,
-// and objects keep the default colour.
-QHash<QString, QColor> readMaterials(const QString &path, qint64 limit, QStringList *order) {
-    QHash<QString, QColor> materials;
+// An image a material names, and how it lies: a surface's coordinates times
+// the scale, moved by the offset.
+struct MapLine {
+    QString name; // Empty for none.
+    double scale[2] = {1, 1}, offset[2] = {0, 0};
+    double strength = 1; // -bm, of a bump or normal map.
+    bool clamped = false;
+
+    bool liesLike(const MapLine &other) const {
+        return std::equal(scale, scale + 2, other.scale) && std::equal(offset, offset + 2, other.offset);
+    }
+};
+
+// A material as its .mtl has it, each number absent when the file has none.
+struct MtlEntry {
+    std::optional<Vector> color, glow, ambient, through;
+    std::optional<float> opacity, roughness, metallic, ior, shininess, coat, coatRoughness, sheen;
+    int illum = -1;
+    MapLine colorMap, glowMap, normalMap, roughnessMap;
+    bool isNormal = false; // The map was said to be of normals, not heights.
+    bool cutout = false;
+    QStringList otherMaps;
+    // Who wrote it, which says what its numbers mean.
+    bool blender = false, own = false;
+    QDir folder;
+};
+
+// What follows a map's keyword: options, each with its numbers, then the name
+// of the file, which may hold spaces.
+MapLine mapLine(Span line, const QVector<Span> &w) {
+    MapLine map;
+    qsizetype at = 1;
+    while (at + 1 < w.size() && *w[at].begin == '-') {
+        const QByteArray option = QByteArray(w[at].begin, w[at].end - w[at].begin).toLower();
+        ++at;
+        if (option == "-o" || option == "-s" || option == "-t") {
+            // One number to three, of which the first two are U and V.
+            for (int i = 0; i < 3 && at + 1 < w.size(); ++i, ++at) {
+                float value = 0;
+                if (!parseFloat(w[at], &value))
+                    break;
+                if (i < 2 && option != "-t")
+                    (option == "-o" ? map.offset : map.scale)[i] = value;
+            }
+            continue;
+        }
+        float value = 0;
+        if (option == "-bm" && parseFloat(w[at], &value))
+            map.strength = std::clamp(value, 0.0f, 100.0f);
+        if (option == "-clamp")
+            map.clamped = w[at] == "on";
+        at += option == "-mm" ? 2 : 1;
+    }
+    if (at < w.size())
+        map.name = Span{w[at].begin, line.end}.text();
+    return map;
+}
+
+// The materials of an .mtl file by name, added to *entries, and in *order the
+// names as they come. False for a file that can't be read, whose objects keep
+// the default look.
+bool readMaterials(const QString &path, qint64 limit, QStringList *order, QHash<QString, MtlEntry> *entries) {
+    const QFileInfo info(path);
     QFile file(path);
-    if (file.size() > limit || !file.open(QIODevice::ReadOnly))
-        return materials;
+    if (!info.isFile() || file.size() > limit || !file.open(QIODevice::ReadOnly))
+        return false;
     const QByteArray data = file.read(limit);
+    MtlEntry fresh;
+    const QByteArray start = data.left(64);
+    fresh.blender = start.startsWith("# Blender");
+    fresh.own = start.startsWith("# Omablend");
+    fresh.folder = info.absoluteDir();
     QString current;
-    float rgb[3] = {0.72f, 0.74f, 0.77f};
-    float opacity = 1;
-    bool hasColor = false;
-    auto finish = [&] {
-        if (!current.isEmpty() && hasColor)
-            materials.insert(current, QColor::fromRgb(qRound(std::clamp(rgb[0], 0.0f, 1.0f) * 255),
-                                                      qRound(std::clamp(rgb[1], 0.0f, 1.0f) * 255),
-                                                      qRound(std::clamp(rgb[2], 0.0f, 1.0f) * 255),
-                                                      qRound(std::clamp(opacity, 0.0f, 1.0f) * 255)));
+    MtlEntry entry = fresh;
+    const auto finish = [&] {
+        if (!current.isEmpty())
+            entries->insert(current, entry);
     };
     eachLine(data, [&](Span line, int) {
         const QVector<Span> w = words(line);
         if (w.isEmpty())
             return;
-        if (w[0] == "newmtl") {
+        const QByteArray keyword = QByteArray(w[0].begin, w[0].end - w[0].begin).toLower();
+        const auto one = [&](std::optional<float> *into, qsizetype at = 1) {
+            float value = 0;
+            if (at > 0 && at < w.size() && parseFloat(w[at], &value))
+                *into = value;
+        };
+        // A colour of one number is a grey.
+        const auto three = [&](std::optional<Vector> *into) {
+            Vector read{0, 0, 0};
+            for (size_t i = 0; i < 3; ++i) {
+                float value = 0;
+                if (w.size() == 2 ? !parseFloat(w[1], &value) : (w.size() < 4 || !parseFloat(w[qsizetype(i) + 1], &value)))
+                    return;
+                read[i] = std::max(value, 0.0f);
+            }
+            *into = read;
+        };
+        if (keyword == "newmtl") {
             finish();
             current = rest(line, w[0]);
             *order << current;
-            opacity = 1;
-            hasColor = false;
-        } else if (w[0] == "Kd" && w.size() >= 4) {
-            float read[3];
-            if (parseFloat(w[1], &read[0]) && parseFloat(w[2], &read[1]) && parseFloat(w[3], &read[2])) {
-                std::copy(read, read + 3, rgb);
-                hasColor = true;
-            }
-        } else if (w[0] == "d" && w.size() >= 2) {
-            parseFloat(w[1], &opacity);
+            entry = fresh;
+        } else if (keyword == "kd") {
+            three(&entry.color);
+        } else if (keyword == "ke") {
+            three(&entry.glow);
+        } else if (keyword == "ka") {
+            three(&entry.ambient);
+        } else if (keyword == "tf") {
+            three(&entry.through);
+        } else if (keyword == "d") {
+            // "d -halo 0.5" has a word before the number.
+            one(&entry.opacity, w.size() - 1);
+        } else if (keyword == "tr") {
+            // The other way round, and only where there is no d.
+            std::optional<float> clear;
+            one(&clear);
+            if (clear && !entry.opacity)
+                entry.opacity = 1 - *clear;
+        } else if (keyword == "pr") {
+            one(&entry.roughness);
+        } else if (keyword == "pm") {
+            one(&entry.metallic);
+        } else if (keyword == "ps") {
+            one(&entry.sheen);
+        } else if (keyword == "pc") {
+            one(&entry.coat);
+        } else if (keyword == "pcr") {
+            one(&entry.coatRoughness);
+        } else if (keyword == "ni") {
+            one(&entry.ior);
+        } else if (keyword == "ns") {
+            one(&entry.shininess);
+        } else if (keyword == "illum") {
+            std::optional<float> model;
+            one(&model);
+            entry.illum = model ? int(std::clamp(*model, 0.0f, 100.0f)) : -1;
+        } else if (keyword == "map_kd") {
+            entry.colorMap = mapLine(line, w);
+        } else if (keyword == "map_ke") {
+            entry.glowMap = mapLine(line, w);
+        } else if (keyword == "map_pr") {
+            entry.roughnessMap = mapLine(line, w);
+        } else if (keyword == "map_bump" || keyword == "bump" || keyword == "map_kn" || keyword == "norm") {
+            entry.normalMap = mapLine(line, w);
+            entry.isNormal = keyword == "norm" || keyword == "map_kn";
+        } else if (keyword == "map_d" || keyword == "map_tr") {
+            entry.cutout = true;
+        } else if (keyword.startsWith("map_") || keyword == "disp" || keyword == "decal" || keyword == "refl") {
+            // An ambient image is most often the colour's own again.
+            if (keyword != "map_ka")
+                entry.otherMaps << QString::fromUtf8(w[0].begin, w[0].end - w[0].begin).left(20);
         }
     });
     finish();
-    return materials;
+    return true;
+}
+
+// A material as an object wears it, and how its image lies.
+struct Worn {
+    ImportedLook look;
+    MapLine laying;
+};
+
+// Makes looks of the .mtl's entries, with the images beside it.
+class MtlLooks {
+public:
+    MtlLooks(QHash<QString, MtlEntry> entries, qint64 limit) : m_entries(std::move(entries)), m_limit(limit) {}
+    const Worn &worn(const QString &name);
+
+    ImageStore images;
+    QStringList textures; // Those that can't be read.
+    QStringList maps;     // Kinds there is no place for.
+    bool cutouts = false, layings = false;
+
+private:
+    bool bytesOf(const MapLine &map, const MtlEntry &entry, QByteArray *out);
+    void readTextures(const MtlEntry &entry, Worn *worn);
+    void gone(const QString &name, const QString &why) {
+        noteTexture(&textures, QString(name).replace('\\', '/').section('/', -1).left(60) + " (" + why + ")");
+    }
+
+    QHash<QString, MtlEntry> m_entries;
+    qint64 m_limit, m_bytes = 0;
+    QHash<QString, Worn> m_worn;
+    QHash<QString, QByteArray> m_files; // By path.
+};
+
+// Only an image beside the .mtl, or in a folder below it, as readFbx() has it:
+// a file from elsewhere may not name the user's other files.
+bool MtlLooks::bytesOf(const MapLine &map, const MtlEntry &entry, QByteArray *out) {
+    const QString clean = QDir::cleanPath(QString(map.name).replace('\\', '/')), last = clean.section('/', -1);
+    if (map.name.contains(QChar(0)) || last.isEmpty() || last == "." || last == "..") {
+        gone(map.name, "it names no file");
+        return false;
+    }
+    const bool outside = clean.startsWith('/') || clean.section('/', 0, 0).contains(':') || clean.startsWith("../");
+    QStringList places;
+    if (!outside)
+        places << clean;
+    if (!last.contains(':'))
+        places << last << "textures/" + last;
+    for (const QString &place : std::as_const(places)) {
+        const QString path = entry.folder.filePath(place);
+        if (const auto found = m_files.constFind(path); found != m_files.constEnd()) {
+            *out = *found;
+            return true;
+        }
+        const QFileInfo info(path);
+        // Something that isn't a plain file might never end.
+        if (!info.isFile())
+            continue;
+        QFile file(path);
+        if (info.size() > m_limit - m_bytes || !file.open(QIODevice::ReadOnly)) {
+            gone(map.name, info.size() > m_limit - m_bytes ? "it is too large" : "it can't be read");
+            return false;
+        }
+        *out = file.read(m_limit - m_bytes);
+        m_bytes += out->size();
+        m_files.insert(path, *out);
+        return true;
+    }
+    gone(map.name, outside ? "it isn't in this file's folder" : "it is missing");
+    return false;
+}
+
+void MtlLooks::readTextures(const MtlEntry &entry, Worn *worn) {
+    SceneTexture texture;
+    bool laid = false;
+    // One image is laid like another, or not at all.
+    const auto read = [&](const MapLine &map, QByteArray *bytes) {
+        if (map.name.isEmpty() || !bytesOf(map, entry, bytes))
+            return false;
+        if (laid && !map.liesLike(worn->laying)) {
+            layings = true;
+            return false;
+        }
+        return true;
+    };
+    const auto lay = [&](const MapLine &map, const QString &mark, const QString &why) {
+        if (mark.isEmpty()) {
+            gone(map.name, why);
+        } else if (!laid) {
+            worn->laying = map;
+            laid = true;
+        }
+        return mark;
+    };
+    const auto nameOf = [](const MapLine &map) { return QString(map.name).replace('\\', '/').section('/', -1); };
+    QByteArray bytes;
+    QString why;
+    if (read(entry.colorMap, &bytes))
+        texture.image = lay(entry.colorMap, images.add(nameOf(entry.colorMap), bytes, &why), why);
+    if (read(entry.roughnessMap, &bytes))
+        texture.roughness = lay(entry.roughnessMap, images.add(nameOf(entry.roughnessMap), bytes, &why), why);
+    if (entry.normalMap.strength > 0 && read(entry.normalMap, &bytes)) {
+        const bool sure = entry.isNormal || entry.own || entry.blender;
+        const bool changed = std::abs(entry.normalMap.strength - 1) >= 0.01;
+        const QImage pixels = sure && !changed ? QImage() : images.pixels(bytes, &why);
+        if (sure && !changed)
+            texture.normal = lay(entry.normalMap, images.add(nameOf(entry.normalMap), bytes, &why), why);
+        else if (pixels.isNull())
+            gone(entry.normalMap.name, why);
+        else if (!sure && !looksLikeNormals(pixels))
+            noteTexture(&maps, "bump"); // A map of heights.
+        else if (!changed)
+            texture.normal = lay(entry.normalMap, images.add(nameOf(entry.normalMap), bytes, &why), why);
+        else // There is no strength to set here, so it is put into the map.
+            texture.normal = lay(entry.normalMap, images.add(nameOf(entry.normalMap).section('.', 0, 0) + "-normal", strengthened(pixels, entry.normalMap.strength), &why), why);
+    }
+    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty()))
+        texture.image = images.white();
+    if (!texture.image.isEmpty())
+        worn->look.material.texture = texture;
+    cutouts = cutouts || entry.cutout;
+    for (const QString &kind : entry.otherMaps)
+        noteTexture(&maps, kind);
+}
+
+const Worn &MtlLooks::worn(const QString &name) {
+    if (const auto found = m_worn.constFind(name); found != m_worn.constEnd())
+        return *found;
+    Worn made;
+    made.look.name = name;
+    const auto known = m_entries.constFind(name);
+    if (known == m_entries.constEnd())
+        return *m_worn.insert(name, made);
+    const MtlEntry &entry = *known;
+    const auto unit = [](float value) { return std::clamp(value, 0.0f, 1.0f); };
+    readTextures(entry, &made);
+    SurfaceMaterial &material = made.look.material;
+    const bool imaged = material.texture.isSet() && !entry.colorMap.name.isEmpty();
+
+    // Blender's numbers are linear light; ours, and what most others write, are
+    // the colour as it is shown.
+    const QColor plain = made.look.color;
+    Vector color = entry.color.value_or(Vector{plain.redF(), plain.greenF(), plain.blueF()});
+    for (double &part : color)
+        part = std::min(part, 1.0);
+    // Blender shows an image as it is, whatever colour is beside it, and a black
+    // one is there from programs that do the same.
+    if (imaged && (entry.blender || !entry.color || std::max({color[0], color[1], color[2]}) <= 0))
+        color = {1, 1, 1};
+    const Vector given = color;
+    // An image of what glows is the colour's own here.
+    const bool glowsAlike = entry.glowMap.name.isEmpty() || (imaged && entry.glowMap.name == entry.colorMap.name);
+    if (!glowsAlike) {
+        noteTexture(&maps, "map_Ke");
+    } else {
+        const Vector full = entry.glowMap.name.isEmpty() ? Vector{0, 0, 0} : Vector{1, 1, 1};
+        const Vector glow = entry.glow.value_or(full);
+        takeGlow(glow, &color, &material);
+        material.emission = std::min(material.emission, SurfaceMaterial::maxEmission);
+        // A glow of another colour would tint the image too.
+        if (imaged)
+            color = given;
+    }
+    const float alpha = unit(entry.opacity.value_or(1));
+    if (entry.color || imaged || material.emission > 0) {
+        if (entry.blender)
+            made.look.color = colorOf(color, alpha);
+        else
+            made.look.color = QColor::fromRgb(qRound(color[0] * 255), qRound(color[1] * 255), qRound(color[2] * 255), qRound(alpha * 255));
+    } else {
+        made.look.color.setAlpha(qRound(alpha * 255));
+    }
+
+    // Older files say how sharp a highlight is, up to 1000, which is taken as
+    // Blender takes it.
+    if (entry.roughness)
+        material.roughness = unit(*entry.roughness);
+    else if (entry.shininess)
+        material.roughness = 1 - std::sqrt(std::clamp(*entry.shininess, 0.0f, 1000.0f) / 1000);
+    // Blender doesn't mean the number beside an image of it.
+    if (!material.texture.roughness.isEmpty() && (entry.blender || !entry.roughness || *entry.roughness <= 0))
+        material.roughness = 1;
+    if (entry.metallic)
+        material.metallic = unit(*entry.metallic);
+    else if (entry.blender && entry.illum == 3 && entry.ambient)
+        material.metallic = unit(float((*entry.ambient)[0]));
+    // Many files say 1 of what isn't glass at all, which would have no glint.
+    if (entry.ior && *entry.ior > 1)
+        material.ior = std::min(*entry.ior, SurfaceMaterial::maxIor);
+    // Other programs write a Tf of 1 for what is as solid as can be.
+    if (entry.through && (entry.blender || entry.own))
+        material.transmission = unit(float(((*entry.through)[0] + (*entry.through)[1] + (*entry.through)[2]) / 3));
+    // Blender's coat goes to 4, and so does ours, to come in whole there.
+    if (entry.coat && *entry.coat > 0) {
+        material.layers.clearcoat = unit(entry.blender || entry.own ? *entry.coat / 4 : *entry.coat);
+        material.layers.clearcoatRoughness = unit(entry.coatRoughness.value_or(0));
+    }
+    if (entry.sheen)
+        material.layers.sheen = unit(*entry.sheen);
+    return *m_worn.insert(name, made);
 }
 
 // An object as the file builds it up: faces in the file's vertex numbers.
@@ -175,6 +499,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     result.file = name;
     auto fail = [&](SceneError::Kind kind, const QStringList &args = {}) {
         result.objects.clear();
+        result.images.clear();
         result.error = {kind, QStringList{name} + args};
         return result;
     };
@@ -200,6 +525,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     QString material;
     QHash<QString, int> placeOf; // Among the materials of the last group.
     int badVertex = 0, badIndex = 0;
+    bool lines = false, curves = false, colors = false;
 
     auto addFace = [&](const QVector<int> &face, const QVector<int> &uvs, int line) {
         Group &group = groups.last();
@@ -244,6 +570,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
                 return;
             }
             vertices << QVector3D(x, y, z);
+            colors = colors || w.size() >= 7;
         } else if (keyword == "vt") {
             // V may be left out, and is then 0.
             float u = 0, v = 0;
@@ -295,8 +622,17 @@ ObjImport readObj(const QString &path, qint64 limit) {
         } else if (keyword == "usemtl") {
             material = rest(line, keyword);
         } else if (keyword == "mtllib") {
-            for (qsizetype i = 1; i < w.size(); ++i)
-                libraries << w[i].text();
+            // One name with spaces, as Blender writes it, or several names.
+            const QString whole = rest(line, keyword);
+            if (w.size() > 2 && !QFileInfo(info.absoluteDir().filePath(whole)).isFile())
+                for (qsizetype i = 1; i < w.size(); ++i)
+                    libraries << w[i].text();
+            else
+                libraries << whole;
+        } else if (keyword == "l" || keyword == "p") {
+            lines = true;
+        } else if (keyword == "curv" || keyword == "curv2" || keyword == "surf") {
+            curves = true;
         }
     });
     if (badVertex)
@@ -316,16 +652,17 @@ ObjImport readObj(const QString &path, qint64 limit) {
         }
     }
 
-    QHash<QString, QColor> materials;
-    QStringList listed;
+    QHash<QString, MtlEntry> entries;
+    QStringList listed, unread;
     const QDir folder = info.absoluteDir();
-    if (libraries.isEmpty())
+    const bool named = !libraries.isEmpty();
+    if (!named)
         libraries << QFileInfo(mtlPathFor(path)).fileName();
-    for (const QString &library : std::as_const(libraries)) {
-        const QHash<QString, QColor> read = readMaterials(folder.filePath(library), limit, &listed);
-        for (auto it = read.cbegin(); it != read.cend(); ++it)
-            materials.insert(it.key(), it.value());
-    }
+    for (const QString &library : std::as_const(libraries))
+        if (!readMaterials(folder.filePath(library), limit, &listed, &entries) && named)
+            noteTexture(&unread, library.left(60));
+    MtlLooks looksOf(std::move(entries), limit);
+    bool edges = false, unlaid = false;
 
     QHash<QString, int> listedAt;
     for (const QString &one : std::as_const(listed))
@@ -369,10 +706,21 @@ ObjImport readObj(const QString &path, qint64 limit) {
             }
             faces << face;
             ofFaces << group.ofFaces[f];
+            const Worn &worn = looksOf.worn(group.materials[group.ofFaces[f]]);
+            const bool imaged = worn.look.material.texture.isSet();
             for (int uv : std::as_const(uvs)) {
                 const bool given = uv >= 0 && uv < texcoords.size();
                 hasUv = hasUv || given;
-                uvValues << (given ? texcoords[uv].x() : 0) << (given ? texcoords[uv].y() : 0);
+                unlaid = unlaid || (imaged && !given);
+                float u = given ? texcoords[uv].x() : 0, v = given ? texcoords[uv].y() : 0;
+                if (imaged && given) {
+                    const MapLine &laying = worn.laying;
+                    u = float(u * laying.scale[0] + laying.offset[0]);
+                    v = float(v * laying.scale[1] + laying.offset[1]);
+                    const auto beyond = [](float at) { return at < -0.001f || at > 1.001f; };
+                    edges = edges || (laying.clamped && (beyond(u) || beyond(v)));
+                }
+                uvValues << u << v;
             }
         }
         if (faces.isEmpty())
@@ -415,10 +763,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
         QVector<ImportedLook> looks;
         for (const int at : std::as_const(order)) {
             placeIn[at] = int(looks.size());
-            ImportedLook look;
-            look.name = group.materials[at];
-            look.color = materials.value(look.name, look.color);
-            looks << look;
+            looks << looksOf.worn(group.materials[at]).look;
         }
         const qsizetype named = group.namedByObject ? group.materials.indexOf(group.name) : -1;
         const int own = placeIn[named >= 0 && ofFaces.contains(int(named)) ? int(named) : ofFaces.first()];
@@ -428,8 +773,29 @@ ObjImport readObj(const QString &path, qint64 limit) {
             crowded << object.name;
         result.objects << object;
     }
+    result.images = looksOf.images.images;
+    if (lines)
+        result.leftOut << "Points and lines were left out.";
+    if (curves)
+        result.leftOut << "Curves and surfaces were left out; turn them into meshes before exporting to bring them in.";
+    if (!unread.isEmpty())
+        result.leftOut << QString("The materials are in a file that can't be read beside this one, so they were left out: %1.").arg(unread.join(", "));
+    if (!looksOf.textures.isEmpty())
+        result.leftOut << unreadTextures(looksOf.textures);
+    if (!looksOf.maps.isEmpty())
+        result.leftOut << QString("Images for what Omablend has no map of were left out: %1.").arg(looksOf.maps.join(", "));
     if (!crowded.isEmpty())
         result.leftOut << crowdedObjects(crowded);
+    if (looksOf.cutouts)
+        result.leftOut << "See-through parts of images are drawn solid.";
+    if (looksOf.layings)
+        result.leftOut << "Images laid differently from their surface's first one were left out.";
+    if (unlaid)
+        result.leftOut << "Some surfaces with images have no texture coordinates, and their images may not lie as they should.";
+    if (edges)
+        result.leftOut << "Images that shouldn't repeat do, where a surface reaches past their edge.";
+    if (colors)
+        result.leftOut << "Vertex colours were left out.";
     if (result.objects.isEmpty())
         return fail(SceneError::ImportNoFaces);
     return result;

@@ -181,7 +181,7 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
             return false;
         }
         if (!channelFits(channel.channel, object.hasMesh(), object.isLight(), object.isCamera())
-            || (channel == Channel::Scale && !object.hasMesh())) {
+            || (channel == Channel::Scale && !object.hasScale())) {
             *error = QString("%1 is %2, which has no %3 channel").arg(nameOf(object), kindOf(object), name);
             return false;
         }

@@ -39,7 +39,7 @@ struct AnimatedNode {
     QVector<Track> tracks;
     // Index into the same list, or -1. A parent may come after its child.
     int parent = -1;
-    // As SceneObject::hasMesh(): a light or a camera carried by a parent
+    // As SceneObject::hasScale(): a light or a camera carried by a parent
     // that scales keeps its own scale, as the viewport keeps it.
     bool hasMesh = true;
     // Its formulas and the path it follows (see rig.h), with the nodes of the
@@ -47,6 +47,7 @@ struct AnimatedNode {
     Rig rig{};
     int path = -1, behind = -1;
     std::shared_ptr<const RigPath> measured = nullptr;
+    bool bone = false;
 };
 
 // The world-space pose of every node at a frame, which may be between whole

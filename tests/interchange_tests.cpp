@@ -683,12 +683,79 @@ private slots:
         QCOMPARE(result.objects[0].mesh.vertices.size(), 4);
     }
 
+    // As Blender 5.3 writes them: linear colours, a coat that goes to 4, and a
+    // library whose name has a space.
+    void importReadsBlendersMaterials() {
+        QTemporaryDir dir;
+        QImage picture(4, 4, QImage::Format_RGB32);
+        picture.fill(QColor(128, 128, 255));
+        QVERIFY(picture.save(dir.filePath("a picture.png")));
+        QVERIFY(write(dir.filePath("my scene.obj"), "# Blender 5.3.1\nmtllib my scene.mtl\no A\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n"
+                                                    "usemtl Paint\nf 1 2 3\no B\nusemtl Lamp\nf 1 2 3\no C\nusemtl Glass\nf 1 2 3\n"
+                                                    "o D\nusemtl Tiled\nf 1/1 2/2 3/3\no E\nusemtl Old\nf 1 2 3\n"));
+        QVERIFY(write(dir.filePath("my scene.mtl"), "# Blender 5.3.1 MTL File: 'my scene.blend'\n"
+                                                    "newmtl Paint\nKd 0.1 0.1 0.8\nKe 0 0 0\nNi 1.5\nd 0.5\nillum 3\nPr 0.5\nPm 0.2\nPs 0.4\nPc 2.8\nPcr 0.1\n"
+                                                    "newmtl Lamp\nKd 0 0 0\nKe 5 2.5 0.5\nPr 0.5\n"
+                                                    "newmtl Glass\nKd 0.9 1 1\nNi 1.33\nPr 0.05\nTf 1 1 1\n"
+                                                    "newmtl Tiled\nKd 0.8 0.8 0.8\nPr 0.5\nmap_Kd -o 0.1 0.2 0 -s 3 2 1 a picture.png\n"
+                                                    "map_Pr -o 0.1 0.2 0 -s 3 2 1 a picture.png\nmap_Bump -o 0.1 0.2 0 -s 3 2 1 -bm 1.000000 a picture.png\n"
+                                                    "newmtl Old\nNs 250\nKa 0.7 0.7 0.7\nKd 0.8 0.05 0.05\nillum 3\n"));
+        const ObjImport result = readObj(dir.filePath("my scene.obj"));
+        QVERIFY(result.ok());
+        QCOMPARE(result.leftOut, QStringList());
+        QCOMPARE(result.objects.size(), 5);
+        const auto close = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+        const SceneObject &paint = result.objects[0], &lamp = result.objects[1], &glass = result.objects[2], &tiled = result.objects[3], &old = result.objects[4];
+        QCOMPARE(paint.color, QColor(89, 89, 231, 128));
+        QVERIFY(close(paint.material.metallic, 0.2f) && close(paint.material.roughness, 0.5f));
+        QVERIFY(close(paint.material.layers.clearcoat, 0.7f) && close(paint.material.layers.clearcoatRoughness, 0.1f));
+        QVERIFY(close(paint.material.layers.sheen, 0.4f));
+        QCOMPARE(lamp.color, QColor(255, 188, 89));
+        QVERIFY(close(lamp.material.emission, 5));
+        QVERIFY(close(glass.material.transmission, 1) && close(glass.material.ior, 1.33f));
+        QCOMPARE(tiled.color, QColor(Qt::white));
+        QVERIFY(!tiled.material.texture.image.isEmpty() && !tiled.material.texture.normal.isEmpty() && !tiled.material.texture.roughness.isEmpty());
+        QCOMPARE(tiled.material.roughness, 1.0f);
+        QCOMPARE(result.images.size(), 1);
+        // Moved and repeated as the image is.
+        const Attribute &uv = tiled.mesh.attributes[0];
+        const QVector<float> laid{0.1f, 0.2f, 3.1f, 0.2f, 0.1f, 2.2f};
+        for (int i = 0; i < 6; ++i)
+            QVERIFY2(close(uv.values[i], laid[i]), qPrintable(QString::number(uv.values[i])));
+        QVERIFY(close(old.material.roughness, 0.5f) && close(old.material.metallic, 0.7f));
+    }
+
+    void importSaysWhatAnObjLoses() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir("in"));
+        QImage picture(4, 4, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(dir.filePath("secret.png")) && picture.save(dir.filePath("in/here.png")));
+        QVERIFY(write(dir.filePath("in/a.obj"), "mtllib a.mtl lost.mtl\nv 0 0 0 1 0 0\nv 1 0 0\nv 0 1 0\nl 1 2\ncurv 0 1 1 2\nusemtl M\nf 1 2 3\nusemtl N\nf 1 3 2\n"));
+        // Tf says nothing of glass from most programs, nor an Ni of 1.
+        QVERIFY(write(dir.filePath("in/a.mtl"), "newmtl M\nKd 1 1 1\nNi 1\nTf 1 1 1\nTr 0.25\nmap_Kd ../secret.png\nmap_Ks here.png\n"
+                                                "newmtl N\nKd 1 1 1\nmap_Kd here.png\nmap_d here.png\n"));
+        const ObjImport result = readObj(dir.filePath("in/a.obj"));
+        QVERIFY(result.ok());
+        const SceneObject &object = result.objects[0];
+        QCOMPARE(object.material.transmission, 0.0f);
+        QCOMPARE(object.material.ior, SurfaceMaterial::defaultIor);
+        QCOMPARE(object.color.alpha(), 191);
+        QVERIFY(!object.material.texture.isSet());
+        QCOMPARE(result.images.size(), 1);
+        const QString said = result.leftOut.join('\n');
+        for (const char *what : {"Points and lines", "Curves and surfaces", "lost.mtl", "secret.png (it isn't in this file's folder)", "map_Ks", "See-through parts",
+                                 "no texture coordinates", "Vertex colours"})
+            QVERIFY2(said.contains(what), qPrintable(QString(what) + "\n" + said));
+        QVERIFY(!said.contains("a.mtl"));
+    }
+
     void importReadsLinesAsWritten() {
         // Windows line endings, comments at the start and the end of lines,
         // tabs, and a statement continued over lines with a backslash.
         QTemporaryDir dir;
         QVERIFY(write(dir.filePath("lines.obj"), "# made elsewhere\r\n"
-                                                 "o Joined # the name ends at the comment\r\n"
+                                                 "o Joined#1 # the name ends at the comment\r\n"
                                                  "v\t0 0 0\r\n"
                                                  "v 1 \\\r\n  0 0\r\n"
                                                  "v 1 1 0   # corner\r\n"
@@ -697,7 +764,7 @@ private slots:
                                                  "f 1 2 \\\n3 4\r\n"));
         const ObjImport result = readObj(dir.filePath("lines.obj"));
         QVERIFY(result.ok());
-        QCOMPARE(result.objects[0].name, QString("Joined"));
+        QCOMPARE(result.objects[0].name, QString("Joined#1"));
         QCOMPARE(result.objects[0].mesh.faces, (QVector<QVector<int>>{{0, 1, 2, 3}}));
         QCOMPARE(result.objects[0].position + result.objects[0].mesh.vertices[1], QVector3D(1, 0, 0));
     }
@@ -1439,6 +1506,7 @@ private slots:
         Window w;
         QVERIFY(w.load());
         QVERIFY(write(w.path("boxes.obj"), twoBoxes));
+        QVERIFY(write(w.path("boxes.mtl"), boxesMtl));
         w.backend.add("cube");
         QVERIFY(w.backend.saveAs(w.path("room.omablend")));
 

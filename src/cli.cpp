@@ -23,6 +23,7 @@
 #include "environment.h"
 #include "envprobe.h"
 #include "gltfexport.h"
+#include "leftout.h"
 #include "objexport.h"
 #include "objimport.h"
 #include "agentcommands.h"
@@ -103,6 +104,7 @@ QJsonArray modifiersJson(const QVector<Modifier> &modifiers) {
             entry.insert("how", booleanName(modifier.how));
             entry.insert("with", modifier.with);
             entry.insert("keep", modifier.keep);
+            entry.insert("wears", modifier.bringsLooks() ? "other" : "own");
             break;
         case Modifier::Recipe: {
             entry.insert("recipe", modifier.recipe->name);
@@ -272,6 +274,8 @@ int check(const QStringList &arguments) {
                                                    {"focus", toJson(object.focus)},
                                                    {"blur", toJson(object.blur)},
                                                    {"active", object.id == backend.activeCameraId()}});
+            } else if (object.isBone()) {
+                entry.insert("length", toJson(object.length));
             }
             // The base mesh's counts above; with modifiers, what they make
             // of it too, as drawn and exported.
@@ -361,6 +365,8 @@ int check(const QStringList &arguments) {
                 line += QString("  blur %1  focus %2").arg(object.blur).arg(object.focus > 0 ? QString::number(object.focus) : "not set");
             if (object.id == backend.activeCameraId())
                 line += "  renders";
+        } else if (object.isBone()) {
+            line += QString("  length %1").arg(object.length);
         } else {
             line += QString("  scale %1  %2  %3 vertices, %4 faces")
                         .arg(toText(object.scale), object.color.name())
@@ -421,8 +427,8 @@ int exportScene(const QStringList &arguments) {
                     "materials in an .mtl file beside it; binary glTF (.glb), each object a node under its parent's; "
                     "USD as text (.usda), each object under its parent, with its polygons, attributes and material, "
                     "its images in a textures folder beside it or, as .usdz, all in one file; "
-                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. Only USD has the lights and "
-                    "cameras, and none the environment. A .glb of an animated scene carries what moves, baked a key per frame over "
+                    "or binary STL (.stl), the whole scene as one solid, turned Z up for printing, --scale times as large. glTF and USD have the lights and "
+                    "cameras, and none the environment; what a file lacks is said on stderr and as leftOut in the JSON. A .glb of an animated scene carries what moves, baked a key per frame over "
                     "the scene's range, and USD all its animation; the other formats hold the scene at rest.");
     command.scene();
     command.parser.addPositionalArgument("output", "File ending in .obj, .glb, .usda, .usdz or .stl", "<out>");
@@ -546,11 +552,12 @@ int exportScene(const QStringList &arguments) {
         if (glb) {
             sceneGlbBytes(backend.storedObjects(), backend.timing(), &counts);
             triangles = counts.triangles;
-            for (const QString &leftOut : backend.leftOut())
-                print(stderr, leftOut);
         } else {
             stlBytes(printed, &triangles, scale, &size);
         }
+        const QStringList leftOut = glb ? backend.leftOut() : stlLeftOut(backend.storedObjects());
+        for (const QString &one : leftOut)
+            print(stderr, one);
         if (command.parser.isSet("json")) {
             QJsonObject result{{"ok", true},
                                {"format", format},
@@ -562,13 +569,13 @@ int exportScene(const QStringList &arguments) {
                 result.insert("materials", counts.materials);
                 result.insert("lights", counts.lights);
                 result.insert("cameras", counts.cameras);
-                result.insert("leftOut", QJsonArray::fromStringList(backend.leftOut()));
                 // What moves, baked a key per frame; absent when nothing does.
                 if (counts.animated > 0)
                     result.insert("animation", QJsonObject{{"animatedObjects", counts.animated},
                                                            {"frames", counts.frames},
                                                            {"fps", backend.timing().fps}});
             }
+            result.insert("leftOut", QJsonArray::fromStringList(leftOut));
             if (!glb) {
                 result.insert("scale", double(scale));
                 result.insert("size", QJsonArray{size.x(), size.y(), size.z()});
@@ -596,10 +603,13 @@ int exportScene(const QStringList &arguments) {
             print({{"ok", false}, {"file", backend.filePath()}, {"error", backend.error()}});
         return fail(backend.error());
     }
+    for (const QString &leftOut : backend.leftOut())
+        print(stderr, leftOut);
     const ObjCounts counts = countObj(exported);
     if (command.parser.isSet("json")) {
         print(noteEnvironment({{"ok", true},
                                {"format", "obj"},
+                               {"leftOut", QJsonArray::fromStringList(backend.leftOut())},
                                {"obj", QFileInfo(output).absoluteFilePath()},
                                {"mtl", QFileInfo(mtlPathFor(output)).absoluteFilePath()},
                                {"objects", int(exported.size())},
@@ -619,8 +629,8 @@ int importModel(const QStringList &arguments) {
                     "its materials with their colour, normal and roughness images, and its lights and perspective cameras; "
                     "skins and animation are left out, and it says so. An FBX also brings which object each is parented to, "
                     "and is turned to Y up and measured in metres. The images are written into a folder \"textures\" "
-                    "beside the scene. From an OBJ, each o or g group becomes an object, coloured by its "
-                    "material's Kd when the .mtl is beside it, with its texture coordinates. Normals, lines and "
+                    "beside the scene. From an OBJ, each o or g group becomes an object, with its "
+                    "materials and their images when the .mtl is beside it, and its texture coordinates. Normals, lines and "
                     "curves are left out.");
     command.parser.addPositionalArgument("input", "A .glb, .gltf, .fbx or .obj file", "<in>");
     command.parser.addPositionalArgument("output", "The scene to write, ending in .omablend", "<out.omablend>");
