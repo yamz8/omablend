@@ -10,6 +10,7 @@
 #include "attributejson.h"
 #include "attributes.h"
 #include "importmotion.h"
+#include "shownscene.h"
 #include "heldimages.h"
 #include "importimages.h"
 #include "modelling.h"
@@ -446,7 +447,7 @@ bool importInto(Backend &backend, const QJsonObject &op, QVector<int> *ids, QStr
                 else if (track.channel == Channel::Scale)
                     key.value *= scale;
                 else if (track.channel == Channel::Rotation && turned)
-                    key.value = nearestTurn((turn * QQuaternion::fromEulerAngles(key.value)).toEulerAngles(),
+                    key.value = nearestSameTurn((turn * QQuaternion::fromEulerAngles(key.value)).toEulerAngles(),
                                             &key == track.keys.constData() ? object.rotation : (&key - 1)->value);
             }
     }

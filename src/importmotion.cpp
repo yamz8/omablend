@@ -19,18 +19,6 @@ int frameRateOf(const QVector<double> &times) {
     return 30;
 }
 
-QVector3D nearestTurn(const QVector3D &angles, const QVector3D &to) {
-    const auto near = [&to](QVector3D turn) {
-        for (int i = 0; i < 3; ++i)
-            turn[i] += 360 * std::round((to[i] - turn[i]) / 360);
-        return turn;
-    };
-    const auto away = [&to](const QVector3D &turn) { return std::abs(turn.x() - to.x()) + std::abs(turn.y() - to.y()) + std::abs(turn.z() - to.z()); };
-    // Any turn is said by two triples of angles.
-    const QVector3D one = near(angles), other = near({180 - angles.x(), angles.y() + 180, angles.z() + 180});
-    return away(other) < away(one) ? other : one;
-}
-
 namespace {
 // The frames that need a key for lines between them to be this near everywhere.
 QVector<int> neededFrames(const QVector<QVector3D> &values, float near) {
@@ -127,7 +115,7 @@ void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, 
                 before = carried(own, goes, stays);
             }
             positions << before.position;
-            rotations << nearestTurn(before.rotation, rotations.isEmpty() ? rest[row].rotation : rotations.last());
+            rotations << nearestSameTurn(before.rotation, rotations.isEmpty() ? rest[row].rotation : rotations.last());
             scales << before.scale;
             far = std::max(far, (before.position - rest[row].position).length());
         }

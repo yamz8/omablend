@@ -682,9 +682,8 @@ private slots:
         QVERIFY2(result.ok(), qPrintable(why(result)));
         QCOMPARE(result.objects[0].position, QVector3D(0, 1, 0));
         QCOMPARE(result.objects[0].scale, QVector3D(0.01f, 0.01f, 0.01f));
-        QCOMPARE(leftOut.size(), 2);
+        QCOMPARE(leftOut.size(), 1); // An animation of nothing is no loss.
         QVERIFY(leftOut[0].startsWith("Skins"));
-        QVERIFY(leftOut[1].startsWith("Animation"));
     }
 
     // As Blender writes what an empty holds many of.

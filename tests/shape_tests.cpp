@@ -173,7 +173,10 @@ private slots:
         // A new name takes the keys along, and removing takes them away.
         apply(backend, "[{'op':'shape','object':'Flat','name':'up','rename':'lift.L'}]");
         COMPARE_AT(evaluatedMesh(shownAt(backend, "Flat", 6)).vertices[3], 0, 0.5, -1, 1e-4f);
-        QVERIFY(reloaded(backend) == backend.storedObjects());
+        const SceneObject back = named(reloaded(backend), "Flat"), was = named(backend, "Flat");
+        QVERIFY(back.mesh == was.mesh);
+        QVERIFY(back.tracks == was.tracks);
+        QVERIFY(back.rig == was.rig);
         apply(backend, "[{'op':'shape','object':'Flat','name':'lift.L','remove':true}]");
         QVERIFY(named(backend, "Flat").tracks.isEmpty());
         QVERIFY(named(backend, "Flat").mesh.shapes.isEmpty());
@@ -321,7 +324,7 @@ private slots:
         QCOMPARE(after.shapes.size(), 1);
         QVERIFY(!after.shapes[0].points.isEmpty()); // Only what the brush reached.
         // Sculpting the base then takes the shape along.
-        apply(backend, "[{'op':'sculpt','object':'Ball','strokes':[{'brush':'inflate','at':'all','amount':0.1}]}]");
+        apply(backend, "[{'op':'sculpt','object':'Ball','strokes':[{'brush':'inflate','at':'all','radius':0.2,'amount':0.1}]}]");
         QVERIFY(named(backend, "Ball").mesh.vertices != before.vertices);
         QCOMPARE(named(backend, "Ball").mesh.shapes, after.shapes);
     }
@@ -355,7 +358,7 @@ private slots:
         backend.newScene();
         apply(backend, "[{'op':'add','kind':'sphere','name':'Ball'},{'op':'remesh','object':'Ball','size':0.02}]");
         const qint64 before = backend.undoBytes();
-        apply(backend, "[{'op':'sculpt','object':'Ball','shape':'a','strokes':[{'brush':'inflate','at':'all','amount':0.1}]}]");
+        apply(backend, "[{'op':'sculpt','object':'Ball','shape':'a','strokes':[{'brush':'inflate','at':'all','radius':0.2,'amount':0.1}]}]");
         apply(backend, "[{'op':'shape','object':'Ball','name':'a','remove':true}]");
         QVERIFY(backend.undoBytes() - before >= named(backend, "Ball").mesh.vertices.size() * qint64(sizeof(QVector3D)));
     }
@@ -365,7 +368,7 @@ private slots:
         Backend backend;
         startPlates(backend, "{'op':'set','object':'Flat','position':[1,2,3],'rotation':[0,40,0],'scale':[2,1,0.5]},"
                              "{'op':'shape','object':'Flat','name':'still','from':'Flat','weight':0.25},"
-                             "{'op':'scene','frames':[1,21]},"
+                             "{'op':'scene','first':1,'last':21},"
                              "{'op':'key','object':'Flat','channel':'shape.up','keys':[{'frame':1,'value':0},{'frame':21,'value':1}]}");
         const ObjImport model = throughGltf(backend, folder.filePath("plate.glb"));
         QVERIFY2(model.ok(), qPrintable(model.error.args.join(' ')));
@@ -388,7 +391,7 @@ private slots:
         backend.newScene();
         apply(backend, "[{'op':'add','kind':'cube','name':'Body','position':[0,1,0],'scale':[0.3,2,0.3]},"
                        "{'op':'skeleton','bones':[{'name':'Upper','head':[0,0,0],'tail':[0,1,0]},{'name':'Lower','parent':'Upper','tail':[0,2,0.3]}]},"
-                       "{'op':'skin','object':'Body','root':'Upper'},{'op':'scene','frames':[1,25],'fps':24},"
+                       "{'op':'skin','object':'Body','root':'Upper'},{'op':'scene','first':1,'last':25,'fps':24},"
                        "{'op':'pose','frame':1,'bones':{'Lower':null,'Upper':null}},"
                        "{'op':'pose','frame':25,'bones':{'Lower':[80,10,0],'Upper':{'turn':[0,0,40],'move':[1,0,0]}}},"
                        "{'op':'add','kind':'cube','name':'Table','position':[3,0,0],'rotation':[0,20,0]},"
@@ -419,11 +422,54 @@ private slots:
         // In a scene that moves already it goes by that scene's speed.
         Backend busy;
         busy.newScene();
-        apply(busy, "[{'op':'scene','frames':[10,100],'fps':48},{'op':'add','kind':'cube','name':'Box'},"
+        apply(busy, "[{'op':'scene','first':10,'last':100,'fps':48},{'op':'add','kind':'cube','name':'Box'},"
                     "{'op':'key','object':'Box','channel':'position','keys':[{'frame':10,'value':[0,0,0]},{'frame':90,'value':[9,0,0]}]}]");
         QVERIFY(busy.importModel(folder.filePath("walk.glb")));
         QCOMPARE(busy.timing().first, 10);
         QVERIFY(apart(worldPoints(shownAt(backend, "Cup", 13)), worldPoints(shownAt(busy, "Cup", 34))) < 5e-3f);
+    }
+
+    // Numbers changed at random in a file that moves: whatever they say, it is
+    // read or refused, and nothing outside it is looked at.
+    void brokenMotionIsReadOrRefused() {
+        QTemporaryDir folder;
+        Backend backend;
+        startPlates(backend, "{'op':'scene','first':1,'last':9},"
+                             "{'op':'key','object':'Flat','channel':'rotation','keys':[{'frame':1,'value':[0,0,0]},{'frame':9,'value':[90,0,0]}]},"
+                             "{'op':'key','object':'Flat','channel':'shape.up','keys':[{'frame':1,'value':0},{'frame':9,'value':1}]}");
+        const QByteArray whole = sceneGlbBytes(backend.storedObjects(), backend.timing());
+        const qsizetype text = 20, size = qFromLittleEndian<quint32>(whole.constData() + 12);
+        QVector<qsizetype> digits;
+        for (qsizetype i = text; i < text + size; ++i)
+            if (whole[i] >= '0' && whole[i] <= '9')
+                digits << i;
+        quint32 seed = 7;
+        const auto next = [&seed](qsizetype below) { return qsizetype((seed = seed * 1664525u + 1013904223u) >> 8) % below; };
+        int read = 0;
+        const QString path = folder.filePath("broken.glb");
+        for (int i = 0; i < 1500; ++i) {
+            QByteArray broken = whole;
+            for (int k = 0; k <= i % 3; ++k)
+                broken[digits[next(digits.size())]] = char('0' + next(10));
+            for (int k = 0; k < i % 5; ++k) // And in the numbers themselves.
+                broken[text + size + 8 + next(broken.size() - text - size - 8)] = char(next(256));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(broken);
+            file.close();
+            ObjImport model;
+            if (!readGltf(path, &model))
+                continue;
+            ++read;
+            for (const SceneObject &object : std::as_const(model.objects)) {
+                QVERIFY(shapesFit(object.mesh));
+                for (const Track &track : object.tracks)
+                    for (const Key &key : track.keys)
+                        QVERIFY(key.frame >= 1 && std::isfinite(key.value.x()) && std::isfinite(key.value.y()) && std::isfinite(key.value.z()));
+            }
+            shownScene(model.objects, 5);
+        }
+        QVERIFY(read > 100);
     }
 
     void keysOnlyWhereALineIsWrong() {

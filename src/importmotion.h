@@ -20,10 +20,6 @@ struct SeenMotion {
 // usual ones that has them all on whole frames, or 30.
 int frameRateOf(const QVector<double> &times);
 
-// The angles of the same turn that are nearest to these, going round as often as
-// it takes, so that a thing turning on and on doesn't turn back.
-QVector3D nearestTurn(const QVector3D &angles, const QVector3D &to);
-
 // Gives the objects keys that have them seen so, the first of seen being at frame
 // `first`. An object's parent is its place in the list from 1. Its keys are
 // its own, as it is before its parent takes it along (see shownscene.h). Only

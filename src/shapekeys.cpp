@@ -53,6 +53,7 @@ ShapeKey shapeKeyOf(const QString &name, QVector<QVector3D> moves) {
     if (moved == 0)
         return shape;
     if (moved * 4 > moves.size() * 3) {
+        moves.squeeze(); // A hundred of these are kept, each as large as the mesh.
         shape.moves = moves;
         return shape;
     }
