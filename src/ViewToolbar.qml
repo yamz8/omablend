@@ -8,7 +8,9 @@ import QtQuick.Layouts
 // runs the very Shortcut that its key does, and says which in its tooltip. F10
 // brings the keyboard here, the arrows move along it, and Escape goes back.
 //
-// Between the tools and the view there is room left for brushes to come.
+// In sculpt mode the brushes take the place of adding, moving, turning and
+// scaling: all of them where there is room, and else the one in hand, which opens
+// the list of them.
 Rectangle {
     id: bar
 
@@ -18,7 +20,11 @@ Rectangle {
     // The Viewport, which knows how it is drawn and what is being dragged out.
     property Item view
 
+    // What the brushes are called.
+    property Brushes brushes
+
     signal menuAsked()
+    signal brushesAsked()
 
     implicitHeight: 36
     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03)
@@ -30,12 +36,24 @@ Rectangle {
     }
 
     readonly property var buttons: {
-        const all = [menuButton, addButton, grabButton, rotateButton, scaleButton, editButton]
+        const all = [menuButton]
+        if (!sculpting)
+            all.push(addButton, grabButton, rotateButton, scaleButton)
+        else if (!roomy)
+            all.push(brushButton)
+        else
+            for (let i = 0; i < brushTools.count; ++i)
+                all.push(brushTools.itemAt(i))
+        all.push(editButton, sculptButton)
         for (let i = 0; i < views.count; ++i)
             all.push(views.itemAt(i))
         return all
     }
     readonly property Item menuItem: menuButton
+    readonly property Item brushItem: brushButton
+    readonly property bool sculpting: backend.sculpting
+    // Every brush, the menu, the two modes and the ways of drawing, side by side.
+    readonly property bool roomy: width >= 560
 
     function takeKeyboard() { menuButton.forceActiveFocus(Qt.TabFocusReason) }
     // To the next button that can be pressed; it stops at the ends.
@@ -67,7 +85,9 @@ Rectangle {
         signal pressedHere()
 
         focusPolicy: Qt.TabFocus
-        implicitWidth: 28
+        // A little narrower where the window is at its smallest, or the last
+        // would lie over the panel.
+        implicitWidth: bar.width < 400 ? 25 : 28
         implicitHeight: 26
         Layout.alignment: Qt.AlignVCenter
         leftPadding: 0
@@ -134,21 +154,47 @@ Rectangle {
         }
         Gap {}
         Tool {
+            id: brushButton
+            objectName: "toolBrush"
+            visible: bar.sculpting && !bar.roomy
+            glyph: bar.view.sculpt.working
+            tip: bar.brushes.of(bar.view.sculpt.brush).name
+            keyText: bar.brushes.of(bar.view.sculpt.brush).key
+            on: true
+            onPressedHere: bar.brushesAsked()
+        }
+        Repeater {
+            id: brushTools
+            model: bar.brushes.list
+            delegate: Tool {
+                required property var modelData
+                objectName: "toolBrush_" + modelData.brush
+                visible: bar.sculpting && bar.roomy
+                glyph: modelData.brush
+                tip: modelData.name + ": " + modelData.tip
+                keyText: modelData.key
+                on: bar.view.sculpt.working === modelData.brush
+                onPressedHere: bar.run(bar.view.brushKey(modelData.brush))
+            }
+        }
+        Tool {
             id: addButton
             objectName: "toolAdd"
             glyph: "add"
             tip: qsTr("Add an object")
             keyText: "Space"
+            visible: !bar.sculpting
             enabled: !backend.editing
             onPressedHere: bar.run(bar.keys.add)
         }
-        Gap {}
+        Gap { visible: !bar.sculpting }
         Tool {
             id: grabButton
             objectName: "toolGrab"
             glyph: "grab"
             tip: qsTr("Move the selection")
             keyText: "G"
+            visible: !bar.sculpting
             enabled: bar.grips
             on: bar.view.mode === "grab"
             onPressedHere: bar.run(bar.view.grabKey)
@@ -159,6 +205,7 @@ Rectangle {
             glyph: "rotate"
             tip: qsTr("Rotate the selection")
             keyText: "R"
+            visible: !bar.sculpting
             enabled: bar.grips
             on: bar.view.mode === "rotate"
             onPressedHere: bar.run(bar.view.rotateKey)
@@ -169,6 +216,7 @@ Rectangle {
             glyph: "scale"
             tip: qsTr("Scale the selection")
             keyText: "S"
+            visible: !bar.sculpting
             enabled: bar.grips
             on: bar.view.mode === "scale"
             onPressedHere: bar.run(bar.view.scaleKey)
@@ -181,8 +229,18 @@ Rectangle {
             tip: backend.editing ? qsTr("Back to the objects") : qsTr("Edit the active object's mesh or curve")
             keyText: "Tab"
             enabled: backend.editing || bar.editable
-            on: backend.editing
+            on: backend.editing && !bar.sculpting
             onPressedHere: bar.run(bar.view.editKey)
+        }
+        Tool {
+            id: sculptButton
+            objectName: "toolSculpt"
+            glyph: "sculpt"
+            tip: bar.sculpting ? qsTr("Back to the objects") : qsTr("Sculpt the active object with brushes")
+            keyText: "Ctrl+Tab"
+            enabled: bar.sculpting || bar.editable
+            on: bar.sculpting
+            onPressedHere: bar.run(bar.view.sculptKey)
         }
 
         Item { Layout.fillWidth: true }

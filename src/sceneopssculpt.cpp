@@ -2,7 +2,6 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QQuaternion>
 #include <algorithm>
 #include <cmath>
 
@@ -13,6 +12,7 @@
 #include "remesh.h"
 #include "sceneops.h"
 #include "sculpt.h"
+#include "sculptshown.h"
 
 // The operations that sculpt. Whoever writes them sees no cursor, so a stroke
 // says where it is in ways that can be read off a picture: by a side and how
@@ -23,8 +23,6 @@ using namespace sceneops;
 namespace {
 
 const QString towardPlace = QStringLiteral("toward");
-// Held in the mesh so that a later operation, or the window, finds it.
-const QString maskAttribute = QStringLiteral("mask");
 
 QStringList viewSides() {
     QStringList sides = sideNames();
@@ -61,49 +59,6 @@ QJsonArray placesOf(const QJsonValue &at) {
     return !list.isEmpty() && list[0].isArray() ? list : QJsonArray{list};
 }
 
-float usualAmount(Brush brush, float radius) {
-    switch (brush) {
-    case Brush::Draw:
-    case Brush::Inflate:
-    case Brush::Rough: return radius / 4;
-    case Brush::Crease: return -radius / 4;
-    case Brush::Smooth:
-    case Brush::Pinch: return 0.5f;
-    default: return 1;
-    }
-}
-
-// The object's mesh at the size it is shown and lying as it does in its own
-// space, so that only a turn and a move are between it and the scene.
-class Shown {
-public:
-    explicit Shown(const SceneObject &object)
-        : m_scale(object.scale), m_turn(QQuaternion::fromEulerAngles(object.rotation)), m_position(object.position) {}
-    bool flat() const { return std::min({std::abs(m_scale.x()), std::abs(m_scale.y()), std::abs(m_scale.z())}) < 1e-6f; }
-    bool inward() const { return m_scale.x() * m_scale.y() * m_scale.z() < 0; }
-    PolyMesh sized(PolyMesh mesh) const {
-        if (m_scale != QVector3D(1, 1, 1))
-            for (QVector3D &vertex : mesh.vertices)
-                vertex *= m_scale;
-        return mesh;
-    }
-    // A point left where it was goes back exactly, not nearly.
-    void putBack(PolyMesh *mesh, const PolyMesh &before, const PolyMesh &sculpted) const {
-        QVector3D *to = mesh->vertices.data();
-        const QVector3D *was = before.vertices.constData(), *now = sculpted.vertices.constData();
-        for (qsizetype i = 0; i < mesh->vertices.size(); ++i)
-            if (now[i] != was[i])
-                to[i] = now[i] / m_scale;
-    }
-    QVector3D pointIn(const QVector3D &scene) const { return wayIn(scene - m_position); }
-    QVector3D wayIn(const QVector3D &scene) const { return m_turn.conjugated().rotatedVector(scene); }
-
-private:
-    QVector3D m_scale;
-    QQuaternion m_turn;
-    QVector3D m_position;
-};
-
 struct Surroundings {
     QVector3D middle;
     float across = 0; // From corner to corner of its box.
@@ -120,7 +75,8 @@ struct Surroundings {
 };
 
 // Lays a stroke's places on the surface, as a line for it to go along.
-bool layStroke(const Sculptor &sculptor, const Shown &shown, const Surroundings &around, const QJsonArray &places, float radius, QVector<QVector3D> *line, QString *why) {
+bool layStroke(const Sculptor &sculptor, const Shown &shown, const Surroundings &around, const QJsonArray &places, Stroke *stroke, QString *why) {
+    const float radius = stroke->radius;
     const auto away = [&](qsizetype i, float distance) {
         *why = QString("at: %1 is %2 away from the surface").arg(places.size() > 1 ? QString("place %1").arg(i) : QString("the place"), number(std::round(double(distance) * 1000) / 1000));
         return false;
@@ -167,15 +123,16 @@ bool layStroke(const Sculptor &sculptor, const Shown &shown, const Surroundings 
             points << hit.at;
         }
     }
+    stroke->pressure = pressuresThrough(points, stroke->pressure, radius / 4);
     if (!oneSide) {
-        *line = sculptor.along(points, radius);
+        stroke->points = sculptor.along(points, radius);
         return true;
     }
     // A line seen from one side is a line as it is seen there, over whatever
     // stands out on its way.
     float missed = 0;
     for (const QVector3D &point : lineThrough(points, radius / 4))
-        *line << fromSide(side, point.x(), point.y(), &missed);
+        stroke->points << fromSide(side, point.x(), point.y(), &missed);
     return true;
 }
 
@@ -194,8 +151,7 @@ bool sculptObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, 
     const PolyMesh before = shown.sized(withoutShapes(start));
     const Surroundings around(before);
     Sculptor sculptor(before, shown.inward());
-    if (const Attribute *mask = attributeNamed(object.mesh, maskAttribute); mask && mask->on == AttributeOn::Point && mask->type == AttributeType::Number)
-        sculptor.setMask(mask->values);
+    sculptor.setMask(maskOf(object.mesh));
     int mirror = 0;
     for (const QChar axis : op.value("mirror").toString())
         mirror |= 1 << (axis.unicode() - 'x');
@@ -207,14 +163,16 @@ bool sculptObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, 
         brushFromName(given.value("brush").toString(), &stroke.brush);
         stroke.radius = float(given.value("radius").toDouble());
         stroke.amount = float(given.value("amount").toDouble(double(usualAmount(stroke.brush, stroke.radius))));
-        stroke.falloff = stroke.brush == Brush::Crease ? Falloff::Sharp : Falloff::Smooth;
+        stroke.falloff = usualFalloff(stroke.brush);
         falloffFromName(given.value("falloff").toString(), &stroke.falloff);
         stroke.move = shown.wayIn(vec(given.value("move")));
         stroke.mirror = mirror;
         stroke.everywhere = given.value("at").isString();
+        for (const QJsonValue &pressed : given.value("pressure").toArray())
+            stroke.pressure << float(pressed.toDouble());
         const QString name = QString("strokes[%1] (%2)").arg(i).arg(brushName(stroke.brush));
         QString why;
-        if (!stroke.everywhere && !layStroke(sculptor, shown, around, placesOf(given.value("at")), stroke.radius, &stroke.points, &why)) {
+        if (!stroke.everywhere && !layStroke(sculptor, shown, around, placesOf(given.value("at")), &stroke, &why)) {
             *error = QString("%1, %2").arg(name, why);
             return false;
         }
@@ -258,10 +216,7 @@ bool sculptObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, 
             *notes << QString("nothing of the shape \"%1\" shows yet: its weight is 0, which the shape operation sets").arg(into);
         report->insert("shape", into);
     }
-    const QVector<float> &mask = sculptor.mask();
-    mesh.attributes.removeIf([](const Attribute &attribute) { return attribute.name == maskAttribute; });
-    if (std::any_of(mask.cbegin(), mask.cend(), [](float held) { return held > 0; }))
-        mesh.attributes << Attribute{maskAttribute, AttributeOn::Point, AttributeType::Number, mask};
+    putMask(&mesh, sculptor.mask());
     report->insert("points", mesh.vertices.size());
     report->insert("moved", reached);
     return mesh == object.mesh || run.backend.setMesh(id, mesh);
@@ -298,7 +253,7 @@ bool remakeObject(Run &run, int id, const QJsonObject &op, QJsonObject *report, 
 namespace sceneops {
 
 QString strokesProblem(const QJsonValue &value) {
-    static const QStringList fields{"brush", "at", "radius", "amount", "falloff", "move"};
+    static const QStringList fields{"brush", "at", "radius", "amount", "falloff", "move", "pressure"};
     const QJsonArray strokes = value.toArray();
     if (strokes.isEmpty())
         return "strokes must be a list like [{\"brush\": \"draw\", \"at\": [\"front\", 0, 0.1], \"radius\": 0.1, \"amount\": 0.03}]";
@@ -331,6 +286,13 @@ QString strokesProblem(const QJsonValue &value) {
                 return QString("%1: its amount is a share, %2 to 1, not %3").arg(named, number(least), number(amount));
         }
         const QJsonValue at = stroke.value("at");
+        if (stroke.contains("pressure")) {
+            const QJsonArray pressure = stroke.value("pressure").toArray();
+            const bool fits = !at.isString() && pressure.size() == placesOf(at).size()
+                && std::all_of(pressure.begin(), pressure.end(), [](const QJsonValue &one) { return one.isDouble() && one.toDouble() >= 0 && one.toDouble() <= 1; });
+            if (!fits)
+                return named + ": pressure is a list of numbers from 0 to 1, one for each place in at";
+        }
         if (at.isString()) {
             if (at.toString() != "all")
                 return QString("%1: at must be a place, a list of places or \"all\"; a place is %2").arg(named, placeText());

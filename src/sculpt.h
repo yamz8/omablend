@@ -40,12 +40,18 @@ bool falloffFromName(const QString &name, Falloff *falloff);
 QStringList falloffNames();
 // Whether its amount is a length, rather than a share from 0 to 1.
 bool movesByLength(Brush brush);
+// What a stroke has when nothing is said of it.
+float usualAmount(Brush brush, float radius);
+Falloff usualFalloff(Brush brush);
 
 struct Stroke {
     Brush brush = Brush::Draw;
     // The line, along the surface: see Sculptor::along() for one from a few
     // points, as a stroke is straight between those it is given.
     QVector<QVector3D> points;
+    // How hard a pen was pressed at each of the points, 0 to 1, by which the
+    // amount goes; none for all of it everywhere.
+    QVector<float> pressure;
     // The whole mesh instead of a line: for inflate, smooth, rough and mask.
     bool everywhere = false;
     float radius = 0.1f; // Everywhere, how wide the bumps or the smoothing are.
@@ -60,6 +66,8 @@ struct Stroke {
 
 // A smooth line through all of these points, in steps no longer than this.
 QVector<QVector3D> lineThrough(const QVector<QVector3D> &points, float step);
+// The pressures at the points of that line, from those at the points given.
+QVector<float> pressuresThrough(const QVector<QVector3D> &points, const QVector<float> &pressure, float step);
 
 // A mesh being sculpted. Making one sorts the whole mesh, some tenths of a
 // second for a million points; after that a stroke costs only what it reaches.
@@ -68,6 +76,9 @@ class Sculptor {
 public:
     // inward says that the mesh is turned inside out, as a mirrored one is.
     explicit Sculptor(const PolyMesh &mesh, bool inward = false);
+    ~Sculptor();
+    Sculptor(const Sculptor &) = delete;
+    Sculptor &operator=(const Sculptor &) = delete;
 
     const PolyMesh &mesh() const { return m_mesh; }
     // How much each point is held still, 0 to 1; empty when none is.
@@ -96,6 +107,28 @@ public:
     };
     Result apply(const Stroke &stroke);
 
+    // A stroke while it is drawn. begin() takes all of it but its line, and
+    // extend() the places it has gone through so far, which need not be on the
+    // surface: they become the line along() makes of them. What it does shows in
+    // shown() and shownMask(), and each step costs what the new end of the line
+    // reaches, however long the rest is. mesh(), and what first() and nearest()
+    // find, stay as they were before the stroke until finish(), which leaves
+    // just what apply() of the whole would.
+    void begin(const Stroke &stroke);
+    // The points that show elsewhere, or are held otherwise, than before.
+    std::vector<int> extend(const QVector<QVector3D> &places, const QVector<float> &pressure = {}, const QVector3D &move = {});
+    std::vector<int> finish(Result *result = nullptr);
+    std::vector<int> abandon();
+    bool drawing() const { return m_drawing; }
+    const QVector<QVector3D> &shown() const { return m_drawing ? m_shown : m_mesh.vertices; }
+    const QVector<float> &shownMask() const { return m_drawing ? m_shownMask : m_mask; }
+    // Where a place on the surface shows while a stroke is drawn.
+    QVector3D shownAt(const Hit &hit) const;
+
+    // The same faces with their points elsewhere, as after an undo: quicker than
+    // to sort the mesh again. Answers which moved.
+    std::vector<int> moveTo(const QVector<QVector3D> &vertices);
+
 private:
     struct Node {
         QVector3D low, high;
@@ -104,14 +137,28 @@ private:
         int leaf = -1;
     };
     struct Path;
+    // What a stroke does to the points of some leaves, in the leaves' order.
+    struct Pushed {
+        std::vector<int> points;
+        std::vector<float> weights;
+        std::vector<QVector3D> moved;
+    };
 
+    std::vector<Path> pathsOf(const Stroke &stroke) const;
+    std::vector<int> leavesNear(const std::vector<Path> &paths, float radius, size_t fromPiece) const;
+    void wake(const std::vector<int> &leaves);
+    void orient(Path *path, const Stroke &stroke, size_t from) const;
+    float bluntness(const Stroke &stroke) const;
+    Pushed push(const Stroke &stroke, const std::vector<Path> &paths, const std::vector<int> &leaves, float blunt, const QVector3D *others);
+    QString troubleWith(const Stroke &stroke) const;
     static int nodesFor(int faces);
     void build(int node, int first, int last, const std::vector<QVector3D> &middles, int threads);
     void enclose(Node *node) const;
     void refit(const std::vector<int> &moved);
     QVector3D normalAt(int vertex) const;
     QVector3D faceWay(int face) const;
-    void smooth(const std::vector<int> &reached, const std::vector<float> &weights, const Stroke &stroke, std::vector<QVector3D> *moved);
+    // others is where the points out of reach are.
+    void smooth(const std::vector<int> &reached, const std::vector<float> &weights, const Stroke &stroke, const QVector3D *others, std::vector<QVector3D> *moved);
 
     PolyMesh m_mesh;
     std::shared_ptr<const VertexFaces> m_around;
@@ -124,4 +171,20 @@ private:
     std::vector<int> m_points;     // The points, by the first leaf that has them.
     std::vector<int> m_firstPoint; // Of each leaf, and one past the last.
     std::vector<int> m_local;      // Of each point: its place in the stroke, or -1.
+    // The points' normals, worked out leaf by leaf as strokes come by: a leaf's
+    // are good while it has the number of the mesh as it now is.
+    std::vector<QVector3D> m_normals;
+    std::vector<int> m_wokenAt;
+    int m_state = 1;
+
+    // The stroke being drawn.
+    bool m_drawing = false;
+    Stroke m_stroke;
+    float m_blunt = 0;
+    std::vector<Path> m_paths;
+    QVector<QVector3D> m_unlaid; // Its line before it was laid on the surface.
+    QVector<QVector3D> m_shown;
+    QVector<float> m_shownMask;
+    std::vector<int> m_touched; // Every point it has moved or held.
+    std::vector<char> m_isTouched;
 };

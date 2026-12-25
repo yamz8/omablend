@@ -18,6 +18,26 @@ public:
     // another; they stay with the corners as those move.
     bool update(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs = {});
     const Mesh &drawn() const { return m_drawn; }
+    // The same for a stroke of a brush, which says which vertices have moved, to
+    // where place(vertex) is, so that the rest are never looked at.
+    template <typename Place>
+    void move(const std::vector<int> &vertices, const Place &place) {
+        QVector3D *all = m_mesh.vertices.data();
+        for (int vertex : vertices)
+            all[vertex] = place(vertex);
+        advance(vertices);
+    }
+    // Says that these positions are to be drawn anew though nothing has moved.
+    void note(const std::vector<int> &positions) {
+        m_changed = positions;
+        m_changedTriangles.clear();
+    }
+    // The mesh it is brought to, and the vertex each position is of.
+    const PolyMesh &mesh() const { return m_mesh; }
+    int vertexOf(int position) const { return m_vertexOf[size_t(position)]; }
+    // The vertex's positions, one after another: the first, or -1, and the next.
+    int firstOf(int vertex) const { return m_firstOf[size_t(vertex)]; }
+    int nextOf(int position) const { return m_nextOf[size_t(position)]; }
 
     // What the last update changed, when it returned true: the positions
     // (new ones, at the end, not among them), and whether any triangle has
@@ -28,6 +48,7 @@ public:
 
 private:
     void build(const PolyMesh &mesh, Shading shading, const QVector<QVector2D> &uvs);
+    void advance(const std::vector<int> &moved);
     void setTangent(int vertex, int position, const VertexFaces &around);
 
     PolyMesh m_mesh;
@@ -41,6 +62,7 @@ private:
     std::vector<std::array<int, 3>> m_cuts; // Each triangle's corners in its face.
     std::vector<int> m_positionOf;          // Each corner's position in m_drawn.
     std::vector<int> m_firstOf, m_nextOf;   // Each vertex's positions, one after another.
+    std::vector<int> m_vertexOf;            // Each position's vertex.
     std::vector<int> m_changed;
     std::vector<int> m_changedTriangles;
 };

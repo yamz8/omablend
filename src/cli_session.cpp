@@ -44,6 +44,8 @@ QString stateText(const QJsonObject &state) {
                      .arg(count("edges"))
                      .arg(count("faces"));
     }
+    if (state.value("sculpting").toBool())
+        lines << "  sculpting it with brushes";
     lines << QString("  frame %1").arg(state.value("frame").toInt());
     if (const QJsonObject view = state.value("view").toObject(); !view.isEmpty())
         lines << QString("  view: from %1, turned %2, fov %3, %4%5")

@@ -429,7 +429,7 @@ private slots:
                     sequences << bound.toString();
             QVERIFY2(sequences.contains(entry.value("key").toString()), qPrintable(entry.value("name").toString() + sequences.join(' ')));
         }
-        QCOMPARE(named, 12);
+        QCOMPARE(named, 13);
         const auto open = [&] {
             // Until it, or another menu, has faded it takes the clicks.
             if (!QTest::qWaitFor([&] { return w.idle() && !menu->property("visible").toBool(); }))
