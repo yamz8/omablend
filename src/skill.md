@@ -802,7 +802,9 @@ You may write or edit the file directly. Then:
    - `.obj` writes each object as its own group, its transform applied and its
      faces as the polygons they are, and `scene.mtl` beside it with the
      colours, the roughness and metallic as `Pr` and `Pm`, and a glow as
-     `Ke`. Normals follow each object's shading. `--json` reports the
+     `Ke`. An object of several materials is one group with a `usemtl` before
+     each run of faces, a part's material named after the part ("Legs", or
+     "Legs_2" where that is taken). Normals follow each object's shading. `--json` reports the
      vertices, faces, and triangles.
    - `.glb` writes binary glTF 2.0 in one file: a node per object under its
      parent's, with its position, rotation and scale (one with children has its
@@ -810,12 +812,14 @@ You may write or edit the file directly. Then:
      and one whose size is animated or that is hidden for a while passes its
      children on to the parent above, told in `leftOut`), triangles with normals as
      each object's shading has them, and a material per distinct colour and
-     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2), with its metallic, roughness and emissive factors (a glow over
+     material, named after what wears it ("Wheel" for Wheel 1 and Wheel 2, and a
+     part's after the part), with its metallic, roughness and emissive factors (a glow over
      1 uses `KHR_materials_emissive_strength`). Glass, a clear coat and a sheen
      use their glTF extensions; glTF has none for subsurface yet, so it is
      kept in the material's `extras`, which only Omablend reads. A texture's
      images are embedded, with the coordinates they are drawn by. Y up, metres,
-     as the scene is.
+     as the scene is. An object of several materials is one mesh with a
+     primitive for each, so it is one object in the next program too.
      Cameras go along, and lights but area lights as `KHR_lights_punctual`
      (`lights` and `cameras` in `--json` count them). Their strength suits viewers where a
      brightness of 1 is white, as three.js; lamps fade by the square of the
@@ -842,7 +846,9 @@ You may write or edit the file directly. Then:
      anew; `displayName` and `userProperties:omablend:name` and `:id` hold the
      name and id as they are. A mesh several objects share is written once and
      referred to. Attributes on points, faces and corners are primvars (`uv`
-     is `st`). A material is a `UsdPreviewSurface` with its colour, metallic,
+     is `st`). An object of several materials is one mesh with a `GeomSubset`
+     bound to each (`Part_0` is the object's own, `Part_1` its first part), and
+     `st` has every face as its own material's texture lies. A material is a `UsdPreviewSurface` with its colour, metallic,
      roughness, glow, ior and clear coat; `transmission` becomes a lower
      opacity. A hidden object is there, invisible, and doesn't hide its
      children. An object with children has its scale on its mesh, not on its
@@ -859,7 +865,8 @@ You may write or edit the file directly. Then:
      far off, so in a scene of small things turn them down there.
      `userProperties:omablend:strength` holds the strength as it was.
      Every key goes along too, a sample per frame where something changes: place,
-     turn, scale, visibility, colour, material, light and camera settings.
+     turn, scale, visibility, colour, material, light and camera settings. Keys
+     on colour and material are the object's own, not its parts'.
      Blender's import reads those of objects and cameras but not of lights,
      materials or visibility, keeps its own frame rate, and makes a USD sun
      four times too bright: divide its strength by 4 there. The environment
@@ -950,10 +957,10 @@ An image that can't be read is left out of an export: stderr says which, and
 `--json` lists them as `missingImages`.
 
 To bring a model in: `omablend import model.glb model.omablend --json` reads a
-glTF into a new scene: an object for each mesh (one for each material, where a
-mesh has several), its perspective cameras and its lights (those of a `.glb`
+glTF into a new scene: an object for each mesh, its perspective cameras and its lights (those of a `.glb`
 of Omablend's own with their strength, shadows, focus and blur as they were).
-Its materials bring
+A mesh of several materials is one object: the first is its own, and the others
+are its `parts`, named as in the file, 64 at most. Materials bring
 their colour, normal and roughness images as the object's `texture`, laid by
 the mesh's own `uv`. The images are written to `textures/` beside the scene,
 never over another file; keep the folder with the scene. `leftOut` in the JSON
@@ -974,7 +981,8 @@ by an object's own axes.
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
 named after it, centred on its own middle, coloured by its material's `Kd`
-when the `.mtl` is beside it, with its texture coordinates as the `uv`
+when the `.mtl` is beside it, with a part for each further material its faces
+use, and with its texture coordinates as the `uv`
 attribute. Normals, lines and curves are left out. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on

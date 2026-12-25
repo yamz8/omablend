@@ -144,16 +144,14 @@ struct Surface {
     SurfaceMaterial material;
     QString name;
     bool given = false;
+    bool isPart = false; // Marked by our own export as a part's.
 };
 
-// One object's worth of a mesh.
-struct Part {
-    PolyMesh mesh;
-    int material = -1;
-    // Texture coordinates for each corner so far, and whether the file gave
-    // any of them.
-    QVector<float> uv;
-    bool hasUv = false;
+// A mesh as an object is made of it, with its shape, its materials and no
+// place yet, and no faces when none of it could be read.
+struct Model {
+    SceneObject object;
+    bool crowded = false; // It has more materials than an object may.
 };
 
 class Reader {
@@ -201,7 +199,7 @@ private:
     bool imageBytes(int index, QByteArray *out, QString *why);
     QByteArray textureBytes(const QJsonObject &info, Laying *laying, QString *name);
     void readTextures(const QJsonObject &material, Surface *surface);
-    bool readMesh(int index, const QVector<Part> **out);
+    bool readMesh(int index, const Model **out);
     const Surface &surface(int index);
     bool local(const QJsonObject &node, const QString &where, Place *place, Vector *signs);
     bool placeNodes(QVector<int> *order);
@@ -227,7 +225,7 @@ private:
     QHash<int, QByteArray> m_imageFiles; // Images from files beside this one.
     // These hand out their entries, which adding another never moves.
     std::unordered_map<int, Accessor> m_accessorData;
-    std::unordered_map<int, QVector<Part>> m_meshData;
+    std::unordered_map<int, Model> m_meshData;
     std::unordered_map<int, Surface> m_surfaces;
     QHash<int, Place> m_places; // Where each node reached is in the world.
     QHash<int, Vector> m_signs;
@@ -238,6 +236,7 @@ private:
         // name any number and each is looked for among the rest.
         QStringList textures;
         QStringList maps;     // Kinds of image a surface here has none of.
+        QStringList crowded;  // Objects with more materials than they may have.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
         bool colors = false, skins = false, morphs = false, animation = false, compressed = false,
              lines = false, orthographic = false;
@@ -726,7 +725,7 @@ const Accessor *Reader::textureCoordinatesOf(const QJsonObject &primitive, int s
     return uvs;
 }
 
-bool Reader::readMesh(int index, const QVector<Part> **out) {
+bool Reader::readMesh(int index, const Model **out) {
     if (auto found = m_meshData.find(index); found != m_meshData.end()) {
         *out = &found->second;
         return true;
@@ -735,40 +734,42 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
     m_primitives += primitives.size();
     if (m_primitives > maxPrimitives)
         return refuse(QString("its meshes have more than %1 parts, more than Omablend imports.").arg(maxPrimitives));
-    QVector<int> materials;
-    for (int p = 0; p < primitives.size(); ++p) {
-        int material = -1;
-        if (!place(primitives[p].toObject(), "material", m_materials, &material, QString("its mesh %1").arg(index)))
-            return false;
-        materials << material;
-    }
-    // Primitives all of one material are one shape, cut up for the GPU.
-    const bool together = std::all_of(materials.cbegin(), materials.cend(), [&](int m) { return m == materials.first(); });
-
-    QVector<Part> parts;
+    // The primitives are one shape, cut up by their materials and for the GPU:
+    // a corner of one is the same as that of another in the same place.
+    Model model;
+    PolyMesh &mesh = model.object.mesh;
     QHash<Spot, int> vertexAt;
-    Part part;
-    auto finish = [&] {
-        if (part.hasUv && !part.mesh.isEmpty())
-            part.mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, part.uv};
-        // A corner only of faces left out belongs to none.
-        part.mesh = withoutUnusedVertices(part.mesh);
-        if (!part.mesh.isEmpty())
-            parts << part;
-        part = Part();
-        vertexAt.clear();
-    };
+    // Texture coordinates for each corner so far, and whether the file gave
+    // any of them.
+    QVector<float> uv;
+    bool hasUv = false;
+    // The materials in the order they are met, whether the file says where the
+    // images of each lie, and which of them each face has.
+    QVector<int> materials, ofFaces;
+    QVector<bool> laid;
+    QHash<int, int> lookOf;
     for (int p = 0; p < primitives.size(); ++p) {
         const QString where = QString("its mesh %1").arg(index);
         QVector<std::array<quint32, 3>> triangles;
         const Accessor *positions = nullptr;
         if (!readPrimitive(primitives[p].toObject(), where, &triangles, &positions))
             return false;
-        const Laying laying = surface(materials[p]).laying;
+        int material = -1;
+        if (!place(primitives[p].toObject(), "material", m_materials, &material, where))
+            return false;
+        const Laying laying = surface(material).laying;
         const Accessor *uvs = positions ? textureCoordinatesOf(primitives[p].toObject(), laying.set) : nullptr;
         if (uvs && uvs->count < positions->count)
             uvs = nullptr;
-        part.hasUv = part.hasUv || uvs;
+        hasUv = hasUv || uvs;
+        if (!triangles.isEmpty() && !lookOf.contains(material)) {
+            lookOf.insert(material, int(materials.size()));
+            materials << material;
+            laid << false;
+        }
+        const int look = lookOf.value(material);
+        if (!triangles.isEmpty())
+            laid[look] = laid[look] || uvs;
         QHash<quint32, int> vertexOf;
         for (const std::array<quint32, 3> &triangle : std::as_const(triangles)) {
             QVector<int> face;
@@ -783,8 +784,8 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
                     const Spot spot{float(x) + 0.0f, float(y) + 0.0f, float(z) + 0.0f};
                     auto at = vertexAt.constFind(spot);
                     if (at == vertexAt.constEnd()) {
-                        at = vertexAt.insert(spot, int(part.mesh.vertices.size()));
-                        part.mesh.vertices << QVector3D(spot.x, spot.y, spot.z);
+                        at = vertexAt.insert(spot, int(mesh.vertices.size()));
+                        mesh.vertices << QVector3D(spot.x, spot.y, spot.z);
                     }
                     known = vertexOf.insert(corner, *at);
                 }
@@ -794,25 +795,48 @@ bool Reader::readMesh(int index, const QVector<Part> **out) {
                 ++droppedFaces;
                 continue;
             }
-            part.mesh.faces << face;
+            mesh.faces << face;
+            ofFaces << look;
             for (quint32 corner : triangle) {
                 // glTF's V runs down the image, and ours up it.
                 double u = uvs ? uvs->part(corner, 0) : 0, v = uvs ? uvs->part(corner, 1) : 0;
                 if (uvs)
                     laying.lay(&u, &v);
                 const bool fine = std::abs(u) <= farthest && std::abs(v) <= farthest;
-                part.uv << (fine && uvs ? float(u) : 0) << (fine && uvs ? float(1 - v) : 0);
+                uv << (fine && uvs ? float(u) : 0) << (fine && uvs ? float(1 - v) : 0);
                 const auto beyond = [](double at) { return at < -0.001 || at > 1.001; };
                 m_left.edges = m_left.edges || (!laying.repeats[0] && beyond(u)) || (!laying.repeats[1] && beyond(v));
             }
         }
-        part.material = materials[p];
-        if (!together)
-            finish();
     }
-    if (together)
-        finish();
-    *out = &m_meshData.emplace(index, parts).first->second;
+    if (hasUv && !mesh.isEmpty())
+        mesh.attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, uv};
+    // A corner only of faces left out belongs to none.
+    mesh = withoutUnusedVertices(mesh);
+    if (!mesh.isEmpty()) {
+        QVector<ImportedLook> looks;
+        int own = -1;
+        for (int i = 0; i < materials.size(); ++i) {
+            const Surface &from = surface(materials[i]);
+            ImportedLook look;
+            look.name = from.name;
+            if (from.given) {
+                look.color = from.color;
+                look.material = from.material;
+            }
+            // With nothing to say where it lies, an image would be laid by
+            // the shape, which is nothing like what the file shows.
+            if (look.material.texture.isSet() && !laid[i]) {
+                look.material.texture = SceneTexture();
+                m_left.unlaid = true;
+            }
+            looks << look;
+            if (own < 0 && !from.isPart && ofFaces.contains(i))
+                own = i;
+        }
+        model.crowded = !wearLooks(&model.object, looks, ofFaces, own);
+    }
+    *out = &m_meshData.emplace(index, model).first->second;
     return true;
 }
 
@@ -1030,7 +1054,10 @@ const Surface &Reader::surface(int index) {
         const QJsonObject entry = m_materials[index].toObject();
         const QJsonObject pbr = entry.value("pbrMetallicRoughness").toObject();
         out.given = true;
-        out.name = entry.value("name").toString().trimmed();
+        // One of our own that is a part's says so, by the name it had.
+        const QString part = gltfPart(entry);
+        out.isPart = !part.isEmpty();
+        out.name = out.isPart ? part : entry.value("name").toString().trimmed();
         std::array<double, 4> base{1, 1, 1, 1};
         if (!readNumbers(pbr.value("baseColorFactor"), &base))
             base = {1, 1, 1, 1};
@@ -1213,9 +1240,11 @@ bool Reader::addMesh(int index, const QString &where) {
         if (!skinPlace(skin, &at))
             return false;
     }
-    const QVector<Part> *parts = nullptr;
-    if (!readMesh(mesh, &parts))
+    const Model *model = nullptr;
+    if (!readMesh(mesh, &model))
         return false;
+    if (model->object.mesh.isEmpty())
+        return true;
     QString name = node.value("name").toString().trimmed();
     if (name.isEmpty())
         name = m_meshes[mesh].toObject().value("name").toString().trimmed();
@@ -1226,42 +1255,25 @@ bool Reader::addMesh(int index, const QString &where) {
 
     QVector3D rotation, scale(1, 1, 1);
     const bool whole = split(at, skin >= 0 ? Vector{1, 1, 1} : m_signs.value(index), &rotation, &scale);
-    for (int p = 0; p < parts->size(); ++p) {
-        const Part &part = parts->at(p);
-        m_facesPlaced += part.mesh.faces.size();
-        if (m_facesPlaced > maxGltfFaces)
-            return tooManyFaces();
-        SceneObject object;
-        object.kind = importedKind;
-        object.name = name;
-        object.position = positionOf(at);
-        object.mesh = part.mesh;
-        if (whole) {
-            object.rotation = rotation;
-            object.scale = scale;
-        } else {
-            object.mesh = baked(part.mesh, at);
-        }
+    m_facesPlaced += model->object.mesh.faces.size();
+    if (m_facesPlaced > maxGltfFaces)
+        return tooManyFaces();
+    SceneObject object = model->object;
+    object.kind = importedKind;
+    object.name = name;
+    object.position = positionOf(at);
+    if (whole) {
+        object.rotation = rotation;
+        object.scale = scale;
+    } else {
+        object.mesh = baked(object.mesh, at);
         for (const QVector3D &v : std::as_const(object.mesh.vertices))
-            if (!whole && !(std::abs(v.x()) <= farthest && std::abs(v.y()) <= farthest && std::abs(v.z()) <= farthest))
+            if (!(std::abs(v.x()) <= farthest && std::abs(v.y()) <= farthest && std::abs(v.z()) <= farthest))
                 return refuse(where + " is too far away or too large.");
-        const Surface &look = surface(part.material);
-        if (look.given) {
-            object.color = look.color;
-            object.material = look.material;
-            // With nothing to say where it lies, an image would be laid by
-            // the shape, which is nothing like what the file shows.
-            if (look.material.texture.isSet() && !ownTextureCoordinates(object.mesh)) {
-                object.material.texture = SceneTexture();
-                m_left.unlaid = true;
-            }
-        }
-        if (parts->size() > 1)
-            object.name += " " + (look.name.isEmpty() ? QString::number(p + 1) : look.name);
-        objects << object;
-        if (objects.size() > maxGltfObjects)
-            return refuse(QString("it has more than %1 objects, more than Omablend imports.").arg(maxGltfObjects));
     }
+    if (model->crowded)
+        m_left.crowded << name;
+    objects << object;
     return true;
 }
 
@@ -1330,6 +1342,8 @@ QStringList Reader::leftOut() const {
         out << unreadTextures(m_left.textures);
     if (!m_left.maps.isEmpty())
         out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
+    if (!m_left.crowded.isEmpty())
+        out << crowdedObjects(m_left.crowded);
     if (m_left.metal)
         out << "Images of which parts are metal were left out; each surface is as most of its image is.";
     if (m_left.cutouts)
