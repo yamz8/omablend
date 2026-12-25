@@ -108,7 +108,7 @@ QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVe
     // Channel by channel, one without a track counting as an empty one.
     const auto of = [](const QVector<Track> &tracks, const Track &like) {
         for (const Track &track : tracks)
-            if (track.channel == like.channel)
+            if (track.of() == like.of())
                 return track;
         Track none = like;
         none.keys.clear();
@@ -117,7 +117,7 @@ QVector<Track> mergeTracks(Merger &merger, const QVector<Track> &base, const QVe
     QVector<Track> merged;
     QVector<Track> all = mine;
     for (const Track &track : theirs)
-        if (std::none_of(mine.cbegin(), mine.cend(), [&](const Track &one) { return one.channel == track.channel; }))
+        if (std::none_of(mine.cbegin(), mine.cend(), [&](const Track &one) { return one.of() == track.of(); }))
             all << track;
     for (const Track &track : std::as_const(all))
         if (const Track one = merger.pick(of(base, track), of(mine, track), of(theirs, track), "animation"); !one.keys.isEmpty())
@@ -189,6 +189,8 @@ Entry mergeEntry(Merger &merger, const Entry &base, const Entry &mine, const Ent
     o.collection = merger.pick(b.collection, m.collection, t.collection, "collection");
     o.modifiers = merger.pick(b.modifiers, m.modifiers, t.modifiers, "modifiers");
     o.tracks = mergeTracks(merger, b.tracks, m.tracks, t.tracks);
+    // One side may have taken away a number the other gave keys.
+    dropLostNumberKeys(&o);
     o.extra = merger.pick(b.extra, m.extra, t.extra, "notes");
     merged.parent = merger.pick(base.parent, mine.parent, theirs.parent, "parent");
     // Who shares with whom is no question to put to anyone: what each looks

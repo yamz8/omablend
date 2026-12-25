@@ -390,6 +390,10 @@ at its top, and have formulas place and size its parts. Then "make the sofa
   say there, or its rest: `"value + 0.05 * sin(frame * 15)"`) and `along` (see
   below). Functions are those of recipes; angles are in degrees.
 - A recipe's number can be one too: `"inputs": {"steps": "round(height / 0.18)"}`.
+- A number can have keys, on the channel `number.` and its name, and then all
+  that is made of it moves, a recipe's shape as well: `{"op": "key", "object":
+  "Curtain rail", "channel": "number.open", "keys": [{"frame": 1, "value": 0},
+  {"frame": 60, "value": 1}]}`. One that is a formula can't.
 - What a formula sets can't be set by hand: the refusal names the formula.
   `null` takes a formula or a number away, and the object stays where it is.
 
@@ -705,7 +709,8 @@ key per frame:
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
   mesh; `strength` on a light; `fov`, `focus`, `blur` and `active` on a
-  camera.
+  camera; `along` on what follows a path; and `number.width` and the like on
+  an object with numbers of its own.
 - `active` cuts between cameras: a key on it (its value is always `true`)
   has the scene looked through that camera from its frame until another
   camera has one. Before the first cut it is the scene's own active camera.

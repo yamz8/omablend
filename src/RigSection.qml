@@ -62,6 +62,10 @@ ColumnLayout {
                 elide: Text.ElideRight
                 font.pixelSize: 12
             }
+            KeyMarker {
+                channel: "number." + numberRow.number.name
+                keyHome: section.keyHome
+            }
             PropertyField {
                 objectName: "number_" + numberRow.number.name
                 Layout.preferredWidth: 120

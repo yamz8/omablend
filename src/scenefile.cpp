@@ -555,10 +555,11 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
                 return bad("parent");
             object.parent = int(parent) + 1;
         }
-        if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
-            return false;
         if (QString wrong; !rigFromJson(entry, &object.rig, &wrong))
             return bad(wrong);
+        // After the numbers, which can have keys.
+        if (entry.contains("tracks") && !tracksFromJson(entry.value("tracks"), object, number, &object.tracks, error))
+            return false;
         object.extra = unknownIn(entry, objectFields, objectParts);
         read << object;
     }

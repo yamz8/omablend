@@ -9,7 +9,9 @@
 #include "meshedit.h"
 #include "meshshape.h"
 #include "modifiers.h"
+#include "builtinrecipes.h"
 #include "recipe.h"
+#include "recipegraph.h"
 
 namespace {
 QJsonObject json(const char *text) {
@@ -64,7 +66,121 @@ class RecipeTests : public QObject {
         return made;
     }
 
+    static std::shared_ptr<const Recipe> stairsRecipe() {
+        QString why;
+        return Recipe::read(json(stairs), &why);
+    }
+
 private slots:
+    // Every line goes from a column to one further on, and no two stand in one place.
+    void theBoardLaysOutEveryRecipe() {
+        for (const QString &name : builtinrecipes::names()) {
+            const auto recipe = builtinrecipes::named(name);
+            QSet<QPair<int, int>> taken;
+            QHash<QString, int> columns;
+            for (const recipegraph::Spot &spot : recipegraph::laidOut(*recipe)) {
+                QVERIFY2(!taken.contains({spot.column, spot.row}), qPrintable(name + ": " + spot.name));
+                taken << qMakePair(spot.column, spot.row);
+                columns.insert(spot.name, spot.column);
+            }
+            QVERIFY(columns.size() >= recipe->nodes.size());
+            for (const recipegraph::Line &line : recipegraph::lines(*recipe))
+                QVERIFY2(columns.value(line.from, 99) < columns.value(line.to, -1), qPrintable(name + ": " + line.from + " to " + line.to));
+        }
+    }
+
+    // What is shown of a field, typed back, is the same recipe.
+    void everyFieldReadsBackAsTyped() {
+        for (const QString &name : builtinrecipes::names()) {
+            const auto recipe = builtinrecipes::named(name);
+            for (const QVariant &node : recipegraph::shown(*recipe, {}).value("nodes").toList())
+                for (const QVariant &one : node.toMap().value("fields").toList()) {
+                    const QVariantMap field = one.toMap();
+                    if (!field.value("given").toBool())
+                        continue;
+                    QString why;
+                    const auto same = recipegraph::withField(*recipe, node.toMap().value("name").toString(), field.value("name").toString(),
+                                                             field.value("texts").toStringList(), &why);
+                    QVERIFY2(same, qPrintable(name + ": " + why));
+                    QCOMPARE(same->toJson(), recipe->toJson());
+                }
+        }
+    }
+
+    void nodesAreAddedAndTakenAway() {
+        QString why, name;
+        const auto was = stairsRecipe();
+        // Put on what is shown, it is what is shown.
+        const auto bevelled = recipegraph::withNode(*was, "bevel", "stairs", &name, &why);
+        QVERIFY2(bevelled, qPrintable(why));
+        QCOMPARE(name, QString("bevel"));
+        QCOMPARE(bevelled->result, QString("bevel"));
+        QVERIFY(makeRecipe(*bevelled, {}).ok());
+        // Taken away, what it was made of stands in for it.
+        QCOMPARE(recipegraph::withoutNode(*bevelled, "bevel", &why)->toJson(), was->toJson());
+        // One that is needed isn't taken.
+        QVERIFY(!recipegraph::withoutNode(*was, "places", &why));
+        QVERIFY2(why.contains("\"stairs\" is made of it"), qPrintable(why));
+        QVERIFY(!recipegraph::withoutNode(*was, "nothing", &why));
+        // Every kind can be added to a recipe, and it can be made then unless
+        // it waits for an object.
+        for (const RecipeNodeKind &kind : recipeNodes()) {
+            for (const char *from : {"stairs", "places", "base", ""}) {
+                const auto made = recipegraph::withNode(*was, kind.name, from, &name, &why);
+                QVERIFY2(made, qPrintable(QString("%1 on %2: %3").arg(kind.name, from, why)));
+                QVERIFY(made->node(name));
+            }
+        }
+    }
+
+    void namesAreChangedWhereverTheyAre() {
+        QString why;
+        const auto was = stairsRecipe();
+        const auto renamed = recipegraph::renamed(*was, "rise", "step_up", &why);
+        QVERIFY2(renamed, qPrintable(why));
+        QVERIFY(renamed->input("step_up") && !renamed->input("rise"));
+        QVERIFY(QJsonDocument(renamed->toJson()).toJson().contains("(index + 1) * step_up - 0.02"));
+        QCOMPARE(makeRecipe(*renamed, {}).mesh, makeRecipe(*was, {}).mesh);
+        const auto again = recipegraph::renamed(*was, "stairs", "flight", &why);
+        QCOMPARE(again->result, QString("flight"));
+        QVERIFY(!recipegraph::renamed(*was, "rise", "run", &why));
+        QVERIFY(!recipegraph::renamed(*was, "rise", "index", &why));
+        // A function of the same letters isn't the name.
+        const auto kept = of("{'out': {'node': 'cube', 'size': 'max(maxi, 1) * maxi'}}", "{'maxi': 2}");
+        QCOMPARE(recipegraph::renamed(*kept, "maxi", "m", &why)->node("out")->written.value("size").toString(), QString("max(m, 1) * m"));
+    }
+
+    void inputsAreChanged() {
+        QString why;
+        const auto was = stairsRecipe();
+        const auto wide = recipegraph::withInput(*was, "width", {{"value", 1.2}}, &why);
+        QVERIFY2(wide, qPrintable(why));
+        QCOMPARE(wide->input("width")->value, 1.2);
+        // Drawn in, its limits take the value along.
+        QCOMPARE(recipegraph::withInput(*was, "steps", {{"most", 5}}, &why)->input("steps")->value, 5.0);
+        QVERIFY(!recipegraph::withInput(*was, "steps", {{"most", 0}}, &why));
+        // Taken away, a number leaves its value in the formulas.
+        const auto fixed = recipegraph::withoutInput(*was, "run", &why);
+        QVERIFY2(fixed, qPrintable(why));
+        QVERIFY(!fixed->input("run"));
+        QCOMPARE(makeRecipe(*fixed, {}).mesh, makeRecipe(*was, {}).mesh);
+    }
+
+    void fieldsAreChangedOrRefused() {
+        QString why;
+        const auto was = stairsRecipe();
+        const auto wide = recipegraph::withField(*was, "tread", "size", {"1.5, max(0.04, 0.02), run"}, &why);
+        QVERIFY2(wide, qPrintable(why));
+        QCOMPARE(boxOf(makeRecipe(*wide, {}).mesh).high.x(), 0.75f);
+        // Left empty it is as it is by itself.
+        QVERIFY(!recipegraph::withField(*wide, "tread", "size", {"", "", ""}, &why)->node("tread")->written.contains("size"));
+        QVERIFY(!recipegraph::withField(*was, "tread", "size", {"wide"}, &why));
+        QVERIFY(why.contains("there is no number called \"wide\""));
+        QVERIFY(!recipegraph::withField(*was, "places", "count", {""}, &why));
+        QCOMPARE(recipegraph::choices(*was, "stairs", was->node("stairs")->kind->fields[0]), (QStringList{"base", "tread"}));
+        QCOMPARE(recipegraph::choices(*was, "stairs", was->node("stairs")->kind->fields[1]), QStringList{"places"});
+    }
+
     void makesStairs() {
         QString why;
         const auto recipe = Recipe::read(json(stairs), &why);

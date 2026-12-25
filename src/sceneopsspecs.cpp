@@ -464,7 +464,7 @@ namespace sceneops {
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
 
 QStringList channelNames() {
-    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active"};
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
 }
 
 QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
@@ -492,7 +492,7 @@ QString typeText(const Field &field) {
     case Type::Color: return "\"#rrggbb\" or [r, g, b] 0 to 1";
     case Type::Kind: return kindNames().join("|");
     case Type::Shading: return "auto|flat|smooth";
-    case Type::Channel: return channelNames().join("|");
+    case Type::Channel: return channelNames().join("|") + "|number.<name>";
     case Type::Ease: return easeNames().join("|");
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
     case Type::Target: return "[x, y, z], index, name or {\"collection\": name}";

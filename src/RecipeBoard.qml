@@ -1,0 +1,392 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import QtQuick.Shapes
+
+// The nodes of the recipe the selected object wears, under the viewport, which
+// goes on showing what they make. They are laid out by what each is made of (see
+// recipegraph.h), so there is nothing to arrange. The one chosen has its fields
+// beside the board; with none chosen, the recipe's inputs are there. Every change
+// is one undo step, and one that can't be made says why and changes nothing.
+FocusScope {
+    id: board
+
+    property Item keyHome
+    // The window's single keys wait while the board has the keyboard.
+    readonly property bool holdsKeys: true
+    property bool open: false
+    // Which of the object's modifiers was asked for.
+    property int wanted: 0
+    readonly property var modifiers: backend.selected.modifiers || []
+    readonly property int index: modifiers[wanted] !== undefined && modifiers[wanted].type === "recipe" ? wanted
+        : modifiers.findIndex(modifier => modifier.type === "recipe")
+    readonly property var graph: {
+        void modifiers
+        return open && index >= 0 ? backend.recipeGraph(backend.selectedId, index) : ({})
+    }
+    readonly property bool any: graph.nodes !== undefined
+    readonly property var nodes: graph.nodes || []
+    readonly property var lines: graph.lines || []
+    property string chosen
+    readonly property var node: nodes.find(one => one.name === chosen && !one.input) || null
+    property string trouble
+    // Whether the person has zoomed; until then it all stays in view.
+    property bool zoomed: false
+
+    readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
+    readonly property int cardWidth: 136
+    readonly property int cardHeight: 42
+    readonly property int across: 184
+    readonly property int down: 54
+
+    visible: open
+    onNodesChanged: {
+        if (chosen !== "" && !node)
+            chosen = ""
+        Qt.callLater(fit)
+    }
+    onChosenChanged: trouble = ""
+
+    function show(at) {
+        wanted = at
+        chosen = ""
+        trouble = ""
+        open = true
+        zoomed = false
+        canvas.forceActiveFocus()
+        Qt.callLater(fit)
+    }
+    function close() {
+        open = false
+        keyHome.forceActiveFocus()
+    }
+    function change(what) {
+        const result = backend.changeRecipe(backend.selectedId, index, what)
+        trouble = result.trouble || ""
+        if (trouble === "" && (what.do === "add" || what.do === "rename") && result.name)
+            chosen = result.name
+        return trouble === ""
+    }
+    function placeOf(name) {
+        const one = nodes.find(each => each.name === name)
+        return one ? Qt.point(20 + one.column * across, 16 + one.row * down) : Qt.point(0, 0)
+    }
+    function colorOf(makes) {
+        return makes === "mesh" ? theme.accent : makes === "places" ? theme.colors.yellow : muted
+    }
+    // All of it in view, though never so small that it can't be read.
+    function fit() {
+        if (zoomed || !open)
+            return
+        canvas.zoom = Math.max(0.55, Math.min(1, (canvas.width - 8) / canvas.wide, (canvas.height - 8) / canvas.high))
+        canvas.contentX = Math.max(0, canvas.wide * canvas.zoom - canvas.width)
+        canvas.contentY = 0
+    }
+    function reveal() {
+        const at = placeOf(chosen), zoom = canvas.zoom
+        canvas.contentX = Math.max(0, Math.min(canvas.contentX, at.x * zoom - 16))
+        canvas.contentX = Math.max(canvas.contentX, (at.x + cardWidth) * zoom + 16 - canvas.width)
+        canvas.contentY = Math.max(0, Math.min(canvas.contentY, at.y * zoom - 12))
+        canvas.contentY = Math.max(canvas.contentY, (at.y + cardHeight) * zoom + 12 - canvas.height)
+    }
+    // To the nearest card that way; from nowhere, to what the recipe makes.
+    function step(columns, rows) {
+        const from = nodes.find(each => each.name === chosen)
+        if (!from) {
+            chosen = graph.result || ""
+            reveal()
+            return
+        }
+        let best = null, cost = Infinity
+        for (const one of nodes) {
+            const x = (one.column - from.column) * columns, y = (one.row - from.row) * rows
+            if (one.input || (columns !== 0 ? x <= 0 : y <= 0 || one.column !== from.column))
+                continue
+            const away = columns !== 0 ? x * 10 + Math.abs(one.row - from.row) : y
+            if (away < cost) {
+                best = one
+                cost = away
+            }
+        }
+        if (best) {
+            chosen = best.name
+            reveal()
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: theme.background
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: theme.colors.selection
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 8
+        spacing: 6
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Label {
+                objectName: "recipeBoardName"
+                text: board.any ? board.graph.name : qsTr("The selected object wears no recipe")
+                font.bold: true
+                elide: Text.ElideRight
+                Layout.maximumWidth: 260
+            }
+            Label {
+                objectName: "recipeBoardTrouble"
+                Layout.fillWidth: true
+                text: board.trouble
+                color: theme.colors.yellow
+                elide: Text.ElideRight
+                font.pixelSize: 12
+                HoverHandler { id: troubleHover }
+                ToolTip.visible: troubleHover.hovered && truncated
+                ToolTip.text: text
+            }
+            PanelButton {
+                id: addButton
+                objectName: "recipeBoardAdd"
+                keyHome: canvas
+                enabled: board.any
+                text: qsTr("Add a node")
+                onActivated: kindMenu.popup(addButton, 0, addButton.height)
+                Menu {
+                    id: kindMenu
+                    objectName: "recipeBoardKinds"
+                    height: Math.min(implicitHeight, 420)
+                    Instantiator {
+                        model: backend.recipeNodeKinds
+                        delegate: MenuItem {
+                            required property var modelData
+                            objectName: "recipeKind_" + modelData.name
+                            text: modelData.name
+                            height: 28
+                            font.pixelSize: 12
+                            ToolTip.visible: hovered
+                            ToolTip.text: modelData.about
+                            ToolTip.delay: 300
+                            onTriggered: board.change({"do": "add", "kind": modelData.name, "node": board.chosen !== "" ? board.chosen : board.graph.result})
+                        }
+                        onObjectAdded: (at, item) => kindMenu.insertItem(at, item)
+                        onObjectRemoved: (at, item) => kindMenu.removeItem(item)
+                    }
+                }
+            }
+            PanelButton {
+                objectName: "recipeBoardInputs"
+                keyHome: canvas
+                enabled: board.any
+                text: qsTr("Inputs")
+                on: board.any && !board.node
+                onActivated: board.chosen = ""
+            }
+            PanelButton {
+                objectName: "recipeBoardClose"
+                keyHome: canvas
+                text: "×"
+                Accessible.name: qsTr("Close the nodes")
+                onActivated: board.close()
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 8
+
+            Flickable {
+                id: canvas
+                objectName: "recipeBoardCanvas"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                focus: true
+                clip: true
+                activeFocusOnTab: true
+                boundsBehavior: Flickable.StopAtBounds
+                readonly property bool holdsKeys: true
+                property real zoom: 1
+                onWidthChanged: board.fit()
+                onHeightChanged: board.fit()
+                readonly property real wide: 20 + Math.max(1, board.graph.columns || 1) * board.across
+                readonly property real high: 16 + Math.max(1, board.graph.rows || 1) * board.down
+                contentWidth: Math.max(width, wide * zoom)
+                contentHeight: Math.max(height, high * zoom)
+                ScrollBar.horizontal: ScrollBar {}
+                ScrollBar.vertical: ScrollBar {}
+
+                Keys.onLeftPressed: board.step(-1, 0)
+                Keys.onRightPressed: board.step(1, 0)
+                Keys.onUpPressed: board.step(0, -1)
+                Keys.onDownPressed: board.step(0, 1)
+                Keys.onDeletePressed: if (board.node) board.change({"do": "remove", "node": board.chosen})
+                Keys.onEscapePressed: board.chosen !== "" ? board.chosen = "" : board.close()
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_A && event.modifiers === Qt.NoModifier) {
+                        kindMenu.popup(addButton, 0, addButton.height)
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Home) {
+                        board.zoomed = false
+                        board.fit()
+                        event.accepted = true
+                    }
+                }
+                TapHandler {
+                    onTapped: {
+                        canvas.forceActiveFocus()
+                        board.chosen = ""
+                    }
+                }
+                WheelHandler {
+                    acceptedModifiers: Qt.ControlModifier
+                    onWheel: event => {
+                        const was = canvas.zoom
+                        board.zoomed = true
+                        canvas.zoom = Math.max(0.3, Math.min(2, was * Math.pow(1.0015, event.angleDelta.y)))
+                        canvas.contentX = Math.max(0, (canvas.contentX + event.x) * canvas.zoom / was - event.x)
+                        canvas.contentY = Math.max(0, (canvas.contentY + event.y) * canvas.zoom / was - event.y)
+                    }
+                }
+
+                Item {
+                    scale: canvas.zoom
+                    transformOrigin: Item.TopLeft
+
+                    Repeater {
+                        model: board.lines
+                        delegate: Shape {
+                            id: line
+                            required property var modelData
+                            readonly property point from: board.placeOf(modelData.from)
+                            readonly property point to: board.placeOf(modelData.to)
+                            readonly property var source: board.nodes.find(one => one.name === modelData.from)
+                            readonly property bool lit: board.chosen !== "" && (modelData.from === board.chosen || modelData.to === board.chosen)
+                            readonly property real startX: from.x + board.cardWidth
+                            readonly property real startY: from.y + board.cardHeight / 2
+                            readonly property real endY: to.y + board.cardHeight / 2
+                            preferredRendererType: Shape.CurveRenderer
+                            opacity: board.chosen === "" || lit ? 0.9 : 0.3
+                            ShapePath {
+                                strokeWidth: line.lit ? 2 : 1.25
+                                strokeColor: board.colorOf(line.source ? line.source.makes : "")
+                                strokeStyle: line.modelData.number ? ShapePath.DashLine : ShapePath.SolidLine
+                                dashPattern: [3, 3]
+                                fillColor: "transparent"
+                                startX: line.startX
+                                startY: line.startY
+                                PathCubic {
+                                    readonly property real bend: Math.max(24, (line.to.x - line.startX) / 2)
+                                    x: line.to.x
+                                    y: line.endY
+                                    control1X: line.startX + bend
+                                    control1Y: line.startY
+                                    control2X: line.to.x - bend
+                                    control2Y: line.endY
+                                }
+                            }
+                        }
+                    }
+
+                    Repeater {
+                        model: board.nodes
+                        delegate: Rectangle {
+                            id: card
+                            required property var modelData
+                            readonly property bool current: modelData.name === board.chosen
+                            objectName: "recipeNode_" + modelData.name
+                            x: board.placeOf(modelData.name).x
+                            y: board.placeOf(modelData.name).y
+                            width: board.cardWidth
+                            height: board.cardHeight
+                            radius: Math.min(6, theme.radius)
+                            color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, current ? 0.14 : 0.06))
+                            border.width: current || modelData.result ? 2 : 1
+                            border.color: current ? theme.accent : modelData.result ? theme.foreground : theme.colors.selection
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.name
+
+                            Rectangle {
+                                x: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 4
+                                height: parent.height - 14
+                                radius: 2
+                                color: board.colorOf(card.modelData.makes)
+                            }
+                            Column {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 6
+                                anchors.topMargin: 5
+                                Label {
+                                    width: parent.width
+                                    text: card.modelData.name.replace(/_/g, " ")
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+                                Label {
+                                    width: parent.width
+                                    text: card.modelData.name === "base" ? qsTr("the object's own mesh") : card.modelData.input ? qsTr("another object")
+                                        : card.modelData.kind + (card.modelData.result ? " · " + qsTr("result") : "") + (card.modelData.shown && !card.modelData.result ? " · " + qsTr("shown") : "")
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 11
+                                    color: board.muted
+                                }
+                            }
+                            TapHandler {
+                                gesturePolicy: TapHandler.ReleaseWithinBounds
+                                onTapped: {
+                                    canvas.forceActiveFocus()
+                                    board.chosen = card.modelData.input ? "" : card.modelData.name
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                color: theme.colors.selection
+            }
+
+            Flickable {
+                id: sheet
+                Layout.preferredWidth: 288
+                Layout.fillHeight: true
+                visible: board.any
+                clip: true
+                contentWidth: width
+                contentHeight: pages.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { id: sheetBar }
+
+                ColumnLayout {
+                    id: pages
+                    width: sheet.width - (sheetBar.visible ? sheetBar.width : 0)
+                    RecipeNodeSheet {
+                        Layout.fillWidth: true
+                        visible: board.node !== null
+                        board: board
+                        keyHome: canvas
+                    }
+                    RecipeInputSheet {
+                        Layout.fillWidth: true
+                        visible: board.node === null
+                        board: board
+                        keyHome: canvas
+                    }
+                }
+            }
+        }
+    }
+}
