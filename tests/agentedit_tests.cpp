@@ -555,6 +555,18 @@ private slots:
         QVERIFY2(json.out.contains("\"method\": \"linear\"") && json.out.contains("\"weight:Lower\""), json.out.constData());
     }
 
+    void checkSaysWhichShapesThereAre() {
+        const Result made = run({"edit", "shaped.omablend", "--new", "--ops", "-"}, R"([
+            {"op": "add", "kind": "sphere", "name": "Head"},
+            {"op": "shape", "object": "Head", "name": "smile", "weight": 0.5},
+            {"op": "shape", "object": "Head", "name": "blink", "weight": "frame / 10"}])");
+        QVERIFY2(made.code == 0, made.err.constData());
+        const Result text = run({"check", "shaped.omablend"});
+        QVERIFY2(text.out.contains("shapes smile 0.5, blink = frame / 10"), text.out.constData());
+        const Result json = run({"check", "shaped.omablend", "--json"});
+        QVERIFY2(json.out.contains("\"smile\"") && json.out.contains("\"formula\": \"frame / 10\""), json.out.constData());
+    }
+
     void keysAndTiming() {
         Backend backend;
         Applied applied = apply(backend, "["
