@@ -8,13 +8,19 @@
 
 namespace physics {
 
-// The corners of a triangle a body can touch, and which of its edges are
-// really there: one with a flat neighbour is no edge, and must not catch what slides over it.
+// A triangle of a surface, and which of its edges are really there: one with a
+// flat neighbour is no edge, and must not catch what slides over it.
 struct Triangle {
     Vec corner[3];
     Vec normal;
     bool sharp[3] = {true, true, true}; // From corner i to the next.
+    int next[3] = {-1, -1, -1};         // The triangle on the other side of it,
+    double bend[3] = {-1, -1, -1};      // and how alike the two look, 1 for flat or bent inward.
+    int point[3] = {0, 0, 0};           // Corners in one place have one number.
 };
+// The surface's triangles, less those of no size. shut says whether every
+// edge has a triangle on both sides, so that there is an inside.
+std::vector<Triangle> trianglesOf(const std::vector<Vec> &corners, bool *shut = nullptr);
 
 // A shape as it lies in the world, or a triangle, which lies as it is.
 struct Lying {

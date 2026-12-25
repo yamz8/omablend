@@ -8,10 +8,13 @@
 // their own: no scene, no window, no Qt. The `simulate` and `drape` operations
 // (see sceneopsphysics.cpp) are what the app does with it.
 //
-// Both solvers are position based with many small steps: XPBD, by Macklin and
-// Müller (2016), and "Detailed Rigid Body Simulation with Extended Position
-// Based Dynamics" (2020). A step moves everything by its speed, puts right what
-// overlaps, and takes the speed from where things came to be.
+// Both take many small steps. Cloth is XPBD, by Macklin and Müller (2016): a
+// step moves every point by its speed, puts right what is stretched or in
+// something, and takes the speed from where the points came to be. Rigid
+// bodies were first done that way too ("Detailed Rigid Body Simulation with
+// Extended Position Based Dynamics", 2020), and a stack of ten boxes didn't
+// stand, however often a step was worked through. They are done by impulses,
+// kept from one step to the next: the "soft step" of Catto's Solver2D (2024).
 //
 // The same input gives the same result to the bit, on every run and with any
 // number of threads: threads only look for what touches, each writing where the
@@ -147,7 +150,7 @@ struct Stuff {
     double density = 600;
     double friction = 0.5;
     double bounce = 0.2;   // The part of its speed it comes back up with.
-    double rolling = 0.004; // What slows a ball, as a part of its radius.
+    double rolling = 0.015; // What slows a ball, as a part of its radius.
 };
 
 struct Place {
@@ -215,7 +218,7 @@ struct Cloth {
     std::vector<int> pinned;
     double thickness = 0.01;
     double weight = 0.2;    // Kilograms a square unit.
-    double stiffness = 0.1; // Against folding, 0 to 1.
+    double stiffness = 0.4; // Against folding, 0 to 1.
     double friction = 0.5;
 };
 
@@ -223,8 +226,8 @@ struct Settled {
     std::vector<Vec> points;
     double seconds = 0; // How long it took to come to rest, or all it was given.
     bool rests = false;
-    double fastest = 0;   // How fast its fastest point still is.
-    double stretched = 0; // The most any thread is longer than it was: 0.02 is 2 %.
+    double fastest = 0;   // How fast its points still move, as a mean.
+    double stretched = 0; // How much longer its threads are than they were, all but one in a hundred: 0.02 is 2 %.
     int through = 0;      // How many of its threads go through what it lies on,
     int crossed = 0;      // and through the cloth itself.
 };

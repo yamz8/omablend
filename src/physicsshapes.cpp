@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <numeric>
+#include <tuple>
 
 // The shapes: their hulls and weights, and where two of them touch.
 
@@ -422,6 +423,46 @@ Solid together(const std::vector<Solid> &solids) {
             all.inertia[i] += one.inertia[i] + moved[i];
     }
     return all;
+}
+
+std::vector<Triangle> trianglesOf(const std::vector<Vec> &corners, bool *shut) {
+    Box all;
+    for (const Vec &p : corners)
+        all.add(p);
+    const double cell = std::max(corners.empty() ? 0 : length(all.high - all.low) * 1e-6, 1e-300);
+    std::map<std::tuple<long long, long long, long long>, int> places;
+    std::map<std::pair<int, int>, std::pair<int, int>> edges;
+    std::vector<Triangle> made;
+    for (size_t i = 0; i + 2 < corners.size(); i += 3) {
+        Triangle t;
+        for (int c = 0; c < 3; ++c) {
+            const Vec p = t.corner[c] = corners[i + size_t(c)];
+            t.point[c] = places.insert({{std::llround(p.x / cell), std::llround(p.y / cell), std::llround(p.z / cell)}, int(places.size())}).first->second;
+        }
+        const Vec n = cross(t.corner[1] - t.corner[0], t.corner[2] - t.corner[0]);
+        if (!(length(n) > 0) || t.point[0] == t.point[1] || t.point[1] == t.point[2] || t.point[2] == t.point[0])
+            continue;
+        t.normal = unit(n);
+        const int which = int(made.size());
+        made.push_back(t);
+        for (int e = 0; e < 3; ++e) {
+            const auto other = edges.find({t.point[(e + 1) % 3], t.point[e]});
+            if (other == edges.end()) {
+                edges.insert({{t.point[e], t.point[(e + 1) % 3]}, {which, e}});
+                continue;
+            }
+            const auto [beside, f] = other->second;
+            edges.erase(other);
+            Triangle &o = made[size_t(beside)], &own = made[size_t(which)];
+            const bool outward = dot(own.normal, o.corner[(f + 2) % 3] - own.corner[e]) < 0;
+            own.bend[e] = o.bend[f] = outward ? dot(own.normal, o.normal) : 1;
+            own.sharp[e] = o.sharp[f] = own.bend[e] < 0.9995;
+            own.next[e] = beside, o.next[f] = which;
+        }
+    }
+    if (shut)
+        *shut = !made.empty() && edges.empty();
+    return made;
 }
 
 // Touching.

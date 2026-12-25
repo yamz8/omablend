@@ -157,49 +157,18 @@ int World::add(const Body &body) {
     thing.v = body.speed - (body.moves ? m->gravity * (0.5 / m->rate) : Vec{});
     thing.w = body.spin;
     if (!body.surface.empty()) {
-        // An edge between two triangles is one to catch on only where the surface bends
-        // outward there; corners are the same when they are in one place.
-        const double size = [&] {
-            Box all;
-            for (const Vec &p : body.surface)
-                all.add(p);
-            return length(all.high - all.low);
-        }();
-        thing.size = size;
-        std::map<std::tuple<long long, long long, long long>, int> places;
-        std::vector<int> number;
-        const double cell = std::max(size * 1e-6, 1e-300);
-        for (const Vec &p : body.surface)
-            number.push_back(places.insert({{std::llround(p.x / cell), std::llround(p.y / cell), std::llround(p.z / cell)}, int(places.size())}).first->second);
-        std::map<std::pair<int, int>, std::pair<int, int>> edges;
+        std::vector<Vec> corners = body.surface;
+        Box all;
+        for (Vec &p : corners)
+            all.add(p -= thing.middle);
+        thing.size = length(all.high - all.low);
+        thing.surface = trianglesOf(corners);
         std::vector<Box> boxes;
-        for (size_t i = 0; i + 2 < body.surface.size(); i += 3) {
-            Triangle t;
-            for (int c = 0; c < 3; ++c)
-                t.corner[c] = body.surface[i + size_t(c)] - thing.middle;
-            const Vec n = cross(t.corner[1] - t.corner[0], t.corner[2] - t.corner[0]);
-            if (!(length(n) > 0))
-                continue;
-            t.normal = unit(n);
-            const int which = int(thing.surface.size());
-            thing.surface.push_back(t);
+        for (const Triangle &t : thing.surface) {
             Box box;
             for (const Vec &c : t.corner)
                 box.add(c);
             boxes.push_back(box);
-            for (int e = 0; e < 3; ++e) {
-                const std::pair<int, int> edge{number[i + size_t(e)], number[i + size_t((e + 1) % 3)]};
-                const auto other = edges.find({edge.second, edge.first});
-                if (other == edges.end()) {
-                    edges.insert({edge, {which, e}});
-                    continue;
-                }
-                Triangle &o = thing.surface[size_t(other->second.first)];
-                Triangle &own = thing.surface[size_t(which)];
-                const double out = dot(own.normal, o.corner[(other->second.second + 2) % 3] - own.corner[e]);
-                const bool sharp = out < 0 && dot(own.normal, o.normal) < 0.9995;
-                own.sharp[e] = o.sharp[other->second.second] = sharp;
-            }
         }
         thing.surfaceTree.build(boxes);
     }
