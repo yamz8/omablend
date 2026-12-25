@@ -6,6 +6,7 @@
 
 #include <QOpenGLContext>
 #include <QElapsedTimer>
+#include <QQuickItemGrabResult>
 
 #include "builtinrecipes.h"
 #include "gpu.h"
@@ -267,6 +268,76 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    // Every field on the panel, whatever is selected: Escape takes back what was
+    // typed and gives the keyboard to the viewport, and what makes no sense never
+    // leaves a scene that can't be saved and opened again.
+    void fieldsBearWhatIsTyped_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *kind : {"cube", "stairs", "text", "curve", "point", "camera"})
+            QTest::newRow(kind) << kind;
+    }
+    void fieldsBearWhatIsTyped() {
+        QFETCH(QString, kind);
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1100, 1400);
+        const int id = w.backend.add(kind == "stairs" ? "cube" : kind, {0, 0.5f, 0});
+        QVERIFY(id >= 0);
+        if (kind == "stairs")
+            w.backend.addBuiltinRecipe(id, "stairs");
+        QTest::qWait(100);
+        const auto fields = [&] {
+            QList<QPointer<QQuickItem>> found;
+            const std::function<void(QQuickItem *)> look = [&](QQuickItem *from) {
+                if (from->property("startText").isValid() && from->isVisible() && from->isEnabled())
+                    found << from;
+                for (auto *child : from->childItems())
+                    look(child);
+            };
+            look(w.window->contentItem());
+            return found;
+        };
+        const int steps = undoSteps(w.backend);
+        const auto all = fields();
+        QVERIFY(all.size() >= 5);
+        for (const auto &field : all) {
+            QVERIFY(field);
+            const QString before = field->property("text").toString();
+            field->forceActiveFocus();
+            w.type("7x");
+            w.key(Qt::Key_Escape);
+            QVERIFY2(!field->hasActiveFocus(), qPrintable(field->objectName()));
+            QVERIFY2(w.viewport()->hasActiveFocus(), qPrintable(field->objectName()));
+            QCOMPARE(field->property("text").toString(), before);
+        }
+        QCOMPARE(undoSteps(w.backend), steps);
+        const auto count = all.size();
+        QStringList bad;
+        for (qsizetype i = 0; i < count; ++i)
+            for (const char *typed : {"nan", "inf", "-1e999", "1e300", "1e30", "-5", "=", "= 1 /", "", "a b"}) {
+                const auto now = fields();
+                if (i >= now.size())
+                    break;
+                const QString what = now[i]->objectName() + " given " + typed;
+                now[i]->forceActiveFocus();
+                w.key(Qt::Key_A, Qt::ControlModifier);
+                w.key(Qt::Key_Backspace);
+                w.type(typed);
+                w.key(Qt::Key_Return);
+                QCoreApplication::processEvents();
+                Backend again;
+                if (!w.backend.saveAs(w.path("typed.omablend")) || !again.open(w.path("typed.omablend")))
+                    bad << what + ": " + again.error();
+                else if (!again.saveAs(w.path("again.omablend")) || read(w.path("again.omablend")) != read(w.path("typed.omablend")))
+                    bad << what + ": another scene when opened";
+                else
+                    continue;
+                w.backend.undo();
+            }
+        QVERIFY2(bad.isEmpty(), qPrintable("\n" + bad.join('\n')));
+        QVERIFY(w.clean());
+    }
+
     // An empty scene has nothing to act on: every key is harmless there.
     void keysInAnEmptySceneAreHarmless() {
         Flow w;
@@ -343,13 +414,18 @@ private slots:
         SceneError::Kind problem = SceneError::None;
         const QImage render = renderOffscreen(&w.backend, &problem, &error);
         QVERIFY2(!render.isNull(), qPrintable(error));
-        const QRect frame = w.viewport()->mapRectToScene(w.orbit()->property("frameRect").toRectF()).toRect();
+        const QRect frame = w.orbit()->property("frameRect").toRect();
         // The mean difference of a channel, 0 to 255, over cells large enough that
         // an edge a pixel off doesn't count, inside the frame's own line and words.
-        const auto apart = [&](const QString &mode) {
+        const auto apart = [&](const QString &mode) -> double {
             w.viewport()->setProperty("viewMode", mode);
             QTest::qWait(400);
-            const QImage view = w.window->grabWindow().copy(frame);
+            // The viewport by itself, into a picture of its own: with Mesa's software
+            // driver a window without a screen comes out blank.
+            const auto grab = w.viewport()->grabToImage();
+            if (!grab || !QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000))
+                return 255.0;
+            const QImage view = grab->image().copy(frame);
             const QSize cells(48, 27);
             const QImage a = view.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
             const QImage b = render.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);

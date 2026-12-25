@@ -83,7 +83,7 @@ foreach(test omablend_tests scene_tests viewport_tests flow_tests stage_tests)
 endforeach()
 
 # The window as it is drawn: the viewport's own picture beside a render's, the
-# recipe board, and every panel at the sizes, scales and themes it meets.
+# recipe board while others edit, and very large scenes and recipes.
 add_executable(window_tests tests/window_tests.cpp src/resources.qrc)
 target_link_libraries(window_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME window_tests COMMAND window_tests)
