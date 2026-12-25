@@ -3,6 +3,7 @@
 #include <qqml.h>
 
 #include "editblocks.h"
+#include "hairgeometry.h"
 #include "envprobe.h"
 #include "lensrender.h"
 #include "objectgroups.h"
@@ -31,6 +32,8 @@ void registerQmlTypes() {
     qmlRegisterType<EnvironmentProbe>("Omablend", 1, 0, "EnvironmentProbe");
     qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
     qmlRegisterType<ObjectGroups>("Omablend", 1, 0, "ObjectGroups");
+    qmlRegisterType<HairGeometry>("Omablend", 1, 0, "HairGeometry");
+    qmlRegisterType<ShownHair>("Omablend", 1, 0, "ShownHair");
     qmlRegisterType<ObjectTree>("Omablend", 1, 0, "ObjectTree");
     qmlRegisterType<StagedObjects>("Omablend", 1, 0, "StagedObjects");
     qmlRegisterAnonymousType<ObjectGroup>("Omablend", 1);

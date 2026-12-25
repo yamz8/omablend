@@ -184,6 +184,15 @@ Q3D.View3D {
         viewMode: "material"
         glowOff: view.glowOff
     }
+    ShownHair {
+        id: shownHair
+        parent: view
+        scene: view.objects ?? null
+    }
+    HairStrands {
+        from: shownHair
+        pixels: view.height * Screen.devicePixelRatio
+    }
     Q3D.Repeater3D {
         objectName: "renderObjects"
         model: objectGroups.singles
