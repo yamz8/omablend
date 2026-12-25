@@ -90,6 +90,7 @@ struct Contact {
     int count = 0;
     Point points[4];
     Vec rolled; // The impulse against rolling.
+    bool struck = false; // Whether it came together fast in this step.
 };
 
 } // namespace
@@ -108,8 +109,10 @@ struct World::State {
     void findNear();
     void look(Near *one, double h) const;
     void findContacts(double h);
-    void solve(double h, bool apart);
-    void bounceOff(double h);
+    void solve(double h, bool apart, bool struckOnly = false);
+    void bounceOff();
+    // Faster than this it is a hit, not weight that settles.
+    double slow(double h) const { return std::max(3 * length(gravity) * h, 1e-6); }
     void rest(double h);
     void wake(int bed);
     void step(double h);
@@ -432,10 +435,12 @@ double rub(const Thing &a, const Thing &b) { return std::sqrt(a.body.stuff.frict
 // what is in another already is pushed out as by a stiff, heavily damped
 // spring; without, that push is taken out of the speeds again, so that being
 // put right makes nothing fly. (The "soft step" of Catto's Solver2D, 2024.)
-void World::State::solve(double h, bool apart) {
+void World::State::solve(double h, bool apart, bool struckOnly) {
     const double beat = 2 * 3.14159265358979323846 * std::min(60.0, rate / 8), damping = 10;
     const double a1 = 2 * damping + h * beat, a2 = h * beat * a1, a3 = 1 / (1 + a2);
     for (Contact &c : contacts) {
+        if (struckOnly && !c.struck)
+            continue;
         Thing &a = things[size_t(c.a)], &b = things[size_t(c.b)];
         const double friction = rub(a, b), fastest = std::max(std::sqrt(length(gravity) * a.size), 0.5 * a.size);
         double pressed = 0;
@@ -488,14 +493,15 @@ void World::State::solve(double h, bool apart) {
 }
 
 // What came down fast enough goes back up at its part of that speed.
-void World::State::bounceOff(double h) {
-    const double slow = std::max(3 * length(gravity) * h, 1e-6);
+void World::State::bounceOff() {
     for (Contact &c : contacts) {
+        if (!c.struck)
+            continue;
         Thing &a = things[size_t(c.a)], &b = things[size_t(c.b)];
         const double bounce = std::max(a.body.stuff.bounce, b.body.stuff.bounce);
         for (int i = 0; i < c.count; ++i) {
             Point &p = c.points[i];
-            if (p.most <= 0 || p.closing > -slow || bounce <= 0)
+            if (p.most <= 0 || p.closing >= 0 || bounce <= 0)
                 continue;
             const Vec ra = a.m * p.a, rb = b.m * p.b;
             const double w = give(a, b, ra, rb, c.normal), now = dot(a.v + cross(a.w, ra) - b.v - cross(b.w, rb), c.normal);
@@ -620,6 +626,7 @@ void World::State::step(double h) {
         for (int i = 0; i < c.count; ++i) {
             Point &p = c.points[i];
             p.closing = dot(a.v + cross(a.w, a.m * p.a) - b.v - cross(b.w, b.m * p.b), c.normal);
+            c.struck |= p.closing < -slow(h) && dot(a.x + a.m * p.a - b.x - b.m * p.b, c.normal) < -p.closing * h;
         }
     }
     for (Contact &c : contacts) {
@@ -629,7 +636,12 @@ void World::State::step(double h) {
         a.w += a.turned(c.rolled);
         b.w -= b.turned(c.rolled);
     }
+    // Corners that hit together share the blow only after several rounds: after one
+    // the first has taken most of it, and a box that fell flat comes up tumbling.
+    const int rounds = std::any_of(contacts.begin(), contacts.end(), [](const Contact &c) { return c.struck; }) ? 20 : 0;
     solve(h, true);
+    for (int i = 0; i < rounds; ++i)
+        solve(h, true, true);
     for (Thing &thing : things) {
         if (thing.fixed()) {
             if (!thing.body.path.empty())
@@ -649,7 +661,10 @@ void World::State::step(double h) {
     }
     if (!contacts.empty()) {
         solve(h, false);
-        bounceOff(h);
+        for (int i = 0; i < rounds; ++i)
+            solve(h, false, true);
+        for (int i = 0; i < rounds; ++i)
+            bounceOff();
     }
     rest(h);
 }

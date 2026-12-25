@@ -763,7 +763,7 @@ bool applyDrape(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         if (bottom < -100 * size)
             words << QString("nothing stopped %1: put it over something").arg(object.name);
         if (settled.through > 0)
-            words << QString("it goes through what it lies on in %1 places: begin with it clear of everything, or give a higher detail").arg(settled.through);
+            words << QString("it goes through what it lies on in %1 places: begin with it clear of everything, or give a higher detail or thickness").arg(settled.through);
         if (settled.crossed > 0)
             words << QString("it goes through itself in %1 places").arg(settled.crossed);
     }
