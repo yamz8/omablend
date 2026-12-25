@@ -12,6 +12,7 @@
 #include "meshes.h"
 #include "modelling.h"
 #include "recipe.h"
+#include "recipegraph.h"
 
 // Backend's modifiers: adding and changing them, live cuts and joins, and
 // baking either into the mesh.
@@ -424,23 +425,109 @@ bool Backend::editRecipe(int id, int index, const std::function<bool(Modifier &)
     });
 }
 
+namespace {
+void wear(Modifier &modifier, const std::shared_ptr<const Recipe> &recipe) {
+    modifier.recipe = recipe;
+    // What the new one has no use for would only come back as a surprise.
+    const auto wants = [&](const QString &name, RecipeInput::Kind kind) {
+        const RecipeInput *input = recipe->input(name);
+        return input && input->kind == kind;
+    };
+    modifier.numbers.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
+    modifier.formulas.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
+    modifier.objects.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Object); });
+    if (!recipe->shapes().contains(modifier.shows))
+        modifier.shows.clear();
+}
+} // namespace
+
 void Backend::setRecipe(int id, int index, const std::shared_ptr<const Recipe> &recipe) {
-    if (!recipe)
-        return;
-    editRecipe(id, index, [&](Modifier &modifier) {
-        modifier.recipe = recipe;
-        // What the new one has no use for would only come back as a surprise.
-        const auto wants = [&](const QString &name, RecipeInput::Kind kind) {
-            const RecipeInput *input = recipe->input(name);
-            return input && input->kind == kind;
-        };
-        modifier.numbers.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
-        modifier.formulas.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Number); });
-        modifier.objects.removeIf([&](const auto &entry) { return !wants(entry.key(), RecipeInput::Object); });
-        if (!recipe->shapes().contains(modifier.shows))
-            modifier.shows.clear();
-        return true;
-    });
+    if (recipe)
+        editRecipe(id, index, [&](Modifier &modifier) {
+            wear(modifier, recipe);
+            return true;
+        });
+}
+
+// The board of a recipe's nodes (see recipegraph.h). A recipe is one thing by its
+// name, so a change is to all that wear it, in one step.
+
+QVariantMap Backend::recipeGraph(int id, int index) const {
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || !m_objects[row].modifiers[index].recipe)
+        return {};
+    const Modifier &modifier = m_objects[row].modifiers[index];
+    return recipegraph::shown(*modifier.recipe, modifier.shows);
+}
+
+QVariantList Backend::recipeNodeKinds() const {
+    QVariantList list;
+    static const char *const makes[] = {"mesh", "places", "number", "same"};
+    for (const RecipeNodeKind &kind : recipeNodes())
+        list << QVariantMap{{"name", QLatin1String(kind.name)}, {"about", QLatin1String(kind.about)}, {"makes", QLatin1String(makes[kind.makes])}};
+    return list;
+}
+
+QVariantMap Backend::changeRecipe(int id, int index, const QVariantMap &change) {
+    const int row = rowOf(id);
+    if (row < 0 || index < 0 || index >= m_objects[row].modifiers.size() || !m_objects[row].modifiers[index].recipe)
+        return {{"trouble", QString()}};
+    const std::shared_ptr<const Recipe> was = m_objects[row].modifiers[index].recipe;
+    const QString what = change.value("do").toString(), node = change.value("node").toString(), to = change.value("to").toString();
+    QString why, name = node;
+    recipegraph::Changed made;
+    if (what == "field")
+        made = recipegraph::withField(*was, node, change.value("field").toString(), change.value("texts").toStringList(), &why);
+    else if (what == "add")
+        made = recipegraph::withNode(*was, change.value("kind").toString(), node, &name, &why);
+    else if (what == "remove")
+        made = recipegraph::withoutNode(*was, node, &why);
+    else if (what == "rename")
+        made = recipegraph::renamed(*was, node, to, &why);
+    else if (what == "result")
+        made = recipegraph::withResult(*was, node, &why);
+    else if (what == "input")
+        made = recipegraph::withInput(*was, node, QJsonObject::fromVariantMap(change.value("fields").toMap()), &why);
+    else if (what == "removeInput")
+        made = recipegraph::withoutInput(*was, node, &why);
+    if (!made)
+        return {{"trouble", why}, {"name", node}};
+    if (m_pendingDrag)
+        finishDrag();
+    QMap<int, SceneObject> rows;
+    for (int at = 0; at < m_objects.size(); ++at) {
+        SceneObject object = std::as_const(m_objects)[at];
+        bool wears = false;
+        for (qsizetype i = 0; i < object.modifiers.size(); ++i) {
+            const std::shared_ptr<const Recipe> worn = std::as_const(object.modifiers)[i].recipe;
+            if (!worn || worn->name != was->name)
+                continue;
+            Modifier &modifier = object.modifiers[i];
+            if (what == "rename") {
+                // What each has for an input goes by its new name.
+                if (modifier.numbers.contains(node))
+                    modifier.numbers.insert(to, modifier.numbers.take(node));
+                if (modifier.formulas.contains(node))
+                    modifier.formulas.insert(to, modifier.formulas.take(node));
+                if (modifier.objects.contains(node))
+                    modifier.objects.insert(to, modifier.objects.take(node));
+                if (modifier.shows == node)
+                    modifier.shows = to;
+            }
+            wear(modifier, made);
+            for (auto it = modifier.numbers.begin(); it != modifier.numbers.end(); ++it)
+                it.value() = made->input(it.key())->fitted(it.value());
+            wears = true;
+        }
+        if (wears && !object.sameContent(std::as_const(m_objects)[at]))
+            rows.insert(at, object);
+    }
+    if (!rows.isEmpty()) {
+        const Snapshot before = snapshot();
+        putRows(rows);
+        record(before);
+    }
+    return {{"trouble", QString()}, {"name", what == "rename" ? to : name}};
 }
 
 void Backend::setRecipeNumber(int id, int index, const QString &name, double number) {

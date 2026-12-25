@@ -70,4 +70,5 @@ jobs:
           su tester -c 'ccache --show-stats'
 
       - name: Test
-        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
+        # OMABLEND_TEST_GPU makes a picture that can't be drawn a failure, where it would otherwise be skipped.
+        run: su tester -c 'LANG=en_US.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 OMABLEND_TEST_GPU=1 xvfb-run -a dbus-run-session -- bin/test'

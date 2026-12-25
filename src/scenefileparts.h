@@ -37,7 +37,7 @@ inline const QStringList lightFields{"strength", "angle", "shadows", "width", "h
 
 inline const QStringList cameraFields{"fov", "active", "focus", "blur"};
 
-inline const QStringList renderFields{"width", "height", "background", "transparent", "exposure", "view", "whiteBalance", "studioKey"};
+inline const QStringList renderFields{"width", "height", "background", "transparent", "exposure", "view", "whiteBalance", "shutter", "studioKey"};
 
 inline const QStringList animationFields{"first", "last", "fps"};
 

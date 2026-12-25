@@ -15,7 +15,8 @@ runs:
           checkdepends=(ttf-liberation)
         fi
         deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
-        pacman -S --noconfirm --needed base-devel cmake ninja ccache dbus "${deps[@]%%[<>=]*}"
+        # The machines have no graphics card, so what the tests draw is drawn by Mesa's software driver, which needs a display to work on.
+        pacman -S --noconfirm --needed base-devel cmake ninja ccache dbus mesa xorg-server-xvfb xorg-xauth "${deps[@]%%[<>=]*}"
 
     - name: Set up a user and a locale like a desktop's
       shell: bash

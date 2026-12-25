@@ -458,6 +458,19 @@ ColumnLayout {
                 backend.setPictureView({view: checked ? "filmic" : "standard"})
             }
         }
+        // How long the shutter is open (see pathmotion.h).
+        Caption { text: qsTr("Motion blur in traced renders (0 to 1)"); Layout.fillWidth: true; elide: Text.ElideRight }
+        PropertyField {
+            objectName: "shutterField"
+            Layout.fillWidth: true
+            keyHome: stage.keyHome
+            shown: stage.format(backend.shutter, 2, translator.language)
+            onCommit: (id, text) => {
+                const number = stage.parse(text)
+                if (!isNaN(number))
+                    backend.setShutter(number)
+            }
+        }
         Caption {
             Layout.fillWidth: true
             wrapMode: Text.Wrap

@@ -59,6 +59,9 @@
         <file alias="backdrop.frag">backdrop.frag</file>
         <file alias="develop.frag">develop.frag</file>
         <file alias="RetimeDialog.qml">RetimeDialog.qml</file>
+        <file alias="RecipeBoard.qml">RecipeBoard.qml</file>
+        <file alias="RecipeNodeSheet.qml">RecipeNodeSheet.qml</file>
+        <file alias="RecipeInputSheet.qml">RecipeInputSheet.qml</file>
         <file alias="Timeline.qml">Timeline.qml</file>
         <file alias="AskDialog.qml">AskDialog.qml</file>
         <file alias="RecoveryDialog.qml">RecoveryDialog.qml</file>

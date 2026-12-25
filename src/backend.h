@@ -328,6 +328,8 @@ class Backend : public QAbstractListModel {
     // "plain" (nothing to do), "filmic", and the rows "red", "green" and
     // "blue" of what the light is multiplied by.
     Q_PROPERTY(QVariantMap pictureView READ pictureViewMap NOTIFY renderSettingsChanged)
+    // How much of a frame a traced render's shutter is open, 0 to 1.
+    Q_PROPERTY(double shutter READ shutter NOTIFY renderSettingsChanged)
     // The environment (environment.h) as a map of its fields, the image
     // absolute, for the window.
     Q_PROPERTY(QVariantMap environment READ environmentMap NOTIFY renderSettingsChanged)
@@ -660,6 +662,14 @@ public:
     Q_INVOKABLE void setRecipeNumber(int id, int index, const QString &input, double number);
     Q_INVOKABLE bool setRecipeObject(int id, int index, const QString &input, int other);
     Q_INVOKABLE void setRecipeShows(int id, int index, const QString &node);
+    // A recipe as a board of nodes, and a change to it: see recipegraph.h. The
+    // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
+    // "removeInput", "node", ...}, and what comes back has "trouble", in English as
+    // everything about a recipe is, and the "name" of what was changed.
+    Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
+    Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
+    Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
+    QVariantList recipeNodeKinds() const;
     // The recipe of this name that an object of the scene wears, or null.
     std::shared_ptr<const Recipe> recipeNamed(const QString &name) const;
     Q_INVOKABLE void removeModifier(int id, int index);
@@ -915,6 +925,9 @@ public:
     // Changes the fields given ("exposure", "view", "whiteBalance"), numbers
     // clamped to their range, as a step.
     Q_INVOKABLE void setPictureView(const QVariantMap &changes);
+    double shutter() const { return m_render.shutter; }
+    // Clamped to its range, as a step.
+    Q_INVOKABLE void setShutter(double share);
     // The colour that the view turns into this one.
     Q_INVOKABLE QColor beforeView(const QColor &color) const { return m_render.view.before(color); }
     // The environment: setEnvironment() changes the fields given (kind,

@@ -95,11 +95,12 @@
 //   "render": {"width": 1280, "height": 720, "background": "#202020",
 //              "transparent": true,
 //              "exposure": 1, "view": "filmic", "whiteBalance": 3200,
-//              "studioKey": "auto"}
+//              "shutter": 0.5, "studioKey": "auto"}
 //
 // "exposure", "view" and "whiteBalance" are how the light becomes a picture
-// (see pictureview.h), and "studioKey" whether the studio's key light shines
-// (see environment.h). A file that leaves them out is drawn as it always
+// (see pictureview.h), "shutter" how much of a frame, 0 to 1, a traced render
+// smears what moves over (see pathmotion.h), and "studioKey" whether the
+// studio's key light shines (see environment.h). A file that leaves them out is drawn as it always
 // was; a new scene is made with "filmic" and "auto", so its file says so.
 //
 // These needed no new version either: a file without them opens as before,

@@ -59,7 +59,7 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
     QVector<RigNode> rigs(count);
     for (qsizetype i = 0; i < count; ++i) {
         const auto link = [&](int row) { return row >= 0 && row < count ? row : -1; };
-        rigs[i] = {&nodes[i].rig, link(nodes[i].parent), link(nodes[i].path), link(nodes[i].behind), nodes[i].measured, !nodes[i].hasMesh};
+        rigs[i] = {&nodes[i].rig, link(nodes[i].parent), link(nodes[i].path), link(nodes[i].behind), nodes[i].measured, !nodes[i].hasMesh, &nodes[i].tracks};
     }
     QVector<double> come(count, 0);
     const RigScope scope(rigs, come, frame);

@@ -310,7 +310,12 @@ QVector<RuleState> measure(const RuleWork &work) {
             one.ok = one.why.isEmpty();
         return states;
     }
-    const QJsonObject described = describeScene(work.objects, work.timing, work.timing.first, {}, work.options);
+    DescribeOptions options = work.options;
+    for (const RuleWork::Subject &subject : work.subjects)
+        for (int me : subject.places)
+            if (subject.with >= 0)
+                options.pairs << qMakePair(std::min(me, subject.with), std::max(me, subject.with));
+    const QJsonObject described = describeScene(work.objects, work.timing, work.timing.first, {}, options);
     const QJsonArray objects = described.value("objects").toArray(), overlapping = described.value("relations").toObject().value("overlaps").toArray(),
                      meeting = described.value("relations").toObject().value("touching").toArray();
     // By each of the two, the other and how deep.

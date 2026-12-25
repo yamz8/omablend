@@ -182,6 +182,11 @@ bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, i
         const auto found = m_nodes[at].rig->numbers.constFind(name);
         if (found == m_nodes[at].rig->numbers.constEnd())
             continue;
+        const Track *track = m_nodes[at].tracks ? trackFor(*m_nodes[at].tracks, {Channel::Number, name}) : nullptr;
+        if (QVector3D keyed; track && valueAt(*track, m_frame, &keyed)) {
+            *result = keyed.x();
+            return true;
+        }
         *result = found->text.isEmpty() ? found->value : value(found->formula, at, name, found->value, depth, lookups, why);
         return std::isfinite(*result);
     }
@@ -323,6 +328,25 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
     return dropped;
 }
 
+bool canKey(const SceneObject &object, const Keyed &channel) {
+    if (channel.channel != Channel::Number)
+        return channelFits(channel.channel, object.hasMesh(), object.isLight(), object.isCamera());
+    const auto found = object.rig.numbers.constFind(channel.number);
+    return found != object.rig.numbers.cend() && found->text.isEmpty();
+}
+
+double numberAt(const SceneObject &object, const QString &name, double frame) {
+    QVector3D keyed;
+    const Track *track = trackFor(object.tracks, {Channel::Number, name});
+    return track && valueAt(*track, frame, &keyed) ? keyed.x() : object.rig.numbers.value(name).value;
+}
+
+bool dropLostNumberKeys(SceneObject *object) {
+    return object->tracks.removeIf([object](const Track &track) {
+        return track.channel == Channel::Number && !object->rig.numbers.contains(track.number);
+    }) > 0;
+}
+
 void exchangePaths(Rig *rig, const QHash<QString, QString> &keys) {
     rig->follow.path = keys.value(rig->follow.path, rig->follow.path);
     rig->follow.behind = keys.value(rig->follow.behind, rig->follow.behind);
@@ -446,13 +470,23 @@ QVector<int> settleRigs(QVector<SceneObject> *objects) {
 
 void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, double frame) {
     const QVector<SceneObject> objects = *shown;
-    if (std::none_of(objects.cbegin(), objects.cend(), hasFormulas))
+    if (!hasRigs(objects))
         return;
-    const QVector<RigNode> nodes = rigNodes(objects);
-    const RigScope scope(nodes, alongs, frame);
+    QVector<RigNode> nodes = rigNodes(objects);
     for (int row = 0; row < objects.size(); ++row)
+        nodes[row].tracks = &objects[row].tracks;
+    const RigScope scope(nodes, alongs, frame);
+    for (int row = 0; row < objects.size(); ++row) {
+        const Rig &rig = objects[row].rig;
+        if (rig.follow.isSet() && alongs.value(row, rig.along) != rig.along)
+            (*shown)[row].rig.along = alongs[row];
         if (hasFormulas(objects[row]))
             setInputs(&(*shown)[row], scope, row);
+        for (auto it = rig.numbers.cbegin(); it != rig.numbers.cend(); ++it)
+            if (double value = 0; (!it->text.isEmpty() || trackFor(objects[row].tracks, {Channel::Number, it.key()}))
+                && scope.number(it.key(), row, &value) && value != it->value)
+                (*shown)[row].rig.numbers[it.key()].value = value;
+    }
 }
 
 QStringList rigTroubles(const QVector<SceneObject> &objects, int row) { return rigTroubles(objects, QVector<int>{row}).value(row); }

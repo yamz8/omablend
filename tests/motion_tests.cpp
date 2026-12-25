@@ -23,6 +23,7 @@
 #include "describe.h"
 #include "gltfexport.h"
 #include "gltfimport.h"
+#include "gpu.h"
 #include "retime.h"
 #include "scenediff.h"
 #include "sceneops.h"
@@ -749,7 +750,7 @@ private slots:
         QDir(m_dir.path()).mkdir("a");
         const Result list = run({"render", "r.omablend", "a/f.png", "--frames", "40,1,90,40", "--json"});
         if (list.err.contains("needs a GPU"))
-            QSKIP("No GPU renderer here, so no frames are drawn.");
+            SKIP_WITHOUT_GPU("No GPU renderer here, so no frames are drawn.");
         QVERIFY2(list.code == 0, list.err.constData());
         QCOMPARE(QDir(path("a")).entryList(QDir::Files).size(), 3);
         QCOMPARE(list.json().value("rendered").toArray(), (QJsonArray{1, 40, 90}));

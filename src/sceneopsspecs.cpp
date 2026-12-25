@@ -417,6 +417,8 @@ const QVector<OpSpec> &specs() {
                         "filmic lets highlights roll off to white, as a new scene has it; standard ends at white, as an old one does"},
                        {"whiteBalance", Type::Number, PictureView::coolest, PictureView::warmest,
                         "the temperature in kelvin of the light that comes out white, 6500 (default) for daylight, 3200 for lamplight"},
+                       {"shutter", Type::Number, 0, RenderSettings::maxShutter,
+                        "motion blur, in traced renders: the share of a frame the shutter is open, around its middle; default 0 (none), 0.5 as on film"},
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
@@ -464,7 +466,7 @@ namespace sceneops {
 QStringList kindNames() { return meshKinds() + QStringList{importedKind} + lightAndCameraKinds(); }
 
 QStringList channelNames() {
-    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active"};
+    return {"position", "rotation", "scale", "color", "metallic", "roughness", "emission", "strength", "fov", "focus", "blur", "visible", "active", "along"};
 }
 
 QStringList modifierNames() { return {"mirror", "array", "subdivision", "boolean", "recipe"}; }
@@ -492,7 +494,7 @@ QString typeText(const Field &field) {
     case Type::Color: return "\"#rrggbb\" or [r, g, b] 0 to 1";
     case Type::Kind: return kindNames().join("|");
     case Type::Shading: return "auto|flat|smooth";
-    case Type::Channel: return channelNames().join("|");
+    case Type::Channel: return channelNames().join("|") + "|number.<name>";
     case Type::Ease: return easeNames().join("|");
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
     case Type::Target: return "[x, y, z], index, name or {\"collection\": name}";

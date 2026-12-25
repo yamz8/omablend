@@ -59,6 +59,8 @@ bool applyScene(Run &run, const QJsonObject &op, Outcome *outcome, QString *erro
         render.view.exposure = op.value("exposure").toDouble();
     if (op.contains("whiteBalance"))
         render.view.whiteBalance = op.value("whiteBalance").toDouble();
+    if (op.contains("shutter"))
+        render.shutter = op.value("shutter").toDouble();
     if (op.contains("view"))
         viewFromName(op.value("view").toString(), &render.view.filmic);
     if (op.contains("environment")) {

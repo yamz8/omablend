@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
@@ -680,6 +681,70 @@ private slots:
         const qint64 command = childrenWorked() - before;
         qInfo("the command took %lld ms of processor time", command);
         QVERIFY2(command > 0 && command < 3000, qPrintable(QString("the command took %1 ms").arg(command)));
+    }
+
+    // A thousand in one place are half a million overlaps. They are counted,
+    // not listed, and one warning names them all.
+    void manyInOnePlaceAreCounted() {
+        QJsonArray objects;
+        for (int i = 0; i < 1000; ++i)
+            objects << item(QString("C%1").arg(i), "cube", v3(0, 0.5, 0));
+        const QVector<SceneObject> list = load(objects);
+        DescribeOptions options;
+        options.pairs << qMakePair(700, 900);
+        const QJsonObject d = describeScene(list, Timing(), 1, "x", options), relations = d.value("relations").toObject();
+        const QJsonArray overlaps = relations.value("overlaps").toArray();
+        QVERIFY2(overlaps.size() <= describeMostPairs, qPrintable(QString::number(overlaps.size())));
+        QCOMPARE(overlaps.size() + relations.value("overlapsLeftOut").toInt(), 1000 * 999 / 2);
+        // Each is told of with some, and a pair that is asked for always.
+        QSet<int> told;
+        bool asked = false;
+        for (const QJsonValue &value : overlaps) {
+            const int a = value.toObject().value("a").toObject().value("index").toInt(), b = value.toObject().value("b").toObject().value("index").toInt();
+            told << a << b;
+            asked = asked || (a == 700 && b == 900);
+        }
+        QCOMPARE(told.size(), 1000);
+        QVERIFY(asked);
+        QStringList same;
+        for (const QJsonValue &value : d.value("warnings").toArray())
+            if (value.toObject().value("code").toString() == "coincident")
+                same << value.toObject().value("message").toString();
+        QCOMPARE(same.size(), 1);
+        QVERIFY2(same[0].contains("998 more"), qPrintable(same[0]));
+        QVERIFY(describeText(d).contains(QString::number(relations.value("overlapsLeftOut").toInt())));
+    }
+
+    // Copies of one mesh share what is measured of it, so a thousand of them take
+    // little more memory than a few. In one place they are compared once: half a
+    // million times would take minutes, and the command is stopped after 30 s.
+    void linkedCopiesShareTheirMeasure() {
+        struct Case {
+            const char *what, *kind;
+            bool together;
+        };
+        for (const Case &one : {Case{"spheres that just meet", "sphere", false}, Case{"cubes in one place", "cube", true}, Case{"spheres in one place", "sphere", true}}) {
+            const bool round = QByteArray(one.kind) == "sphere";
+            QJsonArray objects;
+            for (int i = 0; i < 1000; ++i) {
+                QJsonObject object = item(QString("O%1").arg(i), one.kind, one.together ? v3(0, 0.5, 0) : v3(i % 32 * 0.98, 0.5, i / 32 * 0.98));
+                object.insert("mesh", "aaaaaaaa");
+                if (round)
+                    object.insert("modifiers", QJsonArray{QJsonObject{{"type", "subdivision"}, {"levels", 2}}});
+                objects << object;
+            }
+            const QJsonObject meshes{{"aaaaaaaa", QJsonObject{{"primitive", one.kind}}}};
+            QVERIFY(write("linked.omablend", sceneBytes(objects, {{"version", 3}, {"meshes", meshes}})));
+            const Result result = run({"describe", "linked.omablend", "--brief"});
+            QVERIFY2(result.code == 0, one.what);
+            rusage used;
+            getrusage(RUSAGE_CHILDREN, &used);
+            const long peak = used.ru_maxrss / 1024;
+            qInfo("a thousand %s took %ld MB", one.what, peak);
+            // It took from 1,200 to 2,700 when each had its own. A child starts out
+            // counted as large as this process, which only makes it look larger.
+            QVERIFY2(peak < 700, qPrintable(QString::number(peak)));
+        }
     }
 };
 

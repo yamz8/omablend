@@ -390,6 +390,10 @@ at its top, and have formulas place and size its parts. Then "make the sofa
   say there, or its rest: `"value + 0.05 * sin(frame * 15)"`) and `along` (see
   below). Functions are those of recipes; angles are in degrees.
 - A recipe's number can be one too: `"inputs": {"steps": "round(height / 0.18)"}`.
+- A number can have keys, on the channel `number.` and its name, and then all
+  that is made of it moves, a recipe's shape as well: `{"op": "key", "object":
+  "Curtain rail", "channel": "number.open", "keys": [{"frame": 1, "value": 0},
+  {"frame": 60, "value": 1}]}`. One that is a formula can't.
 - What a formula sets can't be set by hand: the refusal names the formula.
   `null` takes a formula or a number away, and the object stays where it is.
 
@@ -679,6 +683,31 @@ settled. `look` never blurs. `focus` and `blur` can be keyed like `fov`, for
 a focus pull: `{"op": "key", "object": "Camera", "channel": "focus", "keys":
 [{"frame": 1, "value": 2.5}, {"frame": 48, "value": 9}]}`.
 
+#### Motion blur
+
+`{"op": "scene", "shutter": 0.5}` has a traced render smear what moves, as a
+camera does. `shutter` is the share of a frame it is open, 0 (the default, no
+blur) to 1, half of it before the frame and half after; 0.5 is what film uses.
+Set it for a scene with animation that is to be rendered with `--traced`:
+
+- Things that move, turn, change size, go with a parent, a formula or a path are
+  all blurred along the way they really go, a wheel round its arc. So are lamps
+  and what glows, with their light, and a camera that moves, turns, zooms or
+  changes focus, together with its depth of field.
+- What jumps isn't smeared: at `constant` keys, `visible` keys and cuts between
+  cameras the frame has only what is there from that frame on.
+- Colours, materials, a light's strength, and shapes that change (a Boolean
+  whose cutter moves, a recipe with a formula) are those of the frame itself.
+  An image that repeats is stretched with a thing that grows meanwhile.
+- **Only `--traced` shows it.** A plain render draws a still and says so in its
+  `warnings`; the window's traced view shows stills too. `look` never blurs.
+- It takes more samples to be as clean where much is smeared: give `--samples
+  256` or more. With `--passes`, light, albedo and normal are blurred; `depth`,
+  `position` and the ids are those of the frame itself, which the smear reaches
+  beyond.
+- A very bright glowing thing leaves a paler streak than on film, as no path
+  counts for more than a few times white.
+
 ### Animation
 
 Objects can be animated with keyframes. The scene's frame range and speed
@@ -705,7 +734,8 @@ key per frame:
 - Channels: `position`, `rotation`, `scale` and `visible` on any object;
   `color` on a mesh or a light; `metallic`, `roughness` and `emission` on a
   mesh; `strength` on a light; `fov`, `focus`, `blur` and `active` on a
-  camera.
+  camera; `along` on what follows a path; and `number.width` and the like on
+  an object with numbers of its own.
 - `active` cuts between cameras: a key on it (its value is always `true`)
   has the scene looked through that camera from its frame until another
   camera has one. Before the first cut it is the scene's own active camera.
@@ -890,7 +920,8 @@ and says `Indoors:`), preview with `--traced --seconds 5 --size 640x360`, and fi
 with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
 times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
-exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`.
+exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
+and `"shutter"` in that when the scene has motion blur.
 
 **What is that in the picture?** Add `--passes` to a traced render and it
 writes `out.exr` beside `out.png`; then ask by pixel, from the top left:
@@ -1164,8 +1195,8 @@ positions in scene units, Y up; angles in degrees):
 - `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:
   all of them, keeping one frame's pose.
 - `scene`: the render's size and background, `exposure`, `view` and
-  `whiteBalance` (see "The picture"; none can be keyed), the `camera` renders come from, the
-  frame range, and the whole `environment`.
+  `whiteBalance` (see "The picture") and `shutter` (see "Motion blur"; none can be
+  keyed), the `camera` renders come from, the frame range, and the whole `environment`.
 
 Values go in exactly as given. A channel that has keys needs `"frame": n`,
 which sets a key there, or `"rest": true`, which changes the value under the
@@ -1209,12 +1240,21 @@ Run it after every change and read it before rendering:
   "0.015 short of Seat above" on a leg means the leg is short. Within 0.005
   counts as touching, or within a fiftieth of an object's longest side when
   that is less, so a scene built in metres is judged as closely.
+- "rests on" holds on a slope too: a box flush on a tilted board, a ball on a
+  ramp. A side within 10 degrees of upright carries nothing, so what hangs on
+  or leans against a wall reads "floats 1.5 above the floor, touching Wall":
+  that is right when the wall is meant to hold it. How far it floats is how
+  far it would fall before any of its underside met something.
 - "overlap A and B, 0.1 deep" means they pass into each other by that much
   (touching is fine). They are measured on the meshes' own triangles, so a vase
   in a bowl rests on the bowl's inside and a post through a ring touches
   nothing. Two pieces of over 1.5 million triangles together are measured by
   their convex hulls instead, which fill a hollow; that is said where it
   happens (`byHull`).
+- With over 50,000 pairs that overlap, or that touch, each object keeps only
+  its few deepest and the text says how many aren't listed
+  (`overlapsLeftOut`, `touchingLeftOut` and an object's `restsOnLeftOut` in
+  the JSON). Objects in exactly the same place share one warning.
 - "not drawn: only shapes Wall" marks an object that a boolean modifier cuts
   or joins with (`onlyShapes` in the JSON). It still has a place and can be
   moved. A boolean that does nothing is a warning, with why, and so is a recipe

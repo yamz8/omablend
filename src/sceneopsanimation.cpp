@@ -39,7 +39,7 @@ QString framesNamed(const QVector<int> &frames) {
 }
 
 QString problemText(const RetimeProblem &problem, const QString &object) {
-    const QString channel = channelName(problem.channel);
+    const QString channel = keyedName(problem.channel);
     switch (problem.kind) {
     case RetimeProblem::BadRange: return "to must be after from, for there to be frames to stretch";
     case RetimeProblem::NoKeys: return "there are no keys there to move";
@@ -73,7 +73,7 @@ QJsonObject reportJson(const RetimeReport &report, const QVector<SceneObject> &o
         for (const auto &note : notes.mid(0, most)) {
             QJsonObject entry = fields(note);
             entry.insert("object", objects[note.object].name);
-            entry.insert("channel", channelName(note.channel));
+            entry.insert("channel", keyedName(note.channel));
             entries << entry;
         }
         json.insert(name, entries);
@@ -154,8 +154,8 @@ bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *err
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error) {
     Backend &backend = run.backend;
     const QString name = op.value("channel").toString();
-    Channel channel;
-    channelFromName(name, &channel);
+    Keyed channel;
+    keyedFromName(name, &channel);
     QJsonArray entries;
     for (const QJsonValue &entry : op.value("keys").toArray()) {
         QJsonObject key = entry.toObject();
@@ -180,7 +180,7 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
             *error = why;
             return false;
         }
-        if (!channelFits(channel, object.hasMesh(), object.isLight(), object.isCamera())
+        if (!channelFits(channel.channel, object.hasMesh(), object.isLight(), object.isCamera())
             || (channel == Channel::Scale && !object.hasMesh())) {
             *error = QString("%1 is %2, which has no %3 channel").arg(nameOf(object), kindOf(object), name);
             return false;
@@ -196,9 +196,10 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
             const SceneObject now = run.object(id);
             QVector3D value;
             if (entry.contains("value"))
-                keyValue(channel, entry.value("value"), &value, error);
+                keyValue(channel.channel, entry.value("value"), &value, error);
             else
-                value = channelValue(ownPose(now, frame), channel);
+                value = channel.channel == Channel::Number ? QVector3D(float(numberAt(now, channel.number, frame)), 0, 0)
+                                                   : channelValue(ownPose(now, frame), channel.channel);
             const Track *track = trackFor(now.tracks, channel);
             const QString ease = entry.value("ease").toString();
             if (!backend.setKeyAt(id, name, frame, value, ease) && track && track->keys.size() >= maxKeysPerTrack
@@ -221,10 +222,10 @@ bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         frames << op.value("frame").toInt();
     for (const QJsonValue &frame : op.value("frames").toArray())
         frames << frame.toInt();
-    Channel named = Channel::Position;
+    Keyed named;
     const bool oneChannel = op.contains("channel");
     if (oneChannel)
-        channelFromName(op.value("channel").toString(), &named);
+        keyedFromName(op.value("channel").toString(), &named);
     for (int id : ids) {
         const SceneObject object = run.object(id);
         if (object.tracks.isEmpty()) {
@@ -235,26 +236,26 @@ bool applyUnkey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
         if (oneChannel && !only) {
             QStringList channels;
             for (const Track &track : object.tracks)
-                channels << channelName(track.channel);
+                channels << keyedName(track.of());
             *error = QString("%1 has no keys on %2; it has keys on %3")
-                         .arg(nameOf(object), channelName(named), channels.join(", "));
+                         .arg(nameOf(object), keyedName(named), channels.join(", "));
             return false;
         }
         bool removedAny = false;
         for (const Track &track : object.tracks) {
-            if (oneChannel && track.channel != named)
+            if (oneChannel && track.of() != named)
                 continue;
             QVector<int> wanted = frames;
             if (wanted.isEmpty())
                 for (const Key &key : track.keys)
                     wanted << key.frame;
             for (int frame : std::as_const(wanted)) {
-                if (hasKey(object.tracks, track.channel, frame)) {
-                    backend.removeKeyAt(id, channelName(track.channel), frame);
+                if (hasKey(object.tracks, track.of(), frame)) {
+                    backend.removeKeyAt(id, keyedName(track.of()), frame);
                     removedAny = true;
                 } else if (oneChannel) {
                     *error = QString("%1 has no %2 key at frame %3; its %2 keys are at %4")
-                                 .arg(nameOf(object), channelName(track.channel))
+                                 .arg(nameOf(object), keyedName(track.of()))
                                  .arg(frame)
                                  .arg(framesText(track));
                     return false;

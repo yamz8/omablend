@@ -5,12 +5,18 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <set>
 
 namespace {
 constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr int leafSize = 4;
 // Deep enough for any tree, as each level halves what is in it.
 constexpr int mostLevels = 64;
+
+// A side steeper than this, some 10 degrees off upright, carries nothing: what
+// touches it stands beside it. Round things that touch side by side have
+// sides as steep as that where they meet.
+constexpr float leastSlope = 0.17f;
 
 using V = QVector3D;
 float dot(const V &a, const V &b) { return V::dotProduct(a, b); }
@@ -396,50 +402,79 @@ const std::vector<V> &ways() {
 }
 } // namespace
 
-TriangleTree::TriangleTree(QVector<QVector3D> corners, bool closed) : m_closed(closed) {
+TriangleTree::Order TriangleTree::sorted(const QVector<QVector3D> &points, const QVector<int> &corners) {
     const int count = int(corners.size() / 3);
     std::vector<int> order(count);
     std::iota(order.begin(), order.end(), 0);
     std::vector<V> middles(count);
-    const V *given = corners.constData();
     for (int i = 0; i < count; ++i)
-        middles[i] = (given[3 * i] + given[3 * i + 1] + given[3 * i + 2]) / 3;
-    m_nodes.reserve(size_t(count) + 1);
+        middles[i] = (points[corners[3 * i]] + points[corners[3 * i + 1]] + points[corners[3 * i + 2]]) / 3;
+    Order sorted;
+    std::vector<Node> &nodes = sorted.nodes;
+    nodes.reserve(size_t(count) + 1);
     const auto build = [&](auto &&self, int first, int last) -> void {
-        const size_t at = m_nodes.size();
-        m_nodes.push_back({V(inf, inf, inf), V(-inf, -inf, -inf)});
-        V low(inf, inf, inf), high(-inf, -inf, -inf);
-        for (int i = first; i < last; ++i) {
-            for (int c = 0; c < 3; ++c)
-                take(&m_nodes[at].low, &m_nodes[at].high, given[3 * order[i] + c]);
-            take(&low, &high, middles[order[i]]);
-        }
+        const size_t at = nodes.size();
+        nodes.push_back({});
         if (last - first <= leafSize) {
-            m_nodes[at].first = first;
-            m_nodes[at].count = last - first;
+            nodes[at].first = first;
+            nodes[at].count = last - first;
             return;
         }
+        V low(inf, inf, inf), high(-inf, -inf, -inf);
+        for (int i = first; i < last; ++i)
+            take(&low, &high, middles[order[i]]);
         const V size = high - low;
         const int axis = size.x() >= size.y() && size.x() >= size.z() ? 0 : size.y() >= size.z() ? 1 : 2;
         const int middle = (first + last) / 2;
         std::nth_element(order.begin() + first, order.begin() + middle, order.begin() + last,
                          [&](int a, int b) { return middles[a][axis] < middles[b][axis]; });
         self(self, first, middle);
-        m_nodes[at].next = int(m_nodes.size());
+        nodes[at].next = int(nodes.size());
         self(self, middle, last);
     };
     build(build, 0, count);
-    m_corners.resize(corners.size());
-    V *sorted = m_corners.data();
-    for (int i = 0; i < count; ++i)
+    nodes.shrink_to_fit();
+    sorted.corners.reserve(corners.size());
+    for (int i : order)
         for (int c = 0; c < 3; ++c)
-            sorted[3 * i + c] = given[3 * order[i] + c];
+            sorted.corners << corners[3 * i + c];
+    return sorted;
+}
+
+TriangleTree::TriangleTree(const QVector<QVector3D> &points, const Order &order, bool closed, bool inward)
+    : m_nodes(order.nodes), m_closed(closed), m_inward(inward) {
+    m_corners.reserve(order.corners.size());
+    for (int corner : order.corners)
+        m_corners << points[corner];
+    // A box comes before those in it, so from the last on each is made of
+    // boxes that are done.
+    for (size_t at = m_nodes.size(); at-- > 0;) {
+        Node &node = m_nodes[at];
+        node.low = V(inf, inf, inf);
+        node.high = V(-inf, -inf, -inf);
+        if (node.count) {
+            for (int i = 3 * node.first; i < 3 * (node.first + node.count); ++i)
+                take(&node.low, &node.high, m_corners[i]);
+            continue;
+        }
+        for (const Node *inner : {&m_nodes[at + 1], &m_nodes[size_t(node.next)]}) {
+            take(&node.low, &node.high, inner->low);
+            take(&node.low, &node.high, inner->high);
+        }
+    }
 }
 
 QVector3D TriangleTree::normal(int which) const {
     const V *t = triangle(which);
     return cross(t[1] - t[0], t[2] - t[0]).normalized();
 }
+
+float TriangleTree::looksUp(int which) const {
+    const float up = normal(which).y();
+    return !m_closed ? std::abs(up) : m_inward ? -up : up;
+}
+
+float TriangleTree::looksDown(int which) const { return m_closed ? -looksUp(which) : looksUp(which); }
 
 TriangleTree::Hit TriangleTree::first(const QVector3D &from, const QVector3D &way) const {
     Hit hit;
@@ -591,6 +626,8 @@ bool dropOnto(const TriangleTree &mover, const TriangleTree &still, float reach,
         high->setY(std::max(sign * from, sign * to));
     };
     const V onward(0, -sign, 0);
+    // How much a triangle of the other looks to where the mover comes from.
+    const auto facing = [&](int triangle) { return upwards ? still.looksDown(triangle) : still.looksUp(triangle); };
     constexpr size_t most = 160;
     float least = inf;
     // Straight on from its foremost points, those over the other.
@@ -606,7 +643,9 @@ bool dropOnto(const TriangleTree &mover, const TriangleTree &still, float reach,
         if (still.holds(p) && still.distance(p, 2 * reach) > reach) {
             if (const TriangleTree::Hit out = still.first(p, -onward); out.hits())
                 least = std::min(least, -out.distance);
-        } else if (const TriangleTree::Hit hit = still.first(p - onward * reach, onward); hit.hits()) {
+        } else if (const TriangleTree::Hit hit = still.first(p - onward * reach, onward); hit.hits() && facing(hit.triangle) > leastSlope) {
+            // An upright side is met only by what slides down along it, as a plate
+            // does on the peg that goes through it.
             least = std::min(least, hit.distance - reach);
         }
     }
@@ -614,10 +653,23 @@ bool dropOnto(const TriangleTree &mover, const TriangleTree &still, float reach,
     // wider than its legs.
     if (itsLow <= level + reach) {
         slab(mine, itsLow, level + reach, &low, &high);
+        // Not from a point an upright or a far side goes on from, as the lower rim
+        // of a peg: the way back from there is along the peg or through it, up to
+        // whatever it goes through.
+        const std::vector<int> triangles = trianglesIn(still, low, high);
+        const auto key = [](const V &p) { return std::array<float, 3>{p.x(), p.y(), p.z()}; };
+        std::set<std::array<float, 3>> covered;
+        for (int i : triangles) {
+            const V *t = still.triangle(i);
+            const float top = std::max({height(t[0]), height(t[1]), height(t[2])});
+            for (int c = 0; c < 3 && facing(i) <= leastSlope; ++c)
+                if (height(t[c]) < top)
+                    covered.insert(key(t[c]));
+        }
         std::vector<V> nearest;
-        for (int i : trianglesIn(still, low, high))
+        for (int i : triangles)
             for (int c = 0; c < 3; ++c)
-                if (const V &p = still.triangle(i)[c]; height(p) <= level + reach)
+                if (const V &p = still.triangle(i)[c]; height(p) <= level + reach && (facing(i) > leastSlope || !covered.count(key(p))))
                     nearest.push_back(p);
         std::sort(nearest.begin(), nearest.end(), [&](const V &a, const V &b) { return height(a) > height(b); });
         if (nearest.size() > most)
@@ -631,4 +683,155 @@ bool dropOnto(const TriangleTree &mover, const TriangleTree &still, float reach,
         return false;
     *drop = least;
     return true;
+}
+
+namespace {
+
+// What two triangles share of the ground, seen from above, and how far the one
+// is over the other there.
+struct Shared {
+    float width = 0, least = inf, most = -inf;
+    V lowest, middle; // On the other: where the one is least over it, and amid them.
+    float amid = inf; // How far the one is over it there.
+};
+
+// How wide a shape is on the ground, by its area and its longest side.
+float widthOnGround(const V *points, int count) {
+    float area = 0, longest = 0;
+    for (int i = 0; i < count; ++i) {
+        const V a = points[i] - points[0], b = points[(i + 1) % count] - points[0];
+        area += a.x() * b.z() - a.z() * b.x();
+        longest = std::max({longest, std::hypot(a.x(), a.z()), std::hypot(points[(i + 1) % count].x() - points[i].x(), points[(i + 1) % count].z() - points[i].z())});
+    }
+    return longest > 0 ? std::abs(area) / longest : 0;
+}
+
+// How high the triangle is over a point of the ground.
+float heightAt(const V *t, const V &square, const V &p) {
+    const float up = t[0].y() - ((p.x() - t[0].x()) * square.x() + (p.z() - t[0].z()) * square.z()) / square.y();
+    return std::clamp(up, std::min({t[0].y(), t[1].y(), t[2].y()}), std::max({t[0].y(), t[1].y(), t[2].y()}));
+}
+
+Shared sharedGround(const V *over, const V *under) {
+    std::array<V, 12> points, kept;
+    int count = 3;
+    std::copy(over, over + 3, points.begin());
+    const V ab = under[1] - under[0], ac = under[2] - under[0];
+    const float turn = ab.x() * ac.z() - ab.z() * ac.x() < 0 ? -1 : 1;
+    for (int side = 0; side < 3 && count; ++side) {
+        const V &from = under[side], along = under[(side + 1) % 3] - from;
+        const auto in = [&](const V &p) { return turn * (along.x() * (p.z() - from.z()) - along.z() * (p.x() - from.x())); };
+        int left = 0;
+        for (int i = 0; i < count; ++i) {
+            const V &p = points[size_t(i)], &q = points[size_t((i + 1) % count)];
+            const float dp = in(p), dq = in(q);
+            if (dp >= 0)
+                kept[size_t(left++)] = p;
+            if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0))
+                kept[size_t(left++)] = p + (q - p) * (dp / (dp - dq));
+        }
+        points = kept;
+        count = left;
+    }
+    Shared shared;
+    if (count < 3)
+        return shared;
+    shared.width = widthOnGround(points.data(), count);
+    const V squareOver = cross(over[1] - over[0], over[2] - over[0]), squareUnder = cross(ab, ac);
+    for (int i = 0; i < count; ++i) {
+        const float ground = heightAt(under, squareUnder, points[size_t(i)]), gap = heightAt(over, squareOver, points[size_t(i)]) - ground;
+        if (gap < shared.least)
+            shared.lowest = V(points[size_t(i)].x(), ground, points[size_t(i)].z());
+        shared.middle += V(points[size_t(i)].x(), ground, points[size_t(i)].z()) / float(count);
+        shared.least = std::min(shared.least, gap);
+        shared.most = std::max(shared.most, gap);
+    }
+    // A hair towards the middle, off the edges of both.
+    shared.lowest += (shared.middle - shared.lowest) * 0.01f;
+    shared.amid = heightAt(over, squareOver, shared.middle) - shared.middle.y();
+    return shared;
+}
+
+// Goes through each triangle of the one's underside with each of the other's
+// upper side that shares ground with it. skip(box, box) says which boxes to
+// leave out, and each(a, b, shared) whether to go on.
+template <typename Skip, typename Each>
+void eachOver(const TriangleTree &over, const TriangleTree &under, float reach, const Skip &skip, const Each &each) {
+    std::vector<std::pair<int, int>> stack{{0, 0}};
+    while (!stack.empty()) {
+        const auto [i, j] = stack.back();
+        stack.pop_back();
+        const TriangleTree::Node &a = over.nodes()[size_t(i)], &b = under.nodes()[size_t(j)];
+        if (a.low.x() >= b.high.x() || a.high.x() <= b.low.x() || a.low.z() >= b.high.z() || a.high.z() <= b.low.z() || skip(a, b))
+            continue;
+        if (a.count && b.count) {
+            for (int s = a.first; s < a.first + a.count; ++s) {
+                if (over.looksDown(s) < 0.01f)
+                    continue;
+                for (int t = b.first; t < b.first + b.count; ++t) {
+                    if (under.looksUp(t) < leastSlope)
+                        continue;
+                    const V *one = over.triangle(s), *other = under.triangle(t);
+                    const Shared shared = sharedGround(one, other);
+                    // Two that stand flush side by side share a sliver, by rounding.
+                    if (shared.width <= 1e-5f || shared.width < std::min(reach, 0.2f * std::min(widthOnGround(one, 3), widthOnGround(other, 3))))
+                        continue;
+                    if (!each(s, t, shared))
+                        return;
+                }
+            }
+        } else if (b.count || (!a.count && (a.high - a.low).lengthSquared() >= (b.high - b.low).lengthSquared())) {
+            stack.push_back({a.next, j});
+            stack.push_back({i + 1, j});
+        } else {
+            stack.push_back({i, b.next});
+            stack.push_back({i, j + 1});
+        }
+    }
+}
+
+} // namespace
+
+bool carriedBy(const TriangleTree &one, const TriangleTree &other, float reach) {
+    reach *= 1.01f;
+    bool carried = false;
+    eachOver(one, other, reach, [&](const auto &a, const auto &b) { return boxesAway(a, b) > reach; }, [&](int s, int t, const Shared &shared) {
+        // Straight down they are farther apart than square to the slope.
+        const float slack = reach / std::max(leastSlope, std::min(one.looksDown(s), other.looksUp(t)));
+        V where;
+        carried = shared.least <= slack && shared.most >= -slack && trianglesAway(one.triangle(s), other.triangle(t), &where) <= reach;
+        return !carried;
+    });
+    return carried;
+}
+
+float fallOnto(const TriangleTree &mover, const TriangleTree &still, float reach, float most) {
+    float least = most;
+    eachOver(mover, still, reach, [&](const auto &a, const auto &b) { return a.low.y() - b.high.y() >= least || a.high.y() < b.low.y(); },
+             [&](int, int, const Shared &shared) {
+                 // What is nearer than that touches it, at a side too steep to land on.
+                 if (shared.least > reach)
+                     least = std::min(least, shared.least);
+                 return true;
+             });
+    return least < most ? least : inf;
+}
+
+float riseClear(const TriangleTree &mover, const TriangleTree &still, float reach, float most) {
+    // What comes out at the top again goes through it, as a peg does: it isn't
+    // sunk into that. A corner that leans has nothing of it straight above
+    // either, so what counts is whether any place about as deep is within it.
+    float within = 0, through = 0;
+    const auto known = [&](float deep) { return deep <= std::max(within, through - reach); };
+    eachOver(mover, still, 0, [&](const auto &a, const auto &b) { return known(b.high.y() - a.low.y()); }, [&](int, int, const Shared &shared) {
+        const float deep = -shared.least;
+        if (known(deep))
+            return true;
+        if (deep <= reach || !mover.closed() || mover.holds(shared.lowest) || (-shared.amid > deep - reach && mover.holds(shared.middle)))
+            within = deep;
+        else
+            through = std::max(through, deep);
+        return within < most;
+    });
+    return through > within + reach || within >= most ? inf : within;
 }

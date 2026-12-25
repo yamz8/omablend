@@ -2394,7 +2394,7 @@ private slots:
     void theModifiersSectionMakesARecipe() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1400);
+        w.window->resize(w.window->width(), 1600);
         const int cube = w.backend.add("cube", {0, 0.5f, 0});
         QTRY_VERIFY(w.item("addRecipe"));
         QTest::qWait(50);
@@ -2428,6 +2428,61 @@ private slots:
         w.key(Qt::Key_Z, Qt::ControlModifier);
         w.key(Qt::Key_Z, Qt::ControlModifier);
         QVERIFY(w.backend.get(cube).value("modifiers").toList().isEmpty());
+    }
+
+    void theBoardChangesARecipesNodes() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1100, 1400);
+        const int cube = w.backend.add("cube", {0, 0.5f, 0});
+        QCOMPARE(w.backend.addBuiltinRecipe(cube, "stairs"), 0);
+        QTRY_VERIFY(w.item("modifier0Nodes"));
+        QTest::qWait(50);
+        QVERIFY(!w.item("recipeBoard")->isVisible());
+        w.click(w.item("modifier0Nodes"));
+        QTRY_VERIFY(w.item("recipeBoard")->isVisible());
+        QCOMPARE(w.text("recipeBoardName"), QString("Stairs"));
+        const auto recipe = [&] { return w.backend.storedObjects().last().modifiers[0].recipe; };
+        const auto type = [&](const QString &field, const char *text) {
+            QTRY_VERIFY(w.item(field));
+            w.click(w.item(field));
+            w.key(Qt::Key_A, Qt::ControlModifier);
+            w.type(text);
+            w.key(Qt::Key_Return);
+        };
+        const int start = undoSteps(w.backend);
+        const QString result = recipe()->result;
+        // The arrows start at what it makes, and Delete there leaves what it was made of.
+        QTest::qWait(50);
+        w.key(Qt::Key_Left);
+        QTRY_VERIFY(w.item("recipeNodeName"));
+        QCOMPARE(w.text("recipeNodeName"), result);
+        type("recipeNodeName", "whole flight");
+        QCOMPARE(recipe()->result, QString("whole_flight"));
+        QCOMPARE(undoSteps(w.backend), start + 1);
+        // One put on it is what the recipe makes from then on.
+        const QVariantMap added = w.backend.changeRecipe(cube, 0, {{"do", "add"}, {"kind", "bevel"}, {"node", "whole_flight"}});
+        QCOMPARE(added.value("trouble").toString(), QString());
+        QCOMPARE(recipe()->result, QString("bevel"));
+        w.item("recipeBoard")->setProperty("chosen", "bevel");
+        QTest::qWait(100); // Its fields are laid out.
+        type("recipeField_width", "wide");
+        QVERIFY(w.text("recipeBoardTrouble").contains("wide"));
+        QCOMPARE(undoSteps(w.backend), start + 2);
+        // Counting took the node away for a moment, and so its choosing.
+        w.item("recipeBoard")->setProperty("chosen", "bevel");
+        type("recipeField_width", "0.01");
+        QCOMPARE(w.text("recipeBoardTrouble"), QString());
+        QCOMPARE(recipe()->node("bevel")->written.value("width").toDouble(), 0.01);
+        QCOMPARE(undoSteps(w.backend), start + 3);
+        w.item("recipeBoard")->setProperty("chosen", "bevel");
+        w.key(Qt::Key_Delete);
+        QCOMPARE(recipe()->result, QString("whole_flight"));
+        // Escape closes it, and the viewport has the keyboard.
+        w.key(Qt::Key_Escape);
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.item("recipeBoard")->isVisible());
+        QVERIFY(w.item("viewport")->hasActiveFocus());
     }
 
     void aFieldTakesAFormula() {
@@ -2712,6 +2767,8 @@ private slots:
         QCOMPARE(w.backend.renderBackground(), QColor("#112233"));
         w.click(w.item("transparentSwitch"));
         QVERIFY(w.backend.renderTransparent());
+        w.edit("shutterField", "0.5");
+        QCOMPARE(w.backend.shutter(), 0.5);
         QVERIFY(w.text("activeCameraLabel").contains("this camera"));
         QVERIFY(w.clean());
     }

@@ -186,7 +186,7 @@ QJsonArray tracksJson(const QVector<Track> &tracks) {
         for (qsizetype i = 0; i < std::max(qsizetype(1), track.keys.size() - 1); ++i)
             if (const QString ease = easeName(track.keys[i].ease); !eases.contains(ease))
                 eases << ease;
-        list << QJsonObject{{"channel", channelName(track.channel)},
+        list << QJsonObject{{"channel", keyedName(track.of())},
                             {"keys", int(track.keys.size())},
                             {"first", track.keys.first().frame},
                             {"last", track.keys.last().frame},

@@ -60,6 +60,9 @@ It does:
   what is behind it. They need no GPU and no display. Sheen and light under
   the surface show only here and in the traced view: the material preview has
   neither, though it does have the clear coat.
+- Motion blur in traced renders: what moves, turns, grows, follows a path or a
+  parent, and the camera itself, smeared over as much of a frame as the scene's
+  shutter is open. The traced view shows stills.
 - A traced view in the window, which clears up while nothing changes: soft at
   first, readable in a second or two, and as a traced render after minutes. It
   runs at the lowest priority on at most four threads, and not while you drag.
@@ -201,6 +204,10 @@ copy at once.
   another object, such as the curve a fence runs along: select that one too
   and press its button. `omablend recipe` lists those there are, and
   `omablend recipe --nodes` what to write your own from.
+  "Nodes" on its card, or `N`, opens the board: each node and what it is made of, laid
+  out by itself. Choose one with the arrows or a click to change its fields,
+  `A` adds one, `Delete` takes one away and `Escape` closes the board. The
+  shape in the viewport follows each change.
 
 The switch on a card turns a modifier off and on; Apply bakes it, with any
 before it, into the mesh; Remove drops it. Each is a step to undo. Arrays
@@ -217,6 +224,7 @@ the ones it belongs to, which the panel lists and changes under Numbers: write
 `width = 2.1` to add one. Change it, and everything made from it follows. A
 field with a formula shows what it comes to in the accent colour, and the
 formula itself while you edit it; a plain number typed takes its place.
+A number has a ◆ too: animate a curtain's `open`, and the whole curtain draws.
 
 With a curve selected along with an object, "Follow the curve" puts the object
 on it. "Along it" says how far, and has a ◆ to animate it. With more objects

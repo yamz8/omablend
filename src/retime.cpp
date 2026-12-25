@@ -42,7 +42,7 @@ private:
     };
 
     bool fail(RetimeProblem::Kind kind, const QVector<int> &frames) {
-        *m_problem = {kind, m_object, m_track.channel, frames};
+        *m_problem = {kind, m_object, m_track.of(), frames};
         return false;
     }
     int landing(int frame) const { return int(std::lround(m_how.moved(frame))); }
@@ -119,7 +119,7 @@ void TrackRetimer::noteLonger(qsizetype first, qsizetype end) {
         // What stands still does so for as long as it is let.
         if (part(i) == part(i + 1) || a.value == b.value || a.ease == Ease::Constant)
             continue;
-        const RetimeNote note{m_object, m_track.channel, a.frame, b.frame, landing(a.frame), landing(b.frame)};
+        const RetimeNote note{m_object, m_track.of(), a.frame, b.frame, landing(a.frame), landing(b.frame)};
         if (note.newLast - note.newFirst != b.frame - a.frame)
             m_report->longer << note;
     }
@@ -140,7 +140,7 @@ bool TrackRetimer::hold(QVector<Placed> *staying, QVector<Placed> *moving) {
         // With a key on every frame it was going on, not come to an end.
         const bool under = before.frame == from - 1 && moving->size() > 1 && (*moving)[1].was == from + 1
                         && (*moving)[1].key.value != next.key.value;
-        m_report->held << RetimeHeld{m_object, m_track.channel, from, from + shift, under};
+        m_report->held << RetimeHeld{m_object, m_track.of(), from, from + shift, under};
         return true;
     }
     if (!m_how.hold)
@@ -158,7 +158,7 @@ bool TrackRetimer::hold(QVector<Placed> *staying, QVector<Placed> *moving) {
         for (int frame = from + 1; frame < next.was; ++frame)
             rest << Placed{Key{frame + shift, valueWas(frame), Ease::Linear}, frame};
     *moving = rest + *moving;
-    m_report->held << RetimeHeld{m_object, m_track.channel, from, from + shift, true};
+    m_report->held << RetimeHeld{m_object, m_track.of(), from, from + shift, true};
     return true;
 }
 
@@ -208,18 +208,19 @@ bool TrackRetimer::run(Track *result, bool *touched) {
         std::sort(inTheWay.begin(), inTheWay.end());
         if (!m_how.replace)
             return fail(RetimeProblem::Collision, inTheWay);
-        m_report->replaced << RetimeLost{m_object, m_track.channel, inTheWay};
+        m_report->replaced << RetimeLost{m_object, m_track.of(), inTheWay};
     }
     const bool putsIn = !m_how.stretch && m_how.to < 0 && m_how.shift > 0;
     if (!(putsIn && hold(&before, &about)) && inTheWay.isEmpty())
         noteLonger(first, end);
     if (m_recordedBefore)
-        m_report->recorded << RetimeRecorded{m_object, m_track.channel, m_recordedBefore, m_recordedAfter};
+        m_report->recorded << RetimeRecorded{m_object, m_track.of(), m_recordedBefore, m_recordedAfter};
 
     const QVector<Placed> all = before + about + after;
     if (all.size() > maxKeysPerTrack)
         return fail(RetimeProblem::TooMany, {int(all.size())});
     result->channel = m_track.channel;
+    result->number = m_track.number;
     result->keys.clear();
     for (const Placed &one : all) {
         if (one.key.frame < Timing::minFrame || one.key.frame > Timing::maxFrame)
