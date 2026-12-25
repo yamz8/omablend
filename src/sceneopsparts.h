@@ -298,6 +298,7 @@ QString setUndone(const SceneObject &object, const QVector3D &asked);
 // The number and drive operations, and follow.
 bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 

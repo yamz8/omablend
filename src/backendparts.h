@@ -74,6 +74,15 @@ enum class Turns {
 // rest pose (see Backend::setTransform()), and only rest moves carry
 // descendants (see carryDescendants()).
 QVector<SceneObject> placeObjects(const QVector<SceneObject> &start, const QVector<ObjectPlacement> &placements,
-                                  int frame, Turns turns);
+                                  int frame, Turns turns, const QSet<int> &posed = {});
+
+// The bones that skins follow, and what limbs reach for: moved by hand with no keys
+// on them they are posed, by a key at the frame. In their rest pose the mesh would
+// stay as it is, and the bone only leave it.
+QSet<int> posedObjects(const QVector<SceneObject> &objects);
+// Placements by hand, with that of a foot or a hand that reaches for a target given
+// to the target, which it then follows: moved itself it would stay where it is.
+QVector<ObjectPlacement> reachingPlacements(const QVector<SceneObject> &stored, const QVector<SceneObject> &shown,
+                                            const QVector<ObjectPlacement> &placements);
 
 } // namespace backendparts

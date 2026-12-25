@@ -564,6 +564,10 @@ public:
     // and a turn keyed from a drag is put within half a turn of the track's
     // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
+    // The same by a person's hand, as a drag is: a bone that a skin follows is
+    // posed by a key even where it has none yet, and a foot that reaches for a
+    // target takes the target with it.
+    Q_INVOKABLE void typeTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The same for a turn that was worked out, to look at something or to match
     // a view: a key takes the angles for it that turn the least from the keys on
     // either side, where setTransform() keys what was typed.

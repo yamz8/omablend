@@ -47,7 +47,7 @@ void Backend::settleRigs() {
             climbed << up;
             ids << up;
         }
-        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind})
+        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole})
             if (const int other = key.isEmpty() ? -1 : index.withKey(key); other >= 0)
                 ids << other;
         if (object.rig.acts())
@@ -840,10 +840,7 @@ bool Backend::combineSelected(const QString &how) {
     const QVector<Snapshot> undone = m_undo;
     // What its modifiers make is in the result already.
     if (!modifiersCanStay(object, kind)) {
-        int last = int(object.modifiers.size()) - 1;
-        while (!object.modifiers[last].enabled)
-            --last;
-        if (!applyModifier(object.id, last)) {
+        if (!applyModifier(object.id, lastToBake(object))) {
             const QVector<ModifierTrouble> troubles = modifierTroubles(object);
             const auto trouble = std::find_if(troubles.cbegin(), troubles.cend(), [](ModifierTrouble one) { return one != ModifierTrouble::None && one != ModifierTrouble::Short; });
             const int with = trouble == troubles.cend() ? -1 : rowOf(withKey(object.modifiers[int(trouble - troubles.cbegin())].with));

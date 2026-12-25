@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QMatrix4x4>
 #include <QQuaternion>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QtEndian>
 #include <cmath>
@@ -15,12 +16,14 @@
 #include "bones.h"
 #include "describe.h"
 #include "gltfexport.h"
+#include "gltfimport.h"
 #include "gltfstage.h"
 #include "leftout.h"
 #include "lights.h"
 #include "materialparts.h"
 #include "look.h"
 #include "picking.h"
+#include "reach.h"
 #include "scenefile.h"
 #include "scenemerge.h"
 #include "sceneops.h"
@@ -551,6 +554,335 @@ private slots:
         QString error;
         apply(backend, qPrintable("[" + op + "]"), &error);
         QVERIFY2(error.contains(said), qPrintable(error));
+    }
+
+    // Every bone keeps its length and the end comes to the place, where it can.
+    void bendsLimbs_data() {
+        QTest::addColumn<QVector<QVector3D>>("joints");
+        QTest::addColumn<QVector3D>("goal");
+        const QVector<QVector3D> leg{{0, 1, 0}, {0, 0.55f, 0.02f}, {0, 0.1f, 0}}, straight{{0, 1, 0}, {0, 0.55f, 0}, {0, 0.1f, 0}},
+            tail{{0, 0, 0}, {0.3f, 0, 0}, {0.6f, 0.05f, 0}, {0.8f, 0.05f, 0.1f}, {1, 0, 0.1f}, {1.1f, 0, 0}}, hock{{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {3, 0.2f, 0}},
+            rope{{0, 0, 0}, {0, -1, 0}, {0, -2, 0}, {0, -3, 0}, {0, -4, 0}};
+        QTest::newRow("leg up") << leg << QVector3D(0, 0.5f, 0.2f);
+        QTest::newRow("leg behind") << leg << QVector3D(0.1f, 0.3f, -0.4f);
+        QTest::newRow("leg overhead") << leg << QVector3D(0, 1.8f, 0);
+        QTest::newRow("straight leg") << straight << QVector3D(0, 0.4f, 0);
+        QTest::newRow("tail in") << tail << QVector3D(0.2f, 0.1f, 0);
+        QTest::newRow("tail about") << tail << QVector3D(-0.5f, 0.5f, 0.3f);
+        QTest::newRow("one bend") << hock << QVector3D(0.3f, 0, 0.1f);
+        QTest::newRow("rope") << rope << QVector3D(0, -1.5f, 0);
+        QTest::newRow("rope aside") << rope << QVector3D(2, 1, -1);
+    }
+    void bendsLimbs() {
+        QFETCH(QVector<QVector3D>, joints);
+        QFETCH(QVector3D, goal);
+        QVector<QVector3D> now = joints;
+        double longer = 0;
+        const QVector<QQuaternion> turns = reachTurns(&now, goal, {0, 0, 1}, false, &longer);
+        QCOMPARE(longer, 1.0);
+        QVERIFY2(near(now.last(), goal, 1e-3f), qPrintable(QString::number((now.last() - goal).length())));
+        QCOMPARE(now.first(), joints.first());
+        for (int i = 0; i < turns.size(); ++i)
+            QVERIFY(near(turns[i].rotatedVector(joints[i + 1] - joints[i]), now[i + 1] - now[i], 1e-4f));
+        // A little further on, it is a little different: nothing jumps.
+        QVector<QVector3D> next = joints;
+        reachTurns(&next, goal + QVector3D(0.002f, 0.001f, 0), {0, 0, 1}, false, &longer);
+        for (int i = 0; i < now.size(); ++i)
+            QVERIFY2(near(now[i], next[i], 0.03f), qPrintable(QString("%1: %2").arg(i).arg((now[i] - next[i]).length())));
+        // What is there already stays, to the last digit.
+        QVector<QVector3D> still = joints;
+        for (const QQuaternion &turn : reachTurns(&still, joints.last(), {0, 0, 1}, false, &longer))
+            QVERIFY(turn.isIdentity());
+        // Too far off, it is held out straight, or grows.
+        const QVector3D far = joints.first() + QVector3D(3, 8, -5);
+        QVector<QVector3D> out = joints, grown = joints;
+        reachTurns(&out, far, {0, 0, 1}, false, &longer);
+        double length = 0;
+        for (int i = 0; i + 1 < joints.size(); ++i)
+            length += (joints[i + 1] - joints[i]).length();
+        QVERIFY(near(out.last(), out.first() + (far - out.first()).normalized() * float(length), 2e-3f));
+        reachTurns(&grown, far, {0, 0, 1}, true, &longer);
+        QVERIFY(near(grown.last(), far, 1e-2f) && longer > 1);
+    }
+
+    // The target stands well off the foot: at rest nothing moves, and then the foot
+    // does what the target does.
+    void reachesForItsTarget() {
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'skeleton', 'parent': 'Shin.L', 'bones': [{'name': 'Foot.L', 'head': [0.1, 0.1, 0], 'tail': [0.1, 0, 0.15]},"
+                       "{'name': 'Toe.L', 'parent': 'Foot.L', 'tail': [0.1, 0, 0.22]}]},"
+                       "{'op': 'skeleton', 'bones': [{'name': 'Aim', 'head': [0.7, 0, 0.3], 'tail': [0.7, 0, 0.5]}, {'name': 'Knee', 'head': [0.4, 0.5, 1], 'tail': [0.4, 0.6, 1]}]},"
+                       "{'op': 'add', 'kind': 'cube', 'name': 'Pad', 'position': [0.1, 0.5, 0.1], 'scale': 0.1, 'parent': 'Shin.L'},"
+                       "{'op': 'reach', 'object': 'Foot.L', 'target': 'Aim', 'pole': 'Knee', 'turn': true},"
+                       "{'op': 'key', 'object': 'Hips', 'channel': 'position', 'frame': 1, 'value': [0, 1, 0]}, {'op': 'key', 'object': 'Hips', 'channel': 'position', 'frame': 11, 'value': [0, 0.8, 0.1]},"
+                       "{'op': 'pose', 'frame': 11, 'bones': {'Aim': {'turn': [0, 0, 0], 'move': [0, 0, 0]}}},"
+                       "{'op': 'pose', 'frame': 21, 'bones': {'Aim': {'turn': [30, 0, 0], 'move': [0, 0.2, 0.2]}}}]");
+        const QVector<SceneObject> rest = backend.storedObjects(), one = shownScene(rest, 1), low = shownScene(rest, 11), up = shownScene(rest, 21);
+        for (int row = 0; row < rest.size(); ++row) {
+            QCOMPARE(one[row].position, rest[row].position);
+            QCOMPARE(one[row].rotation, rest[row].rotation);
+        }
+        // The hips sink and the foot stays, flat; the knee goes out to the front.
+        QCOMPARE(named(low, "Foot.L").position, named(rest, "Foot.L").position);
+        QCOMPARE(named(low, "Foot.L").rotation, named(rest, "Foot.L").rotation);
+        QVERIFY(near(tailOf(named(low, "Shin.L")), named(low, "Foot.L").position, 1e-3f));
+        QVERIFY(near(tailOf(named(low, "Thigh.L")), named(low, "Shin.L").position, 1e-3f));
+        QVERIFY(named(low, "Shin.L").position.z() > 0.2f);
+        QCOMPARE(named(low, "Shin.L").scale, QVector3D(1, 1, 1));
+        // What hangs on the shin, and comes before the foot in the list or after it, goes with the bent one.
+        const QVector3D pad = objectTransform(named(rest, "Shin.L")).inverted().map(named(rest, "Pad").position);
+        QVERIFY(near(objectTransform(named(low, "Shin.L")).map(pad), named(low, "Pad").position, 1e-3f));
+        QVERIFY(near(tailOf(named(low, "Foot.L")), named(low, "Toe.L").position, 1e-4f));
+        // Up with the target, and turned about it as a child would be.
+        const SceneObject child = carried(named(rest, "Foot.L"), named(rest, "Aim"), named(up, "Aim"));
+        QVERIFY(near(named(up, "Foot.L").position, child.position, 1e-4f));
+        QVERIFY(near(named(up, "Foot.L").rotation, child.rotation, 1e-2f));
+        // All of it is known to move, for what only draws those that do.
+        const QVector<bool> moving = animatedRows(rest);
+        for (int row = 0; row < rest.size(); ++row)
+            QCOMPARE(moving[row], !QStringList({"Knee"}).contains(rest[row].name));
+        QVERIFY(rigTroubles(rest, 0).isEmpty());
+    }
+
+    // With the hips still, a target or a pole that moves is enough to move the limb.
+    void movesWithTheTargetAlone() {
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'skeleton', 'parent': 'Shin.L', 'bones': [{'name': 'Foot.L', 'head': [0.1, 0.1, 0], 'tail': [0.1, 0, 0.15]}]}, {'op': 'skeleton', 'bones': [{'name': 'Knee', 'head': [0.1, 0.5, 1], 'tail': [0.1, 0.6, 1]},"
+                       "{'name': 'Aim', 'head': [0.1, 0.1, 0], 'tail': [0.1, 0.1, 0.1]}]}, {'op': 'reach', 'object': 'Foot.L', 'target': 'Aim', 'pole': 'Knee'},"
+                       "{'op': 'key', 'object': 'Knee', 'channel': 'position', 'frame': 1, 'value': [0.1, 0.5, 1]}, {'op': 'key', 'object': 'Knee', 'channel': 'position', 'frame': 11, 'value': [1.1, 0.5, 0]}]");
+        const QVector<SceneObject> rest = backend.storedObjects(), aside = shownScene(rest, 11);
+        const QVector<bool> moving = animatedRows(rest);
+        for (const char *name : {"Hips", "Thigh.L", "Shin.L", "Foot.L"})
+            QCOMPARE(moving[&named(rest, name) - rest.constData()], qstrcmp(name, "Hips") != 0);
+        // The knee has gone from the front to the side, and no further out than it was.
+        const QVector3D knee = named(aside, "Shin.L").position, was = named(rest, "Shin.L").position;
+        QVERIFY2(near(knee, {0.1f + was.z(), was.y(), 0}, 1e-3f), qPrintable(QString("%1 %2 %3").arg(knee.x()).arg(knee.y()).arg(knee.z())));
+        QVERIFY(near(named(aside, "Foot.L").position, named(rest, "Foot.L").position));
+        // Without a turn of its own, the end goes about with the limb.
+        QVERIFY(!near(named(aside, "Foot.L").rotation, named(rest, "Foot.L").rotation, 1));
+    }
+
+    void keepsReaches() {
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'skeleton', 'bones': [{'name': 'Aim', 'head': [0.1, 0, 0], 'tail': [0.1, 0, 0.1]}, {'name': 'Pole', 'head': [0.1, 0.5, 1], 'tail': [0.1, 0.5, 1.1]}]}]");
+        const QJsonArray said = apply(backend, "[{'op': 'reach', 'object': 'Shin.L', 'target': 'Aim', 'bones': 1, 'pole': 'Pole', 'stretch': true, 'turn': true}]");
+        QVERIFY(!said.isEmpty());
+        const RigReach reach = named(backend, "Shin.L").rig.reach;
+        QCOMPARE(reach.target, named(backend, "Aim").key);
+        QVERIFY(reach.stretch && reach.turn && reach.bones == 1 && !reach.pole.isEmpty());
+        // The file.
+        QVector<SceneObject> read;
+        SceneError wrong;
+        QVERIFY(sceneFromJson(sceneToJson(backend.storedObjects()), &read, &wrong));
+        QVERIFY(named(read, "Shin.L").rig.reach == reach);
+        // describe.
+        const QJsonObject described = describeScene(backend.storedObjects(), Timing(), 1, "x");
+        bool found = false;
+        for (const QJsonValue &value : described["objects"].toArray())
+            if (value.toObject()["name"] == "Shin.L")
+                found = value.toObject()["reach"].toObject()["target"].toObject()["name"] == "Aim";
+        QVERIFY(found);
+        // Copied with its target, the copy reaches for the copy.
+        apply(backend, "[{'op': 'duplicate', 'objects': ['Hips', 'Thigh.L', 'Shin.L', 'Aim', 'Pole'], 'offset': [2, 0, 0]}]");
+        const SceneObject copy = named(backend, "Shin.L 2");
+        QCOMPARE(copy.rig.reach.target, named(backend, "Aim 2").key);
+        QCOMPARE(copy.rig.reach.pole, named(backend, "Pole 2").key);
+        // Without the pole it goes on, and without the target it stops.
+        apply(backend, "[{'op': 'remove', 'object': 'Pole'}]");
+        QVERIFY(named(backend, "Shin.L").rig.reach.isSet() && named(backend, "Shin.L").rig.reach.pole.isEmpty());
+        apply(backend, "[{'op': 'remove', 'object': 'Aim'}, {'op': 'reach', 'object': 'Shin.L 2', 'target': null}]");
+        QVERIFY(!named(backend, "Shin.L").rig.reach.isSet() && !named(backend, "Shin.L 2").rig.reach.isSet());
+    }
+
+    void refusesReachesThatCannotBe_data() {
+        QTest::addColumn<QString>("op");
+        QTest::addColumn<QString>("said");
+        QTest::newRow("no bone") << "'object': 'Box', 'target': 'Aim'" << "is no bone";
+        QTest::newRow("no target") << "'object': 'Shin.L', 'bones': 1" << "give target";
+        QTest::newRow("nothing") << "'object': 'Shin.L'" << "changes nothing";
+        QTest::newRow("too many") << "'object': 'Shin.L', 'target': 'Aim', 'bones': 3" << "only 2 above";
+        QTest::newRow("itself") << "'object': 'Shin.L', 'target': 'Shin.L'" << "lead back to itself";
+        QTest::newRow("its child") << "'object': 'Shin.L', 'target': 'Box'" << "lead back to itself";
+        QTest::newRow("its pole") << "'object': 'Shin.L', 'target': 'Aim', 'pole': 'Thigh.L'" << "lead back to itself";
+        QTest::newRow("one another") << "'object': 'Shin.R', 'target': 'Shin.L', 'bones': 1" << "wait for each other";
+        QTest::newRow("bent already") << "'object': 'Other', 'target': 'Aim', 'bones': 1" << "bent by another";
+    }
+    void refusesReachesThatCannotBe() {
+        QFETCH(QString, op);
+        QFETCH(QString, said);
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'skeleton', 'bones': [{'name': 'Aim', 'head': [0.1, 0, 0], 'tail': [0.1, 0, 0.1]}]}, {'op': 'skeleton', 'parent': 'Thigh.R', 'bones': [{'name': 'Other', 'head': [0, 0, 0], 'tail': [0, 0, 1]}]},"
+                       "{'op': 'add', 'kind': 'cube', 'name': 'Box', 'parent': 'Shin.L'}]");
+        if (op.contains("Shin.R"))
+            apply(backend, "[{'op': 'reach', 'object': 'Shin.L', 'target': 'Shin.R', 'bones': 1}]");
+        if (op.contains("Other"))
+            apply(backend, "[{'op': 'reach', 'object': 'Shin.R', 'target': 'Aim', 'bones': 1}]");
+        QString error;
+        apply(backend, qPrintable("[{'op': 'reach', " + op + "}]"), &error);
+        QVERIFY2(error.contains(said), qPrintable(error));
+    }
+
+    // A figure whose target is afterwards hung on its own foot stays as it is, and says why.
+    void survivesAReachThatLeadsBack() {
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'skeleton', 'bones': [{'name': 'Aim', 'head': [0.1, 0, 0], 'tail': [0.1, 0, 0.1]}]}, {'op': 'reach', 'object': 'Shin.L', 'target': 'Aim', 'bones': 1},"
+                       "{'op': 'key', 'object': 'Hips', 'channel': 'position', 'frame': 11, 'value': [0, 2, 0]}]");
+        apply(backend, "[{'op': 'parent', 'object': 'Aim', 'parent': 'Shin.L'}]");
+        const QVector<SceneObject> all = backend.storedObjects();
+        const int row = &named(all, "Shin.L") - all.constData();
+        QVERIFY(rigTroubles(all, row).join(' ').contains("goes where it goes"));
+        shownScene(all, 5);
+    }
+
+    // Half a character and its mirror, joined with something: the mirror is baked and
+    // the skin stays, each side still held by its own bone.
+    void joinsAMirroredCharacter() {
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Unused', 'position': [9, 0, 0]}, {'op': 'add', 'kind': 'mesh', 'name': 'Leg', 'mesh': {'vertices': [[0.05, 0.1, -0.05], [0.15, 0.1, -0.05], [0.15, 0.1, 0.05], [0.05, 0.1, 0.05],"
+                       "[0.05, 1, -0.05], [0.15, 1, -0.05], [0.15, 1, 0.05], [0.05, 1, 0.05]], 'faces': [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]}},"
+                       "{'op': 'modifier', 'object': 'Leg', 'type': 'mirror'}, {'op': 'skin', 'object': 'Leg', 'root': 'Hips'},"
+                       "{'op': 'add', 'kind': 'cube', 'name': 'Strap', 'position': [0.1, 0.5, 0], 'scale': [0.2, 0.05, 0.2]}]");
+        const QJsonArray said = apply(backend, "[{'op': 'boolean', 'object': 'Leg', 'with': ['Strap'], 'how': 'union'}]");
+        QCOMPARE(said.first().toObject()["modifiersApplied"].toArray(), QJsonArray{"mirror"});
+        const SceneObject leg = named(backend, "Leg");
+        QCOMPARE(leg.modifiers.size(), 1);
+        QVERIFY(leg.modifiers[0].type == Modifier::Skin && leg.modifiers[0].bones.size() >= 4);
+        apply(backend, "[{'op': 'pose', 'frame': 1, 'bones': {'Thigh.R': [80, 0, 0], 'Shin.R': [0, 0, 0]}}]");
+        const PolyMesh bent = evaluatedMesh(named(shownScene(backend.storedObjects(), 1), "Leg"));
+        float left = 0, right = 0;
+        for (const QVector3D &point : bent.vertices)
+            (point.x() > 0 ? left : right) = std::max(point.x() > 0 ? left : right, point.z());
+        QVERIFY2(left < 0.2f && right > 0.6f, qPrintable(QString("%1 %2").arg(left).arg(right)));
+    }
+
+    // In the window, a bone dragged with no keys on it bends the mesh there and then: it gets a
+    // key at the frame shown. With the skin off it is moved in the mesh, as before.
+    void posesABoneDragged() {
+        Backend backend;
+        apply(backend, arm);
+        const int lower = named(backend, "Lower").id;
+        const SceneObject rest = named(backend, "Lower");
+        const QVector3D bent = turnedBy(QQuaternion::fromAxisAndAngle(1, 0, 0, 90), rest.rotation);
+        const auto furthest = [&] {
+            float most = 0;
+            for (const QVector3D &point : evaluatedMesh(named(backend.objects(), "Arm")).vertices)
+                most = std::max(most, point.z());
+            return most;
+        };
+        const float before = furthest();
+        backend.setCurrentFrame(5);
+        backend.previewTransform(lower, rest.position, bent, rest.scale);
+        QVERIFY(furthest() > before + 1); // While it is dragged,
+        backend.commitTransforms();
+        QVERIFY(furthest() > before + 1); // and when it is let go.
+        QCOMPARE(named(backend, "Lower").rotation, rest.rotation);
+        QCOMPARE(named(backend, "Lower").tracks.size(), 1);
+        QCOMPARE(named(backend, "Lower").tracks[0].keys.size(), 1);
+        QCOMPARE(named(backend, "Lower").tracks[0].keys[0].frame, 5);
+        backend.undo();
+        QVERIFY(named(backend, "Lower").tracks.isEmpty());
+        QCOMPARE(furthest(), before);
+        // Typed, the same; and cancelled, nothing.
+        backend.previewTransform(lower, rest.position, bent, rest.scale);
+        backend.cancelTransforms();
+        QVERIFY(named(backend, "Lower").tracks.isEmpty() && furthest() == before);
+        backend.typeTransform(lower, rest.position, bent, rest.scale);
+        QVERIFY(furthest() > before + 1);
+        backend.undo();
+        backend.setModifierEnabled(named(backend, "Arm").id, 0, false);
+        backend.previewTransform(lower, rest.position, bent, rest.scale);
+        backend.commitTransforms();
+        QVERIFY(named(backend, "Lower").tracks.isEmpty());
+        QVERIFY(near(named(backend, "Lower").rotation, bent));
+    }
+
+    // A foot that reaches takes its target along, so it goes where it is dragged.
+    void dragsAReachingFoot() {
+        Backend backend;
+        apply(backend, legs);
+        apply(backend, "[{'op': 'skeleton', 'parent': 'Shin.L', 'bones': [{'name': 'Foot.L', 'head': [0.1, 0.1, 0], 'tail': [0.1, 0, 0.15]}]},"
+                       "{'op': 'skeleton', 'bones': [{'name': 'Aim', 'head': [0.1, 0, 0.1], 'tail': [0.1, 0, 0.3]}]}, {'op': 'reach', 'object': 'Foot.L', 'target': 'Aim', 'turn': true}]");
+        const SceneObject foot = named(backend, "Foot.L");
+        const QVector3D to(0.15f, 0.3f, 0.2f);
+        for (int step = 1; step <= 3; ++step) // Each preview from where the drag began.
+            backend.previewTransform(foot.id, foot.position + (to - foot.position) * (step / 3.0f), foot.rotation, foot.scale);
+        QVERIFY(near(named(backend.objects(), "Foot.L").position, to));
+        backend.commitTransforms();
+        QVERIFY(near(named(backend.objects(), "Foot.L").position, to));
+        QVERIFY(near(named(backend.objects(), "Shin.L").scale, {1, 1, 1}));
+        QVERIFY(named(backend, "Foot.L").tracks.isEmpty());
+        QCOMPARE(named(backend, "Aim").tracks.size(), 1);
+        backend.undo();
+        QVERIFY(near(named(backend.objects(), "Foot.L").position, foot.position));
+    }
+
+    // Written as glTF and read back, a figure has its bones, and bends as it did.
+    void readsSkinsFromGltf() {
+        QTemporaryDir folder;
+        Backend backend;
+        apply(backend, arm);
+        apply(backend, "[{'op': 'set', 'object': 'Upper', 'rotation': [10, 20, 0]}, {'op': 'skeleton', 'parent': 'Lower', 'bones': [{'name': 'Tip', 'head': [0.4, 2.2, 0], 'tail': [0.4, 2.2, 0.4]}]},"
+                       "{'op': 'skin', 'object': 'Arm', 'root': 'Upper'}]");
+        const QString path = folder.filePath("arm.glb");
+        const auto write = [&](const QByteArray &bytes) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(bytes);
+        };
+        const auto parentOf = [](const Backend &one, const SceneObject &child) {
+            for (const SceneObject &object : one.storedObjects())
+                if (object.id == child.parent)
+                    return object.name;
+            return QString();
+        };
+        const QByteArray glb = sceneGlbBytes(backend.storedObjects(), {}, nullptr, 1.5f, nullptr);
+        for (const bool ours : {true, false}) {
+            // Another program's file says nothing of how long a bone is.
+            write(ours ? glb : QByteArray(glb).replace("\"length\"", "\"lengqh\""));
+            ObjImport read;
+            SceneError wrong;
+            QStringList left;
+            QVERIFY(readGltf(path, &read, &wrong, &left));
+            QVERIFY2(left.isEmpty(), qPrintable(left.join(' ')));
+            Backend back;
+            back.addObjects(read.objects);
+            for (const char *name : {"Upper", "Lower", "Tip"}) {
+                const SceneObject was = named(backend, name), now = named(back, name);
+                QVERIFY(now.isBone());
+                QVERIFY(near(was.position, now.position));
+                if (ours) {
+                    QVERIFY(near(tailOf(was), tailOf(now)));
+                    QVERIFY(near(objectTransform(was).mapVector({0, 0, 1}), objectTransform(now).mapVector({0, 0, 1}), 1e-3f));
+                }
+                QCOMPARE(parentOf(back, now), parentOf(backend, was));
+            }
+            if (!ours) // It ends where the next begins.
+                QVERIFY(std::abs(named(back, "Lower").length - (named(backend, "Tip").position - named(backend, "Lower").position).length()) < 1e-3f);
+            const SceneObject skinned = named(back, "Arm");
+            QCOMPARE(skinned.modifiers.size(), 1);
+            QCOMPARE(skinned.modifiers[0].bones.size(), named(backend, "Arm").modifiers[0].bones.size());
+            // The same turn, about the scene's own X, bends both alike.
+            const auto bent = [](Backend &one) {
+                const SceneObject lower = named(one, "Lower");
+                one.typeTransform(lower.id, lower.position, turnedBy(QQuaternion::fromAxisAndAngle(1, 0, 0, 70), lower.rotation), lower.scale);
+                const SceneObject shown = named(one.objects(), "Arm");
+                QVector<QVector3D> points;
+                for (const QVector3D &point : evaluatedMesh(shown).vertices)
+                    points << objectTransform(shown).map(point);
+                one.undo();
+                return points;
+            };
+            const QVector<QVector3D> here = bent(backend), there = bent(back);
+            QCOMPARE(there.size(), here.size());
+            for (const QVector3D &point : here)
+                QVERIFY(std::any_of(there.cbegin(), there.cend(), [&](const QVector3D &other) { return near(point, other, 1e-3f); }));
+        }
     }
 
     // An OBJ has neither the bones nor the bend, and says so, but not that the

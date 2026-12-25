@@ -192,6 +192,14 @@ void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &t
             follow.insert("turn", typedVec(rig.follow.turn));
         entry->insert("follow", follow);
     }
+    if (rig.reach.isSet()) {
+        const int target = rowWith(stored, rig.reach.target), pole = rowWith(stored, rig.reach.pole);
+        QJsonObject reach{{"target", target < 0 ? QJsonValue() : QJsonValue(ref(stored, target))}, {"bones", rig.reach.bones},
+                          {"stretch", rig.reach.stretch}, {"turn", rig.reach.turn}};
+        if (pole >= 0)
+            reach.insert("pole", ref(stored, pole));
+        entry->insert("reach", reach);
+    }
     if (!troubles.isEmpty())
         entry->insert("trouble", QJsonArray::fromStringList(troubles));
 }

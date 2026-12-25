@@ -117,6 +117,7 @@
   "Discard": "Discard",
   "Drag": "Drag",
   "Drag points and handles · Ctrl+click adds a point · E extend · W split · V corner · C close · Tab done": "Drag points and handles · Ctrl+click adds a point · E extend · W split · V corner · C close · Tab done",
+  "Dragging a bone bends the mesh and sets a key. Turn the skin off to move a bone in the mesh.": "Dragging a bone bends the mesh and sets a key. Turn the skin off to move a bone in the mesh.",
   "Duplicate the selection": "Duplicate the selection",
   "Edges": "Edges",
   "Edit mode": "Edit mode",
