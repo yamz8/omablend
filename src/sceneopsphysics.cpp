@@ -603,8 +603,8 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     int keys = 0;
     QJsonArray unmoved;
     for (int i = 0; i < movers.size(); ++i) {
-        // A five hundredth of its size, on its surface as at its middle.
-        const double near = 0.002 * sizes[i];
+        // Three thousandths of its size, on its surface as at its middle.
+        const double near = 0.003 * sizes[i];
         const Track place = thinned(Channel::Position, from, places[i], [&](const QVector3D &value, int f) { return double((value - places[i][f]).length()) / near; });
         const Track turn = thinned(Channel::Rotation, from, turns[i], [&](const QVector3D &value, int f) {
             const QQuaternion d = turnOf(value).inverted() * exact[i][f];

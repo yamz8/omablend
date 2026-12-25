@@ -290,7 +290,10 @@ private slots:
         const QVector<Track> tracks = named(backend.storedObjects(), "Box").tracks;
         const Track *track = trackFor(tracks, Channel::Position);
         QVERIFY(track);
-        QVERIFY2(track->keys.size() < 12, qPrintable(QString::number(track->keys.size())));
+        // The whole fall is one ease; the bounces after it are short, and need more.
+        QVERIFY(track->keys[0].ease == Ease::EaseIn);
+        QVERIFY2(track->keys[1].frame >= 23, qPrintable(QString::number(track->keys[1].frame)));
+        QVERIFY2(track->keys.size() < 20, qPrintable(QString::number(track->keys.size())));
         // Half a second of falling, and where it ends.
         const int fps = backend.timing().fps;
         const double fallen = named(shownScene(backend.storedObjects(), 1 + fps / 2), "Box").position.y(), wanted = 5 - 9.81 / 2 * 0.25;

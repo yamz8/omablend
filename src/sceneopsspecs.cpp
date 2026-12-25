@@ -750,7 +750,13 @@ QStringList opLines(const OpSpec &spec, bool alone = true) {
     if (star)
         fields.also.clear();
     QStringList lines{QString("%1%2: %3").arg(spec.name, star ? "*" : "", spec.summary)};
+    // One with nothing to say here is only named: its own help says it all.
+    QStringList named;
     for (const Field &field : fields.own) {
+        if (!alone && field.help.isEmpty() && !field.more.isEmpty()) {
+            named << field.name;
+            continue;
+        }
         QString line = QString(alone ? "  %1  %2" : " %1  %2").arg(field.name, alone ? -10 : 0).arg(typeText(field));
         if (!field.help.isEmpty())
             line += "; " + field.help;
@@ -758,6 +764,8 @@ QStringList opLines(const OpSpec &spec, bool alone = true) {
             line += ". " + field.more;
         lines << line;
     }
+    if (!named.isEmpty())
+        lines << " " + named.join(", ") + ": see --ops-help " + spec.name;
     if (!fields.also.isEmpty())
         lines << (fields.own.isEmpty() ? "  takes " : "  and ") + fields.also;
     if (alone)
