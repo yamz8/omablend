@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QtMath>
 #include <algorithm>
 #include <limits>
@@ -381,54 +382,107 @@ bool Reader::findBones() {
 }
 
 // What the file has move: where each object is at every frame, as keys. A file may
-// have many animations, and the one it opens with is taken.
+// have many animations. The one that moves the most of what came in is taken, and
+// with it any that are of other things altogether, as Blender writes one for each
+// object.
 bool Reader::readMotion() {
     if (m_left.broken)
         return true;
-    const ufbx_anim_stack *taken = nullptr;
-    const auto moves = [](const ufbx_anim_stack *stack) {
-        return std::any_of(stack->layers.begin(), stack->layers.end(), [](const ufbx_anim_layer *layer) { return layer->anim_props.count > 0; });
+    // The nodes that carry something that is here.
+    std::vector<bool> carries(m_scene->nodes.count, false);
+    for (const ufbx_node *of : std::as_const(m_nodeOf))
+        for (const ufbx_node *node = of; node && !carries[node->typed_id]; node = node->parent)
+            carries[node->typed_id] = true;
+    struct Take {
+        const ufbx_anim_stack *stack;
+        QSet<const ufbx_element *> keyed, changed; // What has keys, and what those move.
+        double begin = std::numeric_limits<double>::infinity(), end = -begin; // By its keys.
+        bool others = false; // Whether it changes anything but places and shapes.
     };
-    for (const ufbx_anim_stack *stack : m_scene->anim_stacks)
-        if (moves(stack) && (!taken || stack->anim == m_scene->anim))
-            taken = stack;
-    if (!taken)
-        return true;
-    // Whose place, or whose shapes, have keys.
-    std::vector<bool> placed(m_scene->nodes.count, false);
-    bool any = false, shaped = false;
-    double begin = taken->time_begin, end = taken->time_end;
-    // Not every file says how long it is, and then its keys do.
-    const bool told = end > begin;
-    if (!told)
-        begin = std::numeric_limits<double>::infinity(), end = -begin;
-    for (const ufbx_anim_layer *layer : taken->layers)
-        for (const ufbx_anim_prop &prop : layer->anim_props) {
-            const QString what = text(prop.prop_name);
-            bool changes = false;
-            for (const ufbx_anim_curve *curve : prop.anim_value->curves) {
-                if (!curve || curve->keyframes.count == 0)
-                    continue;
-                const ufbx_keyframe &first = curve->keyframes.data[0];
-                changes = changes || std::any_of(curve->keyframes.begin(), curve->keyframes.end(), [&](const ufbx_keyframe &key) { return key.value != first.value; });
-                if (!told) {
-                    begin = std::min(begin, first.time);
-                    end = std::max(end, curve->keyframes.data[curve->keyframes.count - 1].time);
+    std::vector<Take> takes;
+    qsizetype best = -1;
+    qint64 looked = 0;
+    for (const ufbx_anim_stack *stack : m_scene->anim_stacks) {
+        Take take{stack, {}, {}};
+        for (const ufbx_anim_layer *layer : stack->layers)
+            for (const ufbx_anim_prop &prop : layer->anim_props) {
+                bool changes = false;
+                for (const ufbx_anim_curve *curve : prop.anim_value->curves) {
+                    if (!curve || curve->keyframes.count == 0)
+                        continue;
+                    // One curve can be named any number of times.
+                    if ((looked += qint64(curve->keyframes.count)) > maxElements) {
+                        m_left.broken = true;
+                        return true;
+                    }
+                    const ufbx_keyframe &first = curve->keyframes.data[0];
+                    changes = changes || std::any_of(curve->keyframes.begin(), curve->keyframes.end(), [&](const ufbx_keyframe &key) { return key.value != first.value; });
+                    take.begin = std::min(take.begin, first.time);
+                    take.end = std::max(take.end, curve->keyframes.data[curve->keyframes.count - 1].time);
                 }
+                const QString what = text(prop.prop_name);
+                const bool node = prop.element->type == UFBX_ELEMENT_NODE && what.startsWith("Lcl ");
+                if (node ? !carries[prop.element->typed_id] : prop.element->type != UFBX_ELEMENT_BLEND_CHANNEL || what != "DeformPercent") {
+                    // Blender writes keys for a lens that stays as it is.
+                    take.others = take.others || (changes && !node);
+                    continue;
+                }
+                take.keyed.insert(prop.element);
+                if (changes)
+                    take.changed.insert(prop.element);
             }
-            if (prop.element->type == UFBX_ELEMENT_NODE && what.startsWith("Lcl ") && prop.element->typed_id < placed.size())
-                any = placed[prop.element->typed_id] = true;
-            else if (prop.element->type == UFBX_ELEMENT_BLEND_CHANNEL && what == "DeformPercent")
-                any = shaped = true;
-            else if (changes) // Blender writes keys for a lens that stays as it is.
-                m_left.animation = true;
+        // Not every file says how long it is, and then its keys do.
+        if (stack->time_end > stack->time_begin)
+            take.begin = stack->time_begin, take.end = stack->time_end;
+        if (take.keyed.isEmpty()) {
+            m_left.animation = m_left.animation || take.others;
+            continue;
         }
-    if (!any)
+        const auto worth = [&](const Take &one) { return std::make_pair(one.changed.size(), int(one.stack->anim == m_scene->anim)); };
+        if (best < 0 || worth(take) > worth(takes[size_t(best)]))
+            best = qsizetype(takes.size());
+        takes.push_back(take);
+    }
+    if (best < 0)
         return true;
-    for (const ufbx_anim_stack *stack : m_scene->anim_stacks)
-        if (stack != taken && moves(stack) && m_left.clips.size() < 20)
-            m_left.clips << (nameOf(stack->name).isEmpty() ? QStringLiteral("one without a name") : nameOf(stack->name).left(60));
-    m_left.clip = nameOf(taken->name).left(60);
+    std::swap(takes[0], takes[size_t(best)]);
+    const auto called = [](const Take &take) { return nameOf(take.stack->name).isEmpty() ? QStringLiteral("one without a name") : nameOf(take.stack->name).left(60); };
+    m_left.clip = called(takes[0]);
+    QSet<const ufbx_element *> keyed;
+    std::vector<uint32_t> layers;
+    double begin = takes[0].begin, end = takes[0].end;
+    for (const Take &take : takes) {
+        if (keyed.intersects(take.keyed)) {
+            if (!take.changed.isEmpty() && m_left.clips.size() < 20)
+                m_left.clips << called(take);
+            continue;
+        }
+        keyed.unite(take.keyed);
+        m_left.animation = m_left.animation || take.others;
+        begin = std::min(begin, take.begin);
+        end = std::max(end, take.end);
+        for (const ufbx_anim_layer *layer : take.stack->layers)
+            layers.push_back(layer->typed_id);
+    }
+    ufbx_anim_opts joined = {};
+    joined.layer_ids.data = layers.data();
+    joined.layer_ids.count = layers.size();
+    struct Stopper {
+        void operator()(ufbx_anim *anim) const { ufbx_free_anim(anim); }
+    };
+    const std::unique_ptr<ufbx_anim, Stopper> anim(ufbx_create_anim(m_scene.get(), &joined, nullptr));
+    if (!anim) {
+        m_left.broken = true;
+        return true;
+    }
+    std::vector<bool> placed(m_scene->nodes.count, false);
+    bool shaped = false;
+    for (const ufbx_element *element : std::as_const(keyed)) {
+        if (element->type == UFBX_ELEMENT_NODE)
+            placed[element->typed_id] = true;
+        else
+            shaped = true;
+    }
 
     const double rate = m_scene->settings.frames_per_second;
     const int fps = std::isfinite(rate) && rate >= 1 ? clamped({1, 2, int(std::min(std::round(rate), 1000.0))}).fps : 30;
@@ -466,7 +520,7 @@ bool Reader::readMotion() {
     options.temp_allocator.memory_limit = size_t(maxFbxMemory);
     options.result_allocator.memory_limit = size_t(maxFbxMemory);
     for (int frame = 0; frame < frames; ++frame) {
-        const std::unique_ptr<ufbx_scene, Freer> now(ufbx_evaluate_scene(m_scene.get(), taken->anim, begin + frame / double(fps), &options, nullptr));
+        const std::unique_ptr<ufbx_scene, Freer> now(ufbx_evaluate_scene(m_scene.get(), anim.get(), begin + frame / double(fps), &options, nullptr));
         if (!now) {
             m_left.broken = true;
             return true;
