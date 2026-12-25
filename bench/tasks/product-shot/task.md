@@ -1,9 +1,9 @@
 # Product shot
 
-Set up a lit product shot, with Y up.
+Set up a lit product shot, with [[Y up|Z up]].
 
 - A floor: a flat surface at least 6 by 6, centred on the origin, its top at
-  y = 0.
+  [[y = 0|z = 0]].
 - The product: a ball 1.0 across resting on the floor at the origin.
 - Three lights, all at least 0.5 above the floor and at least 1.0 apart from
   each other (for example a key, a fill and a rim light).

@@ -22,6 +22,7 @@
 #include "collections.h"
 #include "rules.h"
 #include "animation.h"
+#include "bones.h"
 #include "lights.h"
 #include "meshedit.h"
 #include "materiallayers.h"
@@ -43,7 +44,8 @@ using SceneSink = std::function<bool(QByteArrayView)>;
 // The object's shape is its own mesh, in its own space, made from the
 // primitive its kind names when it is added and edited freely after; the
 // kind stays as a record of what it began as. A light or a camera (see
-// lights.h) has no mesh; its kind says which it is for good.
+// lights.h) has no mesh, nor has a bone (see bones.h); its kind says which it
+// is for good.
 struct SceneState;
 struct SceneObject {
     int id = 0;
@@ -51,7 +53,7 @@ struct SceneObject {
     // number for it (see sceneindex.h).
     QString key;
     QString name;
-    QString kind; // One of meshKinds(), importedKind, lightKinds() or cameraKind.
+    QString kind; // One of meshKinds(), importedKind, lightKinds(), cameraKind or boneKind.
     QVector3D position;
     QVector3D rotation;
     QVector3D scale{1, 1, 1};
@@ -75,6 +77,8 @@ struct SceneObject {
     // view that is sharp, 0 for none set, and the lens's width, 0 for off.
     float focus = 0;
     float blur = 0;
+    // How far a bone goes along its own Y axis.
+    float length = 1;
     // The camera chosen to render from; with none chosen, the first is.
     bool activeCamera = false;
     // The id of the object this one is parented to, or 0 for none (ids
@@ -84,7 +88,7 @@ struct SceneObject {
     // Which mesh and which material it uses, by lasting id. Objects with the
     // same id share it: `mesh` and `kind`, or `color`, `material` and `parts`, are the
     // same in each, and the Backend keeps them so when one is changed. Empty
-    // for a light or a camera.
+    // for what has no mesh.
     QString meshId, materialId;
     // The id of the collection it is in (see collections.h), or empty.
     QString collection;
@@ -103,6 +107,9 @@ struct SceneObject {
     bool tool = false;
     bool outlined = false;
     QVector<ModifierPiece> pieces;
+    // How far each bone of its skin is from rest, in the mesh's own space;
+    // none while they are all at rest (see skin.h). No content either.
+    QVector<QMatrix4x4> posed;
     bool isExported() const { return hasMesh() && wanted && !tool; }
     // Whether the window shows anything of it to take hold of.
     bool inWindow() const { return visible || outlined; }
@@ -127,9 +134,17 @@ struct SceneObject {
     // content: it is checked against the mesh, modifiers and scale on use.
     mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
 
-    bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind); }
+    // Whether it has a surface; what hasn't is a light, a camera or a bone,
+    // so never take one of them for another by what it isn't.
+    bool hasMesh() const { return !isLightKind(kind) && !isCameraKind(kind) && !isBoneKind(kind); }
     bool isLight() const { return isLightKind(kind); }
     bool isCamera() const { return isCameraKind(kind); }
+    bool isBone() const { return isBoneKind(kind); }
+    // Whether its scale means anything, as it doesn't to a light or a camera.
+    bool hasSkin() const {
+        return hasMesh() && std::any_of(modifiers.cbegin(), modifiers.cend(), [](const Modifier &one) { return one.enabled && one.type == Modifier::Skin; });
+    }
+    bool hasScale() const { return !isLight() && !isCamera(); }
 
     // Everything but the ids, its own and those of what it uses: which objects
     // share is for sameScene() to compare, as only a whole list says. The parent is
@@ -139,7 +154,7 @@ struct SceneObject {
             && scale == other.scale && color == other.color && mesh == other.mesh && visible == other.visible
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
-            && blur == other.blur && activeCamera == other.activeCamera
+            && blur == other.blur && length == other.length && activeCamera == other.activeCamera
             && modifiers == other.modifiers && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
@@ -179,8 +194,10 @@ struct SceneError {
         SceneBusy,       // file: another program holds its lock.
         NotSolid,        // object: its surface is open, so it has no inside.
         NothingLeft,     // object: a boolean would leave nothing of it.
+        ModifiersStay,   // object, why: its modifiers can't be baked for a boolean.
         CutLoop,         // cutter, object: the one's shape depends on the other's.
         ManyCuts,        // object, the most modifiers it can have.
+        ManyMaterials,   // object, the most materials it can have.
         CutMissed,       // cutter, object: the one doesn't reach into the other.
         ImportFormat,    // file: not a format Omablend imports.
         NoAgent,         // Omarchy's agent launcher isn't there.
@@ -404,7 +421,7 @@ public:
 
     enum Role { IdRole = Qt::UserRole + 1, NameRole, KindRole, PositionRole, RotationRole, ScaleRole, ColorRole, SelectedRole, MeshRole, ActiveRole, VisibleRole,
                 MetallicRole, RoughnessRole, EmissionRole, TransmissionRole, IorRole, ShadingRole,
-                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, ActiveCameraRole,
+                StrengthRole, SpotAngleRole, PanelWidthRole, PanelHeightRole, PanelDiscRole, CastsShadowRole, FieldOfViewRole, BoneLengthRole, ActiveCameraRole,
                 ParentRole, ParentNameRole, TextureRole, PartsRole, OutlinedRole, ClearcoatRole, ClearcoatRoughnessRole };
     enum ElementMode { VertexMode, EdgeMode, FaceMode };
 
@@ -444,6 +461,14 @@ public:
     QStringList kinds() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
+    // How much memory the steps back may keep, in bytes: a large mesh edited
+    // for hours would otherwise fill the computer. Past it the oldest steps
+    // are let go, but never the newest.
+    static qint64 defaultUndoLimit();
+    qint64 undoLimit() const { return m_undoLimit; }
+    void setUndoLimit(qint64 bytes);
+    // What they keep now.
+    qint64 undoBytes() const;
     bool dirty() const { return m_dirty; }
     QString filePath() const { return m_filePath; }
     QString fileName() const;
@@ -539,6 +564,10 @@ public:
     // and a turn keyed from a drag is put within half a turn of the track's
     // own value, so a spin of several turns survives a nudge.
     Q_INVOKABLE void setTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
+    // The same by a person's hand, as a drag is: a bone that a skin follows is
+    // posed by a key even where it has none yet, and a foot that reaches for a
+    // target takes the target with it.
+    Q_INVOKABLE void typeTransform(int id, const QVector3D &position, const QVector3D &rotation, const QVector3D &scale);
     // The same for a turn that was worked out, to look at something or to match
     // a view: a key takes the angles for it that turn the least from the keys on
     // either side, where setTransform() keys what was typed.
@@ -640,7 +669,8 @@ public:
     // it can be, as it can't when `other` is shaped by the object itself; the
     // cut need not reach, as either can be moved. addBoolean() returns its
     // place, or -1. In `selected` each has "how", "withId", "withName",
-    // "keep" and "trouble", what is wrong with it, in the user's language.
+    // "keep", "brings" (whether the other's materials come along, which is as
+    // usual for what it does until setBooleanBrings() says) and "trouble", what is wrong with it, in the user's language.
     // Applying one takes away what it cut by, unless that is kept or cuts
     // something else, and is refused for one that did nothing.
     Q_INVOKABLE bool canCut(int id, int other) const;
@@ -648,9 +678,18 @@ public:
     Q_INVOKABLE void setBooleanHow(int id, int index, const QString &how);
     Q_INVOKABLE void setBooleanWith(int id, int index, int other);
     Q_INVOKABLE void setBooleanKeep(int id, int index, bool keep);
+    Q_INVOKABLE void setBooleanBrings(int id, int index, bool brings);
+    void setBooleanWears(int id, int index, Modifier::Wears wears);
     // A recipe worn by the object (see recipe.h), its own number for an
     // input, the object an input is to be (-1 for none), and the node it
     // shows. Each does nothing for an input or a node the recipe hasn't.
+    // Has the object follow bones, in place of those it followed. weigh, if
+    // given, puts the weights on its mesh in the same step.
+    bool setSkin(int id, const std::function<bool(SceneObject &)> &weigh, const QVector<SkinBone> &bones, SkinMethod method);
+    Q_INVOKABLE void setSkinMethod(int id, int index, const QString &name);
+    // Has the active object follow the other chosen ones that are bones, and
+    // all bones under them, with weights found from where they lie.
+    Q_INVOKABLE bool skinSelected();
     int addRecipe(int id, const std::shared_ptr<const Recipe> &recipe);
     // Those Omablend comes with, for the menu: each its "key" and "name".
     Q_PROPERTY(QVariantList builtinRecipes READ builtinRecipes CONSTANT)
@@ -666,6 +705,9 @@ public:
     // change is {"do": "field" | "add" | "remove" | "rename" | "result" | "input" |
     // "removeInput", "node", ...}, and what comes back has "trouble", in English as
     // everything about a recipe is, and the "name" of what was changed.
+    // recipeStamp is another number whenever the board would be another one, and
+    // costs next to nothing, so that dragging the object leaves the board alone.
+    Q_INVOKABLE int recipeStamp(int id, int index) const;
     Q_INVOKABLE QVariantMap recipeGraph(int id, int index) const;
     Q_INVOKABLE QVariantMap changeRecipe(int id, int index, const QVariantMap &change);
     Q_PROPERTY(QVariantList recipeNodeKinds READ recipeNodeKinds CONSTANT)
@@ -883,6 +925,10 @@ public:
     // nothing changes. A light's colour is set with setColors().
     Q_INVOKABLE void setStrength(const QList<int> &ids, double strength);
     Q_INVOKABLE void setSpotAngle(const QList<int> &ids, double degrees);
+    // How long bones are; their children stay where they are.
+    Q_INVOKABLE void setBoneLength(const QList<int> &ids, double length);
+    // A bone that goes on from the tail of this one, and is its child; its id.
+    Q_INVOKABLE int addBoneAfter(int id);
     // What area lights shine from (see lightpanel.h).
     Q_INVOKABLE void setPanelWidth(const QList<int> &ids, double width);
     Q_INVOKABLE void setPanelHeight(const QList<int> &ids, double height);
@@ -1077,8 +1123,9 @@ public:
     // move of position, rotation or scale carries the descendants' rest
     // poses as any rest move does.
     int addMesh(const PolyMesh &mesh);
-    // Gives an object another shape, as one step.
-    bool setMesh(int id, const PolyMesh &mesh);
+    // Gives an object another shape, as one step, and the parts its faces are
+    // numbered by where those are others than it had.
+    bool setMesh(int id, const PolyMesh &mesh, const QVector<MaterialPart> *parts = nullptr);
     // Makes the object's mesh from a curve (see curve.h), which it keeps, in one
     // step; false when the curve makes none.
     bool setCurve(int id, const Curve &curve);
@@ -1119,7 +1166,11 @@ public:
     Q_INVOKABLE bool textToMesh(int id);
     // Objects from elsewhere, added at the end as one step, the last selected.
     // A parent among them is one's place in the list, from 1; 0 is none.
-    void addObjects(QVector<SceneObject> objects);
+    // The range and speed of their keys, if given, become the scene's when it
+    // has no keys of its own.
+    void addObjects(QVector<SceneObject> objects, const Timing *timing = nullptr);
+    // What an import will have to say once it is in this scene.
+    QStringList leftOutOf(const ObjImport &model) const;
     // Has a formula set one of an object's fields, or nothing any more when it
     // is empty: "position.x", "along", "number.width" for a number of its own, or
     // "modifier.0.steps" for a recipe's. False with formulaTrouble() saying why.
@@ -1209,6 +1260,9 @@ private:
         Timing timing;
         Collections collections;
         Rules rules;
+        // The memory that goes when this step does, near enough, and how much
+        // of it could be worked out again: see weigh().
+        qint64 bytes = 0, spare = 0;
     };
 
     const SceneIndex &known() const;
@@ -1235,6 +1289,13 @@ private:
     Snapshot snapshot() const { return m_keepsHistory ? whole() : Snapshot(); }
     bool m_keepsHistory = true;
     void record(const Snapshot &before);
+    // Counts what the step keeps that the scene after it doesn't have as well.
+    static void weigh(Snapshot *step, const QVector<SceneObject> &after);
+    // Lets the oldest steps go, for as long as there is more than undoLimit().
+    void trimUndo();
+    // How many steps there have been, with those let go, which tells of a new
+    // one where the length of m_undo may not.
+    qsizetype stepsMade() const { return m_stepsGone + m_undo.size(); }
     void finishDrag();
     void beginDrag(const QSet<int> &ids, bool material = false, bool pending = false);
     // The material chosen in the panel, and whose it is.
@@ -1346,6 +1407,8 @@ private:
 
     QVector<Snapshot> m_undo;
     QVector<Snapshot> m_redo;
+    qsizetype m_stepsGone = 0;
+    qint64 m_undoLimit = defaultUndoLimit();
     // The objects being dragged, none when no drag is open, and the scene
     // from before the drag.
     QSet<int> m_dragIds;
@@ -1451,6 +1514,9 @@ private:
     int m_brokenRules = 0;
     // What is cut by, or joined with, another object (see cuts.h).
     void settleCuts();
+    // The mesh, and the parts it is numbered by, given to the object in the
+    // row and those that share either.
+    void putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPart> &parts);
     void settleRigs();
     bool applyRigOp(int id, const QJsonObject &op);
     void addRigTo(QVariantMap *map, int row) const;
@@ -1495,6 +1561,10 @@ private:
     bool m_announcing = false;
     // Whether the shown objects are just those last told of.
     mutable bool m_announcedAll = false;
+    // See recipeStamp().
+    mutable std::shared_ptr<const Recipe> m_stamped;
+    mutable QString m_stampedShows;
+    mutable int m_stamp = 0;
 
     // The keys as last told of, to notify only on a change.
     QVector<QVector<Track>> m_seenTracks;

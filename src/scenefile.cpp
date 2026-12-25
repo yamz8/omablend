@@ -299,6 +299,8 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         }
         if (object.isLight() || object.isCamera())
             writeStaging(object, &entry);
+        if (object.isBone())
+            entry.insert("length", shortest(object.length));
         // Only an object with modifiers says so.
         if (object.hasMesh() && !object.modifiers.isEmpty())
             entry.insert("modifiers", modifiersToJson(object.modifiers, &recipes));
@@ -450,7 +452,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         object.kind = entry.value("kind").toString();
         const bool imported = object.kind == importedKind;
         const bool staged = isLightKind(object.kind) || isCameraKind(object.kind);
-        if (!meshKinds().contains(object.kind) && !imported && !staged) {
+        const bool bone = isBoneKind(object.kind);
+        if (!meshKinds().contains(object.kind) && !imported && !staged && !bone) {
             *error = {SceneError::UnknownKind, {number, object.kind}};
             return false;
         }
@@ -486,7 +489,7 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
         QJsonObject look = entry;
         if (entry.contains("material")) {
             object.materialId = entry.value("material").toString();
-            if (staged || !isId(object.materialId) || !materials.value(object.materialId).isObject())
+            if (staged || bone || !isId(object.materialId) || !materials.value(object.materialId).isObject())
                 return bad("material");
             for (const QString &field : materialFields)
                 if (entry.contains(field))
@@ -497,8 +500,10 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return bad(entry.contains("material") ? "material: " + field : field);
         if (QString field; look.contains("parts") && !partsFromJson(look.value("parts"), &object.parts, &field))
             return bad(entry.contains("material") ? "material: " + field : field);
-        if (staged) {
-            // A light or a camera has no shape to carry, no scale, and no
+        if (entry.contains("length") != bone)
+            return bad("length");
+        if (staged || bone) {
+            // A light, a camera or a bone has no shape to carry, and no
             // surface for a material: a file that gives it one is refused,
             // as one giving it a mesh is, rather than the field dropped.
             if (entry.contains("mesh"))
@@ -509,9 +514,20 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             for (const QString &field : layerFields())
                 if (entry.contains(field))
                     return bad(field);
-            object.scale = {1, 1, 1};
+            if (bone) {
+                const double length = entry.value("length").toDouble();
+                if (!entry.value("length").isDouble() || !(length >= double(minBoneLength) - 1e-9 && length <= double(maxBoneLength)))
+                    return bad("length");
+                object.length = float(length);
+                for (const char *field : {"light", "camera"})
+                    if (entry.contains(field))
+                        return bad(field);
+            }
+            // Nor has the first two a scale.
+            if (staged)
+                object.scale = {1, 1, 1};
             QString field;
-            if (!readStaging(entry, &object, &field))
+            if (staged && !readStaging(entry, &object, &field))
                 return bad(field);
             if (object.activeCamera && std::exchange(activeSeen, true))
                 return bad("camera");
@@ -536,8 +552,8 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
             return false;
         }
         if (entry.contains("modifiers")) {
-            // A light or a camera has no mesh to modify.
-            if (staged) {
+            // A light, a camera or a bone has no mesh to modify.
+            if (staged || bone) {
                 *error = {SceneError::StagedModifiers, {number}};
                 return false;
             }

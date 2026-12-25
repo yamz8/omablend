@@ -118,11 +118,12 @@ constexpr double lampReach2 = LightLevel::fadeDistance2;
 // Lights and cameras too.
 bool isWritten(const SceneObject &object) { return object.isExported() || (object.wanted && (object.isLight() || object.isCamera())); }
 
+// By keys or by a formula.
+bool changes(const SceneObject &object, Channel channel) { return trackFor(object.tracks, channel) || object.rig.drivesChannel(channel); }
+
 bool changesMaterial(const SceneObject &object) {
-    return std::any_of(object.tracks.cbegin(), object.tracks.cend(), [](const Track &track) {
-        return track.channel == Channel::Color || track.channel == Channel::Metallic || track.channel == Channel::Roughness
-            || track.channel == Channel::Emission;
-    });
+    return changes(object, Channel::Color) || changes(object, Channel::Metallic) || changes(object, Channel::Roughness)
+        || changes(object, Channel::Emission);
 }
 
 class Writer {
@@ -418,8 +419,8 @@ void Writer::pose() {
     QVector<int> focusing;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
-        const bool blurs = object.blur > 0 || trackFor(object.tracks, Channel::Blur);
-        if (isWritten(object) && object.isCamera() && blurs && (object.focus <= 0 || trackFor(object.tracks, Channel::Focus)))
+        const bool blurs = object.blur > 0 || changes(object, Channel::Blur);
+        if (isWritten(object) && object.isCamera() && blurs && (object.focus <= 0 || changes(object, Channel::Focus)))
             focusing << row;
     }
     for (int frame = m_stage.timing.first; frame <= m_stage.timing.last; ++frame) {
@@ -605,7 +606,7 @@ void Writer::material(int depth, const Material &material) {
         varying(depth + 1, "color3f inputs:diffuseColor", material, colorOf);
     else
         from("color3f inputs:diffuseColor", "Color.outputs:rgb");
-    const bool glows = surface.emission > 0 || (material.look.part == 0 && trackFor(m_objects[material.row].tracks, Channel::Emission));
+    const bool glows = surface.emission > 0 || (material.look.part == 0 && changes(m_objects[material.row], Channel::Emission));
     if (glows && !maps.color.isEmpty())
         from("color3f inputs:emissiveColor", "Glow.outputs:rgb");
     else if (glows)
@@ -1091,15 +1092,19 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, lamps;
+    QStringList sheens, subsurfaces, lamps, glass, bones;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
             lamps << object.name;
+        if (object.wanted && object.isBone())
+            bones << object.name;
         const auto wears = [&](float MaterialLayers::*layer) {
             const QVector<WornMaterial> &worn = m_nodes[row].worn.list;
             return std::any_of(worn.cbegin(), worn.cend(), [&](const WornMaterial &one) { return one.material.layers.*layer > 0; });
         };
+        if (std::any_of(m_nodes[row].worn.list.cbegin(), m_nodes[row].worn.list.cend(), [](const WornMaterial &one) { return one.material.transmission > 0; }))
+            glass << object.name;
         if (wears(&MaterialLayers::sheen))
             sheens << object.name;
         if (wears(&MaterialLayers::subsurface))
@@ -1110,6 +1115,13 @@ QStringList Writer::leftOut() const {
         if (!names.isEmpty())
             said << sentence.arg(namedShort(names));
     };
+    say(bones, QStringLiteral("Bones are left out: %1."));
+    QStringList bent;
+    const QVector<bool> bends = bentRows(m_objects, animatedRows(m_objects));
+    for (int row = 0; row < m_objects.size(); ++row)
+        if (bends[row] && isWritten(m_objects[row]))
+            bent << m_objects[row].name;
+    say(bent, QStringLiteral("Meshes that bones bend stay as they are at rest; glTF has them move: %1."));
     say(lamps, QStringLiteral("Lamps fade faster in USD than here, by the square of the distance; they are as bright as here 3.2 units away, "
                               "brighter nearer and down to half as bright farther off: %1."));
     if (const qsizetype cuts = cameraCuts(m_objects).size(); cuts > 0)
@@ -1122,6 +1134,7 @@ QStringList Writer::leftOut() const {
             unread << QFileInfo(image.key()).fileName();
     unread.sort();
     say(unread, QStringLiteral("Images that can't be read are left out: %1."));
+    say(glass, QStringLiteral("USD's surface has no glass, only see-through, so what is behind these isn't bent or blurred: %1."));
     say(sheens, QStringLiteral("USD's surface has no sheen; kept as custom properties, which other programs don't draw: %1."));
     say(subsurfaces, QStringLiteral("USD's surface has no subsurface; kept as custom properties, which other programs don't draw: %1."));
     say(m_edgeAttributes, QStringLiteral("USD has no place for values on edges but creases; attributes left out: %1."));

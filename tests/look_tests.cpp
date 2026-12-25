@@ -31,6 +31,7 @@
 #include "meshes.h"
 #include "orbitcamera.h"
 #include "picking.h"
+#include "slower.h"
 
 namespace {
 SceneObject object(const QString &name, const QString &kind, const QVector3D &position,
@@ -972,7 +973,7 @@ private slots:
         for (const LegendLine &line : lines)
             rows += line.rows.size();
         QCOMPARE(rows, count);
-        QVERIFY2(timer.elapsed() < 20000, qPrintable(QString::number(timer.elapsed())));
+        QVERIFY2(timer.elapsed() < 20000 * slower, qPrintable(QString::number(timer.elapsed())));
         qInfo("%lld ms", timer.elapsed());
     }
 

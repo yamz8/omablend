@@ -232,6 +232,7 @@ Item {
             Layout.fillWidth: true
             which: "position"
             channel: "position"
+            nudgeStep: 0.1
             title: qsTr("Position")
             value: panel.selected.position
             keyHome: panel.keyHome
@@ -240,6 +241,7 @@ Item {
             Layout.fillWidth: true
             which: "rotation"
             channel: "rotation"
+            nudgeStep: 5
             title: qsTr("Rotation (degrees)")
             value: panel.selected.rotation
             keyHome: panel.keyHome
@@ -254,6 +256,7 @@ Item {
             visible: !panel.staged
             which: "scale"
             channel: "scale"
+            nudgeStep: 0.1
             title: qsTr("Scale")
             value: panel.selected.scale
             keyHome: panel.keyHome
@@ -289,7 +292,7 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            visible: panel.selected.kind !== "camera"
+            visible: panel.selected.kind !== "camera" && panel.selected.kind !== "bone"
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true

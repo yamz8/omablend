@@ -5,7 +5,9 @@
 //
 // VERTEX is this end of the edge and NORMAL the other (the same point, for a
 // vertex's square). UV0.x is the corner: 0 and 1 the two sides of an edge at
-// this end, 2 to 5 a square's corners.
+// this end, 2 to 5 a square's corners. UV0.y is how far a vertex is from its
+// nearest neighbour on the mesh, or 0 where that doesn't matter: where they are
+// dense its square is smaller, so the mesh still shows between them.
 void MAIN()
 {
     vec3 here = (toScene * vec4(VERTEX, 1.0)).xyz;
@@ -28,7 +30,13 @@ void MAIN()
         float along = corner >= 4 ? 1.0 : -1.0;
         // Squares lie over the edges that meet at them.
         here += (CAMERA_POSITION - here) * 0.002;
-        here += (right * across + up * along) * vertexSize * reach;
+        float size = vertexSize;
+        if (UV0.y > 0.0) {
+            float grown = (length(toScene[0].xyz) + length(toScene[1].xyz) + length(toScene[2].xyz)) / 3.0;
+            float apart = UV0.y * grown / (2.0 * reach);
+            size = clamp(apart * 0.28, vertexSize * 0.4, vertexSize);
+        }
+        here += (right * across + up * along) * size * reach;
     }
     POSITION = VIEWPROJECTION_MATRIX * vec4(here, 1.0);
 }

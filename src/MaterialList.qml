@@ -22,6 +22,18 @@ ColumnLayout {
     visible: selected.id !== undefined && backend.selectedCount === 1
     spacing: 4
 
+    // One that a joined object brings is changed there: a click selects it,
+    // and the keys, which only look through the list, pass it by.
+    function joined(index) {
+        const part = index > 0 ? parts[index - 1] : undefined
+        return part !== undefined && part.joinedId >= 0 ? part.joinedId : -1
+    }
+    function step(by) {
+        let index = list.current + by
+        while (index > 0 && index <= parts.length && joined(index) >= 0)
+            index += by
+        choose(index)
+    }
     function choose(index) {
         if (index >= 0 && index <= parts.length)
             backend.materialPart = index === 0 ? "" : parts[index - 1].name
@@ -58,8 +70,8 @@ ColumnLayout {
         readonly property bool holdsKeys: true
         readonly property int current: section.parts.findIndex(part => part.name === section.chosen) + 1
 
-        Keys.onUpPressed: section.choose(current - 1)
-        Keys.onDownPressed: section.choose(current + 1)
+        Keys.onUpPressed: section.step(-1)
+        Keys.onDownPressed: section.step(1)
         Keys.onReturnPressed: section.keyHome.forceActiveFocus()
         Keys.onEnterPressed: section.keyHome.forceActiveFocus()
         Keys.onEscapePressed: section.keyHome.forceActiveFocus()
@@ -123,7 +135,10 @@ ColumnLayout {
                     TapHandler {
                         onTapped: {
                             section.keyHome.forceActiveFocus()
-                            section.choose(row.index)
+                            if (section.joined(row.index) >= 0)
+                                backend.select(section.joined(row.index))
+                            else
+                                section.choose(row.index)
                         }
                     }
                 }

@@ -23,7 +23,8 @@ ColumnLayout {
             Layout.fillWidth: true
             keyHome: sheet.keyHome
             shown: sheet.node.name
-            onCommit: (id, text) => sheet.board.change({"do": "rename", "node": sheet.node.name, "to": text.trim().replace(/\s+/g, "_")})
+            subject: sheet.board.subject(sheet.node.name)
+            onCommit: (id, text) => sheet.board.change({"do": "rename", "node": editSubject.name, "to": text.trim().replace(/\s+/g, "_")}, editSubject)
         }
         PanelButton {
             objectName: "recipeNodeRemove"
@@ -90,12 +91,17 @@ ColumnLayout {
                 visible: row.field.takes === "link" || row.field.takes === "word"
                 keyHome: sheet.keyHome
                 text: row.field.texts[0] || qsTr("Choose")
-                onActivated: choices.popup(choose, 0, choose.height)
+                onActivated: {
+                    choices.wanted = true
+                    choices.popup(choose, 0, choose.height)
+                }
                 Menu {
                     id: choices
+                    // Made when first asked for: a large recipe has hundreds.
+                    property bool wanted: false
                     height: Math.min(implicitHeight, 320)
                     Repeater {
-                        model: row.field.choices
+                        model: choices.wanted ? row.field.choices : []
                         delegate: MenuItem {
                             required property string modelData
                             objectName: "recipeChoice_" + modelData
@@ -123,14 +129,21 @@ ColumnLayout {
                     Layout.fillWidth: true
                     keyHome: sheet.keyHome
                     shown: row.field.texts[index] || ""
-                    placeholderText: row.field.texts.length > 1 ? "xyz"[index] : ""
-                    opacity: row.field.given || activeFocus ? 1 : 0.6
-                    onCommit: (id, text) => {
-                        // Emptied, the whole field goes back to what it is by itself.
-                        const texts = Array.from(row.field.texts)
-                        texts[index] = text
-                        row.set(text.trim() === "" ? texts.map(() => "") : texts)
+                    leftPadding: row.field.texts.length > 1 ? 22 : 8
+                    Label {
+                        visible: row.field.texts.length > 1
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "xyz"[index] || ""
+                        font.pixelSize: 12
+                        color: sheet.board.muted
                     }
+                    opacity: row.field.given || activeFocus ? 1 : 0.6
+                    subject: sheet.board.subject(sheet.node.name)
+                    // One of its texts, the others as they are by then. Emptied, the
+                    // whole field goes back to what it is by itself.
+                    onCommit: (id, text) => sheet.board.change({"do": "field", "node": editSubject.name, "field": row.field.name,
+                                                                "at": index, "text": text}, editSubject)
                 }
             }
         }

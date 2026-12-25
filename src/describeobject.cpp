@@ -83,8 +83,13 @@ QJsonArray materialsReport(const SceneObject &object, const QString &folder) {
             entry.insert("ior", typed(m.ior));
         if (m.texture.isSet())
             entry.insert("texture", textureReport(m.texture, folder));
-        if (i >= object.parts.size())
+        if (const QString key = cameFrom(object, shown[i].name); !key.isEmpty()) {
+            for (const ModifierPiece &piece : object.pieces)
+                if (piece.key == key)
+                    entry.insert("joinedFrom", piece.name);
+        } else if (i >= object.parts.size()) {
             entry.insert("fromRecipe", true);
+        }
         list << entry;
     }
     return list;
@@ -113,7 +118,21 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             const int with = rowWith(stored, modifier.with);
             entry.insert("with", with < 0 ? QJsonValue() : QJsonValue(ref(stored, with)));
             entry.insert("keep", modifier.keep);
+            entry.insert("wears", modifier.bringsLooks() ? "other" : "own");
             if (const QString trouble = troubleText(troubles.value(i), with < 0 ? QString() : stored[with].name); !trouble.isEmpty())
+                entry.insert("trouble", trouble);
+            break;
+        }
+        case Modifier::Skin: {
+            entry.insert("method", skinMethodName(modifier.method));
+            QJsonArray bones;
+            for (const SkinBone &one : modifier.bones)
+                if (const int bone = rowWith(stored, one.bone); bone >= 0)
+                    bones << stored[bone].name;
+            entry.insert("bones", bones);
+            if (modifier.enabled && object.evaluated && object.evaluated->skin)
+                entry.insert("looseVertices", object.evaluated->skin->loose);
+            if (const QString trouble = troubleText(troubles.value(i), {}); !trouble.isEmpty())
                 entry.insert("trouble", trouble);
             break;
         }
@@ -172,6 +191,14 @@ void rigReport(const QVector<SceneObject> &stored, int row, const QStringList &t
         if (!rig.follow.turn.isNull())
             follow.insert("turn", typedVec(rig.follow.turn));
         entry->insert("follow", follow);
+    }
+    if (rig.reach.isSet()) {
+        const int target = rowWith(stored, rig.reach.target), pole = rowWith(stored, rig.reach.pole);
+        QJsonObject reach{{"target", target < 0 ? QJsonValue() : QJsonValue(ref(stored, target))}, {"bones", rig.reach.bones},
+                          {"stretch", rig.reach.stretch}, {"turn", rig.reach.turn}};
+        if (pole >= 0)
+            reach.insert("pole", ref(stored, pole));
+        entry->insert("reach", reach);
     }
     if (!troubles.isEmpty())
         entry->insert("trouble", QJsonArray::fromStringList(troubles));

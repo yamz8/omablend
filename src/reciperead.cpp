@@ -313,9 +313,15 @@ RecipeNodeKind::Makes makes(const Recipe &recipe, const QString &name) {
 
 QStringList Recipe::shapes() const {
     QStringList names;
-    for (const RecipeNode &one : nodes)
-        if (makes(*this, one.name) == RecipeNodeKind::Mesh)
+    // Each node comes after what it is made of, so one pass tells what all make.
+    QHash<QString, RecipeNodeKind::Makes> made;
+    for (const RecipeNode &one : nodes) {
+        const RecipeNodeKind::Makes makes = one.kind->makes == RecipeNodeKind::Same
+            ? made.value(one.links.value("of").value(0), RecipeNodeKind::Mesh) : one.kind->makes;
+        made.insert(one.name, makes);
+        if (makes == RecipeNodeKind::Mesh)
             names << one.name;
+    }
     names.sort();
     return names;
 }

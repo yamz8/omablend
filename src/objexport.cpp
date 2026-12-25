@@ -21,9 +21,13 @@ QString number(float value) {
 }
 
 // OBJ and MTL names end at whitespace, and an importer joins equal ones, so
-// each object's name is made one word and kept apart from the others.
+// each object's name is made one word and kept apart from the others. A
+// backslash at the end would join the next line to it, and a # at the start
+// make a comment of it.
 QString uniqueName(const QString &name, QSet<QString> *taken) {
-    QString base = name.simplified().replace(' ', '_');
+    QString base = name.simplified().replace(' ', '_').replace('\\', '_');
+    if (base.startsWith('#'))
+        base[0] = '_';
     if (base.isEmpty())
         base = "object";
     QString candidate = base;
@@ -88,6 +92,16 @@ bool writeObj(const QVector<SceneObject> &objects, const QString &objPath, QStri
         // glow as Ke, the colour it gives off.
         const SurfaceMaterial &surface = one.material;
         mtl += QString("Pr %1\nPm %2\n").arg(number(surface.roughness), number(surface.metallic));
+        // Glass, coat and sheen as Blender has them, where a full coat is 4.
+        // They are only there for a surface that has them.
+        if (surface.ior != SurfaceMaterial::defaultIor)
+            mtl += QString("Ni %1\n").arg(number(surface.ior));
+        if (surface.transmission > 0)
+            mtl += QString("Tf %1 %1 %1\n").arg(number(surface.transmission));
+        if (surface.layers.clearcoat > 0)
+            mtl += QString("Pc %1\nPcr %2\n").arg(number(4 * surface.layers.clearcoat), number(surface.layers.clearcoatRoughness));
+        if (surface.layers.sheen > 0)
+            mtl += QString("Ps %1\n").arg(number(surface.layers.sheen));
         if (surface.emission > 0)
             mtl += QString("Ke %1 %2 %3\n")
                        .arg(number(color.redF() * surface.emission), number(color.greenF() * surface.emission),

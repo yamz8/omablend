@@ -34,7 +34,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 2
 
-            function set(fields) { sheet.board.change({"do": "input", "node": input.name, "fields": fields}) }
+            function set(fields, on) { sheet.board.change({"do": "input", "node": on ? on.name : input.name, "fields": fields}, on) }
 
             component Limit: PropertyField {
                 property string what
@@ -43,11 +43,12 @@ ColumnLayout {
                 Layout.preferredWidth: 60
                 horizontalAlignment: TextInput.AlignRight
                 keyHome: sheet.keyHome
+                subject: sheet.board.subject(row.input.name)
                 shown: row.input[what] !== undefined ? String(Math.round(row.input[what] * 1e6) / 1e6) : ""
                 onCommit: (id, text) => {
                     const value = sheet.parse(text)
                     if (!isNaN(value))
-                        row.set({[what]: value})
+                        row.set({[what]: value}, editSubject)
                 }
             }
 
@@ -59,7 +60,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     keyHome: sheet.keyHome
                     shown: row.input.name
-                    onCommit: (id, text) => sheet.board.change({"do": "rename", "node": row.input.name, "to": text.trim().replace(/\s+/g, "_")})
+                    subject: sheet.board.subject(row.input.name)
+                    onCommit: (id, text) => sheet.board.change({"do": "rename", "node": editSubject.name, "to": text.trim().replace(/\s+/g, "_")}, editSubject)
                 }
                 PanelButton {
                     objectName: "recipeInput_" + row.input.name + "_whole"
@@ -100,12 +102,13 @@ ColumnLayout {
         Layout.fillWidth: true
         keyHome: sheet.keyHome
         shown: ""
-        placeholderText: qsTr("Add one: width = 2.1")
+        emptyText: qsTr("Add one: width = 2.1")
+        subject: sheet.board.subject("")
         onCommit: (id, typed) => {
             const parts = typed.match(/^\s*([^=\s]+)\s*(?:=\s*(.+))?$/)
             const value = parts && parts[2] ? sheet.parse(parts[2]) : 1
             if (parts && !isNaN(value))
-                sheet.board.change({"do": "input", "node": parts[1], "fields": {"value": value}})
+                sheet.board.change({"do": "input", "node": parts[1], "fields": {"value": value}}, editSubject)
         }
     }
     PanelButton {

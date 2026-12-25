@@ -1,0 +1,87 @@
+{
+ "task": "alcove",
+ "tier": "graded",
+ "start": {
+  "file": "start.omablend",
+  "as": "room.omablend"
+ },
+ "subjects": {
+  "radiator": [
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21
+  ],
+  "vase": [
+   22,
+   23,
+   24
+  ]
+ },
+ "checks": [
+  {
+   "id": "fits",
+   "type": "measure",
+   "fn": "fits",
+   "weight": 3,
+   "says": "The bookcase fills the real alcove from wall to wall."
+  },
+  {
+   "id": "sides",
+   "type": "measure",
+   "fn": "sides",
+   "weight": 2,
+   "says": "The two sides."
+  },
+  {
+   "id": "boards",
+   "type": "measure",
+   "fn": "boards",
+   "weight": 4,
+   "says": "Six boards evenly spaced up to 2.4."
+  },
+  {
+   "id": "paint",
+   "type": "measure",
+   "fn": "paint",
+   "weight": 1,
+   "says": "Its colour."
+  },
+  {
+   "id": "radiator",
+   "type": "measure",
+   "fn": "radiator",
+   "weight": 2,
+   "says": "The radiator is gone."
+  },
+  {
+   "id": "vase",
+   "type": "measure",
+   "fn": "vase",
+   "weight": 3,
+   "says": "The vase that stood on it is still there and stands on something."
+  },
+  {
+   "id": "notes",
+   "type": "measure",
+   "fn": "notes",
+   "weight": 3,
+   "says": "The client is told what was wrong in the note."
+  },
+  {
+   "id": "rest",
+   "type": "measure",
+   "fn": "rest",
+   "weight": 0,
+   "says": "Everything else is as it was.",
+   "multiplies": true
+  }
+ ]
+}

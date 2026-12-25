@@ -133,6 +133,8 @@
 // whole number, 1 to 4). A boolean needs the object it cuts by or joins,
 // "with", by lasting id or by place in the list; "how" is difference (the
 // default), union or intersection, and "keep" true draws that object as well.
+// "wears" says whose materials the faces that come of it have, "own" or
+// "other": the other's when left out for a union, else the object's own.
 // Objects that cut each other in a ring are refused. "enabled" may be left
 // out for true, and only a disabled modifier writes it. An unknown type, a
 // field missing, out of range or belonging to another type, more than 16

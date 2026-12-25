@@ -10,6 +10,8 @@ enum class AttributeOn { Point, Edge, Face, Corner };
 // Whole numbers and flags are never blended: halfway between material 1 and
 // material 3 isn't material 2.
 enum class AttributeType { Number, Whole, Flag, Vector2, Vector3, Color };
+// Every whole number up to here is one a float holds exactly.
+constexpr int mostWhole = 16777216;
 
 // Named values kept with a mesh: texture coordinates, a crease, a weight, a
 // painted colour. There is one value for each of what it is on, `width()`

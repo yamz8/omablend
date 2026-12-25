@@ -1,9 +1,9 @@
 # Turntable
 
-Make a turntable animation: the camera goes once around an object, with Y up.
+Make a turntable animation: the camera goes once around an object, with [[Y up|Z up]].
 
 - A floor: a flat surface at least 6 by 6, centred on the origin, its top at
-  y = 0.
+  [[y = 0|z = 0]].
 - The object: a square column 0.6 by 0.6 and 1.5 tall standing on the floor at
   the origin, with a ball 0.8 across resting on top of it, centred above it.
 - At least one light.

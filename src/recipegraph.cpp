@@ -6,6 +6,7 @@
 #include <QSet>
 #include <QVariantList>
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include "scenefileparts.h"
@@ -82,10 +83,20 @@ QStringList partsAt(const QString &text, QChar sign) {
     return parts;
 }
 
-QJsonValue numberFrom(const QString &text) {
+// 0,5 as many a language writes it, and as the rest of the panel takes it. With
+// a space after it, or anything else about, a comma is one between two things.
+bool isDecimalComma(const QString &text) {
+    static const QRegularExpression whole("^\\s*[-+]?\\d*,\\d+\\s*$");
+    return whole.match(text).hasMatch();
+}
+
+QJsonValue numberFrom(const QString &typed) {
+    const QString text = isDecimalComma(typed) ? QString(typed).replace(',', '.').trimmed() : typed.trimmed();
     bool plain = false;
-    const double number = text.trimmed().toDouble(&plain);
-    return plain ? QJsonValue(number) : QJsonValue(text.trimmed());
+    const double number = text.toDouble(&plain);
+    // Qt reads "nan" and "inf" as numbers, which JSON has no way to keep: as
+    // names nothing goes by, they are refused.
+    return plain && std::isfinite(number) ? QJsonValue(number) : QJsonValue(text);
 }
 
 QJsonValue valueFrom(const RecipeField &field, const QStringList &texts) {
@@ -98,7 +109,7 @@ QJsonValue valueFrom(const RecipeField &field, const QStringList &texts) {
     if (field.takes == RecipeTakes::Flag)
         return texts.value(0) == "true" ? QJsonValue(true) : texts.value(0) == "false" ? QJsonValue(false) : QJsonValue(texts.value(0));
     if (isThree(field.takes) || isSize(field.takes)) {
-        const QStringList parts = texts.size() == 1 ? partsAt(texts[0], ',') : texts;
+        const QStringList parts = texts.size() == 1 && !isDecimalComma(texts[0]) ? partsAt(texts[0], ',') : texts;
         return parts.size() == 1 ? numberFrom(parts[0]) : QJsonValue(numbers(parts));
     }
     if (isPoints(field.takes)) {
@@ -294,7 +305,33 @@ QVector<Spot> laidOut(const Recipe &recipe) {
     return spots;
 }
 
-QStringList choices(const Recipe &recipe, const QString &node, const RecipeField &field) {
+namespace {
+// What is made of each node, and what each makes: worked out once for a whole
+// board, as every field of every node asks.
+struct Uses {
+    QHash<QString, QStringList> of;
+    QHash<QString, RecipeNodeKind::Makes> made;
+    explicit Uses(const Recipe &recipe) {
+        for (const Line &line : lines(recipe))
+            of[line.from] << line.to;
+        for (const RecipeNode &one : recipe.nodes)
+            made.insert(one.name, makes(recipe, one.name));
+    }
+    // The node and all made of it, by any way.
+    QSet<QString> after(const QString &node) const {
+        QSet<QString> found{node};
+        QStringList left{node};
+        while (!left.isEmpty())
+            for (const QString &one : of.value(left.takeLast()))
+                if (!found.contains(one)) {
+                    found << one;
+                    left << one;
+                }
+        return found;
+    }
+};
+
+QStringList choices(const Recipe &recipe, const QString &node, const RecipeField &field, const Uses &uses) {
     QStringList names;
     if (field.takes == RecipeTakes::Material) {
         for (const MaterialPart &one : recipe.materials)
@@ -312,26 +349,25 @@ QStringList choices(const Recipe &recipe, const QString &node, const RecipeField
     if (!isLink(field.takes))
         return names;
     // What is made of the node, by any way, can't be what it is made of.
-    QSet<QString> after{node};
-    const QVector<Line> all = lines(recipe);
-    for (const RecipeNode &one : recipe.nodes)
-        for (const Line &line : all)
-            if (line.to == one.name && after.contains(line.from))
-                after << one.name;
+    const QSet<QString> after = uses.after(node);
     const bool places = field.takes == RecipeTakes::Places, either = field.takes == RecipeTakes::Either;
     if (!places)
         names << "base";
     for (const RecipeNode &one : recipe.nodes)
-        if (const RecipeNodeKind::Makes made = makes(recipe, one.name); !after.contains(one.name) && made != RecipeNodeKind::Number
+        if (const RecipeNodeKind::Makes made = uses.made.value(one.name); !after.contains(one.name) && made != RecipeNodeKind::Number
             && (either || (made == RecipeNodeKind::Places) == places))
             names << one.name;
     std::sort(names.begin() + (places ? 0 : 1), names.end());
     return names;
 }
+} // namespace
+
+QStringList choices(const Recipe &recipe, const QString &node, const RecipeField &field) { return choices(recipe, node, field, Uses(recipe)); }
 
 QVariantMap shown(const Recipe &recipe, const QString &shows) {
     static const char *const madeNames[] = {"mesh", "places", "number", "mesh"};
     const QVector<Spot> spots = laidOut(recipe);
+    const Uses uses(recipe);
     int columns = 0, rows = 0;
     QVariantList nodes, joined, inputs;
     for (const Spot &spot : spots) {
@@ -366,7 +402,7 @@ QVariantMap shown(const Recipe &recipe, const QString &shows) {
                                   {"given", given},
                                   {"needed", field.otherwise == nullptr},
                                   {"texts", textsOf(field, given ? node->written.value(name) : otherwiseOf(field))},
-                                  {"choices", choices(recipe, node->name, field)}};
+                                  {"choices", choices(recipe, node->name, field, uses)}};
         }
         entry.insert("fields", fields);
         nodes << entry;
@@ -378,6 +414,12 @@ QVariantMap shown(const Recipe &recipe, const QString &shows) {
                               {"most", input.most}, {"whole", input.whole}, {"about", input.about}};
     return {{"name", recipe.name}, {"about", recipe.about}, {"result", recipe.result}, {"nodes", nodes}, {"lines", joined},
             {"inputs", inputs}, {"columns", columns}, {"rows", rows}};
+}
+
+QStringList texts(const Recipe &recipe, const QString &name, const QString &field) {
+    const RecipeNode *node = recipe.node(name);
+    const RecipeField *about = node ? fieldOf(*node, field) : nullptr;
+    return about ? textsOf(*about, node->written.contains(field) ? node->written.value(field) : otherwiseOf(*about)) : QStringList();
 }
 
 Changed withField(const Recipe &recipe, const QString &name, const QString &field, const QStringList &texts, QString *why) {

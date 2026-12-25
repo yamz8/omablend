@@ -11,13 +11,16 @@
 //
 // Read: `v` positions, `f` faces in every index form (`1`, `1/2`, `1/2/3`,
 // `1//3`, and negative indices counting back from the last vertex),
-// polygons of any size, `o` and `g` names, and `usemtl` with the `Kd`
-// colour (and `d` opacity) of the material in the file's `mtllib`, or in
-// the .mtl of the same name beside it.
+// polygons of any size, `vt` texture coordinates, `o` and `g` names, and
+// `usemtl` with the material in the file's `mtllib`, or in the .mtl of the same
+// name beside it: colour, opacity, glow, roughness, metal, glass, coat and
+// sheen, and the images of its colour, normals and roughness, found beside the
+// .mtl or below it. Blender writes colours as linear light and others as they
+// are shown; the file's first line says which.
 //
-// Ignored without failing: texture coordinates and normals (Omablend
-// works out its own), points, lines, curves and surfaces, smoothing groups,
-// and every other statement. A face that folds back on itself (fewer than
+// Left out, and said in leftOut: points, lines, curves and surfaces, vertex
+// colours, and images of anything else or that can't be read. Ignored: normals
+// (Omablend works out its own), smoothing groups, and every other statement. A face that folds back on itself (fewer than
 // three distinct corners, or a corner twice) can't be a polygon and is
 // dropped. An object that uses several materials is one object with a part
 // for each (see materialparts.h and wearMaterials()), in the .mtl's order. Its
@@ -48,14 +51,18 @@ struct ObjImport {
     QVector<ImportedImage> images; // What its textures name by mark, until placeImages().
     QStringList leftOut;          // What else didn't come in, a sentence each, in English.
     QString file;                 // The file's name, for saying so.
+    // Whether some have keys, and the range and speed of the file's animation,
+    // for a scene that has none of its own.
+    bool keyed = false;
+    Timing timing;
     SceneError error;             // The file's name first, then the details.
     bool ok() const { return error.kind == SceneError::None; }
 };
 
-// Reads the file. Touches nothing but the file and its .mtl, so it may run
+// Reads the file. Touches nothing but the file, its .mtl and its images, so it may run
 // on any thread.
 ObjImport readObj(const QString &path, qint64 limit = maxObjBytes);
 // Any file Omablend imports, by its name: glTF (see gltfimport.h), FBX (see
-// fbximport.h), or else OBJ. One named as something else that turns out not to be an OBJ is refused
+// fbximport.h), USD (see usdimport.h), or else OBJ. One named as something else that turns out not to be an OBJ is refused
 // as a format Omablend doesn't read.
 ObjImport readModel(const QString &path);

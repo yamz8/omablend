@@ -305,8 +305,10 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(lines(hypr.filePath("calls")), 2);
         hyprland->write("oaded>>\n");
+        // Counted first: on a busy computer the second answer may be read as
+        // late as this, and say 10 already.
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 3);
         QTRY_COMPARE(theme.radius(), 10);
-        QCOMPARE(lines(hypr.filePath("calls")), 3);
     }
 
     void themeReachesHyprlandOnceItListens() {
@@ -550,12 +552,12 @@ private slots:
         QObject *menu = w.popup("addMenu");
 
         // Over the viewport, the menu opens where the pointer is.
-        QTest::mouseMove(w.window, QPoint(120, 140));
+        QTest::mouseMove(w.window, QPoint(120, 100));
         QTRY_VERIFY(w.window->property("pointerOverView").toBool());
         QTest::keyClick(w.window, Qt::Key_Space);
         QTRY_VERIFY(menu->property("opened").toBool());
         QCOMPARE(menu->property("x").toReal(), 120.0);
-        QCOMPARE(menu->property("y").toReal(), 140.0);
+        QCOMPARE(menu->property("y").toReal(), 100.0);
         QTest::keyClick(w.window, Qt::Key_Escape);
         QTRY_VERIFY(!menu->property("visible").toBool());
 

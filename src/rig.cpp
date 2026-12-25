@@ -12,9 +12,9 @@
 
 namespace {
 constexpr double none = std::numeric_limits<double>::quiet_NaN();
-// How many numbers may lead to one another, and be looked up for one formula:
-// more is taken for one that leads back to itself.
-constexpr int maxDepth = 32, maxLookups = 2000;
+// How many numbers may lead to one another, one after the other: each takes
+// some of the stack.
+constexpr int maxDepth = 1000;
 
 QQuaternion turned(const QVector3D &angles) { return QQuaternion::fromEulerAngles(angles).normalized(); }
 
@@ -135,16 +135,16 @@ void RigPath::at(double along, QVector3D *place, double *heading, double *pitch)
 }
 
 double RigScope::value(const Formula &formula, int row, double present, QString *why) const {
-    int lookups = 0;
-    return value(formula, row, {}, present, 0, &lookups, why);
+    Found found;
+    return value(formula, row, {}, present, 0, &found, why);
 }
 
 bool RigScope::number(const QString &name, int row, double *result, QString *why) const {
-    int lookups = 0;
-    return number(name, row, false, 0, &lookups, result, why);
+    Found found;
+    return number(name, row, false, 0, &found, result, why);
 }
 
-double RigScope::value(const Formula &formula, int row, const QString &own, double present, int depth, int *lookups, QString *why) const {
+double RigScope::value(const Formula &formula, int row, const QString &own, double present, int depth, Found *known, QString *why) const {
     QVarLengthArray<double, 8> values;
     for (const QString &name : formula.names()) {
         double number = none;
@@ -160,7 +160,7 @@ double RigScope::value(const Formula &formula, int row, const QString &own, doub
                 number = m_alongs.value(at, none);
             else if (why && why->isEmpty())
                 *why = "\"along\" is how far it has come along a path, and neither it nor anything above it follows one";
-        } else if (!this->number(name, row, name == own, depth + 1, lookups, &number, why)) {
+        } else if (!this->number(name, row, name == own, depth + 1, known, &number, why)) {
             return none;
         }
         values << number;
@@ -171,10 +171,10 @@ double RigScope::value(const Formula &formula, int row, const QString &own, doub
     return result;
 }
 
-bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, int *lookups, double *result, QString *why) const {
-    if (depth > maxDepth || ++*lookups > maxLookups) {
+bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, Found *known, double *result, QString *why) const {
+    if (depth > maxDepth) {
         if (why && why->isEmpty())
-            *why = QString("\"%1\" leads back to itself").arg(name);
+            *why = QString("it leads through more than %1 numbers, one after the other").arg(maxDepth);
         return false;
     }
     int at = aboveOnly ? m_nodes[row].parent : row;
@@ -187,7 +187,22 @@ bool RigScope::number(const QString &name, int row, bool aboveOnly, int depth, i
             *result = keyed.x();
             return true;
         }
-        *result = found->text.isEmpty() ? found->value : value(found->formula, at, name, found->value, depth, lookups, why);
+        if (found->text.isEmpty()) {
+            *result = found->value;
+            return std::isfinite(*result);
+        }
+        // Many may lead to one number, so each is worked out once; met again
+        // while it is still being worked out, it leads back to itself.
+        const QPair<int, QString> which(at, name);
+        if (const auto before = known->constFind(which); before != known->constEnd()) {
+            if (!*before && why && why->isEmpty())
+                *why = QString("\"%1\" leads back to itself").arg(name);
+            *result = before->value_or(none);
+            return std::isfinite(*result);
+        }
+        known->insert(which, std::nullopt);
+        *result = value(found->formula, at, name, found->value, depth, known, why);
+        known->insert(which, *result);
         return std::isfinite(*result);
     }
     if (why && why->isEmpty())
@@ -277,8 +292,11 @@ QVector<int> rigOrder(QVector<RigNode> *nodes) {
             RigNode &node = (*nodes)[row];
             if (state[row] == Untouched) {
                 state[row] = Under;
-                for (int other : {node.parent, node.path, node.behind})
+                for (int other : {node.parent, node.path, node.behind, node.target, node.pole})
                     if (other >= 0 && state[other] == Untouched)
+                        waiting << other;
+                for (int other : std::as_const(node.after))
+                    if (state[other] == Untouched)
                         waiting << other;
                 continue;
             }
@@ -286,9 +304,10 @@ QVector<int> rigOrder(QVector<RigNode> *nodes) {
             if (state[row] == Done)
                 continue;
             // One not done by now waits for this one: a loop.
-            for (int *other : {&node.parent, &node.path, &node.behind})
+            for (int *other : {&node.parent, &node.path, &node.behind, &node.target, &node.pole})
                 if (*other >= 0 && state[*other] != Done)
                     *other = -1;
+            node.after.removeIf([&](int other) { return state[other] != Done; });
             state[row] = Done;
             order << row;
         }
@@ -315,6 +334,15 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
     QVector<int> dropped;
     for (int row = 0; row < list.size(); ++row) {
         const RigFollow follow = list[row].rig.follow;
+        const RigReach reach = list[row].rig.reach;
+        const bool lost = reach.isSet() && !keys.contains(reach.target);
+        if (lost || (!reach.pole.isEmpty() && !keys.contains(reach.pole))) {
+            if (lost)
+                (*objects)[row].rig.reach = {};
+            else
+                (*objects)[row].rig.reach.pole.clear();
+            dropped << row;
+        }
         if (follow.isSet() && !keys.contains(follow.path)) {
             (*objects)[row].rig.follow = {};
             (*objects)[row].rig.along = 0;
@@ -323,7 +351,8 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
         } else {
             continue;
         }
-        dropped << row;
+        if (dropped.isEmpty() || dropped.last() != row)
+            dropped << row;
     }
     return dropped;
 }
@@ -350,14 +379,58 @@ bool dropLostNumberKeys(SceneObject *object) {
 void exchangePaths(Rig *rig, const QHash<QString, QString> &keys) {
     rig->follow.path = keys.value(rig->follow.path, rig->follow.path);
     rig->follow.behind = keys.value(rig->follow.behind, rig->follow.behind);
+    rig->reach.target = keys.value(rig->reach.target, rig->reach.target);
+    rig->reach.pole = keys.value(rig->reach.pole, rig->reach.pole);
 }
+
+namespace {
+// The limbs of those that reach, and who has to wait for them. A bone is bent by
+// one of them at most, and none reaches for what its own limb carries.
+void findLimbs(const QVector<SceneObject> &objects, const QHash<QString, int> &rows, QVector<RigNode> *nodes) {
+    QVector<int> ends; // By row, the end of the limb it is a bone of.
+    for (int row = 0; row < objects.size(); ++row) {
+        const RigReach &reach = objects[row].rig.reach;
+        if (!reach.isSet() || !objects[row].isBone())
+            continue;
+        if (ends.isEmpty())
+            ends.fill(-1, objects.size());
+        RigNode &node = (*nodes)[row];
+        for (int up = node.parent; up >= 0 && up != row && node.limb.size() < reach.bones; up = (*nodes)[up].parent) {
+            if (!objects[up].isBone() || objects[up].rig.reach.isSet() || ends[up] >= 0)
+                break;
+            ends[up] = row;
+            node.limb.prepend(up);
+        }
+        const auto carries = [&](int other) {
+            for (qsizetype steps = 0; other >= 0 && steps <= objects.size(); ++steps, other = (*nodes)[other].parent)
+                if (other == row || ends[other] == row)
+                    return true;
+            return false;
+        };
+        node.target = rows.value(reach.target, -1);
+        node.pole = reach.pole.isEmpty() ? -1 : rows.value(reach.pole, -1);
+        if (carries(node.target))
+            node.target = -1;
+        if (carries(node.pole))
+            node.pole = -1;
+    }
+    if (ends.isEmpty())
+        return;
+    for (int row = 0; row < objects.size(); ++row) {
+        RigNode &node = (*nodes)[row];
+        for (int other : {node.parent, node.path, node.target, node.pole})
+            if (const int end = other < 0 ? -1 : ends[other]; end >= 0 && end != row && end != ends[row] && !node.after.contains(end))
+                node.after << end;
+    }
+}
+} // namespace
 
 QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
     const QVector<int> parents = parentRows(objects);
     QHash<QString, int> rows;
     for (const SceneObject &object : objects)
-        if (object.rig.follow.isSet())
-            for (const QString &key : {object.rig.follow.path, object.rig.follow.behind})
+        if (object.rig.follow.isSet() || object.rig.reach.isSet())
+            for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole})
                 if (!key.isEmpty())
                     rows.insert(key, -1);
     if (!rows.isEmpty())
@@ -371,7 +444,7 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
         RigNode &node = nodes[row];
         node.rig = &object.rig;
         node.parent = parents[row];
-        node.looksBack = !object.hasMesh();
+        node.looksBack = !object.hasScale();
         if (!object.rig.follow.isSet())
             continue;
         node.path = rows.value(object.rig.follow.path, -1);
@@ -383,6 +456,7 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
             path = std::make_shared<RigPath>(*objects[node.path].mesh.curve, objects[node.path].scale);
         node.measured = path;
     }
+    findLimbs(objects, rows, &nodes);
     return nodes;
 }
 
@@ -512,6 +586,18 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
             troubles << "what it follows follows it in turn, so it stays where it is";
         if (!object.rig.follow.behind.isEmpty() && asked[row].behind < 0)
             troubles << "the one it is to keep behind is gone";
+        if (const RigReach &reach = object.rig.reach; reach.isSet()) {
+            if (!object.isBone())
+                troubles << "only a bone reaches, so its reach does nothing";
+            else if (asked[row].limb.isEmpty())
+                troubles << "it has no bone above it that is free to bend, so it can't reach";
+            else if (asked[row].limb.size() < reach.bones)
+                troubles << QString("it is to bend %1 bones and only %2 above it are free to").arg(reach.bones).arg(asked[row].limb.size());
+            if (object.isBone() && nodes[row].target < 0)
+                troubles << "what it reaches for is gone or goes where it goes, so it stays as it is";
+            if (object.isBone() && !reach.pole.isEmpty() && nodes[row].pole < 0)
+                troubles << "the pole of its reach is gone or goes where it goes, so it counts for nothing";
+        }
         const auto check = [&](const QString &name, const Formula &formula) {
             QString why;
             if (!std::isfinite(scope.value(formula, row, 0, &why)))
