@@ -48,6 +48,10 @@ struct AnimatedNode {
     int path = -1, behind = -1;
     std::shared_ptr<const RigPath> measured = nullptr;
     bool bone = false;
+    // What a bone reaches for, its pole and its limb, and the ends of the limbs
+    // this one waits for, as RigNode has them.
+    int target = -1, pole = -1;
+    QVector<int> limb{}, after{};
 };
 
 // The world-space pose of every node at a frame, which may be between whole

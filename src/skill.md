@@ -1057,17 +1057,23 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
    {"name": "Hips", "head": [0, 0.8, 0], "tail": [0, 1.3, 0]},
    {"name": "Thigh.L", "parent": "Hips", "head": [0.18, 0.84, 0], "tail": [0.18, 0.47, 0.02]},
    {"name": "Shin.L", "parent": "Thigh.L", "tail": [0.18, 0.1, 0]},
-   {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]}]},
+   {"name": "Foot.L", "parent": "Shin.L", "tail": [0.18, 0.05, 0.3]},
+   {"name": "Step.L", "head": [0.18, 0, 0.25], "tail": [0.18, 0, 0.45]}]},
  {"op": "skin", "object": "Walker", "root": "Hips"},
- {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, 0, 0]},
-   "Thigh.L": [25, 0, 0], "Shin.L": [-5, 0, 0], "Foot.L": [5, 0, 0],
-   "Thigh.R": [-18, 0, 0], "Shin.R": [-18, 0, 0], "Foot.R": [12, 0, 0]}},
- {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, 0, 0.3]},
-   "Thigh.L": [3, 0, 0], "Shin.L": [-6, 0, 0], "Foot.L": [3, 0, 0],
-   "Thigh.R": [20, 0, 0], "Shin.R": [-55, 0, 0], "Foot.R": [15, 0, 0]}},
- {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.6]}}},
- {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, 0, 0.9]}}},
- {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, 0, 1.2]}}},
+ {"op": "reach", "object": "Foot.L", "target": "Step.L", "turn": true},
+ {"op": "reach", "object": "Foot.R", "target": "Step.R", "turn": true},
+ {"op": "pose", "frame": 1, "bones": {"Hips": {"move": [0, -0.06, 0]},
+   "Step.L": {"move": [0, 0, 0.25], "turn": [0, 0, 0]},
+   "Step.R": {"move": [0, 0, -0.25], "turn": [-20, 0, 0]}}},
+ {"op": "pose", "frame": 7, "bones": {"Hips": {"move": [0, -0.02, 0.25]},
+   "Step.L": {"move": [0, 0, 0.25], "turn": [0, 0, 0]},
+   "Step.R": {"move": [0, 0.1, 0.25], "turn": [-25, 0, 0]}}},
+ {"op": "pose", "frame": 13, "from": 1, "flip": true, "bones": {"Hips": {"move": [0, -0.06, 0.5]},
+   "Step.L": {"move": [0, 0, 0.25]}, "Step.R": {"move": [0, 0, 0.75]}}},
+ {"op": "pose", "frame": 19, "from": 7, "flip": true, "bones": {"Hips": {"move": [0, -0.02, 0.75]},
+   "Step.L": {"move": [0, 0.1, 0.75]}, "Step.R": {"move": [0, 0, 0.75]}}},
+ {"op": "pose", "frame": 25, "from": 1, "bones": {"Hips": {"move": [0, -0.06, 1]},
+   "Step.L": {"move": [0, 0, 1.25]}, "Step.R": {"move": [0, 0, 0.75]}}},
  {"op": "add", "kind": "plane", "name": "Floor", "scale": [6, 1, 6], "color": "#8d949c"},
  {"op": "add", "kind": "sun", "position": [3, 5, 2], "lookAt": [0, 0, 0]},
  {"op": "add", "kind": "camera", "position": [3.4, 1.2, 2.4], "lookAt": [0, 0.65, 0.6], "fov": 32}]
@@ -1095,9 +1101,18 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
 - `from` takes a pose from another frame and `flip` turns it left for right:
   the second step of a walk is the first one flipped, and its last frame is
   its first.
-- Nothing holds a foot to the floor: check with `omablend look --frame N` from
-  the side at several frames, and set the hips' `move` and the joints until it
-  neither slides nor sinks.
+- `reach` has a foot or a hand go with another object, its target, and bends
+  the two bones above it (`bones` for more) to bring it there. The end does
+  what the target has moved and turned since rest, so at rest nothing moves,
+  wherever the target stands. Key the target and the hips, not the leg: a
+  planted foot is two keys with the same `move`, and stays put to a fraction
+  of a millimetre. `turn` keeps the foot flat, or rolls it on its ball where the
+  target stands there. A channel holds its first key before it: give `turn`
+  in the first pose too. A limb bends the way it is bent at rest, so model
+  a knee a little forward and an elbow a little back, or give a `pole` to bend
+  towards. What is too far off is pointed at, unless it may `stretch`: lower
+  the hips. No target can be under its own limb. Keys can't turn a reach on
+  or off.
 - glTF takes bones, skins and their motion along. USD, OBJ and STL have the
   mesh as it is at rest. Motion blur doesn't blur a bend, only whole objects.
 
@@ -1274,6 +1289,7 @@ positions in scene units, Y up; angles in degrees):
 - `number`: gives objects numbers by name; `drive`: has formulas set their
   channels: see "Numbers and formulas" above. A text is a formula, `null`
   removes one.
+- `reach`: has a limb of bones bring its end to an object: see "Characters" above.
 - `follow`: puts objects on a curve: see "Following a path" above.
 - `retime`: moves keys in time, all channels alike: see "Changing the timing"
   above.

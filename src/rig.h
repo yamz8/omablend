@@ -89,25 +89,41 @@ struct RigFollow {
     }
 };
 
+// What the end of a limb of bones reaches for (see reach.h).
+struct RigReach {
+    QString target;       // The lasting id of what it reaches for, or empty for none.
+    QString pole;         // That of what the limb bends towards, or empty.
+    int bones = 2;        // How many bones above it bend.
+    bool stretch = false; // Whether they grow to reach what is too far off.
+    bool turn = false;    // Whether the end turns with the target, and not with the limb.
+    bool isSet() const { return !target.isEmpty(); }
+    bool operator==(const RigReach &other) const {
+        return target == other.target && pole == other.pole && bones == other.bones && stretch == other.stretch && turn == other.turn;
+    }
+};
+inline constexpr int maxReachBones = 64;
+
 struct Rig {
     QMap<QString, RigNumber> numbers;
     QVector<RigDrive> drives; // At most one to a target.
     RigFollow follow;
+    RigReach reach;
     double along = 0;
     // With a formula on any axis of the rotation, all three as measured from
     // the parent. They can't be had back from the object's own rotation, as
     // the same turn can be said by other angles.
     QVector3D within;
 
-    bool isEmpty() const { return numbers.isEmpty() && drives.isEmpty() && !follow.isSet() && along == 0; }
-    // Whether it can put the object elsewhere, or change it.
+    bool isEmpty() const { return numbers.isEmpty() && drives.isEmpty() && !follow.isSet() && !reach.isSet() && along == 0; }
+    // Whether it can put the object elsewhere at rest, or change it there, which a
+    // reach never does.
     bool acts() const { return !drives.isEmpty() || follow.isSet(); }
     bool drivesChannel(Channel channel) const;
     const RigDrive *drive(const RigTarget &target) const;
     // Whether anything in it depends on the frame by itself.
     bool usesFrame() const;
     bool operator==(const Rig &other) const {
-        return numbers == other.numbers && drives == other.drives && follow == other.follow && along == other.along
+        return numbers == other.numbers && drives == other.drives && follow == other.follow && reach == other.reach && along == other.along
             && (within == other.within || !drivesChannel(Channel::Rotation));
     }
     bool operator!=(const Rig &other) const { return !(*this == other); }
@@ -139,6 +155,11 @@ struct RigNode {
     bool looksBack = false; // A camera or a light, which faces along -Z.
     // The keys its numbers may have, or null for them as they are at rest.
     const QVector<Track> *tracks = nullptr;
+    // What it reaches for, the pole, and the bones that bend, from the top.
+    int target = -1, pole = -1;
+    QVector<int> limb;
+    // The ends of limbs to be worked out first, as this one goes by a bone of theirs.
+    QVector<int> after;
 };
 
 // The numbers known to a row, looked up from it upward.
@@ -175,8 +196,8 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
 // How far a row has come: by its keys or at rest, by its formula, or behind.
 double rigAlong(const QVector<RigNode> &nodes, const RigScope &scope, int row, double present, const QVector<double> &alongs);
 
-// The order to work rows out in: each after its parent, its path and the one it
-// keeps behind, and a link that leads back counts for nothing and is cut.
+// The order to work rows out in: each after its parent, its path, the one it
+// keeps behind and what it reaches for, and a link that leads back counts for nothing and is cut.
 QVector<int> rigOrder(QVector<RigNode> *nodes);
 
 QVector<RigNode> rigNodes(const QVector<SceneObject> &objects);
@@ -193,7 +214,7 @@ QVector<int> settleRigs(QVector<SceneObject> *objects);
 // are then and how far along they are.
 void settleInputs(QVector<SceneObject> *shown, const QVector<double> &alongs, double frame);
 
-// Has them go without a path or one to keep behind that is gone, standing where
+// Has them go without a path, one to keep behind or one to reach for that is gone, standing where
 // they are, and says which did.
 QVector<int> dropLostPaths(QVector<SceneObject> *objects);
 // Whether the object can have keys on it: a channel of its kind, or a number of

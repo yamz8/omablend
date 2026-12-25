@@ -725,7 +725,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
         const SceneObject object = run.object(copy);
-        if (object.parent > 0 || object.rig.follow.isSet())
+        if (object.parent > 0 || object.rig.follow.isSet() || object.rig.reach.isSet())
             for (const QHash<QString, QString> &made : std::as_const(copies)) {
                 if (std::find(made.cbegin(), made.cend(), object.key) == made.cend())
                     continue;
@@ -1007,6 +1007,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyModifierOp(run, ids, op, outcome, error);
     if (name == "number" || name == "drive")
         return applyFormulas(run, ids, op, outcome, error);
+    if (name == "reach")
+        return applyReachOp(run, ids, op, outcome, error);
     if (name == "follow")
         return applyFollow(run, ids, op, outcome, error);
     if (name == "key")

@@ -46,7 +46,7 @@ void Backend::settleRigs() {
             climbed << up;
             ids << up;
         }
-        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind})
+        for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole})
             if (const int other = key.isEmpty() ? -1 : index.withKey(key); other >= 0)
                 ids << other;
         if (object.rig.acts())
