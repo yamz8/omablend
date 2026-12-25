@@ -17,6 +17,7 @@
 #include "sceneops.h"
 #include "shapekeys.h"
 #include "shownscene.h"
+#include "skin.h"
 
 // The operations that let things fall (see physics.h): simulate, whose result is
 // ordinary keys, drape, whose result is the cloth's own mesh, and cloth, whose
@@ -922,13 +923,15 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             }
         }
         const QMatrix4x4 held = objectTransform(shown[run.rowOf(holder)]).inverted();
-        const QVector<bool> animated = animatedRows(stored);
+        // A mesh that follows bones bends though it has no keys and never moves as an object.
+        const QVector<bool> animated = animatedRows(stored), bent = bentRows(stored, animated);
         std::vector<std::vector<physics::Vec>> surfaces;
         physics::Flow flow;
         const QVector<SceneObject> later[2]{shownScene(stored, (from + to) / 2), shownScene(stored, to)};
         for (int one : std::as_const(over)) {
             const int other = run.rowOf(one);
             surfaces.push_back(surfaceOf(shown[other], objectTransform(shown[other])));
+            flow.bends = flow.bends || bent[other];
             for (const QVector<SceneObject> &then : later)
                 flow.bends = flow.bends || (animated[other] && evaluatedMesh(then[other]).vertices != evaluatedMesh(shown[other]).vertices);
         }
@@ -944,7 +947,7 @@ bool applyCloth(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcom
             const QVector<SceneObject> now = shownScene(stored, from + frame);
             for (size_t i = 0; i < surfaces.size(); ++i) {
                 const int other = run.rowOf(over[int(i)]);
-                if (!animated[other])
+                if (!animated[other] && !bent[other])
                     continue;
                 std::vector<physics::Vec> moved = surfaceOf(now[other], objectTransform(now[other]));
                 if (moved.size() != surfaces[i].size())

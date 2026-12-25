@@ -540,6 +540,26 @@ private slots:
         QVERIFY(held > 8);
     }
 
+    // A body that only its bones move is no object that moves, and pushes the cloth all the same.
+    void whatBonesBendPushesCloth() {
+        Backend backend;
+        const QJsonObject said = flowed(apply(backend, R"([{'op': 'scene', 'first': 1, 'last': 30},
+            {'op': 'add', 'kind': 'sphere', 'name': 'Fist', 'position': [-0.5, 1.4, 0], 'scale': 0.4},
+            {'op': 'add', 'kind': 'bone', 'name': 'Arm', 'position': [-0.5, 1.2, 0], 'length': 0.4},
+            {'op': 'skin', 'object': 'Fist', 'root': 'Arm'},
+            {'op': 'key', 'object': 'Arm', 'channel': 'position', 'frame': 1, 'value': [-0.5, 1.2, 0]},
+            {'op': 'key', 'object': 'Arm', 'channel': 'position', 'frame': 24, 'value': [0.2, 1.2, 0]},
+            {'op': 'add', 'kind': 'plane', 'name': 'Curtain', 'position': [0, 1.5, 0], 'rotation': [90, 90, 0]},
+            {'op': 'cloth', 'object': 'Curtain', 'detail': 14, 'pins': [[[0, 2, -0.5], [0, 2, 0.5]]]}])"));
+        QVERIFY2(!said.isEmpty() && !said.contains("throughOthers"), QJsonDocument(said).toJson().constData());
+        float pushed = 0;
+        for (const QVector3D &p : pointsAt(backend, "Curtain", 30)) {
+            QVERIFY((p - QVector3D(0.2f, 1.4f, 0)).length() > 0.195f);
+            pushed = std::max(pushed, p.x());
+        }
+        QVERIFY2(pushed > 0.35f, qPrintable(QString::number(pushed)));
+    }
+
     void clothSaysWhatIsWrong() {
         Backend backend;
         apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'Sheet'}, {'op': 'add', 'kind': 'sun', 'name': 'Sun'}]");
