@@ -545,8 +545,8 @@ private slots:
                 qWarning() << run.err << run.out;
             return code == 0;
         };
-        QVERIFY(change("[{'op': 'set', 'object': 0, 'modifiers': [{'type': 'recipe', 'recipe': {'name': 'Slabs', 'nodes': {'a': {'node': 'cube'},"
-                       "'b': {'node': 'move', 'of': 'a', 'by': [1, 0, 0]}}, 'result': 'b'}}]}]"));
+        QVERIFY(change("[{'op': 'modifier', 'object': 0, 'type': 'recipe', 'recipe': {'name': 'Slabs', 'nodes': {'a': {'node': 'cube'},"
+                       "'b': {'node': 'move', 'of': 'a', 'by': [1, 0, 0]}}, 'result': 'b'}}]"));
         Open open(path);
         QVERIFY(open.ready);
         open.backend.select(open.backend.storedObjects()[0].id);
@@ -566,9 +566,10 @@ private slots:
         QVERIFY(change("[{'op': 'recipe', 'recipe': {'name': 'Slabs', 'nodes': {'a': {'node': 'cube'}}, 'result': 'a'}}]"));
         QTRY_COMPARE(nodes(), before - 1);
         QCOMPARE(board->property("chosen").toString(), QString());
-        // Taken off the object, there is nothing for the board to show.
-        QVERIFY(change("[{'op': 'set', 'object': 0, 'modifiers': []}]"));
-        QTRY_VERIFY(!board->isVisible());
+        // Taken off the object, the board stays, empty, for undo to fill again.
+        QVERIFY(change("[{'op': 'modifier', 'object': 0, 'index': 0, 'remove': true}]"));
+        QTRY_COMPARE(nodes(), 0);
+        QVERIFY(board->isVisible());
         QVERIFY2(open.warnings.isEmpty(), qPrintable(open.warnings.join('\n')));
     }
 
