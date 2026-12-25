@@ -664,8 +664,17 @@ void Sculptor::smooth(const std::vector<int> &reached, const std::vector<float> 
             bool border = false;
             for (size_t k = 0; k < around.size(); ++k)
                 border |= std::count(around.begin(), around.end(), around[k]) == 1;
+            // And a corner of it stays, or a square would become round.
+            V turn(1, 0, 0), other = turn;
+            if (border) {
+                int ends = 0;
+                for (int neighbour : around)
+                    if (std::count(around.begin(), around.end(), neighbour) == 1)
+                        (ends++ ? other : turn) = unitVector(vertices[neighbour] - vertices[vertex]);
+            }
+            const bool corner = border && dot(turn, other) > -0.5f;
             const size_t before = all.size();
-            for (size_t k = 0; k < around.size(); ++k) {
+            for (size_t k = 0; k < around.size() && !corner; ++k) {
                 if (k && around[k] == around[k - 1])
                     continue;
                 if (border && std::count(around.begin(), around.end(), around[k]) != 1)

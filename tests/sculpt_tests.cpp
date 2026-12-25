@@ -462,7 +462,7 @@ private slots:
         const PolyMesh before = meshOf(backend, "Rock");
         QCOMPARE(run(backend, "[{'op': 'sculpt', 'object': 'Rock', 'mirror': 'x', 'strokes': [{'brush': 'rough', 'at': 'all', 'radius': 0.4},"
                               "{'brush': 'flatten', 'at': ['toward', 1, 1, 0], 'radius': 0.4}, {'brush': 'grab', 'at': ['top', 0, 0], 'radius': 0.3, 'move': [0, 0.2, 0]},"
-                              "{'brush': 'mask', 'at': ['left', 0, 0], 'radius': 0.3}]}]"), QString());
+                              "{'brush': 'mask', 'at': ['left', 0, 0], 'radius': 0.3, 'falloff': 'flat'}]}]"), QString());
         QVERIFY(meshOf(backend, "Rock") != before);
         QVERIFY(attributeNamed(meshOf(backend, "Rock"), "mask"));
         backend.undo();
