@@ -22,7 +22,7 @@ Popup {
     onAboutToHide: active = false
     onClosed: board.close()
 
-    signal took(string name)
+    signal took(string name, int ungrounded)
 
     property int current: 0
     property int row: 0
@@ -83,7 +83,7 @@ Popup {
         asked = result
         if (result.ok) {
             close()
-            took(name)
+            took(name, result.ungrounded)
         }
     }
 

@@ -55,6 +55,9 @@ void takeMaterial(SceneObject *object, const SceneObject &from);
 // shownscene.h), and carrying them here as well would move them twice. A
 // descendant's own keys are never touched: keys are where things are in the
 // scene, so a keyed channel stays where its keys put it.
+// What the ground made of an object's keys is remembered no longer when none of those
+// for its place are left. To be asked after any change to them.
+void forgetGround(SceneObject *object);
 void carryDescendants(QVector<SceneObject> *scene, const QVector<SceneObject> &from, const QSet<int> &placed);
 
 // Where a turn being placed came from, which says how a key is to have it.
