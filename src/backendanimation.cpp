@@ -1,5 +1,7 @@
 #include "backendparts.h"
 
+#include <QJsonDocument>
+#include <QPointF>
 #include <QQmlEngine>
 #include <QSet>
 #include <algorithm>
@@ -420,16 +422,70 @@ bool Backend::deleteKeys(const QList<int> &frames) {
     });
 }
 
+// As the window says an ease: a name, or a curve's four numbers in brackets.
+static bool easeFromText(const QString &text, Ease *ease) {
+    if (!text.startsWith('['))
+        return easeFromName(text, ease);
+    const QJsonDocument list = QJsonDocument::fromJson(text.toUtf8());
+    return list.isArray() && easeFromJson(list.array(), ease);
+}
+
+static bool easeKeys(SceneObject *object, const QList<int> &frames, const Ease &ease) {
+    bool any = false;
+    for (int frame : frames)
+        any |= setEase(&object->tracks, frame, ease);
+    return any;
+}
+
 bool Backend::setKeyEase(const QList<int> &frames, const QString &ease) {
     Ease value;
-    if (!easeFromName(ease, &value))
-        return false;
-    return editSelectedTracks([&](SceneObject &object) {
-        bool any = false;
-        for (int frame : frames)
-            any |= setEase(&object.tracks, frame, value);
-        return any;
-    });
+    return easeFromText(ease, &value) && editSelectedTracks([&](SceneObject &object) { return easeKeys(&object, frames, value); });
+}
+
+void Backend::previewKeyEase(const QList<int> &frames, const QString &ease) {
+    Ease value;
+    if (!easeFromText(ease, &value))
+        return;
+    const QSet<int> wanted(frames.cbegin(), frames.cend());
+    QSet<int> ids;
+    for (const SceneObject &object : std::as_const(m_objects))
+        if (m_selected.contains(object.id)
+            && std::any_of(object.tracks.cbegin(), object.tracks.cend(), [&](const Track &track) {
+                   return std::any_of(track.keys.cbegin(), track.keys.cend(), [&](const Key &key) { return wanted.contains(key.frame); });
+               }))
+            ids << object.id;
+    if (ids.isEmpty())
+        return;
+    beginDrag(ids, false, true);
+    // From how the drag found them each time, so that pulling it back to there
+    // leaves nothing to undo.
+    m_pending = m_dragStart.objects;
+    for (SceneObject &object : m_pending)
+        if (ids.contains(object.id))
+            easeKeys(&object, frames, value);
+    m_shownValid = false;
+    updateDirty();
+}
+
+void Backend::commitKeyEase() { finishDrag(); }
+
+void Backend::cancelKeyEase() { cancelDrag(); }
+
+QVariantMap Backend::easeCurve(const QString &text) const {
+    Ease ease;
+    easeFromText(text, &ease);
+    // Fine enough for the swings of elastic and the corners of bounce.
+    constexpr int steps = 96;
+    QVariantList points;
+    for (int i = 0; i < steps; ++i)
+        points << QPointF(double(i) / steps, ease.shareAt(double(i) / steps));
+    // The next key itself, which one that holds goes to in a leap.
+    if (ease == Ease::Constant)
+        points << QPointF(1, 0);
+    points << QPointF(1, 1);
+    // By way of their text, which has a float's own few digits.
+    const Ease near = curveNear(ease);
+    return {{"points", points}, {"handles", easeToJson(near).toArray().toVariantList()}};
 }
 
 bool Backend::retime(const QList<int> &ids, const Retime &how, bool keepLast, RetimeReport *report, RetimeProblem *problem) {

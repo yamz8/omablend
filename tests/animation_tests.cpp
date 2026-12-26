@@ -180,6 +180,26 @@ private slots:
     }
 
     // As far as it likes where there is room, and to the edge where there is none.
+    // What a named ease is shaped from by hand moves as it did, so that taking
+    // hold of a handle changes nothing by itself.
+    void aNamedEaseIsShapedFromItsOwnCurve() {
+        for (const Ease::Kind kind : {Ease::Linear, Ease::Smooth, Ease::EaseIn, Ease::EaseOut, Ease::Overshoot, Ease::Anticipate, Ease::AnticipateOvershoot}) {
+            const Ease near = curveNear(kind);
+            QCOMPARE(near.kind, Ease::Curve);
+            double most = 0;
+            for (int i = 0; i <= 100; ++i)
+                most = std::max(most, std::abs(near.shareAt(i / 100.0) - Ease(kind).shareAt(i / 100.0)));
+            // One that draws back and overshoots is two curves joined, which
+            // one can only be near.
+            const double allowed = kind == Ease::AnticipateOvershoot ? 0.1 : 0.01;
+            QVERIFY2(most < allowed, qPrintable(easeName(kind) + ' ' + QString::number(most)));
+        }
+        const Ease own(0.123456f, -3, 0.9f, 4);
+        QCOMPARE(curveNear(own), own);
+        for (const Ease::Kind kind : {Ease::Constant, Ease::Bounce, Ease::Elastic})
+            QCOMPARE(curveNear(kind), curveNear(Ease::Smooth));
+    }
+
     void aCurveStopsWhereItsChannelDoes() {
         const Ease wild(0.3f, -2, 0.6f, 3);
         const Track free = track(Channel::Position, {{0, {0, 0, 0}, wild}, {40, {1, 0, 0}, wild}});

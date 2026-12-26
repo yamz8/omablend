@@ -103,9 +103,11 @@ struct Flow {
     QStringList warnings;
     QQuickWindow *window = nullptr;
 
-    Flow()
+    // With a theme of these colours, or none.
+    explicit Flow(const QByteArray &colors = {})
         : translator((write(dir.filePath("language"), "en\n"), dir.filePath("language"))),
-          theme(dir.filePath("omarchy")) {
+          theme((colors.isEmpty() || (QDir(dir.path()).mkpath("omarchy/theme") && write(dir.filePath("omarchy/theme/colors.toml"), colors)),
+                 dir.filePath("omarchy"))) {
         QCoreApplication::installTranslator(&translator);
         QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
         QObject::connect(&translator, &Translator::changed, &backend, &Backend::errorChanged);

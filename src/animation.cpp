@@ -369,6 +369,20 @@ bool Ease::passesKeys() const {
     }
 }
 
+Ease curveNear(const Ease &ease) {
+    const auto round = [](double number) { return float(std::round(number * 100) / 100); };
+    switch (ease.kind) {
+    case Ease::Curve: return ease;
+    case Ease::AnticipateOvershoot: return {0.68f, -0.6f, 0.32f, 1.6f};
+    case Ease::Constant:
+    case Ease::Bounce:
+    case Ease::Elastic: return curveNear(Ease::Smooth);
+    // The rest are cubic in time, and with the points a third and two thirds
+    // along so is the curve; its speeds at the ends then make it the same one.
+    default: return {round(1 / 3.0), round(ease.startSpeed() / 3), round(2 / 3.0), round(1 - ease.endSpeed() / 3)};
+    }
+}
+
 QString easeName(const Ease &ease) {
     if (ease.kind == Ease::Curve) {
         QStringList numbers;
