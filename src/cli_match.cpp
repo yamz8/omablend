@@ -44,6 +44,11 @@ QImage stacked(const QVector<QImage> &sheets) {
     return all;
 }
 
+void printLeftOut(const QVector<SceneObject> &objects) {
+    if (const QStringList left = Match::leftOut(objects); !left.isEmpty())
+        print(stdout, "Not compared, as match goes by the edges of solid things: " + left.join(", ") + ". What the picture shows of that may be taken for something else.");
+}
+
 template <typename Fail>
 int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const QString &path, std::vector<Match::Sight> &sights, const Fail &failWith) {
     const QString source = parser.value("fit");
@@ -76,6 +81,9 @@ int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const
             return failWith(QString("%1 could not be written: %2.").arg(parser.value("ops-out"), file.errorString()));
     }
 
+    // Before it is saved, as `backend` is then the scene that comes of it.
+    const QVector<SceneObject> objects = backend.objects();
+    const QStringList left = Match::leftOut(objects);
     // A fit that lays nothing on the picture is no change to make to anyone's scene.
     const bool json = parser.isSet("json"), keeps = fitted.matches && fitted.better;
     EditJob job;
@@ -95,6 +103,7 @@ int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const
             result.insert("changes", saved.value("changes"));
         if (parser.isSet("out"))
             result.insert("sheet", QFileInfo(parser.value("out")).absoluteFilePath());
+        result.insert("leftOut", QJsonArray::fromStringList(left));
         print(result);
     } else {
         for (const QString &line : Match::toText(fitted))
@@ -104,6 +113,7 @@ int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const
             for (const QString &line : Match::toText(match, parser.isSet("all")))
                 print(stdout, line);
         }
+        printLeftOut(objects);
         if (parser.isSet("out"))
             print(stdout, "Drew " + parser.value("out"));
         if (parser.isSet("ops-out"))
@@ -234,7 +244,7 @@ int matchCommand(const QStringList &arguments) {
         QJsonArray views;
         for (const Match::ViewMatch &match : std::as_const(matches))
             views << Match::toJson(match);
-        QJsonObject result{{"ok", true}, {"file", backend.filePath()}, {"views", views}};
+        QJsonObject result{{"ok", true}, {"file", backend.filePath()}, {"views", views}, {"leftOut", QJsonArray::fromStringList(Match::leftOut(objects))}};
         if (parser.isSet("out"))
             result.insert("sheet", QFileInfo(parser.value("out")).absoluteFilePath());
         print(result);
@@ -246,6 +256,7 @@ int matchCommand(const QStringList &arguments) {
         for (const QString &line : Match::toText(match, parser.isSet("all")))
             print(stdout, line);
     }
+    printLeftOut(objects);
     if (parser.isSet("out"))
         print(stdout, "Drew " + parser.value("out"));
     return 0;

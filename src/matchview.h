@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <optional>
 
 #include "match.h"
@@ -38,5 +39,8 @@ struct Sight {
 
 QString viewHelp();
 QVector<Named> named(const QVector<SceneObject> &objects);
+// What is seen of a scene but has no edges to go by, and so isn't compared:
+// "the particles of Fountain", "the hair of Bear".
+QStringList leftOut(const QVector<SceneObject> &objects);
 
 } // namespace Match

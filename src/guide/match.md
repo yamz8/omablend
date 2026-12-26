@@ -17,7 +17,8 @@ photo.png from Camera, 1280 × 960
 
 - It goes by edges: where things end, where they turn, and where shadows end.
   Colours and light needn't be right, but a thing of the same colour as what is
-  behind it has no edge to go by.
+  behind it has no edge to go by. Particles and hair have none either: they are
+  left out, and it says so.
 - What is in brackets is in scene units, square to the view. "can't tell up or
   down": its edges slide along themselves that way.
 - **Look at the sheet** (`--out`): green lies on the picture, orange is off,

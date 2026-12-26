@@ -205,6 +205,22 @@ private slots:
         QCOMPARE(of(match, "Aside").verdict, Match::ObjectMatch::Outside);
     }
 
+    // Particles and hair aren't compared, and that is said.
+    void whatIsLeftOutIsSaid() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'particles', 'object': 'Tin'}, {'op': 'hair', 'object': 'Ball'}]"));
+        const Match::ViewMatch match = compared(scene, m_photo);
+        QVERIFY2(of(match, "Tin").verdict == Match::ObjectMatch::Fits && of(match, "Ball").verdict == Match::ObjectMatch::Fits, told(match).constData());
+        QVERIFY(scene.saveAs(at("furry.omablend")));
+        int code = -1;
+        const QJsonArray left = run({"furry.omablend", "photo.png", "--json"}, &code).value("leftOut").toArray();
+        QCOMPARE(left, (QJsonArray{"the hair of Ball", "the particles of Tin"}));
+        QVERIFY(run({"table.omablend", "photo.png", "--json"}, &code).value("leftOut").toArray().isEmpty());
+        const QByteArray ops = "[{\"op\": \"set\", \"object\": \"Tin\", \"position\": {\"fit\": [0.1, 0, 0]}}]";
+        QCOMPARE(run({"furry.omablend", "photo.png", "--json", "--dry-run", "--fit", "-"}, &code, nullptr, ops).value("leftOut").toArray(), left);
+    }
+
     // A case full of books is still known by its own outline.
     void muchInsideLeavesTheOutlineItsSay() {
         Backend scene;

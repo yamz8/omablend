@@ -175,4 +175,15 @@ QVector<Named> named(const QVector<SceneObject> &objects) {
     return list;
 }
 
+QStringList leftOut(const QVector<SceneObject> &objects) {
+    QStringList list;
+    for (const SceneObject &object : objects) {
+        if (particlesSeen(object))
+            list << "the particles of " + object.name;
+        if (object.visible && object.hasMesh() && !object.hairs.isEmpty())
+            list << "the hair of " + object.name;
+    }
+    return list;
+}
+
 } // namespace Match
