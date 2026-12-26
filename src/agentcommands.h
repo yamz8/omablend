@@ -192,6 +192,20 @@ int lookCommand(const QStringList &arguments);
 // the same numbers. --dry-run writes no scene; --ops-out writes the batch.
 int matchCommand(const QStringList &arguments);
 
+// ## omablend bake <scene> --object ref... [--from ref...] [--maps names] [--size px] [--samples N] [--out other.omablend] [--json]
+//
+// Works out pictures of a surface from the traced scene (see bake.h) and puts
+// them on the object: its own, or with --from those of detailed objects that
+// stand in the same place. Several objects share the pictures. An object
+// without texture coordinates is laid out; one whose own overlap is refused
+// unless --unwrap says to lay it out anew.
+//
+// The pictures go into "textures" beside the scene, numbered where the names
+// are taken unless --replace says otherwise, and the scene is changed and saved
+// as edit does it: in the open window as one step, or in the file. When it is
+// stopped or anything fails there is neither a picture nor a change.
+int bakeCommand(const QStringList &arguments);
+
 // ## omablend pixel <shot.exr> <X,Y>... [--json]
 //
 // What is at a pixel of a traced render, read from the passes that
