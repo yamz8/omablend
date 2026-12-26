@@ -242,6 +242,12 @@ private slots:
         const Match::Compared one{&match, &sight.picture};
         const QImage single = Match::sheet(scene, {one});
         QVERIFY(single.width() >= 2 * m_photo.width() && single.width() <= 1600 && single.height() > m_photo.height() * 1.5);
+        // Below the edges are the picture and, to its right, the scene's forms.
+        int filled = 0;
+        for (int y = 0; y < m_photo.height() / 2; ++y)
+            for (int x = m_photo.width() + 40; x < single.width() - 10; ++x)
+                filled += single.pixelColor(x, m_photo.height() + 60 + y) != QColor("#16181d");
+        QVERIFY2(filled > m_photo.width() * m_photo.height() / 4, qPrintable(QString::number(filled)));
         for (const int count : {2, 5, 8}) {
             const QImage many = Match::sheet(scene, QVector<Match::Compared>(count, one));
             QVERIFY2(many.width() <= Match::widestSheet && many.height() <= Match::tallestSheet, qPrintable(QString("%1 %2").arg(many.width()).arg(many.height())));
