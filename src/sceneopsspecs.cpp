@@ -43,7 +43,8 @@ QVector<Field> lookFields() {
         {"ior", Type::Number, SurfaceMaterial::minIor, SurfaceMaterial::maxIor, "mesh; how strongly glass bends light: water 1.33, glass 1.5 (default), diamond 2.4"},
         {"shading", Type::Shading, 0, 0, "mesh; default auto"},
         {"texture", Type::Texture, 0, 0,
-         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"size\", \"rotation\", \"fit\"}; "
+         "mesh: an image on it, {\"image\": \"builtin:wood\" or a path, \"normal\", \"roughness\", \"metallic\", \"occlusion\", "
+         "\"emission\", \"opacity\", \"alpha\", \"cutoff\", \"size\", \"rotation\", \"fit\"}; "
          "null removes it"},
         {"visible", Type::Bool, 0, 0, "default true"},
         {"strength", Type::Number, 0, maxStrength, "light; sun default 1, the others 4"},
@@ -807,7 +808,8 @@ QString typeText(const Field &field) {
 // What a texture takes, after why one was refused.
 QString textureHelp() {
     return QString(". A texture is {\"image\": \"builtin:wood\"} or {\"image\": \"photos/oak.png\"} (relative to the scene's "
-                   "folder), with \"normal\" and \"roughness\" maps, \"size\" (scene units per tile), \"rotation\" "
+                   "folder), with \"normal\", \"roughness\", \"metallic\", \"occlusion\", \"emission\" and \"opacity\" "
+                   "pictures, \"alpha\" (cut, soft or solid: what clear parts do), \"cutoff\", \"size\" (scene units per tile), \"rotation\" "
                    "(degrees) and \"fit\" (stretch, keep, face, front, top or side) optional; the builtins are %1")
         .arg(builtinimages::names().join(", "));
 }
@@ -1043,7 +1045,11 @@ QString opsNotes() {
           << "scene units one tile covers, whatever the object's scale. A path is a local file, relative to the scene's"
           << "folder; its tiles keep its proportions (\"fit\": \"keep\"). \"fit\": \"face\" instead lays it exactly once over the"
           << "object's broadest side, for a poster or a screen, and front, top or side name the side. Or a builtin pattern,"
-          << "which needs no file and brings its own normal and roughness maps:";
+          << "which needs no file and brings its own normal and roughness maps (below)."
+          << "More pictures, each a path: \"metallic\", \"occlusion\" and \"opacity\" are grey, \"emission\" is in colour. The metallic and"
+          << "emission ones are multiplied by the material's metallic and emission, so set those to 1. An image's own clear parts"
+          << "are cut out or see-through as the image is; \"alpha\": \"cut\" (with a \"cutoff\", 0.5), \"soft\" or \"solid\" says it."
+          << "The builtins:";
     for (const QString &name : builtinimages::names())
         lines << QString("  builtin:%1  %2; tile %3").arg(name, -9).arg(builtinimages::summary(name)).arg(builtinimages::naturalSize(name));
     lines << "  Like {\"op\": \"set\", \"object\": \"Floor\", \"color\": \"#ffffff\", \"texture\": {\"image\": \"builtin:planks\"}}";

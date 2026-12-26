@@ -312,8 +312,9 @@ void ObjectGroups::read(int row, bool added) {
     // Glass is drawn after what is behind it, each on its own. A scale that
     // turns an object inside out turns its triangles round too, which is told
     // of a whole Model only.
-    // So is one of several materials.
+    // So is one of several materials, and what a picture makes partly clear.
     const bool alike = id != m_apart && value(row, "itemParts").toList().isEmpty() && !value(row, "itemOutlined").toBool() && !(value(row, "itemTransmission").toFloat() > 0)
+        && look.texture.value("alpha").toString() != "soft"
         && item.scale.x() * item.scale.y() * item.scale.z() > 0 && !look.mesh.vertices.isEmpty();
 
     const bool same = !added && alike == record->alike && look == record->look;

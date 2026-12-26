@@ -734,7 +734,7 @@ private slots:
         QVERIFY(write(dir.filePath("in/a.obj"), "mtllib a.mtl lost.mtl\nv 0 0 0 1 0 0\nv 1 0 0\nv 0 1 0\nl 1 2\ncurv 0 1 1 2\nusemtl M\nf 1 2 3\nusemtl N\nf 1 3 2\n"));
         // Tf says nothing of glass from most programs, nor an Ni of 1.
         QVERIFY(write(dir.filePath("in/a.mtl"), "newmtl M\nKd 1 1 1\nNi 1\nTf 1 1 1\nTr 0.25\nmap_Kd ../secret.png\nmap_Ks here.png\n"
-                                                "newmtl N\nKd 1 1 1\nmap_Kd here.png\nmap_d here.png\n"));
+                                                "newmtl N\nKd 1 1 1\nmap_Kd here.png\nmap_Tr here.png\n"));
         const ObjImport result = readObj(dir.filePath("in/a.obj"));
         QVERIFY(result.ok());
         const SceneObject &object = result.objects[0];
@@ -744,7 +744,7 @@ private slots:
         QVERIFY(!object.material.texture.isSet());
         QCOMPARE(result.images.size(), 1);
         const QString said = result.leftOut.join('\n');
-        for (const char *what : {"Points and lines", "Curves and surfaces", "lost.mtl", "secret.png (it isn't in this file's folder)", "map_Ks", "See-through parts",
+        for (const char *what : {"Points and lines", "Curves and surfaces", "lost.mtl", "secret.png (it isn't in this file's folder)", "map_Ks", "map_Tr",
                                  "no texture coordinates", "Vertex colours"})
             QVERIFY2(said.contains(what), qPrintable(QString(what) + "\n" + said));
         QVERIFY(!said.contains("a.mtl"));

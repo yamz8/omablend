@@ -245,6 +245,13 @@ Changes compare(const SceneObject &a, const SceneObject &b, const Names &namesA,
             c.field("changed the material of", layer.name, (m.layers.*layer.value).name(), (n.layers.*layer.value).name());
     if (m.shading != n.shading)
         c.field("changed the material of", "shading", shadingName(m.shading), shadingName(n.shading));
+    for (const TexturePicture &picture : texturePictures())
+        if (const QString &was = m.texture.*picture.path, &now = n.texture.*picture.path;
+            was != now && picture.field != "image" && picture.field != "normal" && picture.field != "roughness")
+            c.field("changed the texture of", "texture." + picture.field, was, now);
+    if (m.texture.alpha != n.texture.alpha)
+        c.field("changed the texture of", "texture.alpha", textureAlphaName(m.texture.alpha), textureAlphaName(n.texture.alpha));
+    c.number("changed the texture of", "texture.cutoff", m.texture.cutoff, n.texture.cutoff);
     // Whatever else a material holds, as its texture.
     if (!(m == n) && !c.how.contains("changed the material of"))
         c.note("changed the texture of");

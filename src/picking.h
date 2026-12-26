@@ -35,8 +35,13 @@ QPair<QVector3D, float> boundingSphere(const SceneObject &object);
 // How far along the ray it first meets the mesh placed by the transform, in
 // the ray's own units, or -1 when it misses. Faces count from both sides,
 // since a plane is seen from below as well. triangle, if given, gets the
-// triangle it met, or -1.
-float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform, int *triangle = nullptr);
+// triangle it met, or -1, and where, if given, how far from its first corner
+// toward its second and its third. What is no farther than `past` is passed by.
+float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform, int *triangle = nullptr, float past = 1e-5f,
+                  QPair<float, float> *where = nullptr);
+// The same for an object as it is drawn, with its modifiers, through what the
+// clear parts of its textures leave out (see surfaceopacity.h).
+float rayHitsObject(const Ray &ray, const SceneObject &object);
 
 // The id of the nearest visible object the ray meets, or -1.
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray);

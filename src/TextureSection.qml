@@ -5,8 +5,8 @@ import QtQuick.Layouts
 
 // The texture in the properties panel: which image is on the surface (none,
 // a builtin pattern, or a file chosen through the desktop's file dialog),
-// and once there is one, how big a tile is and how it is turned, and its
-// normal and roughness maps. Like the material it shows the active mesh's
+// and once there is one, how big a tile is and how it is turned, its
+// other pictures, and what the clear parts of one do. Like the material it shows the active mesh's
 // and edits every selected mesh's, each change one undo step. An image that
 // can't be read is named with why, as the object is drawn without it. It
 // comes after the modifiers, so the keyboard's Tab reaches the material and
@@ -17,7 +17,7 @@ ColumnLayout {
     property Item keyHome
     readonly property var selected: backend.selectedMaterial
     readonly property var texture: selected.texture !== undefined ? selected.texture : ({})
-    readonly property bool textured: texture.image !== undefined && texture.image !== ""
+    readonly property bool textured: ["image", "normal", "roughness", "metallic", "occlusion", "emission", "opacity"].some(field => !!texture[field])
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6)
 
     visible: selected.id !== undefined
@@ -57,7 +57,7 @@ ColumnLayout {
         void language
         const path = texture[field] || ""
         if (path === "")
-            return field !== "image" && texture.builtin ? qsTr("Built-in") : qsTr("None")
+            return (field === "normal" || field === "roughness") && texture.builtin ? qsTr("Built-in") : qsTr("None")
         return path.startsWith("builtin:") ? qsTr("Built-in") : fileName(path)
     }
     // Why the first image that can't be read can't, in words.
@@ -75,6 +75,13 @@ ColumnLayout {
         const status = texture[field + "Status"]
         return status === undefined || status === "ok"
     }
+
+    // What the clear parts of a picture do (see SceneTexture::alpha).
+    readonly property var alphas: [
+        { value: "solid", name: qsTr("Solid") },
+        { value: "cut", name: qsTr("Cut out") },
+        { value: "soft", name: qsTr("See-through") }
+    ]
 
     // The language is an argument so a binding that formats re-renders when
     // it changes, even though only Qt.locale() reads it.
@@ -316,6 +323,71 @@ ColumnLayout {
     MapRow {
         field: "roughness"
         title: qsTr("Roughness")
+    }
+    MapRow {
+        field: "metallic"
+        title: qsTr("Metallic")
+    }
+    MapRow {
+        field: "occlusion"
+        title: qsTr("Occlusion")
+    }
+    MapRow {
+        field: "emission"
+        title: qsTr("Emission")
+    }
+    MapRow {
+        field: "opacity"
+        title: qsTr("Opacity")
+    }
+
+    // What the picture's clear parts do, and for those cut out, how solid it
+    // has to be for the surface to be there.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: (section.texture.image || "") !== "" && !section.texture.builtin || (section.texture.opacity || "") !== ""
+        spacing: 6
+
+        Label {
+            Layout.preferredWidth: 76
+            text: qsTr("Clear parts")
+            elide: Text.ElideRight
+            font.pixelSize: 12
+        }
+        ComboBox {
+            id: alphaChoice
+            objectName: "textureAlpha"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 60
+            implicitHeight: 28
+            focusPolicy: Qt.TabFocus
+            font.pixelSize: 12
+            readonly property bool holdsKeys: true
+            model: section.alphas
+            textRole: "name"
+            valueRole: "value"
+            currentIndex: Math.max(0, section.alphas.findIndex(alpha => alpha.value === section.texture.alpha))
+            onActivated: index => {
+                currentIndex = Qt.binding(() => Math.max(0, section.alphas.findIndex(alpha => alpha.value === section.texture.alpha)))
+                backend.setTextureField(backend.selectedIds, "alpha", section.alphas[index].value)
+                section.keyHome.forceActiveFocus()
+            }
+            Keys.onEscapePressed: section.keyHome.forceActiveFocus()
+        }
+        PropertyField {
+            id: cutoffField
+            objectName: "textureCutoff"
+            visible: section.texture.alpha === "cut"
+            Layout.preferredWidth: 48
+            keyHome: section.keyHome
+            horizontalAlignment: TextInput.AlignRight
+            shown: section.format(section.texture.cutoff, translator.language)
+            onCommit: (id, text) => {
+                const value = section.parse(text)
+                if (!isNaN(value))
+                    backend.setTextureField(cutoffField.editIds, "cutoff", value)
+            }
+        }
     }
 
     // A file that can't be read, said in words as well as in red.

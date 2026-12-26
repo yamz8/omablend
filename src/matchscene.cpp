@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <optional>
 
 #include "envprobe.h"
 #include "environment.h"
 #include "materialparts.h"
 #include "parallel.h"
+#include "surfaceopacity.h"
+#include "texcoords.h"
 
 #ifdef OMABLEND_EMBREE
 #include <embree4/rtcore.h>
@@ -109,6 +112,9 @@ struct Form {
     std::vector<V3> points, normals;
     std::vector<quint32> indices;
     std::vector<int> faceOf; // The mesh's, for each triangle.
+    // Where the texture of one with clear parts lies, and only of such a one.
+    std::optional<TextureMapping> mapping;
+    std::vector<QVector2D> texcoords;
     RTCScene tree = nullptr;
     Form() = default;
     Form(const Form &) = delete;
@@ -117,15 +123,19 @@ struct Form {
         if (tree)
             rtcReleaseScene(tree);
     }
+    static std::optional<TextureMapping> clearMapping(const PathTrace::SceneCopy::Body &body) {
+        return body.material.texture.isClear() ? body.mapping : std::nullopt;
+    }
     bool isOf(const PathTrace::SceneCopy::Body &body) const {
         return mesh.vertices.constData() == body.mesh.vertices.constData() && shading == body.shading && part == body.part
-            && partCount == body.partCount && mesh.faces == body.mesh.faces && mesh.attributes == body.mesh.attributes;
+            && partCount == body.partCount && mapping == clearMapping(body) && mesh.faces == body.mesh.faces && mesh.attributes == body.mesh.attributes;
     }
 };
 
 struct Placed {
     std::shared_ptr<const Form> form;
     int row = -1, number = -1; // The object's, and its own in the copy.
+    SurfaceOpacity opacity;
     V3 upright[3], columns[3], place;
     V3 put(V3 p) const { return columns[0] * p.x + columns[1] * p.y + columns[2] * p.z + place; }
     // `upright` is what turns its normals.
@@ -148,13 +158,15 @@ struct Shapes::Inside {
         }
         auto form = std::make_shared<Form>();
         form->mesh = body.mesh, form->shading = body.shading, form->part = body.part, form->partCount = body.partCount;
-        Mesh triangles = triangulate(body.mesh, body.shading);
+        form->mapping = Form::clearMapping(body);
+        Mesh triangles = form->mapping ? triangulateTextured(body.mesh, body.shading, *form->mapping) : triangulate(body.mesh, body.shading);
         if (body.part >= 0)
             triangles = trianglesOfPart(triangles, partOfFaces(body.mesh, body.partCount), body.part);
         for (const QVector3D &point : std::as_const(triangles.positions))
             form->points.push_back(from(point));
         for (const QVector3D &normal : std::as_const(triangles.normals))
             form->normals.push_back(from(normal));
+        form->texcoords.assign(triangles.texcoords.cbegin(), triangles.texcoords.cend());
         form->indices.assign(triangles.indices.cbegin(), triangles.indices.cend());
         form->faceOf.assign(triangles.faceOf.cbegin(), triangles.faceOf.cend());
         if (!form->indices.empty()) {
@@ -211,7 +223,25 @@ struct Scene::Inside {
             rtcReleaseScene(scene);
     }
 
+    // What the ray meets first, but for what clear parts of a texture leave out:
+    // what is mostly not there is nothing an outline goes round.
     bool cast(V3 start, V3 way, float nearest, float farthest, RTCRayHit *ray) const {
+        for (int holes = 0; holes < 64; ++holes) {
+            if (!castOnce(start, way, nearest, farthest, ray))
+                return false;
+            const Placed &body = bodies[ray->hit.instID[0]];
+            if (!body.opacity.isSet() || body.form->texcoords.empty())
+                return true;
+            const quint32 *corner = &body.form->indices[3 * size_t(ray->hit.primID)];
+            const auto &at = body.form->texcoords;
+            const float u = ray->hit.u, v = ray->hit.v;
+            if (body.opacity.at(at[corner[0]] * (1 - u - v) + at[corner[1]] * u + at[corner[2]] * v) >= 0.5f)
+                return true;
+            nearest = ray->ray.tfar * (1 + 1e-5f) + 1e-6f;
+        }
+        return false;
+    }
+    bool castOnce(V3 start, V3 way, float nearest, float farthest, RTCRayHit *ray) const {
         ray->ray.org_x = start.x, ray->ray.org_y = start.y, ray->ray.org_z = start.z;
         ray->ray.dir_x = way.x, ray->ray.dir_y = way.y, ray->ray.dir_z = way.z;
         ray->ray.tnear = nearest, ray->ray.tfar = farthest;
@@ -285,6 +315,8 @@ Scene::Scene(const PathTrace::SceneCopy &copy, Shapes &shapes) : m(std::make_uni
         placed.form = shapes.m->formOf(body);
         if (!placed.form->tree)
             continue;
+        if (placed.form->mapping)
+            placed.opacity = SurfaceOpacity(body.material.texture);
         placed.row = body.row, placed.number = int(&body - copy.bodies.constData());
         const QMatrix3x3 upright = body.place.normalMatrix();
         for (int axis = 0; axis < 3; ++axis) {

@@ -7,6 +7,7 @@
 #include <QImageReader>
 #include <QMutex>
 #include <QRegularExpression>
+#include <vector>
 
 #include "builtinimages.h"
 
@@ -27,6 +28,9 @@ struct Cached {
     Status status = Status::Ok;
     qint64 size = -1;
     QDateTime modified;
+    // Found out when they are first asked for: -1 for not yet.
+    int clear[2] = {-1, -1};
+    QImage spread;
 };
 
 // Every image read in this run. Images are implicitly shared, so handing
@@ -183,6 +187,170 @@ QImage load(const QString &path, Status *status) {
     cache().insert(path, read);
     result = read.status;
     return read.image;
+}
+
+namespace {
+Clear lookForClear(const QImage &image, bool grey) {
+    // A few stray pixels, or a JPEG's wavering, make nothing clear.
+    constexpr int whole = 250, there = 230, gone = 25;
+    qint64 clear = 0, between = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        const uchar *line = image.constScanLine(y) + (grey ? 0 : 3);
+        for (int x = 0; x < image.width(); ++x) {
+            const int value = line[4 * x];
+            clear += value < whole;
+            between += value < there && value > gone;
+        }
+    }
+    const qint64 all = qint64(image.width()) * image.height();
+    if (clear <= all / 5000)
+        return Clear::None;
+    return between * 4 < clear ? Clear::Cut : Clear::Soft;
+}
+
+// Each pixel that isn't there given the colour of the nearest that are, near
+// enough: the image is halved again and again, each time by what is there of
+// four pixels, and what is missing is taken from the half back up.
+QImage spreadOut(QImage image) {
+    struct Level {
+        int width, height;
+        std::vector<uchar> pixels; // Red, green, blue and whether there is one.
+    };
+    std::vector<Level> levels;
+    Level first{image.width(), image.height(), std::vector<uchar>(size_t(image.width()) * size_t(image.height()) * 4)};
+    for (int y = 0; y < image.height(); ++y) {
+        const uchar *from = image.constScanLine(y);
+        uchar *to = &first.pixels[size_t(y) * size_t(first.width) * 4];
+        for (int x = 0; x < image.width(); ++x, from += 4, to += 4) {
+            const bool there = from[3] > 0;
+            for (int c = 0; c < 3; ++c)
+                to[c] = there ? from[c] : 0;
+            to[3] = there;
+        }
+    }
+    levels.push_back(std::move(first));
+    while (levels.back().width > 1 || levels.back().height > 1) {
+        const Level &fine = levels.back();
+        Level half{(fine.width + 1) / 2, (fine.height + 1) / 2, {}};
+        half.pixels.resize(size_t(half.width) * size_t(half.height) * 4);
+        for (int y = 0; y < half.height; ++y)
+            for (int x = 0; x < half.width; ++x) {
+                int sum[3] = {0, 0, 0}, count = 0;
+                for (int j = 2 * y; j < std::min(2 * y + 2, fine.height); ++j)
+                    for (int i = 2 * x; i < std::min(2 * x + 2, fine.width); ++i) {
+                        const uchar *p = &fine.pixels[(size_t(j) * size_t(fine.width) + size_t(i)) * 4];
+                        if (p[3])
+                            sum[0] += p[0], sum[1] += p[1], sum[2] += p[2], ++count;
+                    }
+                uchar *to = &half.pixels[(size_t(y) * size_t(half.width) + size_t(x)) * 4];
+                for (int c = 0; c < 3; ++c)
+                    to[c] = uchar(count ? sum[c] / count : 0);
+                to[3] = count > 0;
+            }
+        levels.push_back(std::move(half));
+    }
+    for (size_t at = levels.size() - 1; at-- > 0;) {
+        Level &fine = levels[at];
+        const Level &half = levels[at + 1];
+        for (int y = 0; y < fine.height; ++y)
+            for (int x = 0; x < fine.width; ++x) {
+                uchar *p = &fine.pixels[(size_t(y) * size_t(fine.width) + size_t(x)) * 4];
+                if (p[3])
+                    continue;
+                const uchar *from = &half.pixels[(size_t(y / 2) * size_t(half.width) + size_t(x / 2)) * 4];
+                std::copy(from, from + 4, p);
+            }
+    }
+    const Level &full = levels.front();
+    for (int y = 0; y < image.height(); ++y) {
+        uchar *to = image.scanLine(y);
+        const uchar *from = &full.pixels[size_t(y) * size_t(full.width) * 4];
+        for (int x = 0; x < image.width(); ++x, from += 4, to += 4)
+            if (to[3] == 0)
+                std::copy(from, from + 3, to);
+    }
+    return image;
+}
+} // namespace
+
+Clear clearOf(const QImage &pixels, bool grey) {
+    if (pixels.isNull() || (!grey && !pixels.hasAlphaChannel()))
+        return Clear::None;
+    return lookForClear(pixels.convertToFormat(QImage::Format_RGBA8888), grey);
+}
+
+Clear clearParts(const QString &path, bool grey) {
+    if (path.isEmpty() || (isBuiltin(path) && !grey))
+        return Clear::None;
+    // Most images have no alpha at all, and say so without being decoded.
+    if (!grey) {
+        const QImage::Format format = QImageReader(path).imageFormat();
+        if (format != QImage::Format_Invalid && format != QImage::Format_Indexed8 && QImage::toPixelFormat(format).alphaUsage() == QPixelFormat::IgnoresAlpha)
+            return Clear::None;
+    }
+    const QImage image = load(path);
+    if (image.isNull())
+        return Clear::None;
+    {
+        QMutexLocker locker(&cacheLock());
+        if (const auto found = cache().constFind(path); found != cache().constEnd() && found->clear[grey] >= 0)
+            return Clear(found->clear[grey]);
+    }
+    const Clear clear = lookForClear(image, grey);
+    QMutexLocker locker(&cacheLock());
+    if (const auto found = cache().find(path); found != cache().end() && found->image.cacheKey() == image.cacheKey())
+        found->clear[grey] = int(clear);
+    return clear;
+}
+
+QImage spread(const QString &path, Status *status) {
+    const QImage image = load(path, status);
+    if (image.isNull())
+        return image;
+    {
+        QMutexLocker locker(&cacheLock());
+        if (const auto found = cache().constFind(path); found != cache().constEnd() && !found->spread.isNull())
+            return found->spread;
+    }
+    const QImage made = spreadOut(image);
+    QMutexLocker locker(&cacheLock());
+    if (const auto found = cache().find(path); found != cache().end() && found->image.cacheKey() == image.cacheKey())
+        found->spread = made;
+    return made;
+}
+
+QImage withAlpha(const QImage &color, const QImage &clear, int channel) {
+    if (clear.isNull())
+        return {};
+    const QSize size = clear.size().expandedTo(color.size());
+    // Its own alpha counts for nothing, and mustn't darken it as it is made larger.
+    QImage from = color.convertToFormat(QImage::Format_RGBX8888);
+    if (!from.isNull() && from.size() != size)
+        from = from.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX8888);
+    QImage grey(clear.size(), QImage::Format_Grayscale8);
+    const QImage whole = clear.convertToFormat(QImage::Format_RGBA8888);
+    for (int y = 0; y < grey.height(); ++y) {
+        const uchar *line = whole.constScanLine(y) + channel;
+        uchar *to = grey.scanLine(y);
+        for (int x = 0; x < grey.width(); ++x)
+            to[x] = line[4 * x];
+    }
+    if (grey.size() != size)
+        grey = grey.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    QImage both(size, QImage::Format_RGBA8888);
+    if (both.isNull() || grey.isNull())
+        return {};
+    both.fill(Qt::white);
+    for (int y = 0; y < size.height(); ++y) {
+        const uchar *colors = from.isNull() ? nullptr : from.constScanLine(y), *alpha = grey.constScanLine(y);
+        uchar *to = both.scanLine(y);
+        for (int x = 0; x < size.width(); ++x) {
+            if (colors)
+                std::copy(colors + 4 * x, colors + 4 * x + 3, to + 4 * x);
+            to[4 * x + 3] = alpha[x];
+        }
+    }
+    return both;
 }
 
 QSize sizeOf(const QString &path) {

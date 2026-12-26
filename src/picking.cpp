@@ -10,6 +10,8 @@
 #include "curve.h"
 #include "meshedit.h"
 #include "parallel.h"
+#include "surfaceopacity.h"
+#include "textureexport.h"
 
 QMatrix4x4 objectTransform(const SceneObject &object) {
     QMatrix4x4 matrix;
@@ -138,7 +140,7 @@ QPair<QVector3D, float> boundingSphere(const SceneObject &object) {
     return {center, radius};
 }
 
-float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform, int *triangle) {
+float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform, int *triangle, float past, QPair<float, float> *where) {
     if (triangle)
         *triangle = -1;
     bool invertible = false;
@@ -167,6 +169,7 @@ float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform,
     struct Hit {
         float t = -1;
         qsizetype triangle = -1;
+        float u = 0, v = 0;
     };
     QVarLengthArray<Hit, 32> hits(mostRuns());
     const auto &p = mesh.positions;
@@ -189,8 +192,8 @@ float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform,
             if (v < 0 || u + v > 1)
                 continue;
             const float t = f * QVector3D::dotProduct(e2, q);
-            if (t > 1e-5f && (nearest.t < 0 || t < nearest.t))
-                nearest = {t, i / 3};
+            if (t > past && (nearest.t < 0 || t < nearest.t))
+                nearest = {t, i / 3, u, v};
         }
         hits[run] = nearest;
     });
@@ -200,7 +203,42 @@ float rayHitsMesh(const Ray &ray, const Mesh &mesh, const QMatrix4x4 &transform,
             nearest = hit;
     if (triangle)
         *triangle = int(nearest.triangle);
+    if (where)
+        *where = {nearest.u, nearest.v};
     return nearest.t;
+}
+
+float rayHitsObject(const Ray &ray, const SceneObject &object) {
+    const QMatrix4x4 transform = objectTransform(object);
+    const PolyMesh mesh = evaluatedMesh(object);
+    const QVector<MaterialPart> parts = shownParts(object);
+    if (!object.material.texture.isClear()
+        && std::none_of(parts.cbegin(), parts.cend(), [](const MaterialPart &part) { return part.material.texture.isClear(); }))
+        return rayHitsMesh(ray, triangulate(mesh), transform);
+    // Less of a surface than this isn't there to be clicked at.
+    constexpr float least = 0.05f;
+    float nearest = -1;
+    const WornMaterials worn = wornMaterials(object);
+    for (const WornMaterial &one : worn.list) {
+        const SurfaceOpacity opacity(one.material.texture);
+        const Mesh drawn = trianglesOfPart(opacity.isSet() ? triangulateTextured(mesh, object.material.shading, textureMapping(object.kind, object.scale, one.material.texture))
+                                                           : triangulate(mesh), worn.ofFaces, one.part);
+        float past = 1e-5f;
+        // As many holes one behind the other as anyone sees through.
+        for (int holes = 0; holes < 64; ++holes) {
+            int triangle = -1;
+            QPair<float, float> where;
+            const float t = rayHitsMesh(ray, drawn, transform, &triangle, past, &where);
+            if (t < 0 || (nearest >= 0 && t >= nearest))
+                break;
+            if (opacity.at(drawn, triangle, where.first, where.second) >= least) {
+                nearest = t;
+                break;
+            }
+            past = t * (1 + 1e-6f) + 1e-6f;
+        }
+    }
+    return nearest;
 }
 
 int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
@@ -209,7 +247,7 @@ int pickObject(const QVector<SceneObject> &objects, const Ray &ray) {
     for (const SceneObject &object : objects) {
         if (object.mesh.isEmpty() || !object.inWindow())
             continue;
-        const float t = rayHitsMesh(ray, triangulate(evaluatedMesh(object)), objectTransform(object));
+        const float t = rayHitsObject(ray, object);
         if (t >= 0 && (nearest < 0 || t < nearest)) {
             nearest = t;
             picked = object.id;
@@ -272,7 +310,7 @@ int pickObject(const QVector<SceneObject> &objects, const OrbitCamera &camera, c
     float meshDistance = -1;
     for (const SceneObject &object : objects)
         if (object.id == mesh)
-            meshDistance = rayHitsMesh(ray, triangulate(evaluatedMesh(object)), objectTransform(object));
+            meshDistance = rayHitsObject(ray, object);
     int picked = -1;
     float nearest = -1;
     for (const SceneObject &object : objects) {
@@ -534,7 +572,7 @@ QList<int> objectsInRect(const QVector<SceneObject> &objects, const OrbitCamera 
             }
         }
         if (!hit)
-            hit = rayHitsMesh(middle, triangulate(mesh), transform) >= 0;
+            hit = rayHitsObject(middle, object) >= 0;
         if (hit)
             inside << object.id;
     }

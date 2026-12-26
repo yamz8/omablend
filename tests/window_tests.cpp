@@ -926,6 +926,45 @@ private slots:
         QVERIFY2(look("solid", "none") == 0, "Particles that were taken off are still drawn.");
         QVERIFY(w.clean());
     }
+
+    // What a picture's clear parts do is chosen in the panel, by keys alone.
+    void aPicturesClearPartsAreChosen() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(1100, 900);
+        QImage leaf(64, 64, QImage::Format_RGBA8888);
+        leaf.fill(Qt::transparent);
+        for (int y = 16; y < 48; ++y)
+            for (int x = 16; x < 48; ++x)
+                leaf.setPixelColor(x, y, Qt::darkGreen);
+        QVERIFY(leaf.save(w.path("leaf.png")));
+        const QList<int> ids{w.backend.add("cube", {0, 0.5f, 0})};
+        const auto texture = [&] { return w.backend.storedObjects()[0].material.texture; };
+        QVERIFY(w.backend.setTextureField(ids, "roughness", w.path("leaf.png")));
+        QTRY_VERIFY(w.item("textureAlpha"));
+        // A picture of roughness alone has no clear parts to ask of.
+        QVERIFY(!w.item("textureAlpha")->isVisible());
+        QVERIFY(w.backend.setTextureField(ids, "image", w.path("leaf.png")));
+        QCOMPARE(texture().alpha, TextureAlpha::Cut);
+        QTRY_VERIFY(w.item("textureAlpha")->isVisible());
+        auto *cutoff = w.item("textureCutoff"), *choice = w.item("textureAlpha");
+        QVERIFY(cutoff->isVisible());
+        if (!s_out.isEmpty()) {
+            QTest::qWait(300);
+            const auto grab = w.item("textureSection")->grabToImage();
+            QVERIFY(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }, 20000));
+            grab->image().save(s_out + "/texture-panel.png");
+        }
+        cutoff->forceActiveFocus(Qt::TabFocusReason);
+        cutoff->setProperty("text", "0.25");
+        w.key(Qt::Key_Return);
+        QCOMPARE(texture().cutoff, 0.25f);
+        choice->forceActiveFocus(Qt::TabFocusReason);
+        w.key(Qt::Key_Down);
+        QCOMPARE(texture().alpha, TextureAlpha::Soft);
+        QTRY_VERIFY(!cutoff->isVisible());
+        QVERIFY(w.clean());
+    }
 };
 
 // Its own, as Qt Quick has to be told what to draw with before the first window:

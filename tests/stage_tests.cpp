@@ -937,6 +937,56 @@ private slots:
         QVERIFY(!image);
     }
 
+    // One file that is wanted as colours, for its grey alone and with its clear
+    // parts cut out: each form is there once, and nobody gets another's.
+    void oneImageInSeveralForms() {
+        registerQmlTypes();
+        QTemporaryDir folder;
+        const QString path = folder.filePath("both.png");
+        QImage both(8, 8, QImage::Format_RGBA8888);
+        both.fill(QColor(200, 100, 50));
+        for (int y = 0; y < 8; ++y)
+            both.setPixelColor(0, y, QColor(0, 0, 0, 0));
+        QVERIFY(both.save(path));
+        Backend backend;
+        const QList<QVariantMap> worn{{{"image", path}, {"alpha", "solid"}}, {{"image", path}, {"alpha", "cut"}}, {{"image", path}, {"alpha", "soft"}},
+                                      {{"roughness", path}}, {{"metallic", path}, {"occlusion", path}}, {{"image", path}, {"opacity", path}, {"alpha", "cut"}}};
+        for (int i = 0; i < 2 * worn.size(); ++i) {
+            const int id = backend.add("cube");
+            backend.setTransform(id, {}, {}, QVector3D(1, 1 + i, 1));
+            QVERIFY(backend.setTexture({id}, worn[i % worn.size()]));
+        }
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/RenderScene.qml"));
+        std::unique_ptr<QObject> view(component.createWithInitialProperties({{"objects", QVariant::fromValue(&backend)}}));
+        QVERIFY2(view, qPrintable(component.errorString()));
+        QCoreApplication::processEvents();
+        QSet<QQuick3DTextureData *> solid, grey, byAlpha, byGrey;
+        int wearing = 0;
+        for (auto *image : view->findChildren<SharedImage *>()) {
+            if (image->source() != path)
+                continue;
+            QQuick3DTextureData *texture = image->texture();
+            QVERIFY(texture);
+            ++wearing;
+            QCOMPARE(texture->format(), image->grey() ? QQuick3DTextureData::R8 : QQuick3DTextureData::RGBA8);
+            QCOMPARE(texture->textureData().size(), image->grey() ? 64 : 256);
+            QCOMPARE(texture->hasTransparency(), !image->holes().isEmpty());
+            // The second pixel is there to see, and as solid as its form says.
+            const QByteArray data = texture->textureData();
+            if (!image->grey())
+                QCOMPARE(int(uchar(data[7])), image->holes().isEmpty() || image->byAlpha() ? 255 : 200);
+            QCOMPARE(int(uchar(data[image->grey() ? 1 : 4])), 200);
+            (image->grey() ? grey : image->holes().isEmpty() ? solid : image->byAlpha() ? byAlpha : byGrey) << texture;
+        }
+        QCOMPARE(wearing, 14);
+        QCOMPARE(solid.size(), 1);
+        QCOMPARE(grey.size(), 1);
+        QCOMPARE(byAlpha.size(), 1);
+        QCOMPARE(byGrey.size(), 1);
+        QCOMPARE((solid + grey + byAlpha + byGrey).size(), 4);
+    }
+
     void theRenderSceneLoadsCleanly() {
         // The render's QML, with lights, cameras and a hidden object, loads
         // without a warning even where it can't draw.

@@ -127,16 +127,27 @@ Item {
                 required property real itemTransmission
                 required property real itemIor
                 required property string itemShading
+                required property var itemTexture
                 required property var itemParts
+                // The plain views show no image, but the holes one cuts.
+                readonly property var holed: itemTexture.alpha ? itemTexture : ({})
 
                 visible: itemVisible && itemKind !== "sun" && itemKind !== "point" && itemKind !== "spot" && itemKind !== "area"
                          && itemKind !== "camera" && itemKind !== "bone"
-                geometry: MeshGeometry { mesh: itemParts.length ? undefined : itemMesh; shading: itemShading }
+                geometry: MeshGeometry { 
+                    mesh: itemParts.length ? undefined : itemMesh
+                    shading: itemShading
+                    texture: holed
+                    kind: itemKind
+                    objectScale: itemScale
+                }
                 ObjectParts {
                     parts: itemParts
                     mesh: itemMesh
                     shading: itemShading
                     textured: false
+                    kind: itemKind
+                    objectScale: itemScale
                     glassClear: true
                 }
                 position: itemPosition
@@ -150,6 +161,7 @@ Item {
                     transmission: itemTransmission
                     glassClear: true
                     ior: itemIor
+                    texture: holed
                 }
             }
         }
