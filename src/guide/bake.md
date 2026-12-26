@@ -21,6 +21,9 @@ simple object from the detailed one (`duplicate`, then `simplify`, and
 It should follow the outline, which no picture mends. `--hide` hides the detailed
 ones afterwards.
 
+What the material varies by formulas (`omablend guide vary`) is in the pictures
+then, and taken off the object, if colour, roughness and metallic are all baked.
+
 **Maps**, by name with `--maps color,normal`: `color`, `normal`, `roughness`,
 `metallic`, `emission` and `occlusion` unless you say otherwise, and `opacity`
 where a source has clear parts. Ask for `opacity` yourself to bake leaves or a

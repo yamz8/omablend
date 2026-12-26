@@ -124,6 +124,21 @@ vec3 along(float v, float by, vec3 x) { return vec3(v, by * x.yz); }
 
 vec3 keptAt(int i) { return i < 2 ? (i < 1 ? kept0 : kept1) : (i < 3 ? kept2 : kept3); }
 
+// Places count from 1 here.
+void keep(int at, vec3 v)
+{
+    if (at < 3) {
+        if (at < 2)
+            kept0 = v;
+        else
+            kept1 = v;
+    } else if (at < 4) {
+        kept2 = v;
+    } else {
+        kept3 = v;
+    }
+}
+
 vec3 inputAt(int i)
 {
     if (i < 3)
@@ -189,8 +204,14 @@ vec3 two(int op, vec3 x, vec3 w)
             return op < 16 ? raised(x, w) : raised(w, x);
         return op < 18 ? remainder(x, w) : op < 19 ? remainder(w, x) : op < 20 ? angleTo(x, w) : angleTo(w, x);
     }
-    if (op < 25)
+    if (op < 25) {
+        // An edge is as soft as the pixel is wide, or it would be jagged.
+        vec3 far = op < 23 ? w - x : x - w;
+        float wide = length(far.yz);
+        if (wide > 0.0 && abs(far.x) < wide * 0.5)
+            return vec3(far.x / wide + 0.5, 0.0, 0.0);
         return whether(op < 22 ? x.x < w.x : op < 23 ? x.x <= w.x : op < 24 ? x.x > w.x : x.x >= w.x);
+    }
     return whether(op < 26 ? x.x == w.x : op < 27 ? x.x != w.x : op < 28 ? x.x != 0.0 && w.x != 0.0 : x.x != 0.0 || w.x != 0.0);
 }
 vec3 one(int op, vec3 x)
@@ -239,6 +260,12 @@ void work()
     for (int i = 0; i < count; ++i) {
         vec4 said = stepAt(i);
         int op = int(said.x);
+        int after = 0;
+        if (op >= 64) {
+            keep((op >> 6) & 7, v);
+            after = op >> 9;
+            op &= 63;
+        }
         if (op < 6) {
             if (op == 1) {
                 // v as it is.
@@ -264,18 +291,12 @@ void work()
                 v = op == 4 ? noisy(vec3(a.x, b.x, c.x), vec3(a.y, b.y, c.y), vec3(a.z, b.z, c.z)) : vec3(randomOf(vec3(a.x, b.x, c.x)), 0.0, 0.0);
             }
             v = heldAt(v * said.z + vec3(said.w, 0.0, 0.0));
-        } else if (op == 6) {
-            int at = int(said.y);
-            if (at < 2) {
-                if (at < 1)
-                    kept0 = v;
-                else
-                    kept1 = v;
-            } else if (at < 3) {
-                kept2 = v;
-            } else {
-                kept3 = v;
+            if (after > 0) {
+                vec3 w = keptAt((after - 1) & 3);
+                v = heldAt(after > 4 ? vec3(v.x * w.x, v.yz * w.x + v.x * w.yz) : v + w);
             }
+        } else if (op == 6) {
+            keep(int(said.y) + 1, v);
         } else if (op < 29) {
             int from = int(said.w);
             vec3 w = said.w < 0.0 ? vec3(said.z, 0.0, 0.0) : (from < 4 ? keptAt(from) : inputAt(from - 4)) * said.z;

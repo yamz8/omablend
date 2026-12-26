@@ -57,7 +57,13 @@ Q3D.CustomMaterial {
     // varies: the most there is, and that the picture says where it is.
     property vector4d glowSaid: {
         const most = glowOff ? 0 : Math.max(emission, vary.mostGlow ?? 0)
-        return most > 0 ? Qt.vector4d(most, most, most, hasGlow > 0.5 || vary.glows ? 0.5 : 0) : Qt.vector4d(0, 0, 0, 1)
+        if (most <= 0)
+            return Qt.vector4d(0, 0, 0, 1)
+        if (hasGlow > 0.5 || vary.glows)
+            return Qt.vector4d(most, most, most, 0.5)
+        if (hasColor > 0.5 || vary.colors || copies)
+            return Qt.vector4d(most, most, most, 0)
+        return Qt.vector4d(own.r * most, own.g * most, own.b * most, 1)
     }
     property real glass: viewMode === "material" ? transmission : 0
     property real bends: ior

@@ -37,7 +37,11 @@ public:
         for (qsizetype i = 0; i < m_steps.size(); ++i) {
             const Step &step = all[i];
             const float a = step.a, b = step.b, c = step.c;
-            switch (Op(int(step.op))) {
+            // What is before it and after it in the same step.
+            const int code = int(step.op), before = code / keepsBefore % 8, after = code / joinsAfter;
+            if (before > 0)
+                m_kept[before - 1] = v;
+            switch (Op(code % keepsBefore)) {
             case Load: v = line(m_inputs[size_t(a)], b, c); break;
             case Line: v = line(v, b, c); break;
             case NoiseSame: v = line(noisy(scaled(m_inputs[X], a), scaled(m_inputs[Y], a), scaled(m_inputs[Z], a)), b, c); break;
@@ -114,6 +118,8 @@ public:
                 else
                     v = held(one(Op(int(step.op)), v));
             }
+            if (after > 0)
+                v = held(two(after > kept ? Times : Plus, v, m_kept[(after - 1) % kept]));
         }
     }
 
@@ -264,13 +270,6 @@ using Tree = std::unique_ptr<Node>;
 Tree numbered(double value) {
     auto node = std::make_unique<Node>();
     node->number = value;
-    return node;
-}
-Tree joined(Formula::Op op, Tree a, Tree b) {
-    auto node = std::make_unique<Node>();
-    node->op = op;
-    node->of.push_back(std::move(a));
-    node->of.push_back(std::move(b));
     return node;
 }
 
@@ -662,18 +661,55 @@ Changing number(const QVector<Step> &steps, const Inputs &inputs, bool *missing)
     return machine.v;
 }
 
+namespace {
+// "What there is so far, plus or times a noise" is what most formulas are made
+// of, in three steps: keep it, the noise, the two together. They go into one, as
+// it is how many steps there are that takes the graphics card its time.
+void join(QVector<Step> *steps, qsizetype from) {
+    QVector<Step> made = steps->mid(0, from);
+    for (qsizetype i = from; i < steps->size();) {
+        Step step = steps->at(i);
+        const auto isLeaf = [&](qsizetype at) {
+            const int op = at < steps->size() ? int(steps->at(at).op) : -1;
+            return op == Load || op == NoiseSame || op == NoiseRows;
+        };
+        int code = 0;
+        if (int(step.op) == Keep && isLeaf(i + 1)) {
+            const int place = int(step.a);
+            step = steps->at(++i);
+            const qsizetype next = i + (int(step.op) == NoiseRows ? 4 : 1);
+            code = keepsBefore * (place + 1);
+            if (next < steps->size()) {
+                const Step &last = steps->at(next);
+                if ((int(last.op) == Plus || int(last.op) == Times) && last.b == 1 && last.c == float(place))
+                    code += joinsAfter * (place + 1 + (int(last.op) == Times ? kept : 0));
+            }
+        }
+        const int op = int(step.op), rows = op == NoiseRows ? 3 : 0;
+        step.op = float(op + code);
+        made << step;
+        for (int k = 0; k < rows; ++k)
+            made << steps->at(++i);
+        i += code >= joinsAfter ? 2 : 1;
+    }
+    *steps = made;
+}
+} // namespace
+
 bool addSteps(const Formula &formula, const QVector<int> &inputs, QVector<Step> *steps) {
     const Tree tree = treeOf(formula, inputs);
     fold(tree.get());
     Writer writer(steps);
+    const qsizetype from = steps->size();
     writer.write(*tree, 0);
+    join(steps, from);
     return writer.fits();
 }
 
 float costOf(const QVector<Step> &steps) {
     float cost = 0;
     for (qsizetype i = 0; i < steps.size(); ++i) {
-        const Op op = Op(int(steps[i].op));
+        const Op op = Op(int(steps[i].op) % keepsBefore);
         cost += 1;
         if (op == NoiseSame || op == NoiseRows || op == NoiseOf)
             cost += 1;

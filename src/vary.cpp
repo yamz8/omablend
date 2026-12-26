@@ -42,8 +42,7 @@ public:
         made->layers = int(layers.size());
         made->cost = vary::costOf(made->steps);
         if (made->steps.size() > MaterialVary::mostSteps || made->cost > MaterialVary::mostCost)
-            return fail({}, QString("its formulas take %1 of the work one material may be at each place, by so much too much: use fewer or shorter ones, "
-                                    "and fewer noises first")
+            return fail({}, QString("its formulas are %1 of the work that one material may be at each place: use fewer or shorter ones, and fewer noises first")
                                 .arg(QString::number(std::ceil(100 * std::max(made->cost / MaterialVary::mostCost, float(made->steps.size()) / MaterialVary::mostSteps))) + '%'));
         return true;
     }
@@ -372,6 +371,7 @@ QVariantMap varyMap(const MaterialVary &vary, const VaryStance &stance) {
             {"painted", painted},
             {"bumps", made.bumps},
             {"glows", made.glows},
+            {"colors", made.colors},
             {"mostGlow", made.mostGlow},
             {"up", stance.up},
             {"scale", stance.scale},

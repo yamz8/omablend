@@ -31,6 +31,8 @@ to a mesh worked out in a script.
 - The object's own mesh is `base` in the recipe; one that doesn't use it makes
   its shape from nothing, so any kind will do. Leave the object's scale at 1,
   or everything the recipe makes is scaled by it.
+- `noise` and `random` here give other numbers than a material's `vary` does for
+  the same place, so a stain can't be put on a recipe's bump by the same formula.
 - An input can be another object, given by name or index: the ground stones
   lie on, the curve a fence follows. Move or reshape that one, and the shape
   follows. It stays visible; hide it with `"visible": false` if it is only a

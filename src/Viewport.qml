@@ -632,6 +632,7 @@ Item {
                     castsShadows: !itemOutlined
                     instead: traced.shown && !inLines ? cutout : null
                     pixels: viewport.pixels
+                    larger: view.unit
                 }
                 VariedSurface {
                     look: objectMaterial
@@ -645,6 +646,7 @@ Item {
                     castsShadows: !itemOutlined
                     instead: traced.shown && !inLines ? cutout : null
                     pixels: viewport.pixels
+                    larger: view.unit
                 }
                 ObjectMaterial {
                     id: objectMaterial
@@ -695,6 +697,7 @@ Item {
             viewMode: viewport.drawMode
             instead: traced.shown ? cutout : null
             pixels: viewport.pixels
+            larger: view.unit
         }
         // Fewer strands while something moves, as each step makes them anew.
         // The brushes and edit mode work on the skin, which they would hide.
@@ -709,6 +712,7 @@ Item {
             from: shownParticles
             viewMode: viewport.drawMode
             pixels: viewport.pixels
+            larger: view.unit
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {

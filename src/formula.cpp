@@ -499,6 +499,12 @@ double Formula::materialValue(const double *values, bool *missing) const {
                 made = Function(step.function) == Noise ? vary::noise(at).value : vary::random(at);
                 break;
             }
+            case Mix: {
+                // As its steps do it, which hold each number they come to.
+                const double apart = held(a[1] - a[0]);
+                made = a[0] + held(apart * a[2]);
+                break;
+            }
             default: made = call(step.function, a, step.arguments);
             }
             *top++ = held(made);

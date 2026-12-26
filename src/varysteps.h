@@ -66,6 +66,12 @@ enum Op {
     opCount
 };
 
+// A Load, a NoiseSame or a NoiseRows may do two things more, by what is added to
+// its number: keep v first, in the place this counts from 1, and put what is kept
+// in a place to what it made, plus it by 1 to 4 and times it by 5 to 8.
+constexpr int keepsBefore = 64, joinsAfter = 512;
+static_assert(opCount <= keepsBefore);
+
 struct Step {
     float op = 0, a = 0, b = 0, c = 0;
 };
