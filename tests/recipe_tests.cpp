@@ -72,6 +72,51 @@ class RecipeTests : public QObject {
     }
 
 private slots:
+    static PolyMesh threeCubes() {
+        return make("{'on': {'node': 'places', 'count': 3, 'at': ['index * 2', 0, 0]}, 'one': {'node': 'cube'}, 'out': {'node': 'copy', 'of': 'one', 'on': 'on'}}").mesh;
+    }
+
+    // Each loose piece goes by formulas of its own, about its own middle or foot.
+    void partsMoveByThemselves() {
+        RecipeGiven given;
+        given.base = threeCubes();
+        QCOMPARE(given.base.faces.size(), 18);
+        const RecipeMade lifted = make("{'out': {'node': 'parts', 'of': 'base', 'move': [0, 'index', 0]}}", given);
+        QVERIFY2(lifted.ok(), qPrintable(lifted.trouble));
+        for (qsizetype v = 0; v < given.base.vertices.size(); ++v)
+            QVERIFY(near(lifted.mesh.vertices[v], given.base.vertices[v] + QVector3D(0, float(v / 8), 0)));
+        // Grown from the foot it stands where it stood.
+        const Box grown = boxOf(make("{'out': {'node': 'parts', 'of': 'base', 'size': 'if(index == 2, 3, 1)', 'about': 'bottom'}}", given).mesh);
+        QVERIFY(near(grown.low, {-0.5f, -0.5f, -1.5f}) && near(grown.high, {5.5f, 2.5f, 1.5f}));
+        const Box turned = boxOf(make("{'out': {'node': 'parts', 'of': 'base', 'turn': [0, 'if(x > 3, 45, 0)', 0]}}", given).mesh);
+        QVERIFY(near(turned.high, {4 + std::sqrt(0.5f), 0.5f, std::sqrt(0.5f)}));
+        // Of no size it is left out, and below 0 its faces still face out.
+        QCOMPARE(make("{'out': {'node': 'parts', 'of': 'base', 'size': 'index != 1'}}", given).mesh.faces.size(), 12);
+        const PolyMesh over = make("{'out': {'node': 'parts', 'of': 'base', 'size': ['if(index == 1, -1, 1)', 1, 1]}}", given).mesh;
+        QCOMPARE(over.faces.size(), 18);
+        QVector3D middles[3]{{0, 0, 0}, {2, 0, 0}, {4, 0, 0}};
+        for (int f = 0; f < over.faces.size(); ++f) {
+            const QVector3D at = faceCenter(over, f);
+            QVERIFY(QVector3D::dotProduct(faceNormal(over, f), at - middles[qRound(at.x() / 2)]) > 0);
+        }
+    }
+
+    // Pieces with one number in the mesh's "letter" are one part, in the order of the numbers.
+    void lettersGoTogether() {
+        RecipeGiven given;
+        given.base = threeCubes();
+        QVector<float> letters(18, 2);
+        std::fill(letters.begin() + 6, letters.begin() + 12, 1.0f);
+        given.base.attributes = {{"letter", AttributeOn::Face, AttributeType::Whole, letters}};
+        const char *const lift = "{'out': {'node': 'parts', 'of': 'base', 'by': '%s', 'move': [0, '1 + index', 0]}}";
+        const PolyMesh byLetter = make(QByteArray(lift).replace("%s", "letters").constData(), given).mesh;
+        QVERIFY(near(byLetter.vertices[0] - given.base.vertices[0], {0, 2, 0}));
+        QVERIFY(near(byLetter.vertices[8] - given.base.vertices[8], {0, 1, 0}));
+        QVERIFY(near(byLetter.vertices[16] - given.base.vertices[16], {0, 2, 0}));
+        const PolyMesh byPiece = make(QByteArray(lift).replace("%s", "pieces").constData(), given).mesh;
+        QVERIFY(near(byPiece.vertices[16] - given.base.vertices[16], {0, 3, 0}));
+    }
+
     // Every line goes from a column to one further on, and no two stand in one place.
     void theBoardLaysOutEveryRecipe() {
         for (const QString &name : builtinrecipes::names()) {

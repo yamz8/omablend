@@ -8,7 +8,8 @@ struct PolyMesh;
 // Text: words made solid, for signs, titles and labels. The object's mesh is
 // made from it and keeps it (PolyMesh::text), so the words, the font and the
 // thickness can be changed at any time; to everything else it is a mesh like
-// any other. Changing that mesh by hand makes it a plain one.
+// any other. Changing that mesh by hand makes it a plain one. Its faces carry
+// the attributes "letter", "word" and "line", each counted from 1.
 //
 // In a scene file it stands where the mesh would:
 //

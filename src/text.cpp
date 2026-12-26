@@ -17,6 +17,7 @@
 #include <cmath>
 #include <memory>
 
+#include "attributes.h"
 #include "meshes.h"
 #include "meshshape.h"
 
@@ -69,6 +70,10 @@ struct Placed {
     QRawFont font;
     quint32 glyph;
     QPointF at;
+    // Which letter of the string it draws, or helps to, as an accent does;
+    // and its word and its line, from 1.
+    qsizetype letter;
+    int word, line;
 };
 QVector<Placed> laidOut(const Text &text) {
     QVector<Placed> placed;
@@ -78,7 +83,14 @@ QVector<Placed> laidOut(const Text &text) {
     const double wide = text.width / text.size * unitsPerSize;
     double baseline = 0;
     bool first = true;
+    qsizetype before = 0; // Letters in the paragraphs before this one.
+    int words = 0, lines = 0;
     for (const QString &paragraph : text.string.split('\n')) {
+        QVector<int> wordAt(paragraph.size());
+        for (qsizetype i = 0; i < paragraph.size(); ++i) {
+            words += !paragraph[i].isSpace() && (i == 0 || paragraph[i - 1].isSpace());
+            wordAt[i] = words;
+        }
         QTextLayout layout(paragraph, font);
         layout.setTextOption(option);
         layout.beginLayout();
@@ -87,19 +99,25 @@ QVector<Placed> laidOut(const Text &text) {
             if (!first)
                 baseline += line.height() * text.lineSpacing;
             first = false;
+            ++lines;
             const double across = line.naturalTextWidth();
             const double left = text.align == Text::Left ? 0 : text.align == Text::Center ? -across / 2 : -across;
             // A line that reads from right to left starts at the far side.
             const double start = line.naturalTextRect().left();
-            for (const QGlyphRun &run : line.glyphRuns()) {
+            for (const QGlyphRun &run : line.glyphRuns(-1, -1, QTextLayout::RetrieveGlyphIndexes | QTextLayout::RetrieveGlyphPositions | QTextLayout::RetrieveStringIndexes)) {
+                const QList<qsizetype> from = run.stringIndexes();
                 const QList<quint32> glyphs = run.glyphIndexes();
                 const QList<QPointF> places = run.positions();
-                for (qsizetype i = 0; i < glyphs.size() && i < places.size(); ++i)
+                for (qsizetype i = 0; i < glyphs.size() && i < places.size(); ++i) {
+                    const qsizetype letter = from.value(i);
                     placed.append({run.rawFont(), glyphs[i],
-                                   {places[i].x() - start + left, places[i].y() - (line.y() + line.ascent()) + baseline}});
+                                   {places[i].x() - start + left, places[i].y() - (line.y() + line.ascent()) + baseline},
+                                   before + letter, wordAt.value(letter), lines});
+                }
             }
         }
         layout.endLayout();
+        before += paragraph.size() + 1;
     }
     return placed;
 }
@@ -194,6 +212,10 @@ PolyMesh textMesh(const Text &text, QString *why) {
     // A letter that comes again is the same letter somewhere else.
     QVector<std::pair<QRawFont, QHash<quint32, PolyMesh>>> made;
     const float depth = text.depth / text.size;
+    // Which letter, word and line each face is of, for a recipe to move them
+    // by themselves (its "parts" node).
+    QVector<qsizetype> letterOf;
+    QVector<float> wordOf, lineOf;
     for (const Placed &letter : laidOut(text)) {
         auto of = std::find_if(made.begin(), made.end(), [&](const auto &entry) { return entry.first == letter.font; });
         if (of == made.end())
@@ -210,10 +232,24 @@ PolyMesh textMesh(const Text &text, QString *why) {
             for (int corner : face)
                 corners << corner + before;
             mesh.faces << corners;
+            letterOf << letter.letter;
+            wordOf << float(letter.word);
+            lineOf << float(letter.line);
         }
     }
     if (mesh.isEmpty())
         return fail("the text has no letters that can be seen");
+    // Counted in the order they are read, those that can be seen.
+    QVector<qsizetype> seen = letterOf;
+    std::sort(seen.begin(), seen.end());
+    seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+    QVector<float> numbers;
+    numbers.reserve(letterOf.size());
+    for (qsizetype letter : letterOf)
+        numbers << float(std::lower_bound(seen.cbegin(), seen.cend(), letter) - seen.cbegin() + 1);
+    mesh.attributes = {{QStringLiteral("letter"), AttributeOn::Face, AttributeType::Whole, numbers},
+                       {QStringLiteral("word"), AttributeOn::Face, AttributeType::Whole, wordOf},
+                       {QStringLiteral("line"), AttributeOn::Face, AttributeType::Whole, lineOf}};
     mesh.text = std::make_shared<const Text>(text);
     return mesh;
 }

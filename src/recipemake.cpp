@@ -3,6 +3,8 @@
 #include <QQuaternion>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numeric>
 #include <unordered_map>
 
 #include "attributes.h"
@@ -338,7 +340,9 @@ private:
                     place.size *= vector("size");
                 }
             }
-        } else if (kind == "shift")
+        } else if (kind == "parts")
+            made.mesh = parted();
+        else if (kind == "shift")
             made = shifted();
         else if (kind == "keep")
             made = kept();
@@ -614,6 +618,110 @@ private:
         }
         checkSize(points.size() * profile.size(), points.size() * profile.size());
         return shaped(sweep(profile, points, options));
+    }
+
+    // Which part each vertex is of, from 0 in their order, and how many there are.
+    // What hangs together is one, and all that is of one letter, as an i and its dot.
+    static QVector<int> partsOf(const PolyMesh &mesh, const QString &by, int *count) {
+        QVector<int> root(mesh.vertices.size());
+        std::iota(root.begin(), root.end(), 0);
+        const auto find = [&](int v) {
+            while (root[v] != v)
+                v = root[v] = root[root[v]];
+            return v;
+        };
+        const Attribute *mark = by.isEmpty() ? nullptr : attributeNamed(mesh, by);
+        if (mark && (mark->on != AttributeOn::Face || mark->type != AttributeType::Whole))
+            mark = nullptr;
+        QHash<int, int> first; // A vertex of each letter.
+        QVector<int> marked(mesh.vertices.size(), 0);
+        for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+            const Face face = mesh.faces.at(f);
+            const int number = mark ? int(mark->values.value(f)) : 0;
+            int with = *face.begin();
+            if (number > 0) {
+                if (const auto known = first.constFind(number); known != first.constEnd())
+                    with = *known;
+                else
+                    first.insert(number, with);
+            }
+            for (int v : face) {
+                root[find(v)] = find(with);
+                if (number > 0)
+                    marked[v] = number;
+            }
+        }
+        // Letters go in the order they are read, and pieces as they come in the
+        // mesh, after any letters.
+        QHash<int, int> numbered;
+        QVector<std::pair<int, int>> order;
+        for (int v = 0; v < root.size(); ++v)
+            if (const int at = find(v); !numbered.contains(at)) {
+                numbered.insert(at, int(order.size()));
+                order << std::pair{marked[v] > 0 ? marked[v] : std::numeric_limits<int>::max(), int(order.size())};
+            }
+        QVector<std::pair<int, int>> sorted = order;
+        std::sort(sorted.begin(), sorted.end());
+        QVector<int> place(order.size());
+        for (int i = 0; i < sorted.size(); ++i)
+            place[sorted[i].second] = i;
+        QVector<int> parts(root.size());
+        for (int v = 0; v < root.size(); ++v)
+            parts[v] = place[numbered.value(find(v))];
+        *count = int(order.size());
+        return parts;
+    }
+
+    PolyMesh parted() {
+        PolyMesh of = mesh("of");
+        of.makePlain();
+        static const QString marks[] = {QStringLiteral("letter"), QStringLiteral("word"), QStringLiteral("line"), QString()};
+        int count = 0;
+        const QVector<int> part = partsOf(of, marks[whole("by", 0, 3)], &count);
+        const bool bottom = whole("about", 0, 1) == 1;
+        struct Box {
+            QVector3D least{float(furthest), float(furthest), float(furthest)}, most = -least;
+        };
+        QVector<Box> boxes(count);
+        for (qsizetype v = 0; v < part.size(); ++v)
+            for (int axis = 0; axis < 3; ++axis) {
+                boxes[part[v]].least[axis] = std::min(boxes[part[v]].least[axis], of.vertices[v][axis]);
+                boxes[part[v]].most[axis] = std::max(boxes[part[v]].most[axis], of.vertices[v][axis]);
+            }
+        QVector<QMatrix4x4> matrices(count);
+        QVector<char> gone(count, 0), over(count, 0);
+        for (int i = 0; i < count; ++i) {
+            Each each = Each::of(i, count);
+            each.at = (boxes[i].least + boxes[i].most) / 2;
+            const QVector3D size = vector("size", &each);
+            gone[i] = size.x() == 0 || size.y() == 0 || size.z() == 0;
+            over[i] = size.x() * size.y() * size.z() < 0;
+            QVector3D about = each.at;
+            if (bottom)
+                about.setY(boxes[i].least.y());
+            matrices[i] = matrixOf(about + vector("move", &each), QQuaternion::fromEulerAngles(vector("turn", &each)), size);
+            matrices[i].translate(-about);
+        }
+        for (qsizetype v = 0; v < part.size(); ++v)
+            of.vertices[v] = matrices[part[v]].map(of.vertices[v]);
+        const bool anyOver = over.contains(1), anyGone = gone.contains(1);
+        if (!anyOver && !anyGone)
+            return of;
+        // Those of no size are left out, and those turned inside out by a size
+        // below 0 have their faces turned back.
+        const auto only = [&](const auto &stays) {
+            QSet<int> go;
+            for (int f = 0; f < of.faces.size(); ++f)
+                if (!stays(part[*of.faces.at(f).begin()]))
+                    go.insert(f);
+            return go.isEmpty() ? of : deleteFaces(of, go);
+        };
+        if (!anyOver)
+            return only([&](int i) { return !gone[i]; });
+        Together all;
+        all.add(only([&](int i) { return !gone[i] && !over[i]; }));
+        all.add(turnedOver(only([&](int i) { return !gone[i] && over[i]; })));
+        return all.mesh();
     }
 
     PolyMesh copies() {
