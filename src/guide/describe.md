@@ -110,8 +110,14 @@ worst, the place there, and often what would mend it. The kinds:
 `render` or `look --frame N` shows. `Moves` says when each thing goes, from where
 to where, and how fast at most: compare it with what you meant. `--object Foot.L`
 (repeatable) or `--collection` tells of those only, and is quicker. `--json` has
-all of it: `faults`, `accepted`, `contacts`, `moves`, `cuts`. Up to 2000 frames go in one
-call; when there is too much to look at in each of them, a note says so.
+all of it: `faults`, `accepted`, `contacts` (also what only brushes by), `moves`, `cuts`.
+
+Up to 2000 frames go in one call, which takes no more than about half a minute.
+In a crowded or long scene that isn't enough for all of it: then every so many
+frames are looked at, or only the pairs that overlap most, and a `note:` at the
+top says what was left out. What slides isn't told with more than 3 frames from
+one to the next. Ask again with fewer `--frames`, or with `--object` or
+`--collection` for those that matter.
 
 What is meant is accepted as above, with one of these kinds as `what`, or
 `motion` for all of them. It is measured over the scene's own range, and told of

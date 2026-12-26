@@ -5,6 +5,7 @@
 
 #include <QFile>
 #include <QJsonArray>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -377,14 +378,127 @@ private slots:
     void tooMuchToLookAtIsLookedAtInFewerFrames() {
         const auto fine = [](const QString &name, const QString &x) {
             return QString(", {'op': 'add', 'kind': 'sphere', 'name': '%1', 'position': [%2, 1, 0], 'modifiers': [{'type': 'subdivision', 'levels': 1}]}").arg(name, x)
-                + keys(name, "position", key(1, x + ", 1, 0", "linear") + "," + key(48, "0, 1.1, 0.1")) + keys(name, "rotation", key(1, "0, 0, 0", "linear") + "," + key(48, "900, 40, 0"));
+                + keys(name, "position", key(1, x + ", 1, 0", "linear") + "," + key(240, "0, 1.1, 0.1")) + keys(name, "rotation", key(1, "0, 0, 0", "linear") + "," + key(240, "900, 40, 0"));
         };
         MotionOptions options;
         options.work = 2e8;
-        const QJsonObject report = reportOf(ops("[{'op': 'scene', 'first': 1, 'last': 48, 'fps': 24}" + fine("A", "3") + fine("B", "-3") + fine("C", "2") + "]"), options);
+        const QJsonObject report = reportOf(ops("[{'op': 'scene', 'first': 1, 'last': 240, 'fps': 24}" + fine("A", "3") + fine("B", "-3") + fine("C", "2") + "]"), options);
         QVERIFY2(report["every"].toInt() > 1, said(report));
         QVERIFY(!report["skipped"].toArray().isEmpty());
         QVERIFY(kindsIn(report).contains("into:pair"));
+    }
+
+    // 400 balls in a heap, each going its own way for 2000 frames, are tens of thousands
+    // of pairs in each other in every frame: more than an hour's work, all told.
+    void aHeapTakesNoMoreThanItsShareAndSaysWhatWasLeftOut() {
+        QStringList balls{"{'op': 'scene', 'first': 1, 'last': 2000, 'fps': 24}"};
+        quint32 seed = 7;
+        const auto some = [&](double from, double to) {
+            seed = seed * 1664525u + 1013904223u;
+            return QString::number(from + (to - from) * double(seed >> 8) / double(1 << 24), 'f', 4);
+        };
+        for (int i = 0; i < 400; ++i) {
+            const auto place = [&] { return some(-2, 2) + ", " + some(0, 2) + ", " + some(-2, 2); };
+            const QString name = QString("S%1").arg(i), at = place();
+            balls << QString("{'op': 'add', 'kind': 'sphere', 'name': '%1', 'position': [%2], 'scale': 0.7}").arg(name, at)
+                    + keys(name, "position", key(1, at) + "," + key(1000, place()) + "," + key(2000, place()));
+        }
+        MotionOptions options;
+        options.work = 3e9;
+        QElapsedTimer time;
+        time.start();
+        const QJsonObject report = reportOf(ops("[" + balls.join(", ") + "]"), options);
+        // Some seconds, on however slow a computer.
+        QVERIFY2(time.elapsed() < 90000, qPrintable(QString::number(time.elapsed())));
+        QVERIFY(report["every"].toInt() > 1);
+        const QByteArray text = said(report);
+        QVERIFY2(text.contains("pairs whose boxes overlap were left out"), text.left(3000));
+        QVERIFY(text.indexOf("were left out") < text.indexOf("Looks wrong"));
+        QVERIFY(kindsIn(report).contains("into:pair"));
+        QVERIFY(report["contacts"].toArray().size() <= 6000);
+    }
+
+    // Balls side by side whose boxes meet at the corners and that don't: with no
+    // work allowed for, not all of them can be looked at, and it isn't said that all is well.
+    void nothingIsSaidToBeRightThatWasNotLookedAt() {
+        QString balls = "{'op': 'scene', 'first': 1, 'last': 24, 'fps': 24}";
+        for (int i = 0; i < 100; ++i) {
+            const QString x = QString::number((i % 10) * 0.76), z = QString::number((i / 10) * 1.52 + (i % 2) * 0.76), name = QString("B%1").arg(i);
+            const QString y = QString::number(3 + i % 3);
+            balls += QString(", {'op': 'add', 'kind': 'sphere', 'name': '%1', 'position': [%2, %3, %4]}").arg(name, x, y, z)
+                + keys(name, "position", key(1, x + "," + y + "," + z, "linear") + "," + key(24, x + "," + y + ".2," + z));
+        }
+        const QJsonObject whole = reportOf(ops("[" + balls + "]"));
+        QVERIFY2(said(whole).contains("Nothing looks wrong."), said(whole).left(2000));
+        QVERIFY(whole["skipped"].toArray().isEmpty());
+        MotionOptions options;
+        options.work = 1e6;
+        const QJsonObject report = reportOf(ops("[" + balls + "]"), options);
+        QVERIFY(report["faults"].toArray().isEmpty());
+        QVERIFY(!report["skipped"].toArray().isEmpty());
+        QVERIFY(!said(report).contains("Nothing looks wrong."));
+        QVERIFY2(said(report).contains("Nothing looks wrong in what was looked at"), said(report).left(2000));
+    }
+
+    // Twenty of the guide's walkers, a step apart, all with a skin.
+    static QJsonArray crowd(int last) {
+        QJsonArray all = ops(QString("[{'op': 'scene', 'first': 1, 'last': %1, 'fps': 24}, {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': [60, 1, 60]}]").arg(last));
+        for (int k = 0; k < 20; ++k) {
+            const double x = (k % 5) * 0.9, z = (k / 5) * 1.1;
+            // Each has bones of its own names.
+            QString text = QString::fromUtf8(QJsonDocument(walker()).toJson(QJsonDocument::Compact));
+            text.replace(QRegularExpression("\"(Walker|Hips)\""), QString("\"\\1%1\"").arg(k));
+            text.replace(QRegularExpression("\"(Thigh|Shin|Foot|Step)\\.([LR])\""), QString("\"\\1%1.\\2\"").arg(k));
+            for (const QJsonValue &op : QJsonDocument::fromJson(text.toUtf8()).array())
+                if (const QString what = op["op"].toString(), kind = op["kind"].toString(); what != "pose" && what != "scene" && kind != "plane" && kind != "sun" && kind != "camera")
+                    all << op;
+            for (int from = 1; from < last; from += 24) {
+                const double on = from / 24 + z;
+                const auto pose = [&](int frame, double low, double hips, double left, double lifted, double right, double raised) {
+                    all << ops(QString("[{'op': 'pose', 'frame': %1, 'ease': 'through', 'bones': {'Hips%2': {'move': [%3, %4, %5]}, 'Step%2.L': {'move': [%3, %6, %7]}, "
+                                       "'Step%2.R': {'move': [%3, %8, %9]}}}]")
+                                   .arg(from + frame).arg(k).arg(x).arg(low).arg(on + hips).arg(lifted).arg(on + left).arg(raised).arg(on + right))[0];
+                };
+                pose(0, -0.06, 0, 0.25, 0, -0.25, 0);
+                pose(6, -0.02, 0.25, 0.25, 0, 0.25, 0.1);
+                pose(12, -0.06, 0.5, 0.25, 0, 0.75, 0);
+                pose(18, -0.02, 0.75, 0.75, 0.1, 0.75, 0);
+            }
+        }
+        return all;
+    }
+    void aCrowdOfWalkersIsLookedAtInEveryFrame() {
+        const QJsonObject report = reportOf(crowd(48));
+        QCOMPARE(report["every"].toInt(), 1);
+        QVERIFY2(said(report).contains("Nothing looks wrong."), said(report));
+        QVERIFY(said(report).contains("Foot19.L") || report["contacts"].toArray().size() >= 40);
+        // One of them slides.
+        const QJsonArray slid = crowd(48) + ops("[{'op': 'pose', 'frame': 13, 'bones': {'Step7.L': {'move': [1.8, 0, 1.7]}}}]");
+        const QJsonObject wrong = reportOf(slid);
+        QCOMPARE(faultIn(wrong, "slides")["bone"]["name"].toString(), QString("Foot7.L"));
+    }
+    void aLongCrowdTakesNoMoreThanItsShare() {
+        MotionOptions options;
+        options.work = 3e9;
+        QElapsedTimer time;
+        time.start();
+        const QJsonObject report = reportOf(crowd(500), options);
+        QVERIFY2(time.elapsed() < 90000, qPrintable(QString::number(time.elapsed())));
+        QVERIFY(report["every"].toInt() > 1);
+        QVERIFY(!report["skipped"].toArray().isEmpty());
+        QVERIFY2(!kindsIn(report).contains("slides:foot"), said(report));
+        QVERIFY(!said(report).contains("Nothing looks wrong."));
+    }
+
+    // Sails go round on their hub, which nobody asks about, and a box is put down on a table.
+    void onlyWhatStandsIsToldOfInTheText() {
+        const QJsonObject report = reportOf(cube("Hub", "0, 1.4, 0", ", 'scale': 0.3") + cube("Sail", "0, 3, 0", ", 'scale': [3, 0.2, 0.1]")
+                                            + keys("Sail", "rotation", key(1, "0, 0, 0", "linear") + "," + key(48, "0, 0, 360")) + cube("Table", "5, 0.5, 0")
+                                            + cube("Box", "5, 3, 0", ", 'scale': 0.4") + keys("Box", "position", key(1, "5, 3, 0", "easeIn") + "," + key(20, "5, 1.2, 0")));
+        QVERIFY2(said(report).contains("Box [4] on Table"), said(report));
+        QVERIFY2(!said(report).contains("Sail [2] on"), said(report));
+        const QJsonArray contacts = report["contacts"].toArray();
+        QVERIFY(std::any_of(contacts.cbegin(), contacts.cend(), [](const QJsonValue &one) { return one["object"]["name"] == "Sail" && one["brushes"].toBool(); }));
     }
 };
 

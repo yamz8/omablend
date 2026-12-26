@@ -143,6 +143,7 @@ public:
     QVector<Fault> faults;
     QJsonArray cuts, touching, already, emerging;
     int soft = 0; // Pairs that are in each other as smoke is.
+    int contactsLeftOut = 0;
 
     QJsonObject ref(int row) const { return {{"index", row}, {"name", m_stored[row].name}, {"id", m_stored[row].key}}; }
 
@@ -701,7 +702,18 @@ private:
                 length = std::min(length, slip.length);
             }
         }
+        // A leg that goes through another's is told of as that, and not as sliding on it.
+        std::map<std::pair<int, int>, QVector<int>> through;
+        for (const FrameSeen &frame : m_seen.frames)
+            for (const Into &one : frame.into)
+                if (m_seen.bodies[size_t(one.a)].skinned && m_seen.bodies[size_t(one.b)].skinned)
+                    through[{one.a, one.b}] << frame.frame;
+        const auto goesThrough = [&](int body, int on, const Standing &one) {
+            const auto found = through.find({std::min(body, on), std::max(body, on)});
+            return found != through.end() && std::any_of(found->second.cbegin(), found->second.cend(), [&](int frame) { return frame >= one.from && frame <= one.to; });
+        };
         std::map<std::pair<int, int>, QVector<Fault>> slides; // By body and what it slides on.
+        std::vector<std::pair<std::tuple<int, int, int>, QJsonObject>> order; // By the rows.
         for (auto &[key, stood] : all) {
             const auto [body, part, on] = key;
             const Body &own = m_seen.bodies[size_t(body)];
@@ -739,19 +751,27 @@ private:
                 }
             }
             const bool rolls = !own.bends && wheel(own, on, stood);
+            // In a heap everything touches everything, which nobody reads: of what only
+            // brushes by, and of all, no more is kept than this.
+            const bool stands = std::any_of(stood.cbegin(), stood.cend(), [&](const Standing &one) {
+                return own.skinned ? one.to - one.from >= 2 && standsOn(body, bone, one) && !goesThrough(body, on, one) : lowest(body, one) && !tips(own.row, one.from, one.to) && !isSoft(own.row);
+            });
+            const bool kept = order.size() < (rolls || stands ? 6000 : 3000);
+            contactsLeftOut += !kept;
             QJsonArray spans;
             for (const Standing &one : stood) {
                 QJsonObject span{{"frames", QJsonArray{one.from, one.to}}, {"slides", clean(one.slid)}, {"at", vecJson(one.place)}};
                 if (one.slid > 0)
                     span.insert("by", vecJson(one.by));
-                spans << span;
+                if (kept)
+                    spans << span;
                 // A sole that gives a little isn't seen to slide, nor one that
                 // brushes the ground as it goes by.
-                if (foot && own.skinned && !standsOn(body, bone, one))
+                if (foot && own.skinned && (!standsOn(body, bone, one) || goesThrough(body, on, one)))
                     continue;
                 if (!foot && !steps && !own.waits)
                     continue;
-                if (one.slid < 0.012 * double(own.size) || one.to - one.from < 2 * gap)
+                if (gap > motion::mostApart || one.slid < 0.012 * double(own.size) || one.to - one.from < 2 * gap)
                     continue;
                 fault.spans.append({one.from, one.to});
                 if (one.slid <= fault.amount)
@@ -769,7 +789,12 @@ private:
                 entry.insert("rolls", true);
             if (recorded(m_stored[own.row]) && !steps)
                 entry.insert("recorded", true);
-            touching << entry;
+            // Whoever reads of contacts asks for feet, wheels and what is put down, not
+            // for sails that go round on their hub or an arm that brushes a box.
+            if (!rolls && !stands)
+                entry.insert("brushes", true);
+            if (kept)
+                order.emplace_back(std::tuple(own.row, bone, on < 0 ? -1 : m_seen.bodies[size_t(on)].row), entry);
             if (fault.spans.isEmpty() || rolls)
                 continue;
             fault.kind = "slides";
@@ -789,12 +814,9 @@ private:
             }
             slides[{body, on}] << fault;
         }
-        std::vector<QJsonValue> order(touching.cbegin(), touching.cend());
-        const auto place = [](const QJsonValue &one) { return std::tuple(one["object"]["index"].toInt(), one["bone"]["index"].toInt(-1), one["on"]["index"].toInt(-1)); };
-        std::stable_sort(order.begin(), order.end(), [&](const QJsonValue &a, const QJsonValue &b) { return place(a) < place(b); });
-        touching = QJsonArray();
-        for (const QJsonValue &one : order)
-            touching << one;
+        std::stable_sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (const auto &one : order)
+            touching << one.second;
         // A sole and the toes that go on from it slide as one.
         for (auto &[key, list] : slides) {
             std::stable_sort(list.begin(), list.end(), [](const Fault &a, const Fault &b) { return a.amount > b.amount; });
@@ -823,8 +845,23 @@ private:
     bool standsOn(int body, int bone, const Standing &one) const {
         const Body &own = m_seen.bodies[size_t(body)];
         const bool ends = std::none_of(own.bones.cbegin(), own.bones.cend(), [&](int other) { return other >= 0 && other != bone && m_parents[other] == bone; });
+        return ends || lowest(body, one);
+    }
+    // Whether it touches there with its underside.
+    bool lowest(int body, const Standing &one) const {
         const BodyAt *at = bodyAt(body, one.mostAt ? one.mostAt : one.from);
-        return ends || (at && one.place.y() < at->box.min.y() + 0.08f * own.size);
+        return at && one.place.y() < at->box.min.y() + 0.08f * m_seen.bodies[size_t(body)].size;
+    }
+
+    // Whether it tips over meanwhile, by more than half a degree a frame, as a sail
+    // does that goes by a door: what stands keeps its underside down.
+    bool tips(int row, int from, int to) const {
+        if (m_at[row] < 0)
+            return false;
+        const std::vector<PoseAt> &poses = m_seen.poses[size_t(m_at[row])];
+        to = std::min(std::max(to, from + 1), m_seen.last);
+        const V before = poses[size_t(from - m_seen.first)].turn.rotatedVector(V(0, 1, 0)), after = poses[size_t(to - m_seen.first)].turn.rotatedVector(V(0, 1, 0));
+        return qRadiansToDegrees(std::acos(std::clamp(V::dotProduct(before, after), -1.0f, 1.0f))) > 0.5f * float(to - from);
     }
 
     // A thing that is put down and lifted while what it hangs from goes on, as the
@@ -869,7 +906,7 @@ private:
         const bool rolls = std::abs(rolled) > 45 && std::abs(rolled) > 0.6 * turned;
         if (went < 0.3 * double(own.size) || (!rolls && !isWheel))
             return rolls;
-        if (recorded(m_stored[own.row]) || slid < 0.12 * went)
+        if (m_seen.stride > motion::mostApart || recorded(m_stored[own.row]) || slid < 0.12 * went)
             return rolls;
         const Standing &worst = *std::max_element(stood.begin(), stood.end(), [](const Standing &a, const Standing &b) { return a.slid < b.slid; });
         const double radius = double(poses[size_t(worst.mostAt - m_seen.first)].position.y() - worst.place.y());
@@ -964,6 +1001,9 @@ private:
             for (const Into &one : frame.into) {
                 if (&frame == &m_seen.frames.front())
                     first[{one.a, one.b}] = one.depth;
+                // Where it wasn't looked at as the motion begins, it is as made where it is first seen.
+                else if (m_seen.notBegun.count({one.a, one.b}))
+                    first.try_emplace({one.a, one.b}, one.depth);
                 ++times[{one.a, one.b}];
             }
         // How deep is as it was made: as it is where the motion begins, and for
@@ -1541,9 +1581,25 @@ QJsonObject motionReport(const QVector<SceneObject> &stored, const Timing &timin
             moves << one;
     QJsonArray skipped;
     if (seen.stride > 1)
-        skipped << QString("There is too much to look at in every frame, so what touches, slides, goes into another or bends was looked at in every %1 frames alone. "
+        skipped << QString("There is too much to look at in every frame: what touches, slides, goes into another, hangs or bends was looked at in %1 of the %2 frames, one in every %3.%4 "
                            "--frames, --object or --collection for less at a time.")
-                       .arg(seen.stride);
+                       .arg(seen.frames.size()).arg(seen.count()).arg(seen.stride)
+                       .arg(seen.stride > motion::mostApart ? QString(" That is too few to tell what slides.") : QString());
+    int crowded = 0, most = 0;
+    for (const motion::FrameSeen &frame : seen.frames) {
+        crowded += frame.leftOut > 0;
+        most = std::max(most, frame.leftOut);
+    }
+    if (crowded)
+        skipped << QString("Too many things are at each other: in %1 of the %2 frames looked at up to %3 pairs whose boxes overlap were left out, those that overlap least, "
+                           "so more may go into each other than is told, and earlier. --object or --collection for fewer at a time.")
+                       .arg(crowded).arg(seen.frames.size()).arg(most);
+    if (seen.restLeftOut)
+        skipped << QString("%1 pairs weren't looked at as they were made, so of parts that belong together some may be told that overlap on purpose.").arg(seen.restLeftOut);
+    if (const auto few = std::count_if(seen.bodies.cbegin(), seen.bodies.cend(), [](const Body &body) { return body.sparse > 1; }))
+        skipped << QString("What %1 things stand on was looked for with only some of their points, as there is so much for them to stand on.").arg(few);
+    if (judge.contactsLeftOut)
+        skipped << QString("%1 more contacts aren't in the list of what touches what.").arg(judge.contactsLeftOut);
     if (seen.leftOut)
         skipped << QString("%1 more things move than are looked at in one go. --object or --collection for those.").arg(seen.leftOut);
     for (const Body &body : seen.bodies)

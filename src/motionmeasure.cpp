@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <numeric>
+#include <set>
 #include <thread>
 #include <tuple>
 #include <unordered_set>
@@ -401,7 +402,7 @@ bool heightOver(const Put &under, const V &point, float raised, float reach, flo
             continue;
         const TriangleTree &tree = under.tree(s);
         const V from = point + up * raised;
-        const TriangleTree::Hit hit = tree.first(from, -up);
+        const TriangleTree::Hit hit = tree.first(from, -up, 1.001f * (raised + reach));
         if (!hit.hits() || tree.looksUp(hit.triangle) <= leastSlope || hit.distance - raised > reach || (found && hit.distance - raised >= *height))
             continue;
         found = true;
@@ -423,6 +424,13 @@ bool carries(const Setting &with, int under, int body) {
     const Body &a = with.result.bodies[size_t(under)], &b = with.result.bodies[size_t(body)];
     return under != body && !a.tooFine && (!a.bends || a.skinned || a.remade) && !(a.moves && with.family[a.row] == with.family[b.row]);
 }
+// Whether a body is where the other could stand on it, by their boxes.
+bool mayHold(const Setting &with, const Moment &moment, int under, int body) {
+    const Put &put = *moment.puts[size_t(body)], &other = *moment.puts[size_t(under)];
+    return other.visible && carries(with, under, body) && shareGround(put.box, other.box, 0)
+        && put.box.min.y() - with.result.bodies[size_t(body)].reach <= other.box.max.y() && put.box.max.y() >= other.box.min.y();
+}
+
 
 std::vector<Held> heldBy(const Setting &with, const Moment &moment, int body) {
     std::vector<Held> list;
@@ -433,12 +441,12 @@ std::vector<Held> heldBy(const Setting &with, const Moment &moment, int body) {
     const float raised = footShare * own.size;
     for (int under = with.result.ground ? theGround : 0; under < int(moment.puts.size()); ++under) {
         const Put *other = under >= 0 ? moment.puts[size_t(under)].get() : nullptr;
-        if (other && (!other->visible || !carries(with, under, body) || !shareGround(put.box, other->box, 0) || put.box.min.y() - own.reach > other->box.max.y()
-                      || put.box.max.y() < other->box.min.y()))
+        if (other && !mayHold(with, moment, under, body))
             continue;
         if (!other && put.box.min.y() > own.reach)
             continue;
-        for (int p : put.form->touching) {
+        for (qsizetype at = 0; at < put.form->touching.size(); at += own.sparse) {
+            const int p = put.form->touching[at];
             const V &point = put.points[p];
             Held held{put.form->part.isEmpty() ? -1 : put.form->part[p], under, p};
             float height = point.y();
@@ -665,10 +673,50 @@ bool standsSo(const Met &met, const Put &a, const Put &b) {
     return true;
 }
 
+// The work it is to look at two bodies, in nanoseconds of one processor, by how
+// many points either has where the other is. Those that are in each other take by
+// far the longest.
+double workFor(double points, bool inEachOther) { return inEachOther ? 200000 + 25000 * std::min(points, 3000.0) : 5000 + 2000 * points; }
+double workOf(const Put &a, const Put &b, bool inEachOther) {
+    qsizetype points = 0;
+    for (const auto &[one, other] : {std::pair(&a, &b), std::pair(&b, &a)}) {
+        const V low = other->box.min, high = other->box.max;
+        for (const V &p : one->points)
+            points += p.x() >= low.x() && p.x() <= high.x() && p.y() >= low.y() && p.y() <= high.y() && p.z() >= low.z() && p.z() <= high.z();
+    }
+    return workFor(double(points), inEachOther);
+}
+
+// Which of two pairs is looked at first where there is time for only some: what
+// stands still or has bones before what else moves, as it is the floors and the
+// characters that are looked at, and then those whose boxes are the deepest in
+// each other for their size.
+std::pair<int, float> urgency(const Setting &with, const Moment &moment, const std::pair<int, int> &pair) {
+    const Body &a = with.result.bodies[size_t(pair.first)], &b = with.result.bodies[size_t(pair.second)];
+    const Box &one = moment.puts[size_t(pair.first)]->box, &other = moment.puts[size_t(pair.second)]->box;
+    float depth = inf;
+    for (int axis = 0; axis < 3; ++axis)
+        depth = std::min(depth, std::min(one.max[axis], other.max[axis]) - std::max(one.min[axis], other.min[axis]));
+    const int rank = int(!a.moves || !b.moves) + int(a.skinned || b.skinned);
+    return {rank, depth / std::max(1e-9f, std::min(longest(one), longest(other)))};
+}
+
 // rest is how they met at rest, and lately how they did in the frame before,
-// which is kept for the next.
-void intoAll(const Setting &with, const Moment &moment, std::vector<Into> *list, Mets *lately, const Mets &rest = {}) {
-    Mets now;
+// which is kept for the next. No more pairs are looked at than there is work
+// allowed for; those left out are counted, and named if left is given. The work is
+// reckoned from what was found in batches of a fixed size, so that whichever and
+// however many threads do it the same pairs are left out.
+int intoAll(const Setting &with, const Moment &moment, std::vector<Into> *list, Mets *lately, const Mets &rest, double allowed, bool threads,
+            std::set<std::pair<int, int>> *left = nullptr) {
+    struct Look {
+        std::pair<int, int> pair;
+        std::vector<Into> into;
+        bool looked = false;
+        double work = 0;
+    };
+    std::vector<Look> looks;
+    std::vector<size_t> todo;
+    double most = 0;
     for (const auto &pair : nearPairs(with, moment.puts)) {
         const auto [a, b] = pair;
         const Body &bodyA = with.result.bodies[size_t(a)], &bodyB = with.result.bodies[size_t(b)];
@@ -676,28 +724,67 @@ void intoAll(const Setting &with, const Moment &moment, std::vector<Into> *list,
         if (describing::madeWith(with.stored[bodyA.row], with.stored[bodyB.row]))
             continue;
         const Put &one = *moment.puts[size_t(a)], &other = *moment.puts[size_t(b)];
-        if (bodyA.bends || bodyB.bends) {
-            intoOf(with, moment, a, b, list);
-            continue;
-        }
         const Met *known = nullptr;
-        for (const Mets *mets : {static_cast<const Mets *>(lately), &rest})
-            if (const auto found = mets->find(pair); !known && found != mets->end() && standsSo(found->second, one, other))
-                known = &found->second;
-        Met met{one.form, other.form, one.place, other.place, {}};
+        if (!bodyA.bends && !bodyB.bends)
+            for (const Mets *mets : {static_cast<const Mets *>(lately), &rest})
+                if (const auto found = mets->find(pair); !known && found != mets->end() && standsSo(found->second, one, other))
+                    known = &found->second;
+        Look look{pair, {}, false, 0};
         if (known) {
-            met.into = known->into;
-            for (Into &into : met.into) {
+            look.looked = true;
+            look.into = known->into;
+            for (Into &into : look.into) {
                 into.place = one.place.map(known->placeA.inverted().map(into.place));
                 into.out = one.place.mapVector(known->placeA.inverted().mapVector(into.out));
             }
         } else {
-            intoOf(with, moment, a, b, &met.into);
+            todo.push_back(looks.size());
+            most += workFor(double(one.points.size() + other.points.size()), true);
         }
-        list->insert(list->end(), met.into.begin(), met.into.end());
-        now.insert({pair, std::move(met)});
+        looks.push_back(std::move(look));
+    }
+    if (most > allowed) {
+        std::vector<std::pair<int, float>> urgent(looks.size());
+        for (size_t at : todo)
+            urgent[at] = urgency(with, moment, looks[at].pair);
+        std::sort(todo.begin(), todo.end(), [&](size_t a, size_t b) { return urgent[a] != urgent[b] ? urgent[a] > urgent[b] : a < b; });
+    }
+    constexpr size_t together = 32;
+    size_t done = 0;
+    for (double spent = 0; done < todo.size() && spent < allowed;) {
+        const size_t from = done;
+        done = std::min(todo.size(), from + together);
+        const auto lookAt = [&](qsizetype begin, qsizetype end, int) {
+            for (qsizetype i = begin; i < end; ++i) {
+                Look &look = looks[todo[from + size_t(i)]];
+                intoOf(with, moment, look.pair.first, look.pair.second, &look.into);
+                look.looked = true;
+                look.work = workOf(*moment.puts[size_t(look.pair.first)], *moment.puts[size_t(look.pair.second)], !look.into.empty());
+            }
+        };
+        if (threads)
+            inRuns(qsizetype(done - from), 4, lookAt);
+        else
+            lookAt(0, qsizetype(done - from), 0);
+        for (size_t i = from; i < done; ++i)
+            spent += looks[todo[i]].work;
+    }
+    Mets now;
+    for (Look &look : looks) {
+        const auto [a, b] = look.pair;
+        if (!look.looked) {
+            if (left)
+                left->insert(look.pair);
+            continue;
+        }
+        list->insert(list->end(), look.into.begin(), look.into.end());
+        if (with.result.bodies[size_t(a)].bends || with.result.bodies[size_t(b)].bends)
+            continue;
+        const Put &one = *moment.puts[size_t(a)], &other = *moment.puts[size_t(b)];
+        now.insert({look.pair, Met{one.form, other.form, one.place, other.place, std::move(look.into)}});
     }
     *lately = std::move(now);
+    return int(todo.size() - done);
 }
 
 bool linked(const QVector<int> &above, int a, int b) { return a == b || a < 0 || b < 0 || above[a] == b || above[b] == a; }
@@ -877,7 +964,8 @@ void gapOf(const Setting &with, const Moment &moment, int body, FrameSeen *seen)
         seen->gaps.push_back(gap);
 }
 
-void look(const Setting &with, const Moment &now, const Moment *next, const QVector<SceneObject> &shown, Mets *lately, const Mets &rest, FrameSeen *seen) {
+void look(const Setting &with, const Moment &now, const Moment *next, const QVector<SceneObject> &shown, Mets *lately, const Mets &rest, double allowed, FrameSeen *seen,
+          std::set<std::pair<int, int>> *left) {
     const std::vector<Body> &bodies = with.result.bodies;
     seen->frame = now.frame;
     for (int at = 0; at < with.result.movers.size(); ++at) {
@@ -908,7 +996,7 @@ void look(const Setting &with, const Moment &now, const Moment *next, const QVec
             bendsOf(with, put, bones, body, seen);
         }
     }
-    intoAll(with, now, &seen->into, lately, rest);
+    seen->leftOut = intoAll(with, now, &seen->into, lately, rest, allowed, false, left);
     if (!with.gaps)
         return;
     std::unordered_set<int> met;
@@ -924,7 +1012,8 @@ void look(const Setting &with, const Moment &now, const Moment *next, const QVec
     }
 }
 
-Moment momentOf(const Setting &with, const QVector<SceneObject> &shown, int frame, const Moment *like) {
+// Everything where a frame has it, but not yet what stands on what.
+Moment placesOf(const Setting &with, const QVector<SceneObject> &shown, int frame, const Moment *like) {
     Moment moment;
     moment.frame = frame;
     moment.puts = with.still;
@@ -932,38 +1021,54 @@ Moment momentOf(const Setting &with, const QVector<SceneObject> &shown, int fram
     for (int body : with.result.movers)
         moment.puts[size_t(body)] = putOf(with, bodies[size_t(body)], shown[bodies[size_t(body)].row],
                                           like && like->puts[size_t(body)]->form ? like->puts[size_t(body)]->form : with.still[size_t(body)]->form);
+    return moment;
+}
+Moment momentOf(const Setting &with, const QVector<SceneObject> &shown, int frame, const Moment *like) {
+    Moment moment = placesOf(with, shown, frame, like);
     for (int body : with.result.movers)
-        moment.held.push_back(with.told[bodies[size_t(body)].row] ? heldBy(with, moment, body) : std::vector<Held>());
+        moment.held.push_back(with.told[with.result.bodies[size_t(body)].row] ? heldBy(with, moment, body) : std::vector<Held>());
     return moment;
 }
 
-// About how many nanoseconds one frame takes, for the most that is looked at to
-// be the same on every computer.
-double costOf(const Setting &with, const Moment &moment, const Mets &rest) {
-    double cost = 150.0 * double(with.stored.size());
-    for (int body : with.result.movers) {
+// What one point takes to look for what is under it, and all that a frame takes
+// but for what goes into what, in nanoseconds.
+constexpr double workOfPoint = 250;
+double steadyWork(const Setting &with, const Moment &moment, const QVector<int> &unders) {
+    double work = 1500.0 * double(with.stored.size()) + 1500.0 * double(nearPairs(with, moment.puts).size());
+    for (qsizetype i = 0; i < with.result.movers.size(); ++i) {
+        const int body = with.result.movers[i];
         const Put &put = *moment.puts[size_t(body)];
         const Body &own = with.result.bodies[size_t(body)];
-        cost += double(put.points.size()) * (own.bends ? 400 : 60) + 50.0 * double(moment.puts.size());
+        work += double(put.points.size()) * (own.bends ? 400 : 60) + 50.0 * double(moment.puts.size());
+        if (put.form)
+            work += double(unders[i]) * double(put.form->touching.size() / own.sparse) * workOfPoint;
         if (own.skinned && put.form)
-            cost += double(put.form->tried.size()) * 8000;
+            work += double(put.form->tried.size()) * 2500;
         if (own.remade)
-            cost += double(put.points.size()) * 4000;
+            work += double(put.points.size()) * 4000;
     }
-    for (const auto &pair : nearPairs(with, moment.puts)) {
-        const Put &a = *moment.puts[size_t(pair.first)], &b = *moment.puts[size_t(pair.second)];
+    return work;
+}
+// What goes into what takes, by a few of the pairs, evenly taken.
+double pairsWork(const Setting &with, const Moment &moment, const Mets &rest) {
+    std::vector<std::pair<int, int>> pairs = nearPairs(with, moment.puts);
+    pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [&](const std::pair<int, int> &pair) {
+        return describing::madeWith(with.stored[with.result.bodies[size_t(pair.first)].row], with.stored[with.result.bodies[size_t(pair.second)].row]);
+    }), pairs.end());
+    constexpr size_t most = 64;
+    const size_t tried = std::min(most, pairs.size());
+    double work = 0;
+    for (size_t i = 0; i < tried; ++i) {
+        const auto pair = pairs[i * pairs.size() / tried];
         const Body &one = with.result.bodies[size_t(pair.first)], &other = with.result.bodies[size_t(pair.second)];
-        if (describing::madeWith(with.stored[one.row], with.stored[other.row]))
+        if (const auto met = rest.find(pair); met != rest.end() && !one.bends && !other.bends
+            && standsSo(met->second, *moment.puts[size_t(pair.first)], *moment.puts[size_t(pair.second)]))
             continue;
-        if (const auto met = rest.find(pair); met != rest.end() && !one.bends && !other.bends && standsSo(met->second, a, b))
-            continue;
-        // Those that are in each other take by far the longest.
-        const double triangles = std::min(20000, one.triangles + other.triangles);
         std::vector<Into> into;
         intoOf(with, moment, pair.first, pair.second, &into);
-        cost += into.empty() ? 20000 + 100 * triangles : 200000 + 5000 * triangles;
+        work += workOf(*moment.puts[size_t(pair.first)], *moment.puts[size_t(pair.second)], !into.empty());
     }
-    return cost;
+    return tried ? work * double(pairs.size()) / double(tried) : 0;
 }
 
 } // namespace
@@ -1163,6 +1268,41 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
         if (!result.bodies[at].moves && with.still[at]->box.valid() && with.still[at]->box.max.y() < -result.bodies[at].tolerance)
             result.ground = false;
 
+    // A few of the frames, by which it is reckoned how much there is to do.
+    constexpr int tries = 4;
+    std::array<Moment, tries> tried;
+    std::array<QVector<int>, tries> unders;
+    if (!result.movers.isEmpty()) {
+        inRuns(tries, 1, [&](qsizetype from, qsizetype to, int) {
+            for (qsizetype i = from; i < to; ++i) {
+                const int frame = first + int((frames - 1) * i / (tries - 1));
+                tried[size_t(i)] = placesOf(with, shownScene(stored, frame), frame, nullptr);
+                for (int body : result.movers) {
+                    int count = result.ground ? 1 : 0;
+                    const Put &put = *tried[size_t(i)].puts[size_t(body)];
+                    if (put.visible && put.box.valid())
+                        for (int under = 0; under < int(result.bodies.size()); ++under)
+                            count += mayHold(with, tried[size_t(i)], under, body);
+                    unders[size_t(i)] << count;
+                }
+            }
+        });
+        // A thing with many others under it, as in a heap, is felt for by fewer of
+        // its points, so that this takes no more than a fixed share of the work.
+        const double share = work / 3 / std::min(frames, leastLooked) / double(result.movers.size());
+        for (qsizetype i = 0; i < result.movers.size(); ++i) {
+            Body &own = result.bodies[size_t(result.movers[i])];
+            const std::shared_ptr<const Form> &form = with.still[size_t(result.movers[i])]->form;
+            if (!form)
+                continue;
+            int most = 0;
+            for (const QVector<int> &count : unders)
+                most = std::max(most, count[i]);
+            const double points = std::max(60.0, share / workOfPoint / std::max(1, most));
+            own.sparse = std::max(1, int(std::ceil(double(form->touching.size()) / points)));
+        }
+    }
+
     Mets rested;
     // At rest: what overlaps there is made so, and a sole that hangs a little
     // over the ground stands on it.
@@ -1171,7 +1311,7 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
         for (int body : result.movers)
             rest[result.bodies[size_t(body)].row].visible = true;
         const Moment moment = momentOf(with, rest, first, nullptr);
-        intoAll(with, moment, &result.restInto, &rested);
+        result.restLeftOut = intoAll(with, moment, &result.restInto, &rested, {}, work / 6, true);
         FrameSeen seen;
         for (int body : result.movers) {
             Body &own = result.bodies[size_t(body)];
@@ -1188,26 +1328,43 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
     }
 
     // How much there is to do, by a few of the frames.
-    double cost = 0, bytes = double(count) * 2000;
+    double bytes = double(count) * 2000, allowed = work;
     for (int body : result.movers)
         bytes += double(result.bodies[size_t(body)].triangles) * 100;
     if (!result.movers.isEmpty()) {
-        constexpr int tries = 4;
-        for (int i = 0; i < tries; ++i) {
-            const int frame = first + (frames - 1) * i / (tries - 1);
-            cost += costOf(with, momentOf(with, shownScene(stored, frame), frame, nullptr), rested) / tries;
-        }
-        // Some two minutes of one processor, a quarter of a minute of eight.
-        result.stride = int(std::clamp(std::ceil(cost * frames / work), 1.0, double(std::max(1, frames - 1))));
+        std::array<double, tries> steady{}, pairs{};
+        inRuns(tries, 1, [&](qsizetype from, qsizetype to, int) {
+            for (qsizetype i = from; i < to; ++i) {
+                steady[size_t(i)] = steadyWork(with, tried[size_t(i)], unders[size_t(i)]);
+                pairs[size_t(i)] = pairsWork(with, tried[size_t(i)], rested);
+                tried[size_t(i)] = Moment();
+            }
+        });
+        const double each = std::accumulate(steady.begin(), steady.end(), 0.0) / tries, into = std::accumulate(pairs.begin(), pairs.end(), 0.0) / tries;
+        // Frames are left out first, down to some, and then pairs in each frame; and
+        // yet more frames where all else in them is too much by itself.
+        const double wanted = std::min(std::ceil((each + into) * frames / work), std::max(1.0, std::floor(double(frames) / leastLooked)));
+        result.stride = int(std::clamp(std::max(wanted, std::ceil(each * frames / (0.6 * work))), 1.0, double(std::max(1, frames - 1))));
+        const double looks = (frames - 1) / result.stride + 1;
+        // What is reckoned from a few frames may be less than what others take, so
+        // where it all fits they may take half as much again.
+        const double full = (each + into) * looks <= work ? 1.5 * work : work;
+        allowed = std::max(full / looks - each, 0.1 * work / looks);
     }
     const int looked = (frames - 1) / result.stride + 1;
     result.frames.resize(size_t(looked));
 
-    // Always the same few frames together, whoever does them.
-    constexpr int together = 8;
+    // Always the same few frames together, whoever does them; fewer where there are
+    // few, so that there is enough to go round.
+    const int together = std::clamp(looked / 16, 1, 8);
     const int chunks = (looked + together - 1) / together;
     const int workers = int(std::clamp(700e6 / (2 * bytes), 1.0, double(std::min(chunks, mostRuns()))));
     std::atomic<int> nextChunk{0};
+    // Between those looked at only the places are asked for, which no cut changes.
+    QVector<SceneObject> uncut = stored;
+    if (result.stride > 1 && hasCuts(stored))
+        for (SceneObject &object : uncut)
+            object.modifiers.clear();
     const auto poseAll = [&](const QVector<SceneObject> &shown, int frame) {
         for (qsizetype i = 0; i < result.rows.size(); ++i) {
             const SceneObject &object = shown[result.rows[i]];
@@ -1225,14 +1382,15 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
                 const int frame = first + at * result.stride;
                 poseAll(shown, frame);
                 for (int between = frame + 1; between < std::min(frame + result.stride, last + 1); ++between)
-                    poseAll(shownScene(stored, between), between);
+                    poseAll(shownScene(uncut, between), between);
                 Moment next;
                 QVector<SceneObject> later;
                 if (at + 1 < looked) {
                     later = shownScene(stored, frame + result.stride);
                     next = momentOf(with, later, frame + result.stride, &now);
                 }
-                look(with, now, at + 1 < looked ? &next : nullptr, shown, &lately, rested, &result.frames[size_t(at)]);
+                look(with, now, at + 1 < looked ? &next : nullptr, shown, &lately, rested, allowed, &result.frames[size_t(at)],
+                     at == 0 ? &result.notBegun : nullptr);
                 now = std::move(next);
                 shown = std::move(later);
             }

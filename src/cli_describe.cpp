@@ -5,7 +5,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 
 #include "backend.h"
 #include "describe.h"
@@ -26,6 +30,32 @@ void print(const QJsonObject &object) { fprintf(stdout, "%s", QJsonDocument(obje
 
 // A description longer than this is told in short unless it is asked for.
 constexpr int mostFullLines = 80;
+
+// Says on stderr that there is work going on, once that has taken some seconds.
+class StillWorking {
+public:
+    explicit StillWorking(const QString &message)
+        : m_waits([this, message] {
+              std::unique_lock lock(m_lock);
+              if (!m_woken.wait_for(lock, std::chrono::seconds(3), [this] { return m_done; }))
+                  print(stderr, message);
+          }) {}
+    ~StillWorking() {
+        {
+            const std::lock_guard lock(m_lock);
+            m_done = true;
+        }
+        m_woken.notify_all();
+        m_waits.join();
+    }
+
+private:
+    std::mutex m_lock;
+    std::condition_variable m_woken;
+    bool m_done = false;
+    // Last, as it uses the others from when it begins.
+    std::thread m_waits;
+};
 } // namespace
 
 int describeCommand(const QStringList &arguments) {
@@ -140,6 +170,8 @@ int describeCommand(const QStringList &arguments) {
         if (options.last - options.first >= motion::mostFrames)
             return refuse(QString("--motion looks at %1 frames at most in one go: give a range, as --frames %2-%3.")
                               .arg(motion::mostFrames).arg(options.first).arg(options.first + motion::mostFrames - 1), file);
+        // It may take half a minute, and says so rather than seem to hang.
+        const StillWorking working(QString("Looking at frames %1 to %2. This may take half a minute.").arg(options.first).arg(options.last));
         const QJsonObject report = motionReport(backend.storedObjects(), timing, options, file);
         print(stdout, json ? QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Compact)) : motionText(report));
         return 0;

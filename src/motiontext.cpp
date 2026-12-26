@@ -108,7 +108,7 @@ QString motionText(const QJsonObject &report) {
         return lines.join('\n');
     }
     if (first.isEmpty())
-        lines << "Nothing looks wrong.";
+        lines << (report.value("skipped").toArray().isEmpty() ? "Nothing looks wrong." : "Nothing looks wrong in what was looked at; the notes above tell what wasn't.");
     else
         lines << "Looks wrong, the worst first:";
     for (int i = 0; i < std::min<int>(mostFaults, int(first.size())); ++i) {
@@ -130,7 +130,8 @@ QString motionText(const QJsonObject &report) {
     if (const qsizetype quiet = report.value("accepted").toArray().size())
         lines << QString("%1 accepted as meant.").arg(quiet);
 
-    // What was simulated touches more than anyone reads.
+    // What was simulated touches more than anyone reads, and what only brushes
+    // something is seldom asked for.
     QStringList stands;
     QSet<QString> touchedBy;
     int others = 0;
@@ -141,7 +142,7 @@ QString motionText(const QJsonObject &report) {
         QString key;
         for (const QString part : {"object", "bone", "on"})
             key += '|' + one.value(part)["name"].toString().replace(digits, "#");
-        if (one.contains("recorded") || stands.size() == mostContacts || touchedBy.contains(key)) {
+        if (one.contains("recorded") || one.contains("brushes") || stands.size() == mostContacts || touchedBy.contains(key)) {
             ++others;
             continue;
         }

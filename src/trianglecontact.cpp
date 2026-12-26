@@ -476,9 +476,9 @@ float TriangleTree::looksUp(int which) const {
 
 float TriangleTree::looksDown(int which) const { return m_closed ? -looksUp(which) : looksUp(which); }
 
-TriangleTree::Hit TriangleTree::first(const QVector3D &from, const QVector3D &way) const {
+TriangleTree::Hit TriangleTree::first(const QVector3D &from, const QVector3D &way, float most) const {
     Hit hit;
-    float nearest = inf;
+    float nearest = most;
     const V inverse = inverseOf(way);
     std::array<int, mostLevels> stack;
     int waiting = 0;

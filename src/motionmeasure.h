@@ -5,6 +5,8 @@
 #include <QVector>
 #include <QVector3D>
 #include <memory>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "backend.h"
@@ -43,6 +45,8 @@ struct Body {
     int triangles = 0;
     // Too fine for its surface to be looked at.
     bool tooFine = false;
+    // Every so many of its points are felt with for what is under it.
+    int sparse = 1;
     // The rows of the bones of its skin; a part of it is a place in this list.
     QVector<int> bones;
 };
@@ -105,6 +109,8 @@ struct Gap {
 
 struct FrameSeen {
     int frame = 0;
+    // How many pairs whose boxes meet weren't looked at, for there being so many.
+    int leftOut = 0;
     QVector<BodyAt> bodies; // Of those that move, by Measured::movers.
     std::vector<Touch> touches;
     std::vector<Slip> slips; // To the next frame looked at.
@@ -132,6 +138,9 @@ struct Measured {
     bool ground = true;
     // How many things that move weren't looked at, for there being so many.
     int leftOut = 0;
+    // The same of pairs at rest, and which pairs in the first frame.
+    int restLeftOut = 0;
+    std::set<std::pair<int, int>> notBegun;
 
     int count() const { return last - first + 1; }
 };
@@ -139,8 +148,14 @@ struct Measured {
 // told are the rows that are asked about, every one when empty: what goes on
 // between others isn't measured.
 // With more than work to do, in nanoseconds of one processor as they are reckoned
-// and not as they are measured, frames are left out between those looked at.
-constexpr double mostWork = 100e9;
+// and not as they are measured, frames are left out between those looked at, down
+// to about leastLooked of them, and then pairs of things in each. So a scene takes no
+// more than a fixed time, and what is left out is the same on any computer.
+constexpr double mostWork = 75e9;
+inline constexpr int leastLooked = 60;
+// With more frames than this between, a foot may have been lifted and put down
+// again, and what slides isn't told.
+inline constexpr int mostApart = 3;
 Measured measured(const QVector<SceneObject> &stored, int first, int last, const QVector<bool> &told, double work = mostWork);
 
 // The most frames in one go, and the most places kept, all things together.
