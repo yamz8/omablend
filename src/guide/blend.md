@@ -52,7 +52,7 @@ or `before` another), and `describe` lists them all with their numbers. It says
 which can't be seen: they are inside the others, or thinner than `detail`.
 
 Anything else is done to it as to any mesh: `modifier`s keep the parts; `sculpt`,
-`paint`, `bevel`, `unwrap` and the like make a plain mesh of it, told in
+`paint`, `bevel`, `unwrap`, `skin` and the like make a plain mesh of it, told in
 `noLongerBlend`, so do those last. For another colour (a beak, eyes) make another
 object with the `parent` set.
 

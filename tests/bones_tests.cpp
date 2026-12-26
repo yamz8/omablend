@@ -512,6 +512,33 @@ private slots:
         QVERIFY(evaluatedMesh(named(shownScene(backend.storedObjects(), 21), "Arm")).vertices != named(backend, "Arm").mesh.vertices);
     }
 
+    // What is made of parts, a curve or words holds the weights in its points, so it is a
+    // plain mesh from then on, and that is said.
+    void skinsWhatIsMadeFromSomethingElse_data() {
+        QTest::addColumn<QByteArray>("made");
+        QTest::addColumn<QString>("told");
+        QTest::newRow("blend") << QByteArray("{'op': 'blend', 'name': 'Arm', 'parts': [{'name': 'a', 'from': [0, 0, 0], 'to': [0, 2, 0], 'radius': 0.15}]}") << "noLongerBlend";
+QTest::newRow("curve") << QByteArray("{'op': 'curve', 'name': 'Arm', 'radius': 0.15, 'points': [[0, 0, 0], [0, 0.7, 0], [0, 1.3, 0], [0, 2, 0]]}") << "noLongerCurve";
+    }
+
+    void skinsWhatIsMadeFromSomethingElse() {
+        QFETCH(QByteArray, made);
+        QFETCH(QString, told);
+        Backend backend;
+        apply(backend, QByteArray("[" + made + "]").constData());
+        const QJsonArray results = apply(backend,
+              "[{'op': 'skeleton', 'bones': [{'name': 'Upper', 'head': [0, 0, 0], 'tail': [0, 1, 0]}, {'name': 'Lower', 'parent': 'Upper', 'tail': [0, 2, 0]}]},"
+              "{'op': 'skin', 'object': 'Arm', 'root': 'Upper'},"
+              "{'op': 'pose', 'frame': 1, 'bones': {'Lower': [0, 0, 0]}}, {'op': 'pose', 'frame': 21, 'bones': {'Lower': [60, 0, 0]}}]");
+        QVERIFY(results[1].toObject().value(told).toArray() == QJsonArray{"Arm"});
+        QVector<SceneObject> read;
+        SceneError error;
+        QVERIFY(sceneFromJson(sceneToJson(backend.storedObjects()), &read, &error));
+        const SceneObject &arm = named(read, "Arm");
+        QVERIFY(arm.mesh.attributes.size() >= 2);
+        QVERIFY(evaluatedMesh(named(shownScene(read, 21), "Arm")).vertices != evaluatedMesh(named(shownScene(read, 1), "Arm")).vertices);
+    }
+
     // While only the bones move, nothing but the points is made again.
     void playsQuickly() {
         Backend backend;

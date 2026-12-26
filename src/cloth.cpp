@@ -192,6 +192,7 @@ private:
         int point, triangle;
     };
     std::vector<Deep> deep;
+    bool crowds = false; // Whether it came near so much, as it comes to rest, that it must go slower.
     bool sunk = false; // Whether such are looked for, how many steps ago that was last done,
     int sinceDeep = 0, noBetter = 0; // for how many steps they have got no nearer to its surface,
     double leastDeep = 0;            // and how deep all are together.
@@ -638,6 +639,9 @@ void Draping::lookAround(double atLeast, double h) {
             close.push_back({Close::FaceOnCorner, f, {tip.at, {}, {}}, tip.out, int(number), w[0] > 0 && w[1] > 0 && w[2] > 0 ? side : 0});
         }
     }
+    // What slides off an edge whips its corners round, and the faster they go the wider it has
+    // to look: that ends in more than can be looked at.
+    crowds = crowds || (!how && kept >= mostClose / 6);
     lost = lost || kept >= mostClose;
 }
 
@@ -974,7 +978,8 @@ void Draping::tame() {
     }
     if (how)
         driven = std::max({driven, surfaceSpeed, length(how->wind)});
-    const double most = 2 + 3 * std::max(driven, length(mean));
+    // How it comes to rest is no one's concern, so one that takes too much is held harder.
+    const double most = crowds ? 1.5 : 2 + 3 * std::max(driven, length(mean));
     for (size_t i = 0; i < v.size(); ++i)
         if (const Vec own = v[i] - mean; light[i] > 0 && dot(own, own) > most * most)
             v[i] = mean + own * (most / length(own));
@@ -992,7 +997,7 @@ void Draping::finish(double h, bool pushed) {
     }
     used += how ? h : std::sqrt(most);
     tamed = pushed || sunk;
-    if (tamed && !lost)
+    if ((tamed || crowds) && !lost)
         tame();
 }
 
