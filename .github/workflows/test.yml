@@ -100,6 +100,18 @@ jobs:
           su tester -c 'ccache --zero-stats >/dev/null; bin/build'
           su tester -c 'ccache --show-stats'
 
+      # Before the tests, so that what fails them can be tried as well. In a tar, as an artifact by itself forgets which files are programs.
+      - name: Pack the program
+        run: |
+          su tester -c 'cmake --install build --prefix "$PWD/build/program" >/dev/null'
+          tar -C build/program -cf program.tar .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: program.tar
+          retention-days: 3
+
       - name: Test
         # As many suites at once as the machine has processors: each has its own program and its own temporary folders.
         # OMABLEND_TEST_GPU makes a picture that can't be drawn a failure, where it would otherwise be skipped.
