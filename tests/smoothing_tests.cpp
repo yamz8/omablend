@@ -471,21 +471,22 @@ private slots:
         QVERIFY2(name.contains(".usd") ? backend.exportUsd(path) : name.endsWith(".obj") ? backend.exportObj(path) : backend.exportGltf(path), qPrintable(backend.error()));
         const ObjImport back = readModel(path);
         QVERIFY(back.ok());
-        // A glTF is of triangles, and a round end cut into them weighs more against
-        // the sides it is smoothed into than it did whole. So two of these are
-        // smooth with the same edges sharp, and lean otherwise there; the poles
-        // of the ball do by a few degrees.
+        // A glTF is of triangles, and a round end cut into them weighs otherwise
+        // against the sides it is smoothed into than it did whole. So two of these
+        // have it sharp instead, which is auto; the poles of the ball lean
+        // otherwise by a few degrees.
         const bool cut = name.contains(".gl");
         QVERIFY2(back.leftOut.join(' ').contains("normals") == cut, qPrintable(back.leftOut.join('\n')));
         for (const SceneObject &was : backend.objects()) {
             const SceneObject *is = named(back.objects, name.endsWith(".obj") ? QString(was.name).replace(' ', '_') : was.name);
             QVERIFY2(is, qPrintable(was.name));
             QVERIFY(attributesFit(is->mesh));
-            QCOMPARE(markCount(is->mesh), markCount(was.mesh));
             if (cut && (was.name == "Half" || was.name == "Round")) {
-                QCOMPARE(is->material.shading, Shading::Smooth);
+                QCOMPARE(is->material.shading, Shading::Auto);
+                QCOMPARE(markCount(is->mesh), 0);
                 continue;
             }
+            QCOMPARE(markCount(is->mesh), markCount(was.mesh));
             if (sharpMarks(was.mesh))
                 QCOMPARE(is->material.shading, Shading::Smooth);
             // And it is lit as it was, wherever its corners now are in the list.
@@ -538,6 +539,59 @@ private slots:
         object.mesh = mesh;
         shadeBy(&object, found);
         QVERIFY(apart(cornerNormals(object.mesh, Shading::Smooth)[ballFaces][0], {0, 1, 0}) < 1e-6);
+    }
+
+    // A cylinder smooth on one side and flat on the other, its ends smoothed into
+    // the smooth one and then cut into triangles: the side is not fluted, and
+    // stays half flat.
+    void aCutEndLeavesTheSideEven() {
+        constexpr int sides = 24;
+        PolyMesh whole;
+        QVector<int> top, bottom;
+        for (int i = 0; i < sides; ++i) {
+            const float x = float(std::cos(2 * M_PI * i / sides)), z = float(std::sin(2 * M_PI * i / sides));
+            whole.vertices << QVector3D(x, -1, z) << QVector3D(x, 1, z);
+            bottom << 2 * i, top.prepend(2 * i + 1);
+            const int next = (i + 1) % sides;
+            whole.faces << QVector<int>{2 * i, 2 * i + 1, 2 * next + 1, 2 * next};
+        }
+        whole.faces << top << bottom;
+        const QVector<MeshEdge> edges = meshEdges(whole);
+        QVector<float> flatHalf(edges.size(), 0);
+        for (qsizetype e = 0; e < edges.size(); ++e)
+            flatHalf[e] = whole.vertices[edges[e].a].x() + whole.vertices[edges[e].b].x() > 0.01f;
+        SceneObject object;
+        object.mesh = whole;
+        shadeBy(&object, {Shading::Smooth, flatHalf});
+        const Normals was = cornerNormals(object.mesh, Shading::Smooth);
+        PolyMesh cut;
+        cut.vertices = whole.vertices;
+        QVector<QVector3D> normals;
+        for (qsizetype f = 0; f < whole.faces.size(); ++f) {
+            const Face face = whole.faces[f];
+            for (qsizetype c = 1; c + 1 < face.size(); ++c) {
+                cut.faces << QVector<int>{face[0], face[c], face[c + 1]};
+                normals << was[f][0] << was[f][c] << was[f][c + 1];
+            }
+        }
+        object.mesh = cut;
+        shadeBy(&object, shadingBy(cut, normals, plainShadings()));
+        QCOMPARE(object.material.shading, Shading::Smooth);
+        const Normals now = cornerNormals(object.mesh, object.material.shading);
+        // What the side has at each vertex: one normal between them, or two.
+        QVector<QVector<QVector3D>> at(cut.vertices.size());
+        for (int f = 0; f < int(cut.faces.size()); ++f) {
+            const QVector3D way = faceNormal(cut, f);
+            for (qsizetype c = 0; c < 3; ++c) {
+                QVERIFY2(std::abs(now[f][c].y() - way.y()) < 1e-3f, qPrintable(QString("face %1 leans %2").arg(f).arg(double(now[f][c].y()))));
+                if (std::abs(way.y()) < 0.5f)
+                    at[cut.faces.at(f)[c]] << now[f][c];
+            }
+        }
+        for (qsizetype v = 0; v < at.size(); ++v) {
+            const bool shared = std::all_of(at[v].cbegin(), at[v].cend(), [&](const QVector3D &one) { return apart(one, at[v].first()) < 1e-3; });
+            QVERIFY2(shared == (cut.vertices[v].x() < 0.005f), qPrintable(QString("vertex %1").arg(v)));
+        }
     }
 
     // A tent of 60 degrees: one that is smooth across its ridge, one that isn't,

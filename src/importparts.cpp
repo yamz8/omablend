@@ -460,6 +460,64 @@ QVector<float> mendedEdges(const PolyMesh &mesh, const ShadingWay &way, const No
     }
     return sharp;
 }
+
+// The same marks, with the outline of each flat end that is cut into triangles
+// and far off the file's normals somewhere along it. How much of a say such an
+// end has at a point goes by how long its triangles are there, which differs
+// from point to point, so one smoothed into the side round it leaves the side
+// fluted. A sharp outline is even, whatever the triangles. Empty where there is
+// no such end.
+QVector<float> outlinedEnds(const PolyMesh &mesh, const ShadingWay &way, const NormalsOff &by) {
+    static const float turns = std::cos(qDegreesToRadians(smoothAngle)), far = 1 - std::cos(qDegreesToRadians(20.0f));
+    constexpr float flat = 0.99999f; // As cornerNormals() has faces lie flat together.
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    const size_t count = size_t(mesh.faces.size());
+    std::vector<QVector3D> ways(count);
+    std::vector<int> joined(count);
+    for (size_t f = 0; f < count; ++f)
+        ways[f] = faceNormal(mesh, int(f)), joined[f] = int(f);
+    const auto end = [&](int f) {
+        while (joined[size_t(f)] != f)
+            f = joined[size_t(f)] = joined[size_t(joined[size_t(f)])];
+        return size_t(f);
+    };
+    // The first two faces at each edge.
+    std::vector<std::array<int, 2>> sides(size_t(edges.size()), {-1, -1});
+    for (int f = 0; f < int(count); ++f) {
+        const Face face = mesh.faces[f];
+        for (qsizetype c = 0; c < face.size(); ++c) {
+            std::array<int, 2> &side = sides[size_t(edgeNumber(edges, makeEdge(face[c], face[(c + 1) % face.size()])))];
+            if (side[0] < 0)
+                side[0] = f;
+            else if (side[1] < 0)
+                side[1] = f;
+        }
+    }
+    const auto alike = [&](const std::array<int, 2> &side) { return QVector3D::dotProduct(ways[size_t(side[0])], ways[size_t(side[1])]); };
+    for (const std::array<int, 2> &side : sides)
+        if (side[1] >= 0 && alike(side) > flat)
+            joined[end(side[1])] = int(end(side[0]));
+    std::vector<int> pieces(count, 0);
+    std::vector<bool> off(count, false);
+    size_t corner = 0;
+    for (int f = 0; f < int(count); ++f) {
+        const size_t own = end(f);
+        ++pieces[own];
+        for (qsizetype c = 0; c < mesh.faces[f].size(); ++c)
+            if (by.at[corner++] > far)
+                off[own] = true;
+    }
+    // Two triangles are only a face with four sides.
+    const auto uneven = [&](int f) { return pieces[end(f)] > 2 && off[end(f)]; };
+    QVector<float> sharp = way.sharp.isEmpty() ? QVector<float>(edges.size(), 0) : way.sharp;
+    bool more = false;
+    for (qsizetype e = 0; e < edges.size(); ++e) {
+        const std::array<int, 2> &side = sides[size_t(e)];
+        if (side[1] >= 0 && sharp[e] == 0 && alike(side) < turns && (uneven(side[0]) || uneven(side[1])))
+            sharp[e] = 1, more = true;
+    }
+    return more ? sharp : QVector<float>();
+}
 } // namespace
 
 QVector<ShadingWay> plainShadings() { return {{Shading::Auto, {}}, {Shading::Smooth, {}}, {Shading::Flat, {}}}; }
@@ -471,7 +529,7 @@ ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, 
     ShadingFound found;
     NormalsOff least;
     NormalsOff byAuto;
-    bool any = false;
+    bool any = false, outlined = false;
     const auto hold = [&](const ShadingWay &way) { return normalsOff(cornerNormals(shadedAs(mesh, way), way.shading), normals, seenFaces); };
     const auto take = [&](const ShadingWay &way, const NormalsOff &off) {
         static_cast<ShadingWay &>(found) = way;
@@ -497,9 +555,35 @@ ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, 
             const NormalsOff off = hold(parted);
             if (off.all || (off.seen * 2 < least.seen && off.off < least.off) || (off.seen <= least.seen && off.off * 6 <= least.off * 5))
                 take(parted, off);
+            else if (off.glaring > 0) {
+                // It may only be the ends that keep it from that. With those sharp it
+                // needn't be nearer, as it is what parts where the file does.
+                const ShadingWay even{Shading::Smooth, outlinedEnds(mesh, parted, off)};
+                if (const NormalsOff evenOff = even.sharp.isEmpty() ? off : hold(even);
+                    !even.sharp.isEmpty() && evenOff.seen <= least.seen && evenOff.off <= least.off + 1e-6 * double(evenOff.met)) {
+                    take(even, evenOff);
+                    outlined = true;
+                }
+            }
         }
     }
     found.near = least.seen * 200 <= least.met && least.glaring < 8;
+    if (any && !outlined && least.glaring > 0 && found.shading == Shading::Smooth) {
+        const ShadingWay even{Shading::Smooth, outlinedEnds(mesh, found, least)};
+        if (!even.sharp.isEmpty()) {
+            take(even, hold(even));
+            outlined = true;
+        }
+    }
+    if (outlined) {
+        // Which may come to no more than auto has by itself.
+        const ShadingWay plain{Shading::Auto, {}};
+        QVector<QVector3D> shaded;
+        for (const QVector<QVector3D> &face : cornerNormals(shadedAs(mesh, found), found.shading))
+            shaded << face;
+        if (normalsOff(cornerNormals(shadedAs(mesh, plain), plain.shading), shaded, seenFaces).all)
+            static_cast<ShadingWay &>(found) = plain;
+    }
     // In one that is right but for a few places those can be told.
     if (found.near && least.seen > 0 && found.shading == Shading::Smooth && !byAuto.at.empty()) {
         const ShadingWay mended{Shading::Smooth, mendedEdges(mesh, found, least, byAuto)};

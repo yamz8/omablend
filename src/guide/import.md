@@ -44,7 +44,8 @@ sharp from 40 degrees. Where it is smooth in one place and sharp in another in a
 way `auto` isn't, it is `smooth` with those edges marked `sharp` (see `omablend
 guide modifiers`). So it is from every format. Normals that lean another way than
 the shape does, as those bent to hide a seam, have the nearest to them, and
-`leftOut` names the objects. An FBX with smoothing groups or smooth edges and no
+`leftOut` names the objects. A glTF is all triangles, and a flat end smoothed into
+a round side comes in with a sharp rim, as is said there too. An FBX with smoothing groups or smooth edges and no
 normals goes by those. A USD mesh with no normals is `flat`, or `smooth` if it is
 to be subdivided; one whose normals are broken is `auto`, and so is one of
 another format without any.
