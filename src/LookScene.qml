@@ -20,6 +20,9 @@ import Omablend
 Item {
     id: look
 
+    // How large the picture is in pixels, for what is drawn in strips.
+    readonly property size pixels: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+
     // The Backend.
     property var objects
     // "orthographic", "perspective", or "camera" for the render's view.

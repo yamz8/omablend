@@ -241,14 +241,15 @@ QString varyText(const MaterialVary &vary) {
 QJsonArray varyReport(const MaterialVary &vary) { return vary.json(); }
 
 float VaryStance::numberOf(const QString &key) {
-    // Of 24 bits, which is as much as a graphics card's number holds whole.
+    // Of 20 bits: a graphics card holds as much whole with some to spare, which it
+    // needs, as it works the number out for each pixel from what the corners have.
     quint32 h = 2166136261u;
     for (const char c : key.toUtf8())
         h = (h ^ quint8(c)) * 16777619u;
     h ^= h >> 15;
     h *= 0x2c1b3c6du;
     h ^= h >> 13;
-    return float(h & 0xffffffu);
+    return float(h & 0xfffffu);
 }
 
 QVector3D VaryStance::upOf(const QVector3D &rotation) {
@@ -275,6 +276,7 @@ bool VaryCorners::needed(const PolyMesh &mesh, const MaterialVary::Made &made) {
 VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading shading, const MaterialVary::Made &made) {
     VaryCorners corners;
     const qsizetype triangles = drawn.indices.size() / 3;
+    const int width = corners.width = 6 + int(made.painted.size());
     corners.values.fill(0, triangles * 3 * width);
     float *out = corners.values.data();
     const bool bent = !mesh.unbent.isEmpty() && mesh.unbent.size() == mesh.vertices.size();
@@ -323,9 +325,8 @@ VaryCorners VaryCorners::of(const PolyMesh &mesh, const Mesh &drawn, Shading sha
     return corners;
 }
 
-vary::Inputs varyInputs(const VaryCorners &corners, qsizetype triangle, float u, float v, const VaryStance &stance) {
+vary::Inputs varyInputs(const float *a, const float *b, const float *c, int painted, float u, float v, const VaryStance &stance) {
     vary::Inputs inputs{};
-    const float *a = corners.at(triangle, 0), *b = corners.at(triangle, 1), *c = corners.at(triangle, 2);
     const float w = 1 - u - v;
     const auto at = [&](int i, float by = 1) { return Changing{(a[i] * w + b[i] * u + c[i] * v) * by, (b[i] - a[i]) * by, (c[i] - a[i]) * by}; };
     for (int i = 0; i < 3; ++i)
@@ -344,7 +345,7 @@ vary::Inputs varyInputs(const VaryCorners &corners, qsizetype triangle, float u,
     const float ua = facing(a[3], a[4], a[5]), ub = facing(b[3], b[4], b[5]), uc = facing(c[3], c[4], c[5]);
     inputs[vary::Up] = {facing(at(3).v, at(4).v, at(5).v), ub - ua, uc - ua};
     inputs[vary::Object] = {stance.number, 0, 0};
-    for (int i = 0; i < vary::mostPainted; ++i)
+    for (int i = 0; i < painted; ++i)
         inputs[size_t(vary::firstPainted + i)] = at(6 + i);
     return inputs;
 }
@@ -379,6 +380,53 @@ QVariantMap varyMap(const MaterialVary &vary, const VaryStance &stance) {
             {"number", stance.number}};
 }
 
+namespace {
+// What is known of so many places, spread evenly over the triangles that wear a
+// material and by chance within each. False where nothing wears it.
+template <typename Each>
+bool overAll(const SceneObject &object, const PolyMesh &mesh, const Mesh &whole, const QVector<int> &ofFaces, const WornMaterial &one, int looks,
+             const Each &each) {
+    const VaryStance stance = VaryStance::of(object, mesh);
+    const Mesh drawn = ofFaces.isEmpty() ? whole : trianglesOfPart(whole, ofFaces, one.part);
+    const qsizetype triangles = drawn.indices.size() / 3;
+    const VaryCorners corners = VaryCorners::of(mesh, drawn, drawnShading(object), one.material.vary.made());
+    QVector<float> areas(triangles);
+    float all = 0;
+    for (qsizetype t = 0; t < triangles; ++t) {
+        const QVector3D a = drawn.positions[drawn.indices[3 * t]] * stance.scale, b = drawn.positions[drawn.indices[3 * t + 1]] * stance.scale,
+                        c = drawn.positions[drawn.indices[3 * t + 2]] * stance.scale;
+        areas[t] = all += QVector3D::crossProduct(b - a, c - a).length();
+    }
+    if (!(all > 0))
+        return false;
+    for (int i = 0; i < looks; ++i) {
+        const float first[3] = {float(i), 0.5f, 0}, second[3] = {float(i), 1.5f, 0};
+        const float target = (float(i) + 0.5f) / float(looks) * all;
+        const qsizetype t = std::min<qsizetype>(triangles - 1, std::lower_bound(areas.cbegin(), areas.cend(), target) - areas.cbegin());
+        float u = vary::random(first), v = vary::random(second);
+        if (u + v > 1)
+            u = 1 - u, v = 1 - v;
+        each(varyInputs(corners, t, u, v, stance));
+    }
+    return true;
+}
+} // namespace
+
+double variedGlow(const SceneObject &object, const WornMaterials &worn, const WornMaterial &one) {
+    const PolyMesh mesh = drawnMesh(object);
+    constexpr int looks = 512;
+    const float own[3] = {linear(one.color.redF()), linear(one.color.greenF()), linear(one.color.blueF())};
+    double sum = 0;
+    overAll(object, mesh, triangulate(mesh, drawnShading(object)), worn.ofFaces, one, looks, [&](const vary::Inputs &inputs) {
+        vary::Look look;
+        std::copy(own, own + 3, look.color);
+        look.emission = one.material.emission;
+        vary::run(one.material.vary.made().steps, inputs, &look);
+        sum += (0.2126 * look.color[0] + 0.7152 * look.color[1] + 0.0722 * look.color[2]) * look.emission;
+    });
+    return sum / looks;
+}
+
 QStringList varyFaults(const SceneObject &object) {
     QStringList faults;
     if (!object.hasMesh())
@@ -389,7 +437,6 @@ QStringList varyFaults(const SceneObject &object) {
     const PolyMesh mesh = drawnMesh(object);
     const Shading shading = drawnShading(object);
     const Mesh whole = triangulate(mesh, shading);
-    const VaryStance stance = VaryStance::of(object, mesh);
     for (const WornMaterial &one : worn.list) {
         if (!one.material.vary.isSet())
             continue;
@@ -418,36 +465,19 @@ QStringList varyFaults(const SceneObject &object) {
                 faults << QString("%1vary has \"%2\" as a %3, and it is painted as a %4").arg(of, painted.name, painted.color ? "colour" : "number", attributeTypeName(attribute->type));
             }
         }
-        // Looked at over some thousand places, evenly over the triangles and
-        // by chance within each.
-        const Mesh drawn = trianglesOfPart(whole, worn.ofFaces, one.part);
-        const qsizetype triangles = drawn.indices.size() / 3;
-        if (triangles == 0)
-            continue;
-        const VaryCorners corners = VaryCorners::of(mesh, drawn, shading, made);
-        QVector<float> areas(triangles), most(made.layers, 0.0f), shares(made.layers);
-        float all = 0;
-        for (qsizetype t = 0; t < triangles; ++t) {
-            const QVector3D a = drawn.positions[drawn.indices[3 * t]] * stance.scale, b = drawn.positions[drawn.indices[3 * t + 1]] * stance.scale,
-                            c = drawn.positions[drawn.indices[3 * t + 2]] * stance.scale;
-            areas[t] = all += QVector3D::crossProduct(b - a, c - a).length();
-        }
-        constexpr int looks = 4096;
+        QVector<float> most(made.layers, 0.0f), shares(made.layers);
         int missing = 0;
-        for (int i = 0; i < looks; ++i) {
-            const float way[3] = {float(i), 0.5f, 0}, other[3] = {float(i), 1.5f, 0};
-            const float target = (float(i) + 0.5f) / looks * all;
-            const qsizetype t = std::min<qsizetype>(triangles - 1, std::lower_bound(areas.cbegin(), areas.cend(), target) - areas.cbegin());
-            float u = vary::random(way), v = vary::random(other);
-            if (u + v > 1)
-                u = 1 - u, v = 1 - v;
+        constexpr int looks = 2048;
+        const bool any = overAll(object, mesh, whole, worn.ofFaces, one, looks, [&](const vary::Inputs &inputs) {
             vary::Look look;
             bool none = false;
-            vary::run(made.steps, varyInputs(corners, t, u, v, stance), &look, shares.data(), &none);
+            vary::run(made.steps, inputs, &look, shares.data(), &none);
             missing += none;
             for (int layer = 0; layer < made.layers; ++layer)
                 most[layer] = std::max(most[layer], shares[layer]);
-        }
+        });
+        if (!any)
+            continue;
         for (int layer = 0; layer < made.layers; ++layer)
             if (most[layer] < 0.05f)
                 faults << QString("%1vary[%2] is hardly to be seen: its \"where\", %3, is %4 on this object")

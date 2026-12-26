@@ -78,6 +78,9 @@ Item {
 
     id: viewport
 
+    // How large the picture is in pixels, for what is drawn in strips.
+    readonly property size pixels: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+
     // The scene's units a pixel covers, for each unit from the eye; without
     // perspective the shaders have all as far off as the view is high.
     readonly property real perPixel: (orbit.parallelHeight > 0 ? 1 : 2 * Math.tan(orbit.fieldOfView * Math.PI / 360)) / Math.max(1, orbit.viewHeight)

@@ -72,7 +72,7 @@ bool changesOverTime(const SceneObject &object, Channel channel, bool animated) 
 
 namespace {
 QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &format, bool materials) {
-    QStringList staged, bones, hidden, moving, hairy, giving, inner, sheens, untinted, shaded, attributes;
+    QStringList staged, bones, hidden, moving, hairy, giving, inner, sheens, untinted, shaded, varied, attributes;
     const QVector<bool> animated = animatedRows(objects), bent = bentRows(objects, animated);
     for (int row = 0; row < objects.size(); ++row) {
         const SceneObject &object = objects[row];
@@ -115,6 +115,8 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
             untinted << object.name;
         if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return !one.material.texture.occlusion.isEmpty(); }))
             shaded << object.name;
+        if (std::any_of(worn.cbegin(), worn.cend(), [](const WornMaterial &one) { return one.material.vary.isSet(); }))
+            varied << object.name;
         const bool parted = !shownParts(object).isEmpty();
         for (const Attribute &attribute : object.mesh.attributes)
             if (attribute.name != uvName && !saidByNormals(object.mesh, attribute, object.material.shading) && !(parted && attribute.name == materialAttribute)
@@ -136,6 +138,7 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
     say(sheens, QStringLiteral("%1 says how much sheen there is but not its colour or roughness, which are left out: %2."));
     say(untinted, QStringLiteral("An image is multiplied by the colour in %1 as here, but some programs, Blender among them, show it untinted: %2."));
     say(shaded, QStringLiteral("%1 has no pictures of occlusion, so they are left out: %2."));
+    say(varied, QStringLiteral("What varies by formulas on these is left out of the %1, which has the plain material (omablend bake puts it in pictures): %2."));
     say(attributes, QStringLiteral("%1 has no attributes other than uv; these are left out: %2."));
     return said;
 }

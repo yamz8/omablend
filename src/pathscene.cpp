@@ -22,6 +22,8 @@ QVector<SceneCopy::Body> SceneCopy::bodiesOf(const SceneObject &object, int row)
     body.row = row;
     body.name = object.name, body.key = object.key, body.materialId = object.materialId;
     const WornMaterials worn = wornMaterials(object);
+    if (std::any_of(worn.list.cbegin(), worn.list.cend(), [](const WornMaterial &one) { return one.material.vary.isSet(); }))
+        body.stance = VaryStance::of(object, body.mesh);
     body.partCount = worn.ofFaces.isEmpty() ? 0 : int(shownParts(object).size());
     for (const WornMaterial &one : worn.list) {
         body.color = one.color;
@@ -85,7 +87,7 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
                    && a.spotAngle == b.spotAngle && a.castsShadow == b.castsShadow && a.panel == b.panel && a.during == b.during;
            })
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
-               return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
+               return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material && a.stance == b.stance
                    && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh
                    && a.strands == b.strands && a.tip == b.tip
                    && (a.grains == b.grains || (a.grains && b.grains && *a.grains == *b.grains));

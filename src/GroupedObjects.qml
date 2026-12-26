@@ -26,17 +26,6 @@ Q3D.Node {
             required property var modelData
             readonly property bool surface: grouped.viewMode !== "wireframe"
             readonly property bool varies: modelData.vary.steps !== undefined
-            // Those that vary by themselves, near and farther off.
-            component Varied: VariedSurface {
-                look: groupMaterial
-                vary: visible ? group.modelData.vary : {}
-                ownStands: true
-                instead: grouped.instead
-                glowOff: grouped.glowOff
-                pixels: grouped.pixels
-                larger: grouped.larger
-            }
-
             ObjectMaterial {
                 id: groupMaterial
                 viewMode: grouped.viewMode
@@ -79,29 +68,54 @@ Q3D.Node {
                 instancing: group.modelData.tiny
                 materials: grouped.instead ?? groupMaterial
             }
-            Varied {
-                visible: group.surface && group.varies && group.modelData.near.count > 0
+            // The same for those that vary by themselves.
+            VariedSurface {
+                look: groupMaterial
+                vary: group.surface && group.modelData.near.count > 0 ? group.modelData.vary : {}
                 mesh: group.modelData.mesh
                 shading: group.modelData.shading
                 texture: group.modelData.texture
                 kind: group.modelData.kind
                 objectScale: group.modelData.objectScale
                 instancing: group.modelData.near
+                ownStands: true
+                instead: grouped.instead
+                glowOff: grouped.glowOff
+                pixels: grouped.pixels
+                larger: grouped.larger
             }
-            Varied {
-                visible: group.surface && group.varies && group.modelData.middle.count > 0
+            VariedSurface {
+                look: groupMaterial
+                vary: group.surface && group.modelData.middle.count > 0 ? group.modelData.vary : {}
                 shape: group.modelData.middleShape
                 instancing: group.modelData.middle
+                ownStands: true
+                instead: grouped.instead
+                glowOff: grouped.glowOff
+                pixels: grouped.pixels
+                larger: grouped.larger
             }
-            Varied {
-                visible: group.surface && group.varies && group.modelData.far.count > 0
+            VariedSurface {
+                look: groupMaterial
+                vary: group.surface && group.modelData.far.count > 0 ? group.modelData.vary : {}
                 shape: group.modelData.farShape
                 instancing: group.modelData.far
+                ownStands: true
+                instead: grouped.instead
+                glowOff: grouped.glowOff
+                pixels: grouped.pixels
+                larger: grouped.larger
             }
-            Varied {
-                visible: group.surface && group.varies && group.modelData.tiny.count > 0
+            VariedSurface {
+                look: groupMaterial
+                vary: group.surface && group.modelData.tiny.count > 0 ? group.modelData.vary : {}
                 shape: group.modelData.tinyShape
                 instancing: group.modelData.tiny
+                ownStands: true
+                instead: grouped.instead
+                glowOff: grouped.glowOff
+                pixels: grouped.pixels
+                larger: grouped.larger
             }
             Q3D.Model {
                 visible: !group.surface && group.modelData.near.count > 0

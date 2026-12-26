@@ -11,9 +11,8 @@ Q3D.Repeater3D {
     id: varied
 
     // The ObjectMaterial it would have if nothing varied.
-    property ObjectMaterial look
+    property var look
     property var vary: ({})
-    readonly property bool varies: vary !== undefined && vary.steps !== undefined
 
     // What a MeshGeometry takes, or a finished shape in its place.
     property var mesh
@@ -36,15 +35,12 @@ Q3D.Repeater3D {
     property Q3D.Material instead: null
     // How many pixels the picture has across and down.
     property size pixels: Qt.size(0, 0)
-    readonly property int strips: Math.max(1, Math.min(64, Math.ceil((vary.load ?? 0) * pixels.width * pixels.height)))
 
-    model: varies ? strips : 0
-    delegate: Q3D.Model {
-        id: drawn
-        required property int index
-        castsShadows: varied.castsShadows
-        MeshGeometry {
-            id: made
+    model: vary && vary.steps !== undefined ? 1 : 0
+    delegate: Q3D.Node {
+        id: surface
+        readonly property int strips: Math.max(1, Math.min(256, Math.ceil((varied.vary.load ?? 0) * varied.pixels.width * varied.pixels.height)))
+        readonly property MeshGeometry made: MeshGeometry {
             part: varied.part
             partCount: varied.partCount
             shading: varied.shading
@@ -55,31 +51,39 @@ Q3D.Repeater3D {
             vary: varied.vary
             mesh: varied.shape ? undefined : varied.mesh
         }
-        geometry: varied.shape ?? made
-        instancing: varied.instancing
-        materials: varied.instead ?? own
-        VaryMaterial {
-            id: own
-            viewMode: varied.look.viewMode
-            glassClear: varied.look.glassClear
-            color: varied.look.color
-            metallic: varied.look.metallic
-            roughness: varied.look.roughness
-            emission: varied.look.emission
-            transmission: varied.look.transmission
-            ior: varied.look.ior
-            clearcoat: varied.look.clearcoat
-            clearcoatRoughness: varied.look.clearcoatRoughness
-            texture: varied.look.texture
-            vary: varied.vary
-            points: varied.shape ? null : made.points
-            glowOff: varied.glowOff
-            copies: varied.instancing !== null
-            ownStands: varied.ownStands
-            larger: varied.larger
-            strip: drawn.index
-            strips: varied.strips
-            stripTall: Math.max(1, Math.ceil(varied.pixels.height / varied.strips))
+        Q3D.Repeater3D {
+            model: surface.strips
+            delegate: Q3D.Model {
+                id: drawn
+                required property int index
+                castsShadows: varied.castsShadows
+                geometry: varied.shape ?? surface.made
+                instancing: varied.instancing
+                materials: varied.instead ?? own
+                VaryMaterial {
+                    id: own
+                    viewMode: varied.look.viewMode
+                    glassClear: varied.look.glassClear
+                    color: varied.look.color
+                    metallic: varied.look.metallic
+                    roughness: varied.look.roughness
+                    emission: varied.look.emission
+                    transmission: varied.look.transmission
+                    ior: varied.look.ior
+                    clearcoat: varied.look.clearcoat
+                    clearcoatRoughness: varied.look.clearcoatRoughness
+                    texture: varied.look.texture
+                    vary: varied.vary
+                    points: varied.shape ? null : surface.made.points
+                    glowOff: varied.glowOff
+                    copies: varied.instancing !== null
+                    ownStands: varied.ownStands
+                    larger: varied.larger
+                    strip: drawn.index
+                    strips: surface.strips
+                    stripTall: Math.max(1, Math.ceil(varied.pixels.height / surface.strips))
+                }
+            }
         }
     }
 }

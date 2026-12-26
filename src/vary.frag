@@ -12,7 +12,7 @@ vec4 ownGlow() { return glowSaid; }
 VARYING vec3 varyPlace;
 VARYING vec3 varyFacing;
 VARYING vec3 varyUp;
-VARYING vec2 varyOwn;
+VARYING vec3 varyOwn;
 VARYING vec3 varyBase;
 VARYING vec4 varyPaintedA;
 VARYING vec4 varyPaintedB;
@@ -365,7 +365,7 @@ void MAIN()
     lookHeight = vec3(0.0);
     work();
 
-    BASE_COLOR = vec4(lookColor, base.a);
+    BASE_COLOR = vec4(lookColor * varyOwn.z, base.a);
     SPECULAR_AMOUNT = 1.0;
     METALNESS = lookMetal * metalShown;
     ROUGHNESS = lookRough;

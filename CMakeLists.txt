@@ -185,6 +185,15 @@ target_link_libraries(formula_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME formula_tests COMMAND formula_tests)
 set_tests_properties(formula_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Materials that vary by formulas: the steps against the formulas, and the quick
+# render against the traced one.
+add_executable(vary_tests tests/vary_tests.cpp)
+target_link_libraries(vary_tests PRIVATE omablend_core Qt6::Test)
+target_compile_definitions(vary_tests PRIVATE OMABLEND="$<TARGET_FILE:omablend>")
+add_dependencies(vary_tests omablend)
+add_test(NAME vary_tests COMMAND vary_tests)
+set_tests_properties(vary_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Recipes: every kind of node, what is said of a wrong one, and the limits.
 add_executable(recipe_tests tests/recipe_tests.cpp)
 target_link_libraries(recipe_tests PRIVATE omablend_core Qt6::Test)

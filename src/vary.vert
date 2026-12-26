@@ -8,7 +8,7 @@
 VARYING vec3 varyPlace;
 VARYING vec3 varyFacing;
 VARYING vec3 varyUp;
-VARYING vec2 varyOwn; // The height, and the object's number.
+VARYING vec3 varyOwn; // The height, the object's number, and what a brush darkens.
 VARYING vec3 varyBase;
 VARYING vec4 varyPaintedA;
 VARYING vec4 varyPaintedB;
@@ -38,9 +38,10 @@ void MAIN()
     vec3 up = standUp;
     vec3 base = own.rgb; // Made linear on its way here.
     float number = standNumber;
+    float shade = COLOR.r;
 @COPIES@
     varyPlace = place * size;
-    varyOwn = vec2((place.y - standLow) * standTall, number);
+    varyOwn = vec3((place.y - standLow) * standTall, number, shade);
     // Across a surface that is stretched its normal is as much shorter, and the
     // length is taken off again where it is looked at.
     varyFacing = facing / size;

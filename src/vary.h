@@ -13,6 +13,8 @@
 #include "varysteps.h"
 
 struct SceneObject;
+struct WornMaterial;
+struct WornMaterials;
 
 // A material that varies over the surface by itself, with no picture: stains
 // and dirt, snow on what faces up, bands along an axis, a shade for each object.
@@ -83,6 +85,9 @@ QJsonArray varyReport(const MaterialVary &vary);
 // What is wrong with it on this object, a sentence each: a name that is painted
 // nowhere on it, a layer that counts nowhere, a formula that has no number.
 QStringList varyFaults(const SceneObject &object);
+// How brightly one of an object's materials that varies glows, on average over
+// what wears it.
+double variedGlow(const SceneObject &object, const WornMaterials &worn, const WornMaterial &one);
 // The names formulas in it know but for what is painted.
 const QStringList &varyNames();
 
@@ -93,6 +98,10 @@ struct VaryStance {
     QVector3D scale{1, 1, 1}; // At rest.
     float low = 0, high = 1;  // Its own Y from its lowest point to its highest, before the scale.
     float number = 0;         // Its own whole number.
+
+    bool operator==(const VaryStance &other) const {
+        return up == other.up && scale == other.scale && low == other.low && high == other.high && number == other.number;
+    }
 
     static VaryStance of(const SceneObject &object);
     static VaryStance of(const SceneObject &object, const PolyMesh &mesh);
@@ -105,7 +114,7 @@ struct VaryStance {
 // triangles themselves: where it is with nothing bending the mesh, how it faces
 // there, and what is painted.
 struct VaryCorners {
-    static constexpr int width = 6 + vary::mostPainted;
+    int width = 6;
     QVector<float> values; // width numbers for each corner of each triangle.
     const float *at(qsizetype triangle, int corner) const { return values.constData() + (3 * triangle + corner) * width; }
 
@@ -116,7 +125,12 @@ struct VaryCorners {
 };
 // The three corners' inputs, and what they are between: at `u` along the first
 // side and `v` along the second, with the changes along those two sides.
-vary::Inputs varyInputs(const VaryCorners &corners, qsizetype triangle, float u, float v, const VaryStance &stance);
+// Each corner is six numbers, its place and how it faces, and then as many as are
+// painted.
+vary::Inputs varyInputs(const float *a, const float *b, const float *c, int painted, float u, float v, const VaryStance &stance);
+inline vary::Inputs varyInputs(const VaryCorners &corners, qsizetype triangle, float u, float v, const VaryStance &stance) {
+    return varyInputs(corners.at(triangle, 0), corners.at(triangle, 1), corners.at(triangle, 2), corners.width - 6, u, v, stance);
+}
 // The same normal with bumps put on it: `across` and `along` are the two ways the
 // height was found to change in.
 QVector3D bumped(const QVector3D &normal, const QVector3D &across, const QVector3D &along, const vary::Changing &height);

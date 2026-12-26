@@ -1,3 +1,6 @@
+    // Particles have a colour each.
+    base *= COLOR.rgb;
+    shade = 1.0;
     if (eachItsOwn > 0.5) {
         // The scale each copy has, without what the whole scene is drawn larger by.
         size *= vec3(length(INSTANCE_MODEL_MATRIX[0].xyz), length(INSTANCE_MODEL_MATRIX[1].xyz), length(INSTANCE_MODEL_MATRIX[2].xyz))

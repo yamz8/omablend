@@ -980,6 +980,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         for (int i = 0; i < stored[row].particles.size(); ++i)
             for (const QString &wrong : particleTroubles(stored, row, i, timing))
                 warnings << warning("particles", QString("%1's %2: %3.").arg(refPlain(stored, row), stored[row].particles[i].name, wrong), QJsonArray{ref(stored, row)});
+        for (const QString &wrong : varyFaults(shown[row]))
+            warnings << warning("vary", QString("%1's %2.").arg(refPlain(stored, row), wrong), QJsonArray{ref(stored, row)});
         const QStringList hairs = hairTroubles(shown[row]);
         for (qsizetype i = 0; i < hairs.size(); ++i)
             if (!hairs[i].isEmpty())

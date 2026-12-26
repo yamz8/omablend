@@ -516,6 +516,8 @@ int bakeCommand(const QStringList &arguments) {
                 const QJsonObject &carried = alike ? others.first() : none;
                 for (auto it = carried.begin(); it != carried.end(); ++it)
                     set.insert(it.key(), it.value());
+                // What varied by itself is in the pictures now.
+                set.insert("vary", QJsonValue::Null);
             }
             const bool pictured = std::any_of(texturePictures().cbegin(), texturePictures().cend(), [&](const TexturePicture &one) { return texture.contains(one.field); });
             set.insert("texture", pictured ? QJsonValue(texture) : QJsonValue(QJsonValue::Null));
@@ -526,6 +528,24 @@ int bakeCommand(const QStringList &arguments) {
                 batch << QJsonObject{{"op", "set"}, {"object", referenceTo(job.scene[row], rowIn(tried, job.scene[row].id))}, {"visible", false}};
         return batch;
     };
+    {
+        const auto brings = [](const QVector<SceneObject> &objects, bool MaterialVary::Made::*what) {
+            for (const SceneObject &object : objects)
+                for (const WornMaterial &worn : wornMaterials(object).list)
+                    if (worn.material.vary.isSet() && (!what || worn.material.vary.made().*what))
+                        return true;
+            return false;
+        };
+        QStringList lost;
+        if (whole && !look && !wants(Map::Normal) && brings(job.of, &MaterialVary::Made::bumps))
+            lost << "bumps";
+        if (whole && !look && !wants(Map::Emission) && brings(job.of, &MaterialVary::Made::glows))
+            lost << "emission";
+        if (!lost.isEmpty())
+            warnings << QString("Lost: the %1 that varied by formulas, as there is no picture of it among the maps.").arg(inWords(lost));
+        if (worn && !whole && brings(job.onto, nullptr))
+            warnings << "What the material varies by formulas goes on over these pictures; bake color, roughness and metallic as well to have it in pictures instead.";
+    }
     if (whole && !look && !std::all_of(others.cbegin(), others.cend(), [&](const QJsonObject &one) { return one == others.first(); })) {
         QStringList fields;
         for (const QJsonObject &one : std::as_const(others))

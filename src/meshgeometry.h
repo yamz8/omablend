@@ -2,14 +2,17 @@
 
 #include <QPointer>
 #include <QQuick3DGeometry>
+#include <QQuick3DTextureData>
 #include <QVariant>
 #include <QVariantMap>
 #include <QVector3D>
 
 #include "livesurface.h"
 #include "meshes.h"
+#include "vary.h"
 
 class SculptTool;
+class VaryPoints;
 
 // Puts a surface's triangles in the geometry, in place of what it had.
 void putSurface(QQuick3DGeometry *geometry, const Mesh &surface);
@@ -49,6 +52,12 @@ class MeshGeometry : public QQuick3DGeometry {
     // moves is followed as it goes, before the scene has it, and what is masked
     // is darkened.
     Q_PROPERTY(QObject *brushes READ brushes WRITE setBrushes NOTIFY brushesChanged)
+    // The object's itemVary, for a material that varies by itself (vary.h). Where
+    // the triangles don't say all it goes by, as for what is bent or painted, the
+    // rest is in points, by the number each corner has as its second texture
+    // coordinate; null otherwise.
+    Q_PROPERTY(QVariantMap vary READ vary WRITE setVary NOTIFY varyChanged)
+    Q_PROPERTY(QQuick3DTextureData *points READ points NOTIFY pointsChanged)
     Q_PROPERTY(QList<QObject *> blocks READ blocks NOTIFY blocksChanged)
     Q_PROPERTY(QVector3D objectScale READ objectScale WRITE setObjectScale NOTIFY objectScaleChanged)
 
@@ -75,6 +84,10 @@ public:
     QObject *brushes() const;
     void setBrushes(QObject *brushes);
 
+    QVariantMap vary() const { return m_vary; }
+    void setVary(const QVariantMap &vary);
+    QQuick3DTextureData *points() const;
+
     // As many triangles as this are drawn by blocks.
     static constexpr qsizetype manyTriangles = 200000;
     // And under a brush, where each step of the mouse sends what it changes.
@@ -90,6 +103,8 @@ signals:
     void inBlocksChanged();
     void blocksChanged();
     void brushesChanged();
+    void varyChanged();
+    void pointsChanged();
 
 private slots:
     void followBrush(const std::vector<int> &vertices);
@@ -98,6 +113,8 @@ private:
     bool textured() const { return !m_texture.isEmpty(); }
     void rebuild();
     bool follow();
+    bool needsPoints() const;
+    void drawWithPoints(const Mesh &triangles);
     void draw(const Mesh &triangles);
     void drawBlocks(const Mesh &surface);
     void followBlocks(const Mesh &surface);
@@ -126,6 +143,11 @@ private:
     // Its own texture coordinates as they are drawn, a corner after another,
     // when it has a texture laid by them.
     QVector<QVector2D> m_uvs;
+
+    QVariantMap m_vary;
+    MaterialVary::Made m_painted; // Of it, only what it has painted.
+    VaryPoints *m_points = nullptr;
+    bool m_pointed = false;
 
     PolyMesh m_mesh;
     Shading m_shading = Shading::Auto;
