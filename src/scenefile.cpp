@@ -70,7 +70,10 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         if (object.size() > 1)
             return fail("a curve makes its own mesh, so it stands alone, with no vertices or faces");
         Curve curve;
-        if (!curveFromJson(object.value("curve"), &curve, why))
+        // One of too many points is there with nothing to draw, so that the
+        // rest of the scene opens and it can be mended or removed.
+        bool tooLarge = false;
+        if (!curveFromJson(object.value("curve"), &curve, why, &tooLarge))
             return false;
         *mesh = curveMesh(curve);
         return true;
@@ -82,7 +85,7 @@ bool meshFromJson(const QJsonValue &value, PolyMesh *mesh, QString *why) {
         if (!textFromJson(object.value("text"), &text, why))
             return false;
         *mesh = textMesh(text, why);
-        return !mesh->isEmpty();
+        return !mesh->isEmpty() || mesh->text;
     }
     if (object.contains("blend")) {
         if (object.size() > 1)
