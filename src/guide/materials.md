@@ -14,7 +14,8 @@ The first makes "Top" and has faces wear it, the second changes it, and the
 third gives two faces back to the object's own material, which `set` changes.
 `rename` and `remove` do as they say. `faces` are the object's own, before its
 modifiers, which carry the materials along. Faces are smoothed across the
-seam. `shading` is the whole object's, and only its own material can be keyed.
+seam. `shading` is the whole object's, but for edges marked with `sharpen`, and only
+its own material can be keyed.
 `describe` lists an object's `materials` with how many faces wear each, once
 it has any but its own.
 

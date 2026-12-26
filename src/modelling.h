@@ -24,6 +24,12 @@ Unwrapped unwrappedAtScale(const SceneObject &object, const UnwrapOptions &optio
 // edges" of a thing usually means, and never the seams of a smooth surface.
 QSet<MeshEdge> sharpEdges(const SceneObject &object, float degrees = 30);
 
+// The edges between these faces and the others.
+QSet<MeshEdge> outlineOf(const PolyMesh &mesh, const QSet<int> &faces);
+// The mesh with these edges of its own marked in the flag attribute of this name,
+// or unmarked. One that then marks none is gone.
+PolyMesh withEdgesMarked(const PolyMesh &mesh, const QString &name, const QSet<MeshEdge> &edges, bool mark);
+
 // The faces turned toward a side of the scene: "top", "bottom", "left",
 // "right", "front" (+Z, toward the front view), "back", or "all".
 const QStringList &sideNames();

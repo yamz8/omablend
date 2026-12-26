@@ -293,6 +293,12 @@ target_link_libraries(collections_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME collections_tests COMMAND collections_tests)
 set_tests_properties(collections_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Edges marked sharp: what draws by them, sets them and reads them from files.
+add_executable(smoothing_tests tests/smoothing_tests.cpp)
+target_link_libraries(smoothing_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME smoothing_tests COMMAND smoothing_tests)
+set_tests_properties(smoothing_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Unwrapping: many shapes, each laid flat and looked over.
 add_executable(unwrap_tests tests/unwrap_tests.cpp)
 target_link_libraries(unwrap_tests PRIVATE omablend_core Qt6::Test)

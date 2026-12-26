@@ -9,6 +9,7 @@
 #include "meshedit.h"
 #include "picking.h"
 #include "skin.h"
+#include "smoothing.h"
 #include "texcoords.h"
 
 #include <QDir>
@@ -22,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <ufbx.h>
@@ -172,7 +174,7 @@ private:
     bool addNode(const ufbx_node *node, int above, int *row);
     bool addMesh(const ufbx_node *node, int above);
     bool readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces,
-                  std::vector<int> *vertexAt);
+                  std::vector<int> *vertexAt, std::optional<ShadingFound> *shading);
     bool takeSkin(const ufbx_mesh *mesh, const std::vector<int> &vertexAt, SceneObject *object);
     bool takeShapes(const ufbx_mesh *mesh, const Place &inner, const std::vector<int> &vertexAt, SceneObject *object);
     bool addObject(const SceneObject &object);
@@ -211,6 +213,7 @@ private:
         QStringList textures;
         QStringList maps;
         QStringList crowded; // Objects with more materials than they may have.
+        QStringList shadedNear; // Objects with the nearest to their normals.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, layers = false;
         bool colors = false, skins = false, morphs = false, caches = false, between = false, broken = false, manyShapes = false, animation = false, longMotion = false, lines = false, curves = false,
              orthographic = false, areas = false, levels = false, groups = false, fits = false, subdivision = false;
@@ -630,11 +633,64 @@ bool Reader::addNode(const ufbx_node *node, int above, int *row) {
     return true;
 }
 
+// The way a file says a mesh is shaded, by edges that are smooth or not or by groups
+// of faces that are smooth together. False when it says neither.
+bool smoothingOf(const ufbx_mesh *mesh, const PolyMesh &out, const QVector<uint32_t> &kept, const std::vector<int> &vertexAt, ShadingWay *way) {
+    const bool byEdge = mesh->num_edges > 0 && mesh->edge_smoothing.count >= mesh->num_edges && mesh->edges.count >= mesh->num_edges;
+    const bool byGroup = mesh->face_smoothing_mask.count >= mesh->num_faces, byFace = !byGroup && mesh->face_smoothing.count >= mesh->num_faces;
+    if (!byEdge && !byGroup && !byFace)
+        return false;
+    // An edge that either has as smooth is.
+    const QVector<MeshEdge> edges = meshEdges(out);
+    QVector<float> sharp(edges.size(), 1);
+    if (byGroup || byFace) {
+        std::vector<int> before(size_t(edges.size()), -1);
+        for (qsizetype f = 0; f < out.faces.size(); ++f) {
+            const Face face = out.faces[f];
+            for (qsizetype c = 0; c < face.size(); ++c) {
+                const qsizetype at = edgeNumber(edges, makeEdge(face[c], face[(c + 1) % face.size()]));
+                const int other = std::exchange(before[size_t(at)], int(f));
+                if (other < 0)
+                    continue;
+                const uint32_t a = kept[f], b = kept[other];
+                if (byGroup ? (mesh->face_smoothing_mask.data[a] & mesh->face_smoothing_mask.data[b]) != 0
+                            : mesh->face_smoothing.data[a] || mesh->face_smoothing.data[b])
+                    sharp[at] = 0;
+            }
+        }
+    }
+    const auto vertexOf = [&](uint32_t corner) {
+        const uint32_t vertex = corner < mesh->vertex_indices.count ? mesh->vertex_indices.data[corner] : UFBX_NO_INDEX;
+        return vertex < vertexAt.size() ? vertexAt[vertex] : -1;
+    };
+    for (size_t e = 0; byEdge && e < mesh->num_edges; ++e) {
+        const int a = vertexOf(mesh->edges.data[e].a), b = vertexOf(mesh->edges.data[e].b);
+        if (const qsizetype at = mesh->edge_smoothing.data[e] && a >= 0 && b >= 0 ? edgeNumber(edges, makeEdge(a, b)) : -1; at >= 0)
+            sharp[at] = 0;
+    }
+    // All of them is what flat is, and none what smooth is. The border of an open
+    // mesh has nothing on its other side to be parted from.
+    std::vector<int> sides(size_t(edges.size()));
+    for (const Face face : out.faces)
+        for (qsizetype c = 0; c < face.size(); ++c)
+            ++sides[size_t(edgeNumber(edges, makeEdge(face[c], face[(c + 1) % face.size()])))];
+    qsizetype marked = 0, all = 0;
+    for (qsizetype e = 0; e < edges.size(); ++e) {
+        if (sides[size_t(e)] < 2)
+            sharp[e] = 0;
+        all += sides[size_t(e)] >= 2, marked += sharp[e] != 0;
+    }
+    *way = {marked == all && all > 0 ? Shading::Flat : Shading::Smooth, {}};
+    if (marked > 0 && marked < all)
+        way->sharp = sharp;
+    return true;
+}
+
 // A mesh's polygons, moved by inner, which is what the file moves only the shape
 // by, the materials they have, in the order the file lists them, and which of
 // those each has.
 bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, QVector<const ufbx_material *> *worn, QVector<int> *ofFaces,
-                      std::vector<int> *vertices) {
+                      std::vector<int> *vertices, std::optional<ShadingFound> *shading) {
     const ufbx_mesh *mesh = node->mesh;
     const QString where = QString("its mesh \"%1\"").arg(nameOf(node->name).left(60));
     // Counted before any of it is gone through: what is dropped takes time too.
@@ -691,6 +747,15 @@ bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, 
     std::vector<uint32_t> metIn(mesh->num_vertices, UFBX_NO_INDEX);
     const bool hasUv = std::any_of(looks.cbegin(), looks.cend(), [](const Look &look) { return look.uvs; });
     QVector<float> laid;
+    // A normal goes by what turns areas, so that it stays square to a surface
+    // that is stretched.
+    const auto cross = [](const Vector &a, const Vector &b) {
+        return Vector{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    const Vector columns[3] = {{inner.m[0][0], inner.m[1][0], inner.m[2][0]}, {inner.m[0][1], inner.m[1][1], inner.m[2][1]}, {inner.m[0][2], inner.m[1][2], inner.m[2][2]}};
+    const Vector areas[3] = {cross(columns[1], columns[2]), cross(columns[2], columns[0]), cross(columns[0], columns[1])};
+    QVector<QVector3D> normals;
+    QVector<uint32_t> kept; // Which of the file's faces each is.
     for (size_t f = 0; f < mesh->faces.count; ++f) {
         const ufbx_face face = mesh->faces.data[f];
         if (face.num_indices < 3)
@@ -728,6 +793,12 @@ bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, 
                 out->vertices << QVector3D(float(moved[0]) + 0.0f, float(moved[1]) + 0.0f, float(moved[2]) + 0.0f);
             }
             corners << vertexAt[vertex];
+            if (mesh->vertex_normal.exists) {
+                const uint32_t at = corner < mesh->vertex_normal.indices.count ? mesh->vertex_normal.indices.data[corner] : UFBX_NO_INDEX;
+                const ufbx_vec3 n = at < mesh->vertex_normal.values.count ? mesh->vertex_normal.values.data[at] : ufbx_vec3{};
+                normals << fileNormal(areas[0][0] * n.x + areas[1][0] * n.y + areas[2][0] * n.z, areas[0][1] * n.x + areas[1][1] * n.y + areas[2][1] * n.z,
+                                      areas[0][2] * n.x + areas[1][2] * n.y + areas[2][2] * n.z);
+            }
             if (!hasUv)
                 continue;
             double u = 0, v = 0;
@@ -743,6 +814,22 @@ bool Reader::readMesh(const ufbx_node *node, const Place &inner, PolyMesh *out, 
         }
         out->faces << corners;
         *ofFaces << place;
+        kept << uint32_t(f);
+    }
+    if (!out->isEmpty()) {
+        QVector<ShadingWay> tried = plainShadings();
+        ShadingWay said;
+        const bool says = smoothingOf(mesh, *out, kept, vertexAt, &said);
+        if (normals.size() == out->faces.cornerCount() && std::any_of(normals.cbegin(), normals.cend(), [](const QVector3D &one) { return !one.isNull(); })) {
+            if (says)
+                tried << said;
+            *shading = shadingBy(*out, normals, tried);
+        } else if (says) {
+            *shading = ShadingFound{said, true};
+        }
+        // Here, while the edges are still in the order they were found in.
+        if (*shading && !(*shading)->sharp.isEmpty())
+            out->attributes << Attribute{sharpName, AttributeOn::Edge, AttributeType::Flag, (*shading)->sharp};
     }
     if (hasUv && !out->isEmpty())
         out->attributes << Attribute{uvName, AttributeOn::Corner, AttributeType::Vector2, laid};
@@ -859,7 +946,8 @@ bool Reader::addMesh(const ufbx_node *node, int above) {
     QVector<const ufbx_material *> worn;
     QVector<int> ofFaces;
     std::vector<int> vertexAt;
-    if (!readMesh(node, inner, &object.mesh, &worn, &ofFaces, &vertexAt))
+    std::optional<ShadingFound> shading;
+    if (!readMesh(node, inner, &object.mesh, &worn, &ofFaces, &vertexAt, &shading))
         return false;
     if (object.mesh.isEmpty())
         return true;
@@ -920,6 +1008,11 @@ bool Reader::addMesh(const ufbx_node *node, int above) {
         ++first;
     if (!wearLooks(&object, looks, ofFaces, first))
         m_left.crowded << name;
+    if (shading) {
+        object.material.shading = shading->shading;
+        if (!shading->near)
+            m_left.shadedNear << name;
+    }
     return addObject(object);
 }
 
@@ -1302,6 +1395,8 @@ QStringList Reader::leftOut() const {
         out << "Images laid over others were left out; the lowest is there alone.";
     if (!m_left.crowded.isEmpty())
         out << crowdedObjects(m_left.crowded);
+    if (!m_left.shadedNear.isEmpty())
+        out << nearestShading(m_left.shadedNear);
     if (m_left.metal)
         out << "Images of which parts are metal were left out; each surface is as most of its image is.";
     if (m_left.cutouts)

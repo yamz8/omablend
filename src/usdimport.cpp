@@ -311,6 +311,7 @@ private:
                  qint64 faces, qint64 points, const QVector<int> &pointAt, QVector<double> *out, bool *found);
     bool spread(int prim, const QByteArray &name, int width, qint64 points, qint64 faces, qint64 corners, UsdValue *values, QVector<int> *order,
                 AttributeOn *on, bool *fits);
+    bool ownMarks(int prim, const QVector<int> &pointAt, const PolyMesh &mesh, QVector<float> *sharp);
     bool takeNormals(int prim, qint64 points, qint64 faces, qint64 corners, const QVector<int> &pointAt, const QVector<int> &faceAt,
                      const QVector<int> &cornerAt, Model *model);
     void takeAttributes(int prim, const QVector<QByteArray> &taken, qint64 points, qint64 faces, qint64 corners, const QVector<int> &pointAt,
@@ -982,6 +983,28 @@ bool Reader::readUvs(int prim, const QByteArray &set, const PolyMesh &shape, con
     return true;
 }
 
+// The edges marked sharp in a file of Omablend's own, as pairs of its points.
+// Any that aren't there have nothing to mark.
+bool Reader::ownMarks(int prim, const QVector<int> &pointAt, const PolyMesh &mesh, QVector<float> *sharp) {
+    const QByteArray name = "userProperties:omablend:sharpEdges";
+    UsdValue pairs;
+    if (!m_scene.has(prim, name))
+        return true;
+    if (!value(prim, name, &pairs) || !spend(pairs.numbers.size()))
+        return false;
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    sharp->fill(0, edges.size());
+    const auto pointOf = [&](double at) { return at >= 0 && at < double(pointAt.size()) ? pointAt[qsizetype(at)] : -1; };
+    for (qsizetype i = 0; i + 1 < pairs.numbers.size(); i += 2) {
+        const int a = pointOf(pairs.numbers[i]), b = pointOf(pairs.numbers[i + 1]);
+        if (const qsizetype at = a >= 0 && b >= 0 ? edgeNumber(edges, makeEdge(a, b)) : -1; at >= 0)
+            (*sharp)[at] = 1;
+    }
+    if (!sharp->contains(1.0f))
+        sharp->clear();
+    return true;
+}
+
 // Has the object shaded as the normals of the file have it.
 bool Reader::takeNormals(int prim, qint64 points, qint64 faces, qint64 corners, const QVector<int> &pointAt, const QVector<int> &faceAt,
                          const QVector<int> &cornerAt, Model *model) {
@@ -1005,15 +1028,8 @@ bool Reader::takeNormals(int prim, qint64 points, qint64 faces, qint64 corners, 
     normals.reserve(cornerAt.size());
     const auto put = [&](int at) {
         const double *n = values.numbers.constData() + 3 * qsizetype(at);
-        // By the longest first, so that no square of it is beyond counting.
-        const double most = std::max({std::abs(n[0]), std::abs(n[1]), std::abs(n[2])});
-        if (!std::isfinite(n[0]) || !std::isfinite(n[1]) || !std::isfinite(n[2]) || most < 1e-12) {
-            normals << QVector3D();
-            return std::isfinite(n[0] + n[1] + n[2]);
-        }
-        const double x = n[0] / most, y = n[1] / most, z = n[2] / most, length = std::sqrt(x * x + y * y + z * z);
-        normals << QVector3D(float(x / length), float(y / length), float(z / length));
-        return true;
+        normals << fileNormal(n[0], n[1], n[2]);
+        return std::isfinite(n[0] + n[1] + n[2]);
     };
     if (fits) {
         QVector<int> from(mesh.vertices.size());
@@ -1038,15 +1054,16 @@ bool Reader::takeNormals(int prim, qint64 points, qint64 faces, qint64 corners, 
     }
     // What gives the same normals now may not once the mesh bends, so what is
     // tried first is what the file has it be: Omablend's own by its word.
-    QVector<Shading> tried{on == AttributeOn::Face ? Shading::Flat : on == AttributeOn::Point ? Shading::Smooth : Shading::Auto};
-    Shading own;
-    if (const QByteArray said = word(prim, "userProperties:omablend:shading"); shadingFromName(QString::fromUtf8(said.left(20)), &own))
-        tried = {own};
+    ShadingWay own{on == AttributeOn::Face ? Shading::Flat : on == AttributeOn::Point ? Shading::Smooth : Shading::Auto, {}};
+    if (const QByteArray said = word(prim, "userProperties:omablend:shading"); shadingFromName(QString::fromUtf8(said.left(20)), &own.shading)
+        && !ownMarks(prim, pointAt, mesh, &own.sharp))
+        return false;
+    QVector<ShadingWay> tried{own};
     for (const Shading one : {Shading::Auto, Shading::Smooth, Shading::Flat})
-        if (!tried.contains(one))
-            tried << one;
+        if (one != own.shading || !own.sharp.isEmpty())
+            tried << ShadingWay{one, {}};
     const ShadingFound found = shadingBy(mesh, normals, tried);
-    shading = found.shading;
+    shadeBy(&model->object, found);
     model->shadedNear = !found.near;
     return true;
 }
@@ -1198,7 +1215,7 @@ bool Reader::readMesh(int prim, int material, const UsdBinding &binding, const M
     // What it is made of, by where in the files that is: a thing shown a
     // thousand times is read once.
     QByteArray key;
-    for (const char *name : {"points", "faceVertexCounts", "faceVertexIndices", "holeIndices", "orientation", "creaseIndices", "normals", "subdivisionScheme", "userProperties:omablend:shading"})
+    for (const char *name : {"points", "faceVertexCounts", "faceVertexIndices", "holeIndices", "orientation", "creaseIndices", "normals", "subdivisionScheme", "userProperties:omablend:shading", "userProperties:omablend:sharpEdges"})
         key += m_scene.identityOf(prim, name);
     for (const QByteArray &name : m_scene.propertiesOf(prim))
         if (name.startsWith("primvars:"))
@@ -2754,7 +2771,7 @@ QStringList Reader::leftOut() const {
     if (!m_left.lostNormals.isEmpty())
         out << QString("The normals of these were left out, as they aren't a direction for each point, face or corner: %1.").arg(namedShort(m_left.lostNormals));
     if (!m_left.shadedNear.isEmpty())
-        out << QString("These are flat, smooth or sharp in places that one shading for the whole object can't tell, and have the nearest to it: %1.").arg(namedShort(m_left.shadedNear));
+        out << nearestShading(m_left.shadedNear);
     if (!m_left.skewed.isEmpty())
         out << QString("These bones are skewed as they move, by one above them that is stretched one way, and only turn and stretch as near to that as they can: %1.").arg(namedShort(m_left.skewed));
     if (m_left.morphs)

@@ -10,6 +10,7 @@
 #include "attributejson.h"
 #include "attributes.h"
 #include "shownscene.h"
+#include "smoothing.h"
 #include "heldimages.h"
 #include "importimages.h"
 #include "modelling.h"
@@ -84,7 +85,7 @@ bool chosenEdges(const SceneObject &object, const QJsonValue &value, QSet<MeshEd
         const QVector<MeshEdge> all = meshEdges(object.mesh);
         for (const QJsonValue &pair : value.toArray()) {
             const MeshEdge edge = makeEdge(pair.toArray()[0].toInt(), pair.toArray()[1].toInt());
-            if (!all.contains(edge)) {
+            if (edgeNumber(all, edge) < 0) {
                 *error = QString("%1 has no edge between vertices %2 and %3").arg(quoted(object.name)).arg(edge.a).arg(edge.b);
                 return false;
             }
@@ -96,7 +97,7 @@ bool chosenEdges(const SceneObject &object, const QJsonValue &value, QSet<MeshEd
     if (which == "sharp") {
         *edges = sharpEdges(object);
         if (edges->isEmpty())
-            *error = QString("%1 has no edges sharper than 30 degrees to bevel").arg(quoted(object.name));
+            *error = QString("%1 has no edges sharper than 30 degrees").arg(quoted(object.name));
         return !edges->isEmpty();
     }
     if (which == "all") {
@@ -304,6 +305,44 @@ bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObj
     else
         mesh.attributes << attribute;
     return backend.setMesh(object.id, mesh);
+}
+
+bool sharpenObject(Backend &backend, const SceneObject &object, const QJsonObject &op, int *count, QString *error) {
+    const PolyMesh &mesh = object.mesh;
+    const bool clear = op.contains("clear");
+    const Attribute *old = attributeNamed(mesh, sharpName);
+    if (old && (old->on != AttributeOn::Edge || old->type != AttributeType::Flag)) {
+        *error = QString("%1: its attribute \"sharp\" is a %2 on each %3, where edges are marked by a flag on each edge: remove it with "
+                         "attribute first").arg(quoted(object.name), attributeTypeName(old->type), attributeOnName(old->on));
+        return false;
+    }
+    QSet<MeshEdge> edges;
+    if (op.contains("edges")) {
+        if (!chosenEdges(object, op.value("edges"), &edges, error))
+            return false;
+    } else if (op.contains("angle")) {
+        edges = sharpEdges(object, float(op.value("angle").toDouble()));
+        if (edges.isEmpty() && !clear) {
+            *error = QString("%1 has no edges where faces turn by more than %2 degrees").arg(quoted(object.name)).arg(op.value("angle").toDouble());
+            return false;
+        }
+    } else if (op.contains("faces")) {
+        QSet<int> faces;
+        if (!chosenFaces(object, op.value("faces"), &faces, error))
+            return false;
+        edges = outlineOf(mesh, faces);
+        if (edges.isEmpty()) {
+            *error = quoted(object.name) + ": those faces have no outline, as no other face meets them: name some of the faces, or use edges or angle";
+            return false;
+        }
+    } else {
+        const QVector<MeshEdge> all = meshEdges(mesh);
+        edges = QSet<MeshEdge>(all.cbegin(), all.cend());
+    }
+    const PolyMesh marked = withEdgesMarked(mesh, sharpName, edges, !clear);
+    const QVector<float> *marks = sharpMarks(marked);
+    *count = marks ? int(marks->count(1.0f)) : 0;
+    return marked == mesh || backend.setMesh(object.id, marked);
 }
 
 bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error) {

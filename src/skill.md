@@ -85,6 +85,7 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
   a shape made from numbers. `omablend recipe` lists those there are,
   and `omablend recipe stairs sofa` what those take.
 - Rounded edges: the `bevel` modifier; 0.01 to 0.03 on furniture looks real.
+- Smooth but for some edges: `shading` `smooth` and the `sharpen` operation.
 - Two colours on one thing: `paint` gives some faces a material of their own.
 - Parts that depend on one another's sizes, or motion by formula: `number` and
   `drive`.

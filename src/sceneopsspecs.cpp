@@ -301,6 +301,15 @@ const QVector<OpSpec> &specs() {
                       "{\"op\": \"attribute\", \"object\": \"Box\", \"name\": \"paint\", \"on\": \"face\", \"type\": \"color\", "
                       "\"faces\": \"top\", \"value\": [1, 0, 0, 1]}"};
 
+        ops << OpSpec{"sharpen",
+                      "Mark edges as sharp on a mesh shaded smooth or auto, or unmark them: the light breaks there, and the form stays as it is.",
+                      {objectField(), objectsField(),
+                       {"edges", Type::Edges, 0, 0, "which; sharp is where faces meet at over 30 degrees, a side takes those of them round it"},
+                       {"angle", Type::Number, 0, 180, "instead: those where two faces turn by more than this many degrees"},
+                       {"faces", Type::Faces, 0, 0, "instead: the outline of these faces"},
+                       {"clear", Type::True, 0, 0, "unmark them; by itself, unmark all"}},
+                      "{\"op\": \"sharpen\", \"object\": \"Can\", \"faces\": \"top\"}"};
+
         QVector<Field> paint{
             objectField(), objectsField(),
             {"material", Type::PartOrNull, 0, 0, "required: its name on the object, made if there is none and starting plain; one a recipe brings is taken over"},

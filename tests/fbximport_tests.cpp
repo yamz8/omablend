@@ -14,6 +14,7 @@
 #include "modifiers.h"
 #include "picking.h"
 #include "sceneops.h"
+#include "smoothing.h"
 #include "shapekeys.h"
 #include "shownscene.h"
 #include "texcoords.h"
@@ -112,6 +113,14 @@ QVector<QVector3D> placed(const SceneObject &object) {
 }
 
 bool near(const QVector3D &a, const QVector3D &b, float by = 1e-4f) { return (a - b).length() <= by; }
+
+bool near_(float a, float b) { return std::abs(a - b) <= 1e-4f; }
+
+// Something said of each corner, edge or face of a mesh.
+QByteArray layer(const QByteArray &kind, const char *each, const char *name, const QByteArray &values) {
+    return "LayerElement" + kind + ": 0 {\nVersion: 102\nName: \"\"\nMappingInformationType: \"" + each + "\"\nReferenceInformationType: \"Direct\"\n"
+        + Fbx::list(name, values) + "}\nLayer: 0 {\nVersion: 100\nLayerElement: {\nType: \"LayerElement" + kind + "\"\nTypedIndex: 0\n}\n}\n";
+}
 
 // Which way a face points, in the scene.
 QVector3D normalOf(const SceneObject &object, int face = 0) {
@@ -251,6 +260,66 @@ private slots:
     }
 
     // The unit goes into the shapes or the scales, by what leaves scales of 1.
+    // A tent of 60 degrees whose ridge runs along the node's Z, with what a file
+    // says of its shading by normals, by edges and by groups of faces.
+    void normalsAndSmoothing_data() {
+        QTest::addColumn<QByteArray>("layers");
+        QTest::addColumn<Shading>("shading");
+        QTest::addColumn<int>("marks");
+        QTest::addColumn<bool>("near");
+        const auto normals = [](const QByteArray &values) { return layer("Normal", "ByPolygonVertex", "Normals", values); };
+        const auto edges = [](const QByteArray &values) { return Fbx::list("Edges", "0,1,2,3,4,5,6,8,9,10") + layer("Smoothing", "ByEdge", "Smoothing", values); };
+        const auto faces = [](const QByteArray &values) { return layer("Smoothing", "ByPolygon", "Smoothing", values); };
+        // The left, the ridge between it and the middle, the middle, the ridge
+        // between that and the right, and the right.
+        const QByteArray l = "-0.5,0.8660254,0,", a = "-0.258819,0.9659258,0,", m = "0,1,0,", r = "0.5,0.8660254,0,", b = "0.258819,0.9659258,0,";
+        const auto cut = [](QByteArray list) { return list.chopped(1); };
+        QTest::newRow("nothing said") << QByteArray() << Shading::Auto << 0 << true;
+        QTest::newRow("normals, smooth") << normals(cut(l + a + a + l + a + b + b + a + b + r + r + b)) << Shading::Auto << 0 << true;
+        QTest::newRow("normals, flat") << normals(cut(l + l + l + l + m + m + m + m + r + r + r + r)) << Shading::Flat << 0 << true;
+        QTest::newRow("normals, one ridge") << normals(cut(l + a + a + l + a + m + m + a + r + r + r + r)) << Shading::Smooth << 1 << true;
+        QTest::newRow("normals, wild") << normals(cut(QByteArray("1,0,0,").repeated(12))) << Shading::Auto << 0 << false;
+        QTest::newRow("normals, no numbers") << normals(cut(QByteArray("0,0,0,").repeated(12))) << Shading::Auto << 0 << true;
+        // The reader has the last go on for those that are missing.
+        QTest::newRow("too few normals") << normals("0,1,0") << Shading::Auto << 0 << false;
+        QTest::newRow("edges, all smooth") << edges("1,1,1,1,1,1,1,1,1,1") << Shading::Smooth << 0 << true;
+        QTest::newRow("edges, none smooth") << edges("0,0,0,0,0,0,0,0,0,0") << Shading::Flat << 0 << true;
+        // The second is that from the ridge's one end to its other.
+        QTest::newRow("edges, one ridge") << edges("0,1,0,0,0,0,0,0,0,0") << Shading::Smooth << 1 << true;
+        QTest::newRow("too few edges") << edges("1") << Shading::Smooth << 0 << true;
+        QTest::newRow("groups, all of one") << faces("1,1,1") << Shading::Smooth << 0 << true;
+        QTest::newRow("groups, none") << faces("0,0,0") << Shading::Flat << 0 << true;
+        QTest::newRow("groups that share") << faces("1,3,4") << Shading::Smooth << 1 << true;
+        QTest::newRow("too few groups") << faces("1") << Shading::Smooth << 0 << true;
+    }
+    void normalsAndSmoothing() {
+        QFETCH(QByteArray, layers);
+        QFETCH(Shading, shading);
+        QFETCH(int, marks);
+        QFETCH(bool, near);
+        // Also with a stretch that goes into the shape, and mirrored.
+        for (const char *side : {"1", "-1"}) {
+            Fbx fbx;
+            fbx.node(10, "Tent", "Mesh", 0, size(QByteArray(side).toDouble(), 1, 1));
+            fbx.mesh(20, "-1.3660254,0,1, -0.5,0.5,1, 0.5,0.5,1, 1.3660254,0,1, -1.3660254,0,-1, -0.5,0.5,-1, 0.5,0.5,-1, 1.3660254,0,-1",
+                     "0,1,5,-5,1,2,6,-6,2,3,7,-7", layers);
+            fbx.connect(20, 10);
+            const ObjImport model = import(fbx);
+            QVERIFY(model.ok());
+            const SceneObject &tent = model.objects.first();
+            QCOMPARE(tent.mesh.faces.size(), 3);
+            QCOMPARE(tent.material.shading, shading);
+            const QVector<float> *sharp = sharpMarks(tent.mesh);
+            QCOMPARE(sharp ? int(sharp->count(1)) : 0, marks);
+            if (sharp) {
+                // Of the two ridges the one on the file's right.
+                const MeshEdge edge = meshEdges(tent.mesh)[sharp->indexOf(1)];
+                QVERIFY(near_(placed(tent)[edge.a].x(), 0.5f * QByteArray(side).toFloat()) && near_(placed(tent)[edge.b].x(), 0.5f * QByteArray(side).toFloat()));
+            }
+            QCOMPARE(!says(model, "normals of their own"), near);
+        }
+    }
+
     void unitsBecomeMetres_data() {
         QTest::addColumn<double>("unit");
         QTest::addColumn<double>("side");

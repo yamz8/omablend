@@ -841,6 +841,8 @@ public:
     // Marks the edges the selection covers as seams, where unwrap() parts the
     // mesh, or unmarks them when all are marked already.
     Q_INVOKABLE bool toggleSeams();
+    // The same for edges that are to be sharp (see smoothing.h).
+    Q_INVOKABLE bool toggleSharp();
     // Lays the edited mesh out for its texture (see unwrap.h).
     Q_INVOKABLE bool unwrap();
     // Extrudes the faces the selection covers, or failing those its edges,
@@ -1430,6 +1432,9 @@ private:
     void replaceAll(const QVector<SceneObject> &objects);
     void updateDirty(bool saved = false);
     void setEditedMesh(const PolyMesh &mesh, const ElementSelection &elements);
+    // Marks the edges the selection covers in the attribute of this name, or
+    // unmarks them when all are marked already.
+    bool toggleMarks(const QString &name);
     bool setEditedCurve(const Curve &curve, QSet<int> controls);
     // Gives the object the mesh made from its curve, its text or its blend, in one step.
     bool setMadeMesh(int id, const PolyMesh &mesh);

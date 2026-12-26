@@ -124,6 +124,11 @@ positions in scene units, Y up; angles in degrees):
   renames or removes one (see `omablend guide materials`). Which face
   wears what is the mesh's: painting faces of an object that shares its mesh
   and not its material gives it a mesh of its own, told in `noLongerShares`.
+- `sharpen`: marks edges as sharp, or with `clear` unmarks them, on an object
+  whose `shading` is `smooth` or `auto`: `edges` ("sharp", a side, or pairs of
+  vertices), an `angle` they turn by, or the outline of `faces`. Only the light
+  breaks there; for an edge that is really worked, use a bevel. The result's
+  `sharpEdges` counts the marked (see `omablend guide modifiers`).
 - `unwrap`: lays the mesh out flat as its
   `uv` (see `omablend guide modifiers`), so any shape takes a texture without stretching.
   The result's `unwrapped` gives `islands`, `coverage` (how much of the image

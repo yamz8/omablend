@@ -3,6 +3,7 @@
 #include "curve.h"
 
 #include "attributes.h"
+#include "smoothing.h"
 #include "unwrap.h"
 
 #include <QVector3D>
@@ -381,9 +382,9 @@ void EditOverlayGeometry::rebuild() {
         if (vertexMode)
             vertices = m_backend->elements().vertices;
     }
-    const bool seams = m_part == "seams";
-    if (object && seams) {
-        const ::Attribute *marks = attributeNamed(mesh, seamName);
+    const bool marked = m_part == "seams" || m_part == "sharp";
+    if (object && marked) {
+        const ::Attribute *marks = attributeNamed(mesh, m_part == "seams" ? seamName : sharpName);
         if (marks && marks->on == AttributeOn::Edge && marks->width() == 1) {
             const QVector<MeshEdge> all = meshEdges(mesh);
             for (qsizetype i = 0; i < all.size(); ++i)
@@ -449,7 +450,7 @@ void EditOverlayGeometry::rebuild() {
     } else {
         QVector<MeshEdge> edges;
         QVector<int> squares;
-        if (chosen || seams) {
+        if (chosen || marked) {
             edges = QVector<MeshEdge>(chosenEdges.cbegin(), chosenEdges.cend());
             squares = QVector<int>(vertices.cbegin(), vertices.cend());
         } else if (object) {

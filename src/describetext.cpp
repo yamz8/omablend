@@ -385,7 +385,9 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
         if (!attributes.isEmpty()) {
             QStringList names;
             for (const QJsonValue &attribute : attributes)
-                names << QString("%1 (%2 on each %3)").arg(attribute["name"].toString(), attribute["type"].toString(), attribute["on"].toString());
+                names << QString("%1 (%2 on each %3%4)")
+                             .arg(attribute["name"].toString(), attribute["type"].toString(), attribute["on"].toString(),
+                                  attribute["marked"].isDouble() ? QString(", %1 marked").arg(attribute["marked"].toInt()) : QString());
             detail << "attributes " + names.join(", ");
         }
         if (!o.value("modifiers").toArray().isEmpty()) {

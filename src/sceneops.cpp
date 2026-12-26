@@ -880,7 +880,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     const CurveWatch watch(run, ids, outcome);
     if (name == "sculpt" || name == "remesh" || name == "simplify")
         return applySculpting(run, ids, op, outcome, error);
-    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "blend" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "unwrap" || name == "paint") {
+    if (name == "bevel" || name == "editCurve" || name == "editText" || name == "blend" || name == "inset" || name == "extrudeFaces" || name == "boolean" || name == "attribute" || name == "sharpen" || name == "unwrap" || name == "paint") {
         for (int id : std::as_const(ids))
             if (!run.object(id).hasMesh()) {
                 *error = QString("%1 is %2, which has no shape to change").arg(nameOf(run.object(id)), kindOf(run.object(id)));
@@ -916,6 +916,26 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
                 reports << done.value(object.meshId);
             }
             outcome->extra.insert("unwrapped", reports);
+            return true;
+        }
+        if (name == "sharpen") {
+            QJsonArray counts, troubles;
+            QHash<QString, int> marked;
+            for (int id : std::as_const(ids)) {
+                const SceneObject object = run.object(id);
+                if (!marked.contains(object.meshId)) {
+                    int count = 0;
+                    if (!sharpenObject(backend, object, op, &count, error))
+                        return false;
+                    marked.insert(object.meshId, count);
+                }
+                counts << marked.value(object.meshId);
+                if (object.material.shading == Shading::Flat && !op.contains("clear"))
+                    troubles << nameOf(object) + " is shaded flat, where every edge is sharp already: set its shading to smooth to have only the marked ones so";
+            }
+            outcome->extra.insert("sharpEdges", counts);
+            if (!troubles.isEmpty())
+                outcome->extra.insert("trouble", troubles);
             return true;
         }
         if (name != "boolean") {
@@ -1060,7 +1080,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
 // How many objects the operation changed beyond those it names, for sharing
 // their mesh or their material.
 int alsoChanged(const Run &run, const QJsonObject &op, const QVector<int> &ids) {
-    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape", "cloth"};
+    static const QStringList shapes{"bevel", "inset", "extrudeFaces", "boolean", "attribute", "sharpen", "unwrap", "sculpt", "shape", "remesh", "simplify", "drape", "cloth"};
     static const QStringList looks = QStringList{"color", "metallic", "roughness", "emission", "transmission", "ior", "shading", "texture"} + layerFields();
     const QString name = op.value("op").toString();
     const bool mesh = shapes.contains(name);

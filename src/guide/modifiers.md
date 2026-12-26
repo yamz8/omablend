@@ -31,11 +31,22 @@ A mesh may keep named values, in the file under its `mesh` as `attributes`:
   V up it, 0 to 1 once across at `size` 1. A mesh without it has its texture
   laid by its shape, as above; remove it to go back to that. glTF and OBJ
   bring it in and take it out. `material` says which of the object's
-  materials a face wears. Omablend draws by no other attribute yet:
-  the rest are kept for you to read, and go along in a USD file, where a
+  materials a face wears. `sharp`, a `flag` on edges,
+  marks where light breaks on a surface that is otherwise smooth (below).
+  Omablend draws by no other attribute yet: the rest are kept for you to read, and go along in a USD file, where a
   `number` on edges named `crease`, 0 to 1, is USD's own crease.
+- Edges marked `sharp`: with `shading` `smooth` they are the only sharp ones,
+  with `auto` they are sharp as well as those over 40 degrees, and with `flat`
+  all are already. They part the light and leave the form: `sharpen` marks
+  them, by `edges`, `angle` or the outline of `faces`. A mark needs others to go
+  on from it, all the way round or to a border: one that ends inside a surface
+  parts nothing at that end. A subdivision still rounds the form there, and keeps
+  the mark along the pieces. A bevel takes the edge away and its mark with it.
+  Extruding, cutting, joining, mirroring and booleans keep the marks of the edges
+  that stay. `remesh` and `simplify` make new edges, so they lose them and say so
+  in `lost`: mark them again. OBJ, glTF and USD take them out as normals.
 - `omablend describe --json` gives each one's name, kind, count, `min` and
-  `max`; the values themselves are in the file.
+  `max`, and for a flag on edges how many are `marked`; the values themselves are in the file.
 
 An object with a mesh may carry `"modifiers"`, applied in the order listed,
 which change how its mesh is drawn, exported and rendered without changing

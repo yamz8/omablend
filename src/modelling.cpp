@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "attributes.h"
 #include "meshes.h"
 #include "picking.h"
 
@@ -94,6 +95,32 @@ QSet<MeshEdge> sharpEdges(const SceneObject &object, float degrees) {
         if (it->size() == 2 && QVector3D::dotProduct(it->at(0), it->at(1)) < limit)
             sharp.insert(it.key());
     return sharp;
+}
+
+QSet<MeshEdge> outlineOf(const PolyMesh &mesh, const QSet<int> &faces) {
+    QSet<MeshEdge> of, others;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = std::as_const(mesh.faces)[f];
+        QSet<MeshEdge> &to = faces.contains(f) ? of : others;
+        for (qsizetype c = 0; c < face.size(); ++c)
+            to.insert(makeEdge(face[c], face[(c + 1) % face.size()]));
+    }
+    return of & others;
+}
+
+PolyMesh withEdgesMarked(const PolyMesh &mesh, const QString &name, const QSet<MeshEdge> &edges, bool mark) {
+    PolyMesh out = mesh;
+    const QVector<MeshEdge> all = meshEdges(mesh);
+    Attribute marks{name, AttributeOn::Edge, AttributeType::Flag, QVector<float>(all.size(), 0)};
+    if (const Attribute *old = attributeNamed(mesh, name); old && old->isLike(marks))
+        marks.values = old->values;
+    for (const MeshEdge &edge : edges)
+        if (const qsizetype at = edgeNumber(all, edge); at >= 0)
+            marks.values[at] = mark ? 1 : 0;
+    out.attributes.removeIf([&](const Attribute &old) { return old.name == name; });
+    if (marks.values.contains(1.0f))
+        out.attributes << marks;
+    return out;
 }
 
 const QStringList &sideNames() {

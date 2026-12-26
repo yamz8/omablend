@@ -40,11 +40,15 @@ comes in bending, with a shape for each, as cloth has here, but for one whose
 faces change or that is too large. Curves, plain solids (`Sphere`, `Cube`),
 vertex colours and subdivision don't come in. `leftOut` says what didn't.
 A mesh's normals choose its `shading`: `flat`, `smooth`, or `auto`, which is
-sharp from 40 degrees. That is one for the whole object, so where the file is
-smooth in one place and sharp in another in a way `auto` isn't, it gets the
-nearest and `leftOut` names it: cut the object up, or give it a bevel. A mesh
-with no normals is `flat`, as USD has it, or `smooth` if it is to be subdivided;
-one whose normals are broken is `auto`.
+sharp from 40 degrees. Where it is smooth in one place and sharp in another in a
+way `auto` isn't, it is `smooth` with those edges marked `sharp` (see `omablend
+guide modifiers`). So it is from every format. Normals that lean another way than
+the shape does, as those bent to hide a seam, have the nearest to them, and
+`leftOut` names the objects. A glTF is all triangles, and a flat end smoothed into
+a round side comes in with a sharp rim, as is said there too. An FBX with smoothing groups or smooth edges and no
+normals goes by those. A USD mesh with no normals is `flat`, or `smooth` if it is
+to be subdivided; one whose normals are broken is `auto`, and so is one of
+another format without any.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
@@ -52,7 +56,7 @@ named after it, centred on its own middle, with its material when the `.mtl` is
 beside it (colour, roughness, metal, glow, glass, coat, sheen, and the images
 beside that file), a part for each further material its faces
 use, and its texture coordinates as the `uv`
-attribute. Normals, lines and curves are left out; `leftOut` names what else is. It refuses a file with no faces, a face naming a missing
+attribute. Lines, curves and smoothing groups are left out; `leftOut` names what else is. It refuses a file with no faces, a face naming a missing
 vertex, a vertex that isn't three numbers, or a file over 64 MB, and it won't
 replace an existing scene unless given `--force`. A face that folds back on
 itself (fewer than three distinct corners) can't be kept: the import goes
