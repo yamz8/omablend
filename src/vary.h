@@ -83,8 +83,9 @@ QString varyText(const MaterialVary &vary);
 // What `describe` says of it: what each layer changes and by which formula.
 QJsonArray varyReport(const MaterialVary &vary);
 // What is wrong with it on this object, a sentence each: a name that is painted
-// nowhere on it, a layer that counts nowhere, a formula that has no number.
-QStringList varyFaults(const SceneObject &object);
+// nowhere on it, a layer that counts nowhere, a formula that has no number. It
+// looks at so many places of the surface.
+QStringList varyFaults(const SceneObject &object, int looks = 2048);
 // How brightly one of an object's materials that varies glows, on average over
 // what wears it.
 double variedGlow(const SceneObject &object, const WornMaterials &worn, const WornMaterial &one);

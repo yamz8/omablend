@@ -435,7 +435,7 @@ double variedGlow(const SceneObject &object, const WornMaterials &worn, const Wo
     return sum / looks;
 }
 
-QStringList varyFaults(const SceneObject &object) {
+QStringList varyFaults(const SceneObject &object, int looks) {
     QStringList faults;
     if (!object.hasMesh())
         return faults;
@@ -475,7 +475,6 @@ QStringList varyFaults(const SceneObject &object) {
         }
         QVector<float> most(made.layers, 0.0f), shares(made.layers);
         int missing = 0;
-        constexpr int looks = 2048;
         const bool any = overAll(object, mesh, whole, worn.ofFaces, one, looks, [&](const vary::Inputs &inputs) {
             vary::Look look;
             bool none = false;
