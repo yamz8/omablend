@@ -141,6 +141,7 @@ the walker above, a hill it goes up:
   `describe --motion`.
 - It changes heights and leaning, not where the steps go: make them as long as
   the stairs are deep, or feet land on edges. Down stairs a calf can brush the
-  step behind. It knows nothing of what a body or a swinging leg might hit, a
+  step behind, and up steep ones the knees bend deep: `"method": "volume"` keeps
+  them full. It knows nothing of what a body or a swinging leg might hit, a
   ball turns as it did on the level though the way over bumps is a little longer,
   and what follows a path has no keys to raise: raise the path.

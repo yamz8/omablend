@@ -197,7 +197,8 @@ private slots:
 
     void aWalkUpStairs() {
         Scene scene;
-        grounded(&scene, stairs(4, 0.15, 0.12), "{'collection': 'Stairs'}");
+        // The knees bend deeper than the guide's plain skin draws well.
+        grounded(&scene, stairs(4, 0.15, 0.12) + ops("[{'op': 'skin', 'object': 'Walker', 'root': 'Hips', 'method': 'volume'}]"), "{'collection': 'Stairs'}");
         QVERIFY(std::abs(scene.at("Step.L", 7).position.y() - 0.15f) < 2e-3f);
         QVERIFY(std::abs(scene.at("Step.R", 19).position.y() - 0.3f) < 2e-3f);
         QVERIFY(strays(scene, "Step.L", 1, 13) < 1e-3);

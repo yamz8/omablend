@@ -759,10 +759,10 @@ private:
     // stair has to be over it before it goes on, which in one frame would be a leap: then
     // it waits a little while it is lifted, or is there a little sooner to be set down.
     void arch(Walker *walker, int a, int b) {
-        const int frames = int(walker->low.size()), most = (b - a) / 3;
+        const int frames = int(walker->low.size()), most = (b - a) / 4;
         if (a < 0 && b >= frames)
             return;
-        const double fast = 0.08 * double(walker->size);
+        const double fast = 0.12 * double(walker->size);
         int waits = 0, sooner = 0;
         for (;;) {
             const auto [up, down] = archWith(walker, a, b, waits, sooner);
@@ -888,7 +888,7 @@ private:
                     return aside < length ? double(foot.y()) + std::sqrt(length * length - aside * aside) - double(start.y()) : -std::numeric_limits<double>::infinity();
                 };
                 // Where it was too short on level ground too, it is so by no more.
-                const double before = std::min(0.0, highest(was)), room = highest(end);
+                const double before = std::min(0.0, highest(matrixOf(m_scene[walker.row], walker.poses[f]).map(leg.place))), room = highest(end);
                 if (!std::isfinite(room) || !std::isfinite(before)) {
                     if (std::isfinite(before))
                         tooFar << m_first + int(f);
