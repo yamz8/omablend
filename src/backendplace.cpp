@@ -174,7 +174,13 @@ bool Backend::parentSelectedToActive() {
         return false;
     }
     const QString name = m_objects[rowOf(m_selectedId)].name;
-    if (!setParent(children, m_selectedId)) {
+    // Nor can one be put under what a formula has go by it.
+    QVector<SceneObject> tried = m_objects;
+    for (int id : std::as_const(children))
+        if (!wouldLoop(id, m_selectedId))
+            tried[rowOf(id)].parent = m_selectedId;
+    const bool round = !readCircle(tried).isEmpty() && readCircle(m_objects).isEmpty();
+    if (round || !setParent(children, m_selectedId)) {
         setParentNotice(ParentNotice::Loop, 0, name);
         return false;
     }

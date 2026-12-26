@@ -82,6 +82,9 @@ QVector<int> rowsThatCount(const QVector<SceneObject> &objects, const QVector<in
             const RigNode &node = nodes[row];
             QVector<int> next{node.parent, node.path, node.behind, node.target, node.pole};
             next += node.limb;
+            for (const RigNumber &number : objects[row].rig.numbers)
+                if (number.read)
+                    next << rowWithKey(objects, number.read->object) << (number.read->other.isEmpty() ? -1 : rowWithKey(objects, number.read->other));
             for (const Modifier &modifier : objects[row].modifiers)
                 for (const QString &key : modifier.uses())
                     next << rowWithKey(objects, key);

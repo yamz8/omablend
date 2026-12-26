@@ -276,7 +276,10 @@ int variantCommand(const QStringList &arguments) {
     if (!saved)
         result.insert("written", false);
     const int conflicts = int(result.value("conflicts").toArray().size());
-    return done(diffText(result.value("changes").toObject()) + '\n'
+    QString kept;
+    for (const QJsonValue &one : result.value("keptNumbers").toArray())
+        kept += one.toString() + ".\n";
+    return done(diffText(result.value("changes").toObject()) + '\n' + kept
                 + (dry                 ? QString("Would take \"%1\" (dry run)").arg(name)
                    : inWindow && !saved ? QString("Took \"%1\" in the open window, which has unsaved changes of the person's, so %2 is not saved yet").arg(name, path)
                    : inWindow          ? QString("Took \"%1\" in the open window, and saved %2").arg(name, path)

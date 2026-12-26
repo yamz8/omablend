@@ -19,6 +19,7 @@
 #include "depthoffield.h"
 #include "environment.h"
 #include "modelling.h"
+#include "rig.h"
 #include "shapeops.h"
 
 // Whether an operation has the shape its table entry says, before anything is
@@ -569,6 +570,23 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
             return fail("{\"name\": value, ...}, each a number, a text or null");
         return true;
     }
+    case Type::Reads: {
+        const QJsonObject reads = value.toObject();
+        if (!value.isObject())
+            return fail("{\"near\": {\"distance\": [\"Door\", \"Visitor\"]}, ...}, each what a name stands for, or null");
+        for (auto it = reads.begin(); it != reads.end(); ++it) {
+            if (it.value().isNull())
+                continue;
+            RigRead read;
+            const QString wrong = it.value().isObject() ? read.take(it.value().toObject())
+                                                        : QString("say what to read, like {\"distance\": [\"Door\", \"Visitor\"]}, or null for none");
+            if (!wrong.isEmpty()) {
+                *why = QString("%1.%2: %3").arg(field.name, it.key(), wrong);
+                return false;
+            }
+        }
+        return true;
+    }
     case Type::Axes: {
         const QJsonArray list = value.toArray();
         if (!value.isArray() || list.size() != 3 || !list[0].isBool() || !list[1].isBool() || !list[2].isBool())
@@ -1016,7 +1034,7 @@ bool checkShape(QJsonObject *op, QString *why) {
             }
         }
     }
-    if ((name == "number" && !op->contains("numbers")) || (name == "drive" && !op->contains("drives"))) {
+    if ((name == "number" && !op->contains("numbers") && !op->contains("reads")) || (name == "drive" && !op->contains("drives"))) {
         *why = name == "number" ? "number needs \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}"
                                 : "drive needs \"drives\": {\"position.x\": \"width / 2\"}";
         return false;

@@ -445,15 +445,21 @@ const QVector<OpSpec> &specs() {
                       "\"post\": {\"node\": \"cylinder\", \"size\": [0.1, 1, 0.1]}, "
                       "\"row\": {\"node\": \"places\", \"count\": \"count\", \"at\": [\"index * 0.5\", 0.5, 0]}, "
                       "\"posts\": {\"node\": \"copy\", \"of\": \"post\", \"on\": \"row\"}}, \"result\": \"posts\"}}"};
+        const Field reads{"reads", Type::Reads, 0, 0,
+                          "numbers of it read off other objects, as shown at the frame: {\"near\": {\"distance\": [\"Door\", \"Visitor\"]}, \"turn\": {\"object\": \"Crank\", "
+                          "\"channel\": \"rotation.x\"}, \"load\": {\"object\": \"Sofa\", \"number\": \"width\"}}, null removes one",
+                          "A distance is between the two origins in the scene, and takes nothing beside it. A position, rotation or scale is measured from the parent of "
+                          "what is read, as drive measures it; \"space\": \"world\" has it in the scene, and \"from\": \"Engine\" a position or rotation along the axes of another object. "
+                          "Read rotations that go round from the parent: in the world they are folded. See omablend guide formulas"};
         ops << OpSpec{"number", "Give an object numbers by name, which its own formulas and those of everything under it can use.",
                       {objectField(), objectsField(),
-                       {"numbers", Type::Inputs, 0, 0, "required: {\"width\": 2.1, \"seat\": \"width / 3\"}; a text is a formula, null removes one"}},
+                       {"numbers", Type::Inputs, 0, 0, "required unless reads is given: {\"width\": 2.1, \"seat\": \"width / 3\"}; a text is a formula, null removes one"}, reads},
                       "{\"op\": \"number\", \"object\": \"Sofa\", \"numbers\": {\"width\": 2.1, \"seat\": \"width / 3\"}}"};
         ops << OpSpec{"drive", "Have formulas set an object's channels, so they follow numbers, the frame, or how far it has come along a path.",
                       {objectField(), objectsField(),
                        {"drives", Type::Inputs, 0, 0,
                         "required: {\"position.x\": \"width / 2\", \"rotation.x\": \"along / 0.45 * 57.2958\"}, null for none; a child's position and "
-                        "rotation are from its parent; it knows the numbers of the object and those above it, value (what keys or rest say), along and frame"}},
+                        "rotation are from its parent; it knows the numbers of the object and those above it, value (what keys or rest say), along and frame"}, reads},
                       "{\"op\": \"drive\", \"object\": \"Left arm\", \"drives\": {\"position.x\": \"-width / 2 + 0.1\", \"scale.z\": \"depth\"}}"};
         ops << OpSpec{"follow", "Have objects follow a curve; how far along it, in scene units, is the channel along, to key or drive.",
                       {objectField(), objectsField(),
@@ -768,6 +774,7 @@ QString typeText(const Field &field) {
     case Type::Frames: return "[frame, ...]";
     case Type::ModifierType: return modifierNames().join("|");
     case Type::Recipe: return "\"builtin:name\", \"name\" or {\"name\", \"inputs\", \"nodes\", \"result\"}";
+    case Type::Reads: return "{\"name\": {\"distance\": [a, b]} or {\"object\", \"channel\" or \"number\", \"space\" or \"from\"} or null, ...}";
     case Type::Inputs: return "{\"name\": number, text or null, ...}";
     case Type::Axes: return "[x, y, z] of true or false";
     case Type::Index: return "whole number";

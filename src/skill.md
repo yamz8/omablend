@@ -90,7 +90,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
 - Smooth but for some edges: `shading` `smooth` and the `sharpen` operation.
 - Two colours on one thing: `paint` gives some faces a material of their own.
 - Parts that depend on one another's sizes, or motion by formula: `number` and
-  `drive`.
+  `drive`. What goes by where another object is (a piston, a door, a needle, a
+  focus): their `reads`.
 - Materials are fields of `add` and `set`: `color`, `metallic`, `roughness`,
   `emission`, `transmission` (1 is glass), `clearcoat`, `texture`
   (`{"image": "builtin:wood"}`).

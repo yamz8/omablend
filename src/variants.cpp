@@ -11,6 +11,7 @@
 
 #include "agentcommands.h"
 #include "heldimages.h"
+#include "rig.h"
 #include "scenelock.h"
 
 namespace {
@@ -203,6 +204,10 @@ bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &
         return refuse(QString("Nothing was changed: the scene and the variant both changed the same things since the variant was made. %1. "
                               "Say which to go by: prefer the variant's, or the scene's.")
                           .arg(conflictsText(merged.conflicts)));
+    QStringList kept = keptReads(theirs.objects, merged.scene.objects) + keptReads(mine.objects, merged.scene.objects);
+    kept.removeDuplicates();
+    if (!kept.isEmpty())
+        result->insert("keptNumbers", QJsonArray::fromStringList(kept));
     const QJsonObject changes = diffScenes(mine, merged.scene);
     result->insert("changes", diffShort(changes));
     if (const QString refused = refusedByRules(changes); !refused.isEmpty())
@@ -246,6 +251,8 @@ bool updateVariant(const OpenVariant &variant, const Backend &scene, const QStri
                                     .arg(conflictsText(merged.conflicts)));
         return false;
     }
+    if (const QStringList kept = keptReads(mine.objects, merged.scene.objects); !kept.isEmpty())
+        result->insert("keptNumbers", QJsonArray::fromStringList(kept));
     result->insert("changes", diffShort(diffScenes(mine, merged.scene)));
     // Opened anew, for what the file holds that a merge knows nothing of.
     Backend file;
