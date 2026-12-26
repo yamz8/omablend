@@ -900,6 +900,16 @@ private slots:
         QCOMPARE(backend.count(), 0);
     }
 
+    // Who loses what its formulas read is told so without asking for JSON.
+    void commandSaysWhatNumbersAreKept() {
+        const QString scene = path("kept.omablend");
+        QFile::remove(scene);
+        const Result result = run({"edit", scene, "--new"}, bytes("[{'op': 'add', 'kind': 'cube', 'name': 'Lead', 'position': [3, 0, 0]}, {'op': 'add', 'kind': 'cube', 'name': 'Dog'}, "
+                                                                  "{'op': 'number', 'object': 'Dog', 'reads': {'x': {'object': 'Lead', 'channel': 'position.x'}}}, {'op': 'remove', 'object': 'Lead'}]"));
+        QCOMPARE(result.code, 0);
+        QVERIFY2(result.out.contains("Dog's number x was read off Lead, which is gone: it stays at 3\n"), result.out.constData());
+    }
+
     // The command: stdin, --ops, --out, --new, and all or nothing.
     void commandReadsStdinAndWrites() {
         const QString scene = path("cmd.omablend");
