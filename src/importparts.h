@@ -97,6 +97,18 @@ QColor colorOf(const Vector &linear, double alpha = 1);
 // Gives a surface the glow of a file, a linear colour that may be brighter
 // than 1, and the colour that goes with it.
 void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);
+// Which of the ways an object can be shaded gives a mesh the normals a file has,
+// one for each corner of each face in turn, or the way nearest to them. Where
+// several do, as on a cube that is flat and sharp alike, the first tried is it.
+// near is false when none does and it can be seen: an object has one shading for
+// all of it, and no edges of its own that are sharp or not. It is false too, and
+// the first is taken, where too many faces meet in a point to try any.
+struct ShadingFound {
+    Shading shading = Shading::Auto;
+    bool near = true;
+};
+ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<Shading> &tried);
+
 // A normal map with its strength worked into it.
 QImage strengthened(const QImage &normals, double strength);
 // Whether an image is a normal map: mostly the blue of a surface that faces

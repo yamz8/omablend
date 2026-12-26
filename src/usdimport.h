@@ -36,6 +36,10 @@
 // What Omablend's own export notes beside things (userProperties:omablend) is
 // read back: a light's strength, glass, sheen, the camera in use.
 //
+// Normals choose which way the object is shaded (see shadingBy()), as that is
+// all it has to say of them; with none it is flat, or smooth for a mesh that is
+// to be subdivided, which is what USD has such meshes look like.
+//
 // Skeletons become bones (see usdskel.h), and a mesh that follows one stands as
 // it was bound, with weights and a skin. What an animation makes of the joints
 // becomes the bones' own keys, whichever way standBones() turned them, and the

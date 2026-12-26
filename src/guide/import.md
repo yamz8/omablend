@@ -39,6 +39,12 @@ that stands otherwise at rest has one key. A mesh with its points at each frame
 comes in bending, with a shape for each, as cloth has here, but for one whose
 faces change or that is too large. Curves, plain solids (`Sphere`, `Cube`),
 vertex colours and subdivision don't come in. `leftOut` says what didn't.
+A mesh's normals choose its `shading`: `flat`, `smooth`, or `auto`, which is
+sharp from 40 degrees. That is one for the whole object, so where the file is
+smooth in one place and sharp in another in a way `auto` isn't, it gets the
+nearest and `leftOut` names it: cut the object up, or give it a bevel. A mesh
+with no normals is `flat`, as USD has it, or `smooth` if it is to be subdivided;
+one whose normals are broken is `auto`.
 
 `omablend import model.obj model.omablend --json` reads a
 Wavefront OBJ into a new scene. Each `o` (or `g`) group becomes an object
