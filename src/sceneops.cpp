@@ -1,5 +1,7 @@
 #include "sceneops.h"
 
+#include "sceneroom.h"
+
 #include <QColor>
 #include <QHash>
 #include <QJsonObject>
@@ -1194,7 +1196,9 @@ QStringList cutShort(const QVector<SceneObject> &objects) {
     QStringList sentences;
     for (const SceneObject &object : objects) {
         bool cut = false;
-        if (!object.modifiers.isEmpty())
+        if (isLeftOut(object))
+            sentences << noRoomText(object, object.name);
+        else if (!object.modifiers.isEmpty())
             evaluatedMesh(object, &cut);
         if (cut)
             sentences << QString("%1's modifiers stop short: they would make more than %2 faces. Use fewer levels or copies, or a lighter mesh.")

@@ -2,6 +2,7 @@
 // traced as the "photograph", then put out of place, and what match says and
 // finds is held against what was done to them. See match.h and matchfit.h.
 
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -156,6 +157,26 @@ class MatchTests : public QObject {
     QString at(const QString &name) const { return m_folder.filePath(name); }
 
 private slots:
+    // Told from the header, before the picture is unpacked.
+    void aPictureTooLargeIsRefusedByItsHeader() {
+        QByteArray bytes("BM");
+        QDataStream out(&bytes, QIODevice::Append);
+        out.setByteOrder(QDataStream::LittleEndian);
+        out << quint32(1054) << quint32(0) << quint32(54) << quint32(40) << qint32(9000) << qint32(9000) << quint16(1) << quint16(24);
+        for (int i = 0; i < 6; ++i)
+            out << quint32(0);
+        bytes += QByteArray(1000, '\0');
+        QTemporaryDir dir;
+        QFile file(dir.filePath("large.bmp"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(bytes);
+        file.close();
+        Match::Picture picture;
+        QString error;
+        QVERIFY(!picture.read(file.fileName(), &error));
+        QVERIFY2(error.contains("9000 × 9000"), qPrintable(error));
+    }
+
     void initTestCase() {
         QVERIFY(m_folder.isValid());
         if (!Match::Scene::available())

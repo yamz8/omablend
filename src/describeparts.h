@@ -176,12 +176,32 @@ struct Placed {
 // would take longer than everything else in the scene.
 inline constexpr int mostTriangles = 1500000;
 
+// The parts of an object sorted by where they are, as an array of a hundred by a
+// hundred bricks has ten thousand and two such walls a hundred million pairs.
+class PartsByPlace {
+public:
+    explicit PartsByPlace(const QVector<Part> &parts);
+    // Which of them may be within that of the box, in their order.
+    void near(const Box &box, float within, std::vector<int> *found) const;
+
+private:
+    struct Node {
+        Box box;
+        int first, count; // Of m_order; count is 0 where it has two below it.
+        int right = 0;    // The left one comes right after.
+    };
+    int split(const QVector<Part> &parts, int first, int count);
+    std::vector<Node> m_nodes;
+    std::vector<int> m_order;
+};
+
 // An object as the description needs it.
 struct Shape {
     bool mesh = false;
     bool visible = true;
     Box box;
     QVector<Part> parts;
+    std::shared_ptr<const PartsByPlace> byPlace; // Where it has more than a few.
     std::shared_ptr<const Cast> cast;
     // Where the mesh as it is stored goes, and how it is turned.
     QMatrix4x4 transform, turn;
@@ -227,7 +247,7 @@ struct PairResult {
 };
 
 // How many pairs of parts of the two lie within the tolerance by their boxes.
-int candidatePairs(const Shape &a, const Shape &b);
+double candidatePairs(const Shape &a, const Shape &b);
 
 PairResult compare(const Shape &a, const Shape &b, double pairBudget);
 

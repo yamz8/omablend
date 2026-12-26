@@ -12,6 +12,7 @@
 
 #include "backend.h"
 #include "edgemodifiers.h"
+#include "sceneroom.h"
 
 QString modifierTypeName(Modifier::Type type) {
     switch (type) {
@@ -25,6 +26,15 @@ QString modifierTypeName(Modifier::Type type) {
     case Modifier::Mirror: break;
     }
     return QStringLiteral("mirror");
+}
+
+qint64 modifierWork(Modifier::Type type, qint64 handled) {
+    switch (type) {
+    case Modifier::Boolean:
+    case Modifier::Bevel: return 4 * handled;
+    case Modifier::Solidify: return 2 * handled;
+    default: return handled;
+    }
 }
 
 bool modifierTypeFromName(const QString &name, Modifier::Type *type) {
@@ -126,6 +136,8 @@ QString troubleText(ModifierTrouble trouble, const QString &with) {
     case ModifierTrouble::Unmarked: return QStringLiteral("no attribute on its edges is called %1").arg(other);
     case ModifierTrouble::Blunt: return QStringLiteral("it has no such edges to bevel");
     case ModifierTrouble::Unbevelled: return QStringLiteral("its edges meet in a way that couldn't be bevelled; a smaller width may do");
+    case ModifierTrouble::NoRoom:
+        return QStringLiteral("all the scene's modifiers together are over the %1 million points and faces there is room for").arg(sceneRoom / 1000000);
     }
     return {};
 }
@@ -289,7 +301,7 @@ ModifierTrouble combine(PolyMesh *mesh, const Modifier &modifier, const QVector<
 }
 
 // The recipe's shape, made with its own numbers and the pieces it names.
-ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said, Looks *looks, QVector<MaterialPart> *brought) {
+ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<ModifierPiece> &pieces, QString *said, Looks *looks, QVector<MaterialPart> *brought, qint64 *work) {
     if (!modifier.recipe) {
         *said = QStringLiteral("it has no recipe");
         return ModifierTrouble::Unmade;
@@ -298,11 +310,13 @@ ModifierTrouble cook(PolyMesh *mesh, const Modifier &modifier, const QVector<Mod
     given.numbers = modifier.numbers;
     given.base = *mesh;
     given.parts = looks->parts;
+    given.room = std::max<qint64>(0, sceneRoom - *work);
     for (auto it = modifier.objects.cbegin(); it != modifier.objects.cend(); ++it)
         for (const ModifierPiece &piece : pieces)
             if (piece.key == it.value())
                 given.objects.insert(it.key(), RecipeObject{piece.mesh, piece.into});
     const RecipeMade made = makeRecipe(*modifier.recipe, given, modifier.shows);
+    *work += made.work;
     // Numbers that others drive may well come to nothing for a while. Any
     // other recipe that makes nothing is a slip, and the mesh stays to be seen.
     if (made.nothing && !modifier.formulas.isEmpty()) {
@@ -402,7 +416,14 @@ void applySome(SkinBase *made, const QVector<Modifier> &modifiers, qsizetype fir
         if (!modifier.enabled || (mesh.isEmpty() && modifier.type != Modifier::Recipe))
             continue;
         ModifierTrouble &came = made->troubles[i];
+        if (made->work > sceneRoom) {
+            // More than a whole scene has room for, so it is left out anyway.
+            came = ModifierTrouble::Short;
+            made->cut = true;
+            continue;
+        }
         bool stopped = false;
+        qint64 handled = roomOf(mesh);
         switch (modifier.type) {
         case Modifier::Mirror:
             for (int axis = 0; axis < 3; ++axis)
@@ -416,13 +437,16 @@ void applySome(SkinBase *made, const QVector<Modifier> &modifiers, qsizetype fir
             subdivide(&mesh, modifier.levels, &stopped, &made->subdivided);
             break;
         case Modifier::Boolean:
+            for (const ModifierPiece &piece : pieces)
+                if (piece.key == modifier.with)
+                    handled += roomOf(piece.mesh);
             came = combine(&mesh, modifier, pieces, scale, &made->looks, &made->looks.joinings[i]);
             stopped = came == ModifierTrouble::Short;
             // Drawn smooth throughout, the edge of a cut would be too.
             made->subdivided = made->subdivided && came != ModifierTrouble::None;
             break;
         case Modifier::Recipe:
-            came = cook(&mesh, modifier, pieces, &made->said[i], &made->looks, &made->looks.recipes[i]);
+            came = cook(&mesh, modifier, pieces, &made->said[i], &made->looks, &made->looks.recipes[i], &made->work);
             made->subdivided = made->subdivided && came != ModifierTrouble::None;
             break;
         case Modifier::Bevel:
@@ -436,6 +460,7 @@ void applySome(SkinBase *made, const QVector<Modifier> &modifiers, qsizetype fir
         case Modifier::Skin:
             break; // Between two of these: see below.
         }
+        made->work += modifierWork(modifier.type, handled + roomOf(mesh));
         if (stopped)
             came = ModifierTrouble::Short;
         made->cut |= stopped;
@@ -489,7 +514,7 @@ SkinBase fromSkin(const SkinBase &base, const QVector<Modifier> &modifiers, qsiz
 
 PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers, const QVector3D &scale, bool *cut,
                         bool *subdividedOut, const QVector<ModifierPiece> &pieces, QVector<ModifierTrouble> *troubles, QStringList *said,
-                        Looks *looks, const QVector<QMatrix4x4> &posed, QVector<float> *leasts) {
+                        Looks *looks, const QVector<QMatrix4x4> &posed, QVector<float> *leasts, qint64 *work) {
     const Looks own = looks ? *looks : Looks();
     SkinBase made;
     if (const qsizetype skin = skinAt(modifiers); skin >= 0) {
@@ -506,6 +531,8 @@ PolyMesh applyModifiers(const PolyMesh &base, const QVector<Modifier> &modifiers
         *said = made.said;
     if (leasts)
         *leasts = made.leasts;
+    if (work)
+        *work = made.work;
     if (cut)
         *cut = made.cut;
     if (subdividedOut)
@@ -592,7 +619,7 @@ const SkinBase *heldAlike(const SceneObject &object, qsizetype skin) {
 // Whether it is of the same mesh and modifiers, wherever the bones are and
 // whatever its colours.
 bool EvaluatedMeshCache::sameButPosed(const SceneObject &object) const {
-    if (modifiers != object.modifiers || base != object.mesh || shapes != shapeWeights(object))
+    if (without != object.overRoom || modifiers != object.modifiers || base != object.mesh || shapes != shapeWeights(object))
         return false;
     // Only some measure anything in the scene.
     if (scale != object.scale
@@ -698,7 +725,17 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
         fresh->pieces = object.pieces;
         fresh->posed = object.posed;
         fresh->given = fresh->looks = Looks::of(object);
-        if (const qsizetype skin = skinAt(object.modifiers); skin >= 0) {
+        if (object.overRoom) {
+            fresh->without = fresh->cut = true;
+            fresh->result = start;
+            for (const Modifier &one : object.modifiers)
+                fresh->troubles << (one.enabled ? ModifierTrouble::NoRoom : ModifierTrouble::None);
+            fresh->said = QStringList(object.modifiers.size());
+            fresh->leasts = QVector<float>(object.modifiers.size(), 0);
+            fresh->looks.from.resize(fresh->looks.parts.size());
+            fresh->looks.joinings.resize(object.modifiers.size());
+            fresh->looks.recipes.resize(object.modifiers.size());
+        } else if (const qsizetype skin = skinAt(object.modifiers); skin >= 0) {
             fresh->skin = skinLike(object);
             if (!fresh->skin)
                 fresh->skin = skinBaseOf(start, object.modifiers, skin, object.scale, object.pieces, fresh->given, heldAlike(object, skin));
@@ -708,9 +745,10 @@ PolyMesh evaluatedMesh(const SceneObject &object, bool *cut) {
             fresh->troubles = made.troubles, fresh->said = made.said;
             fresh->leasts = made.leasts;
             fresh->looks = made.looks;
+            fresh->work = made.work;
         } else {
             fresh->result = applyModifiers(start, object.modifiers, object.scale, &fresh->cut, &fresh->subdivided, object.pieces,
-                                           &fresh->troubles, &fresh->said, &fresh->looks, {}, &fresh->leasts);
+                                           &fresh->troubles, &fresh->said, &fresh->looks, {}, &fresh->leasts, &fresh->work);
         }
         fresh->took = timer.elapsed();
         object.evaluated = fresh;

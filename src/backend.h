@@ -114,6 +114,9 @@ struct SceneObject {
     bool tool = false;
     bool outlined = false;
     QVector<ModifierPiece> pieces;
+    // Whether its modifiers are left out, as the scene has no room for them, or
+    // what its curve, text or blend makes is (see sceneroom.h). No content.
+    bool overRoom = false, unmade = false;
     // How far each bone of its skin is from rest, in the mesh's own space;
     // none while they are all at rest (see skin.h). No content either.
     QVector<QMatrix4x4> posed;
@@ -147,6 +150,8 @@ struct SceneObject {
     // evaluatedMesh()'s result, kept with the object. Not part of its
     // content: it is checked against the mesh, modifiers and scale on use.
     mutable std::shared_ptr<const EvaluatedMeshCache> evaluated;
+    // What was worked out and found too much for the scene, without the mesh.
+    mutable std::shared_ptr<const EvaluatedMeshCache> refused;
 
     // Whether it has a surface; what hasn't is a light, a camera or a bone,
     // so never take one of them for another by what it isn't.
@@ -1525,6 +1530,7 @@ private:
     QVector<SceneObject> m_objects;
     mutable SceneIndex m_index;
     bool m_batch = false;
+    int m_batchSteps = 0; // Changes made in it so far.
     // While many objects are changed: see tellMany().
     bool m_many = false, m_materialStale = false;
     // Whether a light or a camera has come or gone: see settleStage().
@@ -1600,6 +1606,8 @@ private:
     int m_droppedFaces = 0;
     QStringList m_leftOut;
     QString m_noticeFile;
+    // The objects there is no room for, by name, for `notice` when it has nothing newer to say.
+    QStringList m_roomless;
     ParentNotice m_parentNotice = ParentNotice::None;
     int m_parentNoticeCount = 0;
     FileNotice m_fileNotice = FileNotice::None;
@@ -1651,6 +1659,7 @@ private:
     int m_brokenRules = 0;
     // What is cut by, or joined with, another object (see cuts.h).
     void settleCuts();
+    void tellRoomless();
     // The mesh, and the parts it is numbered by, given to the object in the
     // row and those that share either.
     void putJoined(int row, const PolyMesh &mesh, const QVector<MaterialPart> &parts);

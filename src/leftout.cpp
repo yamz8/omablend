@@ -7,6 +7,7 @@
 #include "attributes.h"
 #include "cuts.h"
 #include "materialparts.h"
+#include "sceneroom.h"
 #include "skin.h"
 #include "smoothing.h"
 #include "shownscene.h"
@@ -137,7 +138,7 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
     say(untinted, QStringLiteral("An image is multiplied by the colour in %1 as here, but some programs, Blender among them, show it untinted: %2."));
     say(shaded, QStringLiteral("%1 has no pictures of occlusion, so they are left out: %2."));
     say(attributes, QStringLiteral("%1 has no attributes other than uv; these are left out: %2."));
-    return said;
+    return leftOutForRoom(objects) + said;
 }
 } // namespace
 

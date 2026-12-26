@@ -1,5 +1,7 @@
 #include "describeparts.h"
 
+#include <numeric>
+
 #include <QHash>
 #include <QQuaternion>
 #include <array>
@@ -340,11 +342,64 @@ void place(Shape &shape, const SceneObject &object) {
         part.levelUnder = coversAll(part.bottom);
         part.levelOver = coversAll(part.top);
     }
+    if (shape.parts.size() > 8)
+        shape.byPlace = std::make_shared<const PartsByPlace>(shape.parts);
 }
 
 } // namespace
 
 namespace describing {
+
+PartsByPlace::PartsByPlace(const QVector<Part> &parts) : m_order(size_t(parts.size())) {
+    std::iota(m_order.begin(), m_order.end(), 0);
+    m_nodes.reserve(m_order.size() / 2);
+    split(parts, 0, int(parts.size()));
+}
+
+int PartsByPlace::split(const QVector<Part> &parts, int first, int count) {
+    const int at = int(m_nodes.size());
+    Box box, middles;
+    for (int i = first; i < first + count; ++i) {
+        const Box &one = parts[m_order[size_t(i)]].box;
+        box.add(one);
+        if (one.valid())
+            middles.add(one.center());
+    }
+    m_nodes.push_back({box, first, count});
+    if (count <= 4)
+        return at;
+    const QVector3D size = middles.valid() ? middles.size() : QVector3D();
+    const int axis = size.x() >= size.y() && size.x() >= size.z() ? 0 : size.y() >= size.z() ? 1 : 2;
+    const auto from = m_order.begin() + first;
+    std::nth_element(from, from + count / 2, from + count, [&](int a, int b) {
+        const float one = parts[a].box.min[axis] + parts[a].box.max[axis], other = parts[b].box.min[axis] + parts[b].box.max[axis];
+        return one != other ? one < other : a < b;
+    });
+    m_nodes[size_t(at)].count = 0;
+    split(parts, first, count / 2);
+    const int right = split(parts, first + count / 2, count - count / 2);
+    m_nodes[size_t(at)].right = right;
+    return at;
+}
+
+void PartsByPlace::near(const Box &box, float within, std::vector<int> *found) const {
+    found->clear();
+    int waiting[64], left = 0;
+    waiting[left++] = 0;
+    while (left) {
+        const int at = waiting[--left];
+        const Node &node = m_nodes[size_t(at)];
+        if (!node.box.valid() || boxGap(node.box, box) > within)
+            continue;
+        if (node.count) {
+            found->insert(found->end(), m_order.begin() + node.first, m_order.begin() + node.first + node.count);
+            continue;
+        }
+        waiting[left++] = node.right;
+        waiting[left++] = at + 1;
+    }
+    std::sort(found->begin(), found->end());
+}
 
 void Kept::keep(Place &place, size_t bytes) {
     std::vector<std::shared_ptr<const void>> gone;

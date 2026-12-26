@@ -326,6 +326,9 @@ private slots:
         QVERIFY(PanoramaFile::readHdr("#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n\1\1\1\1", &error).isNull());
         QVERIFY(error.contains("XYZE"));
         QVERIFY(PanoramaFile::readHdr("#?RADIANCE\n\n+Y 2 +X 2\n", &error).isNull());
+        // A size its pixels can't be there for, before any row is read.
+        QVERIFY(PanoramaFile::readHdr("#?RADIANCE\n\n-Y 60000 +X 60000\n" + QByteArray(1000, 'a'), &error).isNull());
+        QCOMPARE(error, QString("its pixels are cut short"));
         QVERIFY(error.contains("top-down"));
         QVERIFY(PanoramaFile::readHdr("#?RADIANCE\n\n-Y 0 +X 2\n", &error).isNull());
         QVERIFY(PanoramaFile::readHdr("GIF89a", &error).isNull());

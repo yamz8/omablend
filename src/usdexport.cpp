@@ -36,6 +36,7 @@
 #include "texcoords.h"
 #include "textureexport.h"
 #include "usdzfile.h"
+#include "sceneroom.h"
 
 namespace {
 // USD's colours are linear, and the scene's are sRGB as picked.
@@ -2037,7 +2038,7 @@ bool sendUsda(const SceneSink &sink, const QVector<SceneObject> &objects, const 
     Writer writer(sink, objects, stage, place);
     const bool taken = writer.write();
     if (leftOut)
-        *leftOut = writer.leftOut();
+        *leftOut = leftOutForRoom(objects) + writer.leftOut();
     return taken;
 }
 

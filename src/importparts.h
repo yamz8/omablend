@@ -51,6 +51,15 @@ struct Place {
     }
 };
 
+// A name as a file has it, cut to at most so many characters where it is longer,
+// never inside a letter: one may be a pair of characters, or have marks on it.
+constexpr int longestImportedName = 120;
+QString cutName(const QString &name, int most = longestImportedName);
+// Cuts the objects' names, as a file can give one of megabytes. Two that
+// differed still do, by a number.
+struct ObjImport;
+void cutNames(ObjImport *model);
+
 // Splits a place into a turning and a scale, or returns false when its axes
 // aren't square to each other, which is a shear. A mirroring place needs a
 // scale below zero, and signs says which of the node's own were.

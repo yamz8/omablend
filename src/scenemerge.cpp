@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "cuts.h"
+#include "sceneroom.h"
 #include "sceneindex.h"
 
 namespace {
@@ -526,6 +527,7 @@ MergeResult mergeScenes(const SceneState &beginning, const SceneState &mineState
         dropLostShapes(&object);
     dropLostPaths(&result.scene.objects);
     settleRigs(&result.scene.objects);
+    settleMade(&result.scene.objects);
     settleCuts(&result.scene.objects);
 
     // Collections: those of what is taken, and those they are in.

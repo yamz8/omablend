@@ -171,7 +171,12 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
     // Bent first, as what is bent may cut.
     if (hasCuts(objects)) {
         settleSkins(objects, &shown);
-        settleCuts(&shown);
+        settleCuts(&shown, {}, RoomFor::Frame);
+    } else if (isAnimated(objects)) {
+        // A number with keys may ask for more at this frame. The list is made this
+        // scene's own first, as what is worked out is kept in it.
+        shown.detach();
+        settleCuts(&shown, {}, RoomFor::Frame);
     }
     // Written to only where something is hidden, as the list may be shared.
     for (qsizetype row = 0; row < shown.size(); ++row) {

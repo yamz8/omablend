@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <unordered_map>
 
 #include "attributes.h"
@@ -175,6 +176,7 @@ public:
             const RecipeNode *outer = std::exchange(m_node, m_nodes.value(name));
             made = make();
             checkSize(made.mesh.vertices.size(), made.mesh.faces.size());
+            takeRoom(made.mesh.vertices.size() + made.mesh.faces.size() + made.places.list.size());
             for (const QVector3D &vertex : std::as_const(made.mesh.vertices))
                 checkNear(vertex);
             for (const Place &place : std::as_const(made.places.list))
@@ -184,6 +186,7 @@ public:
         return m_made.emplace(name, made).first->second;
     }
     const QVector<MaterialPart> &parts() const { return m_parts; }
+    qint64 work() const { return m_work; }
 
 private:
     [[noreturn]] void fail(const QString &why) const { throw Trouble{m_node ? "node " + quoted(m_node->name) + ": " + why : why}; }
@@ -191,6 +194,11 @@ private:
     void checkSize(qint64 vertices, qint64 faces) const {
         if (faces > maxEvaluatedFaces || vertices > maxEvaluatedVertices)
             fail(QString("it would make %1 faces, and %2 is the most").arg(faces).arg(maxEvaluatedFaces));
+    }
+    // Each node is within its limit, and there may be many of them.
+    void takeRoom(qint64 size) {
+        if ((m_work += size) > m_given.room)
+            fail(QString("with it the nodes would make over %1 points and faces together, more than there is room for").arg(m_given.room));
     }
     void checkNear(const QVector3D &point) const {
         for (int axis = 0; axis < 3; ++axis)
@@ -804,7 +812,9 @@ private:
             if (other.isEmpty() && modifier.how != BooleanKind::Intersection)
                 continue;
             QVector<ModifierTrouble> troubles;
-            solid = applyModifiers(solid, {modifier}, {1, 1, 1}, nullptr, nullptr, {ModifierPiece{name, name, other, {}}}, &troubles);
+            qint64 work = 0;
+            solid = applyModifiers(solid, {modifier}, {1, 1, 1}, nullptr, nullptr, {ModifierPiece{name, name, other, {}}}, &troubles, nullptr, nullptr, {}, nullptr, &work);
+            takeRoom(work);
             // A hole that falls beside the solid leaves it whole.
             if (troubles.value(0) != ModifierTrouble::None && troubles.value(0) != ModifierTrouble::Missed)
                 fail(troubleText(troubles.value(0), name));
@@ -937,6 +947,7 @@ private:
     const RecipeGiven &m_given;
     QVector<MaterialPart> m_parts;
     const RecipeNode *m_node = nullptr;
+    qint64 m_work = 0;
     QHash<QString, const RecipeNode *> m_nodes;
     QHash<QString, double> m_numbers;
     // Of the standard library, as what it holds stays where it is when more
@@ -952,10 +963,11 @@ RecipeMade makeRecipe(const Recipe &recipe, const RecipeGiven &given, const QStr
         result.trouble = "the recipe has no node " + quoted(name) + " that makes a mesh";
         return result;
     }
+    std::optional<Maker> maker;
     try {
-        Maker maker(recipe, given);
-        result.mesh = maker.made(name).mesh;
-        result.parts = maker.parts();
+        maker.emplace(recipe, given);
+        result.mesh = maker->made(name).mesh;
+        result.parts = maker->parts();
         result.mesh.makePlain();
         result.nothing = result.mesh.isEmpty();
         if (result.nothing)
@@ -964,5 +976,6 @@ RecipeMade makeRecipe(const Recipe &recipe, const RecipeGiven &given, const QStr
         result.mesh = {};
         result.trouble = trouble.why;
     }
+    result.work = maker ? maker->work() : 0;
     return result;
 }

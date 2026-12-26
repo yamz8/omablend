@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QQuaternion>
 #include <QSet>
+#include <QTextBoundaryFinder>
 #include <QtMath>
 #include <algorithm>
 
@@ -11,6 +12,7 @@
 #include "leftout.h"
 #include "lights.h"
 #include "materialparts.h"
+#include "objimport.h"
 #include "sceneindex.h"
 #include "smoothing.h"
 
@@ -272,7 +274,9 @@ void standBones(QVector<ImportedBone> *bones) {
             if (!whole || QVector3D::dotProduct(way.normalized(), along) < (leaf ? 0.5f : 0.98f))
                 bone.rotation = boneRotation(way);
         }
-        const QString plain = bone.name.trimmed().left(60).isEmpty() ? QStringLiteral("Bone") : bone.name.trimmed().left(60);
+        QString plain = cutName(bone.name.trimmed(), 60);
+        if (plain.isEmpty())
+            plain = QStringLiteral("Bone");
         bone.name = plain;
         for (int n = 2; names.contains(bone.name); ++n)
             bone.name = QString("%1 %2").arg(plain).arg(n);
@@ -660,7 +664,7 @@ bool wearLooks(SceneObject *object, const QVector<ImportedLook> &looks, const QV
     QVector<int> partOf(looks.size(), 0);
     for (const int place : std::as_const(places)) {
         // Shorter than a name may be, to leave room for the number.
-        QString name = looks[place].name.trimmed().left(90).trimmed();
+        QString name = cutName(looks[place].name.trimmed(), 90).trimmed();
         if (name.isEmpty())
             name = QStringLiteral("Material %1").arg(place + 1);
         QString free = name;
@@ -675,6 +679,45 @@ bool wearLooks(SceneObject *object, const QVector<ImportedLook> &looks, const QV
         wears.values << float(partOf[look]);
     object->mesh.attributes << wears;
     return fits;
+}
+
+QString cutName(const QString &name, int most) {
+    if (name.size() <= most)
+        return name;
+    // Only its beginning is looked at. A letter with a hundred marks on it is
+    // cut between two of them.
+    const QString start = name.left(most + 64);
+    QTextBoundaryFinder letters(QTextBoundaryFinder::Grapheme, start);
+    letters.setPosition(most);
+    qsizetype end = letters.isAtBoundary() ? most : letters.toPreviousBoundary();
+    if (end <= most / 2)
+        end = start[most].isLowSurrogate() && start[most - 1].isHighSurrogate() ? most - 1 : most;
+    return start.left(end);
+}
+
+void cutNames(ObjImport *model) {
+    // What each long one became, and what is taken.
+    QHash<QString, QString> cut;
+    QSet<QString> taken;
+    QHash<QString, int> numbers; // The last one given, by what it follows.
+    for (const SceneObject &object : std::as_const(model->objects))
+        if (object.name.size() <= longestImportedName)
+            taken.insert(object.name);
+    for (SceneObject &object : model->objects) {
+        if (object.name.size() <= longestImportedName)
+            continue;
+        QString &made = cut[object.name];
+        if (made.isEmpty()) {
+            made = cutName(object.name).trimmed();
+            const QString base = cutName(object.name, longestImportedName - 10).trimmed();
+            for (int &n = numbers.insert(base, numbers.value(base, 1)).value(); taken.contains(made);)
+                made = base + ' ' + QString::number(++n);
+            taken.insert(made);
+        }
+        object.name = made;
+    }
+    for (QString &said : model->leftOut)
+        said = cutName(said, 2000);
 }
 
 QString crowdedObjects(const QStringList &names) {

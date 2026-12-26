@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <limits>
 #include <memory>
 
 #include "formula.h"
@@ -150,6 +151,8 @@ struct RecipeGiven {
     PolyMesh base;
     // The materials the wearer has, which take the place of the recipe's by name.
     QVector<MaterialPart> parts;
+    // How many points and faces its nodes may make in all (see sceneroom.h).
+    qint64 room = std::numeric_limits<qint64>::max();
 };
 struct RecipeMade {
     PolyMesh mesh;
@@ -160,6 +163,7 @@ struct RecipeMade {
     // The trouble is only that there is nothing in it, as in a title of which
     // no letter has come yet.
     bool nothing = false;
+    qint64 work = 0; // How much of the room it took, also when it came to nothing.
     bool ok() const { return trouble.isEmpty(); }
 };
 // The mesh of the node named, or of the recipe's result. Never more than so

@@ -584,6 +584,12 @@ public:
         return mesh;
     }
 
+    // How many places the grid has, or 0 where it can't be laid.
+    double places() {
+        double from, to;
+        return lay(&from, &to) ? m_total : 0;
+    }
+
 private:
     struct Block {
         std::array<int, 3> at; // In blocks.
@@ -1088,6 +1094,14 @@ PolyMesh blendMesh(const Blend &blend, QString *why) {
     }
     mesh.blend = kept;
     return mesh;
+}
+
+qint64 blendAtMost(const Blend &blend) {
+    if (QString why; blendRefused(blend, &why))
+        return 0;
+    // A place of the grid has a point at most, and three edges of it a face each.
+    const Field field(blend);
+    return qint64(std::min(4 * Mesher(field, blend.detail).places(), 2.0 * Blend::maxFaces));
 }
 
 double blendDistance(const Blend &blend, const BlendVector &place) {

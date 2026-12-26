@@ -835,5 +835,11 @@
   "%1 (can't be seen)": "%1 (kan ikke ses)",
   "%1 (cuts)": "%1 (skærer)",
   "and %1 more": "og %1 mere",
-  "The first stroke makes a plain mesh of these parts.": "Det første strøg gør disse dele til et almindeligt net."
+  "The first stroke makes a plain mesh of these parts.": "Det første strøg gør disse dele til et almindeligt net.",
+  "%1 isn't shown as it should be: the whole scene is too much to work out.": "%1 vises ikke, som det skal: hele scenen er for meget at regne ud.",
+  "%1 and %n more aren't shown as they should be: the whole scene is too much to work out.": {
+    "one": "%1 og %n mere vises ikke, som de skal: hele scenen er for meget at regne ud.",
+    "other": "%1 og %n mere vises ikke, som de skal: hele scenen er for meget at regne ud."
+  },
+  "Left out: the whole scene has no more room for it.": "Udeladt: hele scenen har ikke plads til mere."
 }

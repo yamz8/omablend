@@ -51,7 +51,7 @@ bool sameShown(const SceneObject &a, const SceneObject &b) {
 }
 
 bool sameMade(const SceneObject &a, const SceneObject &b) {
-    return a.pieces == b.pieces && a.posed == b.posed && a.modifiers == b.modifiers && shapeWeights(a) == shapeWeights(b)
+    return a.overRoom == b.overRoom && a.pieces == b.pieces && a.posed == b.posed && a.modifiers == b.modifiers && shapeWeights(a) == shapeWeights(b)
         && (a.scale == b.scale || std::none_of(b.modifiers.cbegin(), b.modifiers.cend(), [](const Modifier &m) { return m.enabled && m.heedsScale(); }));
 }
 
@@ -615,7 +615,12 @@ QString Backend::notice() const {
         return tr("%n changes made from the command line. Ctrl+Z takes them back.", "", m_fileNoticeCount);
     }
     switch (m_parentNotice) {
-    case ParentNotice::None: return {};
+    case ParentNotice::None:
+        if (m_roomless.isEmpty())
+            return {};
+        return m_roomless.size() == 1 ? tr("%1 isn't shown as it should be: the whole scene is too much to work out.").arg(m_roomless.first())
+                                      : tr("%1 and %n more aren't shown as they should be: the whole scene is too much to work out.", "", int(m_roomless.size()) - 1)
+                                            .arg(m_roomless.first());
     case ParentNotice::Parented: return tr("Parented %n objects to %1.", "", m_parentNoticeCount).arg(m_parentNoticeName);
     case ParentNotice::Cleared: return tr("Cleared the parent of %n objects.", "", m_parentNoticeCount);
     case ParentNotice::NeedsTwo: return tr("Select the children, then the parent last, and press Ctrl+P.");
@@ -739,6 +744,7 @@ QVariantMap Backend::toMap(int row) const {
         map.insert("evaluatedVertices", int(evaluated.vertices.size()));
         map.insert("evaluatedFaces", int(evaluated.faces.size()));
         map.insert("modifiersCut", cut);
+        map.insert("overRoom", made.overRoom);
         map.insert("evaluatedFaceLimit", maxEvaluatedFaces);
     }
     return map;
@@ -832,6 +838,7 @@ QString Backend::troubleOf(ModifierTrouble trouble, const QString &with) const {
     case ModifierTrouble::Crowded: return tr("This object and %1 have more than %2 materials together, the most one can have.").arg(with).arg(maxMaterialParts);
     case ModifierTrouble::Unmade: return tr("This recipe can't be made.");
     case ModifierTrouble::Unheld: return tr("None of the points has a weight for any of the bones.");
+    case ModifierTrouble::NoRoom: return tr("Left out: the whole scene has no more room for it.");
     case ModifierTrouble::Narrow: return tr("Narrower in places, where there is no room for more.");
     case ModifierTrouble::Unmarked: return tr("No attribute on the edges is called %1.").arg(with);
     case ModifierTrouble::Blunt: return tr("There are no such edges to bevel.");
