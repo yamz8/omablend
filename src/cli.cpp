@@ -31,6 +31,7 @@
 #include "scenediff.h"
 #include "scenefile.h"
 #include "shownscene.h"
+#include "shuttermoments.h"
 #include "stlexport.h"
 #include "exposure.h"
 #include "framelist.h"
@@ -817,11 +818,13 @@ int render(const QStringList &arguments) {
                     "--video, renders the range to an H.264 MP4 at the scene's frame rate through ffmpeg, a "
                     "transparent background laid over the render's colour; its frames are removed after, or kept "
                     "beside it with --keep-frames (shot.mp4 keeps shot-0001.png ...). Progress goes to stderr.\n\n"
+                    "What moves is blurred where the scene has a shutter ({\"op\": \"scene\", \"shutter\": 0.5}). Without "
+                    "--traced that is drawn at up to 128 moments and added up, more the farther things go, so such a frame "
+                    "takes that much longer: --shutter 0 leaves it out for a quick look.\n\n"
                     "--traced follows light through the scene instead: it bounces between surfaces, glowing objects "
                     "light what is near them, shadows soften and metal reflects the scene. It needs no GPU and no "
                     "display, only time: --samples says how many paths each pixel takes (128 unless given; four "
-                    "times as many halve the grain) and --seconds stops a picture there with what it has. What moves is "
-                    "blurred where the scene has a shutter ({\"op\": \"scene\", \"shutter\": 0.5}). The "
+                    "times as many halve the grain) and --seconds stops a picture there with what it has. The "
                     "grain left is cleaned away unless --no-denoise. --passes writes what each pixel shows as well, to "
                     "an OpenEXR file beside the picture (shot.exr for shot.png, shot-0001.exr for each frame): the light "
                     "before it is fitted to a picture (R G B A), albedo, normal, position, depth, and the objectId "
@@ -843,6 +846,7 @@ int render(const QStringList &arguments) {
     command.parser.addOption({"video", "Render the range to an MP4 (the output's .mp4 says so too)"});
     command.parser.addOption({"keep-frames", "Keep a video's PNG frames beside it"});
     command.parser.addOption({"exposure", "Expose by N stops rather than the scene's own, or find what suits it: auto", "N|auto"});
+    command.parser.addOption({"shutter", "Open the shutter for this share of a frame rather than the scene's: 0 for no motion blur", "0..1"});
     command.parser.addOption({"traced", "Follow light through the scene, on the processor: slower, and true to life"});
     command.parser.addOption({"samples", "Paths per pixel of a traced render (128 unless given)", "N"});
     command.parser.addOption({"seconds", "Stop each traced picture after about this long", "S"});
@@ -870,6 +874,10 @@ int render(const QStringList &arguments) {
         if (!number || frame < Timing::minFrame || frame > Timing::maxFrame)
             return fail(QString("--frame takes a frame from %1 to %2.").arg(Timing::minFrame).arg(Timing::maxFrame));
     }
+    bool shutterGiven = false;
+    const double shutter = command.parser.value("shutter").toDouble(&shutterGiven);
+    if (command.parser.isSet("shutter") && (!shutterGiven || !(shutter >= 0 && shutter <= RenderSettings::maxShutter)))
+        return fail(QString("--shutter takes a share of a frame from 0 to %1.").arg(RenderSettings::maxShutter));
     const QString exposureText = command.parser.value("exposure");
     const bool autoExposure = exposureText == "auto";
     double stops = 0;
@@ -942,6 +950,8 @@ int render(const QStringList &arguments) {
         backend.setRenderSize(width, height);
     }
     // For this run: the file keeps its own.
+    if (shutterGiven)
+        backend.setShutter(shutter);
     if (command.parser.isSet("exposure") && !autoExposure)
         backend.setPictureView({{"exposure", stops}});
     if (command.parser.isSet("camera")) {
@@ -995,18 +1005,52 @@ int render(const QStringList &arguments) {
     const QString partNote = !inPart ? QString() : QString(", the part %1 of the picture, %2 times as finely").arg(command.parser.value("region")).arg(times);
     // What the raster render's view is given (see RenderScene.qml). It keeps
     // what it was given last, so all of it is said each time.
+    int mostDrawn = 0;
+    double farthest = 0;
     const auto drawRaster = [&](OffscreenRenderer &renderer, SceneError::Kind *problem, QString *detail) {
-        return renderer.render(pictureSize, {{"region", region}, {"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}}, problem, detail);
+        const QImage image = renderer.render(pictureSize, {{"region", region}, {"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}}, problem, detail);
+        mostDrawn = std::max(mostDrawn, renderer.moments()), farthest = std::max(farthest, renderer.farthest());
+        return image;
     };
     trace.size = pictureSize;
     trace.background = backend.renderBackground();
     trace.transparent = backend.renderTransparent();
     trace.view = backend.renderSettings().view;
+    trace.halo = backend.renderSettings().tracedHalo();
+    trace.haloTimes = inPart ? regionDetail(region) : 1;
     trace.autoExposure = autoExposure;
     const QString layersNote = traced ? QString() : PathTrace::leftOutUntraced(backend.objects());
-    const QString shutterNote = traced || backend.shutter() <= 0 || (!isAnimated(stored) && !hasParticles(stored))
-                                    ? QString()
-                                    : QString("Motion blur: the scene's shutter, open for %1 of a frame, shows only with --traced.").arg(backend.shutter());
+    // Of all that was drawn: a smear too long for the moments it is made of.
+    const auto shutterNote = [&] {
+        return !momentsLimited(farthest) ? QString()
+                                         : QString("Motion blur: something goes %1 pixels while the shutter is open, too far for the %2 moments drawn at most, so a "
+                                                   "small or sharp thing may show as several. --traced, a shorter shutter or a smaller picture has it even.")
+                                               .arg(std::round(farthest))
+                                               .arg(mostMoments);
+    };
+    // Why it took so long, and the way out. The JSON has it in numbers.
+    const auto momentsLine = [&](bool several) {
+        return mostDrawn == 0 ? QString()
+                              : QString("Motion blur: %1 moments %2, as the scene's shutter is open for %3 of a frame. --shutter 0 leaves it out and is faster.")
+                                    .arg(several ? QString("up to %1").arg(mostDrawn) : QString::number(mostDrawn), several ? "drawn for each frame" : "drawn and added up")
+                                    .arg(backend.shutter());
+    };
+    // A file from before the setting has a halo drawn and none traced, which
+    // would else be found by laying the two beside each other.
+    const auto haloNote = [&] {
+        if (!traced || backend.renderSettings().halo)
+            return QString();
+        const QVector<SceneObject> objects = backend.objects();
+        const bool glows = std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) {
+            if (!object.visible || !object.hasMesh())
+                return false;
+            const WornMaterials worn = wornMaterials(object);
+            return std::any_of(worn.list.cbegin(), worn.list.cend(), [](const WornMaterial &one) { return one.material.emission > 0; });
+        });
+        return glows ? QString("What glows has no halo here, as it has in a plain render: {\"op\": \"scene\", \"halo\": true} gives both one, and false neither.")
+                     : QString();
+    };
+    const auto blurJson = [&] { return QJsonObject{{"shutter", backend.shutter()}, {"moments", mostDrawn}, {"pixels", std::round(farthest * 10) / 10}}; };
     // Of the frame that was drawn last.
     const auto fewerNote = [&] { return traced ? QString() : ShownParticles::notAllDrawn(backend); };
     // The scene as it shows now, traced.
@@ -1056,11 +1100,15 @@ int render(const QStringList &arguments) {
     const auto exposureThatSuits = [&](OffscreenRenderer &renderer, const QRectF &part) {
         PictureView darker = backend.renderSettings().view;
         const double measured = -4;
+        // Of the frame as it stands: what is blurred is as bright.
+        const double open = backend.shutter();
+        backend.setShutter(0);
         SceneError::Kind problem = SceneError::None;
         QString detail;
         const QImage image = renderer.render(regionSize(part, QSize(backend.renderWidth(), backend.renderHeight())),
                                              {{"region", part}, {"glowOff", true}, {"backdropOff", true}, {"exposureOffset", measured - darker.exposure}},
                                              &problem, &detail);
+        backend.setShutter(open);
         darker.exposure = measured;
         return bestExposure(lightIn(image, backend.renderBackground(), backend.renderTransparent(), darker), darker);
     };
@@ -1181,8 +1229,10 @@ int render(const QStringList &arguments) {
                 result.insert("pattern", QFileInfo(output).absoluteFilePath());
             if (trace.passes)
                 result.insert("passes", QJsonArray::fromStringList(passesWritten));
+            if (mostDrawn > 0)
+                result.insert("motionBlur", blurJson());
             QJsonArray warnings;
-            for (const QString &note : {layersNote, shutterNote, fewerNote()})
+            for (const QString &note : {layersNote, shutterNote(), haloNote(), fewerNote()})
                 if (!note.isEmpty())
                     warnings << note;
             if (!warnings.isEmpty())
@@ -1214,7 +1264,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, shutterNote, fewerNote()})
+        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), haloNote(), fewerNote()})
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1311,6 +1361,8 @@ int render(const QStringList &arguments) {
                 how.insert("shutter", backend.shutter());
             result.insert("traced", how);
         }
+        if (mostDrawn > 0)
+            result.insert("motionBlur", blurJson());
         if (trace.passes) {
             const QString exr = QFileInfo(passesPath).absoluteFilePath();
             QJsonObject passes = tracedResult.passes.toJson();
@@ -1331,7 +1383,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote, fewerNote()})
+        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote(), haloNote(), fewerNote()})
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
@@ -1363,8 +1415,11 @@ int render(const QStringList &arguments) {
             print(stdout, cutsNote);
         if (!layersNote.isEmpty())
             print(stdout, layersNote);
-        if (!shutterNote.isEmpty())
-            print(stdout, shutterNote);
+        for (const QString &note : {momentsLine(false), shutterNote()})
+            if (!note.isEmpty())
+                print(stdout, note);
+        if (const QString note = haloNote(); !note.isEmpty())
+            print(stdout, note);
         if (const QString fewer = fewerNote(); !fewer.isEmpty())
             print(stdout, fewer);
     }

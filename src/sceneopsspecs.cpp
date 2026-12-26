@@ -343,6 +343,7 @@ const QVector<OpSpec> &specs() {
         QVector<Field> set{
             objectField(), objectsField(),
             {"frame", Type::Whole, Timing::minFrame, lastFrame, "set keys at this frame (only on channels with keys)"},
+            {"ease", Type::Ease, 0, 0, "frame: how those keys go on to the next"},
             {"rest", Type::True, 0, 0, "set the value under the keys instead"},
             {"position", Type::Vec3, 0, 0, ""},
             {"rotation", Type::Vec3, 0, 0, "degrees"},
@@ -674,7 +675,9 @@ const QVector<OpSpec> &specs() {
                        {"whiteBalance", Type::Number, PictureView::coolest, PictureView::warmest,
                         "the temperature in kelvin of the light that comes out white, 6500 (default) for daylight, 3200 for lamplight"},
                        {"shutter", Type::Number, 0, RenderSettings::maxShutter,
-                        "motion blur, in traced renders: the share of a frame the shutter is open, around its middle; default 0 (none), 0.5 as on film"},
+                        "motion blur: the share of a frame the shutter is open, around its middle; default 0 (none), 0.5 as on film"},
+                       {"halo", Type::Bool, 0, 0,
+                        "the halo round what glows, in plain and traced renders alike: true, as a new scene has it, or false for neither; an old scene that says nothing has it in plain ones only"},
                        {"camera", Type::Ref, 0, 0, "the camera renders come from"},
                        {"first", Type::Whole, Timing::minFrame, lastFrame, "default 1"},
                        {"last", Type::Whole, Timing::minFrame, lastFrame, "default 120"},
@@ -758,7 +761,7 @@ QString typeText(const Field &field) {
     case Type::Kind: return kindNames().join("|");
     case Type::Shading: return "auto|flat|smooth";
     case Type::Channel: return channelNames().join("|") + "|number.<name>";
-    case Type::Ease: return easeNames().join("|");
+    case Type::Ease: return easeNames().join("|") + " or [x1, y1, x2, y2]";
     case Type::Mesh: return "{\"vertices\", \"faces\"}";
     case Type::Target: return "[x, y, z], index, name or {\"collection\": name}";
     case Type::Focus: return "distance " + rangeText(field) + ", [x, y, z], a name, {\"object\": index or name} or {\"collection\": name}";
@@ -1041,7 +1044,9 @@ QString opsNotes() {
           << "emission on meshes; color, strength on lights; fov, height, focus, blur, active on cameras."
           << "Eases, from a key to the next: smooth starts and stops; through passes keys without stopping or overshooting;"
           << "easeIn starts slowly, easeOut ends slowly; overshoot goes a tenth past and back; bounce lands and bounces;"
-          << "linear is even; constant stands and jumps."
+          << "anticipate draws back a tenth first, anticipateOvershoot does both; elastic swings past and back as on a spring;"
+          << "linear is even; constant stands and jumps. Any other timing: [x1, y1, x2, y2], a curve as CSS's cubic-bezier has it,"
+          << "x 0 to 1 the share of the time, y the share of the way: [0.7, 0, 0.1, 1] is slow, very fast, slow; y below 0 draws back, over 1 goes too far."
           << "Results name every object made or changed as {\"index\", \"name\"}, by its place after the whole batch."
           << ""
           << "Textures: \"texture\": {\"image\": ..., \"normal\": ..., \"roughness\": ..., \"size\": 1, \"rotation\": 0} on add or set,"

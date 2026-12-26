@@ -77,6 +77,9 @@
         <file alias="glowcomposite.frag">glowcomposite.frag</file>
         <file alias="backdrop.frag">backdrop.frag</file>
         <file alias="develop.frag">develop.frag</file>
+        <file alias="ShutterEffect.qml">ShutterEffect.qml</file>
+        <file alias="shutteradd.frag">shutteradd.frag</file>
+        <file alias="shutterkeep.frag">shutterkeep.frag</file>
         <file alias="RetimeDialog.qml">RetimeDialog.qml</file>
         <file alias="RecipeBoard.qml">RecipeBoard.qml</file>
         <file alias="RecipeNodeSheet.qml">RecipeNodeSheet.qml</file>

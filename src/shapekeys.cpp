@@ -245,7 +245,7 @@ class Packer {
 public:
     void add(qint64 value) {
         // Its sign goes last, so that a small number below zero is small too.
-        m_run.push_back(quint32((value << 1) ^ (value >> 63)));
+        m_run.push_back(quint32((quint64(value) << 1) ^ quint64(value >> 63)));
         if (qsizetype(m_run.size()) == runLength)
             finish();
     }

@@ -214,8 +214,7 @@ bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome 
                 return false;
             }
             const Track *track = trackFor(now.tracks, channel);
-            const QString ease = entry.value("ease").toString();
-            if (!backend.setKeyAt(id, name, frame, value, ease) && track && track->keys.size() >= maxKeysPerTrack
+            if (!backend.setKeyAt(id, name, frame, value, entry.value("ease")) && track && track->keys.size() >= maxKeysPerTrack
                 && !hasKey(now.tracks, channel, frame)) {
                 *error = QString("%1's %2 track has %3 keys, the most a track can hold")
                              .arg(nameOf(now), name)

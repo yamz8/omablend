@@ -146,6 +146,8 @@ QJsonObject renderToJson(const RenderSettings &render) {
         json.insert("whiteBalance", render.view.whiteBalance);
     if (render.shutter != 0)
         json.insert("shutter", render.shutter);
+    if (render.halo)
+        json.insert("halo", *render.halo);
     if (!render.environment.key.isEmpty())
         json.insert("studioKey", render.environment.key);
     return json;
@@ -199,6 +201,13 @@ bool renderFromJson(const QJsonValue &value, RenderSettings *render, QString *fi
     if (json.contains("view") && !viewFromName(json.value("view").toString(), &render->view.filmic)) {
         *field = "view";
         return false;
+    }
+    if (json.contains("halo")) {
+        if (!json.value("halo").isBool()) {
+            *field = "halo";
+            return false;
+        }
+        render->halo = json.value("halo").toBool();
     }
     if (json.contains("studioKey")) {
         render->environment.key = json.value("studioKey").toString();

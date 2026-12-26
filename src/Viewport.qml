@@ -496,15 +496,15 @@ Item {
             preview: viewport.drawMode === "material"
             setting: backend.environment
             sceneLit: !backend.studioKey
-            // The traced picture has a glow of its own.
-            glow: traced.shown ? null : (glowLoader.item as EmissionGlow)?.effect ?? null
+            // The traced picture has its own, where the scene asks for one.
+            glow: traced.shown || !backend.halo ? null : (glowLoader.item as EmissionGlow)?.effect ?? null
             transparent: traced.shown
         }
         // The glow's own pass over the scene costs a frame its time, so it
         // is only there while the material preview shows it.
         Q3D.Loader3D {
             id: glowLoader
-            active: viewport.drawMode === "material"
+            active: viewport.drawMode === "material" && backend.halo
             sourceComponent: Component { EmissionGlow {} }
         }
 

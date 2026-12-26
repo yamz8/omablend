@@ -298,6 +298,8 @@ bool canCutBy(const Run &run, int id, int with, QString *error);
 void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome);
 // The same for all that aim, after what they aim at may have been hung under them.
 void reportLostAims(const Run &run, Outcome *outcome);
+// Adds the pictures these objects are to wear that can't be read.
+void reportMissingImages(const Run &run, const QVector<int> &ids, Outcome *outcome);
 
 // Adds a modifier of the fields' type and sets its fields; its place, or -1.
 int addModifier(Run &run, int id, const QJsonObject &fields, QString *error);

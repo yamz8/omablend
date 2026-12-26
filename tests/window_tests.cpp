@@ -684,6 +684,69 @@ private slots:
         QVERIFY(checked > 80);
     }
 
+    // F12 and the window's animation smear what moves as the command does. F12
+    // has the window go on showing the frame meanwhile.
+    void theWindowRendersWithMotionBlur() {
+        if (!s_draws)
+            SKIP_WITHOUT_GPU("No GPU renderer here, so nothing is rendered.");
+        QTemporaryDir folder;
+        Flow w;
+        QVERIFY(w.load());
+        QByteArray ops = "[{'op': 'scene', 'first': 11, 'last': 12, 'width': 320, 'height': 180, 'shutter': 0.5},"
+                         "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'position': [0, 0, -2], 'scale': [16, 9, 0.1], 'color': '#506080'},"
+                         "{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'color': '#c03020'},"
+                         "{'op': 'key', 'object': 'Ball', 'channel': 'position', 'keys': [{'frame': 10, 'value': [-2, 0, 0], 'ease': 'linear'}, {'frame': 14, 'value': [2, 0, 0]}]},"
+                         "{'op': 'add', 'kind': 'camera', 'position': [0, 0, 6], 'rotation': [0, 0, 0], 'fov': 40}]";
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(applyOps(w.backend, QJsonDocument::fromJson(ops.replace('\'', '"')).array(), &results, &error, &failedAt), qPrintable(error));
+        w.backend.setCurrentFrame(12);
+        SceneError::Kind problem = SceneError::None;
+        const QImage wanted = renderOffscreen(&w.backend, &problem, &error);
+        QVERIFY2(!wanted.isNull(), qPrintable(error));
+        w.backend.setShutter(0);
+        const QImage still = renderOffscreen(&w.backend, &problem, &error);
+        w.backend.setShutter(0.5);
+        // The mean difference of a channel.
+        const auto apart = [&](const QImage &one, const QImage &other) {
+            if (one.size() != other.size())
+                return 255.0;
+            const QImage a = one.convertToFormat(QImage::Format_RGB888), b = other.convertToFormat(QImage::Format_RGB888);
+            double sum = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < 3 * a.width(); ++x)
+                    sum += std::abs(int(a.constScanLine(y)[x]) - int(b.constScanLine(y)[x]));
+            return sum / (3.0 * a.height() * a.width());
+        };
+        const double smear = apart(wanted, still);
+        QVERIFY2(smear > 0.2, qPrintable(QString::number(smear)));
+
+        QSignalSpy shown(&w.backend, &Backend::momentChanged);
+        QVariant started;
+        QVERIFY(QMetaObject::invokeMethod(w.item("renderJob"), "start", Q_RETURN_ARG(QVariant, started), Q_ARG(QVariant, true)));
+        QVERIFY(started.toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(w.picker.last(), QString("render"), 60000);
+        QCOMPARE(shown.count(), 0);
+        const QString one = folder.filePath("one.png");
+        w.picker.choose(one);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.item("renderJob")->property("busy").toBool() && QFileInfo::exists(one), 20000);
+        QTRY_VERIFY(!QImage(one).isNull());
+        QVERIFY2(apart(QImage(one), wanted) < smear / 5, qPrintable(QString::number(apart(QImage(one), wanted))));
+
+        auto *run = qvariant_cast<AnimationRender *>(w.item("renderAnimation")->property("render"));
+        QVERIFY(run);
+        run->setGpu(true);
+        QVERIFY2(run->startSequence(folder.filePath("all.png")), qPrintable(run->error()));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->running(), 60000);
+        const QImage second(folder.filePath("all-0012.png"));
+        QVERIFY2(apart(second, wanted) < smear / 5, qPrintable(QString::number(apart(second, wanted)) + run->error()));
+        // Nobody else who looks at the scene saw a moment between its frames.
+        QCOMPARE(shown.count(), 0);
+        QVERIFY(!w.backend.inMoment());
+        QVERIFY(w.clean());
+    }
+
     // The material preview through the camera is what a render will be. The floor
     // fills the picture, so neither the grid nor the background is in it. A render
     // darkens creases, and the floor a little, which the view does without.

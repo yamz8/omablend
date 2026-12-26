@@ -1868,18 +1868,15 @@ const Surface &Reader::surface(int material) {
             m_left.maps << kind;
     };
     if (isPicture(glow)) {
-        // One that glows with its colour's image is as a glowing object with a
-        // texture is here.
+        // One that glows with its colour's image, in the colour that tints it,
+        // is as a glowing object with a texture is here.
         const Picture image = picture(glow);
-        if (image.asset == colored.asset && !texture.image.isEmpty() && image.laying.isLike(colored.laying)) {
-            Vector much{0, 0, 0};
-            for (size_t i = 0; i < 3; ++i)
-                much[i] = within(image.scale[i], 0, SurfaceMaterial::maxEmission, 0);
+        Vector much{0, 0, 0};
+        for (size_t i = 0; i < 3; ++i)
+            much[i] = within(image.scale[i], 0, SurfaceMaterial::maxEmission, 0);
+        if (image.asset == colored.asset && !texture.image.isEmpty() && image.laying.isLike(colored.laying) && isGlowOf(much, color)) {
             takeGlow(much, &color, &out.material);
         } else {
-            Vector much{0, 0, 0};
-            for (size_t i = 0; i < 3; ++i)
-                much[i] = within(image.scale[i], 0, SurfaceMaterial::maxEmission, 0);
             if (much != Vector{0, 0, 0} && lies(image)) {
                 texture.emission = glowImage(&images, image.name, image.bytes, much, &out.material.emission, &why);
                 if (texture.emission.isEmpty())

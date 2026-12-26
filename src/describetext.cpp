@@ -129,7 +129,7 @@ QStringList stageText(const QJsonObject &d) {
                      .arg(picture.value("view").toString(), num(picture.value("exposure").toDouble()),
                           num(picture.value("whiteBalance").toDouble()));
     if (const double shutter = d.value("picture").toObject().value("shutter").toDouble(); shutter > 0)
-        lines << QString("shutter open for %1 of a frame: traced renders blur what moves").arg(num(shutter));
+        lines << QString("shutter open for %1 of a frame: renders blur what moves").arg(num(shutter));
     const QJsonObject environment = d.value("environment").toObject();
     if (environment.value("kind").toString() != "studio" || environment.value("strength").toDouble() != 1
         || environment.value("rotation").toDouble() != 0 || environment.value("visible").toBool()) {
@@ -332,8 +332,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             QStringList eases;
             for (const QJsonValue &track : o.value("tracks").toArray())
                 for (const QJsonValue &ease : track.toObject().value("eases").toArray())
-                    if (!eases.contains(ease.toString()))
-                        eases << ease.toString();
+                    if (Ease one; easeFromJson(ease, &one) && !eases.contains(easeName(one)))
+                        eases << easeName(one);
             if (!eases.isEmpty())
                 line += " (" + eases.join(", ") + ")";
         }

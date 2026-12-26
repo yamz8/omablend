@@ -403,6 +403,10 @@ Backend::Backend(FilePicker *picker, QObject *parent)
     // They depend on every object, and a drag of many changes them one by one,
     // so it is said once, when all of them have.
     const auto refit = [this] {
+        // Those of the frame serve for its moments, or the shadows of what
+        // stands still would stir.
+        if (m_inMoment)
+            return;
         m_shadowFitValid = false;
         if (std::exchange(m_shadowFitTold, false))
             QMetaObject::invokeMethod(this, [this] {
@@ -591,6 +595,9 @@ QString Backend::error() const {
     case SceneError::UnknownEase:
         return tr("%1: key %4 of object %2's track %3 eases %5, which Omablend doesn't know.")
             .arg(arg(0), arg(1), arg(2), arg(3), arg(4));
+    case SceneError::BadCurve:
+        return tr("%1: key %4 of object %2's track %3 has an ease that is no curve: that is four numbers, [x1, y1, x2, y2], with x1 and x2 from 0 to 1.")
+            .arg(arg(0), arg(1), arg(2), arg(3));
     case SceneError::UnsortedKeys:
         return tr("%1: key %4 of object %2's track %3 is not after the key before it; keys go one per frame, in order.")
             .arg(arg(0), arg(1), arg(2), arg(3));

@@ -185,6 +185,24 @@ private slots:
         QCOMPARE(faultIn(report, "jerks")["worst"].toInt(), 24);
     }
 
+    // Curves that come to rest are stops as smooth is, those that don't aren't,
+    // and one that goes too far is seen where it is.
+    void curvesAreFollowed() {
+        const auto keyed = [](const QString &first, const QString &second, const QString &height = "0.5") {
+            return reportOf(cube("B", "0, 0.5, 0") + QString(", {'op': 'key', 'object': 'B', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 0.5, 0], 'ease': %1},"
+                            " {'frame': 24, 'value': [2, %3, 0], 'ease': %2}, {'frame': 48, 'value': [4, 0.5, 0]}]}").arg(first, second, height));
+        };
+        QCOMPARE(kindsIn(keyed("[0.42, 0, 0.58, 1]", "[0.42, 0, 0.58, 1]")), QStringList{"jerks:stops"});
+        QCOMPARE(kindsIn(keyed("[0.42, 0, 0.7, 0.7]", "[0.3, 0.3, 0.58, 1]")), QStringList());
+        // Down from a height, a tenth of it past the floor.
+        const auto fall = [](const QString &ease) {
+            return kindsIn(reportOf(cube("B", "0, 2.5, 0") + QString(", {'op': 'key', 'object': 'B', 'channel': 'position', 'keys': [{'frame': 1, 'value': [0, 2.5, 0], 'ease': %1},"
+                                    " {'frame': 30, 'value': [0, 0.5, 0]}]}").arg(ease)));
+        };
+        QVERIFY(fall("[0.3, 1.8, 0.6, 1]").join(' ').contains("into"));
+        QVERIFY(!fall("[0.3, 0, 0.6, 1]").join(' ').contains("into"));
+    }
+
     void tremblingIsTold() {
         QStringList list;
         for (int frame = 1; frame <= 48; ++frame)

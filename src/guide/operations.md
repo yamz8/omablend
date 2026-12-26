@@ -193,7 +193,7 @@ positions in scene units, Y up; angles in degrees):
 - `unkey`: removes keys, of one `channel` or at some frames; `clearAnimation`:
   all of them, keeping one frame's pose.
 - `scene`: the render's size and background, `exposure`, `view` and
-  `whiteBalance` (see `omablend guide picture`) and `shutter` (see the same; none can be
+  `whiteBalance` (see `omablend guide picture`), `shutter` and `halo` (see the same; none can be
   keyed), the `camera` renders come from, the frame range, and the whole `environment`.
 
 Values go in exactly as given. A channel that has keys needs `"frame": n`,

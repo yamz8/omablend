@@ -140,6 +140,7 @@ private slots:
         QVERIFY(halves(QColor(255, 255, 255, 128), QColor(255, 255, 255, 128)).save(path("soft.png")));
         QVERIFY(halves(Qt::red, Qt::blue).save(path("red.png")));
         QVERIFY(halves(Qt::black, QColor(0, 255, 0)).save(path("glow.png")));
+        QVERIFY(halves(Qt::black, QColor(0, 255, 0), 256).save(path("fine.png")));
     }
 
     // In the file as it was given, and no more than was given.
@@ -413,6 +414,29 @@ private slots:
         QCOMPARE(opacity.at({0.8f, 0.5f}), 1.0f);
     }
 
+    // One picture for the colour and the glow: the glow has the picture's own
+    // colours, not those of the colour it is tinted with.
+    void aGlowThatIsTheColoursPictureStays_data() { everyFormatTakesThemAndBringsThemBack_data(); }
+    void aGlowThatIsTheColoursPictureStays() {
+        QFETCH(QString, format);
+        for (const char *color : {"#00ff00", "#000000", "#ffffff"}) {
+            Backend backend;
+            make(&backend, "'image': 'red.png', 'emission': 'red.png'", {}, QString("'emission': 0.5, 'color': '%1'").arg(color));
+            const QString folder = path("same-" + format + QString(color).mid(1));
+            QVERIFY(QDir().mkpath(folder));
+            const QString scene = folder + "/scene.omablend", file = folder + "/model." + format;
+            QVERIFY(backend.saveAs(scene));
+            QVERIFY(run({"export", scene, file}) && run({"import", file, folder + "/back.omablend"}));
+            Backend back;
+            QVERIFY(back.open(folder + "/back.omablend"));
+            const SceneObject &object = back.objects().first();
+            QVERIFY(std::abs(object.material.emission - 0.5f) < 1e-3f);
+            // Of white they are the same with it and without.
+            QCOMPARE(object.material.texture.emission.isEmpty(), QString(color) == "#ffffff");
+            QCOMPARE(object.color.name(), QString(color));
+        }
+    }
+
     // glTF's packed picture: occlusion in red, roughness in green, metal in blue,
     // as large as the largest of them.
     void glTFHasThemInOne() {
@@ -451,6 +475,8 @@ private slots:
         const auto drawn = [&](const QString &name, const QString &texture, const QString &fields, const QStringList &how = {}) {
             Backend backend;
             [&] { make(&backend, texture, {}, fields); }();
+            if (name.endsWith("dark"))
+                apply(backend, "[{'op': 'scene', 'halo': true, 'environment': {'kind': 'studio', 'strength': 0}}]");
             const QString scene = path(name + ".omablend"), image = path(name + ".png.png");
             QByteArray said;
             if (!backend.saveAs(scene) || !run(QStringList{"render", scene, image, "--size", "128x128"} + how, &said))
@@ -476,6 +502,15 @@ private slots:
             const QImage halo = drawn("q-halo", texture, "'emission': 4, 'color': '#ffffff'"), none = drawn("q-none", texture, "'emission': 0, 'color': '#ffffff'");
             const float beside = mean(halo, 0.45, 0.4, 0.48, 0.6)[1] - mean(none, 0.45, 0.4, 0.48, 0.6)[1], far = mean(halo, 0.03, 0.4, 0.06, 0.6)[1] - mean(none, 0.03, 0.4, 0.06, 0.6)[1];
             QVERIFY2(beside > 0.05 && beside > 5 * std::abs(far), qPrintable(QString("%1 %2 %3").arg(texture).arg(beside).arg(far)));
+            // And the same in a traced render that is asked for one: in the dark, as
+            // the two light a surface unlike, and with a picture as fine as the
+            // render, as they blend the pixels of a coarse one unlike.
+            if (!PathTrace::available())
+                continue;
+            const QString dark = "'emission': 4, 'color': '#ffffff'", fine = QString(texture).replace("glow.png", "fine.png");
+            const float quick = mean(drawn("q-dark", fine, dark), 0.45, 0.4, 0.48, 0.6)[1],
+                        traced = mean(drawn("t-dark", fine, dark, {"--traced", "--samples", "64"}), 0.45, 0.4, 0.48, 0.6)[1];
+            QVERIFY2(quick > 0.05f && std::abs(traced - quick) < 0.3f * quick, qPrintable(QString("%1 traced %2 drawn %3").arg(texture).arg(traced).arg(quick)));
         }
         const QImage lamp = drawn("q-lamp", "'normal': 'missing.png'", "'emission': 4, 'color': '#ffffff', 'scale': [1, 1, 1]");
         QVERIFY(mean(lamp, 0.2, 0.45, 0.23, 0.55)[1] > mean(lamp, 0.01, 0.01, 0.04, 0.04)[1] + 0.05);

@@ -87,8 +87,11 @@ struct LiveAnswer {
     QByteArray scene; // What "scene" answers with, which the reply has only as "".
 };
 // slow, if given, is called once when no answer has come in slowMilliseconds.
+// givenUp, if given, is asked every so often: once it is true the asker goes,
+// and a window that hadn't got to it yet drops the request.
 LiveAnswer askWindow(const QString &scenePath, const QJsonObject &request, int waitMilliseconds = 10000,
-                     const std::function<void()> &slow = {}, int slowMilliseconds = 2000);
+                     const std::function<void()> &slow = {}, int slowMilliseconds = 2000,
+                     const std::function<bool()> &givenUp = {});
 // What holds the scene in the window that has it open, as its state's
 // "busyWith": empty when nothing does, or when no window answers.
 QString windowBusyWith(const QString &scenePath);

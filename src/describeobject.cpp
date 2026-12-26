@@ -288,15 +288,15 @@ QJsonArray tracksJson(const QVector<Track> &tracks) {
     for (const Track &track : tracks) {
         // How it goes between the keys, each ease once; the last key's is about
         // nothing, unless there is no other.
-        QStringList eases;
+        QJsonArray eases;
         for (qsizetype i = 0; i < std::max(qsizetype(1), track.keys.size() - 1); ++i)
-            if (const QString ease = easeName(track.keys[i].ease); !eases.contains(ease))
+            if (const QJsonValue ease = easeToJson(track.keys[i].ease); !eases.contains(ease))
                 eases << ease;
         list << QJsonObject{{"channel", keyedName(track.of())},
                             {"keys", int(track.keys.size())},
                             {"first", track.keys.first().frame},
                             {"last", track.keys.last().frame},
-                            {"eases", QJsonArray::fromStringList(eases)}};
+                            {"eases", eases}};
     }
     return list;
 }

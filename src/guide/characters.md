@@ -101,4 +101,4 @@ This is a whole character, a body on two legs that walks a cycle of 24 frames:
   motion it makes, and bring them back in as keys. A skin that keeps its volume
   does so only in programs that know how: glTF has no word for it, and Blender
   must be told (`omablend guide export`). OBJ and STL have it as it is at
-  rest. Motion blur doesn't blur a bend, only whole objects.
+  rest. Motion blur blurs a bend in plain renders; traced, only whole objects.

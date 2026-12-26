@@ -27,6 +27,9 @@ Q3D.Node {
     property real nearWeight: 0.4
     property real midWeight: 0.5
     property real farWeight: 0.5
+    // How many times as finely as the finished picture this is drawn, for a
+    // part of it: the halo is as wide there as it is in the whole.
+    property real times: 1
 
     // The blurred emission at one size, in half floats.
     component GlowBuffer: Q3D.Buffer {
@@ -73,14 +76,15 @@ Q3D.Node {
         property real nearWeight: glow.nearWeight
         property real midWeight: glow.midWeight
         property real farWeight: glow.farWeight
+        property real times: glow.times
 
-        GlowBuffer { id: half; name: "half"; sizeMultiplier: 0.5 }
-        GlowBuffer { id: nearAcross; name: "nearAcross"; sizeMultiplier: 0.5 }
-        GlowBuffer { id: near; name: "near"; sizeMultiplier: 0.5 }
-        GlowBuffer { id: midAcross; name: "midAcross"; sizeMultiplier: 0.25 }
-        GlowBuffer { id: mid; name: "mid"; sizeMultiplier: 0.25 }
-        GlowBuffer { id: farAcross; name: "farAcross"; sizeMultiplier: 0.125 }
-        GlowBuffer { id: far; name: "far"; sizeMultiplier: 0.125 }
+        GlowBuffer { id: half; name: "half"; sizeMultiplier: 0.5 / glow.times }
+        GlowBuffer { id: nearAcross; name: "nearAcross"; sizeMultiplier: 0.5 / glow.times }
+        GlowBuffer { id: near; name: "near"; sizeMultiplier: 0.5 / glow.times }
+        GlowBuffer { id: midAcross; name: "midAcross"; sizeMultiplier: 0.25 / glow.times }
+        GlowBuffer { id: mid; name: "mid"; sizeMultiplier: 0.25 / glow.times }
+        GlowBuffer { id: farAcross; name: "farAcross"; sizeMultiplier: 0.125 / glow.times }
+        GlowBuffer { id: far; name: "far"; sizeMultiplier: 0.125 / glow.times }
 
         Q3D.Shader { id: downsampleShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowdownsample.frag" }
         Q3D.Shader { id: blurShader; stage: Q3D.Shader.Fragment; shader: "qrc:/glowblur.frag" }

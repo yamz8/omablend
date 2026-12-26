@@ -1525,7 +1525,7 @@ private slots:
                         const float most = channel == Channel::Rotation ? 400.0f : 9.0f;
                         const QVector3D value = channel == Channel::Scale ? QVector3D(among(0.2f, 3), among(0.2f, 3), among(0.2f, 3))
                                                                           : QVector3D(among(-most, most), among(-most, most), among(-most, most));
-                        QVERIFY(setKey(&objects.last().tracks, channel, random.bounded(1, 13), value, Ease(random.bounded(3))));
+                        QVERIFY(setKey(&objects.last().tracks, channel, random.bounded(1, 13), value, Ease::Kind(random.bounded(3))));
                     }
         }
         objects = numbered(objects);

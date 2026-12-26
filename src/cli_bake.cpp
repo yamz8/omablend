@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <memory>
 #include <vector>
 
+#include "animation.h"
 #include "backend.h"
 #include "bake.h"
 #include "editsave.h"
@@ -27,8 +29,10 @@
 #include "modelling.h"
 #include "modifiers.h"
 #include "pathtrace.h"
+#include "scenelock.h"
 #include "sceneops.h"
 #include "texture.h"
+#include "variants.h"
 
 // omablend bake: see agentcommands.h for the contract, and bake.h for how it is
 // done.
@@ -63,19 +67,21 @@ public:
         if (!m_kept)
             undo();
     }
-    // The first set of names that is free, or with `replace` the plain ones.
-    static QHash<Map, QString> names(const QDir &folder, const QString &base, const QVector<Map> &maps, bool replace) {
+    // The first set of names that is free, or with `replace` the plain ones,
+    // unless one of them is among those kept, as others wear them.
+    static QHash<Map, QString> names(const QDir &folder, const QString &base, const QVector<Map> &maps, bool replace, const QSet<QString> &kept) {
         QHash<Map, QString> names;
         for (int n = 1;; ++n) {
             names.clear();
-            bool free = true;
+            bool free = true, others = false;
             for (Map map : maps) {
                 const QString path = folder.absoluteFilePath(n == 1 ? QString("%1-%2.png").arg(base, Bake::mapName(map))
                                                                     : QString("%1-%2-%3.png").arg(base).arg(n).arg(Bake::mapName(map)));
                 free = free && !QFileInfo::exists(path) && !QFileInfo(path).isSymLink();
+                others = others || kept.contains(QFileInfo(path).canonicalFilePath());
                 names.insert(map, path);
             }
-            if (free || replace)
+            if (free || (replace && !others))
                 return names;
         }
     }
@@ -124,18 +130,22 @@ public:
         for (const auto &[path, before] : m_written)
             if (!before.isEmpty())
                 QFile::remove(before);
+        removeFolders(); // Nothing went into them when every map is a number.
     }
 
 private:
+    // Only those made here, and only if nothing has come into them.
+    void removeFolders() {
+        for (const QString &folder : std::as_const(m_folders))
+            QDir().rmdir(folder);
+    }
     void undo() {
         for (const auto &[path, before] : m_written) {
             QFile::remove(path);
             if (!before.isEmpty())
                 QFile::rename(before, path);
         }
-        // Only those made here, and only if nothing else has come into them.
-        for (const QString &folder : std::as_const(m_folders))
-            QDir().rmdir(folder);
+        removeFolders();
     }
     std::vector<std::pair<QString, QString>> m_written; // Each with where what was there is meanwhile.
     QStringList m_folders;
@@ -311,6 +321,18 @@ int bakeCommand(const QStringList &arguments) {
                 sources << row;
         }
     }
+    // Who shares with each. Those that share its mesh and its material are laid
+    // out and dressed with it. One that shares only the mesh would have what it
+    // wears laid another way, and one that shares only the material would wear
+    // pictures laid for another shape: from those it is unlinked.
+    struct Sharers {
+        QStringList both, mesh, material;
+        QString unlinks(bool anew) const {
+            const bool ownMesh = anew && !mesh.isEmpty(), ownMaterial = !material.isEmpty();
+            return !ownMesh && !ownMaterial ? QString() : (ownMesh && ownMaterial) || !both.isEmpty() ? QString("both") : ownMesh ? QString("mesh") : QString("material");
+        }
+    };
+    QVector<Sharers> sharers;
     QStringList targetNames, sourceNames, warnings;
     QVector<int> ids;
     for (int row : std::as_const(targets)) {
@@ -320,8 +342,14 @@ int bakeCommand(const QStringList &arguments) {
             if (other < row && job.scene[other].meshId == job.scene[row].meshId && !job.scene[row].meshId.isEmpty())
                 return failWith(QString("%1 and %2 share one mesh, so they can't have places of their own in the pictures: bake one of them, which the other then wears too, or unlink them first.")
                                     .arg(quoted(job.scene[other].name), quoted(job.scene[row].name)));
-        if (const int users = backend.meshUsers(job.scene[row].id); users > 1)
-            warnings << QString("%1 shares its mesh with %2 other object%3, which are laid out and dressed as it is.").arg(quoted(job.scene[row].name)).arg(users - 1).arg(users > 2 ? "s" : "");
+        Sharers with;
+        for (int other = 0; other < job.scene.size(); ++other) {
+            const SceneObject &one = job.scene[other];
+            const bool mesh = one.meshId == job.scene[row].meshId && !one.meshId.isEmpty(), material = one.materialId == job.scene[row].materialId && !one.materialId.isEmpty();
+            if (!targets.contains(other) && (mesh || material))
+                (mesh && material ? with.both : mesh ? with.mesh : with.material) << quoted(one.name);
+        }
+        sharers << with;
     }
     if (!job.fromOthers)
         sources = targets;
@@ -355,6 +383,14 @@ int bakeCommand(const QStringList &arguments) {
     const bool look = wants(Map::Look), whole = look || (wants(Map::Color) && wants(Map::Roughness) && wants(Map::Metallic));
     // Light by itself is only a file: the object stays as it is.
     const bool worn = std::any_of(job.maps.cbegin(), job.maps.cend(), [](Map map) { return map != Map::Light; });
+    for (int row : std::as_const(targets))
+        for (const Track &track : job.scene[row].tracks) {
+            const Channel channel = track.of().channel;
+            if ((channel == Channel::Color && (look || wants(Map::Color))) || (channel == Channel::Metallic && (look || wants(Map::Metallic)))
+                || (channel == Channel::Roughness && (look || wants(Map::Roughness))) || (channel == Channel::Emission && (look || wants(Map::Emission))))
+                return failWith(QString("%1 has keys on %2, and a picture is the same in every frame: take the keys away with the unkey operation first, or leave that map out with --maps.")
+                                    .arg(quoted(job.scene[row].name), keyedName(track.of())));
+        }
 
     // Laid out on a copy of the scene, by the operations that then change the
     // real one, so that what they do is known before the long work begins.
@@ -395,6 +431,9 @@ int bakeCommand(const QStringList &arguments) {
         tried.keepNoHistory();
         tried.startFrom(backend);
         tried.setCurrentFrame(backend.currentFrame());
+        for (int i = 0; worn && i < targets.size(); ++i)
+            if (const QString share = sharers[i].unlinks(anew); !share.isEmpty())
+                ops << QJsonObject{{"op", "unlink"}, {"object", referenceTo(job.scene[targets[i]], targets[i])}, {"share", share}};
         for (int i = 0; i < targets.size(); ++i) {
             const SceneObject &object = job.scene[targets[i]];
             if (const int last = lastToBake(object); done.contains(i) && last >= 0)
@@ -447,6 +486,16 @@ int bakeCommand(const QStringList &arguments) {
             return failWith(QString("%1 can't be laid out flat without overlapping.").arg(inWords(targetNames)));
     }
     job.onto = shownNow();
+    for (int i = 0; worn && i < targets.size(); ++i) {
+        const auto few = [](const QStringList &all) { return all.size() > 5 ? all.mid(0, 5).join(", ") + " and others" : inWords(all); };
+        const Sharers &with = sharers[i];
+        if (const QString share = with.unlinks(anew); !share.isEmpty())
+            warnings << QString("%1 no longer shares its %2 with %3, which the pictures would have changed.")
+                            .arg(quoted(targetNames[i]), share == "both" ? "mesh and material" : share,
+                                 few(with.both + (share == "material" ? QStringList() : with.mesh) + (share == "mesh" ? QStringList() : with.material)));
+        else if (!with.both.isEmpty())
+            warnings << QString("%1 shares its mesh and material with %2, so the pictures are worn there too.").arg(quoted(targetNames[i]), few(with.both));
+    }
     for (int i : std::as_const(done))
         if (lastToBake(job.scene[targets[i]]) >= 0)
             warnings << QString("The modifiers of %1 are applied, as what they make needs coordinates of its own.").arg(quoted(targetNames[i]));
@@ -617,14 +666,44 @@ int bakeCommand(const QStringList &arguments) {
             warnings << "The grain isn't cleaned, as this Omablend was built without Open Image Denoise: give more --samples.";
     }
 
-    const QHash<Map, QString> names = Files::names(folder, base, job.maps, parser.isSet("replace"));
+    // Pictures that something else wears aren't written over: another object
+    // of the scene, or, as they all keep theirs in one folder, the scene a
+    // variant is of or another variant of it.
+    QSet<QString> kept;
+    if (parser.isSet("replace")) {
+        const auto keep = [&](const SceneObject &object) {
+            forEachTexture(object, [&](const SceneTexture &texture) {
+                for (const TexturePicture &picture : texturePictures())
+                    if (const QString path = QFileInfo(texture.*picture.path).canonicalFilePath(); !path.isEmpty())
+                        kept << path;
+            });
+        };
+        for (int i = 0; i < job.scene.size(); ++i)
+            if (!targets.contains(i) && std::none_of(targets.cbegin(), targets.cend(), [&](int row) { return job.scene[i].materialId == job.scene[row].materialId && !job.scene[i].materialId.isEmpty(); }))
+                keep(job.scene[i]);
+        const QString of = sceneOfVariant(positional[0]), whole = of.isEmpty() ? positional[0] : of;
+        QStringList files{whole};
+        for (const Variant &variant : variantsOf(whole))
+            files << variant.path;
+        for (const QString &path : std::as_const(files))
+            if (Backend other; !sameSceneFile(path, positional[0]) && QFileInfo::exists(path) && other.open(path))
+                for (const SceneObject &object : other.storedObjects())
+                    keep(object);
+    }
+    const QHash<Map, QString> names = Files::names(folder, base, job.maps, parser.isSet("replace"), kept);
+    if (!kept.isEmpty() && names != Files::names(folder, base, job.maps, true, {}))
+        warnings << "The pictures of that name are worn by something else too, so they are left and the new ones are numbered.";
     EditJob edit;
+    // What took minutes isn't thrown away because the person is in a dialog.
+    edit.waitMilliseconds = 600000, edit.givenUp = [] { return toldToStop.load(); };
     edit.path = positional[0], edit.out = parser.value("out"), edit.inWindow = inWindow;
     QJsonObject saved, extra;
     Files files;
     if (!dry) {
         if (!files.write(folder, names, baked.pictures, &error))
             return failWith(error);
+        if (toldToStop)
+            return failWith("Stopped; nothing was changed.");
         // Light alone changes nothing in the scene, unless it is to be saved elsewhere.
         if (const QJsonArray batch = wearing(baked.pictures, names); (!batch.isEmpty() || !edit.out.isEmpty()) && !editAndSave(backend, edit, batch, &saved, &error, &extra))
             return failWith(error + " Nothing was changed, and no picture is left.", extra);

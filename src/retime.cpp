@@ -147,7 +147,7 @@ bool TrackRetimer::hold(QVector<Placed> *staying, QVector<Placed> *moving) {
         return false;
     const QVector3D value = valueWas(from);
     if (before.ease != Ease::Linear) {
-        // A part of a curve is none of the eases, so it is kept frame by frame.
+        // A part of an ease is seldom an ease itself, so it is kept frame by frame.
         staying->last().key.ease = Ease::Linear;
         for (int frame = before.frame + 1; frame < from; ++frame)
             *staying << Placed{Key{frame, valueWas(frame), Ease::Linear}, frame};

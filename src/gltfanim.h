@@ -18,7 +18,7 @@
 // own tracks or carried by a moving ancestor, gets a translation, a rotation
 // and a scale sampler with one key per frame from timing.first to
 // timing.last, times in seconds from 0, LINEAR in between. Baking every frame
-// keeps Smooth and Constant eases as they look (to a frame) and keeps a
+// keeps every ease as it looks (to a frame) and keeps a
 // 720° turn two turns, which keys only at the scene's own keys would lose
 // to the quaternion's shorter way round.
 //

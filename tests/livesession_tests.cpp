@@ -620,6 +620,25 @@ private slots:
         QCOMPARE(open.backend.storedObjects()[0].position, QVector3D(5, 0, 0));
     }
 
+    // A copy of a scene with a drag open, of one that has keys and is held
+    // apart, has it where it is seen, and so has what is taken back from it.
+    void aCopyHasTheDragInIt() {
+        Backend scene;
+        const int a = scene.add("cube");
+        const int b = scene.add("cube");
+        QVERIFY(scene.setKeyAt(a, "position", 1, {0, 0, 0}) && scene.setKeyAt(a, "position", 20, {0, 0, 0}));
+        scene.previewTransform(a, {2, 0, 0}, {}, {1, 1, 1});
+        Backend copy;
+        copy.startFrom(scene);
+        copy.setColors({b}, QColor("#ff0000"));
+        scene.takeFrom(copy, 1);
+        QCOMPARE(scene.objects()[0].position, QVector3D(2, 0, 0));
+        QCOMPARE(scene.objects()[1].color, QColor("#ff0000"));
+        scene.undo();
+        QCOMPARE(scene.objects()[0].position, QVector3D(2, 0, 0));
+        QVERIFY(scene.objects()[1].color != QColor("#ff0000"));
+    }
+
     // What holds the scene is said, by the session and to whoever waits, and
     // an edit given up on is never made after all.
     void whatHoldsTheSceneIsSaid() {

@@ -1280,7 +1280,8 @@ const Surface &Reader::surface(int index) {
 
         // With an image of its own that says where it glows, the factor alone
         // would light up the whole model. One that glows with its colour's
-        // image is as a glowing object with a texture is here.
+        // image, in the colour that tints it, is as a glowing object with a
+        // texture is here.
         const QJsonObject glowImage = entry.value("emissiveTexture").toObject(), colorImage = pbr.value("baseColorTexture").toObject();
         const bool sameImage = glowImage == colorImage;
         Vector glow{0, 0, 0};
@@ -1290,7 +1291,7 @@ const Surface &Reader::surface(int index) {
                                     .value("emissiveStrength").toDouble(1);
         for (double &g : glow)
             g = std::clamp(g * strength, 0.0, double(SurfaceMaterial::maxEmission));
-        const bool ownGlow = entry.contains("emissiveTexture") && !sameImage;
+        const bool ownGlow = entry.contains("emissiveTexture") && !(sameImage && isGlowOf(glow, color));
         if (!ownGlow)
             takeGlow(glow, &color, &out.material);
         out.color = colorOf(color, opacity);

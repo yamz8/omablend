@@ -58,7 +58,8 @@ with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
 times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
 exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
-and `"shutter"` in that when the scene has motion blur.
+and `"shutter"` in that when the scene has motion blur; a plain render has
+`"motionBlur": {"shutter", "moments", "pixels"}` for a frame that is blurred.
 
 The quick render's metal mirrors only what is all around the scene, the
 studio or its sky, and none of the objects near it. So beside a bright floor

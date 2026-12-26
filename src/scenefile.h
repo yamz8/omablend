@@ -99,13 +99,15 @@
 //   "render": {"width": 1280, "height": 720, "background": "#202020",
 //              "transparent": true,
 //              "exposure": 1, "view": "filmic", "whiteBalance": 3200,
-//              "shutter": 0.5, "studioKey": "auto"}
+//              "shutter": 0.5, "studioKey": "auto", "halo": true}
 //
 // "exposure", "view" and "whiteBalance" are how the light becomes a picture
-// (see pictureview.h), "shutter" how much of a frame, 0 to 1, a traced render
-// smears what moves over (see pathmotion.h), and "studioKey" whether the
-// studio's key light shines (see environment.h). A file that leaves them out is drawn as it always
-// was; a new scene is made with "filmic" and "auto", so its file says so.
+// (see pictureview.h), "shutter" how much of a frame, 0 to 1, a render smears
+// what moves over (see pathmotion.h and shuttermoments.h), "studioKey" whether
+// the studio's key light shines (see environment.h), and "halo" whether what
+// glows has a halo round it, plain and traced (see halo.h). A file that leaves
+// them out is drawn as it always was; a new scene is made with "filmic", "auto"
+// and a halo, so its file says so.
 //
 // These needed no new version either: a file without them opens as before,
 // and an older Omablend refuses a light or a camera as a kind it doesn't
@@ -180,8 +182,9 @@
 // height 0.001 to 100000, focus 0.05 to 10000, blur 0 to 10, visible 0 or 1
 // (true and false are read too); rotation is degrees as keyed, never
 // wrapped. A key's "ease" ("constant", "linear", "smooth", "through", "easeIn",
-// "easeOut", "overshoot" or "bounce", see animation.h) is how the value goes on
-// to the next key, smooth when left out. A key's frame is a
+// "easeOut", "overshoot", "bounce", "anticipate", "anticipateOvershoot" or
+// "elastic", or a curve of its own as four numbers, [x1, y1, x2, y2], see
+// animation.h) is how the value goes on to the next key, smooth when left out. A key's frame is a
 // whole number from 0 to 100000 and may lie outside the scene's range.
 // Keys, like the rest pose, are where things are in the scene, not relative
 // to a parent. An unknown channel or ease, a channel the object can't have,

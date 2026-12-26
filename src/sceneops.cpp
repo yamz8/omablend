@@ -619,6 +619,16 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
                 done.insert(int(c));
                 backend.setKeyAt(id, channelName(c), frame, channelValue(ownPose(object, frame), c));
             }
+            for (auto it = op.begin(); op.contains("ease") && it != op.end(); ++it) {
+                const SceneObject object = run.object(id);
+                if (!channelFields().contains(it.key()) || (it.key() == "height" && !object.isCamera()))
+                    continue;
+                const Channel c = channelFields().value(it.key());
+                if (const Track *track = trackFor(object.tracks, c))
+                    for (const Key &key : track->keys)
+                        if (key.frame == frame)
+                            backend.setKeyAt(id, channelName(c), frame, key.value, op.value("ease"));
+            }
         }
     }
 
@@ -719,6 +729,8 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         if (addModifier(run, id, modifier.toObject(), error) < 0)
             return false;
     reportTroubles(run, {id}, outcome);
+    if (op.contains("texture"))
+        reportMissingImages(run, {id}, outcome);
     return resting.isEmpty() || applySet(run, {id}, resting, error);
 }
 
@@ -750,7 +762,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
             backend.setRestValue(copy, "position", object.position + shift);
             if (const Track *track = trackFor(object.tracks, Channel::Position))
                 for (const Key &key : track->keys)
-                    backend.setKeyAt(copy, "position", key.frame, key.value + shift, easeName(key.ease));
+                    backend.setKeyAt(copy, "position", key.frame, key.value + shift, easeToJson(key.ease));
             if (op.contains("name")) {
                 const QString name = op.value("name").toString().trimmed();
                 backend.rename(copy, numberedOn(name, i));
@@ -927,6 +939,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             return false;
         if (op.contains("parent"))
             reportLostAims(run, outcome);
+        if (op.contains("texture"))
+            reportMissingImages(run, ids, outcome);
         return true;
     }
     const CurveWatch watch(run, ids, outcome);
