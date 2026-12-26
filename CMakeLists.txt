@@ -403,6 +403,12 @@ target_link_libraries(dof_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME dof_tests COMMAND dof_tests)
 set_tests_properties(dof_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Motion blur in the plain render, and the halo in the traced one.
+add_executable(shutter_tests tests/shutter_tests.cpp src/resources.qrc)
+target_link_libraries(shutter_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME shutter_tests COMMAND shutter_tests)
+set_tests_properties(shutter_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 # Two versions of a scene brought together, and the variants that need it.
 add_executable(variants_tests tests/variants_tests.cpp)
 target_link_libraries(variants_tests PRIVATE omablend_core Qt6::Test)

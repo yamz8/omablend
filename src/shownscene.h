@@ -2,6 +2,8 @@
 
 #include <QVector>
 
+#include <functional>
+
 #include "animation.h"
 #include "backend.h"
 #include "gltfanim.h"
@@ -43,6 +45,15 @@ QVector<bool> animatedRows(const QVector<SceneObject> &objects);
 // where the frame has it. One that is there only to cut or join another is
 // hidden too, and `outlined` if it would be seen otherwise (see cuts.h).
 QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame);
+// The same for a moment while the shutter is open around a frame (see
+// shuttermoments.h): poses is given what everything shows at the moment and
+// puts what is to be held of it, before anything is made from it, and the
+// camera is the one looked through at the frame.
+struct HeldPoses {
+    std::function<void(QVector<Pose> *)> poses;
+    double frame = 0;
+};
+QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double moment, const HeldPoses &held);
 
 // The row of the camera a cut has the scene look through at the frame, or -1
 // when there is none yet: the one with the latest Active key at or before it,

@@ -25,7 +25,8 @@
 // and only the camera that is looked through then, wherever a cut falls.
 //
 // Only places move, and a camera's lens. Colours, materials, the strength of
-// a light and the shape of a mesh are those of the frame.
+// a light and the shape of a mesh are those of the frame. A plain render goes further and
+// has shapes change meanwhile too: see shuttermoments.h.
 namespace PathTrace {
 
 // Writes into a copy of the scene as shown at the frame, and into the eye on

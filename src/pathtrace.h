@@ -47,6 +47,8 @@ struct Settings {
     QColor background = "#404040";
     // How the light is made into the picture; the passes keep the light.
     PictureView view;
+    // The halo round what glows (see halo.h), which the passes leave out.
+    bool halo = false;
     // Finds the exposure itself, whatever the view's, and says it in Result.
     bool autoExposure = false;
     bool transparent = false;

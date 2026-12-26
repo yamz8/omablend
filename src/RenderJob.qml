@@ -12,6 +12,10 @@ Item {
     // Out from F12 until the render is saved, dropped or has failed.
     readonly property bool busy: loader.active
 
+    // What is drawn: the backend, or a copy of it that can go through the
+    // moments of motion blur without the window showing them.
+    property var scene: backend
+
     clip: true
 
     // Whether it started: the backend says why not in `error` (no camera,
@@ -19,6 +23,7 @@ Item {
     function start(gpu) {
         if (busy || !backend.startRender(gpu))
             return false
+        scene = backend.renderScene()
         loader.active = true
         return true
     }
@@ -27,10 +32,15 @@ Item {
         lens.cancel()
         loader.active = false
         frames.count = 0
+        if (scene !== backend) {
+            scene = backend
+            backend.endRenderScene()
+        }
     }
 
-    // A camera with a blur is drawn through its lens, a frame for each
-    // point on it, and the average handed over instead (see lensrender.h).
+    // A camera with a blur is drawn through its lens, a frame for each point on
+    // it, and what moves while the shutter is open a frame for each moment, and
+    // what they come to handed over instead (see lensrender.h).
     LensRender {
         id: lens
         onFinished: image => backend.chooseSaveRender(image)
@@ -43,7 +53,7 @@ Item {
         // The scene's own pixels: one pixel of the view to one of the image.
         width: backend.renderWidth / Screen.devicePixelRatio
         height: backend.renderHeight / Screen.devicePixelRatio
-        sourceComponent: RenderScene { objects: backend }
+        sourceComponent: RenderScene { objects: job.scene }
         onLoaded: frames.count = 0
     }
 
@@ -62,7 +72,7 @@ Item {
             const scale = Screen.devicePixelRatio
             const size = Qt.size(backend.renderWidth / scale, backend.renderHeight / scale)
             const view = loader.item as Item
-            if (view && lens.start(view, backend, size, backend.renderHeight))
+            if (view && lens.start(view, job.scene, size, backend.renderHeight))
                 return
             if (!view || !view.grabToImage(result => backend.chooseSaveRender(result.image), size))
                 backend.chooseSaveRender(undefined)

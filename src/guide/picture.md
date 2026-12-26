@@ -135,25 +135,39 @@ a focus pull: `{"op": "key", "object": "Camera", "channel": "focus", "keys":
 
 ## Motion blur
 
-`{"op": "scene", "shutter": 0.5}` has a traced render smear what moves, as a
-camera does. `shutter` is the share of a frame it is open, 0 (the default, no
-blur) to 1, half of it before the frame and half after; 0.5 is what film uses.
-Set it for a scene with animation that is to be rendered with `--traced`:
+`{"op": "scene", "shutter": 0.5}` has renders smear what moves, as a camera
+does. `shutter` is the share of a frame it is open, 0 (the default, no blur) to
+1, half of it before the frame and half after; 0.5 is what film uses. `render
+--shutter 0` leaves it out of one render, and `--shutter 0.5` tries it.
 
 - Things that move, turn, change size, go with a parent, a formula or a path are
   all blurred along the way they really go, a wheel round its arc. So are lamps
   and what glows, with their light, and a camera that moves, turns, zooms or
-  changes focus, together with its depth of field.
+  changes focus, together with its depth of field, and particles.
 - What jumps isn't smeared: at `constant` keys, `visible` keys and cuts between
   cameras the frame has only what is there from that frame on.
-- Colours, materials, a light's strength, and shapes that change (a Boolean
-  whose cutter moves, a recipe with a formula) are those of the frame itself.
-  An image that repeats is stretched with a thing that grows meanwhile.
-- **Only `--traced` shows it.** A plain render draws a still and says so in its
-  `warnings`; the window's traced view shows stills too. `look` never blurs.
-- It takes more samples to be as clean where much is smeared: give `--samples
-  256` or more. With `--passes`, light, albedo and normal are blurred; `depth`,
-  `position` and the ids are those of the frame itself, which the smear reaches
-  beyond.
-- A very bright glowing thing leaves a paler streak than on film, as no path
-  counts for more than a few times white.
+- Colours, materials and a light's strength are those of the frame itself.
+- **Shapes that change** (a skin its bones bend, shape keys, a recipe with
+  `frame` in it, a Boolean whose cutter moves) are blurred in a plain render and
+  **not with `--traced`**, which has them as they are at the frame. A shape that
+  gets other points meanwhile can't be followed: it is held as it is on the
+  frame's side of the change.
+- A plain render draws the frame at 8 to 128 moments, one for each 1.5 pixels
+  that anything goes, and adds up their light; `--json` has the number in
+  `motionBlur`. Each costs a drawing of the scene, and a frame where nothing
+  moves is drawn once. Beyond 192 pixels it says that the smear may show as
+  steps. `look` never blurs, nor does the window's view, traced or not.
+- Traced, it takes more samples to be as clean where much is smeared: give
+  `--samples 256` or more. With `--passes`, light, albedo and normal are blurred;
+  `depth`, `position` and the ids are those of the frame itself, which the smear
+  reaches beyond.
+- A very bright glowing thing leaves a paler streak traced than drawn, as no
+  path counts for more than a few times white.
+
+## The halo round what glows
+
+`{"op": "scene", "halo": true}` lays a soft halo round what has `emission`, in
+plain and traced renders alike; `false` has none in either. New scenes have it
+on. A scene that says nothing, as older files do, has it in plain renders only,
+and `render --traced` says so where something glows. Sparks and other particles
+have none, and `--passes` are without it.

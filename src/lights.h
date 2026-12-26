@@ -6,6 +6,8 @@
 #include <QVector3D>
 #include <QVector>
 
+#include <optional>
+
 #include "environment.h"
 #include "lightpanel.h"
 #include "pictureview.h"
@@ -76,11 +78,18 @@ struct RenderSettings {
     bool transparent = false;
     PictureView view;
     // How long the shutter is open, as a share of a frame, half of it before
-    // the frame and half after: what moves meanwhile is smeared in a traced
-    // render (see pathmotion.h). 0 is a still of each frame, and 0.5 a film
+    // the frame and half after: what moves meanwhile is smeared in a render
+    // (see pathmotion.h and shuttermoments.h). 0 is a still of each frame, and 0.5 a film
     // camera's usual.
     double shutter = 0;
     static constexpr double maxShutter = 1;
+    // The halo round what glows (see EmissionGlow.qml and halo.h). Nothing said
+    // is what a file from before there was a choice has: one in the plain
+    // render and the window, and none in a traced render. Said, it is in both or
+    // in neither.
+    std::optional<bool> halo;
+    bool drawnHalo() const { return halo.value_or(true); }
+    bool tracedHalo() const { return halo.value_or(false); }
     // What lights the scene from all around: kept with the render settings
     // so it is undone, saved and compared with them, though the file has it
     // at its root (see environment.h).
@@ -88,16 +97,18 @@ struct RenderSettings {
 
     bool operator==(const RenderSettings &other) const {
         return width == other.width && height == other.height && background == other.background
-            && transparent == other.transparent && view == other.view && shutter == other.shutter && environment == other.environment;
+            && transparent == other.transparent && view == other.view && shutter == other.shutter && halo == other.halo && environment == other.environment;
     }
     // Those a new scene begins with. A file that leaves a setting out means
     // what it always did, so these are written, not taken for granted: light
     // too bright for white rolls off, as nearly everyone wants of a picture,
-    // and the studio's key light goes off once something else lights the scene.
+    // the studio's key light goes off once something else lights the scene, and
+    // what glows has its halo however it is rendered.
     static RenderSettings forNewScene() {
         RenderSettings fresh;
         fresh.view.filmic = true;
         fresh.environment.key = "auto";
+        fresh.halo = true;
         return fresh;
     }
     bool operator!=(const RenderSettings &other) const { return !(*this == other); }

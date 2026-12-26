@@ -57,6 +57,11 @@ Q3D.View3D {
     property bool lensOn: false
     property real lensFocus: 5
     property vector2d lensShift: Qt.vector2d(0, 0)
+    // Motion blur: LensRender draws the frame at many moments while the shutter
+    // is open, each a share of the picture (see ShutterEffect.qml).
+    property bool shutterOn: false
+    property real shutterShare: 0
+    property bool shutterFirst: true
     // The part of the picture drawn, all of it by default, as shares of it from
     // its top left corner (see pictureregion.h): the view is then that part's
     // own picture.
@@ -101,7 +106,9 @@ Q3D.View3D {
         aoDither: false
         // The material preview's studio image and glow.
         sceneLit: !view.studioKey
-        glow: emissionGlow.effect
+        glow: view.objects && !view.objects.halo ? null : emissionGlow.effect
+        shutterOn: view.shutterOn
+        shutter: ShutterEffect { share: view.shutterShare; first: view.shutterFirst }
         behind: BackdropEffect {
             source: !sceneEnvironment.backdropLaid ? "" : sceneEnvironment.kind === "sky" ? "sky:" + sceneEnvironment.sunHeight : sceneEnvironment.setting.image ?? ""
             strength: sceneEnvironment.strength

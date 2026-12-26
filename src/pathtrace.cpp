@@ -1,4 +1,5 @@
 #include "pathtrace.h"
+#include "halo.h"
 #include "pathsession.h"
 
 #ifndef OMABLEND_EMBREE
@@ -20,7 +21,7 @@ struct Session::Inside {};
 Session::Session(int) {}
 Session::~Session() = default;
 bool Session::setScene(const SceneCopy &, const Stopped &) { return false; }
-void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &) {}
+void Session::look(const Eye &, const QSize &, const QColor &, const PictureView &, bool) {}
 bool Session::add(int, const Stopped &) { return false; }
 int Session::samples() const { return 0; }
 QImage Session::picture(bool, const Stopped &) const { return {}; }
@@ -842,6 +843,10 @@ struct Pixel {
     V3 own;              // Its own colour as it is, for the passes.
     float glow = 0;      // The share of paths that met a glow or the backdrop first.
     double squares = 0;
+    // What the eye sees shine by itself, also through glass, and the share of
+    // that which shines with an image (see halo.h).
+    V3 shining;
+    float pictured = 0;
 };
 
 class Tracer {
@@ -2437,6 +2442,11 @@ private:
                 const float picked = body.grains ? 0 : body.glowDensityAt(hit.triangle, hit.u, hit.v) / hit.grown;
                 add(hit.glow * byChance(density, body.grains ? grainPicked(hit, way, far) : picked * far * far / leaning), seeing);
             }
+            // Sparks and their like have none, here as there: only copies do.
+            if (const Body &shines = m_bodies[size_t(hit.body)]; glows && seeing && (!shines.grains || shines.grains->shape == Grains::Copies)) {
+                pixel->shining += carried * hit.glow;
+                pixel->pictured += shines.image.isSet() ? 1 : 0;
+            }
             Frame frame(hit.normal);
             // A strand's goes along it, as pathfibres.h has it.
             if (hit.fibre > 0)
@@ -2677,6 +2687,9 @@ private:
 struct Light {
     std::vector<V3> light, albedo, normal;
     double noise = 0; // As Result has it.
+    // How much of each pixel is covered, where the halo covers more of it than
+    // what is there does; else empty.
+    std::vector<float> cover;
     Light(const Canvas &canvas, const PictureView &view) {
         const float gain = float(std::exp2(view.exposure));
         const std::vector<Pixel> &pixels = canvas.pixels();
@@ -2694,6 +2707,24 @@ struct Light {
             }
         }
         noise = counted ? noise / counted : 0;
+    }
+    // Lays the halo of what glows over it.
+    void addHalo(const Canvas &canvas, const QSize &size) {
+        const std::vector<Pixel> &pixels = canvas.pixels();
+        const float share = 1.0f / canvas.done();
+        std::vector<QVector4D> shining(pixels.size());
+        for (size_t i = 0; i < pixels.size(); ++i)
+            shining[i] = QVector4D(pixels[i].shining.x, pixels[i].shining.y, pixels[i].shining.z, pixels[i].pictured) * share;
+        const std::vector<QVector4D> halo = Halo::of(size, shining);
+        if (halo.empty())
+            return;
+        cover.resize(pixels.size());
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            float over[3] = {light[i].x, light[i].y, light[i].z};
+            cover[i] = std::min(1.0f, pixels[i].alpha * share);
+            Halo::lay(halo[i], over, &cover[i]);
+            light[i] = {over[0], over[1], over[2]};
+        }
     }
 };
 
@@ -2751,7 +2782,7 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
         for (int x = 0; x < w; ++x, out += 4) {
             const size_t i = size_t(y) * size_t(w) + size_t(x);
             const Pixel &pixel = canvas.pixels()[i];
-            const float alpha = std::min(1.0f, pixel.alpha * share);
+            const float alpha = light.cover.empty() ? std::min(1.0f, pixel.alpha * share) : light.cover[i];
             if (alpha <= 0) {
                 std::copy(clear, clear + 4, out);
             } else {
@@ -2877,6 +2908,8 @@ Result render(const SceneCopy &scene, const Eye &eye, const Settings &settings, 
     if (settings.autoExposure)
         developed.view.exposure = result.bestExposure;
     result.exposure = developed.view.exposure;
+    if (settings.halo)
+        light.addHalo(canvas, settings.size);
     result.image = develop(canvas, light, developed, threads, &result.withoutGlow);
     result.samples = canvas.done();
     result.seconds = timer.elapsed() / 1000.0;
@@ -2916,8 +2949,8 @@ bool Session::setScene(const SceneCopy &scene, const Stopped &stopped) {
     return true;
 }
 
-void Session::look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view) {
-    m->settings.view = view;
+void Session::look(const Eye &eye, const QSize &size, const QColor &background, const PictureView &view, bool halo) {
+    m->settings.view = view, m->settings.halo = halo;
     m->settings.size = size, m->settings.background = background, m->settings.transparent = background.alpha() < 255;
     m->tracer->look(eye, size, background, m->settings.transparent, view);
     m->canvas = Canvas(size);
@@ -2931,6 +2964,8 @@ QImage Session::picture(bool quick, const Stopped &stopped) const {
     m->cleaner.clean(light.light, light.albedo, light.normal, m->settings.size, quick, stopped);
     if (isStopped(stopped))
         return {};
+    if (m->settings.halo)
+        light.addHalo(m->canvas, m->settings.size);
     return develop(m->canvas, light, m->settings, m->settings.threads, nullptr).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
 }
 

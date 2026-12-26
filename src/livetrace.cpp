@@ -80,7 +80,7 @@ struct Progress {
         if (!looking) {
             const auto side = [&](int pixels) { return (pixels + step.smaller - 1) / step.smaller; };
             session.look({view.position, view.rotation, view.fieldOfView, view.parallelHeight, view.blur, view.focus},
-                         {side(view.size.width()), side(view.size.height())}, view.background, view.picture);
+                         {side(view.size.width()), side(view.size.height())}, view.background, view.picture, view.halo);
             looking = true;
         }
         while (session.samples() < step.paths)

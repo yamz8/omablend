@@ -37,6 +37,11 @@ public:
     QImage render(SceneError::Kind *problem, QString *detail);
     QImage render(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem, QString *detail);
 
+    // Of the last render(): how far the farthest went while the shutter was open,
+    // in pixels, and how many moments of it were drawn, 0 for a still.
+    double farthest() const { return m_farthest; }
+    int moments() const { return m_moments; }
+
 private:
     struct Window;
     QImage draw(const QSize &size, const QVariantMap &properties, SceneError::Kind *problem, QString *detail);
@@ -45,4 +50,6 @@ private:
     std::unique_ptr<Window> m_window;
     SceneError::Kind m_problem = SceneError::None;
     QString m_detail;
+    double m_farthest = 0;
+    int m_moments = 0;
 };
