@@ -121,7 +121,9 @@ struct Shared {
     qint64 image, holes;
     bool byAlpha, grey;
 
-    bool operator==(const Shared &) const = default;
+    bool operator==(const Shared &other) const {
+        return scene == other.scene && image == other.image && holes == other.holes && byAlpha == other.byAlpha && grey == other.grey;
+    }
 };
 size_t qHash(const Shared &one, size_t seed = 0) {
     return qHashMulti(seed, one.scene, one.image, one.holes, one.byAlpha, one.grey);

@@ -16,7 +16,9 @@ struct PictureForm {
     // Only its red is read, so a quarter of the memory holds it.
     bool grey = false;
 
-    bool operator==(const PictureForm &) const = default;
+    bool operator==(const PictureForm &other) const {
+        return source == other.source && holes == other.holes && byAlpha == other.byAlpha && grey == other.grey;
+    }
 };
 
 // An image a scene names, as texture data for a Qt Quick 3D Texture:

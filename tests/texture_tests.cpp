@@ -815,7 +815,9 @@ void TextureTests::sceneImageTextureLoads() {
     QCOMPARE(uchar(data[topLeft + 1]), uchar(0));
     // One that is read for its red alone is held as that alone.
     SceneImageTexture grey;
-    grey.setForm({.source = dir.filePath("quarter.png"), .grey = true});
+    PictureForm form;
+    form.source = dir.filePath("quarter.png"), form.grey = true;
+    grey.setForm(form);
     const QByteArray reds = grey.textureData();
     QCOMPARE(reds.size(), 64);
     for (int i = 0; i < 64; ++i)
