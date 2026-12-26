@@ -224,6 +224,31 @@ private slots:
         QVERIFY(std::abs(halves / whole - 1) < 1e-4);
     }
 
+    // The distance grows about as fast as one goes, all over the surface. Where
+    // it leaps the surface has a step with a ragged rim: beside a part joined
+    // more softly than those before it, and where a fillet runs over an edge.
+    void aFilletHasNoSteps_data() {
+        QTest::addColumn<QByteArray>("parts");
+        QTest::newRow("softer than before") << QByteArray("{'ball': 0.5}, {'from': [0.1, -0.4, 0.42], 'to': [0.1, 0.4, 0.42], 'radius': 0.09}, {'ball': 0.22, 'at': [0.32, 0, 0.36], 'soft': 0.22}");
+        QTest::newRow("over a sharp edge") << QByteArray("{'box': [1, 1, 0.4], 'round': 0}, {'ball': 0.3, 'at': [0.4, 0.1, 0.2], 'soft': 0.3}");
+        QTest::newRow("over a rounded edge") << QByteArray("{'box': [1, 1, 0.4], 'round': 0.1}, {'ball': 0.3, 'at': [0.4, 0.1, 0.2], 'soft': 0.3}");
+        QTest::newRow("over a cylinder's edge") << QByteArray("{'from': [0, 0, 0], 'to': [0, 0.6, 0], 'radius': 0.5, 'flat': true, 'round': 0}, {'ball': 0.3, 'at': [0.4, 0.5, 0], 'soft': 0.3}");
+    }
+    void aFilletHasNoSteps() {
+        QFETCH(QByteArray, parts);
+        const Blend blend = blendOf("{'soft': 0.05, 'detail': 0.02, 'parts': [" + parts + "]}");
+        const PolyMesh mesh = blendMesh(blend);
+        QVERIFY(!mesh.isEmpty());
+        double steepest = 0;
+        for (const QVector3D &v : mesh.vertices)
+            for (size_t i = 0; i < 3; ++i) {
+                BlendVector low{double(v.x()), double(v.y()), double(v.z())}, high = low;
+                low[i] -= blend.detail / 4, high[i] += blend.detail / 4;
+                steepest = std::max(steepest, std::abs(blendDistance(blend, high) - blendDistance(blend, low)) / (blend.detail / 2));
+            }
+        QVERIFY2(steepest < 1.35, qPrintable(QString::number(steepest)));
+    }
+
     // With no softness the parts are joined and cut as solids are.
     void withoutSoftnessItIsABoolean() {
         const double cut = meshVolume(meshOf("{'soft': 0, 'detail': 0.02, 'parts': [{'box': 1, 'round': 0}, {'box': [0.5, 0.5, 2], 'round': 0, 'cut': true}]}"));

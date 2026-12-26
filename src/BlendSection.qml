@@ -52,11 +52,14 @@ ColumnLayout {
         property string field: "soft"
         property real number
         keyHome: section.keyHome
+        // What is typed goes to the part it was typed for, though another has
+        // come to its place by then.
+        subject: part
         shown: section.format(number, translator.language)
         onCommit: (id, text) => {
             const number = section.parse(text)
             if (!isNaN(number))
-                backend.setBlendValue(id, value.part, value.field, number)
+                backend.setBlendValue(id, value.editSubject, value.field, number)
         }
         function nudge(by) {
             const number = section.parse(text)

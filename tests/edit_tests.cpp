@@ -25,6 +25,8 @@
 #include "attributes.h"
 #include "editblocks.h"
 #include "backend.h"
+#include "blend.h"
+#include "sceneops.h"
 #include "curve.h"
 #include "picking.h"
 #include "livesurface.h"
@@ -1814,6 +1816,53 @@ private slots:
         QVERIFY(w.backend.editing());
         w.backend.undo();
         QVERIFY(text());
+    }
+
+    // A blend's softness, of all of it and of each part, in the panel.
+    void aBlendIsSoftenedInTheWindow() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        QJsonArray results;
+        QString why;
+        int at = -1;
+        const QJsonArray parts{QJsonObject{{"name", "body"}, {"ball", 0.5}},
+                               QJsonObject{{"name", "neck"}, {"from", QJsonArray{0, 0, 0}}, {"to", QJsonArray{0, 1, 0}}, {"radius", 0.15}, {"soft", 0.2}},
+                               QJsonObject{{"name", "heart"}, {"ball", 0.1}}};
+        QVERIFY2(applyOps(w.backend, {QJsonObject{{"op", "blend"}, {"name", "Bird"}, {"soft", 0.1}, {"detail", 0.05}, {"parts", parts}}}, &results, &why, &at), qPrintable(why));
+        const int id = w.backend.objects()[0].id;
+        w.backend.select(id);
+        const auto now = [&] { return w.backend.storedObjects()[0].mesh.blend; };
+        QTRY_VERIFY(w.item("blendSection")->isVisible());
+        QCOMPARE(w.item("blendPart_1")->property("text").toString(), QString("neck"));
+        QCOMPARE(w.item("blendPart_2")->property("text").toString(), QString("heart (can't be seen)"));
+        QCOMPARE(w.item("blendSoft_1")->property("text").toString(), QString("0.200"));
+        const auto type = [&](const QString &field, const char *text) {
+            QQuickItem *item = w.item(field);
+            item->forceActiveFocus();
+            QMetaObject::invokeMethod(item, "selectAll");
+            for (const char *letter = text; *letter; ++letter)
+                QTest::keyClick(w.window, *letter);
+            QTest::keyClick(w.window, Qt::Key_Return);
+        };
+        type("blendSoft_1", "0.05");
+        QCOMPARE(now()->parts[1].soft, 0.05);
+        type("blend_soft", "0.12");
+        QCOMPARE(now()->soft, 0.12);
+        type("blend_detail", "0.08");
+        QCOMPARE(now()->detail, 0.08);
+        // One that can't be made changes nothing, and the field says what is.
+        type("blend_detail", "0.0001");
+        QCOMPARE(now()->detail, 0.08);
+        QTRY_COMPARE(w.item("blend_detail")->property("text").toString(), QString("0.080"));
+        w.backend.undo();
+        QCOMPARE(now()->detail, 0.05);
+        QVERIFY(w.backend.blendToMesh(id));
+        QTRY_VERIFY(!w.item("blendSection")->isVisible());
+        w.backend.undo();
+        QVERIFY(now());
+        if (const QString out = qEnvironmentVariable("OMABLEND_SHOT"); !out.isEmpty())
+            w.window->grabWindow().save(out);
+        QVERIFY(w.clean());
     }
 
     void aCurveIsBentWithTheMouse() {

@@ -35,8 +35,8 @@ on both sides of the object's middle, so build an animal about x or z = 0.
   limb, its handle, and then the inside cut out, so that the handle doesn't
   show in it.
 - `detail` is how wide the faces are. What is thinner is lost, and features need
-  some 4 faces across. Halving it makes 4 times the faces; it takes about 20 ms
-  for 10,000. Left out, `soft` and `detail` are chosen, told, and kept.
+  some 4 faces across. Halving it makes 4 times the faces; a mesh of 10,000
+  takes well under a tenth of a second. Left out, `soft` and `detail` are chosen, told, and kept.
 
 ## Changing one
 
@@ -67,6 +67,9 @@ omablend match bird.omablend --view side.png=front --view front.png=right --fit 
  {"op": "blend", "object": "Bird", "part": "body", "ball": {"fit": [0.1, 0.1, 0.1]}}]
 JSON
 ```
+
+Begin with each part where it can be seen: one inside the others changes nothing
+in the picture, and is told as UNDETERMINED.
 
 A pin can name a part, `{"op": "pin", "object": "Bird", "part": "eye", "at": [412, 160]}`:
 its middle, or a `point` of the part's own box.

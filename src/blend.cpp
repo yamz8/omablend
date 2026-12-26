@@ -68,6 +68,37 @@ struct Piece {
     double length = 0, first = 0, last = 0; // A limb's, and its radii.
     double lean = 0, upright = 1;           // How a limb's side is turned towards its last end.
     double round = 0;
+    // How far from an edge the way a box or a flat limb faces begins to turn.
+    double turns = 0;
+
+    // The way the surface near a place faces, for the join that comes after.
+    // That is the way out of it, but for an edge, where it goes from one side's
+    // to the other's little by little: a fillet that runs over an edge would
+    // else be another on either side of it, with a step between.
+    V3 faces(const V3 &from, const V3 &way) const {
+        if (!(turns > 0))
+            return way;
+        const V3 p = from - at;
+        V3 sum;
+        if (kind == Box) {
+            const V3 own = axes.into(p);
+            double n[3];
+            for (int i = 0; i < 3; ++i)
+                n[i] = std::copysign(std::max(0.0, std::abs(own[i]) - half[i] + turns), own[i]);
+            sum = axes.from({n[0], n[1], n[2]});
+        } else {
+            double along;
+            V3 out;
+            const double far = across(p, &along, &out), middle = along - length / 2;
+            // How thick it is there bounds it too, so that a cone's tip is let be.
+            const double thick = first + (last - first) * std::clamp(along / length, 0.0, 1.0);
+            const double end = std::max(0.0, std::abs(middle) - length / 2 + turns);
+            const double side = std::max(0.0, along * lean + (far - first) * upright + std::min(turns, thick * upright));
+            sum = axes.x * (std::copysign(end, middle) + side * lean) + out * (side * upright);
+        }
+        const double size = ::length(sum);
+        return size > 0 ? sum * (1 / size) : way;
+    }
 
     Away away(const V3 &p) const {
         switch (kind) {
@@ -250,13 +281,30 @@ public:
             soft = std::max(soft, part.soft >= 0 ? part.soft : blend.soft);
         for (const BlendPart &part : blend.parts) {
             const double own = part.soft >= 0 ? part.soft : blend.soft;
-            parts.push_back({part.cut, own, std::max(own, soft / 4)});
+            parts.push_back({part.cut, own, own});
             const int first = int(pieces.size());
             add(part);
             for (int sides = 0; sides < 8; ++sides)
                 if (!(sides & ~part.mirror))
                     copies.push_back({int(parts.size()) - 1, {sides & 1 ? -1.0 : 1.0, sides & 2 ? -1.0 : 1.0, sides & 4 ? -1.0 : 1.0}, first, int(pieces.size()) - first});
         }
+        // The way the whole faces turns as slowly as the softest join yet to
+        // come is wide. Any quicker, and that join's fillet would grow from
+        // nothing to all of itself within a small part of its own width, which
+        // makes a cliff of it with a ragged rim.
+        double later = 0;
+        for (size_t i = parts.size(); i-- > 0;)
+            later = parts[i].over = std::max(later, parts[i].soft);
+        for (const Copy &copy : copies)
+            for (int k = copy.first; k < copy.first + copy.count; ++k) {
+                Piece &piece = pieces[size_t(k)];
+                const double over = parts[size_t(copy.part)].over;
+                // No farther than to its middle, where the other side's begins.
+                if (piece.kind == Piece::Box)
+                    piece.turns = std::min({over, piece.half.x, piece.half.y, piece.half.z});
+                else if (piece.kind == Piece::Flat)
+                    piece.turns = std::min(over, piece.length / 2);
+            }
     }
 
     std::vector<Entry> all() const {
@@ -281,13 +329,14 @@ public:
                 const V3 &flip = copies[size_t(side)].flip;
                 const V3 there = times(p, flip);
                 Away near;
+                const Piece *piece = nullptr;
                 for (; i < entries.size() && entries[i].copy == side; ++i)
                     if (const Away one = pieces[size_t(entries[i].piece)].away(there); one.d < near.d)
-                        near = one;
+                        near = one, piece = &pieces[size_t(entries[i].piece)];
                 if (nearest && std::abs(near.d) < least)
                     least = std::abs(near.d), *nearest = number;
-                const V3 way = times(near.way, flip);
-                own = own.d == nowhere ? Joined{near.d, way, way} : joined(own, {near.d, way, way}, part.soft, part.over);
+                const Joined one{near.d, times(near.way, flip), piece ? times(piece->faces(there, near.way), flip) : V3()};
+                own = own.d == nowhere ? one : joined(own, one, part.soft, part.over);
             }
             if (whole.d == nowhere)
                 whole = part.cut ? whole : own;

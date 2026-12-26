@@ -348,6 +348,9 @@ bool OpenOps::read(const QJsonArray &ops, const Backend &scene, QString *error, 
         }
         if (reader.who.isEmpty())
             reader.who = QString("%1 %2").arg(op.value("op").toString()).arg(i);
+        // Two parts of a blend have the same fields.
+        if (reader.object && op.value("op").toString() == "blend" && op.contains("part"))
+            reader.who += '.' + op.value("part").toString().trimmed();
         const QJsonValue read = reader.read(op, {});
         if (!reader.error.isEmpty()) {
             *error = QString("Operation %1 (%2): %3.").arg(i).arg(op.value("op").toString(), reader.error);
