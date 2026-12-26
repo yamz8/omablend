@@ -232,7 +232,7 @@ private slots:
         timer.start();
         const QJsonObject said = describeScene(objects, Timing(), 1, "scene.omablend", DescribeOptions());
         const qint64 took = timer.elapsed();
-        const QJsonArray overlaps = said.value("overlaps").toArray();
+        const QJsonArray overlaps = said.value("relations").toObject().value("overlaps").toArray();
         QCOMPARE(overlaps.size(), qsizetype(1));
         QVERIFY(std::abs(overlaps[0].toObject().value("depth").toDouble() - 0.1) < 1e-3);
         QVERIFY2(took < 5000 * slower, qPrintable(QString("%1 ms").arg(took)));
