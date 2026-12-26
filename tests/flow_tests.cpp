@@ -2347,6 +2347,34 @@ private slots:
         QCOMPARE(w.backend.get(cube).value("position").value<QVector3D>(), QVector3D(4, 0, 0));
     }
 
+    void anObjectAimsAtTheOtherSelected() {
+        Flow w;
+        QVERIFY(w.load());
+        w.window->resize(w.window->width(), 1500);
+        const int fly = w.backend.add("sphere", {4, 0, 0});
+        const int cube = w.backend.add("cube", {0, 0, 0});
+        QTRY_VERIFY(w.item("addNumber"));
+        QVERIFY(!w.item("aimSelected") || !w.item("aimSelected")->isVisible());
+        w.backend.toggleSelected(fly);
+        w.backend.toggleSelected(cube);
+        w.backend.toggleSelected(cube);
+        QCOMPARE(w.backend.selectedId(), cube);
+        QTRY_VERIFY(w.item("aimSelected") && w.item("aimSelected")->isVisible());
+        QTest::qWait(50);
+        w.click(w.item("aimSelected"));
+        const auto turned = [&] { return w.backend.get(cube).value("rotation").value<QVector3D>(); };
+        QCOMPARE(turned(), QVector3D(0, 90, 0));
+        QTRY_VERIFY(w.item("stopAiming") && w.item("stopAiming")->isVisible());
+        QVERIFY(w.text("aimSummary").contains(w.backend.get(fly).value("name").toString()));
+        w.backend.setTransform(fly, {0, 0, 4}, {}, {1, 1, 1});
+        QCOMPARE(turned(), QVector3D(0, 0, 0));
+        QTest::qWait(50);
+        w.click(w.item("stopAiming"));
+        QVERIFY(!w.backend.get(cube).contains("aim"));
+        w.backend.setTransform(fly, {4, 0, 0}, {}, {1, 1, 1});
+        QCOMPARE(turned(), QVector3D(0, 0, 0));
+    }
+
     void theModifiersSectionBevelsAndThickens() {
         Flow w;
         QVERIFY(w.load());

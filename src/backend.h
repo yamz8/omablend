@@ -1270,6 +1270,10 @@ public:
     Q_INVOKABLE int pathToFollow(const QList<int> &selection) const;
     Q_INVOKABLE bool followSelected();
     Q_INVOKABLE bool stopFollowing(int id);
+    // Has the active object go on facing the other one selected.
+    Q_INVOKABLE bool aimSelected();
+    Q_INVOKABLE bool stopAiming(int id);
+    Q_INVOKABLE bool setAim(int id, const QString &field, const QVariant &value);
     // "gap" or "face" of the follow operation.
     Q_INVOKABLE bool setFollow(int id, const QString &field, const QVariant &value);
     Q_INVOKABLE bool setAlong(int id, double value);

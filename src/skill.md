@@ -149,7 +149,7 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `particles`: sparks, rain, snow, dust, embers, confetti, leaves, smoke, swarms
 - `recipes`: shapes made from numbers, and writing your own
 - `formulas`: numbers and formulas: change one, and the rest follows
-- `follow`: things that go along a path
+- `follow`: things that go along a path, and cameras and heads that go on facing what moves
 - `lights`: light and camera fields, cameras without perspective (`height`),
   brightness worked out, softboxes
 - `picture`: exposure, environment, sky, depth of field, motion blur

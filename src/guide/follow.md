@@ -15,7 +15,8 @@ the channel `along`, to key like any other. A train:
 - They face the way the path goes, +Z ahead and level across; a camera or a
   light looks ahead. `turn` is for one built facing another way
   (`[0, -90, 0]` where its +X is its front) and `"face": false` leaves the
-  rotation free, as for a camera on a rail that has `lookAt` keys.
+  rotation free, as for a camera on a rail that has `lookAt` keys, or that
+  `aim`s at something (below).
 - `offset` is to the left of the path, up and ahead: `[0, 0.45, 0]` stands on it.
 - A wheel is a child of what follows, and turns `along / radius * 57.2958`
   about its axle.

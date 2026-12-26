@@ -295,6 +295,14 @@ private slots:
         QCOMPARE(named(backend, "Head").rotation, rest);
         const QVector3D front = QQuaternion::fromEulerAngles(named(shownScene(backend.storedObjects(), 1), "Head").rotation).rotatedVector({0, 0, 1});
         QVERIFY(near(front, {1, 0, 0}));
+        // A reach and an aim can't both say how one bone is turned.
+        QString error;
+        apply(backend, "[{'op': 'skeleton', 'bones': [{'name': 'Thigh', 'head': [2, 1, 0], 'tail': [2, 0.5, 0.05]}, {'name': 'Shin', 'parent': 'Thigh', 'tail': [2, 0.1, 0]}, {'name': 'Foot', 'parent': 'Shin', 'tail': [2, 0, 0.1]}]},"
+                       "{'op': 'aim', 'object': 'Shin', 'target': 'Fly'}, {'op': 'reach', 'object': 'Foot', 'target': 'Fly'}]", &error);
+        QVERIFY2(error.contains("aims at another"), qPrintable(error));
+        apply(backend, "[{'op': 'skeleton', 'bones': [{'name': 'Thigh', 'head': [2, 1, 0], 'tail': [2, 0.5, 0.05]}, {'name': 'Shin', 'parent': 'Thigh', 'tail': [2, 0.1, 0]}, {'name': 'Foot', 'parent': 'Shin', 'tail': [2, 0, 0.1]}]},"
+                       "{'op': 'reach', 'object': 'Foot', 'target': 'Fly'}, {'op': 'aim', 'object': 'Shin', 'target': 'Fly'}]", &error);
+        QVERIFY2(error.contains("reach of"), qPrintable(error));
     }
 
     void refusesWhatCantBeAimed() {

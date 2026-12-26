@@ -561,6 +561,12 @@ bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outc
                 : QString("bones: %1 has only %2 above it to bend, not %3").arg(nameOf(object)).arg(node.limb.size()).arg(reach.bones);
             return false;
         }
+        for (int bone : node.limb)
+            if (tried[bone].rig.aim.isSet()) {
+                *error = QString("%1 aims at another, and the reach would say how it is turned: stop its aim with target: null, or give fewer bones")
+                             .arg(nameOf(tried[bone]));
+                return false;
+            }
         for (const auto &[field, row, key] : {std::tuple("target", node.target, reach.target), std::tuple("pole", node.pole, reach.pole)})
             if (row < 0 && !key.isEmpty()) {
                 *error = QString("%1: %2 goes where %3 and its limb go, so it would lead back to itself; one with no parent, or the figure's own, will do")
@@ -569,7 +575,7 @@ bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outc
             }
         for (qsizetype one = 0; one < nodes.size(); ++one)
             if (nodes[one].target != asked[one].target || nodes[one].pole != asked[one].pole || nodes[one].parent != asked[one].parent
-                || nodes[one].after != asked[one].after) {
+                || nodes[one].after != asked[one].after || nodes[one].aimed != asked[one].aimed) {
                 *error = QString("target: %1 and %2 would wait for each other").arg(nameOf(object), nameOf(tried[one]));
                 return false;
             }
