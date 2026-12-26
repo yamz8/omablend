@@ -1,5 +1,7 @@
 #include "lensrender.h"
 
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QQmlEngine>
 #include <QQuickItemGrabResult>
 #include <QQuickWindow>
@@ -65,6 +67,14 @@ bool LensRender::start(QQuickItem *view, QObject *scene, const QSize &grabSize, 
     view->setProperty("shutterShare", 0);
     view->setProperty("shutterOn", true);
     connect(view->window(), &QQuickWindow::afterAnimating, this, &LensRender::aboutToDraw);
+    // A window no screen shows never waits for the graphics card, so a hundred
+    // moments would all be handed to it at once: what they are drawn with stays
+    // in memory until they are, and a card kept busy for that long is reset by
+    // the system, which leaves the picture black. So each is seen through first.
+    connect(view->window(), &QQuickWindow::afterRendering, this, [] {
+        if (QOpenGLContext *context = QOpenGLContext::currentContext())
+            context->functions()->glFinish();
+    }, Qt::DirectConnection);
     // Taken up from the event loop, whichever thread draws.
     connect(view->window(), &QQuickWindow::frameSwapped, this, &LensRender::drawn, Qt::QueuedConnection);
     emit runningChanged();
