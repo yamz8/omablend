@@ -144,12 +144,16 @@ int cameraAt(const QVector<SceneObject> &objects, double frame) {
     return camera;
 }
 
-QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame) {
+QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame) { return shownScene(objects, frame, {}); }
+
+QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double frame, const HeldPoses &held) {
     QVector<SceneObject> shown = objects;
     if (isAnimated(objects)) {
         const QVector<bool> animated = animatedRows(objects);
         QVector<double> alongs;
-        const QVector<Pose> poses = posesAt(animatedNodes(objects), frame, &alongs);
+        QVector<Pose> poses = posesAt(animatedNodes(objects), frame, &alongs);
+        if (held.poses)
+            held.poses(&poses);
         for (qsizetype row = 0; row < shown.size(); ++row)
             if (animated[row]) {
                 // Its hair grows and shrinks with it rather than anew.
@@ -159,7 +163,7 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
             }
         settleInputs(&shown, alongs, frame);
         settleShapes(objects, &shown, alongs, frame);
-        if (const int camera = cameraAt(objects, frame); camera >= 0)
+        if (const int camera = cameraAt(objects, held.poses ? held.frame : frame); camera >= 0)
             for (qsizetype row = 0; row < shown.size(); ++row)
                 if (std::as_const(shown)[row].activeCamera != (row == camera))
                     shown[row].activeCamera = row == camera;

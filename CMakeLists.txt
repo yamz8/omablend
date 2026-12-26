@@ -149,8 +149,9 @@ set_tests_properties(curve_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscree
 # Text: words made solid.
 add_executable(text_tests tests/text_tests.cpp)
 target_link_libraries(text_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(text_tests omablend)
 add_test(NAME text_tests COMMAND text_tests)
-set_tests_properties(text_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+set_tests_properties(text_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # Blends: parts that flow into one another, and the command that makes them.
 add_executable(blend_tests tests/blend_tests.cpp)
@@ -418,6 +419,12 @@ add_executable(dof_tests tests/dof_tests.cpp src/resources.qrc)
 target_link_libraries(dof_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME dof_tests COMMAND dof_tests)
 set_tests_properties(dof_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Motion blur in the plain render, and the halo in the traced one.
+add_executable(shutter_tests tests/shutter_tests.cpp src/resources.qrc)
+target_link_libraries(shutter_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME shutter_tests COMMAND shutter_tests)
+set_tests_properties(shutter_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # Two versions of a scene brought together, and the variants that need it.
 add_executable(variants_tests tests/variants_tests.cpp)

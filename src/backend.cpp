@@ -403,6 +403,10 @@ Backend::Backend(FilePicker *picker, QObject *parent)
     // They depend on every object, and a drag of many changes them one by one,
     // so it is said once, when all of them have.
     const auto refit = [this] {
+        // Those of the frame serve for its moments, or the shadows of what
+        // stands still would stir.
+        if (m_inMoment)
+            return;
         m_shadowFitValid = false;
         if (std::exchange(m_shadowFitTold, false))
             QMetaObject::invokeMethod(this, [this] {

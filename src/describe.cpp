@@ -13,6 +13,7 @@
 #include <numeric>
 
 #include "backend.h"
+#include "curve.h"
 #include "cuts.h"
 #include "depthoffield.h"
 #include "describeparts.h"
@@ -22,6 +23,7 @@
 #include "scenefile.h"
 #include "shownscene.h"
 #include "studiokey.h"
+#include "text.h"
 
 using namespace describing;
 
@@ -331,6 +333,7 @@ DescribeOptions describeOptions(const Backend &backend) {
     options.environment = backend.environment();
     options.view = backend.renderSettings().view;
     options.shutter = backend.renderSettings().shutter;
+    options.halo = backend.renderSettings().halo;
     options.collections = backend.collections();
     options.unknownFields = unknownFields(backend.storedObjects(), backend.extraFields());
     return options;
@@ -909,7 +912,15 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         if (!shape.mesh)
             continue;
         if (!shape.box.valid()) {
-            warnings << warning("empty-mesh", QString("%1 has no faces to draw.").arg(refPlain(stored, row)),
+            // A text or a curve is only empty when it would be too large.
+            QString why;
+            if (const PolyMesh &mesh = stored[row].mesh; mesh.isEmpty() && mesh.text)
+                textMesh(*mesh.text, &why);
+            else if (mesh.isEmpty() && mesh.curve)
+                why = curveProblem(*mesh.curve);
+            if (why.endsWith('.'))
+                why.chop(1);
+            warnings << warning("empty-mesh", QString("%1 has no faces to draw%2.").arg(refPlain(stored, row), why.isEmpty() ? QString() : ": " + why),
                                 QJsonArray{ref(stored, row)});
             continue;
         }
@@ -1070,7 +1081,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         {"picture", QJsonObject{{"exposure", options.view.exposure},
                                 {"view", viewName(options.view.filmic)},
                                 {"whiteBalance", options.view.whiteBalance},
-                                {"shutter", options.shutter}}},
+                                {"shutter", options.shutter},
+                                {"halo", options.halo ? QJsonValue(*options.halo) : QJsonValue()}}},
         {"animation", QJsonObject{{"first", timing.first},
                                   {"last", timing.last},
                                   {"fps", timing.fps},

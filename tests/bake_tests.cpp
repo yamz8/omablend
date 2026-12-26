@@ -544,6 +544,100 @@ private slots:
         QCOMPARE(window.objects()[0].mesh, before.mesh);
     }
 
+    // A mesh or a material alone may be shared with one that wears something
+    // else: that one looks as it did.
+    void onlyWhatWearsTheSameIsDressed() {
+        const QString folder = fresh("sharing");
+        QCOMPARE(run({"edit", "s.omablend", "--new", "--ops", "-"}, folder,
+                     "[{'op': 'add', 'kind': 'cube', 'name': 'A', 'texture': {'image': 'builtin:wood'}}, {'op': 'duplicate', 'object': 'A', 'name': 'Mesh', 'linked': true},"
+                     "{'op': 'duplicate', 'object': 'A', 'name': 'Both', 'linked': true}, {'op': 'unlink', 'object': 'Mesh', 'share': 'material'},"
+                     "{'op': 'set', 'object': 'Mesh', 'texture': {'image': 'builtin:brick'}}, {'op': 'add', 'kind': 'sphere', 'name': 'Material'},"
+                     "{'op': 'link', 'object': 'Material', 'to': 'A', 'share': 'material'}]").code, 0);
+        Backend before;
+        QVERIFY(before.open(folder + "/s.omablend"));
+        QCOMPARE(before.objects()[1].meshId, before.objects()[0].meshId);
+        const Ran baked = run({"bake", "s.omablend", "--object", "A", "--size", "64", "--samples", "4", "--maps", "color", "--json"}, folder);
+        QVERIFY2(baked.code == 0, qPrintable(baked.err));
+        QVERIFY2(baked.out.contains("no longer shares"), qPrintable(baked.out));
+        Backend after;
+        QVERIFY(after.open(folder + "/s.omablend"));
+        QVERIFY(after.objects()[0].material.texture.image.endsWith("A-color.png"));
+        for (int row : {1, 2, 3}) {
+            QCOMPARE(after.objects()[row].mesh, before.objects()[row].mesh);
+            QCOMPARE(after.objects()[row].material, before.objects()[row].material);
+        }
+        // With none but those that wear the same, they go along.
+        QCOMPARE(run({"edit", "t.omablend", "--new", "--ops", "-"}, folder,
+                     "[{'op': 'add', 'kind': 'cube', 'name': 'B', 'texture': {'image': 'builtin:wood'}}, {'op': 'duplicate', 'object': 'B', 'name': 'Twin', 'linked': true}]").code, 0);
+        const Ran twins = run({"bake", "t.omablend", "--object", "B", "--size", "64", "--samples", "4", "--maps", "color", "--json"}, folder);
+        QVERIFY(twins.code == 0 && twins.out.contains("worn there too"));
+        Backend both;
+        QVERIFY(both.open(folder + "/t.omablend"));
+        QCOMPARE(both.objects()[0].meshId, both.objects()[1].meshId);
+        QCOMPARE(both.objects()[1].material, both.objects()[0].material);
+    }
+
+    void replaceLeavesWhatOthersWear() {
+        const QString folder = fresh("replace");
+        QCOMPARE(run({"edit", "s.omablend", "--new", "--ops", "-"}, folder, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'texture': {'image': 'builtin:brick'}}]").code, 0);
+        const QStringList bake{"--object", "Box", "--size", "64", "--samples", "4", "--maps", "color", "--replace"};
+        QCOMPARE(run(QStringList{"bake", "s.omablend"} + bake, folder).code, 0);
+        QCOMPARE(run({"variant", "new", "s.omablend", "green"}, folder).code, 0);
+        QCOMPARE(run({"edit", "s.variants/green.omablend", "--ops", "-"}, folder, "[{'op': 'set', 'object': 'Box', 'color': '#00ff00'}]").code, 0);
+        const QByteArray worn = bytesOf(folder + "/textures/Box-color.png");
+        QVERIFY(!worn.isEmpty());
+        const Ran baked = run(QStringList{"bake", "s.variants/green.omablend"} + bake, folder);
+        QVERIFY2(baked.code == 0 && baked.out.contains("worn by something else"), qPrintable(baked.out + baked.err));
+        QCOMPARE(bytesOf(folder + "/textures/Box-color.png"), worn);
+        QVERIFY(QFileInfo::exists(folder + "/textures/Box-2-color.png"));
+        // Its own it writes over.
+        QCOMPARE(run({"edit", "o.omablend", "--new", "--ops", "-"}, folder, "[{'op': 'add', 'kind': 'cube', 'name': 'Own', 'texture': {'image': 'builtin:brick'}}]").code, 0);
+        QStringList own = bake;
+        own[1] = "Own";
+        QCOMPARE(run(QStringList{"bake", "o.omablend"} + own, folder).code, 0);
+        QCOMPARE(run(QStringList{"bake", "o.omablend"} + own, folder).code, 0);
+        QVERIFY(QFileInfo::exists(folder + "/textures/Own-color.png") && !QFileInfo::exists(folder + "/textures/Own-2-color.png"));
+    }
+
+    void keysAndEmptyFolders() {
+        const QString folder = fresh("small");
+        QCOMPARE(run({"edit", "s.omablend", "--new", "--ops", "-"}, folder,
+                     "[{'op': 'add', 'kind': 'cube', 'name': 'Box'}, {'op': 'key', 'object': 'Box', 'channel': 'roughness', 'keys': [{'frame': 1, 'value': 0}, {'frame': 9, 'value': 1}]},"
+                     "{'op': 'add', 'kind': 'cube', 'name': 'Plain'}]").code, 0);
+        const Ran keyed = run({"bake", "s.omablend", "--object", "Box", "--size", "64", "--samples", "4"}, folder);
+        QVERIFY2(keyed.code == 1 && keyed.err.contains("keys on roughness") && keyed.err.contains("unkey"), qPrintable(keyed.err));
+        QCOMPARE(run({"bake", "s.omablend", "--object", "Box", "--size", "64", "--samples", "4", "--maps", "occlusion"}, folder).code, 0);
+        // Every map a number: no picture, and no folder for it.
+        QCOMPARE(run({"bake", "s.omablend", "--object", "Plain", "--size", "64", "--samples", "4", "--maps", "color", "--pictures", "else/where"}, folder).code, 0);
+        QVERIFY(!QFileInfo::exists(folder + "/else"));
+    }
+
+    // The window is in the middle of a drag when it is done: it waits, and
+    // told to stop there it leaves all as it was.
+    void stopsWhileTheWindowIsBusy() {
+#ifdef Q_OS_UNIX
+        const QString folder = fresh("busy");
+        QCOMPARE(run({"edit", "s.omablend", "--new", "--ops", "-"}, folder, "[{'op': 'add', 'kind': 'cube', 'name': 'Box', 'texture': {'image': 'builtin:brick'}}]").code, 0);
+        Backend window;
+        QVERIFY(window.open(folder + "/s.omablend"));
+        LiveSession session(&window);
+        const int box = window.objects()[0].id;
+        window.previewTransform(box, {5, 0, 0}, {}, {1, 1, 1});
+        QProcess process;
+        process.setWorkingDirectory(folder);
+        process.start(qEnvironmentVariable("OMABLEND"), {"bake", "s.omablend", "--object", "Box", "--size", "64", "--samples", "4", "--maps", "color"});
+        QByteArray said;
+        QTRY_VERIFY_WITH_TIMEOUT((said += process.readAllStandardError()).contains("Waiting up to 600 seconds"), 60000);
+        process.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 20000);
+        QCOMPARE(process.exitCode(), 1);
+        window.commitTransform(box);
+        QTest::qWait(300);
+        QCOMPARE(window.objects()[0].material.texture.image, QString("builtin:brick"));
+        QVERIFY(!QDir(folder + "/textures").exists());
+#endif
+    }
+
     void stoppedCommandLeavesNothing() {
 #ifdef Q_OS_UNIX
         const QString folder = fresh("stopped");

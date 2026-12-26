@@ -438,15 +438,32 @@ private slots:
         QCOMPARE(said.value("traced").toObject().value("shutter").toDouble(), 0.5);
         QVERIFY(!said.contains("warnings"));
         QVERIFY(QImage(folder.filePath("still.png")) != QImage(folder.filePath("blur.png")));
-        // A plain render says it is without; where there is no GPU it says that.
+        // A plain render blurs too, and says how; where there is no GPU it says that.
         QProcess plain;
         plain.start(program, {"render", folder.filePath("a.omablend"), folder.filePath("plain.png"), "--size", "64x48", "--frame", "24", "--json"});
         QVERIFY(plain.waitForFinished(60000));
         if (plain.readAllStandardError().contains("needs a GPU"))
             SKIP_WITHOUT_GPU("no GPU for the plain render");
         const QJsonObject drawn = QJsonDocument::fromJson(plain.readAllStandardOutput()).object();
-        QVERIFY2(QJsonDocument(drawn).toJson().contains("Motion blur: the scene's shutter, open for 0.5 of a frame, shows only with --traced."),
-                 QJsonDocument(drawn).toJson());
+        const QJsonObject blur = drawn.value("motionBlur").toObject();
+        QCOMPARE(blur.value("shutter").toDouble(), 0.5);
+        QVERIFY2(blur.value("moments").toInt() >= 8, QJsonDocument(drawn).toJson());
+        QVERIFY(!drawn.contains("warnings"));
+        // In words as well, once for a run of frames.
+        const auto inWords = [&](const QString &how) {
+            QProcess words;
+            words.start(program, QStringList{"render", folder.filePath("a.omablend"), folder.filePath("words.png"), "--size", "64x48"} + how.split(' '));
+            return words.waitForFinished(60000) ? words.readAllStandardOutput() : QByteArray();
+        };
+        QCOMPARE(inWords("--frame 24").count("--shutter 0 leaves it out"), 1);
+        QCOMPARE(inWords("--frames 23-25").count("--shutter 0 leaves it out"), 1);
+        QCOMPARE(inWords("--frame 24 --shutter 0").count("Motion blur"), 0);
+        // The command can leave it out.
+        QProcess sharp;
+        sharp.start(program, {"render", folder.filePath("a.omablend"), folder.filePath("sharp.png"), "--size", "64x48", "--frame", "24", "--shutter", "0", "--json"});
+        QVERIFY(sharp.waitForFinished(60000));
+        QVERIFY(!QJsonDocument::fromJson(sharp.readAllStandardOutput()).object().contains("motionBlur"));
+        QVERIFY(QImage(folder.filePath("sharp.png")) != QImage(folder.filePath("plain.png")));
     }
 };
 

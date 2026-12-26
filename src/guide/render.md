@@ -58,11 +58,16 @@ with `--traced --samples 256`. Skin and wax (`subsurface`) take about three
 times as long where they fill the picture. Light adds up as it bounces, so a
 closed or pale room comes out brighter than in the plain render: read the
 exposure line again. Its JSON adds `"traced": {"samples", "seconds", "noise", "denoised"}`,
-and `"shutter"` in that when the scene has motion blur.
+and `"shutter"` in that when the scene has motion blur; a plain render has
+`"motionBlur": {"shutter", "moments", "pixels"}` for a frame that is blurred.
 
 The quick render's metal mirrors only what is all around the scene, the
 studio or its sky, and none of the objects near it. So beside a bright floor
 or wall it is darker there than in the traced render; the metal is the same.
+Where a normal map leans the surface some 70 degrees or more from the eye, or
+away from it, as in a baked groove, the quick render mirrors the surroundings
+over it: grey, and more so the smoother it is. The traced render has it dark, as
+it should be, and the map isn't at fault.
 
 **What is that in the picture?** Add `--passes` to a traced render and it
 writes `out.exr` beside `out.png`; then ask by pixel, from the top left:

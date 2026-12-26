@@ -317,6 +317,16 @@ QColor colorOf(const Vector &linear, double alpha) {
                   qRound(std::clamp(alpha, 0.0, 1.0) * 255));
 }
 
+bool isGlowOf(const Vector &glow, const Vector &color) {
+    const double brightest = *std::max_element(glow.cbegin(), glow.cend()), own = *std::max_element(color.cbegin(), color.cend());
+    if (!(brightest > 0))
+        return true;
+    bool sameHue = own > 0;
+    for (size_t i = 0; i < 3; ++i)
+        sameHue = sameHue && std::abs(glow[i] - brightest / own * color[i]) <= 0.01 * brightest;
+    return sameHue;
+}
+
 // An object glows in its own colour. A glow of the colour's own hue is so many
 // times it; another hue takes the colour over when it is the brighter of the
 // two, as for a lamp that is black but for its glow.
@@ -326,10 +336,7 @@ void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material) {
         return;
     const double own = *std::max_element(color->cbegin(), color->cend());
     const double times = own > 0 ? brightest / own : 0;
-    bool sameHue = own > 0;
-    for (size_t i = 0; i < 3; ++i)
-        sameHue = sameHue && std::abs(glow[i] - times * (*color)[i]) <= 0.01 * brightest;
-    if (sameHue || brightest < own) {
+    if (isGlowOf(glow, *color) || brightest < own) {
         material->emission = float(std::min(times, double(SurfaceMaterial::maxEmission)));
     } else {
         *color = scaled(glow, 1 / brightest);

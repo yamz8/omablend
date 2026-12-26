@@ -67,7 +67,8 @@ public:
 
     // Whether it can be for this cloud with nothing made anew.
     bool isFor(const ParticleCloud &cloud) const { return m_shape == shapeOf(cloud.look.look); }
-    void show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles);
+    // ahead is how many seconds each has gone straight on since.
+    void show(const ParticleCloud &cloud, const QVariantMap &object, qsizetype triangles, double ahead = 0);
     static QString shapeOf(Particles::Look look);
 
 signals:
@@ -78,6 +79,7 @@ private:
     QString m_shape;
     InstanceTable *m_table;
     ParticleCloud m_cloud;
+    double m_ahead = 0;
     QVariantMap m_object;
     bool m_rough = false;
     float m_glow = 0;
@@ -128,6 +130,8 @@ protected:
 private:
     QPointer<QAbstractItemModel> m_scene;
     QVector<GrainGroup *> m_groups;
+    // Those of the frame, for its moments (see Backend::showMoment()).
+    std::vector<ParticleCloud> m_clouds;
     bool m_patient = false, m_working = false;
     int m_shownFrame = 0;
 };

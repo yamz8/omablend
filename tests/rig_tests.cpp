@@ -355,6 +355,15 @@ private slots:
     }
 
     void whatDefeatsAnAimIsTold() {
+        // Turned by keys or a formula before it is to aim.
+        for (const char *turned : {"{'op': 'key', 'object': 'A', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 0, 9]}]}",
+                                   "{'op': 'drive', 'object': 'A', 'drives': {'rotation.z': 'frame'}}"})
+            for (const char *share : {"1", "0.5"}) {
+                Backend first;
+                const QJsonArray said = apply(first, (QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0, 0]}, ") + turned
+                                                      + ", {'op': 'aim', 'object': 'A', 'target': 'C', 'share': " + share + "}]").constData());
+                QCOMPARE(QJsonDocument(said).toJson().contains("aim says its whole turn"), share[1] == 0);
+            }
         Backend backend;
         apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0, 0]}, {'op': 'aim', 'object': 'A', 'target': 'C'}]");
         for (const char *ops : {"[{'op': 'key', 'object': 'A', 'channel': 'rotation', 'keys': [{'frame': 1, 'value': [0, 0, 9]}]}]",

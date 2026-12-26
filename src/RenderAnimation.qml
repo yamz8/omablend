@@ -85,12 +85,27 @@ Item {
         id: loader
         objectName: "renderAnimationScene"
         // Only while frames are being drawn; the encode needs no GPU.
-        active: job.drawsFrames && job.busy && !job.render.encoding
+        readonly property bool wanted: job.drawsFrames && job.busy && !job.render.encoding
+        // What is drawn: the scene, or where it has motion blur a copy of it as
+        // it was at the start, so that nobody else who looks at the scene, the
+        // traced view or an agent, is shown moments between its frames.
+        property var drawn: null
+        onWantedChanged: {
+            if (wanted) {
+                drawn = job.scene.renderScene()
+                active = true
+            } else {
+                lens.cancel()
+                active = false
+                job.scene.endRenderScene(drawn)
+            }
+        }
+        active: false
         asynchronous: false
         // The scene's own pixels: one pixel of the view to one of the image.
         width: job.scene ? job.scene.renderWidth / Screen.devicePixelRatio : 0
         height: job.scene ? job.scene.renderHeight / Screen.devicePixelRatio : 0
-        sourceComponent: RenderScene { objects: job.scene }
+        sourceComponent: RenderScene { objects: loader.drawn }
     }
 
     Connections {
@@ -100,7 +115,10 @@ Item {
             // The picture and the meshes of the frame before are JavaScript's to
             // let go of, which doesn't know how large they are.
             gc()
-            (loader.item as RenderScene)?.lightRoom()
+            if (loader.drawn !== job.scene)
+                loader.drawn.currentFrame = frame
+            const view = loader.item as RenderScene
+            view?.lightRoom()
             frames.count = 0
             frames.wanted = frame
         }
@@ -124,7 +142,7 @@ Item {
             const scale = Screen.devicePixelRatio
             const size = Qt.size(job.scene.renderWidth / scale, job.scene.renderHeight / scale)
             const view = loader.item as Item
-            if (view && lens.start(view, job.scene, size, job.scene.renderHeight)) {
+            if (view && lens.start(view, loader.drawn, size, job.scene.renderHeight)) {
                 lens.frame = frame
                 return
             }

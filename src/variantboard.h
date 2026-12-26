@@ -28,8 +28,8 @@ class VariantBoard : public QObject {
     // How many there are beyond those shown.
     Q_PROPERTY(int more READ more NOTIFY entriesChanged)
     // A sphere round the scene and all of them, to look at.
-    Q_PROPERTY(QVector3D center READ center NOTIFY entriesChanged)
-    Q_PROPERTY(double radius READ radius NOTIFY entriesChanged)
+    Q_PROPERTY(QVector3D center READ center NOTIFY viewChanged)
+    Q_PROPERTY(double radius READ radius NOTIFY viewChanged)
 
 public:
     // As many as can be told apart beside each other.
@@ -57,13 +57,13 @@ public:
 signals:
     void sceneChanged();
     void entriesChanged();
+    void viewChanged();
 
 private:
     // What a thread makes of a variant's files.
     struct Read {
         OpenVariant variant;
         QVariantList items;
-        LookBox box;
         QString error;
     };
     struct Shown {
@@ -78,6 +78,7 @@ private:
     void ask(const Variant &variant);
     void take(const QString &name, const QDateTime &stamp, const std::shared_ptr<const Read> &read);
     void tell();
+    void look();
 
     Backend *m_scene = nullptr;
     QMetaObject::Connection m_moved;
@@ -85,7 +86,6 @@ private:
     std::vector<Shown> m_shown;
     QVariantList m_entries;
     int m_more = 0;
-    LookBox m_sceneBox;
     QVector3D m_center;
     double m_radius = 1;
     QFileSystemWatcher m_watcher;
