@@ -149,8 +149,9 @@ set_tests_properties(curve_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscree
 # Text: words made solid.
 add_executable(text_tests tests/text_tests.cpp)
 target_link_libraries(text_tests PRIVATE omablend_core Qt6::Test)
+add_dependencies(text_tests omablend)
 add_test(NAME text_tests COMMAND text_tests)
-set_tests_properties(text_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+set_tests_properties(text_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
 
 # Blends: parts that flow into one another, and the command that makes them.
 add_executable(blend_tests tests/blend_tests.cpp)
