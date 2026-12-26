@@ -282,6 +282,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             line += "  parent " + refText(o.value("parent"));
         if (const QJsonObject follow = o.value("follow").toObject(); !follow.isEmpty())
             line += QString("  follows %1 at %2 of %3").arg(refText(follow.value("path"))).arg(follow.value("along").toDouble()).arg(follow.value("length").toDouble());
+        if (const QJsonObject aim = o.value("aim").toObject(); !aim.isEmpty())
+            line += "  aims at " + refText(aim.value("target"));
         if (const QJsonObject reach = o.value("reach").toObject(); !reach.isEmpty()) {
             line += QString("  reaches for %1 with %2 bones").arg(refText(reach.value("target"))).arg(reach.value("bones").toInt());
             if (reach.contains("pole"))

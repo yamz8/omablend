@@ -66,6 +66,7 @@ QVector<AnimatedNode> animatedNodes(const QVector<SceneObject> &objects) {
             nodes[row].pole = rigs[row].pole;
             nodes[row].limb = rigs[row].limb;
             nodes[row].after = rigs[row].after;
+            nodes[row].aimed = rigs[row].aimed;
         }
     }
     return nodes;
@@ -82,7 +83,7 @@ QVector<bool> animatedRows(const QVector<SceneObject> &objects) {
         const RigNode &node = nodes[row];
         const auto moves = [&](int other) { return other >= 0 && rows[other]; };
         rows[row] = changesWithFrame(objects[row]) || moves(node.parent) || moves(node.path) || moves(node.behind) || moves(node.target)
-            || moves(node.pole);
+            || moves(node.pole) || moves(node.aimed);
         // A limb moves with what its end reaches for.
         if (rows[row] && node.target >= 0)
             for (int bone : node.limb)

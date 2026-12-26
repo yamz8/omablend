@@ -74,10 +74,23 @@ const RigDrive *Rig::drive(const RigTarget &target) const {
     return nullptr;
 }
 
+namespace {
+const char *const sideNames[] = {"x", "-x", "y", "-y", "z", "-z"};
+}
+QString rigSideName(RigSide side) { return sideNames[int(side)]; }
+bool rigSideFromName(const QString &name, RigSide *side) {
+    for (int i = 0; i < 6; ++i)
+        if (name == QLatin1String(sideNames[i])) {
+            *side = RigSide(i);
+            return true;
+        }
+    return false;
+}
+
 bool Rig::usesFrame() const {
     return std::any_of(drives.cbegin(), drives.cend(), [](const RigDrive &one) { return one.formula.uses("frame"); })
         || std::any_of(numbers.cbegin(), numbers.cend(), [](const RigNumber &one) { return one.formula.uses("frame"); })
-        || std::any_of(shapes.cbegin(), shapes.cend(), [](const RigShape &one) { return one.formula.uses("frame"); });
+        || std::any_of(shapes.cbegin(), shapes.cend(), [](const RigShape &one) { return one.formula.uses("frame"); }) || aim.share.formula.uses("frame");
 }
 
 RigPath::RigPath(const Curve &curve, const QVector3D &scale) : m_closed(curve.closed) {
@@ -285,6 +298,44 @@ void applyRig(const QVector<RigNode> &nodes, const RigScope &scope, int row, con
         pose->rotation = tidyAngles(((node.looksBack ? way * turned({0, 180, 0}) : way) * turned(rig.follow.turn)).normalized().toEulerAngles());
 }
 
+void applyAim(const QVector<RigNode> &nodes, const RigScope &scope, int row, const Pose &target, Pose *pose) {
+    const RigAim &aim = nodes[row].rig->aim;
+    const QQuaternion own = turned(pose->rotation);
+    const QVector3D way = target.position + turned(target.rotation).rotatedVector(aim.offset) - pose->position;
+    // At the very place it aims at there is no way to face.
+    if (!(way.length() > 1e-6f))
+        return;
+    double share = aim.share.value;
+    if (!aim.share.text.isEmpty())
+        share = scope.value(aim.share.formula, row, share);
+    share = std::isfinite(share) ? std::clamp(share, 0.0, 1.0) : 1;
+    const QVector3D sides[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const QVector3D side = sides[int(aim.side)];
+    QQuaternion to;
+    QVector3D angles;
+    bool plain = false; // Whether the angles are known as they are.
+    if (aim.level && side.y() == 0) {
+        const double across = std::hypot(double(way.x()), double(way.z())), pitch = qRadiansToDegrees(std::atan2(double(way.y()), across));
+        // How far round the side is from +Z.
+        const double round = aim.side == RigSide::X ? 90 : aim.side == RigSide::MinusX ? -90 : aim.side == RigSide::MinusZ ? 180 : 0;
+        // Straight up or down every heading faces it, and it keeps its own.
+        const double heading = across < 1e-6 * double(way.length()) ? pose->rotation.y() + round : qRadiansToDegrees(std::atan2(double(way.x()), double(way.z())));
+        plain = aim.side == RigSide::Z || aim.side == RigSide::MinusZ;
+        angles = QVector3D(float(aim.side == RigSide::Z ? -pitch : pitch), float(std::remainder(heading - round, 360.0)), 0);
+        to = plain ? turned(angles) : turned({float(-pitch), float(heading), 0}) * turned({0, float(-round), 0});
+    } else {
+        to = QQuaternion::rotationTo(own.rotatedVector(side), way.normalized()) * own;
+    }
+    const double between = 2 * qRadiansToDegrees(std::acos(std::min(1.0, std::abs(double(QQuaternion::dotProduct(own.normalized(), to.normalized()))))));
+    if (between * share > aim.most)
+        share = aim.most / between;
+    if (share < 1)
+        to = QQuaternion::slerp(own, to, float(share)), plain = false;
+    pose->rotation = tidyAngles(plain ? angles : to.normalized().toEulerAngles());
+}
+
+bool aimSettles(const SceneObject &object) { return object.rig.aim.settles() && !object.isBone(); }
+
 QVector<int> rigOrder(QVector<RigNode> *nodes) {
     const qsizetype count = nodes->size();
     QVector<int> order, waiting;
@@ -298,7 +349,7 @@ QVector<int> rigOrder(QVector<RigNode> *nodes) {
             RigNode &node = (*nodes)[row];
             if (state[row] == Untouched) {
                 state[row] = Under;
-                for (int other : {node.parent, node.path, node.behind, node.target, node.pole})
+                for (int other : {node.parent, node.path, node.behind, node.target, node.pole, node.aimed})
                     if (other >= 0 && state[other] == Untouched)
                         waiting << other;
                 for (int other : std::as_const(node.after))
@@ -310,7 +361,7 @@ QVector<int> rigOrder(QVector<RigNode> *nodes) {
             if (state[row] == Done)
                 continue;
             // One not done by now waits for this one: a loop.
-            for (int *other : {&node.parent, &node.path, &node.behind, &node.target, &node.pole})
+            for (int *other : {&node.parent, &node.path, &node.behind, &node.target, &node.pole, &node.aimed})
                 if (*other >= 0 && state[*other] != Done)
                     *other = -1;
             node.after.removeIf([&](int other) { return state[other] != Done; });
@@ -326,7 +377,8 @@ bool hasRig(const SceneObject &object) { return !object.rig.isEmpty() || hasForm
 bool hasRigs(const QVector<SceneObject> &objects) { return std::any_of(objects.cbegin(), objects.cend(), hasRig); }
 
 bool changesWithFrame(const SceneObject &object) {
-    return !object.tracks.isEmpty() || object.rig.usesFrame()
+    // An aim that isn't stored is only there in what is shown, so that is made anew.
+    return !object.tracks.isEmpty() || object.rig.usesFrame() || (object.rig.aim.isSet() && !aimSettles(object))
         || std::any_of(object.modifiers.cbegin(), object.modifiers.cend(), [](const Modifier &one) {
                return std::any_of(one.formulas.cbegin(), one.formulas.cend(), [](const RigNumber &number) { return number.formula.uses("frame"); });
            });
@@ -348,6 +400,11 @@ QVector<int> dropLostPaths(QVector<SceneObject> *objects) {
             else
                 (*objects)[row].rig.reach.pole.clear();
             dropped << row;
+        }
+        if (list[row].rig.aim.isSet() && !keys.contains(list[row].rig.aim.target)) {
+            (*objects)[row].rig.aim = {};
+            if (dropped.isEmpty() || dropped.last() != row)
+                dropped << row;
         }
         const QMap<QString, RigShape> shapes = list[row].rig.shapes;
         for (auto it = shapes.cbegin(); it != shapes.cend(); ++it)
@@ -402,6 +459,7 @@ void exchangePaths(Rig *rig, const QHash<QString, QString> &keys) {
     rig->follow.behind = keys.value(rig->follow.behind, rig->follow.behind);
     rig->reach.target = keys.value(rig->reach.target, rig->reach.target);
     rig->reach.pole = keys.value(rig->reach.pole, rig->reach.pole);
+    rig->aim.target = keys.value(rig->aim.target, rig->aim.target);
     for (RigShape &shape : rig->shapes)
         shape.bone = keys.value(shape.bone, shape.bone);
 }
@@ -441,7 +499,7 @@ void findLimbs(const QVector<SceneObject> &objects, const QHash<QString, int> &r
         return;
     for (int row = 0; row < objects.size(); ++row) {
         RigNode &node = (*nodes)[row];
-        for (int other : {node.parent, node.path, node.target, node.pole})
+        for (int other : {node.parent, node.path, node.target, node.pole, node.aimed})
             if (const int end = other < 0 ? -1 : ends[other]; end >= 0 && end != row && end != ends[row] && !node.after.contains(end))
                 node.after << end;
     }
@@ -452,8 +510,8 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
     const QVector<int> parents = parentRows(objects);
     QHash<QString, int> rows;
     for (const SceneObject &object : objects)
-        if (object.rig.follow.isSet() || object.rig.reach.isSet())
-            for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole})
+        if (object.rig.follow.isSet() || object.rig.reach.isSet() || object.rig.aim.isSet())
+            for (const QString &key : {object.rig.follow.path, object.rig.follow.behind, object.rig.reach.target, object.rig.reach.pole, object.rig.aim.target})
                 if (!key.isEmpty())
                     rows.insert(key, -1);
     if (!rows.isEmpty())
@@ -468,6 +526,8 @@ QVector<RigNode> rigNodes(const QVector<SceneObject> &objects) {
         node.rig = &object.rig;
         node.parent = parents[row];
         node.looksBack = !object.hasScale();
+        if (object.rig.aim.isSet())
+            node.aimed = rows.value(object.rig.aim.target, -1);
         if (!object.rig.follow.isSet())
             continue;
         node.path = rows.value(object.rig.follow.path, -1);
@@ -537,6 +597,8 @@ QVector<int> settleRigs(QVector<SceneObject> *objects) {
         if (object.rig.acts())
             applyRig(nodes, scope, row, node.parent >= 0 ? &rest[node.parent] : nullptr, node.path >= 0 ? &rest[node.path] : nullptr,
                      alongs[row], &pose);
+        if (node.aimed >= 0 && aimSettles(object))
+            applyAim(nodes, scope, row, rest[node.aimed], &pose);
         bool differs = false;
         if (samePose(pose, stored)) {
             pose = stored;
@@ -683,6 +745,12 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
         QStringList troubles;
         if (nodes[row].path != asked[row].path || nodes[row].behind != asked[row].behind)
             troubles << "what it follows follows it in turn, so it stays where it is";
+        if (object.rig.aim.isSet()) {
+            if (nodes[row].aimed < 0)
+                troubles << "what it aims at is gone or goes where it goes, so it faces as it did";
+            if (std::any_of(asked.cbegin(), asked.cend(), [&](const RigNode &one) { return one.limb.contains(row); }))
+                troubles << "a reach bends it, which says how it is turned, so its aim does nothing";
+        }
         if (!object.rig.follow.behind.isEmpty() && asked[row].behind < 0)
             troubles << "the one it is to keep behind is gone";
         if (const RigReach &reach = object.rig.reach; reach.isSet()) {
@@ -710,6 +778,8 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
         }
         for (const RigDrive &drive : object.rig.drives)
             check(rigTargetName(drive.target), drive.formula);
+        if (!object.rig.aim.share.text.isEmpty())
+            check("the share of its aim", object.rig.aim.share.formula);
         for (auto it = object.rig.shapes.cbegin(); it != object.rig.shapes.cend(); ++it) {
             if (it->text.isEmpty())
                 continue;

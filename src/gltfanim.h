@@ -52,6 +52,7 @@ struct AnimatedNode {
     // this one waits for, as RigNode has them.
     int target = -1, pole = -1;
     QVector<int> limb{}, after{};
+    int aimed = -1; // What it aims at.
 };
 
 // The world-space pose of every node at a frame, which may be between whole

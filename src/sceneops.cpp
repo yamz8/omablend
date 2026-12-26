@@ -175,12 +175,6 @@ QString numberedOn(const QString &name, int i) {
     return match.captured(1) + QString::number(digits.toInt() + i - 1).rightJustified(digits.size(), '0');
 }
 
-QVector3D centreOf(const SceneObject &object) {
-    if (const auto box = worldBox(object))
-        return (box->min + box->max) / 2;
-    return object.position;
-}
-
 // To a ten-thousandth, which is as fine as anyone types, so a computed
 // angle or height reads as a short number in the file.
 float tidy(float value) {
@@ -212,6 +206,12 @@ QVector3D scaleOf(const QJsonValue &value) {
 } // namespace
 
 namespace sceneops {
+
+QVector3D centreOf(const SceneObject &object) {
+    if (const auto box = worldBox(object))
+        return (box->min + box->max) / 2;
+    return object.position;
+}
 
 QVector3D vec(const QJsonValue &value) {
     QVector3D v;
@@ -767,7 +767,7 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
     // copied too.
     for (int copy : std::as_const(outcome->ids)) {
         const SceneObject object = run.object(copy);
-        if (object.parent > 0 || object.rig.follow.isSet() || object.rig.reach.isSet())
+        if (object.parent > 0 || object.rig.follow.isSet() || object.rig.reach.isSet() || object.rig.aim.isSet())
             for (const QHash<QString, QString> &made : std::as_const(copies)) {
                 if (std::find(made.cbegin(), made.cend(), object.key) == made.cend())
                     continue;
@@ -1105,6 +1105,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         return applyShapeOp(run, ids, op, outcome, error);
     if (name == "reach")
         return applyReachOp(run, ids, op, outcome, error);
+    if (name == "aim")
+        return applyAimOp(run, ids, op, outcome, error);
     if (name == "follow")
         return applyFollow(run, ids, op, outcome, error);
     if (name == "key")

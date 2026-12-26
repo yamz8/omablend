@@ -316,6 +316,9 @@ QString setUndone(const SceneObject &object, const QVector3D &asked);
 bool applyFormulas(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyFollow(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyShapeOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
+// The middle of what shows of it, or its place where it has no mesh.
+QVector3D centreOf(const SceneObject &object);
+bool applyAimOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applyReachOp(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 
 bool applyKey(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);

@@ -224,6 +224,104 @@ private slots:
         QVERIFY(named(scene, "A").rig.follow.isSet());
     }
 
+    void aimingGoesOn_data() {
+        QTest::addColumn<QByteArray>("made");
+        QTest::addColumn<QByteArray>("more");
+        QTest::addColumn<QVector3D>("side");
+        QTest::newRow("camera") << QByteArray("'camera'") << QByteArray() << QVector3D(0, 0, -1);
+        QTest::newRow("lamp") << QByteArray("'spot'") << QByteArray() << QVector3D(0, 0, -1);
+        QTest::newRow("thing") << QByteArray("'cube'") << QByteArray() << QVector3D(0, 0, 1);
+        QTest::newRow("by its side") << QByteArray("'cube'") << QByteArray(", 'side': '-x'") << QVector3D(-1, 0, 0);
+        QTest::newRow("by its top") << QByteArray("'cone'") << QByteArray(", 'side': 'y'") << QVector3D(0, 1, 0);
+        QTest::newRow("not level") << QByteArray("'cube'") << QByteArray(", 'level': false") << QVector3D(0, 0, 1);
+    }
+
+    // It faces what it aims at at rest, after that is moved, and at every frame of its way.
+    void aimingGoesOn() {
+        QFETCH(QByteArray, made);
+        QFETCH(QByteArray, more);
+        QFETCH(QVector3D, side);
+        Backend backend;
+        apply(backend, QByteArray("[{'op': 'add', 'kind': 'cube', 'name': 'Fly', 'position': [0, 1, 6]}, {'op': 'add', 'kind': " + made + ", 'name': 'Eye', 'position': [1, 2, 3]},"
+                       "{'op': 'add', 'kind': 'cube', 'name': 'Lash', 'parent': 'Eye', 'position': [1, 2, 4]},"
+                       "{'op': 'aim', 'object': 'Eye', 'target': 'Fly'" + more + "}]").constData());
+        const auto faces = [&](const QVector<SceneObject> &shown) {
+            const SceneObject &eye = named(shown, "Eye");
+            const QVector3D to = QQuaternion::fromEulerAngles(eye.rotation).rotatedVector(side);
+            return QVector3D::dotProduct(to, (named(shown, "Fly").position - eye.position).normalized()) > 0.99999f;
+        };
+        QVERIFY(faces(shownScene(backend.storedObjects(), 1)));
+        apply(backend, "[{'op': 'set', 'object': 'Fly', 'position': [-4, 0, -2]}]");
+        QVERIFY(faces(shownScene(backend.storedObjects(), 1)));
+        const auto lash = [](const QVector<SceneObject> &shown) {
+            const SceneObject &eye = named(shown, "Eye");
+            return QQuaternion::fromEulerAngles(eye.rotation).conjugated().rotatedVector(named(shown, "Lash").position - eye.position);
+        };
+        const QVector3D hung = lash(shownScene(backend.storedObjects(), 1));
+        apply(backend, "[{'op': 'key', 'object': 'Fly', 'channel': 'position', 'keys': [{'frame': 1, 'value': [-4, 0, -2]}, {'frame': 11, 'value': [5, 7, 3]}, {'frame': 21, 'value': [1, -3, 9]}]}]");
+        for (int frame = 1; frame <= 21; ++frame) {
+            const QVector<SceneObject> shown = shownScene(backend.storedObjects(), frame);
+            QVERIFY2(faces(shown), qPrintable(QString::number(frame)));
+            QVERIFY(near(lash(shown), hung));
+        }
+        // And read back from its file, as saved again.
+        const QByteArray file = sceneToJson(backend.storedObjects());
+        QVERIFY(faces(shownScene(reread(file), 14)));
+        QCOMPARE(sceneToJson(reread(file)), file);
+        QVERIFY(named(backend, "Eye").rig.aim == named(reread(file), "Eye").rig.aim);
+    }
+
+    void aHeadGlancesAsFarAsItCan() {
+        Backend backend;
+        apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'Fly', 'position': [5, 0, 0]}, {'op': 'add', 'kind': 'cube', 'name': 'Head'},"
+                       "{'op': 'number', 'object': 'Head', 'numbers': {'look': 0}},"
+                       "{'op': 'aim', 'object': 'Head', 'target': 'Fly', 'share': 'look', 'most': 60},"
+                       "{'op': 'key', 'object': 'Head', 'channel': 'number.look', 'keys': [{'frame': 1, 'value': 0, 'ease': 'linear'}, {'frame': 11, 'value': 1}]}]");
+        const auto turned = [&](int frame) { return named(shownScene(backend.storedObjects(), frame), "Head").rotation.y(); };
+        QVERIFY(std::abs(turned(1)) < 1e-3f);
+        QVERIFY2(std::abs(turned(6) - 45) < 0.01f, qPrintable(QString::number(turned(6))));
+        QVERIFY2(std::abs(turned(11) - 60) < 0.01f, qPrintable(QString::number(turned(11))));
+        // What it is at rest isn't touched, however often it is settled.
+        apply(backend, "[{'op': 'set', 'object': 'Fly', 'position': [5, 0, 1]}]");
+        QCOMPARE(named(backend, "Head").rotation, QVector3D());
+    }
+
+    void aBoneAimsAndItsRestStays() {
+        Backend backend;
+        apply(backend, "[{'op': 'skeleton', 'bones': [{'name': 'Neck', 'head': [0, 1, 0], 'tail': [0, 1.2, 0]}, {'name': 'Head', 'parent': 'Neck', 'tail': [0, 1.5, 0]}]},"
+                       "{'op': 'add', 'kind': 'cube', 'name': 'Fly', 'position': [3, 1.2, 0]}]");
+        const QVector3D rest = named(backend, "Head").rotation;
+        apply(backend, "[{'op': 'aim', 'object': 'Head', 'target': 'Fly'}]");
+        QCOMPARE(named(backend, "Head").rotation, rest);
+        const QVector3D front = QQuaternion::fromEulerAngles(named(shownScene(backend.storedObjects(), 1), "Head").rotation).rotatedVector({0, 0, 1});
+        QVERIFY(near(front, {1, 0, 0}));
+    }
+
+    void refusesWhatCantBeAimed() {
+        Backend backend;
+        apply(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A'}, {'op': 'add', 'kind': 'cube', 'name': 'B', 'parent': 'A', 'position': [0, 0, 2]}, {'op': 'add', 'kind': 'cube', 'name': 'C', 'position': [3, 0, 0]}]");
+        const auto why = [&](const char *ops) {
+            QString error;
+            apply(backend, ops, &error);
+            return error;
+        };
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'B'}]").contains("back to itself"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'A'}]").contains("back to itself"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'share': 0.5}]").contains("give target"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'C', 'side': 'front'}]").contains("side"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'C', 'share': 2}]").contains("share"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'C', 'share': 'glance'}]").contains("glance"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'C'}, {'op': 'aim', 'object': 'C', 'target': 'A'}]").contains("back to itself"));
+        QVERIFY(why("[{'op': 'aim', 'object': 'A', 'target': 'C'}, {'op': 'set', 'object': 'A', 'rotation': [0, 10, 0]}]").contains("aims at another"));
+        // Gone, it is aimed at no more, and nothing turns.
+        apply(backend, "[{'op': 'aim', 'object': 'A', 'target': 'C'}]");
+        const QVector3D faced = named(backend, "A").rotation;
+        QVERIFY(std::abs(faced.y() - 90) < 1e-3f);
+        apply(backend, "[{'op': 'remove', 'object': 'C'}]");
+        QVERIFY(!named(backend, "A").rig.aim.isSet());
+        QCOMPARE(named(backend, "A").rotation, faced);
+    }
+
     void formulasKnowTheFrame() {
         Backend scene;
         QVERIFY(!apply(scene, "[{'op':'add','kind':'cube','name':'Fan'},{'op':'drive','object':'Fan','drives':{'rotation.y':'(frame - 1) * 6','roughness':'2'}}]").isEmpty());
