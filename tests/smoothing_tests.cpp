@@ -510,6 +510,36 @@ private slots:
         QVERIFY(gltfLeftOut(backend.objects()).join(' ').contains("sharp"));
     }
 
+    // A smooth file that weighs a flat end against the slope round it otherwise than
+    // is done here: the end is kept flat, which it nearly is there, and not ribbed.
+    void aFlatEndIsNotRibbed() {
+        PolyMesh mesh = subdivided(makePrimitive("cube"), 4);
+        const int first = int(mesh.vertices.size()), ballFaces = int(mesh.faces.size());
+        for (const auto &[radius, height] : {std::pair(1.0f, 0.0f), std::pair(1.25f, -0.25f)})
+            for (int i = 0; i < 6; ++i)
+                mesh.vertices << QVector3D(5 + radius * std::cos(float(i * M_PI / 3)), height, -radius * std::sin(float(i * M_PI / 3)));
+        QVector<int> end;
+        for (int i = 0; i < 6; ++i)
+            end << first + i;
+        mesh.faces << end;
+        for (int i = 0; i < 6; ++i)
+            mesh.faces << QVector<int>{first + i, first + 6 + i, first + 6 + (i + 1) % 6, first + (i + 1) % 6};
+        QVector<QVector3D> normals;
+        const Normals smooth = cornerNormals(mesh, Shading::Smooth);
+        for (qsizetype f = 0; f < mesh.faces.size(); ++f)
+            for (qsizetype c = 0; c < mesh.faces[f].size(); ++c)
+                normals << (f >= ballFaces && end.contains(mesh.faces.at(f)[c]) ? QVector3D(0, 1, 0) : smooth[f][c]);
+        QVERIFY(apart(smooth[ballFaces][0], {0, 1, 0}) > 0.18);
+        const ShadingFound found = shadingBy(mesh, normals, plainShadings());
+        QVERIFY(found.near);
+        QCOMPARE(found.shading, Shading::Smooth);
+        QCOMPARE(found.sharp.count(1), 6);
+        SceneObject object;
+        object.mesh = mesh;
+        shadeBy(&object, found);
+        QVERIFY(apart(cornerNormals(object.mesh, Shading::Smooth)[ballFaces][0], {0, 1, 0}) < 1e-6);
+    }
+
     // A tent of 60 degrees: one that is smooth across its ridge, one that isn't,
     // and one with no word of it.
     void objNormals_data() {

@@ -437,27 +437,26 @@ QVector<float> mendedEdges(const PolyMesh &mesh, const ShadingWay &way, const No
     static const float turns = std::cos(qDegreesToRadians(smoothAngle)), shows = 1 - std::cos(qDegreesToRadians(8.0f)), right = 1 - std::cos(qDegreesToRadians(5.0f));
     const QVector<MeshEdge> edges = meshEdges(mesh);
     QVector<float> sharp = way.sharp.isEmpty() ? QVector<float>(edges.size(), 0) : way.sharp;
-    std::vector<bool> ribbed(size_t(mesh.vertices.size()), false);
+    struct Side {
+        int face = -1;
+        bool ribbed = false; // At either end of the edge.
+    };
+    std::vector<Side> first(size_t(edges.size()));
     std::vector<QVector3D> ways;
     size_t corner = 0;
+    const auto ribbed = [&](size_t at) { return by.at[at] > shows && byAuto.at[at] < right; };
     for (int f = 0; f < mesh.faces.size(); ++f) {
         ways.push_back(faceNormal(mesh, f));
-        for (const int vertex : mesh.faces[f]) {
-            if (by.at[corner] > shows && byAuto.at[corner] < right)
-                ribbed[size_t(vertex)] = true;
-            ++corner;
-        }
-    }
-    std::vector<int> first(size_t(edges.size()), -1);
-    for (int f = 0; f < mesh.faces.size(); ++f) {
         const Face face = mesh.faces[f];
-        for (qsizetype c = 0; c < face.size(); ++c) {
-            const MeshEdge edge = makeEdge(face[c], face[(c + 1) % face.size()]);
-            const qsizetype at = edgeNumber(edges, edge);
-            const int other = std::exchange(first[size_t(at)], f);
-            if (other >= 0 && (ribbed[size_t(edge.a)] || ribbed[size_t(edge.b)]) && QVector3D::dotProduct(ways[size_t(f)], ways[size_t(other)]) < turns)
+        const size_t n = size_t(face.size());
+        for (size_t c = 0; c < n; ++c) {
+            const Side side{f, ribbed(corner + c) || ribbed(corner + (c + 1) % n)};
+            const qsizetype at = edgeNumber(edges, makeEdge(face[qsizetype(c)], face[qsizetype((c + 1) % n)]));
+            const Side other = std::exchange(first[size_t(at)], side);
+            if (other.face >= 0 && (side.ribbed || other.ribbed) && QVector3D::dotProduct(ways[size_t(f)], ways[size_t(other.face)]) < turns)
                 sharp[at] = 1;
         }
+        corner += n;
     }
     return sharp;
 }
