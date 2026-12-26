@@ -20,6 +20,7 @@
 #include "materialparts.h"
 #include "pathtrace.h"
 #include "sceneops.h"
+#include "studiokey.h"
 #include "texcoords.h"
 
 namespace {
@@ -308,6 +309,23 @@ private slots:
         QCOMPARE(width(0), 1.0);
         QCOMPARE(node(1).value("scale").toArray(), QJsonArray({2.0, 1.0, 1.0}));
         QCOMPARE(width(1), 0.5);
+    }
+
+    // A picture of what glows, black but for a little of it, lights the scene by
+    // that little: the studio's light isn't put out by all the rest.
+    void whatGlowsInAPictureLightsByIt() {
+        const QString some = m_folder.filePath("some.png");
+        QImage glow(64, 64, QImage::Format_RGB888);
+        glow.fill(Qt::black);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x)
+                glow.setPixel(x, y, qRgb(255, 255, 255));
+        QVERIFY(glow.save(some));
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'plane', 'name': 'All', 'color': '#ffffff', 'emission': 2}, " + covering("All") + "]"));
+        const double all = glowingLight(backend.objects());
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'All', 'color': '#ff0000', 'texture': {'emission': '" + some + "'}}]"));
+        QVERIFY2(std::abs(glowingLight(backend.objects()) / all - 1 / 16.0) < 0.002, qPrintable(QString::number(glowingLight(backend.objects()) / all)));
     }
 
     void overlapsAreSeen() {
