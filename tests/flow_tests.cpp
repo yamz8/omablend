@@ -2319,7 +2319,7 @@ private slots:
     void anObjectFollowsTheCurveSelected() {
         Flow w;
         QVERIFY(w.load());
-        w.window->resize(w.window->width(), 1400);
+        w.window->resize(w.window->width(), 1500);
         Curve line;
         line.points.resize(2);
         line.points[1].at = {10, 0, 0};

@@ -193,6 +193,15 @@ Q3D.View3D {
         from: shownHair
         pixels: view.height * Screen.devicePixelRatio
     }
+    ShownParticles {
+        id: shownParticles
+        parent: view
+        scene: view.objects ?? null
+    }
+    ParticleClouds {
+        from: shownParticles
+        glowOff: view.glowOff
+    }
     Q3D.Repeater3D {
         objectName: "renderObjects"
         model: objectGroups.singles

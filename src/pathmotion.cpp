@@ -245,7 +245,7 @@ void addMotion(SceneCopy *copy, Eye *eye, const QVector<SceneObject> &stored, in
     int before = -1;
     QVector<QMatrix4x4> places;
     for (SceneCopy::Body &body : copy->bodies) {
-        if (!mayMove(body.row))
+        if (!mayMove(body.row) || body.grains)
             continue;
         if (body.row != before) {
             before = body.row;

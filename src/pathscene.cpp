@@ -11,6 +11,32 @@
 
 namespace PathTrace {
 
+QVector<SceneCopy::Body> SceneCopy::bodiesOf(const SceneObject &object, int row) {
+    QVector<Body> bodies;
+    Body body;
+    body.mesh = drawnMesh(object);
+    if (body.mesh.isEmpty())
+        return bodies;
+    body.shading = drawnShading(object);
+    body.place = objectTransform(object);
+    body.row = row;
+    body.name = object.name, body.key = object.key, body.materialId = object.materialId;
+    const WornMaterials worn = wornMaterials(object);
+    body.partCount = worn.ofFaces.isEmpty() ? 0 : int(shownParts(object).size());
+    for (const WornMaterial &one : worn.list) {
+        body.color = one.color;
+        body.material = one.material;
+        body.part = worn.ofFaces.isEmpty() ? -1 : one.part;
+        body.partName = one.name;
+        body.mapping.reset();
+        if (one.material.texture.isSet())
+            body.mapping = textureMapping(object.kind, object.scale, one.material.texture);
+        body.materialId = one.part == 0 || object.materialId.isEmpty() ? object.materialId : object.materialId + '/' + one.name;
+        bodies << body;
+    }
+    return bodies;
+}
+
 SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &environment) {
     SceneCopy copy;
     copy.environment = environment;
@@ -25,27 +51,10 @@ SceneCopy SceneCopy::of(const QVector<SceneObject> &shown, const Environment &en
         }
         if (!object.hasMesh())
             continue;
-        Body body;
-        body.mesh = drawnMesh(object);
-        if (body.mesh.isEmpty())
+        const QVector<Body> bodies = bodiesOf(object, int(row));
+        if (bodies.isEmpty())
             continue;
-        body.shading = drawnShading(object);
-        body.place = objectTransform(object);
-        body.row = int(row);
-        body.name = object.name, body.key = object.key, body.materialId = object.materialId;
-        const WornMaterials worn = wornMaterials(object);
-        body.partCount = worn.ofFaces.isEmpty() ? 0 : int(shownParts(object).size());
-        for (const WornMaterial &one : worn.list) {
-            body.color = one.color;
-            body.material = one.material;
-            body.part = worn.ofFaces.isEmpty() ? -1 : one.part;
-            body.partName = one.name;
-            body.mapping.reset();
-            if (one.material.texture.isSet())
-                body.mapping = textureMapping(object.kind, object.scale, one.material.texture);
-            body.materialId = one.part == 0 || object.materialId.isEmpty() ? object.materialId : object.materialId + '/' + one.name;
-            copy.bodies << body;
-        }
+        copy.bodies << bodies;
         for (qsizetype i = 0; i < object.hairs.size(); ++i) {
             const Hair &hair = object.hairs[i];
             Body grown;
@@ -77,7 +86,8 @@ bool SceneCopy::looksLike(const SceneCopy &other) const {
         && std::equal(bodies.cbegin(), bodies.cend(), other.bodies.cbegin(), other.bodies.cend(), [](const Body &a, const Body &b) {
                return a.place == b.place && a.color == b.color && a.shading == b.shading && a.material == b.material
                    && a.mapping == b.mapping && a.part == b.part && a.partCount == b.partCount && a.during == b.during && a.mesh == b.mesh
-                   && a.strands == b.strands && a.tip == b.tip;
+                   && a.strands == b.strands && a.tip == b.tip
+                   && (a.grains == b.grains || (a.grains && b.grains && *a.grains == *b.grains));
            });
 }
 

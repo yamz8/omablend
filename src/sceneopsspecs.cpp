@@ -474,6 +474,59 @@ const QVector<OpSpec> &specs() {
                        {"rename", Type::Text, 0, 0, "a new name"},
                        {"remove", Type::True, 0, 0, "take it off; without a name, all of it"}},
                       "{\"op\": \"hair\", \"object\": \"Fox\", \"strands\": 40000, \"length\": 0.06, \"comb\": [0, -0.3, -1], \"clump\": 0.3, \"color\": \"#8a4a1c\", \"tipColor\": \"#d9a066\"}"};
+        ops << OpSpec{"particles", "Have an object give off many small things: sparks, rain, snow, dust, embers, confetti, leaves, smoke. Again changes only what is given: see omablend guide particles.",
+                      {objectField(), objectsField(),
+                       {"name", Type::Text, 0, 0, "which particles, as one object may give off several; default its only ones, or \"Particles\""},
+                       {"rate", Type::Number, 0, 1e8, "how many a second; default 200"},
+                       {"count", Type::Whole, 1, maxParticles, "or how many in all: at once, or spread evenly until `to`"},
+                       {"from", Type::Whole, -100000, 100000, "the frame they begin at; default the scene's first. Earlier has the air full already"},
+                       {"to", Type::Whole, -100000, 100000, "the last frame any are born; default never"},
+                       {"life", Type::Number, 0.01, 1000, "seconds each lasts; default 2"},
+                       {"lifeSpread", Type::Number, 0, 1, "how much that differs, as a share; default 0.2"},
+                       {"emitFrom", Type::Text, 0, 0, "surface|volume|point: where on the object they leave; default surface"},
+                       {"where", Type::NameOrNull, 0, 0, "a Number attribute, 0 to 1: how thickly they leave each place of the surface"},
+                       {"part", Type::NameOrNull, 0, 0, "only from the faces that wear this material of the object's"},
+                       {"showEmitter", Type::Bool, 0, 0, "false: the object is there only to give them off, and isn't seen"},
+                       {"speed", Type::Number, 0, 1000, "units a second they leave with; default 1"},
+                       {"speedSpread", Type::Number, 0, 1, "how much that differs; default 0.3"},
+                       {"direction", Type::Vec3, 0, 0, "the way they leave, in the object's own axes; default out of the surface, or every way from a point or volume"},
+                       {"cone", Type::Number, 0, 180, "degrees off that they may go; default 0"},
+                       {"inherit", Type::Number, -2, 2, "how much of the object's own speed they take along; default 0"},
+                       {"gravity", Type::Number, -10, 10, "as a share of the real one; below 0 rises; default 1"},
+                       {"wind", Type::Vec3, 0, 0, "the air's speed, units a second"},
+                       {"turbulence", Type::Number, 0, 100, "how fast the air swirls, units a second"},
+                       {"turbulenceSize", Type::Number, 0.001, 1000, "how large the swirls are; default 1"},
+                       {"drag", Type::Number, 0, 1000, "how strongly air takes them along: they fall no faster than 9.81 * gravity / drag; default 0, or 1 with wind or turbulence"},
+                       {"over", Type::Refs, 0, 0, "what they hit, moving and bending or not"},
+                       {"onHit", Type::Text, 0, 0, "bounce|stick|die; default bounce"},
+                       {"bounce", Type::Number, 0, 1, "how much of its speed it comes back with; default 0.4"},
+                       {"friction", Type::Number, 0, 10, "default 0.3"},
+                       {"look", Type::Text, 0, 0, "ball|streak|flake|square|puff; default ball. streak is a line along its way, flake and square are flat, puff is soft smoke"},
+                       {"copies", Type::RefOrNull, 0, 0, "instead of a look: an object, of which each is a copy in its own materials"},
+                       {"size", Type::Number, 0, 1000, "from side to side; default 0.02, a puff 0.3; of copies how many times as large as the object, default 1"},
+                       {"sizeSpread", Type::Number, 0, 1, "default 0.3"},
+                       {"sizeOverLife", Type::Shares, 0, 0, "shares of its size from birth to end, as [0, 1, 1, 0]"},
+                       {"color", Type::ColorOrNull, 0, 0, "default a light grey; copies keep their object's own"},
+                       {"colors", Type::Colors, 0, 0, "or each has one of these"},
+                       {"colorOverLife", Type::Colors, 0, 0, "or each goes through these as it ages"},
+                       {"glow", Type::Number, 0, 1000, "how brightly it shines, as a material's emission; default 0"},
+                       {"glowOverLife", Type::Shares, 0, 0, "shares of that"},
+                       {"opacity", Type::Number, 0, 0.99, "of a puff, through its middle; default 0.3"},
+                       {"opacityOverLife", Type::Shares, 0, 0, "shares of that"},
+                       {"streak", Type::Number, 0, 10, "how many seconds of its way a streak is long; default 0.02"},
+                       {"spin", Type::Number, 0, 100, "turns a second about an axis of its own; default 0.7 for flat ones and copies that aren't ahead"},
+                       {"ahead", Type::Bool, 0, 0, "true: turned to where it goes, its +Z ahead"},
+                       {"roughness", Type::Number, 0, 1, "default 0.5"},
+                       {"metallic", Type::Number, 0, 1, "default 0"},
+                       {"transmission", Type::Number, 0, 1, "how clear, 1 as drops of water are; default 0"},
+                       {"splash", Type::Settings, 0, 0, "what is born where one hits, at most 1000 at each: {\"count\": 5, \"speed\": 1, \"size\": 0.01, ...}, with the fields of how they move and look"},
+                       {"burst", Type::Settings, 0, 0, "the same, where one is gone"},
+                       {"trail", Type::Settings, 0, 0, "the same, all along its way, with a rate a second instead of a count"},
+                       {"seed", Type::Whole, 0, 1000000000, "another number, another arrangement; default 1"},
+                       {"rename", Type::Text, 0, 0, "a new name"},
+                       {"remove", Type::True, 0, 0, "take them off; without a name, all"}},
+                      "{\"op\": \"particles\", \"object\": \"Cloud\", \"rate\": 3000, \"from\": -40, \"speed\": 8, \"direction\": [0, -1, 0], \"look\": \"streak\", \"size\": 0.006, "
+                      "\"over\": [\"Ground\"], \"onHit\": \"die\", \"showEmitter\": false, \"splash\": {\"count\": 4, \"speed\": 1.2, \"size\": 0.008}}"};
         ops << OpSpec{"skin", "Have a mesh follow bones: a Skin modifier, and how much each bone holds each point. Again finds it anew.",
                       {objectField(), objectsField(),
                        {"root", Type::Ref, 0, 0, "a bone: it and all bones under it are followed"},
@@ -643,6 +696,9 @@ QString typeText(const Field &field) {
     case Type::Comb: return "[x, y, z], a name, or null";
     case Type::NameOrNull: return "a name, or null";
     case Type::ColorOrNull: return "\"#rrggbb\" or [r, g, b] 0 to 1, or null";
+    case Type::Colors: return "[colour, ...], or null";
+    case Type::Shares: return "[number, ...], or null";
+    case Type::Settings: return "{\"field\": value, ...}, or null";
     case Type::Vec3: return field.max > field.min ? "[x, y, z], each " + rangeText(field) : "[x, y, z]";
     case Type::Scale: return "number or [x, y, z]";
     case Type::Number: return rangeText(field);
@@ -867,7 +923,8 @@ static QString operationFor(const QString &name) {
         {"cube", "add"}, {"sphere", "add"}, {"cylinder", "add"}, {"cone", "add"}, {"torus", "add"}, {"plane", "add"}, {"sun", "add"},
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
         {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
-        {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"particles", "hair"}};
+        {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"sparks", "particles"}, {"rain", "particles"}, {"snow", "particles"}, {"dust", "particles"}, {"smoke", "particles"},
+        {"confetti", "particles"}, {"embers", "particles"}, {"leaves", "particles"}, {"emitter", "particles"}, {"emit", "particles"}, {"swarm", "particles"}};
     return meant.value(name.toLower());
 }
 

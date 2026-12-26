@@ -17,6 +17,7 @@
 #include "depthoffield.h"
 #include "describeparts.h"
 #include "modifiers.h"
+#include "particlescene.h"
 #include "parallel.h"
 #include "scenefile.h"
 #include "shownscene.h"
@@ -521,6 +522,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         // Said, as making the object itself visible wouldn't show it.
         if (object.withheld)
             entry.insert("hiddenByCollection", true);
+        if (onlyEmits(object))
+            entry.insert("onlyEmits", true);
         // Nor would making this one visible: it is there to cut or join these.
         if (object.tool) {
             QJsonArray shapesOf;
@@ -549,6 +552,8 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
         rigReport(shown, row, rigged.value(row), &entry);
         if (!object.hairs.isEmpty())
             entry.insert("hair", hairJson(object));
+        if (!object.particles.isEmpty())
+            entry.insert("particles", particlesJson(stored, row, timing, frame));
         if (shape.mesh) {
             QJsonObject material{{"color", object.color.name(object.color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb)},
                                  {"metallic", typed(object.material.metallic)},
@@ -932,6 +937,9 @@ QJsonObject describeScene(const QVector<SceneObject> &stored, const Timing &timi
                                     with < 0 ? QJsonArray{ref(stored, row)} : QJsonArray{ref(stored, row), ref(stored, with)});
             }
         }
+        for (int i = 0; i < stored[row].particles.size(); ++i)
+            for (const QString &wrong : particleTroubles(stored, row, i, timing))
+                warnings << warning("particles", QString("%1's %2: %3.").arg(refPlain(stored, row), stored[row].particles[i].name, wrong), QJsonArray{ref(stored, row)});
         const QStringList hairs = hairTroubles(shown[row]);
         for (qsizetype i = 0; i < hairs.size(); ++i)
             if (!hairs[i].isEmpty())

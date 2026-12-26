@@ -1,12 +1,19 @@
 #include "tracedview.h"
 
+#include <QElapsedTimer>
 #include <QQuickWindow>
 #include <QSGImageNode>
+#include <QTimer>
+
+#include "particlescene.h"
+#include "pathscene.h"
 
 namespace {
 // Milliseconds without a change before the tracer is told. It waits a little
 // itself as well (LiveTrace::startDelay).
 constexpr int settleTime = 50;
+// How long particles are worked on at a time, when a frame of them takes long.
+constexpr int slice = 40;
 } // namespace
 
 TracedView::TracedView(QQuickItem *parent) : QQuickItem(parent) {
@@ -30,6 +37,7 @@ void TracedView::setScene(Backend *scene) {
     m_scene = scene;
     if (scene) {
         connect(scene, &Backend::sceneTouched, this, &TracedView::look);
+        connect(scene, &Backend::timingChanged, this, &TracedView::look);
         connect(scene, &Backend::currentFrameChanged, this, &TracedView::look);
         connect(scene, &Backend::renderSettingsChanged, this, &TracedView::look);
         connect(scene, &Backend::stageChanged, this, &TracedView::look);
@@ -62,6 +70,7 @@ void TracedView::setOn(bool on) {
     } else {
         m_trace.stop();
         m_objects.clear();
+        m_particles = {};
     }
     update();
     emit onChanged();
@@ -113,11 +122,18 @@ LiveView TracedView::viewNow() const {
     return view;
 }
 
+// What particles go by besides the objects as shown, or none of it.
+TracedView::ParticlesAt TracedView::particlesNow() const {
+    if (!m_scene || !hasParticles(m_scene->storedObjects()))
+        return {};
+    return {m_scene->currentFrame(), m_scene->timing(), m_scene->storedObjects()};
+}
+
 void TracedView::look() {
     if (!m_on)
         return;
     if (!m_stale) {
-        if (m_scene && m_scene->objects() == m_objects && m_scene->environment() == m_environment && viewNow() == m_view)
+        if (m_scene && m_scene->objects() == m_objects && m_scene->environment() == m_environment && particlesNow() == m_particles && viewNow() == m_view)
             return;
         m_stale = true;
         m_trace.hold();
@@ -131,14 +147,29 @@ void TracedView::look() {
 void TracedView::tell() {
     if (!m_on || m_busy || !m_scene || !m_camera)
         return;
+    const ParticlesAt particles = particlesNow();
+    if (!particles.stored.isEmpty()) {
+        QElapsedTimer since;
+        since.start();
+        std::vector<ParticleCloud> clouds;
+        if (!particleClouds(particles.stored, m_scene->objects(), particles.timing, particles.frame, &clouds, [&] { return since.elapsed() > slice; })) {
+            // What was worked out is kept: once more when the window has had its turn.
+            QTimer::singleShot(0, this, &TracedView::tell);
+            return;
+        }
+    }
     // Held until both are told, so they are one start.
     m_trace.hold();
     m_view = viewNow();
     m_trace.setView(m_view);
-    if (m_objects.isEmpty() || m_scene->objects() != m_objects || m_scene->environment() != m_environment) {
+    if (m_objects.isEmpty() || m_scene->objects() != m_objects || m_scene->environment() != m_environment || !(particles == m_particles)) {
         m_objects = m_scene->objects();
         m_environment = m_scene->environment();
-        m_trace.setScene(m_objects, m_environment);
+        m_particles = particles;
+        m_trace.setScene(m_objects, m_environment, [&](PathTrace::SceneCopy *copy) {
+            if (!particles.stored.isEmpty())
+                PathTrace::addParticles(copy, particles.stored, m_objects, particles.timing, particles.frame, 0);
+        });
     }
     m_stale = false;
     m_trace.resume();

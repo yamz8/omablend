@@ -170,8 +170,11 @@ LiveTrace::~LiveTrace() {
 
 bool LiveTrace::available() { return PathTrace::available(); }
 
-void LiveTrace::setScene(const QVector<SceneObject> &shown, const Environment &environment) {
-    auto scene = std::make_shared<const PathTrace::SceneCopy>(PathTrace::SceneCopy::of(shown, environment));
+void LiveTrace::setScene(const QVector<SceneObject> &shown, const Environment &environment, const std::function<void(PathTrace::SceneCopy *)> &particles) {
+    PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(shown, environment);
+    if (particles)
+        particles(&copy);
+    auto scene = std::make_shared<const PathTrace::SceneCopy>(std::move(copy));
     // What the window tells of may be only a new name. The scene is changed
     // on this thread alone, so it can be read here with no lock.
     if (m_hasScene && m_problem.isEmpty() && m_shared->scene->looksLike(*scene))

@@ -159,6 +159,11 @@ struct MovedStance : Stance {
 
 struct Body : Stance {
     std::shared_ptr<const Form> form;
+    // Many at once (pathgrains.h), each told apart by a number; of copies the
+    // form is that of what they are copies of, and there is none of the rest.
+    std::shared_ptr<const Grains> grains;
+    qsizetype firstGlow = -1; // Where those of it that give light begin, among all that do.
+    float emission = 0; // Of copies' own material, by which glow is worked out.
     // Where one that moves is, at evenly spread times: its columns and its
     // place. It is always a copy.
     struct Step {
@@ -259,6 +264,112 @@ float smooth(float low, float high, float x) {
     return t * t * (3 - 2 * t);
 }
 
+// How many triangles a flat particle has.
+constexpr unsigned trianglesOfFlat(Grains::Shape shape) { return shape == Grains::Squares ? 2 : 4; }
+
+// Where a particle is at a time while the shutter is open.
+V3 placeOf(const Grains::One &one, float time) { return from(one.place) + from(one.speed) * (time - 0.5f); }
+
+// The way a streak lies, which its turn holds, as its speed is nothing where
+// the shutter stands still.
+V3 streakWay(const Grains::One &one) { return {one.turn[0], one.turn[1], one.turn[2]}; }
+
+// How a flat one or a copy is turned then, as columns of its size.
+void turnedAt(const Grains::One &one, QVector3D scale, float time, V3 (&way)[3]) {
+    QQuaternion turn(one.turn[3], one.turn[0], one.turn[1], one.turn[2]);
+    if (const float spin = one.spin.length(); spin > 0)
+        turn = QQuaternion::fromAxisAndAngle(one.spin / spin, spin * (time - 0.5f) * 180 / pi) * turn;
+    way[0] = from(turn.rotatedVector({one.size * scale.x(), 0, 0}));
+    way[1] = from(turn.rotatedVector({0, one.size * scale.y(), 0}));
+    way[2] = from(turn.rotatedVector({0, 0, one.size * scale.z()}));
+}
+
+// A copy at a time, as Embree has it: straight from how it is as the shutter
+// opens to how it is as that closes.
+MovedStance copyAt(const Grains &grains, size_t number, float time) {
+    const Grains::One &one = grains.all[number];
+    V3 a[3], b[3];
+    turnedAt(one, grains.scale, 0, a);
+    if (grains.moves)
+        turnedAt(one, grains.scale, 1, b);
+    MovedStance stance;
+    stance.copy = true;
+    for (int axis = 0; axis < 3; ++axis)
+        stance.way[axis] = grains.moves ? mix(a[axis], b[axis], time) : a[axis];
+    const V3 middle = from(grains.middle);
+    stance.place = placeOf(one, grains.moves ? time : 0.5f) - stance.directed(middle);
+    for (int axis = 0; axis < 3; ++axis)
+        stance.upright[axis] = cross(stance.way[(axis + 1) % 3], stance.way[(axis + 2) % 3]);
+    if (dot(stance.way[0], stance.upright[0]) < 0)
+        for (V3 &column : stance.upright)
+            column = -column;
+    return stance;
+}
+
+// A ball or a streak that gives light, as it is seen from a place: how to pick
+// a way to it, and the chance per solid angle that one is picked. A streak is
+// taken for the flat strip that is turned to there, as wide as it is and as
+// long as makes it as large as it looks.
+struct SeenGlow {
+    V3 origin, middle, along, aside, facing;
+    float half = 0, length = 0, solid = 0, cosine = 1, distance = 0;
+    SeenGlow(const Grains &grains, const Grains::One &one, float time, V3 seenFrom) : origin(seenFrom) {
+        half = one.size / 2;
+        const V3 head = placeOf(one, time);
+        if (grains.shape == Grains::Balls) {
+            middle = head;
+            facing = middle - origin;
+            distance = parts::length(facing);
+            if (distance <= half * 1.0001f)
+                return;
+            facing = facing * (1 / distance);
+            // Of a small one the cosine is 1 as near as can be told.
+            const float sine2 = half * half / (distance * distance);
+            cosine = std::sqrt(1 - sine2);
+            solid = 2 * pi * sine2 / (1 + cosine);
+            return;
+        }
+        along = streakWay(one);
+        middle = head - along * (one.length / 2);
+        length = one.length + half * pi / 2;
+        facing = middle - origin;
+        distance = parts::length(facing);
+        if (distance <= half * 1.01f)
+            return;
+        aside = cross(facing * (1 / distance), along);
+        if (dot(aside, aside) < 1e-8f)
+            aside = Frame(along).t;
+        aside = unit(aside);
+        facing = unit(cross(along, aside));
+        solid = 1;
+    }
+    bool seen() const { return solid > 0; }
+    // The way to a place on it, and how far that is, short of the thing itself.
+    V3 pick(Sampler::Pair u, float *far, float *density) const {
+        if (length <= 0) {
+            const float z = 1 - u.x * (solid / (2 * pi)), r = std::sqrt(std::max(0.0f, 1 - z * z));
+            const V3 way = Frame(facing).out({r * std::cos(2 * pi * u.y), r * std::sin(2 * pi * u.y), z});
+            *density = 1 / solid;
+            *far = distance - half;
+            return way;
+        }
+        const V3 target = middle + along * ((u.x - 0.5f) * length) + aside * ((2 * u.y - 1) * half) - origin;
+        const float far2 = dot(target, target);
+        *far = std::sqrt(far2);
+        const V3 way = target * (1 / *far);
+        *density = far2 / (std::max(1e-4f, std::abs(dot(way, facing))) * length * 2 * half);
+        // Up to its skin, which is the farther before its middle the more the
+        // way there goes along it.
+        const float slant = dot(way, along);
+        *far -= 1.05f * half / std::sqrt(std::max(1e-4f, 1 - slant * slant));
+        return way;
+    }
+    // The chance of having picked this way, which does meet it.
+    float densityOf(V3 way, float far) const {
+        return length <= 0 ? 1 / solid : far * far / (std::max(1e-4f, std::abs(dot(way, facing))) * length * 2 * half);
+    }
+};
+
 // The chance-weighted choice of one of many.
 struct Picker {
     std::vector<float> cumulative;
@@ -336,6 +447,9 @@ struct Hit {
     float time = 0; // The ray's.
     int body = -1;
     unsigned triangle = 0;
+    unsigned grain = 0;     // Which one, of a body that is many.
+    // In a puff of smoke rather than on a surface: light goes every way from there.
+    bool adrift = false;
     V3 point, flat, normal; // flat: the triangle's own normal; both toward the ray.
     V3 smooth;              // The normal without a map's bumps, which a clear coat lies flat over.
     V3 color, glow;
@@ -355,7 +469,7 @@ struct Hit {
     // Whether light going this way leaves the surface or goes into it. A
     // round one is asked as it looks, not by the flat triangle, whose edges
     // would show where light ends and shade begins.
-    bool opensTo(V3 way) const { return fibre > 0 || dot(way, round ? smooth : flat) > 0; }
+    bool opensTo(V3 way) const { return fibre > 0 || adrift || dot(way, round ? smooth : flat) > 0; }
 };
 
 // How a surface sends light on: a matte layer under a clear or metal coat.
@@ -495,6 +609,18 @@ struct WayOut {
     }
 };
 
+// How a mote of smoke sends light on: evenly every way.
+struct Adrift {
+    V3 value(V3, V3, float *density) const {
+        *density = 1 / (4 * pi);
+        return V3{*density, *density, *density};
+    }
+    static V3 sample(Sampler::Pair u) {
+        const float z = 1 - 2 * u.x, r = std::sqrt(std::max(0.0f, 1 - z * z));
+        return {r * std::cos(2 * pi * u.y), r * std::sin(2 * pi * u.y), z};
+    }
+};
+
 // How much to trust one of two ways of finding the same light.
 float trust(float own, float other) {
     const float a = own * own, b = other * other;
@@ -526,7 +652,7 @@ bool closed(const PolyMesh &mesh) {
 // A ray that has just gone through one triangle, which it must not meet again.
 struct Passing {
     RTCRayQueryContext context;
-    unsigned body, triangle;
+    unsigned body, triangle, grain = 0;
     // Nothing but this body counts, for light inside it.
     bool within = false;
 };
@@ -534,12 +660,16 @@ void skipPassed(const RTCFilterFunctionNArguments *args) {
     const auto *passing = reinterpret_cast<const Passing *>(args->context);
     const unsigned copy = RTCHitN_instID(args->hit, args->N, 0, 0);
     const unsigned body = copy == RTC_INVALID_GEOMETRY_ID ? RTCHitN_geomID(args->hit, args->N, 0) : copy;
+    // Of what is there many times over it is one alone.
+    const unsigned number = copy == RTC_INVALID_GEOMETRY_ID ? 0 : RTCHitN_instPrimID(args->hit, args->N, 0, 0);
+    const bool same = body == passing->body && (number == 0 || number == RTC_INVALID_GEOMETRY_ID || number == passing->grain)
+        && (passing->grain == 0 || number == passing->grain);
     if (passing->within) {
-        if (body != passing->body)
+        if (!same)
             args->valid[0] = 0;
         return;
     }
-    if (body == passing->body && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
+    if (same && RTCHitN_primID(args->hit, args->N, 0) == passing->triangle)
         args->valid[0] = 0;
 }
 
@@ -556,6 +686,17 @@ struct Sheen {
         return V3{1, 1, 1} * (share * d * ggxG2(v.z, l.z, alpha) / (4 * v.z));
     }
 };
+
+// The puffs a ray goes through, noted as Embree finds them and let pass.
+struct Gathering {
+    RTCRayQueryContext context;
+    std::vector<std::pair<unsigned, unsigned>> *found;
+};
+void gather(const RTCFilterFunctionNArguments *args) {
+    const auto *gathering = reinterpret_cast<const Gathering *>(args->context);
+    gathering->found->emplace_back(RTCHitN_geomID(args->hit, args->N, 0), RTCHitN_primID(args->hit, args->N, 0));
+    args->valid[0] = 0;
+}
 
 struct EmbreeScene {
     RTCDevice device;
@@ -653,11 +794,15 @@ private:
 class LikeBodies {
 public:
     int numberOf(const SceneCopy::Body &body) {
+        if (body.grains && body.grains->shape != Grains::Copies)
+            return 0; // These share nothing, so any number does.
         const Of of = body.strands ? Of{strandsOf(body), -2} : Of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
         const auto found = m_numbers.constFind(of);
         return found != m_numbers.constEnd() ? *found : *m_numbers.insert(of, int(m_numbers.size()));
     }
     int find(const SceneCopy::Body &body) const {
+        if (body.grains && body.grains->shape != Grains::Copies)
+            return -1;
         if (body.strands) {
             const qsizetype hair = m_hair.indexOf(body.strands);
             return hair < 0 ? -1 : m_numbers.value({int(hair), -2}, -1);
@@ -721,7 +866,7 @@ public:
         // What was finished is of use even to one that comes after a stop.
         if (kept)
             kept->like = m_like, kept->forms = m_forms;
-        if (stopped || !commit(m_embree.device, m_embree.scene, settings.stopped)) {
+        if (stopped || (m_air && !commit(m_embree.device, m_air->scene, settings.stopped)) || !commit(m_embree.device, m_embree.scene, settings.stopped)) {
             stopped = true;
             return;
         }
@@ -732,7 +877,8 @@ public:
         m_lampRadius = 0.05f * std::clamp(length(across) / 4, 0.0f, 1.0f);
         const float total = m_glowPicker.total;
         for (Body &body : m_bodies) {
-            body.glowDensity = total > 0 ? luminance(body.glow) / total : 0;
+            // What many give is found by its own picker, or by chance alone.
+            body.glowDensity = total > 0 && !body.grains ? luminance(body.glow) / total : 0;
             for (float &density : body.glowDensities)
                 density = total > 0 ? density / total : 0;
         }
@@ -940,6 +1086,8 @@ private:
     // How many objects have each mesh, to know which is worth holding once.
     void countCopies(const SceneCopy &scene, const Kept *kept) {
         for (const SceneCopy::Body &object : scene.bodies) {
+            if (object.grains && object.grains->shape != Grains::Copies)
+                continue;
             const size_t like = size_t(likeOf(object));
             m_users.resize(std::max(m_users.size(), like + 1));
             ++m_users[like];
@@ -1111,13 +1259,206 @@ private:
         return geometry;
     }
 
+    // The geometry of particles other than copies: balls and puffs as points
+    // with a size, streaks as straight pieces of a round line, flat ones as
+    // triangles. Null without the memory for them.
+    RTCGeometry pointsOf(const Grains &grains) {
+        const size_t count = grains.all.size();
+        const unsigned steps = grains.moves ? 2 : 1;
+        const bool flat = grains.shape == Grains::Flakes || grains.shape == Grains::Squares, streaks = grains.shape == Grains::Streaks;
+        const size_t corners = !flat ? 1 : grains.shape == Grains::Squares ? 4 : 6;
+        RTCGeometry geometry = rtcNewGeometry(m_embree.device, flat ? RTC_GEOMETRY_TYPE_TRIANGLE : streaks ? RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE : RTC_GEOMETRY_TYPE_SPHERE_POINT);
+        const auto none = [&] {
+            if (geometry)
+                rtcReleaseGeometry(geometry);
+            problem = "There wasn't enough memory for the scene's particles.";
+            return nullptr;
+        };
+        if (!geometry)
+            return none();
+        rtcSetGeometryTimeStepCount(geometry, steps);
+        for (unsigned step = 0; step < steps; ++step) {
+            const float time = steps == 1 ? 0.5f : float(step);
+            auto *to = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, step, flat ? RTC_FORMAT_FLOAT3 : RTC_FORMAT_FLOAT4,
+                                                                    (flat ? 3 : 4) * sizeof(float), count * (streaks ? 2 : corners)));
+            if (!to)
+                return none();
+            for (const Grains::One &one : grains.all) {
+                const V3 at = placeOf(one, time);
+                if (!flat) {
+                    if (streaks) {
+                        const V3 tail = at - streakWay(one) * one.length;
+                        *to++ = tail.x, *to++ = tail.y, *to++ = tail.z, *to++ = one.size / 2;
+                    }
+                    *to++ = at.x, *to++ = at.y, *to++ = at.z, *to++ = one.size / 2;
+                    continue;
+                }
+                V3 way[3];
+                turnedAt(one, {1, 1, 1}, time, way);
+                for (size_t i = 0; i < corners; ++i) {
+                    // A square, or a flake with six sides.
+                    const float a = corners == 4 ? (float(i) + 0.5f) * pi / 2 : float(i) * pi / 3, r = corners == 4 ? std::sqrt(0.5f) : 0.5f;
+                    const V3 p = at + way[0] * (r * std::cos(a)) + way[2] * (r * std::sin(a));
+                    *to++ = p.x, *to++ = p.y, *to++ = p.z;
+                }
+            }
+        }
+        if (flat || streaks) {
+            const size_t pieces = flat ? trianglesOfFlat(grains.shape) : 1;
+            auto *index = static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, flat ? RTC_FORMAT_UINT3 : RTC_FORMAT_UINT,
+                                                                         (flat ? 3 : 1) * sizeof(quint32), count * pieces));
+            if (!index)
+                return none();
+            for (size_t i = 0; i < count; ++i)
+                for (size_t k = 0; k < pieces; ++k) {
+                    if (!flat) {
+                        *index++ = quint32(2 * i);
+                        continue;
+                    }
+                    const quint32 first = quint32(i * corners);
+                    *index++ = first, *index++ = first + quint32(k) + 2, *index++ = first + quint32(k) + 1;
+                }
+        }
+        rtcCommitGeometry(geometry);
+        return geometry;
+    }
+
+    void addGrains(const SceneCopy::Body &object, qsizetype at) {
+        const Grains &grains = *object.grains;
+        Body body;
+        body.grains = object.grains;
+        body.row = object.row, body.from = at;
+        m_moving = m_moving || grains.moves;
+        if (grains.shape == Grains::Puffs) {
+            if (!m_air) {
+                m_air = std::make_unique<EmbreeScene>(m_embree.device);
+                rtcSetSceneFlags(m_air->scene, RTC_SCENE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS);
+            }
+            if (RTCGeometry geometry = pointsOf(grains)) {
+                rtcAttachGeometryByID(m_air->scene, geometry, unsigned(m_puffs.size()));
+                rtcReleaseGeometry(geometry);
+                m_puffs.push_back(object.grains);
+            }
+            return;
+        }
+        RTCGeometry geometry = nullptr;
+        if (grains.shape == Grains::Copies) {
+            const size_t like = size_t(likeOf(object));
+            std::shared_ptr<Form> form = m_forms[like] ? m_forms[like] : formOf(object, nullptr, body);
+            if (!form || (!form->tree && !plant(form, like)))
+                return;
+            geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_INSTANCE_ARRAY);
+            rtcSetGeometryInstancedScene(geometry, form->tree);
+            const unsigned steps = grains.moves ? 2 : 1;
+            rtcSetGeometryTimeStepCount(geometry, steps);
+            for (unsigned step = 0; step < steps; ++step) {
+                auto *to = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_TRANSFORM, step, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, 12 * sizeof(float), grains.all.size()));
+                if (!to) {
+                    rtcReleaseGeometry(geometry);
+                    problem = "There wasn't enough memory for the scene's particles.";
+                    return;
+                }
+                for (size_t i = 0; i < grains.all.size(); ++i) {
+                    const MovedStance stance = copyAt(grains, i, steps == 1 ? 0.5f : float(step));
+                    for (const V3 &column : {stance.way[0], stance.way[1], stance.way[2], stance.place})
+                        *to++ = column.x, *to++ = column.y, *to++ = column.z;
+                }
+            }
+            rtcCommitGeometry(geometry);
+            body.copy = true;
+            dress(object, *form, &body);
+            body.emission = object.material.emission;
+            body.form = std::move(form);
+        } else {
+            if (!(geometry = pointsOf(grains)))
+                return;
+            body.metallic = object.material.metallic, body.roughness = object.material.roughness;
+            body.transmission = grains.transmission * (1 - body.metallic);
+            body.ior = 1.33f;
+            // Too small to see light bend in, it goes straight through.
+            body.thin = true;
+            m_glass = m_glass || body.transmission > 0;
+            if (grains.shape == Grains::Balls || grains.shape == Grains::Streaks)
+                for (size_t i = 0; i < grains.all.size(); ++i) {
+                    const Grains::One &one = grains.all[i];
+                    const float bright = one.glow * luminance({one.rgb[0], one.rgb[1], one.rgb[2]}), half = one.size / 2;
+                    if (!(bright > 0))
+                        continue;
+                    if (body.firstGlow < 0)
+                        body.firstGlow = qsizetype(m_grainGlows.size());
+                    // As often as it gives light, seen from the side.
+                    m_grainPicker.add(bright * (pi * half * half + 2 * half * one.length));
+                    m_grainGlows.push_back({unsigned(m_bodies.size()), unsigned(i)});
+                }
+        }
+        rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
+        rtcReleaseGeometry(geometry);
+        m_bodies.push_back(std::move(body));
+        m_places.push_back({});
+    }
+
+    // Gives a body what its object is made of.
+    void dress(const SceneCopy::Body &object, Form &form, Body *body) {
+        body->color = linear(object.color);
+        body->glow = body->color * object.material.emission;
+        body->metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
+        body->roughness = std::clamp(object.material.roughness, 0.0f, 1.0f);
+        body->transmission = std::clamp(object.material.transmission, 0.0f, 1.0f) * (1 - body->metallic);
+        body->ior = std::clamp(object.material.ior, SurfaceMaterial::minIor, SurfaceMaterial::maxIor);
+        const MaterialLayers &layers = object.material.layers;
+        body->layers.coat = std::clamp(layers.clearcoat, 0.0f, 1.0f);
+        body->layers.coatRoughness = std::clamp(layers.clearcoatRoughness, 0.0f, 1.0f);
+        body->layers.sheen = linear(layers.sheenColor) * std::clamp(layers.sheen, 0.0f, 1.0f);
+        body->layers.sheenRoughness = std::clamp(layers.sheenRoughness, 0.0f, 1.0f);
+        const float radius = layers.subsurfaceRadius;
+        const bool wanders = layers.subsurface > 0 && radius > 0 && body->metallic < 1 && body->transmission < 1;
+        if ((body->transmission > 0 || wanders) && form.open < 0)
+            form.open = !closed(object.mesh);
+        if (wanders && !form.open) {
+            // A colour that goes no way at all would take forever to get
+            // anywhere; a hundredth of the others' can't be told from it.
+            const V3 far = linear(layers.subsurfaceColor) * radius;
+            const float least = 0.01f * radius;
+            body->layers.inner = std::clamp(layers.subsurface, 0.0f, 1.0f);
+            body->layers.path = {std::max(far.x, least), std::max(far.y, least), std::max(far.z, least)};
+        }
+        if (body->transmission > 0) {
+            body->thin = form.open;
+            m_glass = true;
+        }
+        if (object.material.texture.isSet()) {
+            body->image = Map(object.material.texture.image, true, liesOnce(object.material.texture.fit));
+            body->normal = Map(object.material.texture.normalMap(), false, liesOnce(object.material.texture.fit));
+            body->rough = Map(object.material.texture.roughnessMap(), false, liesOnce(object.material.texture.fit));
+        }
+    }
+
+    // Gives a form that is held once a tree of its own.
+    bool plant(const std::shared_ptr<Form> &form, size_t like) {
+        RTCGeometry triangles = trianglesOf(*form);
+        if (!triangles)
+            return false;
+        form->tree = rtcNewScene(m_embree.device);
+        rtcAttachGeometry(form->tree, triangles);
+        rtcReleaseGeometry(triangles);
+        if (!commit(m_embree.device, form->tree, m_settings.stopped)) {
+            stopped = true;
+            return false;
+        }
+        m_forms[like] = form;
+        return true;
+    }
+
     void addBody(const SceneCopy::Body &object, qsizetype at) {
         if (object.strands) {
             addHair(object, at);
             return;
         }
+        if (object.grains) {
+            addGrains(object, at);
+            return;
+        }
         const PolyMesh &mesh = object.mesh;
-        const SceneTexture &texture = object.material.texture;
         const QMatrix4x4 &place = object.place;
         const QMatrix3x3 upright = place.normalMatrix();
         Body body;
@@ -1143,19 +1484,8 @@ private:
             return;
         RTCGeometry geometry = nullptr;
         if (once) {
-            if (!form->tree) {
-                RTCGeometry triangles = trianglesOf(*form);
-                if (!triangles)
-                    return;
-                form->tree = rtcNewScene(m_embree.device);
-                rtcAttachGeometry(form->tree, triangles);
-                rtcReleaseGeometry(triangles);
-                if (!commit(m_embree.device, form->tree, m_settings.stopped)) {
-                    stopped = true;
-                    return;
-                }
-                m_forms[like] = form;
-            }
+            if (!form->tree && !plant(form, like))
+                return;
             geometry = instanceOf(*form, object, &body);
         } else if (!(geometry = trianglesOf(*form))) {
             return;
@@ -1163,38 +1493,7 @@ private:
         body.copy = once;
         body.row = object.row;
         body.from = at;
-        body.color = linear(object.color);
-        body.glow = body.color * object.material.emission;
-        body.metallic = std::clamp(object.material.metallic, 0.0f, 1.0f);
-        body.roughness = std::clamp(object.material.roughness, 0.0f, 1.0f);
-        body.transmission = std::clamp(object.material.transmission, 0.0f, 1.0f) * (1 - body.metallic);
-        body.ior = std::clamp(object.material.ior, SurfaceMaterial::minIor, SurfaceMaterial::maxIor);
-        const MaterialLayers &layers = object.material.layers;
-        body.layers.coat = std::clamp(layers.clearcoat, 0.0f, 1.0f);
-        body.layers.coatRoughness = std::clamp(layers.clearcoatRoughness, 0.0f, 1.0f);
-        body.layers.sheen = linear(layers.sheenColor) * std::clamp(layers.sheen, 0.0f, 1.0f);
-        body.layers.sheenRoughness = std::clamp(layers.sheenRoughness, 0.0f, 1.0f);
-        const float radius = layers.subsurfaceRadius;
-        const bool wanders = layers.subsurface > 0 && radius > 0 && body.metallic < 1 && body.transmission < 1;
-        if ((body.transmission > 0 || wanders) && form->open < 0)
-            form->open = !closed(mesh);
-        if (wanders && !form->open) {
-            // A colour that goes no way at all would take forever to get
-            // anywhere; a hundredth of the others' can't be told from it.
-            const V3 far = linear(layers.subsurfaceColor) * radius;
-            const float least = 0.01f * radius;
-            body.layers.inner = std::clamp(layers.subsurface, 0.0f, 1.0f);
-            body.layers.path = {std::max(far.x, least), std::max(far.y, least), std::max(far.z, least)};
-        }
-        if (body.transmission > 0) {
-            body.thin = form->open;
-            m_glass = true;
-        }
-        if (texture.isSet()) {
-            body.image = Map(texture.image, true, liesOnce(texture.fit));
-            body.normal = Map(texture.normalMap(), false, liesOnce(texture.fit));
-            body.rough = Map(texture.roughnessMap(), false, liesOnce(texture.fit));
-        }
+        dress(object, *form, &body);
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
         rtcReleaseGeometry(geometry);
         if (largest(body.glow) > 0) {
@@ -1336,6 +1635,8 @@ private:
 
     // Where a ray that leaves the surface this way starts.
     static V3 leaving(const Hit &hit, V3 way) {
+        if (hit.adrift)
+            return hit.start;
         if (hit.fibre > 0) {
             // Off the strand's far side, as it goes through it.
             const V3 across = way - hit.along * dot(way, hit.along);
@@ -1354,7 +1655,7 @@ private:
     void raise(Hit *hit) const {
         const Body &shape = m_bodies[size_t(hit->body)];
         std::optional<MovedStance> moved;
-        const Stance &body = stanceOf(shape, hit->time, &moved);
+        const Stance &body = stanceOf(shape, hit->time, hit->grain, &moved);
         const Form &form = *shape.form;
         const quint32 *corner = &form.indices[3 * size_t(hit->triangle)];
         const float share[3] = {1 - hit->u - hit->v, hit->u, hit->v};
@@ -1390,13 +1691,15 @@ private:
     }
 
     // How a body stands at a time: as itself, or as put in moved.
-    static const Stance &stanceOf(const Body &body, float time, std::optional<MovedStance> *moved) {
+    static const Stance &stanceOf(const Body &body, float time, unsigned grain, std::optional<MovedStance> *moved) {
+        if (body.grains && body.grains->shape == Grains::Copies)
+            return moved->emplace(copyAt(*body.grains, grain, time));
         return body.moves() ? moved->emplace(body.at(time)) : static_cast<const Stance &>(body);
     }
 
     // What the ray meets first at that time, but for the triangle of past it went through,
     // or, within a body, where it comes to its surface, no farther than reach.
-    Hit meet(V3 origin, V3 way, float time, const Hit *past = nullptr, int within = -1, float reach = infinite) const {
+    Hit meet(V3 origin, V3 way, float time, const Hit *past = nullptr, int within = -1, float reach = infinite, unsigned withinGrain = 0) const {
         RTCRayHit ray{};
         ray.ray.org_x = origin.x, ray.ray.org_y = origin.y, ray.ray.org_z = origin.z;
         ray.ray.dir_x = way.x, ray.ray.dir_y = way.y, ray.ray.dir_z = way.z;
@@ -1408,6 +1711,7 @@ private:
             rtcInitRayQueryContext(&passing.context);
             passing.within = within >= 0;
             passing.body = unsigned(past ? past->body : within), passing.triangle = past ? past->triangle : 0;
+            passing.grain = past ? past->grain : withinGrain;
             RTCIntersectArguments arguments;
             rtcInitIntersectArguments(&arguments);
             arguments.context = &passing.context;
@@ -1423,11 +1727,17 @@ private:
             return hit;
         const unsigned number = ray.hit.instID[0] == RTC_INVALID_GEOMETRY_ID ? ray.hit.geomID : ray.hit.instID[0];
         const Body &body = m_bodies[number];
+        if (body.grains && body.grains->shape == Grains::Copies)
+            hit.grain = ray.hit.instPrimID[0];
         std::optional<MovedStance> moved;
-        const Stance &stance = stanceOf(body, time, &moved);
-        const Form &form = *body.form;
+        const Stance &stance = stanceOf(body, time, hit.grain, &moved);
         hit.body = int(number);
         hit.triangle = ray.hit.primID;
+        if (body.grains && body.grains->shape != Grains::Copies) {
+            meetGrain(body, origin, ray, way, &hit);
+            return hit;
+        }
+        const Form &form = *body.form;
         hit.distance = ray.ray.tfar;
         hit.point = hit.start = origin + way * ray.ray.tfar;
         if (form.fibre > 0) {
@@ -1449,6 +1759,12 @@ private:
         // Seen from behind, a surface faces the ray all the same.
         const bool behind = dot(hit.normal, hit.flat) < 0;
         hit.color = body.color, hit.glow = body.glow;
+        if (body.grains) {
+            const Grains::One &one = body.grains->all[hit.grain];
+            if (body.grains->tinted)
+                hit.color = {one.rgb[0], one.rgb[1], one.rgb[2]};
+            hit.glow = hit.color * (body.emission + one.glow);
+        }
         hit.metallic = body.metallic, hit.roughness = body.roughness;
         hit.transmission = body.transmission, hit.ior = body.ior;
         hit.inside = behind;
@@ -1478,6 +1794,26 @@ private:
         };
         hit.normal = eased(hit.normal), hit.smooth = eased(hit.smooth);
         return hit;
+    }
+
+    // The particle a ray met, one that isn't a copy.
+    void meetGrain(const Body &body, V3 origin, const RTCRayHit &ray, V3 way, Hit *hit) const {
+        const Grains &grains = *body.grains;
+        const bool flat = grains.shape == Grains::Flakes || grains.shape == Grains::Squares;
+        hit->grain = flat ? ray.hit.primID / trianglesOfFlat(grains.shape) : ray.hit.primID;
+        const Grains::One &one = grains.all[hit->grain];
+        hit->distance = ray.ray.tfar;
+        hit->point = hit->start = origin + way * ray.ray.tfar;
+        hit->flat = unit({ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z});
+        if (dot(hit->flat, way) > 0)
+            hit->flat = -hit->flat;
+        hit->normal = hit->smooth = hit->flat;
+        if (const float facing = -dot(hit->normal, way); facing < 0.01f)
+            hit->normal = hit->smooth = unit(hit->normal - way * (0.01f - facing));
+        hit->color = {one.rgb[0], one.rgb[1], one.rgb[2]};
+        hit->glow = hit->color * one.glow;
+        hit->metallic = body.metallic, hit->roughness = body.roughness;
+        hit->transmission = body.transmission, hit->ior = body.ior;
     }
 
     // The strand a ray met, and how it lies there.
@@ -1528,6 +1864,107 @@ private:
         return ray.tfar < 0;
     }
 
+    // Smoke is thickest in the middle of a puff and gone at its edge, by the
+    // square of how far out a place is, so what a ray has gone through is
+    // known without steps, and puffs that lie over each other add up.
+    struct Stretch {
+        const Grains::One *one;
+        float from, half; // Where on the ray its middle is, and how far it reaches either way.
+        float thick;      // How thick it is there, times what each length counts.
+        float whole;      // The all of it.
+        // How much lies behind so far along the ray.
+        float before(float t) const {
+            const float x = std::clamp(t - from, -half, half);
+            return thick * (half * half * (x + half) - (x * x * x + half * half * half) / 3);
+        }
+        float at(float t) const { return std::max(0.0f, thick * (half * half - (t - from) * (t - from))); }
+    };
+    void puffsAlong(V3 origin, V3 way, float time, float distance, std::vector<Stretch> *stretches) const {
+        thread_local std::vector<std::pair<unsigned, unsigned>> found;
+        found.clear();
+        stretches->clear();
+        Gathering gathering;
+        rtcInitRayQueryContext(&gathering.context);
+        gathering.found = &found;
+        RTCOccludedArguments arguments;
+        rtcInitOccludedArguments(&arguments);
+        arguments.context = &gathering.context;
+        arguments.filter = gather;
+        arguments.flags = RTCRayQueryFlags(arguments.flags | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
+        // On past where it ends, or one that it ends in would not be met.
+        RTCRay ray{};
+        ray.org_x = origin.x, ray.org_y = origin.y, ray.org_z = origin.z;
+        ray.dir_x = way.x, ray.dir_y = way.y, ray.dir_z = way.z;
+        ray.tnear = 0, ray.tfar = infinite, ray.time = time, ray.mask = unsigned(-1);
+        rtcOccluded1(m_air->scene, &ray, &arguments);
+        // One is met going in and coming out.
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end()), found.end());
+        for (const auto &[which, number] : found) {
+            const Grains::One &one = m_puffs[which]->all[number];
+            const V3 to = placeOf(one, m_puffs[which]->moves ? time : 0.5f) - origin;
+            const float radius = one.size / 2, from = dot(to, way), inside = radius * radius - (dot(to, to) - from * from);
+            if (inside <= 0)
+                continue;
+            const float half = std::sqrt(inside);
+            if (from + half <= 0 || from - half >= distance)
+                continue;
+            // Through the middle it takes as much as its opacity says.
+            const float thick = -0.75f * std::log(1 - one.opacity) / (radius * radius * radius);
+            Stretch stretch{&one, from, half, thick, 0};
+            stretch.whole = stretch.before(distance) - stretch.before(0);
+            stretches->push_back(stretch);
+        }
+    }
+    float thinned(V3 origin, V3 way, float time, float distance) const {
+        thread_local std::vector<Stretch> stretches;
+        puffsAlong(origin, way, time, distance, &stretches);
+        float sum = 0;
+        for (const Stretch &one : stretches)
+            sum += one.whole;
+        return std::exp(-sum);
+    }
+    // Where in smoke a ray going so far is first sent another way, by chance,
+    // or an adrift hit that isn't.
+    bool drift(V3 origin, V3 way, float time, float distance, float chance, Hit *hit) const {
+        thread_local std::vector<Stretch> stretches;
+        puffsAlong(origin, way, time, distance, &stretches);
+        float sum = 0, low = infinite, high = 0;
+        for (const Stretch &one : stretches) {
+            sum += one.whole;
+            low = std::min(low, std::max(0.0f, one.from - one.half)), high = std::max(high, std::min(distance, one.from + one.half));
+        }
+        const float wanted = -std::log(1 - std::min(chance, 0x1.fffffep-1f));
+        if (stretches.empty() || wanted >= sum)
+            return false;
+        const auto before = [&](float t) {
+            float all = 0;
+            for (const Stretch &one : stretches)
+                all += one.before(t) - one.before(0);
+            return all;
+        };
+        for (int halved = 0; halved < 24; ++halved) {
+            const float middle = (low + high) / 2;
+            (before(middle) < wanted ? low : high) = middle;
+        }
+        const float t = (low + high) / 2;
+        V3 color, glow;
+        float all = 0;
+        for (const Stretch &one : stretches) {
+            const float share = one.at(t);
+            const V3 own{one.one->rgb[0], one.one->rgb[1], one.one->rgb[2]};
+            color += own * share, glow += own * (share * one.one->glow), all += share;
+        }
+        if (!(all > 0))
+            return false;
+        *hit = Hit();
+        hit->time = time, hit->distance = t, hit->adrift = true;
+        hit->point = hit->start = origin + way * t;
+        hit->flat = hit->normal = hit->smooth = -way;
+        hit->color = color * (1 / all), hit->glow = glow * (1 / all);
+        return true;
+    }
+
     // The colour glass gives light that crosses its surface: a sheet's all at
     // once, a solid's half on the way in and half on the way out.
     V3 tint(const Hit &hit) const {
@@ -1544,6 +1981,10 @@ private:
     // tinted and unbent, where the surface lit says so: bent, it could only
     // be found by chance, and glass would cast a shadow as black as wood's.
     V3 clear(V3 origin, V3 way, float time, float distance, bool throughGlass) const {
+        const V3 left = clearOfThings(origin, way, time, distance, throughGlass);
+        return !m_air || largest(left) <= 0 ? left : left * thinned(origin, way, time, distance);
+    }
+    V3 clearOfThings(V3 origin, V3 way, float time, float distance, bool throughGlass) const {
         if (!m_glass || !throughGlass)
             return blocked(origin, way, time, distance) ? V3{} : V3{1, 1, 1};
         V3 left{1, 1, 1};
@@ -1753,7 +2194,45 @@ private:
                 }
             }
         }
+        if (!m_grainGlows.empty()) {
+            const Sampler::Pair which = sampler.next(), at = sampler.next();
+            const int number = m_grainPicker.pick(which.x);
+            const auto &[whose, grain] = m_grainGlows[size_t(number)];
+            const Grains &grains = *m_bodies[whose].grains;
+            const Grains::One &one = grains.all[grain];
+            const SeenGlow seen(grains, one, hit.time, hit.start);
+            if (seen.seen()) {
+                float far = 0, chance = 0, sentOn = 0;
+                const V3 way = seen.pick(at, &far, &chance);
+                chance *= grainShare(number);
+                if (far > 0 && chance > 0 && hit.opensTo(way)) {
+                    const V3 sent = surface.value(v, frame.in(way), &sentOn);
+                    const V3 light = sent * V3{one.rgb[0], one.rgb[1], one.rgb[2]} * (one.glow * trust(chance, sentOn) / chance);
+                    if (largest(light) > 0)
+                        sum += light * clear(leaving(hit, way), way, hit.time, far * 0.9999f, throughGlass);
+                }
+            }
+        }
         return sum;
+    }
+    // The chance that the picker takes this one.
+    float grainShare(int number) const {
+        const std::vector<float> &until = m_grainPicker.cumulative;
+        return (until[size_t(number)] - (number > 0 ? until[size_t(number) - 1] : 0)) / m_grainPicker.total;
+    }
+    // The chance per solid angle that direct() went this way from so far back,
+    // to the glowing particle that was met.
+    float grainPicked(const Hit &hit, V3 way, float far) const {
+        const Body &body = m_bodies[size_t(hit.body)];
+        if (body.firstGlow < 0)
+            return 0;
+        // All of a set glow or, dimmed to nothing, some don't.
+        const auto first = m_grainGlows.begin() + body.firstGlow;
+        const auto at = std::lower_bound(first, m_grainGlows.end(), std::pair<unsigned, unsigned>(unsigned(hit.body), hit.grain));
+        if (at == m_grainGlows.end() || at->first != unsigned(hit.body) || at->second != hit.grain)
+            return 0;
+        const SeenGlow seen(*body.grains, body.grains->all[hit.grain], hit.time, hit.point - way * far);
+        return seen.seen() ? seen.densityOf(way, far) * grainShare(int(at - m_grainGlows.begin())) : 0;
     }
 
     // How far light met by chance counts, when direct() could have found it
@@ -1802,7 +2281,7 @@ private:
             const Sampler::Pair u = sampler.next();
             const float path = u.x < chance.x ? layers.path.x : u.x < chance.x + chance.y ? layers.path.y : layers.path.z;
             const float far = -std::log(1 - u.y) * path;
-            const Hit end = meet(origin, way, in.time, nullptr, in.body, far);
+            const Hit end = meet(origin, way, in.time, nullptr, in.body, far, in.grain);
             const bool leaves = end.body >= 0;
             const float gone = leaves ? end.distance : far;
             V3 share{std::exp(-gone / layers.path.x), std::exp(-gone / layers.path.y), std::exp(-gone / layers.path.z)};
@@ -1829,7 +2308,7 @@ private:
             const float up = 1 - 2 * turned.x, round = std::sqrt(std::max(0.0f, 1 - up * up)), a = 2 * pi * turned.y;
             way = {round * std::cos(a), round * std::sin(a), up};
         }
-        if (const Hit end = meet(origin, way, in.time, nullptr, in.body); end.body >= 0)
+        if (const Hit end = meet(origin, way, in.time, nullptr, in.body, infinite, in.grain); end.body >= 0)
             return out(end);
         // It slipped out through a crack: it comes out where it went in.
         *carried *= weight;
@@ -1855,6 +2334,8 @@ private:
             const Hit past = hit;
             hit = meet(origin, way, time, passing ? &past : nullptr);
             passing = false;
+            if (m_air)
+                drift(origin, way, time, hit.body < 0 ? infinite : hit.distance, sampler.next().x, &hit);
             // The eye's own sight of a light is kept within what a pixel can
             // show, so the edge of a lamp stays smooth; light found by a rare
             // path is kept from leaving a bright speck.
@@ -1867,7 +2348,36 @@ private:
             // The eye doesn't see an area light itself, not through a window
             // either; what shines or bends shows it.
             if (m_panels && (!seeing || bent))
-                add(panelsAlong(origin, way, time, hit.body < 0 ? infinite : hit.distance, travelled, density), false);
+                add(panelsAlong(origin, way, time, hit.body < 0 && !hit.adrift ? infinite : hit.distance, travelled, density), false);
+            if (hit.adrift) {
+                // Smoke sends light on again and again before it is out.
+                if (step == 0) {
+                    pixel->alpha += 1;
+                    pixel->normal += hit.normal, pixel->own += hit.color;
+                    pixel->albedo += {std::min(hit.color.x, 1.0f), std::min(hit.color.y, 1.0f), std::min(hit.color.z, 1.0f)};
+                    pixel->glow += largest(hit.glow) > 0 ? 1 : 0;
+                }
+                add(hit.glow, seeing);
+                if (scattered >= 4 * m_settings.bounces)
+                    break;
+                carried *= hit.color;
+                throughGlass = true;
+                const Frame any(hit.normal);
+                add(direct(hit, any, Adrift{}, {0, 0, 1}, scattered == 0, true, sampler), false);
+                way = Adrift::sample(sampler.next());
+                density = 1 / (4 * pi);
+                ++scattered;
+                seeing = false;
+                travelled = 0;
+                origin = hit.point;
+                if (scattered > 2) {
+                    const float stay = std::min(0.95f, largest(carried));
+                    if (sampler.next().x >= stay)
+                        break;
+                    carried = carried * (1 / stay);
+                }
+                continue;
+            }
             if (hit.body < 0) {
                 if (step > 0) {
                     add(beyond(way, time, density), false);
@@ -1890,8 +2400,9 @@ private:
             }
             if (glows) {
                 const float leaning = std::max(1e-4f, std::abs(dot(hit.flat, way))), far = travelled + hit.distance;
-                const float picked = m_bodies[size_t(hit.body)].glowDensityAt(hit.triangle, hit.u, hit.v) / hit.grown;
-                add(hit.glow * byChance(density, picked * far * far / leaning), seeing);
+                const Body &body = m_bodies[size_t(hit.body)];
+                const float picked = body.grains ? 0 : body.glowDensityAt(hit.triangle, hit.u, hit.v) / hit.grown;
+                add(hit.glow * byChance(density, body.grains ? grainPicked(hit, way, far) : picked * far * far / leaning), seeing);
             }
             Frame frame(hit.normal);
             // A strand's goes along it, as pathfibres.h has it.
@@ -1952,7 +2463,7 @@ private:
                 // between walls.
                 if (scattered >= (hit.fibre > 0 ? 4 : 1) * m_settings.bounces)
                     break;
-                if (hit.fibre <= 0)
+                if (hit.fibre <= 0 && m_bodies[size_t(hit.body)].form)
                     raise(&hit);
                 // A mirror shows glass as it is; anything duller sees
                 // straight through it.
@@ -2030,6 +2541,11 @@ private:
     std::shared_ptr<RTCDeviceTy> m_device;
     EmbreeScene m_embree;
     bool m_live = false;
+    std::unique_ptr<EmbreeScene> m_air; // Puffs of smoke, or none.
+    std::vector<std::shared_ptr<const Grains>> m_puffs;
+    // The balls and streaks that give light: which body, and which of it.
+    std::vector<std::pair<unsigned, unsigned>> m_grainGlows;
+    Picker m_grainPicker;
     std::vector<Body> m_bodies;
     LikeBodies m_like;
     std::vector<int> m_users;

@@ -1317,7 +1317,7 @@ void drawLegend(QPainter &painter, const QRect &slot, const LookSheet &sheet, bo
             for (int plainer = 1; plainer <= 2 && metrics.horizontalAdvance(text) > wide; ++plainer)
                 text = lines[i].text(plainer);
         } else if (!visible) {
-            text += mark.tool ? " (only shapes others)" : " (hidden)";
+            text += mark.tool ? " (not drawn itself)" : " (hidden)";
         }
         painter.setPen(Qt::NoPen);
         painter.setBrush(mark.color);

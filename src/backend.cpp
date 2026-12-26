@@ -712,6 +712,7 @@ QVariantMap Backend::toMap(int row) const {
         }
         map.insert("modifiers", modifiers);
         map.insert("hairs", hairsOf(made));
+        map.insert("particles", particlesOf(object));
         map.insert("shapesOnly", object.tool);
         bool cut = false;
         const PolyMesh evaluated = evaluatedMesh(made, &cut);
@@ -824,7 +825,7 @@ const QVector<SceneObject> &Backend::objects() const {
     // A drag held apart shows as it would be stored.
     const QVector<SceneObject> &stored = m_pendingDrag ? m_pending : m_objects;
     if (!m_shownValid || (!m_shownIsStored && m_shown.size() != stored.size())) {
-        m_shownIsStored = !m_anyWithheld && !known().cuts() && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
+        m_shownIsStored = !m_anyWithheld && !known().cuts() && !known().emits() && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
         const QVector<SceneObject> before = std::exchange(m_shown, m_shownIsStored ? QVector<SceneObject>() : shownScene(stored, m_frame));
         // A cut takes a while to work out, so one that is as it was is kept.
         if (!m_shownIsStored)
@@ -1503,6 +1504,7 @@ QList<int> Backend::duplicateSelected(bool linked) {
         for (Modifier &modifier : object.modifiers)
             modifier.exchange(copiedKeys);
         exchangePaths(&object.rig, copiedKeys);
+        exchangeParticles(&object.particles, copiedKeys);
     }
     insert(count(), made);
     emit countChanged();

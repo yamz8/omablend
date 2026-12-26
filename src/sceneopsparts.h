@@ -80,6 +80,9 @@ enum class Type {
     Comb,         // [x, y, z], the name of an attribute, or null.
     NameOrNull,   // A name, or null for none.
     ColorOrNull,
+    Colors,       // A list of colours, or null for none.
+    Shares,       // [number, ...], none below 0, or null for none.
+    Settings,     // {"field": value, ...} of an operation's own, or null for none.
     Weight,       // How much of a shape: a number, or a formula.
 };
 
@@ -321,6 +324,8 @@ void placeBone(QJsonObject *fields);
 // What is wrong with a skeleton's list of bones, or empty.
 QString bonesProblem(const QJsonValue &bones);
 bool applySkeleton(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
+// Has an object give off particles (see particles.h).
+bool applyParticles(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 // Has a surface grow hair (see hair.h).
 bool applyHair(Run &run, const QJsonObject &op, Outcome *outcome, QString *error);
 

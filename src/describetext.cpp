@@ -339,6 +339,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                                text.contains("font") ? ", in " + text.value("font").toString() : QString());
         }
         const QJsonArray attributes = o.value("attributes").toArray();
+        if (o.contains("onlyEmits"))
+            line += "  only gives off particles";
         if (o.contains("onlyShapes")) {
             QStringList names;
             for (const QJsonValue &one : o.value("onlyShapes").toArray())
@@ -399,6 +401,16 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                 grows << QString("\"%1\" %2, %3").arg(one["name"].toString(), one["grows"].toString(), one["color"].toString());
             detail << "hair " + grows.join("; ");
         }
+        for (const QJsonValue &one : o.value("particles").toArray()) {
+            const QJsonObject now = one["now"].toObject();
+            QStringList says{QString("%1 alive, %2 born").arg(now["alive"].toInteger()).arg(now["born"].toInteger())};
+            if (now.contains("low"))
+                says << QString("%1 to %2").arg(vecText(now["low"]), vecText(now["high"])) << QString("speed %1, at most %2").arg(now["speed"].toDouble()).arg(now["fastest"].toDouble());
+            for (const char *what : {"hits", "resting", "splash", "burst", "trail"})
+                if (now.contains(QLatin1String(what)))
+                    says << QString("%1 %2").arg(QLatin1String(what)).arg(now[QLatin1String(what)].toInteger());
+            detail << QString("particles \"%1\" %2").arg(one["name"].toString(), says.join(", "));
+        }
         if (parts.size() > 1 || o.contains("partsTruncated")) {
             const int total = int(parts.size()) + o.value("partsTruncated").toInt();
             QStringList where;
@@ -410,7 +422,7 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
                 where << QString("and %1 more").arg(total - where.size());
             detail << QString("%1 parts: %2").arg(total).arg(where.join("; "));
         }
-        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve") || o.contains("hair")))
+        if (!detail.isEmpty() && (parts.size() > 1 || !o.value("modifiers").toArray().isEmpty() || !texture.isEmpty() || !attributes.isEmpty() || !worn.isEmpty() || o.contains("onlyShapes") || o.contains("curve") || o.contains("hair") || o.contains("particles")))
             lines << "   " + detail.join("  ");
     }
 

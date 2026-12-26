@@ -403,6 +403,13 @@ Item {
             keyHome: panel.keyHome
         }
 
+        ParticleSection {
+            objectName: "particleSection"
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            keyHome: panel.keyHome
+        }
+
         RigSection {
             objectName: "rigSection"
             Layout.fillWidth: true
