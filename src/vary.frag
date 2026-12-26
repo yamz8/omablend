@@ -351,10 +351,16 @@ void work()
 
 void MAIN()
 {
+    // The shadow is thrown by one of the strips' Models for all of them.
+#if QSSG_ENABLE_ORTHO_SHADOW_PASS || QSSG_ENABLE_PERSPECTIVE_SHADOW_PASS
+    if (gone > 0.5)
+        discard;
+#else
     // A picture so large that this would keep the graphics card from all else is
-    // drawn in strips, each by a Model of its own (see stripsFor() in vary.h).
+    // drawn in strips, each by a Model of its own (see VariedSurface.qml).
     if (gone > 0.5 || (strips > 1.5 && abs(mod(floor(FRAGCOORD.y / stripTall), strips) - strip) > 0.5))
         discard;
+#endif
     vec4 base = vec4(varyBase, 1.0);
     vec4 image = vec4(1.0);
     if (hasColor > 0.5) {
@@ -362,6 +368,11 @@ void MAIN()
         base.rgb *= lin(image.rgb);
     }
 @HOLES@
+    // Where it is only asked what is there, nothing of its look is worked out.
+#if QSSG_ENABLE_DEPTH_PASS || QSSG_ENABLE_OPAQUE_DEPTH_PRE_PASS || QSSG_ENABLE_ORTHO_SHADOW_PASS || QSSG_ENABLE_PERSPECTIVE_SHADOW_PASS
+    BASE_COLOR = base;
+    return;
+#endif
     float metal = metalAmount;
     if (hasMetal > 0.5)
         metal = clamp(metal * texture(metalTex, UV0).r, 0.0, 1.0);

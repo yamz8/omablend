@@ -137,6 +137,23 @@ QJsonArray particlesJson(const QVector<SceneObject> &stored, int row, const Timi
     return list;
 }
 
+// Whether a recipe's shape goes by noise() or random(), and whether what an object
+// is made of varies by them: they are not the same numbers in both.
+static bool hasNoise(const Recipe &recipe) {
+    for (const RecipeNode &node : recipe.nodes)
+        for (const QVector<Formula> &formulas : node.numbers)
+            for (const Formula &formula : formulas)
+                for (const Formula::Step &step : formula.steps())
+                    if (step.op == Formula::Call && (step.function == Formula::Random || step.function == Formula::Noise))
+                        return true;
+    return false;
+}
+
+static bool variesByNoise(const SceneObject &object) {
+    const auto varies = [](const SurfaceMaterial &material) { return material.vary.isSet() && material.vary.made().random; };
+    return varies(object.material) || std::any_of(object.parts.cbegin(), object.parts.cend(), [&](const MaterialPart &part) { return varies(part.material); });
+}
+
 QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &object) {
     QJsonArray list;
     const QVector<ModifierTrouble> troubles = cutBy(object).isEmpty() ? QVector<ModifierTrouble>() : modifierTroubles(object);
@@ -213,6 +230,8 @@ QJsonArray modifiersJson(const QVector<SceneObject> &stored, const SceneObject &
             entry.insert("shows", modifier.shows.isEmpty() ? modifier.recipe->result : modifier.shows);
             if (!said.value(i).isEmpty())
                 entry.insert("trouble", said[i]);
+            if (hasNoise(*modifier.recipe) && variesByNoise(object))
+                entry.insert("note", "noise and random give other numbers here than in the material's vary");
             break;
         }
         }

@@ -358,7 +358,15 @@ QVector3D bumped(const QVector3D &normal, const QVector3D &across, const QVector
     return size > 0 ? made / size : normal;
 }
 
+// Another number is for trying the strips on a small picture.
+static double wantedInADraw() {
+    bool number = false;
+    const double wanted = qEnvironmentVariable("OMABLEND_VARY_DRAW").toDouble(&number);
+    return number && wanted > 0 ? std::min(wanted, mostInADraw) : mostInADraw;
+}
+
 QVariantMap varyMap(const MaterialVary &vary, const VaryStance &stance) {
+    static const double inADraw = wantedInADraw();
     if (!vary.isSet())
         return {};
     const MaterialVary::Made &made = vary.made();
@@ -367,7 +375,7 @@ QVariantMap varyMap(const MaterialVary &vary, const VaryStance &stance) {
         painted << QVariantMap{{"name", one.name}, {"part", one.part}, {"color", one.color}};
     return {{"steps", QByteArray(reinterpret_cast<const char *>(made.steps.constData()), made.steps.size() * qsizetype(sizeof(vary::Step)))},
             {"count", int(made.steps.size())},
-            {"load", made.cost / mostInADraw},
+            {"load", made.cost / inADraw},
             {"painted", painted},
             {"bumps", made.bumps},
             {"glows", made.glows},

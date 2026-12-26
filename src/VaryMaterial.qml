@@ -102,7 +102,10 @@ Q3D.CustomMaterial {
     destinationBlend: soft ? Q3D.CustomMaterial.OneMinusSrcAlpha : Q3D.CustomMaterial.NoBlend
     sourceAlphaBlend: soft ? Q3D.CustomMaterial.One : Q3D.CustomMaterial.NoBlend
     destinationAlphaBlend: soft ? Q3D.CustomMaterial.OneMinusSrcAlpha : Q3D.CustomMaterial.NoBlend
-    depthDrawMode: holes === "" ? Q3D.Material.OpaqueOnlyDepthDraw : Q3D.Material.OpaquePrePassDepthDraw
+    // How far away it is is drawn first, so that the steps are run for what is in
+    // front and for nothing behind it, however many copies or folds stand there.
+    // What is seen through has to show what is behind it.
+    depthDrawMode: glass > 0 && holes === "" ? Q3D.Material.OpaqueOnlyDepthDraw : Q3D.Material.OpaquePrePassDepthDraw
     vertexShader: copies ? "qrc:/varycopies.vert" : "qrc:/vary.vert"
     fragmentShader: "qrc:/vary" + holes + (coat > 0 ? "coat" : "") + (glass > 0 ? "glass" : "") + ".frag"
 

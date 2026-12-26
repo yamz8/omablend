@@ -101,6 +101,7 @@ Q3D.Node {
                         mesh: piece.of.mesh
                         instancing: cloud.modelData.table
                         glowOff: clouds.glowOff
+                        layers: copyMaterial.transmission > 0 || piece.modelData.texture?.alpha === "soft" ? Math.max(1, Math.min(32, cloud.modelData.table.count)) : 1
                         picture: clouds.picture
                     }
                     instancing: cloud.modelData.table

@@ -32,6 +32,9 @@ Q3D.Repeater3D {
     property bool glowOff: false
     // A material to draw it with in place of its own.
     property Q3D.Material instead: null
+    // How many of what it draws may stand behind one another and all be seen, which
+    // is the case only for copies that are see-through.
+    property int layers: 1
     // The view's VariedPicture.
     property var picture: null
 
@@ -50,7 +53,7 @@ Q3D.Repeater3D {
             if (counted)
                 --counted.varying
         }
-        readonly property int strips: Math.max(1, Math.min(256, Math.ceil((varied.vary.load ?? 0) * surface.pixels.width * surface.pixels.height)))
+        readonly property int strips: Math.max(1, Math.min(256, Math.ceil((varied.vary.load ?? 0) * varied.layers * surface.pixels.width * surface.pixels.height)))
         readonly property MeshGeometry made: MeshGeometry {
             part: varied.part
             partCount: varied.partCount
@@ -67,7 +70,8 @@ Q3D.Repeater3D {
             delegate: Q3D.Model {
                 id: drawn
                 required property int index
-                castsShadows: varied.castsShadows
+                // One is enough, and throws the shadow of them all.
+                castsShadows: varied.castsShadows && index === 0
                 geometry: varied.shape ?? surface.made
                 instancing: varied.instancing
                 materials: varied.instead ?? own

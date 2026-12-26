@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "backend.h"
+#include "describeparts.h"
 #include "gpu.h"
 #include "materialparts.h"
 #include "modifiers.h"
@@ -259,6 +260,21 @@ private slots:
         QCOMPARE(varyFaults(backend.objects().last()), QStringList());
     }
 
+    // Noise isn't the same in a recipe and in a material, which is told where both are.
+    void tellsNoiseApart() {
+        const auto notes = [&](const QString &more) {
+            Backend backend;
+            const QString wrong = tried(backend, "[{'op': 'add', 'kind': 'cube', 'name': 'A', " + more + "}]");
+            if (!wrong.isEmpty())
+                return wrong;
+            return QString::fromUtf8(QJsonDocument(describing::modifiersJson(backend.objects(), backend.objects().last())).toJson()).contains("other numbers here") ? QString("told") : QString("quiet");
+        };
+        const QString bumpy = "'modifiers': [{'type': 'recipe', 'recipe': {'name': 'Bumpy', 'nodes': {'all': {'node': 'move', 'of': 'base', 'by': [0, '0.1 * noise(1.3, 2.4)', 0]}}, 'result': 'all'}}]";
+        QCOMPARE(notes(bumpy + ", 'vary': [{'roughness': 'noise(x, y, z)'}]"), QString("told"));
+        QCOMPARE(notes(bumpy + ", 'vary': [{'roughness': 'up'}]"), QString("quiet"));
+        QCOMPARE(notes("'vary': [{'roughness': 'noise(x, y, z)'}]"), QString("quiet"));
+    }
+
     // It goes by the object as it is without its animation.
     void staysInPlace() {
         SceneObject rock;
@@ -297,8 +313,12 @@ private slots:
         QVERIFY(backend.saveAs(path));
         if (!PathTrace::available())
             QSKIP("Built without Embree.");
-        const auto drawn = [&](const QStringList &more, const QString &name) {
+        const auto drawn = [&](const QStringList &more, const QString &name, const QString &inADraw = {}) {
             QProcess run;
+            QProcessEnvironment around = QProcessEnvironment::systemEnvironment();
+            if (!inADraw.isEmpty())
+                around.insert("OMABLEND_VARY_DRAW", inADraw);
+            run.setProcessEnvironment(around);
             run.start(OMABLEND, QStringList{"render", path, folder.filePath(name), "--size", "240x135"} + more);
             run.waitForFinished(120000);
             if (run.exitCode() != 0)
@@ -308,6 +328,16 @@ private slots:
         const QImage quick = drawn({}, "quick.png");
         if (quick.isNull())
             SKIP_WITHOUT_GPU("There is no GPU renderer here.");
+        // In strips, as a large picture is, it is the same, shadows and all.
+        const QImage strips = drawn({}, "strips.png", "50000");
+        QCOMPARE(strips.size(), quick.size());
+        int apart = 0;
+        for (int y = 0; y < quick.height(); ++y)
+            for (int x = 0; x < quick.width(); ++x) {
+                const QRgb a = quick.pixel(x, y), b = strips.pixel(x, y);
+                apart = std::max({apart, std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+            }
+        QVERIFY2(apart <= 1, qPrintable(QString::number(apart)));
         const QImage traced = drawn({"--traced", "--samples", "64"}, "traced.png");
         QCOMPARE(traced.size(), quick.size());
         // Which hue each place has, whatever the light: near the same but at edges.
