@@ -19,7 +19,7 @@ Q3D.Node {
         objectName: "hairs"
         model: hairs.from ? hairs.from.rows : null
         delegate: Q3D.Model {
-            required property var hairStrands
+            required property int index
             required property vector3d hairPosition
             required property vector3d hairRotation
             required property vector3d hairScale
@@ -30,7 +30,7 @@ Q3D.Node {
             position: hairPosition
             eulerRotation: hairRotation
             scale: hairScale
-            geometry: HairGeometry { strands: hairStrands; most: hairs.most }
+            geometry: HairGeometry { rows: hairs.from.rows; row: index; most: hairs.most }
             materials: Q3D.CustomMaterial {
                 property color rootColor: hairColor
                 property color tipColor: hairTip
