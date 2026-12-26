@@ -63,7 +63,8 @@ QVector<FaceSpot> faceSpots(const PolyMesh &mesh, const QMatrix4x4 &into, const 
         spot.index = f, spot.total = double(mesh.faces.size());
         spot.at = faceCenter(seen, f);
         spot.normal = faceNormal(seen, f) * side;
-        spot.up = double(QVector3D::dotProduct(spot.normal, up));
+        // A wall is where up is 0, and not where it is a millionth off.
+        spot.up = std::round(1e5 * double(QVector3D::dotProduct(spot.normal, up))) / 1e5;
         spot.height = high > low ? double((faceCenter(mesh, f).y() - low) / (high - low)) : 0;
     }
     return spots;

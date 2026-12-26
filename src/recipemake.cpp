@@ -934,7 +934,7 @@ private:
         const PolyMesh before = mesh("of");
         const QSet<int> chosen = facesWhere(before);
         const float inset = float(number("inset")), amount = float(number("amount"));
-        PolyMesh after = shaped(raiseEach(before, chosen, inset, amount));
+        PolyMesh after = shaped(raiseEach(before, chosen, inset, amount, number("straight") != 0));
         checkSize(after.vertices.size(), after.faces.size());
         // They keep their numbers, so what is round them stays as it was.
         if (!linked("material").isEmpty())

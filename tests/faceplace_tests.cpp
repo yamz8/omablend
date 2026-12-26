@@ -193,7 +193,7 @@ private slots:
         QVERIFY(divideFaces(makePrimitive("cube"), {0}, {1, 1, 1e-9f}, {}, 250000, &left).error.contains("most either way"));
 
         const ShapeResult raised = raiseEach(makePrimitive("cube"), {0}, 0.6f, 0);
-        QVERIFY2(raised.error.contains("has room for, which is less than 0.5"), qPrintable(raised.error));
+        QVERIFY2(raised.error.contains("has room for: just under 0.5 is the most"), qPrintable(raised.error));
     }
 
     void eachFaceIsInsetByItself() {
@@ -207,7 +207,7 @@ private slots:
         QVERIFY2(made.notes(2).contains("chose 128 of 130 faces") && made.notes(2).contains("\"Glass\" is a new material"), qPrintable(made.notes(2)));
         const PolyMesh &mesh = meshOf(scene);
         QVERIFY(isValidMesh(mesh) && isClosedMesh(mesh));
-        QCOMPARE(mesh.faces.size(), 130 + 128 * 4);
+        QCOMPARE(mesh.faces.size(), 130 + 128 * 8);
         QCOMPARE(wearing(scene, "Glass").size(), 128);
         // 0.4 x 0.4 x 0.1 out of the tower for each, but the mesh is a unit cube.
         QVERIFY2(std::abs(meshVolume(mesh) * 16 - (16 - 128 * 0.4 * 0.4 * 0.1)) < 1e-3, qPrintable(QString::number(meshVolume(mesh) * 16)));

@@ -12,8 +12,10 @@
 // Each face drawn in from its own edge and then lifted out by amount, or pushed
 // in when that is below 0. The faces keep their numbers and are the result's
 // `faces`; what is round them comes after the others. An inset a face has no
-// room for is refused, with how much there is room for.
-ShapeResult raiseEach(const PolyMesh &mesh, const QSet<int> &faces, float inset, float amount);
+// room for is refused, with how much there is room for. Straight has the border
+// stay flat and the sides upright; without it the sides slope from the one edge
+// to the other.
+ShapeResult raiseEach(const PolyMesh &mesh, const QSet<int> &faces, float inset, float amount, bool straight = false);
 
 // How faces are cut up: into so many across and up, or into pieces about so
 // large when size is above 0.

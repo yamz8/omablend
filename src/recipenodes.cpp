@@ -123,6 +123,7 @@ const QVector<RecipeNodeKind> &recipeNodes() {
               {"where", T::Each, "1", "which faces"},
               {"inset", T::Number, "0", "how far each is drawn in from its edge"},
               {"amount", T::Number, "0", "how far out, or in when below 0"},
+              {"straight", T::Number, "0", "1 leaves the border flat and the sides upright; 0 slopes from the edge to the middle, as a key does"},
               {"material", T::Material, "", "what the raised faces are then made of, by its name in \"materials\""}, inside, near, within}},
             {"bevel", K::Mesh, "sharp edges cut back", "",
              {{"of", T::Mesh, nullptr, "the mesh"},

@@ -47,7 +47,7 @@ QVector<int> inOrder(const QSet<int> &faces, qsizetype count) {
 
 } // namespace
 
-ShapeResult raiseEach(const PolyMesh &mesh, const QSet<int> &faces, float inset, float amount) {
+ShapeResult raiseEach(const PolyMesh &mesh, const QSet<int> &faces, float inset, float amount, bool straight) {
     ShapeResult result;
     if (!(inset >= 0) || !std::isfinite(inset) || !std::isfinite(amount)) {
         result.error = "inset is 0 or more";
@@ -57,6 +57,11 @@ ShapeResult raiseEach(const PolyMesh &mesh, const QSet<int> &faces, float inset,
     result.faces = faces;
     if (inset == 0 && amount == 0)
         return result;
+    if (straight && inset > 0 && amount != 0) {
+        // They keep their numbers, so the same faces are then moved.
+        result = raiseEach(mesh, faces, inset, 0);
+        return result.ok() ? raiseEach(result.mesh, faces, 0, amount) : result;
+    }
     PolyMesh &after = result.mesh;
     Origins origins = Origins::same(mesh);
     for (int f : inOrder(faces, mesh.faces.size())) {
@@ -75,7 +80,7 @@ ShapeResult raiseEach(const PolyMesh &mesh, const QSet<int> &faces, float inset,
             if (QVector3D::dotProduct(std::as_const(after.vertices)[top[(i + 1) % count]] - std::as_const(after.vertices)[top[i]], corner(i + 1) - corner(i)) <= 0) {
                 const float room = roomIn(mesh, face, normal);
                 result.error = QString("an inset of %1 is more than face %2 has room for%3").arg(inset).arg(f)
-                                   .arg(std::isfinite(room) && room > 0 ? QString(", which is less than %1").arg(double(room), 0, 'g', 3) : QString());
+                                   .arg(std::isfinite(room) && room > 0 ? QString(": just under %1 is the most").arg(double(room), 0, 'g', 3) : QString());
                 result.mesh = {};
                 return result;
             }

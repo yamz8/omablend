@@ -204,7 +204,7 @@ bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject 
         result = shapedAtScale(object, [&](const PolyMesh &mesh) {
             const float depth = number(op, "depth", 0);
             if (op.value("each").toBool())
-                return name == "inset" ? raiseEach(mesh, faces, amount, depth) : raiseEach(mesh, faces, 0, amount);
+                return name == "inset" ? raiseEach(mesh, faces, amount, depth, true) : raiseEach(mesh, faces, 0, amount);
             if (name != "inset")
                 return lift(mesh, amount);
             const ShapeResult framed = insetFaces(mesh, faces, amount);

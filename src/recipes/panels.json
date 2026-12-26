@@ -8,7 +8,7 @@
     "across": {"value": 6, "least": 1, "most": 1000, "whole": true, "about": "how many side by side"},
     "up": {"value": 8, "least": 1, "most": 1000, "whole": true, "about": "how many above one another, or along Z on the top"},
     "inset": {"value": 0.02, "least": 0, "most": 1000, "about": "how far each is in from the edge of its place: half of what is between two"},
-    "out": {"value": -0.02, "least": -1000, "most": 1000, "about": "how far each stands out, or lies in when below 0"},
+    "out": {"value": -0.02, "least": -0.25, "most": 1000, "about": "how far each stands out, or lies in when below 0"},
     "sides": {"value": 0, "least": 0, "most": 2, "whole": true, "about": "0 is the walls, 1 the top, 2 both"},
     "width": {"value": 0, "least": 0, "most": 10000, "about": "of a box of its own, standing at the origin, with height and length; 0 takes the object's own shape"},
     "height": {"value": 0, "least": 0, "most": 10000, "about": "of that box"},
@@ -18,7 +18,7 @@
     "box": {"node": "cube", "size": ["width", "height", "length"], "at": [0, "height / 2", 0]},
     "body": {"node": "choose", "when": "width * height * length > 0", "of": "box", "else": "base"},
     "grid": {"node": "divide", "of": "body", "across": "across", "up": "up", "where": "if(abs(ny) < 0.7, sides != 1, ny > 0 and sides > 0)"},
-    "panels": {"node": "raise", "of": "grid", "inset": "inset", "amount": "out", "material": "Panels", "where": "if(abs(ny) < 0.7, sides != 1, ny > 0 and sides > 0)"}
+    "panels": {"node": "raise", "of": "grid", "inset": "inset", "amount": "out", "straight": 1, "material": "Panels", "where": "if(abs(ny) < 0.7, sides != 1, ny > 0 and sides > 0)"}
   },
   "result": "panels"
 }
