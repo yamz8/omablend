@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 
+#include "blend.h"
 #include "parallel.h"
 #include "sceneops.h"
 
@@ -48,7 +49,7 @@ public:
         talk("search: as given %.3f, by edges alone %.3f", most, onIt(viewOf(std::vector<double>(m_own.size(), 0))));
         bool moved = false;
         const std::vector<Values> best = apart(found, 8);
-        for (size_t k = 0; k < best.size(); ++k) {
+        for (size_t k = 0; k < best.size() && !m_fitter.spent(0.7); ++k) {
             Values other = best[k];
             m_fitter.settle(&other, m_part, 0.5, 60);
             const Fitter::Share here = m_fitter.finely(other, m_part);
@@ -117,7 +118,7 @@ private:
 
     // The edges of what stays put, as points of space that know which way they run.
     bool takeEdges(const Try &now) {
-        const Scene::Seen seen = now.scene->look(now.views[m_view], int(m_view), std::max(1, m_size.width() / 640), 150, false);
+        const Scene::Seen seen = now.scene->look(now.views[m_view], int(m_view), now.views[m_view].every(640), 150, false);
         QHash<int, int> count;
         for (const Edge &edge : seen.edges)
             if (edge.owner >= 0 && !m_part.without.contains(edge.owner) && dot(edge.along, edge.along) > 0)
@@ -465,6 +466,8 @@ private:
 bool Fitter::searchEye(Values *values, const Part &part, size_t v) { return EyeSearch(*this, *values, part, v).find(values); }
 
 void Fitter::pinned(Values *values) {
+    // Nobody points to the pixel.
+    const RoughBlends coarser(4);
     const size_t n = values->size();
     const Values start = *values;
     static const int primes[] = {2, 3, 5, 7, 11, 13, 17};
@@ -472,6 +475,7 @@ void Fitter::pinned(Values *values) {
     constexpr int starts = 40;
     const double fair = m_sights[0].picture.size().width() / 100.0;
     for (int i = 0; i < starts; ++i) {
+        say();
         Values at = start;
         for (size_t k = 0, d = 0; i > 0 && k < n; ++k)
             if (m_of[k] == Eyes && d < 7)
@@ -553,20 +557,20 @@ bool Fitter::searchLight(Values *values, const Part &part) {
     if (own.empty() || own.size() > 6)
         return false;
     const int tries = 100 * int(std::min<size_t>(own.size(), 3));
-    QVector<QPair<double, Values>> all;
+    std::vector<Values> those;
     for (int i = 1; i <= tries; ++i) {
         Values other = *values;
         for (size_t d = 0; d < own.size(); ++d) {
             const OpenNumber &number = m_numbers[qsizetype(own[d])];
             other[own[d]] = number.least + (number.most - number.least) * halton(i, primes[d]);
         }
-        const Try now = attempt(other);
-        if (!now.good)
-            continue;
+        those.push_back(std::move(other));
+    }
+    const auto costOf = [&](const Try &now) {
         double on = 0, count = 0;
         for (size_t v = 0; v < m_sights.size(); ++v) {
             const Relief &relief = *m_sights[v].picture.colours;
-            const Scene::Seen seen = now.scene->look(now.views[v], int(v), std::max(1, now.views[v].size.width() / 320), 60);
+            const Scene::Seen seen = now.scene->look(now.views[v], int(v), std::max(1, now.views[v].size.width() / 320), 60, true, true);
             const float close = std::max(4.0f, now.views[v].size.width() / 100.0f);
             for (const Edge &edge : seen.edges)
                 if (edge.kind == Edge::Shadow) {
@@ -575,14 +579,34 @@ bool Fitter::searchLight(Values *values, const Part &part) {
                 }
         }
         // A light that throws hardly any shadow says little for itself.
-        all << qMakePair(-on / (count + 40), other);
+        return -on / (count + 40);
+    };
+    QVector<QPair<double, Values>> all;
+    // Whether there is work left for more is asked after as many of them
+    // however many threads there are, so that it ends at the same one.
+    size_t made = 0;
+    for (size_t begin = 0; begin < those.size() && (begin % together > 0 || !spent(0.7)); begin += made) {
+        say();
+        const std::vector<Try> batch = attempts(std::min(those.size() - begin, together - begin % together), [&](size_t i) { return those[begin + i]; }, 3);
+        made = batch.size();
+        std::vector<double> costs(batch.size(), 1e9);
+        std::atomic<size_t> next{0};
+        inRuns(qsizetype(batch.size()), 1, [&](qsizetype, qsizetype, int) {
+            for (size_t i = next++; i < batch.size(); i = next++)
+                if (batch[i].good)
+                    costs[i] = costOf(batch[i]);
+        });
+        add(double(batch.size()) * double(m_sights.size()) * 320 * 240 * 0.3);
+        for (size_t i = 0; i < batch.size(); ++i)
+            if (batch[i].good)
+                all << qMakePair(costs[i], those[begin + i]);
     }
     std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
     const Values was = *values;
     double most = finely(*values, part).more();
     QVector<Values> had;
     for (const auto &[cost, one] : std::as_const(all)) {
-        if (had.size() >= 8)
+        if (had.size() >= 8 || spent(0.7))
             break;
         const bool same = std::any_of(had.cbegin(), had.cend(), [&](const Values &other) {
             return std::all_of(own.cbegin(), own.cend(), [&](size_t k) { return std::abs(other[k] - one[k]) < 0.06 * (m_numbers[qsizetype(k)].most - m_numbers[qsizetype(k)].least); });
@@ -615,6 +639,7 @@ bool Fitter::wander(Values *values, int most) {
             const int tries = std::min(left, 25 * int(those.size()));
             left -= tries;
             const Values about = *values;
+            std::vector<Values> all;
             for (int i = 1; i <= tries; ++i) {
                 Values other = about;
                 for (int d = 0; d < int(those.size()); ++d) {
@@ -623,9 +648,12 @@ bool Fitter::wander(Values *values, int most) {
                     const double low = room == 1 ? number.least : about[size_t(those[d])] - range / 2;
                     other[size_t(those[d])] = std::clamp(low + range * halton(i, primes[d]), number.least, number.most);
                 }
-                if (const double here = roughly(other, everything()); here < best - 0.005)
-                    best = here, *values = other;
+                all.push_back(std::move(other));
             }
+            const std::vector<double> costs = roughly(all, everything());
+            for (size_t i = 0; i < all.size(); ++i)
+                if (costs[i] < best - 0.005)
+                    best = costs[i], *values = all[i];
         }
     talk("wander %.3f -> %.3f", first, best);
     return best < first - 0.01;
@@ -659,7 +687,7 @@ bool Fitter::shake(Values *values, const Values &first, const std::vector<char> 
         if (wide && !far)
             continue;
         const Values from = wide ? first : *values;
-        std::vector<QPair<double, Values>> all;
+        std::vector<Values> those;
         for (int i = 0; i < (wide ? 30 : 24); ++i) {
             Values other = *values;
             for (size_t d = 0; d < own.size(); ++d) {
@@ -668,10 +696,14 @@ bool Fitter::shake(Values *values, const Values &first, const std::vector<char> 
                 const double room = std::min(0.6 * (number.most - number.least), wide ? 1e9 : 24 * m_steps[own[d]]);
                 other[own[d]] = std::clamp(from[own[d]] + share * room, number.least, number.most);
             }
-            all.emplace_back(roughly(other, part), other);
+            those.push_back(std::move(other));
         }
+        const std::vector<double> costs = roughly(those, part);
+        std::vector<QPair<double, Values>> all;
+        for (size_t i = 0; i < those.size(); ++i)
+            all.emplace_back(costs[i], those[i]);
         std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-        for (size_t i = 0; i < (wide ? 3 : 2); ++i) {
+        for (size_t i = 0; i < (wide ? 3 : 2) && !spent(0.7); ++i) {
             Values other = all[i].second;
             settle(&other, part, 0.3, wide ? 1e9 : 12);
             const Share here = finely(other, everything());

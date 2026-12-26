@@ -3,6 +3,7 @@
 #include <QSize>
 #include <QString>
 #include <QVector>
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -39,6 +40,8 @@ struct View {
     void ray(double x, double y, V3 *from, V3 *way) const;
     // False for a point behind the eye.
     bool project(V3 point, double *x, double *y) const;
+    // Every how manyth pixel to look at for about so many across.
+    int every(int across) const { return std::max(1, int(size.width() / double(across) + 0.2)); }
     // How large a pixel is at that depth, in scene units.
     double pixel(double depth) const { return 2 * halfHeight * (parallel ? 1 : depth) / size.height(); }
 };
@@ -60,6 +63,8 @@ struct Hit {
     V3 point;
     V3 flat;       // The way the surface faces, toward the eye.
     V3 smooth;     // The same as it is shaded.
+    int triangle = -1; // Of the body's shape, and where in it.
+    float u = 0, v = 0;
     // A bit for each light: whether it faces it well, and whether it is lit.
     quint8 faces = 0, lit = 0;
     int shade[3] = {-1, -1, -1}; // What keeps each light off, by its place in the scene.
@@ -91,6 +96,9 @@ struct Edge {
     float depth = 0;
 };
 
+// The lights of a scene whose shadows are looked for, the brightest first.
+QVector<Light> lightsOf(const PathTrace::SceneCopy &copy);
+
 // The shapes' own trees, kept from one scene to the next as fitting makes them.
 class Shapes {
 public:
@@ -120,6 +128,20 @@ public:
     // On any thread. `shadows` says which lights to ask about, a bit each.
     Hit hit(const View &view, double x, double y, int shadows = 0) const;
 
+    // What a ray meets first, no farther off than so many times its way.
+    Hit meets(V3 start, V3 way, float nearest, float farthest) const;
+
+    // What a point that was hit is a point of.
+    struct Spot {
+        int body = -1;       // Its place in the copy the scene was made of.
+        int points[3] = {};  // Of the body's mesh, and how much it has of each.
+        float shares[3] = {};
+        V3 place;            // In the body's own space.
+    };
+    Spot spot(const Hit &hit) const;
+    // Whether that body, by its place in the copy, is of the same faces as this.
+    bool hasFaces(int body, const PolyMesh &mesh) const;
+
     // Where the edge now is, as so many pixels along its own way across from
     // where it was found, looked for about `expected` and up to `reach` steps
     // to each side. False when it isn't there.
@@ -135,8 +157,9 @@ public:
         QHash<int, int> counts;
     };
     // Looks at every `coarse`th pixel and finds the edges between them, some
-    // `each` of them for one object at most, evenly spread.
-    Seen look(const View &view, int number, int coarse, int each, bool shadows = true) const;
+    // `each` of them for one object at most, evenly spread. `alone`: on this
+    // thread only, for who looks at many scenes side by side.
+    Seen look(const View &view, int number, int coarse, int each, bool shadows = true, bool alone = false) const;
 
 private:
     struct Inside;

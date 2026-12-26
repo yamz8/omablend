@@ -16,6 +16,7 @@
 #include "backend.h"
 #include "match.h"
 #include "matchfit.h"
+#include "matchfitter.h"
 #include "matchview.h"
 #include "pathtrace.h"
 #include "sceneops.h"
@@ -449,6 +450,214 @@ private slots:
         NEAR(outcome, "Box.001.move[0]", -0.05, 0.004);
     }
 
+    // The points of a path slide what is made of it along itself, which is no
+    // move of its rim.
+    void aBentPipeIsFound() {
+        Backend scene;
+        QVERIFY(apply(scene, "[{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [5, 0.1, 5], 'color': '#a09080'},"
+                             "{'op': 'add', 'kind': 'cube', 'name': 'Block', 'position': [-0.9, 0.25, -0.3], 'scale': [0.5, 0.5, 0.5], 'color': '#40608a'},"
+                             "{'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, 0.7, 0], [0.5, 0.9, 0.1], [0.9, 0.6, 0.2]], 'radius': 0.05, 'color': '#b04030'},"
+                             "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 30, 0]},"
+                             "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.8, 1.4, 2.8], 'lookAt': [0, 0.35, 0], 'fov': 38}]"));
+        const QImage photo = traced(scene);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'position': [1, 1.5, 2.6], 'lookAt': [0, 0.35, 0], 'fov': 41}]"));
+        const Outcome outcome = fitted(scene, "[{'op': 'remove', 'object': 'Pipe'}, {'op': 'sweep', 'name': 'Pipe', 'path': [[0, 0, 0], [0, {'fit': [0.4, 0.9]}, 0],"
+                                              "[{'fit': [0.3, 0.7]}, {'fit': [0.7, 1.1], 'from': 0.8}, 0.1], [{'fit': [0.7, 1.1], 'from': 1}, {'fit': [0.4, 0.8], 'from': 0.7}, 0.2]],"
+                                              "'radius': {'fit': [0.03, 0.08]}, 'color': '#b04030'}, {'op': 'set', 'object': 'Camera', 'position': {'fit': 0.4}, 'lookAt': [0, {'fit': [0.1, 0.6]}, 0], 'fov': {'fit': 8}}]", photo);
+        NEAR(outcome, "Pipe.path[1][1]", 0.7, 0.01);
+        NEAR(outcome, "Pipe.path[2][0]", 0.5, 0.01);
+        NEAR(outcome, "Pipe.path[2][1]", 0.9, 0.01);
+    }
+
+    // On one processor a fit once came to rest some way off, where the picture
+    // was the same but for its last figures. Where it begins mustn't matter then.
+    void whereItBeginsMakesNoDifference() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'number', 'object': 'Tin', 'numbers': {'tall': 0.42}}, {'op': 'drive', 'object': 'Tin', 'drives': {'scale.y': 'tall', 'position.y': 'tall / 2 + 0.01'}}]"));
+        for (const auto &[tall, move] : {std::pair{0.36, -0.12}, {0.41, 0.05}, {0.47, -0.08}, {0.5786, -0.0642}, {0.64, 0.09}}) {
+            const QString ops = QString("[{'op': 'number', 'object': 'Tin', 'numbers': {'tall': {'fit': [0.3, 0.7], 'from': %1}}}, {'op': 'set', 'object': 'Box', 'move': [{'fit': 0.2, 'from': %2}, 0, 0]}]").arg(tall).arg(move);
+            const Outcome outcome = fitted(scene, ops.toUtf8(), m_photo);
+            QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+            NEAR(outcome, "Tin.numbers.tall", 0.5, 0.002);
+            NEAR(outcome, "Box.move[0]", 0, 0.002);
+        }
+    }
+
+    // How each edge goes for a number is told without making the scene again. It
+    // has to be what comes of making it again and looking where the edge went.
+    void howEdgesGoIsToldAsItIsMade_data() {
+        QTest::addColumn<QByteArray>("scene");
+        QTest::addColumn<QByteArray>("ops");
+        const QByteArray seen = "{'op': 'add', 'kind': 'cube', 'name': 'Floor', 'position': [0, -0.05, 0], 'scale': [8, 0.1, 8]},"
+                                "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-50, 35, 0]},"
+                                "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.9, 1.5, 3.0], 'rotation': [-20, 16, 0], 'fov': 40}]";
+        QTest::newRow("a blend") << "[{'op': 'blend', 'name': 'Duck', 'position': [0, 0.4, 0], 'rotation': [0, 20, 0], 'scale': [1.1, 1, 0.9], 'soft': 0.08, 'detail': 0.015, 'parts': ["
+                                    "{'name': 'body', 'ball': [0.5, 0.3, 0.32]}, {'name': 'neck', 'from': [0.3, 0.1, 0], 'to': [0.45, 0.5, 0.05], 'radius': [0.16, 0.1]},"
+                                    "{'name': 'head', 'ball': 0.17, 'at': [0.5, 0.6, 0.06]}, {'name': 'tail', 'points': [[-0.4, 0.05, 0], [-0.7, 0.2, 0.05], [-0.8, 0.45, 0]], 'radius': [0.12, 0.08, 0.04]},"
+                                    "{'name': 'perch', 'box': [0.3, 0.3, 0.3], 'at': [0, -0.25, 0.1], 'rotation': [0, 30, 0], 'soft': 0.02}, {'name': 'eye', 'ball': 0.1, 'at': [0.6, 0.65, 0.2], 'cut': true, 'soft': 0.03}]}," + seen
+                                 << QByteArray("[{'op': 'blend', 'object': 'Duck', 'part': 'body', 'ball': {'fit': [0.1, 0.1, 0.1]}, 'at': {'fit': 0.1}},"
+                                               "{'op': 'blend', 'object': 'Duck', 'part': 'neck', 'from': {'fit': 0.1}, 'to': {'fit': 0.1}, 'radius': [{'fit': 0.05}, {'fit': 0.05}], 'soft': {'fit': [0.02, 0.2]}},"
+                                               "{'op': 'blend', 'object': 'Duck', 'part': 'head', 'ball': {'fit': [0.05, 0.05, 0.05]}, 'at': {'fit': 0.1}},"
+                                               "{'op': 'blend', 'object': 'Duck', 'part': 'tail', 'points': [[-0.4, 0.05, 0], [{'fit': [-0.8, -0.6]}, {'fit': [0.1, 0.3]}, 0.05], [-0.8, 0.45, 0]]},"
+                                               "{'op': 'blend', 'object': 'Duck', 'part': 'perch', 'box': {'fit': [0.1, 0.1, 0.1]}, 'at': {'fit': 0.1}, 'rotation': {'fit': 20}},"
+                                               "{'op': 'blend', 'object': 'Duck', 'part': 'eye', 'ball': {'fit': [0.03, 0.03, 0.03]}, 'at': {'fit': 0.05}},"
+                                               "{'op': 'set', 'object': 'Duck', 'position': {'fit': 0.2}, 'rotation': {'fit': 20}, 'scale': {'fit': [0.2, 0.2, 0.2]}},"
+                                               "{'op': 'set', 'object': 'Sun', 'rotation': {'fit': 20}}, {'op': 'set', 'object': 'Camera', 'position': {'fit': 0.3}, 'rotation': {'fit': 5}, 'fov': {'fit': 5}}]");
+        QTest::newRow("a lathe, a sweep and things that stand in others") << "[{'op': 'lathe', 'name': 'Vase', 'profile': [[0, 0], [0.3, 0.02], [0.42, 0.35], [0.2, 0.7], [0.27, 0.9]], 'position': [-0.5, 0.01, 0]},"
+                                    "{'op': 'sweep', 'name': 'Pipe', 'path': [[0.2, 0.1, 0.2], [0.5, 0.6, 0.1], [1.0, 0.5, 0.3]], 'radius': 0.07},"
+                                    "{'op': 'add', 'kind': 'sphere', 'name': 'Sunk', 'position': [0.7, 0.05, 0.6], 'scale': 0.5},"
+                                    "{'op': 'add', 'kind': 'cube', 'name': 'Block', 'position': [0.3, 0.151, -0.7], 'rotation': [0, 30, 0], 'scale': [0.5, 0.3, 0.4]},"
+                                    "{'op': 'modifier', 'object': 'Block', 'type': 'bevel', 'width': 0.04, 'segments': 3}," + seen
+                                 << QByteArray("[{'op': 'set', 'object': 'Vase', 'position': {'fit': 0.2}, 'rotation': {'fit': 10}, 'scale': {'fit': [0.2, 0.2, 0.2]}},"
+                                               "{'op': 'set', 'object': 'Sunk', 'position': {'fit': 0.1}, 'rotation': {'fit': 20}, 'scale': {'fit': [0.4, 0.6]}},"
+                                               "{'op': 'set', 'object': 'Block', 'position': {'fit': 0.1}, 'rotation': {'fit': 20}, 'scale': {'fit': [0.1, 0.1, 0.1]}},"
+                                               "{'op': 'modifier', 'object': 'Block', 'index': 0, 'width': {'fit': [0.01, 0.08]}},"
+                                               "{'op': 'set', 'object': 'Pipe', 'position': {'fit': 0.2}}, {'op': 'set', 'object': 'Floor', 'position': {'fit': 0.05}, 'rotation': {'fit': 3}},"
+                                               "{'op': 'set', 'object': 'Sun', 'rotation': {'fit': 20}}, {'op': 'set', 'object': 'Camera', 'position': {'fit': 0.3}, 'rotation': {'fit': 5}, 'fov': {'fit': 5}}]");
+        QTest::newRow("what is made of points and what follows a number") << "[{'op': 'add', 'kind': 'cylinder', 'name': 'Post', 'position': [0.75, 0.26, -0.3], 'scale': [0.3, 0.5, 0.3]}, {'op': 'number', 'object': 'Post', 'numbers': {'tall': 0.5, 'lean': 5}},"
+                                    "{'op': 'drive', 'object': 'Post', 'drives': {'scale.y': 'tall', 'position.y': 'tall / 2', 'rotation.z': 'lean'}}," + seen
+                                 << QByteArray("[{'op': 'lathe', 'name': 'Jug', 'position': [-0.4, 0, 0.1], 'shading': 'smooth', 'profile': [[0, 0], [{'fit': [0.2, 0.4]}, 0], [{'fit': [0.3, 0.5]}, {'fit': [0.2, 0.3]}],"
+                                               "[{'fit': [0.3, 0.5]}, {'fit': [0.5, 0.7]}], [{'fit': [0.1, 0.3]}, {'fit': [0.8, 0.9]}], [{'fit': [0.2, 0.4]}, {'fit': [0.95, 1.1]}]]},"
+                                               "{'op': 'sweep', 'name': 'Hose', 'path': [[0.2, 0.1, 0.4], [{'fit': [0.4, 0.6]}, {'fit': [0.5, 0.7]}, {'fit': [0.2, 0.4]}], [1, 0.4, 0.5]], 'radius': {'fit': [0.04, 0.09]}},"
+                                               "{'op': 'number', 'object': 'Post', 'numbers': {'tall': {'fit': 0.1}, 'lean': {'fit': 5}}}]");
+    }
+    void howEdgesGoIsToldAsItIsMade() {
+        QFETCH(QByteArray, scene);
+        QFETCH(QByteArray, ops);
+        Backend backend;
+        QVERIFY(apply(backend, scene));
+        Match::OpenOps open;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(open.read(list(ops), backend, &error, &failedAt), qPrintable(error));
+        std::vector<Match::Sight> sights;
+        sights.push_back(sightOf(traced(backend)));
+        Match::Fitter fitter(backend, 0, open, sights);
+        Match::Values start;
+        QVERIFY2(fitter.begin(&start, &error), qPrintable(error));
+        const Match::Try now = fitter.attempt(start);
+        Match::Asked asked = fitter.ask(now, 0, 1, fitter.everything());
+        std::fill(asked.trusted.begin(), asked.trusted.end(), 1);
+        QVERIFY(asked.edges.size() > 200);
+        const size_t n = start.size(), count = size_t(asked.edges.size());
+        const std::vector<float> told = fitter.slopes(now, start, asked, true, fitter.everything());
+        std::vector<float> made(told.size(), 0);
+        fitter.madeSlopes(start, asked, true, std::vector<char>(n, 0), &made);
+        QByteArray wrong;
+        for (size_t k = 0; k < n; ++k) {
+            const Match::OpenNumber &number = fitter.numbers()[qsizetype(k)];
+            // Where it is made again an edge is found to some hundredths of a
+            // pixel, more on a ball that turns, so what hardly moves can't be told
+            // apart by that.
+            const double tenth = (number.most - number.least) / 10;
+            std::vector<double> sizes, off;
+            for (size_t i = 0; i < count; ++i)
+                if (made[i * n + k] != 0)
+                    sizes.push_back(double(std::abs(made[i * n + k])) * tenth);
+            const double size = std::max(1.25, sizes.empty() ? 0 : Match::middleOf(sizes, 0.7));
+            for (size_t i = 0; i < count; ++i)
+                if (made[i * n + k] != 0 || told[i * n + k] != 0)
+                    off.push_back(double(std::abs(made[i * n + k] - told[i * n + k])) * tenth / size);
+            if (off.empty())
+                continue;
+            const double middle = Match::middleOf(off, 0.5), most = Match::middleOf(off, 0.8);
+            if (middle > 0.1 || most > 0.3)
+                wrong += QString("%1: %2 %3 of %4 px; ").arg(number.name).arg(middle, 0, 'f', 3).arg(most, 0, 'f', 3).arg(size, 0, 'f', 1).toUtf8();
+        }
+        QVERIFY2(wrong.isEmpty(), wrong.constData());
+    }
+
+    // It ends when it has done what it may, with the best so far, and says so;
+    // and since that is counted and not timed it is the same each time.
+    void aFitEndsWhenItHasDoneItsShare() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Box', 'move': [0.06, 0, 0.03]}, {'op': 'set', 'object': 'Ball', 'move': [-0.05, 0, 0.04]}]"));
+        const QByteArray ops = "[{'op': 'set', 'object': 'Box', 'move': [{'fit': 0.2}, 0, {'fit': 0.2}]}, {'op': 'set', 'object': 'Ball', 'move': [{'fit': 0.2}, 0, {'fit': 0.2}]}]";
+        const auto cut = [&](double effort) {
+            Outcome outcome;
+            std::vector<Match::Sight> sights;
+            sights.push_back(sightOf(m_photo));
+            outcome.ok = Match::fit(scene, 0, list(ops), sights, &outcome.fitted, &outcome.error, &outcome.failedAt, {}, effort);
+            for (const Match::FittedNumber &number : std::as_const(outcome.fitted.numbers))
+                outcome.numbers[number.name] = number;
+            return outcome;
+        };
+        const Outcome whole = cut(1), some = cut(0.01), again = cut(0.01);
+        QVERIFY2(whole.ok && some.ok && again.ok, some.text().constData());
+        QVERIFY(!whole.fitted.early && !whole.text().contains("STOPPED EARLY"));
+        QVERIFY2(some.fitted.early && some.text().contains("STOPPED EARLY"), some.text().constData());
+        QVERIFY(some.fitted.rounds < whole.fitted.rounds);
+        QVERIFY(some.fitted.foundAfter >= some.fitted.foundBefore);
+        for (const auto &[name, number] : some.numbers)
+            QCOMPARE(number.now, again.now(name));
+    }
+
+    // A form that covers what the picture shows, with few of its edges in place,
+    // is told as that, not as one that matches and is not matched at once.
+    void aFormIsToldAsTakingShape() {
+        Match::Fitted fitted;
+        fitted.matches = fitted.forming = fitted.better = true;
+        fitted.covered = 0.96, fitted.foundAfter = 0.42, fitted.foundBefore = 0.25, fitted.byChance = 0.05;
+        fitted.astray = fitted.doubtful = QStringList{"Duck"};
+        fitted.numbers << Match::FittedNumber{"Duck.body.at.x", 0, 0.1, 0.01, Match::FittedNumber::Forming, {}};
+        const QString text = Match::toText(fitted).join('\n');
+        QVERIFY2(text.startsWith("TAKING SHAPE") && text.contains("96%") && text.contains("STILL OFF in places: Duck.") && text.contains("so far"), qPrintable(text));
+        QVERIFY2(!text.contains("NOT MATCHED") && !text.contains("DOUBTFUL") && !text.contains("matches"), qPrintable(text));
+        QCOMPARE(Match::toJson(fitted).value("forming").toBool(), true);
+    }
+
+    // What takes a while says meanwhile how it goes.
+    void aFitSaysHowItGoes() {
+        Match::OpenOps open;
+        QString error;
+        int failedAt = -1;
+        QVERIFY2(open.read(list("[{'op': 'set', 'object': 'Box', 'move': [{'fit': 0.2}, 0, {'fit': 0.2}]}]"), m_table, &error, &failedAt), qPrintable(error));
+        std::vector<Match::Sight> sights;
+        sights.push_back(sightOf(m_photo));
+        Match::Fitter fitter(m_table, 0, open, sights);
+        QStringList lines;
+        fitter.quiet = fitter.between = 0;
+        fitter.tell = [&](const QString &line) { lines << line; };
+        Match::Values values;
+        QVERIFY2(fitter.begin(&values, &error), qPrintable(error));
+        values[0] += 0.05;
+        fitter.settle(&values, fitter.everything(), 0.1);
+        QVERIFY(lines.size() > 2);
+        QVERIFY2(lines.last().contains("fitting 2 numbers") && lines.last().contains("% of the edges in place"), qPrintable(lines.last()));
+        fitter.quiet = 1000;
+        const qsizetype said = lines.size();
+        fitter.settle(&values, fitter.everything(), 0.1);
+        QCOMPARE(lines.size(), said);
+    }
+
+    // Agents write the least of three and then the most of three, and may use
+    // a number before the operation that opens it.
+    void bothWaysToWriteThemAreRead() {
+        const auto read = [&](const QByteArray &ops, Match::OpenOps *open) {
+            QString error;
+            int failedAt = -1;
+            return open->read(list(ops), m_table, &error, &failedAt) ? QString() : error;
+        };
+        Match::OpenOps box;
+        QCOMPARE(read("[{'op': 'set', 'object': 'Ball', 'position': {'fit': [[-1, 0, -2], [1, 0.5, 2]], 'from': [0.5, 0.25, 1]}}]", &box), QString());
+        QCOMPARE(box.numbers().size(), 3);
+        const double least[] = {-1, 0, -2}, most[] = {1, 0.5, 2}, from[] = {0.5, 0.25, 1};
+        for (int axis = 0; axis < 3; ++axis) {
+            QCOMPARE(box.numbers()[axis].least, least[axis]);
+            QCOMPARE(box.numbers()[axis].most, most[axis]);
+            QCOMPARE(box.numbers()[axis].start, from[axis]);
+        }
+        Match::OpenOps ahead;
+        QCOMPARE(read("[{'op': 'set', 'object': 'Ball', 'position': [{'as': 'x', 'times': 2}, 0, 0]}, {'op': 'set', 'object': 'Box', 'position': [{'fit': [0, 1], 'name': 'x'}, 0, 0]}]", &ahead), QString());
+        QCOMPARE(ahead.numbers().size(), 1);
+        QCOMPARE(ahead.numbers()[0].op, 1);
+        const QJsonArray with = ahead.with({0.25});
+        QCOMPARE(with[0].toObject().value("position").toArray()[0].toDouble(), 0.5);
+        QCOMPARE(with[1].toObject().value("position").toArray()[0].toDouble(), 0.25);
+    }
+
     void theSameComesOutEachTime() {
         Backend scene;
         scene.startFrom(m_table);
@@ -509,7 +718,8 @@ private slots:
         QVERIFY(QImage(at("sheet.png")).width() >= 640);
         QByteArray errors;
         for (const auto &[arguments, why] : {std::pair{QStringList{"table.omablend"}, "Name the picture"}, {QStringList{"table.omablend", "none.png"}, "none.png"},
-                                             {QStringList{"table.omablend", "photo.png", "--camera", "Box"}, "no camera"}, {QStringList{"table.omablend", "photo.png", "--dry-run"}, "goes with --fit"},
+                                             {QStringList{"table.omablend", "photo.png", "--camera", "Box"}, "no camera"}, {QStringList{"table.omablend", "photo.png", "--dry-run"}, "goes with --fit"}, {QStringList{"table.omablend", "photo.png", "--effort", "2"}, "goes with --fit"},
+                                             {QStringList{"table.omablend", "photo.png", "--fit", "-", "--effort", "much"}, "--effort is how many times"},
                                              {QStringList{"table.omablend", "--view", "photo.png"}, "--view takes"}, {QStringList{"table.omablend", "--view", "photo.png=front"}, "height="}}) {
             run(arguments, &code, &errors);
             QCOMPARE(code, 1);

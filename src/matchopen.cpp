@@ -1,7 +1,10 @@
 #include "matchfit.h"
 
+#include <QHash>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 
 #include "sceneopsparts.h"
@@ -154,12 +157,66 @@ public:
         return whole;
     }
 
-    int at = 0;
-    const SceneObject *object = nullptr;
-    QString who;
-    QJsonObject op;
+    // The operation that is read, and what of the scene it is about.
+    struct About {
+        int at = 0;
+        const SceneObject *object = nullptr;
+        QString who;
+        QJsonObject op;
+    };
+    About about;
+    // What an operation is about in the scene as far as it is made.
+    std::function<bool(int, About *)> aboutOf;
+
+    // Takes note of the numbers an operation gives a name, for those before it
+    // that are to be the same.
+    void look(const QJsonValue &value, const Path &path, int at) {
+        const QJsonArray list = value.toArray();
+        for (int i = 0; i < int(list.size()); ++i)
+            look(list[i], path.at(i), at);
+        const QJsonObject object = value.toObject();
+        if (object.contains("fit") && object.contains("name")) {
+            if (const QString name = object.value("name").toString(); !m_ahead.contains(name))
+                m_ahead.insert(name, {at, path, object});
+            return;
+        }
+        for (auto it = object.begin(); it != object.end(); ++it)
+            look(it.value(), path.in(it.key()), at);
+    }
 
 private:
+    struct Ahead {
+        int at;
+        Path path;
+        QJsonObject given;
+    };
+    QHash<QString, Ahead> m_ahead;
+    QSet<QString> m_early; // Those that were read before their turn.
+
+    int placeOf(const QString &name) const {
+        for (int i = 0; i < int(numbers.size()); ++i)
+            if (numbers[i].name == name)
+                return i;
+        return -1;
+    }
+    // Reads the number of that name now, though its operation comes later.
+    void readAhead(const QString &name) {
+        // Of three with one name each has its axis after it.
+        auto it = m_ahead.constFind(name);
+        if (it == m_ahead.cend() && name.size() > 2 && name[name.size() - 2] == '.')
+            it = m_ahead.constFind(name.chopped(2));
+        if (it == m_ahead.cend() || it->at < about.at)
+            return;
+        const Ahead one = *it;
+        const About now = about;
+        const qsizetype had = numbers.size();
+        if (aboutOf(one.at, &about))
+            open(one.given, one.path);
+        about = now;
+        for (qsizetype i = had; i < numbers.size(); ++i)
+            m_early.insert(numbers[i].name);
+    }
+
     QJsonValue wrong(const Path &path, const QString &why) {
         error = QString("%1 %2; %3").arg(path.text, why, shape);
         return {};
@@ -174,23 +231,28 @@ private:
             if (given.contains("fit"))
                 return wrong(path, "has both \"fit\" and \"as\"");
             const QString name = given.value("as").toString();
-            for (int i = 0; i < int(numbers.size()); ++i)
-                if (numbers[i].name == name)
-                    return QJsonObject{{"open", i}, {"times", times}, {"plus", plus}};
-            return wrong(path, QString("is as \"%1\", and no open number before it has that name").arg(name));
+            if (placeOf(name) < 0)
+                readAhead(name);
+            if (!error.isEmpty())
+                return {};
+            if (const int place = placeOf(name); place >= 0)
+                return QJsonObject{{"open", place}, {"times", times}, {"plus", plus}};
+            return wrong(path, QString("is as \"%1\", and no open number has that name").arg(name));
         }
         // What the field may be at all.
-        const QString opName = op.value("op").toString();
+        const QString opName = about.op.value("op").toString();
         const sceneops::OpSpec *spec = sceneops::specFor(opName);
         const sceneops::Field *field = spec && !path.keys.isEmpty() ? sceneops::fieldOf(*spec, path.keys[0]) : nullptr;
         using sceneops::Type;
         if (field && (field->type == Type::Whole || field->type == Type::Index || field->type == Type::Bool || field->type == Type::True))
             return wrong(path, "goes in whole steps, which can't be fitted: try a few");
-        const QVector<double> now = standing(object, opName, op, path.keys);
-        const bool triple = field && path.keys.size() == 1 && (field->type == Type::Vec3 || (field->type == Type::Scale && given.value("fit").toArray().size() != 2));
+        const QVector<double> now = standing(about.object, opName, about.op, path.keys);
+        const bool triple = field && path.keys.size() == 1 && (field->type == Type::Vec3 || (field->type == Type::Scale && (given.value("fit").toArray().size() != 2 || given.value("fit").toArray()[0].isArray())));
         const auto add = [&](const QString &name, QJsonValue fit, std::optional<double> from) -> QJsonValue {
+            if (m_early.remove(name))
+                return QJsonObject{{"open", placeOf(name)}, {"times", times}, {"plus", plus}};
             OpenNumber number;
-            number.name = name, number.op = at;
+            number.name = name, number.op = about.at;
             if (fit.isDouble()) {
                 if (!from)
                     return wrong(path, "has no value yet to stay near: give \"from\", or \"fit\": [least, most]");
@@ -212,15 +274,14 @@ private:
                 return wrong(path, "has no room to change in");
             }
             number.start = std::clamp(from.value_or((number.least + number.most) / 2), number.least, number.most);
-            for (const OpenNumber &other : std::as_const(numbers))
-                if (other.name == number.name)
-                    return wrong(path, QString("has the name of another open number, \"%1\"").arg(number.name));
+            if (placeOf(number.name) >= 0)
+                return wrong(path, QString("has the name of another open number, \"%1\"").arg(number.name));
             if (numbers.size() >= mostNumbers)
                 return wrong(path, QString("is more than the %1 open numbers there can be").arg(mostNumbers));
             numbers << number;
             return QJsonObject{{"open", int(numbers.size()) - 1}, {"times", times}, {"plus", plus}};
         };
-        const QString own = given.contains("name") ? given.value("name").toString() : who + '.' + path.text;
+        const QString own = given.contains("name") ? given.value("name").toString() : about.who + '.' + path.text;
         const QJsonValue from = given.value("from");
         if (!triple) {
             std::optional<double> start;
@@ -237,11 +298,15 @@ private:
                 start = now[0];
             return add(own, given.value("fit"), start);
         }
-        const QJsonArray starts = from.toArray(), rooms = given.value("fit").toArray();
+        const QJsonArray starts = from.toArray();
+        QJsonArray rooms = given.value("fit").toArray();
+        // The least of all three and the most of all three, as a box is told.
+        if (const QJsonArray low = rooms.at(0).toArray(), high = rooms.at(1).toArray(); rooms.size() == 2 && low.size() == 3 && high.size() == 3)
+            rooms = {QJsonArray{low[0], high[0]}, QJsonArray{low[1], high[1]}, QJsonArray{low[2], high[2]}};
         if (!from.isUndefined() && starts.size() != 3)
             return wrong(path, "is three numbers, so \"from\" is three too");
         if (given.value("fit").isArray() && rooms.size() != 3)
-            return wrong(path, "is three numbers: \"fit\" is one for them all, or three, each how much to either side; or write [{\"fit\": ...}, 0, {\"fit\": ...}]");
+            return wrong(path, "is three numbers: \"fit\" is one for them all, or three, each how much to either side, or [[least of each], [most of each]]; or write [{\"fit\": ...}, 0, {\"fit\": ...}]");
         QJsonArray list;
         for (int axis = 0; axis < 3 && error.isEmpty(); ++axis) {
             std::optional<double> start;
@@ -316,6 +381,26 @@ bool OpenOps::read(const QJsonArray &ops, const Backend &scene, QString *error, 
     scratch.keepNoHistory();
     scratch.startFrom(scene);
     Reader reader;
+    QString lost; // Why an operation isn't about anything there is.
+    reader.aboutOf = [&](int i, Reader::About *about) {
+        const QJsonObject op = ops[i].toObject();
+        *about = {i, nullptr, op.value("name").toString(), op};
+        if (const QJsonValue reference = op.value("object"); !reference.isUndefined()) {
+            const int row = resolveObject(scratch.storedObjects(), reference, &lost);
+            if (row >= 0)
+                about->object = &scratch.storedObjects()[row], about->who = about->object->name;
+            else if (reference.isString() || reference.isDouble())
+                return false;
+        }
+        if (about->who.isEmpty())
+            about->who = QString("%1 %2").arg(op.value("op").toString()).arg(i);
+        // Two parts of a blend have the same fields.
+        if (about->object && op.value("op").toString() == "blend" && op.contains("part"))
+            about->who += '.' + op.value("part").toString().trimmed();
+        return true;
+    };
+    for (int i = 0; i < int(ops.size()); ++i)
+        reader.look(ops[i], {}, i);
     for (int i = 0; i < int(ops.size()); ++i) {
         *failedAt = i;
         if (!ops[i].isObject()) {
@@ -333,24 +418,10 @@ bool OpenOps::read(const QJsonArray &ops, const Backend &scene, QString *error, 
             m_pins << pin;
             continue;
         }
-        reader.at = i, reader.op = op;
-        reader.object = nullptr;
-        reader.who = op.value("name").toString();
-        if (const QJsonValue reference = op.value("object"); !reference.isUndefined()) {
-            QString why;
-            const int row = resolveObject(scratch.storedObjects(), reference, &why);
-            if (row >= 0)
-                reader.object = &scratch.storedObjects()[row], reader.who = reader.object->name;
-            else if (reference.isString() || reference.isDouble()) {
-                *error = QString("Operation %1 (%2): %3").arg(i).arg(op.value("op").toString(), why);
-                return false;
-            }
+        if (!reader.aboutOf(i, &reader.about)) {
+            *error = QString("Operation %1 (%2): %3").arg(i).arg(op.value("op").toString(), lost);
+            return false;
         }
-        if (reader.who.isEmpty())
-            reader.who = QString("%1 %2").arg(op.value("op").toString()).arg(i);
-        // Two parts of a blend have the same fields.
-        if (reader.object && op.value("op").toString() == "blend" && op.contains("part"))
-            reader.who += '.' + op.value("part").toString().trimmed();
         const QJsonValue read = reader.read(op, {});
         if (!reader.error.isEmpty()) {
             *error = QString("Operation %1 (%2): %3.").arg(i).arg(op.value("op").toString(), reader.error);

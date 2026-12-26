@@ -58,8 +58,9 @@ object with the `parent` set.
 
 ## After a picture
 
-Every number moves the surface smoothly, so `match --fit` finds them. Rough
-parts first, then open a few numbers at a time, seen from two sides:
+Every number moves the surface smoothly, so `match --fit` finds them, fifty at
+once if need be. Rough parts first, about where they go; then open what isn't
+known, seen from two sides or more:
 
 ```sh
 omablend match bird.omablend --view side.png=front --view front.png=right --fit - <<'JSON'

@@ -82,7 +82,8 @@ void nearest(float *f, int count, int stride, std::vector<float> &line, std::vec
 void readSlopes(Relief::Level &level, const std::vector<float> &values, float least) {
     const int wide = level.wide, high = level.high;
     const std::vector<float> soft = softened(values, wide, high);
-    level.slopes.resize(size_t(wide) * size_t(high) * 6);
+    const size_t kept = size_t(level.channels);
+    level.slopes.resize(size_t(wide) * size_t(high) * kept * 2);
     std::vector<float> strength(size_t(wide) * size_t(high));
     inRuns(high, 32, [&](qsizetype from, qsizetype to, int) {
         for (int y = int(from); y < int(to); ++y)
@@ -90,9 +91,10 @@ void readSlopes(Relief::Level &level, const std::vector<float> &values, float le
                 const auto at = [&](int px, int py, int c) { return soft[size_t((std::clamp(py, 0, high - 1) * wide + std::clamp(px, 0, wide - 1)) * 3 + c)]; };
                 const size_t i = size_t(y * wide + x);
                 float squared = 0;
-                for (int c = 0; c < 3; ++c) {
+                for (int c = 0; c < level.channels; ++c) {
                     const float gx = (at(x + 1, y, c) - at(x - 1, y, c)) / 2, gy = (at(x, y + 1, c) - at(x, y - 1, c)) / 2;
-                    level.slopes[i * 6 + size_t(c) * 2] = gx, level.slopes[i * 6 + size_t(c) * 2 + 1] = gy;
+                    qint16 *slope = &level.slopes[(i * kept + size_t(c)) * 2];
+                    slope[0] = qint16(std::lround(gx / Relief::Level::slope)), slope[1] = qint16(std::lround(gy / Relief::Level::slope));
                     squared += gx * gx + gy * gy;
                 }
                 strength[i] = std::sqrt(squared);
@@ -109,7 +111,8 @@ void readSlopes(Relief::Level &level, const std::vector<float> &values, float le
         return;
     // The thin lines along which the slope is steepest, each in the two of eight
     // directions it is between, and then how far every pixel is from them.
-    for (std::vector<float> &far : level.far)
+    std::array<std::vector<float>, 8> farther;
+    for (std::vector<float> &far : farther)
         far.assign(strength.size(), 1e12f);
     for (int y = 1; y + 1 < high; ++y)
         for (int x = 1; x + 1 < wide; ++x) {
@@ -117,8 +120,8 @@ void readSlopes(Relief::Level &level, const std::vector<float> &values, float le
             if (strength[i] < level.least)
                 continue;
             float xx = 0, yy = 0, xy = 0;
-            for (size_t c = 0; c < 3; ++c) {
-                const float gx = level.slopes[i * 6 + c * 2], gy = level.slopes[i * 6 + c * 2 + 1];
+            for (size_t c = 0; c < kept; ++c) {
+                const float gx = level.slopes[(i * kept + c) * 2] * Relief::Level::slope, gy = level.slopes[(i * kept + c) * 2 + 1] * Relief::Level::slope;
                 xx += gx * gx, yy += gy * gy, xy += gx * gy;
             }
             float angle = 0.5f * std::atan2(2 * xy, xx - yy);
@@ -129,20 +132,22 @@ void readSlopes(Relief::Level &level, const std::vector<float> &values, float le
                 angle += pi;
             const float place = angle / pi * 8;
             const int first = int(std::floor(place));
-            level.far[size_t(first % 8)][i] = 0;
-            level.far[size_t((place - float(first) > 0.5f ? first + 1 : first + 7) % 8)][i] = 0;
+            farther[size_t(first % 8)][i] = 0;
+            farther[size_t((place - float(first) > 0.5f ? first + 1 : first + 7) % 8)][i] = 0;
         }
     inRuns(8, 1, [&](qsizetype from, qsizetype to, int) {
         std::vector<float> line, starts;
         std::vector<int> at;
         for (qsizetype way = from; way < to; ++way) {
-            std::vector<float> &far = level.far[size_t(way)];
+            std::vector<float> &far = farther[size_t(way)];
             for (int x = 0; x < wide; ++x)
                 nearest(far.data() + x, high, wide, line, at, starts);
             for (int y = 0; y < high; ++y)
                 nearest(far.data() + qsizetype(y) * wide, wide, 1, line, at, starts);
-            for (float &one : far)
-                one = std::sqrt(one) * float(level.scale);
+            level.far[size_t(way)].reserve(far.size());
+            for (const float one : far)
+                level.far[size_t(way)].push_back(quint16(std::min(65535.0f, std::sqrt(one) * float(level.scale) / Relief::Level::away + 0.5f)));
+            far = {};
         }
     });
 }
@@ -150,11 +155,11 @@ void readSlopes(Relief::Level &level, const std::vector<float> &values, float le
 float apart(const float *a, const float *b) { return std::max({std::abs(a[0] - b[0]), std::abs(a[1] - b[1]), std::abs(a[2] - b[2])}); }
 } // namespace
 
-Relief::Relief(std::vector<float> values, const QSize &size, float least) {
+Relief::Relief(std::vector<float> values, const QSize &size, float least, int channels) {
     int wide = size.width(), high = size.height();
     for (int scale = 1; scale <= 16; scale *= 2) {
         Level level;
-        level.scale = scale, level.wide = wide, level.high = high;
+        level.scale = scale, level.wide = wide, level.high = high, level.channels = channels;
         readSlopes(level, values, least);
         m_levels.push_back(std::move(level));
         const int halfWide = wide / 2, halfHigh = high / 2;
@@ -194,15 +199,16 @@ int Relief::peaks(int scale, double x, double y, double nx, double ny, double re
             continue;
         const int left = std::min(int(px), level.wide - 2), top = std::min(int(py), level.high - 2);
         const float fx = float(px - left), fy = float(py - top);
-        const float *a = &level.slopes[size_t(top * level.wide + left) * 6], *b = a + 6, *c = a + size_t(level.wide) * 6, *d = c + 6;
+        const int each = 2 * level.channels;
+        const qint16 *a = &level.slopes[size_t(top * level.wide + left) * size_t(each)], *b = a + each, *c = a + level.wide * each, *d = c + each;
         float along = 0, whole = 0;
-        for (int n = 0; n < 6; n += 2) {
+        for (int n = 0; n < each; n += 2) {
             const float gx = (a[n] * (1 - fx) + b[n] * fx) * (1 - fy) + (c[n] * (1 - fx) + d[n] * fx) * fy;
             const float gy = (a[n + 1] * (1 - fx) + b[n + 1] * fx) * (1 - fy) + (c[n + 1] * (1 - fx) + d[n + 1] * fx) * fy;
             const float across = gx * float(nx) + gy * float(ny);
             along += across * across, whole += gx * gx + gy * gy;
         }
-        strength[i] = std::sqrt(along);
+        strength[i] = std::sqrt(along) * Level::slope;
         square[i] = along > 0.75f * whole; // Within some 30 degrees.
     }
     int count = 0;
@@ -234,7 +240,7 @@ float Relief::away(int scale, double x, double y, double nx, double ny, float mo
     if (angle < 0)
         angle += M_PI;
     const int way = int(std::floor(angle / M_PI * 8)) % 8;
-    return std::min(most, level.far[size_t(way)][size_t(py * level.wide + px)]);
+    return std::min(most, level.far[size_t(way)][size_t(py * level.wide + px)] * Level::away);
 }
 
 bool Picture::read(const QString &path, QString *error) {
@@ -371,7 +377,7 @@ bool Picture::take(const QImage &picture, QString *error) {
         std::vector<float> channels(count * 3, 0);
         for (size_t i = 0; i < count; ++i)
             channels[i * 3] = cover[i];
-        outline = std::make_unique<Relief>(std::move(channels), size(), 0.12f);
+        outline = std::make_unique<Relief>(std::move(channels), size(), 0.12f, 1);
     }
     colours = std::make_unique<Relief>(std::move(values), size(), 0.0f);
     return true;

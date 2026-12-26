@@ -6,9 +6,11 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "agentcommands.h"
+#include "blendfield.h"
 #include "curve.h"
 #include "gridsurface.h"
 #include "meshes.h"
@@ -994,6 +996,23 @@ qint64 pieceCount(const BlendPart &part) {
     return sides * (part.shape == BlendPart::Path && part.points.size() > 2 ? 8 * (qint64(part.points.size()) - 1) : 1);
 }
 
+// How thin its thinnest part is, from its middle out.
+double thinnest(const Blend &blend) {
+    double thin = nowhere;
+    for (const BlendPart &part : blend.parts) {
+        double own = nowhere;
+        if (part.shape == BlendPart::Ball || part.shape == BlendPart::Box)
+            for (double size : part.size)
+                own = std::min(own, part.shape == BlendPart::Ball ? size : size / 2);
+        else
+            own = *std::max_element(part.radii.begin(), part.radii.end());
+        thin = std::min(thin, own);
+    }
+    return thin;
+}
+
+thread_local double roughness = 1; // See RoughBlends.
+
 // The longest side of what the parts take up, before anything is cut away.
 double acrossOf(const Field &field) {
     V3 low, high;
@@ -1013,18 +1032,8 @@ int Blend::part(const QString &name) const {
 double usualBlendDetail(const Blend &blend) {
     if (std::all_of(blend.parts.cbegin(), blend.parts.cend(), [](const BlendPart &part) { return part.cut; }))
         return Blend().detail;
-    double thin = nowhere;
-    for (const BlendPart &part : blend.parts) {
-        double own = nowhere;
-        if (part.shape == BlendPart::Ball || part.shape == BlendPart::Box)
-            for (double size : part.size)
-                own = std::min(own, part.shape == BlendPart::Ball ? size : size / 2);
-        else
-            own = *std::max_element(part.radii.begin(), part.radii.end());
-        thin = std::min(thin, own);
-    }
     const double across = acrossOf(Field(blend));
-    const double detail = std::max(std::min(across / 90, thin / 2.5), across / 300);
+    const double detail = std::max(std::min(across / 90, thinnest(blend) / 2.5), across / 300);
     if (!(detail > 0) || !std::isfinite(detail))
         return Blend().detail;
     // Two figures say it well enough.
@@ -1037,28 +1046,39 @@ double usualBlendSoft(const Blend &blend) {
     return QString::number(acrossOf(Field(blend)) / 20, 'g', 2).toDouble();
 }
 
-PolyMesh blendMesh(const Blend &blend, QString *why) {
-    QString unheard;
-    QString *said = why ? why : &unheard;
+bool blendRefused(const Blend &blend, QString *why) {
     if (std::none_of(blend.parts.cbegin(), blend.parts.cend(), [](const BlendPart &part) { return !part.cut; })) {
-        *said = blend.parts.isEmpty() ? "a blend needs at least one part" : "every part of the blend is a cut, so there is nothing to cut from";
-        return {};
+        *why = blend.parts.isEmpty() ? "a blend needs at least one part" : "every part of the blend is a cut, so there is nothing to cut from";
+        return true;
     }
     qint64 pieces = 0;
     for (const BlendPart &part : blend.parts)
         pieces += pieceCount(part);
     if (pieces > Blend::maxPieces) {
-        *said = QString("the parts come to %1 pieces, each stretch between two points being 8 and each mirror twice as many, and a blend has at most %2")
-                    .arg(pieces).arg(Blend::maxPieces);
-        return {};
+        *why = QString("the parts come to %1 pieces, each stretch between two points being 8 and each mirror twice as many, and a blend has at most %2")
+                   .arg(pieces).arg(Blend::maxPieces);
+        return true;
     }
     const Field field(blend);
     if (const double across = acrossOf(field); field.soft > across) {
-        *said = QString("a soft of %1 is more than all of the parts together are across, %2: give less").arg(numberText(field.soft), numberText(across));
-        return {};
+        *why = QString("a soft of %1 is more than all of the parts together are across, %2: give less").arg(numberText(field.soft), numberText(across));
+        return true;
     }
+    return false;
+}
+
+PolyMesh blendMesh(const Blend &blend, QString *why) {
+    QString unheard;
+    QString *said = why ? why : &unheard;
+    if (blendRefused(blend, said))
+        return {};
+    const Field field(blend);
     auto kept = std::make_shared<Blend>(blend);
-    PolyMesh mesh = Mesher(field, blend.detail).made(&kept->seen, said);
+    PolyMesh mesh;
+    if (const double rough = std::min(blend.detail * roughness, thinnest(blend) / 1.5); roughness > 1 && rough > blend.detail)
+        mesh = Mesher(field, rough).made(&kept->seen, said);
+    if (mesh.isEmpty())
+        said->clear(), mesh = Mesher(field, blend.detail).made(&kept->seen, said);
     if (mesh.isEmpty()) {
         if (said->isEmpty())
             *said = std::any_of(blend.parts.cbegin(), blend.parts.cend(), [](const BlendPart &part) { return part.cut; })
@@ -1073,6 +1093,62 @@ PolyMesh blendMesh(const Blend &blend, QString *why) {
 double blendDistance(const Blend &blend, const BlendVector &place) {
     const Field field(blend);
     return field.at(field.all(), V3(place)).d;
+}
+
+RoughBlends::RoughBlends(double times) : m_before(std::exchange(roughness, times)) {}
+RoughBlends::~RoughBlends() { roughness = m_before; }
+bool RoughBlends::keepSkin() { return roughness == 0; }
+
+struct BlendField::Inside {
+    Field field;
+    double heard; // How far off a part may be to have a say.
+};
+BlendField::BlendField(const Blend &blend) : m(std::make_unique<const Inside>(Inside{Field(blend), 0})) {
+    m = std::make_unique<const Inside>(Inside{m->field, 2 * m->field.soft + 4 * blend.detail});
+}
+BlendField::~BlendField() = default;
+
+BlendField::Pieces BlendField::near(const BlendVector &place) const {
+    Pieces kept;
+    const Field &field = m->field;
+    std::vector<double> away;
+    double nearest = nowhere;
+    Pieces close;
+    for (int copy = 0; copy < int(field.copies.size()); ++copy) {
+        const Field::Copy &one = field.copies[size_t(copy)];
+        const V3 there = times(V3(place), one.flip);
+        double least = nowhere;
+        away.clear();
+        for (int k = 0; k < one.count; ++k)
+            least = std::min(least, away.emplace_back(field.pieces[size_t(one.first + k)].away(there).d));
+        // Whatever is far still says how far, where nothing is near.
+        if (least < nearest)
+            nearest = least, close = {{copy, one.first + int(std::min_element(away.begin(), away.end()) - away.begin())}};
+        if (least < m->heard)
+            for (int k = 0; k < one.count; ++k)
+                if (away[size_t(k)] <= least + m->heard)
+                    kept.emplace_back(copy, one.first + k);
+    }
+    return kept.empty() ? close : kept;
+}
+
+double BlendField::at(const BlendVector &place, const Pieces &pieces, BlendVector *way) const {
+    std::vector<Entry> entries;
+    entries.reserve(pieces.size());
+    for (const auto &[copy, piece] : pieces)
+        entries.push_back({copy, piece});
+    const Joined here = m->field.at(entries, V3(place));
+    if (way)
+        *way = here.way.array();
+    return here.d;
+}
+
+int BlendField::partOf(int copy) const { return m->field.copies[size_t(copy)].part; }
+
+bool BlendField::isLike(const BlendField &other) const {
+    const Field &a = m->field, &b = other.m->field;
+    return a.pieces.size() == b.pieces.size() && a.copies.size() == b.copies.size() && a.parts.size() == b.parts.size()
+        && std::equal(a.copies.cbegin(), a.copies.cend(), b.copies.cbegin(), [](const Field::Copy &x, const Field::Copy &y) { return x.part == y.part && x.first == y.first && x.count == y.count; });
 }
 
 BlendBox blendBox(const BlendPart &part) {

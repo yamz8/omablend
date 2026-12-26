@@ -4,6 +4,7 @@
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 #include "envprobe.h"
 #include "environment.h"
@@ -60,12 +61,44 @@ bool View::project(V3 point, double *x, double *y) const {
     return true;
 }
 
+namespace {
+constexpr int mostLights = 3;
+}
+
+QVector<Light> lightsOf(const PathTrace::SceneCopy &copy) {
+    QVector<Light> lights;
+    QVector<QPair<double, Light>> found;
+    for (const PathTrace::SceneCopy::Lamp &lamp : copy.lamps) {
+        if (!lamp.castsShadow || lamp.strength <= 0)
+            continue;
+        Light light;
+        light.row = lamp.row;
+        light.sun = lamp.kind == "sun";
+        light.toward = unit(from(QQuaternion::fromEulerAngles(lamp.rotation).rotatedVector({0, 0, 1})));
+        light.place = from(lamp.position);
+        // A wide panel's shadow has no edge to speak of.
+        if (lamp.kind != "area")
+            found << qMakePair(light.sun ? double(lamp.strength) : lamp.strength / 4.0, light);
+    }
+    const Environment &around = copy.environment;
+    const bool sky = around.isSky();
+    if (sky || (!around.isImage() && copy.studioKey)) {
+        Light light;
+        light.sun = true;
+        light.toward = unit(from(QQuaternion::fromEulerAngles(0, float(around.rotation), 0).rotatedVector(SkyModel::sunDirection(sky ? around.sunHeight : 50))));
+        found << qMakePair(around.strength * 0.9, light);
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    for (qsizetype i = 0; i < std::min<qsizetype>(found.size(), mostLights); ++i)
+        lights << found[i].second;
+    return lights;
+}
+
 #ifdef OMABLEND_EMBREE
 
 namespace {
 // Below this the light only grazes a surface, where a shadow has no clean edge.
 constexpr float faced = 0.17f;
-constexpr int mostLights = 3;
 constexpr float turned = 0.82f; // A crease turns by more than some 35 degrees.
 
 struct Form {
@@ -74,6 +107,7 @@ struct Form {
     int part = -1, partCount = 0;
     std::vector<V3> points, normals;
     std::vector<quint32> indices;
+    std::vector<int> faceOf; // The mesh's, for each triangle.
     RTCScene tree = nullptr;
     Form() = default;
     Form(const Form &) = delete;
@@ -90,7 +124,7 @@ struct Form {
 
 struct Placed {
     std::shared_ptr<const Form> form;
-    int row = -1;
+    int row = -1, number = -1; // The object's, and its own in the copy.
     V3 upright[3], columns[3], place;
     V3 put(V3 p) const { return columns[0] * p.x + columns[1] * p.y + columns[2] * p.z + place; }
     // `upright` is what turns its normals.
@@ -100,23 +134,16 @@ struct Placed {
 
 struct Shapes::Inside {
     RTCDevice device = nullptr;
+    std::mutex mutex; // Scenes are made on several threads.
     QHash<const void *, QVector<std::shared_ptr<Form>>> forms;
-    int count = 0;
+    size_t held = 0, most = 0; // The triangles of all of them, and how many there may be until the next clearing.
 
     std::shared_ptr<const Form> formOf(const PathTrace::SceneCopy::Body &body) {
-        QVector<std::shared_ptr<Form>> &near = forms[body.mesh.vertices.constData()];
-        for (const std::shared_ptr<Form> &form : std::as_const(near))
-            if (form->isOf(body))
-                return form;
-        // Fitting a shape makes one after another; those no scene has any
-        // longer go once there are many.
-        if (++count > 400) {
-            count = 1;
-            for (auto it = forms.begin(); it != forms.end();) {
-                it->removeIf([](const std::shared_ptr<Form> &form) { return form.use_count() == 1; });
-                count += int(it->size());
-                it = it->isEmpty() && it.key() != body.mesh.vertices.constData() ? forms.erase(it) : std::next(it);
-            }
+        {
+            const std::lock_guard lock(mutex);
+            for (const std::shared_ptr<Form> &form : std::as_const(forms)[body.mesh.vertices.constData()])
+                if (form->isOf(body))
+                    return form;
         }
         auto form = std::make_shared<Form>();
         form->mesh = body.mesh, form->shading = body.shading, form->part = body.part, form->partCount = body.partCount;
@@ -128,6 +155,7 @@ struct Shapes::Inside {
         for (const QVector3D &normal : std::as_const(triangles.normals))
             form->normals.push_back(from(normal));
         form->indices.assign(triangles.indices.cbegin(), triangles.indices.cend());
+        form->faceOf.assign(triangles.faceOf.cbegin(), triangles.faceOf.cend());
         if (!form->indices.empty()) {
             RTCGeometry geometry = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
             auto *vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, 3 * sizeof(float), form->points.size()));
@@ -143,6 +171,19 @@ struct Shapes::Inside {
                 rtcCommitScene(form->tree);
             }
             rtcReleaseGeometry(geometry);
+        }
+        const std::lock_guard lock(mutex);
+        // Fitting a shape makes one after another, and those no scene has any
+        // longer go once they are many: some 200 bytes for each triangle.
+        if ((held += form->faceOf.size()) > std::max<size_t>(most, 500000)) {
+            held = form->faceOf.size();
+            for (auto it = forms.begin(); it != forms.end();) {
+                it->removeIf([](const std::shared_ptr<Form> &had) { return had.use_count() == 1; });
+                for (const std::shared_ptr<Form> &had : std::as_const(*it))
+                    held += had->faceOf.size();
+                it = it->isEmpty() ? forms.erase(it) : std::next(it);
+            }
+            most = held + 500000;
         }
         forms[body.mesh.vertices.constData()] << form;
         return form;
@@ -169,33 +210,6 @@ struct Scene::Inside {
             rtcReleaseScene(scene);
     }
 
-    void addLights(const PathTrace::SceneCopy &copy) {
-        QVector<QPair<double, Light>> found;
-        for (const PathTrace::SceneCopy::Lamp &lamp : copy.lamps) {
-            if (!lamp.castsShadow || lamp.strength <= 0)
-                continue;
-            Light light;
-            light.row = lamp.row;
-            light.sun = lamp.kind == "sun";
-            light.toward = unit(from(QQuaternion::fromEulerAngles(lamp.rotation).rotatedVector({0, 0, 1})));
-            light.place = from(lamp.position);
-            // A wide panel's shadow has no edge to speak of.
-            if (lamp.kind != "area")
-                found << qMakePair(light.sun ? double(lamp.strength) : lamp.strength / 4.0, light);
-        }
-        const Environment &around = copy.environment;
-        const bool sky = around.isSky();
-        if (sky || (!around.isImage() && copy.studioKey)) {
-            Light light;
-            light.sun = true;
-            light.toward = unit(from(QQuaternion::fromEulerAngles(0, float(around.rotation), 0).rotatedVector(SkyModel::sunDirection(sky ? around.sunHeight : 50))));
-            found << qMakePair(around.strength * 0.9, light);
-        }
-        std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-        for (qsizetype i = 0; i < std::min<qsizetype>(found.size(), mostLights); ++i)
-            lights << found[i].second;
-    }
-
     bool cast(V3 start, V3 way, float nearest, float farthest, RTCRayHit *ray) const {
         ray->ray.org_x = start.x, ray->ray.org_y = start.y, ray->ray.org_z = start.z;
         ray->ray.dir_x = way.x, ray->ray.dir_y = way.y, ray->ray.dir_z = way.z;
@@ -208,11 +222,15 @@ struct Scene::Inside {
     }
 
     Hit hit(const View &view, double x, double y, int shadows) const {
-        Hit hit;
         V3 start, way;
         view.ray(x, y, &start, &way);
+        return hit(start, way, 1e-4f, infinite, shadows);
+    }
+
+    Hit hit(V3 start, V3 way, float nearest, float farthest, int shadows) const {
+        Hit hit;
         RTCRayHit ray;
-        if (!cast(start, way, 1e-4f, infinite, &ray))
+        if (!cast(start, way, nearest, farthest, &ray))
             return hit;
         hit.body = int(ray.hit.instID[0]);
         const Placed &body = bodies[size_t(hit.body)];
@@ -222,6 +240,7 @@ struct Scene::Inside {
         hit.flat = body.turn({ray.hit.Ng_x, ray.hit.Ng_y, ray.hit.Ng_z});
         if (dot(hit.flat, way) > 0)
             hit.flat = -hit.flat;
+        hit.triangle = int(ray.hit.primID), hit.u = ray.hit.u, hit.v = ray.hit.v;
         const quint32 *corner = &body.form->indices[3 * size_t(ray.hit.primID)];
         const auto &normals = body.form->normals;
         hit.smooth = body.turn(normals[corner[0]] * (1 - ray.hit.u - ray.hit.v) + normals[corner[1]] * ray.hit.u + normals[corner[2]] * ray.hit.v);
@@ -265,7 +284,7 @@ Scene::Scene(const PathTrace::SceneCopy &copy, Shapes &shapes) : m(std::make_uni
         placed.form = shapes.m->formOf(body);
         if (!placed.form->tree)
             continue;
-        placed.row = body.row;
+        placed.row = body.row, placed.number = int(&body - copy.bodies.constData());
         const QMatrix3x3 upright = body.place.normalMatrix();
         for (int axis = 0; axis < 3; ++axis) {
             placed.upright[axis] = {upright(0, axis), upright(1, axis), upright(2, axis)};
@@ -282,7 +301,7 @@ Scene::Scene(const PathTrace::SceneCopy &copy, Shapes &shapes) : m(std::make_uni
         m->bodies.push_back(std::move(placed));
     }
     rtcCommitScene(m->scene);
-    m->addLights(copy);
+    m->lights = lightsOf(copy);
 }
 
 bool Scene::bounds(V3 *low, V3 *high) const {
@@ -304,6 +323,37 @@ bool Scene::within(const View &view, int row) const {
 }
 
 Hit Scene::hit(const View &view, double x, double y, int shadows) const { return m->hit(view, x, y, shadows); }
+
+Hit Scene::meets(V3 start, V3 way, float nearest, float farthest) const { return m->hit(start, way, nearest, farthest, 0); }
+
+Scene::Spot Scene::spot(const Hit &hit) const {
+    Spot spot;
+    if (hit.nothing())
+        return spot;
+    const Placed &body = m->bodies[size_t(hit.body)];
+    spot.body = body.number;
+    const Form &form = *body.form;
+    const float shares[3] = {1 - hit.u - hit.v, hit.u, hit.v};
+    const Face face = form.mesh.faces[form.faceOf[size_t(hit.triangle)]];
+    for (int k = 0; k < 3; ++k) {
+        const V3 corner = form.points[form.indices[3 * size_t(hit.triangle) + size_t(k)]];
+        spot.place = spot.place + corner * shares[k];
+        spot.shares[k] = shares[k];
+        // A corner of a triangle is one of its face's points, just where that is.
+        spot.points[k] = face[0];
+        for (const int point : face)
+            if (const QVector3D &there = form.mesh.vertices.at(point); there.x() == corner.x && there.y() == corner.y && there.z() == corner.z)
+                spot.points[k] = point;
+    }
+    return spot;
+}
+
+bool Scene::hasFaces(int number, const PolyMesh &mesh) const {
+    for (const Placed &body : m->bodies)
+        if (body.number == number)
+            return body.form->mesh.vertices.size() == mesh.vertices.size() && body.form->mesh.faces == mesh.faces;
+    return false;
+}
 
 namespace {
 // How far b is off the plane a's surface goes on in, and a off b's, whichever
@@ -440,7 +490,8 @@ bool Scene::follow(const View &view, const Edge &edge, double expected, double s
     return false;
 }
 
-Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool shadows) const {
+Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool shadows, bool alone) const {
+    const auto inRuns = [alone](qsizetype count, qsizetype least, const auto &work) { return ::inRuns(count, alone ? count : least, work); };
     Seen seen;
     const int wide = std::max(1, view.size.width() / coarse), high = std::max(1, view.size.height() / coarse);
     // The grid covers the whole picture even where it doesn't divide it.
@@ -614,8 +665,11 @@ Scene::Scene(const PathTrace::SceneCopy &, Shapes &) : m(std::make_unique<Inside
 bool Scene::bounds(V3 *, V3 *) const { return false; }
 bool Scene::within(const View &, int) const { return false; }
 Hit Scene::hit(const View &, double, double, int) const { return {}; }
+Hit Scene::meets(V3, V3, float, float) const { return {}; }
+Scene::Spot Scene::spot(const Hit &) const { return {}; }
+bool Scene::hasFaces(int, const PolyMesh &) const { return false; }
 bool Scene::follow(const View &, const Edge &, double, double, int, double *) const { return false; }
-Scene::Seen Scene::look(const View &, int, int, int, bool) const { return {}; }
+Scene::Seen Scene::look(const View &, int, int, int, bool, bool) const { return {}; }
 
 #endif
 

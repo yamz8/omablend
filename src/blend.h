@@ -94,6 +94,28 @@ struct Blend {
 // share, and the same whatever the number of processors.
 PolyMesh blendMesh(const Blend &blend, QString *why = nullptr);
 
+// While there is one, the skins this thread makes are of quads so many times
+// wider than the blends say, though no wider than the thinnest part bears: for
+// who makes one after another and only wants to know about where each comes
+// (see matchfitter.h). What the blend says of its detail stays as it was. With
+// 0 a blend that an operation changes keeps the skin it had, as the next
+// operation changes it again and makes the one that counts.
+class RoughBlends {
+public:
+    explicit RoughBlends(double times);
+    ~RoughBlends();
+    static bool keepSkin();
+    RoughBlends(const RoughBlends &) = delete;
+    RoughBlends &operator=(const RoughBlends &) = delete;
+
+private:
+    double m_before;
+};
+
+// Whether its numbers can't make a mesh whatever its detail, and why: only what
+// is quick to tell.
+bool blendRefused(const Blend &blend, QString *why);
+
 // How far a place is from the surface, below 0 inside, near enough: exactly so
 // off a single part.
 double blendDistance(const Blend &blend, const BlendVector &place);

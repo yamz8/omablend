@@ -65,7 +65,7 @@ int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const
     Match::Fitted fitted;
     QString error;
     int failedAt = -1;
-    if (!Match::fit(backend, backend.currentFrame(), document.array(), sights, &fitted, &error, &failedAt))
+    if (!Match::fit(backend, backend.currentFrame(), document.array(), sights, &fitted, &error, &failedAt, [](const QString &how) { fprintf(stderr, "%s\n", qPrintable(how)); }, parser.isSet("effort") ? parser.value("effort").toDouble() : 1))
         return failWith(error, {{"failedAt", failedAt >= 0 ? QJsonValue(failedAt) : QJsonValue()}});
 
     if (parser.isSet("out")) {
@@ -148,6 +148,7 @@ int matchCommand(const QStringList &arguments) {
     parser.addOption({"fit", "Find the open numbers in these operations, a file or - for stdin: edit's own, a number written {\"fit\": [least, most]} or, for so much to either "
                              "side of what it is, {\"fit\": 0.5} (omablend guide match)", "ops.json"});
     parser.addOption({"save-as", "With --fit: save to this file and leave the scene as it was", "file"});
+    parser.addOption({"effort", "With --fit: how much work it may do before it ends with the best so far, 1 being the usual, some half a minute for fifty numbers", "times"});
     parser.addOption({"dry-run", "With --fit: say what was found, but write nothing"});
     parser.addOption({"ops-out", "With --fit: write the operations with the numbers found in them", "ops.json"});
     parser.addOption({"out", "Draw the scene's edges over the picture, and the worst places larger", "sheet.png"});
@@ -176,9 +177,11 @@ int matchCommand(const QStringList &arguments) {
         return failWith("This Omablend was built without Embree, which match needs.");
     if (parser.isSet("out") && QFileInfo(parser.value("out")).suffix().toLower() != "png")
         return failWith("--out takes a file ending in .png.");
-    for (const char *option : {"save-as", "dry-run", "ops-out"})
+    for (const char *option : {"save-as", "dry-run", "ops-out", "effort"})
         if (parser.isSet(option) && !parser.isSet("fit"))
             return failWith(QString("--%1 goes with --fit; without it match changes nothing.").arg(option));
+    if (bool number = true; parser.isSet("effort") && (!(parser.value("effort").toDouble(&number) >= 0.01 && parser.value("effort").toDouble() <= 1000) || !number))
+        return failWith("--effort is how many times the usual work it may do, from 0.01 to 1000.");
     if (positional.size() < 2 && !parser.isSet("view"))
         return failWith("Name the picture to match the scene with.");
     if (positional.size() < 2 && parser.isSet("camera"))

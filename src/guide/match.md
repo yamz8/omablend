@@ -45,8 +45,9 @@ JSON
 
 - `{"fit": 0.2}` is so much to either side of what it is, `{"fit": [0.7, 1.4]}`
   from one to the other. For three numbers at once `[0.2, 0, 0.2]` is so much
-  for each. `from` says where to begin, and `"as"` is the same number as the one
-  with that `name` (with `times` and `plus`, if need be).
+  for each, and `[[-1, 0, -1], [1, 0.5, 1]]` the least of each and the most of
+  each. `from` says where to begin, and `"as"` is the same number as the one
+  with that `name`, before or after it (with `times` and `plus`, if need be).
 - Any operation will do, also one that makes the thing: a `lathe`'s or `sweep`'s
   points, a recipe's inputs, a `number` that formulas follow. An object to be
   made anew is removed first in the same operations.
@@ -56,7 +57,14 @@ JSON
   can't go up: leave that number out, or use `restOn` and `onFloor`.
 - It saves as `edit` does, in the open window too. `--dry-run` only tells,
   `--save-as` leaves the scene alone, `--ops-out` keeps the operations with the
-  numbers found. It takes some 5 to 60 seconds.
+  numbers found. It takes some 5 to 60 seconds, and every few of them it says
+  on stderr how it goes and how long it may take at most.
+- Many numbers are no trouble, up to 200: fifty of a `blend` in five pictures
+  take under a minute. A number that makes a shape of other faces, as text or a
+  cut does, takes longest, as the shape is made again for each.
+- It does so much work and no more, counted and not timed, so the same comes out
+  each time. `STOPPED EARLY`: it wasn't done yet. What it says is the best so
+  far; go on from it with another fit, or give it more with `--effort 3`.
 
 What it says of each number:
 
@@ -68,6 +76,8 @@ What it says of each number:
   the picture. Look at the sheet, and mend that thing's form first.
 - What repeats itself, shelves, slats, a row of books, can come to lie one step
   off and look sure. The sheet shows it; a pin on a corner settles it.
+- `TAKING SHAPE`, `so far`: the scene covers what the pictures show, but few of its
+  edges are in place yet. It is written; another fit from there goes on with it.
 - `NO MATCH`: nothing was written. The camera is most likely too far off.
 
 ## When the camera is far off: pins

@@ -15,6 +15,7 @@
 #include "curveops.h"
 #include "modelling.h"
 #include "textops.h"
+#include "blend.h"
 #include "blendops.h"
 #include "agentcommands.h"
 #include "backend.h"
@@ -945,7 +946,7 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
                     && !(name == "attribute" ? changeAttribute : name == "editCurve" ? changeCurve : name == "editText" ? changeText : name == "blend" ? changeBlend : changeShape)(backend, object, op, error))
                     return false;
             }
-            if (name == "editText" || name == "blend")
+            if (name == "editText" || (name == "blend" && !RoughBlends::keepSkin()))
                 reportTroubles(run, ids, outcome);
             return true;
         }
@@ -1137,6 +1138,10 @@ QStringList cutShort(const QVector<SceneObject> &objects) {
     return sentences;
 }
 
+namespace {
+bool changesPart(const QJsonObject &op) { return op.value("op").toString() == "blend" && op.contains("object") && op.contains("part"); }
+} // namespace
+
 bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QString *error, int *failedAt) {
     *failedAt = -1;
     // The whole batch's shape first, so a typo in the last operation is
@@ -1187,7 +1192,14 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
                         }
             return true;
         };
-        if (!applyOne(run, checked[i], &outcome, &why) || !keptShapes()) {
+        // Of many parts of one blend changed one after another only the last
+        // makes its skin, which else would take most of the time.
+        std::optional<RoughBlends> later;
+        if (i + 1 < checked.size() && changesPart(checked[i]) && changesPart(checked[i + 1]) && checked[i].value("object") == checked[i + 1].value("object"))
+            later.emplace(0);
+        const bool applied = applyOne(run, checked[i], &outcome, &why);
+        later.reset();
+        if (!applied || !keptShapes()) {
             *failedAt = int(i);
             *error = opLabel(int(i), ops[i]) + ": " + sentence(why);
             return false;

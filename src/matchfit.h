@@ -76,6 +76,7 @@ struct FittedNumber {
         Unsure,     // The picture hardly tells, or tells it only together with others.
         Doubtful,   // Little of what it changes is found.
         Unmatched,  // What it changes isn't found in the picture.
+        Forming,    // The same where all of it is still taking shape: the best so far.
     };
     QString name;
     double was = 0, now = 0;
@@ -99,15 +100,22 @@ struct Fitted {
     double byChance = 0;
     bool matches = false; // Whether most of it lies on the picture, and more than chance has it.
     bool better = false;  // Than it was.
+    // Whether it only covers what the pictures show, with few of its edges just
+    // where they are to be: a form that is laid out and still to be worked on.
+    bool forming = false;
+    double covered = 0; // How much of what either covers both do, if the pictures tell.
     QStringList astray;   // The objects that don't, though,
     QStringList doubtful; // and those of which only a part is found.
     int rounds = 0, starts = 0;
+    bool early = false; // Whether it had done all it may before it was through.
 };
 
 // False with *error a sentence, and *failedAt the operation it is about, or -1.
 // A picture whose plain rim the scene has things behind is no longer taken for
-// one of things on nothing.
-bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vector<Sight> &sights, Fitted *fitted, QString *error, int *failedAt);
+// one of things on nothing. After some seconds `tell` is told now and then how
+// it goes. `effort` is how much work it may do, 1 being the usual.
+bool fit(const Backend &backend, double frame, const QJsonArray &ops, std::vector<Sight> &sights, Fitted *fitted, QString *error, int *failedAt,
+         const std::function<void(const QString &)> &tell = {}, double effort = 1);
 
 QString stateName(FittedNumber::State state);
 QJsonObject toJson(const Fitted &fitted);
