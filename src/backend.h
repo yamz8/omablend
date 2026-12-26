@@ -51,10 +51,21 @@ using SceneSink = std::function<bool(QByteArrayView)>;
 struct SceneState;
 // What a motion was before `ground` put it on the ground, and what that made of it,
 // so that it can be done again when the ground has changed, or be undone.
+inline constexpr Channel groundedChannels[] = {Channel::Position, Channel::Rotation};
 struct GroundMemory {
     QVector<Track> flat, made;
+    // Whether it is what the legs carry rather than what stands, and what was put
+    // on the ground with it, by lasting ids: of a foot the bodies that went with it,
+    // of a body the feet. Two that no body is over have nothing to do with each other.
+    bool body = false;
+    QVector<QString> with;
     bool isSet() const { return !made.isEmpty(); }
-    bool operator==(const GroundMemory &other) const { return flat == other.flat && made == other.made; }
+    // As all the keys for its place were.
+    void move(const QVector3D &by);
+    // Of a copy: it goes with the copies of what its original went with, and with
+    // none of the others.
+    void goWith(const QVector<QString> &originals, const QHash<QString, QString> &copies);
+    bool operator==(const GroundMemory &other) const { return flat == other.flat && made == other.made && body == other.body && with == other.with; }
 };
 
 struct SceneObject {

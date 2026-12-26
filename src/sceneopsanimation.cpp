@@ -8,6 +8,7 @@
 #include "agentcommands.h"
 #include "backend.h"
 #include "cuts.h"
+#include "ground.h"
 #include "sceneindex.h"
 #include "sceneops.h"
 #include "shownscene.h"
@@ -148,6 +149,12 @@ bool applyRetime(Run &run, const QJsonObject &op, Outcome *outcome, QString *err
     for (int row : std::as_const(report.objects))
         outcome->ids << ids[row];
     outcome->extra.insert("retimed", reportJson(report, objects, before, backend.timing()));
+    if (!report.ungrounded.isEmpty()) {
+        QStringList names;
+        for (int row : std::as_const(report.ungrounded))
+            names << nameOf(objects[row]);
+        outcome->extra.insert("said", QJsonArray{groundForgotten(names)});
+    }
     return true;
 }
 

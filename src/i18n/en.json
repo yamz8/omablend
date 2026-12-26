@@ -601,6 +601,10 @@
     "one": "%n key moved; the last frame is %1",
     "other": "%n keys moved; the last frame is %1"
   },
+  "%n objects can't be taken off the ground again": {
+    "one": "%n object can't be taken off the ground again",
+    "other": "%n objects can't be taken off the ground again"
+  },
   "The last frame has to be after the first": "The last frame has to be after the first",
   "%1 has a key in the way at frame %2": "%1 has a key in the way at frame %2",
   "A key of %1 would go to frame %2, where there is none": "A key of %1 would go to frame %2, where there is none",

@@ -114,12 +114,31 @@ bool placesFrom(const QStringList &given, QVector<QPointF> *places, QString *why
 }
 
 // How high the ground is at each place, as it is drawn at the frame.
-QJsonObject heightsAt(const QVector<SceneObject> &stored, const QVector<QPointF> &places, const QVector<int> &only, int frame) {
+// What is hidden is no ground, unless it was named by itself. Nothing, with why, where
+// all that was asked about is hidden.
+QJsonObject heightsAt(const QVector<SceneObject> &stored, const QVector<QPointF> &places, const QVector<int> &only, const QSet<int> &named, int frame, QString *why) {
     const QVector<SceneObject> shown = shownScene(stored, frame);
     QVector<int> rows;
-    for (int row = 0; row < shown.size(); ++row)
-        if (shown[row].hasMesh() && (only.isEmpty() ? shown[row].visible : only.contains(row)))
-            rows << row;
+    QJsonArray said;
+    QString hidden;
+    for (int row = 0; row < shown.size(); ++row) {
+        if (!shown[row].hasMesh() || (!only.isEmpty() && !only.contains(row)))
+            continue;
+        if (!shown[row].visible) {
+            const QString name = '"' + shown[row].name + '"';
+            if (!named.contains(row)) {
+                if (hidden.isEmpty())
+                    hidden = name;
+                continue;
+            }
+            said << hiddenGround(name);
+        }
+        rows << row;
+    }
+    if (rows.isEmpty() && !only.isEmpty() && !hidden.isEmpty()) {
+        *why = QString("--at: all of that is hidden, and what isn't drawn is no ground. To ask about %1 all the same, name it by itself with --object.").arg(hidden);
+        return {};
+    }
     const Ground ground(shown, rows);
     const auto rounded = [](double value) { return std::round(value * 1e5) / 1e5 + 0.0; };
     QJsonArray heights;
@@ -133,7 +152,10 @@ QJsonObject heightsAt(const QVector<SceneObject> &stored, const QVector<QPointF>
         }
         heights << one;
     }
-    return {{"heights", heights}};
+    QJsonObject json{{"heights", heights}};
+    if (!said.isEmpty())
+        json.insert("said", said);
+    return json;
 }
 } // namespace
 
@@ -194,11 +216,13 @@ int describeCommand(const QStringList &arguments) {
     if (parser.isSet("brief") && parser.isSet("all"))
         return refuse("Give --brief or --all, not both.", file);
     QVector<int> only;
+    QSet<int> named;
     for (const QString &reference : parser.values("object")) {
         QString error;
         const int row = resolveObject(backend.storedObjects(), reference, &error);
         if (row < 0)
             return refuse(error, file);
+        named << row;
         if (!only.contains(row))
             only << row;
     }
@@ -236,7 +260,9 @@ int describeCommand(const QStringList &arguments) {
         QString why;
         if (!placesFrom(parser.values("at"), &places, &why))
             return refuse(why, file);
-        QJsonObject said = heightsAt(backend.storedObjects(), places, only, frame);
+        QJsonObject said = heightsAt(backend.storedObjects(), places, only, named, frame, &why);
+        if (!why.isEmpty())
+            return refuse(why, file);
         if (json) {
             said.insert("ok", true);
             said.insert("file", file);
@@ -250,6 +276,8 @@ int describeCommand(const QStringList &arguments) {
             print(stdout, one["object"].isObject() ? QString("%1: %2, on %3, %4 degrees steep").arg(place).arg(one["height"].toDouble()).arg(one["object"]["name"].toString()).arg(one["slope"].toDouble())
                                                    : place + ": nothing there");
         }
+        for (const QJsonValue &one : said.value("said").toArray())
+            print(stdout, one.toString());
         return 0;
     }
     if (parser.isSet("loop") && !parser.isSet("motion"))

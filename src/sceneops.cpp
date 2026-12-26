@@ -546,7 +546,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
             QVector<int> standing;
             for (const Place &place : std::as_const(places))
                 standing << place.id;
-            if (!standOnSurface(run, standing, surfaceIds, op.value("lean").toDouble(), hasFrame, direct, error))
+            if (!standOnSurface(run, standing, surfaceIds, isCollectionRef(op.value("onSurface")), op.value("lean").toDouble(), hasFrame, direct, error))
                 return false;
         }
         for (const auto &[child, parent] : std::as_const(letGo))
@@ -766,6 +766,11 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
             if (const Track *track = trackFor(object.tracks, Channel::Position))
                 for (const Key &key : track->keys)
                     backend.setKeyAt(copy, "position", key.frame, key.value + shift, easeName(key.ease));
+            if (object.ground.isSet())
+                backend.editRigs({copy}, [&](SceneObject &one) {
+                    one.ground.move(shift);
+                    return true;
+                });
             if (op.contains("name")) {
                 const QString name = op.value("name").toString().trimmed();
                 backend.rename(copy, numberedOn(name, i));
@@ -795,6 +800,14 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
                     return true;
                 });
             }
+        // It was put on the ground with the copies of what its original was with.
+        if (object.ground.isSet())
+            for (const QHash<QString, QString> &made : std::as_const(copies))
+                if (const QString from = made.key(object.key); !from.isEmpty())
+                    backend.editRigs({copy}, [&](SceneObject &one) {
+                        one.ground.goWith(run.object(backend.withKey(from)).ground.with, made);
+                        return true;
+                    });
         // What it gives off hits, and is made of, the copies too.
         if (!object.particles.isEmpty())
             for (const QHash<QString, QString> &made : std::as_const(copies))
@@ -1278,6 +1291,12 @@ bool applyOps(Backend &backend, const QJsonArray &ops, QJsonArray *results, QStr
             *failedAt = int(i);
             *error = opLabel(int(i), ops[i]) + ": " + sentence(why);
             return false;
+        }
+        if (!run.said.isEmpty()) {
+            QJsonArray said = outcome.extra.value("said").toArray();
+            for (const QString &one : std::exchange(run.said, {}))
+                said << one;
+            outcome.extra.insert("said", said);
         }
         if (const int others = alsoChanged(run, checked[i], outcome.ids); others > 0)
             outcome.extra.insert("alsoChanged", others);

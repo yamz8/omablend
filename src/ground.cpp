@@ -4,74 +4,98 @@
 #include <algorithm>
 #include <cmath>
 
+#include "cuts.h"
 #include "meshes.h"
 #include "modifiers.h"
+#include "particles.h"
 #include "picking.h"
+#include "shownscene.h"
 
 using V = QVector3D;
 
 Ground::Ground(const QVector<SceneObject> &shown, const QVector<int> &rows) {
-    float low = std::numeric_limits<float>::infinity();
-    m_top = -low;
-    for (int row : rows) {
-        const SceneObject &object = shown[row];
-        if (!object.hasMesh())
-            continue;
-        const PolyMesh mesh = evaluatedMesh(object);
-        const QMatrix4x4 place = objectTransform(object);
-        QVector<V> points;
-        points.reserve(mesh.vertices.size());
-        for (const V &p : mesh.vertices) {
-            points << place.map(p);
-            low = std::min(low, points.last().y());
-            m_top = std::max(m_top, points.last().y());
-        }
-        QVector<int> corners;
-        corners.reserve(6 * mesh.faces.size());
-        for (int f = 0; f < int(mesh.faces.size()); ++f) {
-            const Face face = mesh.faces[f];
-            if (face.size() == 3)
-                corners << face[0] << face[1] << face[2];
-            else
-                for (const std::array<int, 3> &t : faceTriangles(mesh, f))
-                    corners << t[0] << t[1] << t[2];
-        }
-        if (!corners.isEmpty())
-            m_surfaces.push_back({row, std::make_unique<TriangleTree>(points, TriangleTree::sorted(points, corners), false)});
+    for (int row : rows)
+        if (shown[row].hasMesh())
+            if (const auto tree = treeOf(shown[row], objectTransform(shown[row])))
+                add({row, tree, false, {}, {}});
+}
+
+std::shared_ptr<const TriangleTree> Ground::treeOf(const SceneObject &object, const QMatrix4x4 &place) {
+    const PolyMesh mesh = evaluatedMesh(object);
+    QVector<V> points;
+    points.reserve(mesh.vertices.size());
+    for (const V &p : mesh.vertices)
+        points << place.map(p);
+    QVector<int> corners;
+    corners.reserve(6 * mesh.faces.size());
+    for (int f = 0; f < int(mesh.faces.size()); ++f) {
+        const Face face = mesh.faces[f];
+        if (face.size() == 3)
+            corners << face[0] << face[1] << face[2];
+        else
+            for (const std::array<int, 3> &t : faceTriangles(mesh, f))
+                corners << t[0] << t[1] << t[2];
     }
-    if (isEmpty())
-        m_top = low = 0;
-    for (const Surface &one : m_surfaces) {
-        const TriangleTree::Node &box = one.tree->nodes().front();
-        m_size = std::max({m_size, box.high.x() - box.low.x(), box.high.z() - box.low.z()});
-    }
+    if (corners.isEmpty())
+        return {};
+    return std::make_shared<TriangleTree>(points, TriangleTree::sorted(points, corners), false);
+}
+
+namespace {
+// The box round a box that is put somewhere else.
+void putBox(const QMatrix4x4 &place, V *low, V *high) {
+    const V middle = place.map((*low + *high) / 2), half = (*high - *low) / 2;
+    V wide;
+    for (int i = 0; i < 3; ++i)
+        wide[i] = std::abs(place(i, 0)) * half.x() + std::abs(place(i, 1)) * half.y() + std::abs(place(i, 2)) * half.z();
+    *low = middle - wide, *high = middle + wide;
+}
+} // namespace
+
+void Ground::add(const Surface &surface) {
+    V low = surface.tree->nodes().front().low, high = surface.tree->nodes().front().high;
+    if (surface.carried)
+        putBox(surface.place, &low, &high);
+    m_top = std::max(m_top, high.y());
+    m_size = std::max({m_size, high.x() - low.x(), high.z() - low.z()});
+    m_surfaces.push_back(surface);
 }
 
 Ground::Spot Ground::at(double x, double z) const {
+    const float top = m_still ? std::max(m_top, m_still->m_top) : m_top, size = m_still ? std::max(m_size, m_still->m_size) : m_size;
     const auto look = [&](double px, double pz) {
         Spot spot;
         float nearest = std::numeric_limits<float>::infinity();
         // From a height of its own size over it, as a ray that starts on a surface may miss it.
-        const V from(float(px), m_top + 0.01f * m_size, float(pz)), down(0, -1, 0);
-        for (const Surface &one : m_surfaces) {
-            const TriangleTree::Hit hit = one.tree->first(from, down, nearest);
+        const V from(float(px), top + 0.01f * size, float(pz)), down(0, -1, 0);
+        each([&](const Surface &one) {
+            V start = from, way = down;
+            float longer = 1;
+            if (one.carried) {
+                start = one.back.map(from), way = one.back.mapVector(down);
+                longer = way.length();
+                way /= longer;
+            }
+            const TriangleTree::Hit hit = one.tree->first(start, way, nearest * longer);
             if (!hit.hits())
-                continue;
-            nearest = hit.distance;
+                return;
+            nearest = hit.distance / longer;
             spot.row = one.row;
-            const V normal = one.tree->normal(hit.triangle);
+            const V corner = one.corner(hit.triangle, 0);
+            const V normal = one.carried ? V::normal(one.corner(hit.triangle, 1) - corner, one.corner(hit.triangle, 2) - corner) : one.tree->normal(hit.triangle);
             spot.normal = normal.y() < 0 ? -normal : normal;
             // By the triangle's plane rather than the ray, which is far off and rounded.
-            const V corner = one.tree->triangle(hit.triangle)[0];
             spot.height = spot.normal.y() > 1e-4f ? double(corner.y()) - (double(spot.normal.x()) * (px - double(corner.x())) + double(spot.normal.z()) * (pz - double(corner.z()))) / double(spot.normal.y())
-                                                  : double(from.y() - hit.distance);
-        }
+                                                  : double(from.y() - nearest);
+        });
         return spot;
     };
+    if (isEmpty())
+        return {};
     Spot spot = look(x, z);
     // Just on the line between two triangles, and at the rim, rounding can have a
     // ray miss both, so it is tried a hair to each side.
-    const double hair = 2e-6 * std::max(double(m_size), std::max(std::abs(x), std::abs(z)));
+    const double hair = 2e-6 * std::max(double(size), std::max(std::abs(x), std::abs(z)));
     for (const auto &[dx, dz] : {std::pair(hair, hair * 0.7), std::pair(-hair, -hair * 0.7), std::pair(hair, -hair * 0.7), std::pair(-hair, hair * 0.7)})
         if (!spot.found())
             spot = look(x + dx, z + dz);
@@ -80,25 +104,115 @@ Ground::Spot Ground::at(double x, double z) const {
 
 double Ground::topOver(float x0, float x1, float z0, float z1) const {
     float top = -std::numeric_limits<float>::infinity();
-    const float hair = 1e-5f * m_size;
-    for (const Surface &one : m_surfaces) {
+    const float hair = 1e-5f * (m_still ? std::max(m_size, m_still->m_size) : m_size);
+    each([&](const Surface &one) {
         const std::vector<TriangleTree::Node> &nodes = one.tree->nodes();
         std::vector<int> left{0};
         while (!left.empty()) {
             const int at = left.back();
             const TriangleTree::Node &node = nodes[size_t(at)];
             left.pop_back();
-            if (node.high.y() <= top || node.low.x() > x1 + hair || node.high.x() < x0 - hair || node.low.z() > z1 + hair || node.high.z() < z0 - hair)
+            V low = node.low, high = node.high;
+            if (one.carried)
+                putBox(one.place, &low, &high);
+            if (high.y() <= top || low.x() > x1 + hair || high.x() < x0 - hair || low.z() > z1 + hair || high.z() < z0 - hair)
                 continue;
             if (node.count > 0) {
-                top = node.high.y();
+                // A box that was turned has room to spare over what is in it.
+                float highest = one.carried ? -std::numeric_limits<float>::infinity() : high.y();
+                for (int t = node.first; one.carried && t < node.first + node.count; ++t)
+                    for (int which = 0; which < 3; ++which)
+                        highest = std::max(highest, one.corner(t, which).y());
+                top = std::max(top, highest);
                 continue;
             }
             left.push_back(node.next);
             left.push_back(at + 1);
         }
-    }
+    });
     return double(top);
+}
+
+MovingGround::MovingGround(const QVector<SceneObject> &stored, const QVector<int> &rows, const QSet<int> &always, int first)
+    : m_stored(stored), m_shown(shownScene(stored, first)), m_first(first) {
+    const QVector<bool> moves = animatedRows(stored), bends = reshapedRows(stored, moves);
+    QVector<int> still;
+    for (int row : rows) {
+        if (!stored[row].hasMesh())
+            continue;
+        if (moves[row] || bends[row])
+            m_moving.push_back({row, always.contains(row), bool(bends[row]), {}, {}});
+        else if (always.contains(row) || m_shown[row].visible)
+            still << row;
+    }
+    m_still = std::make_shared<Ground>(m_shown, still);
+}
+
+void MovingGround::addFrame(const QVector<Pose> &poses) {
+    for (Moving &one : m_moving) {
+        const SceneObject &object = m_stored[one.row];
+        const Pose &pose = poses[one.row];
+        // Shown as shownScene() shows it.
+        const bool there = one.always || (pose.visible && !object.withheld && !object.tool && !onlyEmits(object));
+        one.places.push_back({pose.position, pose.rotation, pose.scale, there});
+        // How modifiers shape it goes by how large it is.
+        one.bends = one.bends || (!object.modifiers.isEmpty() && pose.scale != one.places.front().scale);
+    }
+    m_made.push_back({});
+}
+
+bool MovingGround::isThere() const {
+    return !m_still->isEmpty() || std::any_of(m_moving.cbegin(), m_moving.cend(), [](const Moving &one) {
+        return std::any_of(one.places.cbegin(), one.places.cend(), [](const Moving::Place &place) { return place.there; });
+    });
+}
+
+std::shared_ptr<const Ground> MovingGround::at(size_t frame) const {
+    if (m_moving.empty())
+        return m_still;
+    if (m_made[frame])
+        return m_made[frame];
+    const auto made = std::shared_ptr<Ground>(new Ground);
+    made->m_still = m_still;
+    QVector<SceneObject> shown;
+    qsizetype triangles = 0;
+    for (Moving &one : m_moving) {
+        const Moving::Place &at = one.places[frame];
+        if (!at.there)
+            continue;
+        if (one.bends) {
+            if (shown.isEmpty())
+                shown = shownScene(m_stored, m_first + int(frame));
+            if (const auto tree = Ground::treeOf(shown[one.row], objectTransform(shown[one.row]))) {
+                made->add({one.row, tree, false, {}, {}});
+                triangles += tree->count();
+            }
+            continue;
+        }
+        if (!one.tree)
+            one.tree = Ground::treeOf(m_shown[one.row], {});
+        SceneObject placed;
+        placed.position = at.position, placed.rotation = at.rotation, placed.scale = at.scale;
+        const QMatrix4x4 place = objectTransform(placed);
+        bool turnsBack = false;
+        const QMatrix4x4 back = place.inverted(&turnsBack);
+        // One scaled to nothing is no ground.
+        if (one.tree && turnsBack)
+            made->add({one.row, one.tree, true, place, back});
+    }
+    m_made[frame] = made;
+    if (triangles > 0) {
+        constexpr qsizetype most = 1000000;
+        m_bent.push_back(frame);
+        m_triangles += triangles;
+        while (m_triangles > most && m_bent.size() > 3) {
+            for (const Ground::Surface &one : m_made[m_bent.front()]->m_surfaces)
+                m_triangles -= one.carried ? 0 : one.tree->count();
+            m_made[m_bent.front()].reset();
+            m_bent.pop_front();
+        }
+    }
+    return made;
 }
 
 QQuaternion GroundSlope::turn(double most) const {
@@ -159,6 +273,17 @@ GroundSlope slopeUnder(const Ground &ground, const QVector<V> &places) {
         }
     slope.x /= held, slope.z /= held;
     return slope;
+}
+
+QString groundForgotten(const QStringList &names) {
+    const qsizetype more = names.size() - 20;
+    return QString("What %1%2 did before being put on the ground is no longer remembered, as the keys are others now: ground can't undo it, "
+                   "and would raise those keys once more")
+        .arg(names.mid(0, 20).join(", "), more > 0 ? QString(" and %1 more").arg(more) : QString());
+}
+
+QString hiddenGround(const QString &name) {
+    return QString("%1 is hidden, and is the ground all the same, as it was named by itself").arg(name);
 }
 
 QVector<V> pointsOver(const SceneObject &object, int most) {

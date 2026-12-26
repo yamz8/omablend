@@ -79,11 +79,6 @@ struct Leg {
     double length = 0;
 };
 
-const QVector<Channel> &movedChannels() {
-    static const QVector<Channel> channels{Channel::Position, Channel::Rotation};
-    return channels;
-}
-
 const Key *keyAt(const Track *track, int frame) {
     if (!track)
         return nullptr;
@@ -105,7 +100,7 @@ std::optional<QVector<Track>> withoutGround(const SceneObject &object, bool asIt
     if (!object.ground.isSet() || asItIs)
         return object.tracks;
     QVector<Track> tracks = object.tracks;
-    for (Channel channel : movedChannels()) {
+    for (Channel channel : groundedChannels) {
         const Track *now = trackFor(object.tracks, channel), *made = trackFor(object.ground.made, channel), *flat = trackFor(object.ground.flat, channel);
         if (!made)
             continue;
@@ -284,6 +279,7 @@ public:
 
     bool apply(const QVector<int> &ids) {
         m_ids = ids;
+        findCompany();
         if (!findLegs() || !findBody() || !takeAway())
             return false;
         if (m_op.value("undo").toBool())
@@ -292,10 +288,15 @@ public:
             *m_error = "on: say which object, or several, the ground is";
             return false;
         }
+        for (const QJsonValue &one : m_op.value("on").toArray())
+            if (!one.isObject())
+                if (const int id = m_run.resolve(one, "on", m_error); id >= 0)
+                    m_named << id;
         if (!m_run.resolveAll(m_op.value("on").toArray(), "on", &m_on, m_error) || !check() || !measure())
             return false;
         for (Walker &walker : m_walkers)
             walk(&walker);
+        leave();
         write();
         tell();
         return true;
@@ -307,6 +308,42 @@ private:
         return false;
     }
     const QVector<SceneObject> &stored() const { return m_run.stored(); }
+
+    // What was put on the ground together is so again, or taken off it: the bodies that
+    // went with the feet asked for, and the other feet that went with those.
+    void findCompany() {
+        const Backend &backend = m_run.backend;
+        QVector<int> left = m_ids;
+        QSet<int> met(m_ids.cbegin(), m_ids.cend());
+        while (!left.isEmpty()) {
+            const int id = left.takeFirst();
+            const SceneObject &object = m_run.object(id);
+            int with = 0;
+            for (const QString &key : object.ground.with) {
+                const int other = backend.withKey(key);
+                if (other <= 0) {
+                    m_gone << key;
+                    continue;
+                }
+                // It was put on the ground with something else since, or is off it.
+                if (!m_run.object(other).ground.with.contains(object.key)) {
+                    if (!m_apart.contains(other))
+                        m_apart << other;
+                    continue;
+                }
+                ++with;
+                if (!met.contains(other))
+                    left << other, met << other;
+            }
+            if (object.ground.body && (with > 0 || !m_ids.contains(id))) {
+                m_had << id;
+                m_ids.removeOne(id);
+            } else if (!m_ids.contains(id)) {
+                m_ids << id;
+                m_joined << id;
+            }
+        }
+    }
 
     // The limbs that reach for what is grounded.
     bool findLegs() {
@@ -329,26 +366,59 @@ private:
         return true;
     }
 
-    // What is carried by the legs: what was asked for, or the uppermost bone over
-    // them that has keys of its own.
+    // What is carried by the legs: what was asked for, or was the last time, or the
+    // uppermost bone over them that has keys of its own.
     bool findBody() {
-        if (m_op.contains("body")) {
+        const bool undo = m_op.value("undo").toBool(), named = m_op.contains("body");
+        if (named) {
             if (!m_op.value("body").isNull() && !m_run.resolveAll(m_op.value("body").toArray(), "body", &m_body, m_error))
                 return false;
             for (int id : std::as_const(m_body))
                 if (m_ids.contains(id))
                     return fail(QString("body: %1 is among those that stand on the ground themselves").arg(nameOf(m_run.object(id))));
-            return true;
         }
+        for (int id : std::as_const(m_had))
+            if (!m_body.contains(id))
+                (named && !undo ? m_left : m_body) << id;
         const QVector<int> parents = parentRows(stored());
-        for (const Leg &leg : m_legs) {
-            int found = -1;
+        const auto over = [&](const Leg &leg, const auto &work) {
             for (int up = leg.start, steps = 0; up >= 0 && steps < stored().size(); up = parents[up], ++steps)
-                if (trackFor(stored()[up].tracks, Channel::Position))
-                    found = up;
-            if (found >= 0 && !m_ids.contains(stored()[found].id) && !m_body.contains(stored()[found].id))
-                m_body << stored()[found].id;
+                work(up);
+        };
+        const auto carries = [&](int body, int foot) {
+            if (QVector<int> &feet = m_feet[body]; !feet.contains(foot))
+                feet << foot;
+        };
+        if (!named && !undo) {
+            QSet<int> carried;
+            for (int id : std::as_const(m_body))
+                for (const QString &key : m_run.object(id).ground.with)
+                    if (const int foot = m_run.backend.withKey(key); m_ids.contains(foot))
+                        carries(id, foot), carried << foot;
+            for (const Leg &leg : m_legs) {
+                const int foot = m_ids[int(leg.walker)];
+                int found = -1;
+                over(leg, [&](int up) {
+                    if (trackFor(stored()[up].tracks, Channel::Position))
+                        found = stored()[up].id;
+                });
+                if (found < 0 || carried.contains(foot) || m_ids.contains(found))
+                    continue;
+                if (!m_body.contains(found))
+                    m_body << found;
+                carries(found, foot);
+            }
+        } else {
+            for (const Leg &leg : m_legs)
+                over(leg, [&](int up) {
+                    if (const int id = stored()[up].id; m_body.contains(id))
+                        carries(id, m_ids[int(leg.walker)]);
+                });
         }
+        // One that is over none of the legs goes with all there are.
+        for (int id : std::as_const(m_body))
+            if (m_feet.value(id).isEmpty())
+                m_feet[id] = m_ids;
         return true;
     }
 
@@ -357,11 +427,11 @@ private:
         if (!from.isEmpty() && from != "before" && from != "now")
             return fail("from: \"before\" or \"now\"");
         m_scene = stored();
-        for (int id : m_ids + m_body) {
+        for (int id : m_ids + m_body + m_left) {
             SceneObject &object = m_scene[m_run.rowOf(id)];
             m_again = m_again || (object.ground.isSet() && from != "now");
             if (from == "before") {
-                for (Channel channel : movedChannels())
+                for (Channel channel : groundedChannels)
                     if (object.ground.isSet() && trackFor(object.ground.made, channel))
                         putTrack(&object.tracks, channel, trackFor(object.ground.flat, channel));
                 continue;
@@ -372,6 +442,42 @@ private:
             object.tracks = *tracks;
         }
         return true;
+    }
+
+    // What was the body the last time and isn't now is as it was before.
+    void leave() {
+        for (int id : std::as_const(m_left))
+            m_run.backend.editRigs({id}, [&](SceneObject &object) {
+                object.tracks = m_scene[m_run.rowOf(id)].tracks;
+                object.ground = {};
+                return true;
+            });
+        m_outcome->ids << m_left;
+    }
+
+    // What there is to say of those that were put on the ground with it.
+    QJsonArray companyTold() const {
+        const auto names = [&](const QVector<int> &ids) {
+            QStringList list;
+            for (int id : ids)
+                list << nameOf(m_run.object(id));
+            const qsizetype more = list.size() - 20;
+            return list.mid(0, 20).join(", ") + (more > 0 ? QString(" and %1 more").arg(more) : QString());
+        };
+        QJsonArray said;
+        if (!m_joined.isEmpty())
+            said << QString("%1 %2 put on the ground with that, so this is done to %3 as well").arg(names(m_joined), m_joined.size() == 1 ? "was" : "were", m_joined.size() == 1 ? "it" : "them");
+        if (!m_left.isEmpty())
+            said << QString("%1 %2 now, so %3 as before %4 put on the ground")
+                        .arg(names(m_left), m_left.size() == 1 ? "is no body" : "are no bodies", m_left.size() == 1 ? "it is" : "they are", m_left.size() == 1 ? "it was" : "they were");
+        if (!m_gone.isEmpty())
+            said << QString("%1 that %2 put on the ground with that %3 in the scene no more").arg(m_gone.size() == 1 ? QString("One") : QString::number(m_gone.size()), m_gone.size() == 1 ? "was" : "were", m_gone.size() == 1 ? "is" : "are");
+        if (QVector<int> apart = m_apart; !apart.isEmpty()) {
+            apart.removeIf([&](int id) { return m_ids.contains(id) || m_body.contains(id); });
+            if (!apart.isEmpty())
+                said << QString("%1 %2 put on the ground with that too, but %3 changed otherwise since: left as %4").arg(names(apart), apart.size() == 1 ? "was" : "were", apart.size() == 1 ? "was" : "were", apart.size() == 1 ? "it is" : "they are");
+        }
+        return said;
     }
 
     bool putBack() {
@@ -388,6 +494,8 @@ private:
                 return true;
             });
         m_outcome->ids = m_ids + m_body;
+        if (const QJsonArray said = companyTold(); !said.isEmpty())
+            m_outcome->extra.insert("said", said);
         return true;
     }
 
@@ -444,12 +552,17 @@ private:
         const int frames = last - m_first + 1;
         if (frames > maxKeysPerTrack)
             return fail(QString("the motion takes %1 frames, and at most %2 can be put on the ground").arg(frames).arg(maxKeysPerTrack));
-        const QVector<bool> moves = animatedRows(m_scene), bends = bentRows(m_scene, moves);
+        const QVector<bool> moves = animatedRows(m_scene);
+        QVector<int> rows;
+        QSet<int> named;
         for (int id : std::as_const(m_on)) {
             const int row = m_run.rowOf(id);
-            m_groundRows << row;
-            m_groundMoves = m_groundMoves || moves[row] || bends[row];
+            rows << row;
+            if (m_named.contains(id))
+                named << row;
         }
+        m_ground.emplace(m_scene, rows, named, m_first);
+        m_groundMoves = m_ground->moves();
         const double level = m_op.value("level").toDouble();
         m_level = level;
         const QVector<int> parents = parentRows(m_scene);
@@ -478,13 +591,17 @@ private:
                 walker.low.push_back(0);
                 putAt(&walker, walker.now.size() - 1, poses[walker.row]);
             }
-            if (m_groundMoves || frame == m_first)
-                m_grounds.push_back(std::make_unique<Ground>(m_groundMoves ? shownScene(m_scene, frame) : shownScene(m_scene, m_run.first()), m_groundRows));
+            m_ground->addFrame(poses);
         }
+        if (!m_ground->isThere())
+            return fail(QString("on: all of that is hidden, and what isn't drawn is no ground. To use %1 all the same, name it by itself").arg(nameOf(m_run.object(m_on.first()))));
+        for (int id : std::as_const(m_named))
+            if (const int row = m_run.rowOf(id); m_on.contains(id) && !shownScene(m_scene, m_first)[row].visible)
+                m_unseen << id;
         return true;
     }
 
-    const Ground &groundAt(size_t f) const { return *m_grounds[m_groundMoves ? f : 0]; }
+    std::shared_ptr<const Ground> groundAt(size_t f) const { return m_ground->at(f); }
 
     // The underside of a foot is that of the mesh its bone holds, and of a thing what
     // is drawn of it and of what hangs from it.
@@ -492,8 +609,12 @@ private:
         QVector<V> points;
         const auto addAll = [&](int id) {
             points << pointsOver(m_run.object(id));
-            for (const SceneObject &object : stored())
-                if (m_run.backend.descendantsOf({id}).contains(object.id) && !m_ids.contains(object.id) && object.visible && !object.tool && !object.hasSkin())
+            QVector<int> rows;
+            for (int under : m_run.backend.descendantsOf({id}))
+                rows << m_run.rowOf(under);
+            std::sort(rows.begin(), rows.end());
+            for (int row : std::as_const(rows))
+                if (const SceneObject &object = stored()[row]; !m_ids.contains(object.id) && object.visible && !object.tool && !object.hasSkin())
                     points << pointsOver(object);
         };
         double length = 0;
@@ -537,7 +658,8 @@ private:
         for (const V &p : std::as_const(points))
             for (int i : {0, 2})
                 least[i] = std::min(least[i], p[i]), greatest[i] = std::max(greatest[i], p[i]);
-        const double top = groundAt(f).topOver(least.x(), greatest.x(), least.z(), greatest.z());
+        const std::shared_ptr<const Ground> ground = groundAt(f);
+        const double top = ground->topOver(least.x(), greatest.x(), least.z(), greatest.z());
         // The lowest first, as one that is over the others can't meet what is no higher
         // than the highest there is, and then no more need be asked about.
         std::sort(points.begin(), points.end(), [](const V &a, const V &b) { return a.y() < b.y(); });
@@ -545,7 +667,7 @@ private:
         for (const V &p : std::as_const(points)) {
             if (top - double(p.y()) <= most.value_or(-std::numeric_limits<double>::infinity()))
                 break;
-            if (const Ground::Spot spot = groundAt(f).at(p.x(), p.z()); spot.found())
+            if (const Ground::Spot spot = ground->at(p.x(), p.z()); spot.found())
                 most = std::max(most.value_or(-std::numeric_limits<double>::infinity()), spot.height - double(p.y()));
         }
         // On the level it kept some way over it, or into it, and does so here.
@@ -607,7 +729,7 @@ private:
         for (V &p : placed)
             p += walker->shift[f];
         const QVector<V> sole = fewer(soleOf(placed, walker->low[f], walker->size), 60);
-        const GroundSlope slope = slopeUnder(groundAt(f), sole);
+        const GroundSlope slope = slopeUnder(*groundAt(f), sole);
         *edge = slope.edge || (slope.found > 0 && slope.found * 2 < sole.size());
         return m_op.value("tilt").toBool() && !walker->rolls ? slope.turn(m_op.value("most").toDouble(35)) : QQuaternion();
     }
@@ -621,7 +743,7 @@ private:
         // close after the other, and at a step there is a gap between them.
         const double none = -std::numeric_limits<double>::infinity(), size = double(walker.size);
         const auto needs = [&](const V &p) {
-            const Ground::Spot spot = groundAt(f).at(p.x(), p.z());
+            const Ground::Spot spot = groundAt(f)->at(p.x(), p.z());
             return spot.found() ? spot.height - double(p.y()) : none;
         };
         std::vector<double> all;
@@ -889,12 +1011,13 @@ private:
 
     // How far what the legs carry is raised: as far as the feet are between them, evenly,
     // and never so far that a leg has to be longer than it is.
-    std::vector<double> bodyRaise() {
+    std::vector<double> bodyRaise(const QVector<int> &feet, double *lowered) {
         const int frames = int(m_poses.size());
         std::vector<double> raise(size_t(frames), 0), low(size_t(frames), 0);
         for (size_t f = 0; f < size_t(frames); ++f)
             for (const Walker &walker : m_walkers)
-                raise[f] += walker.raise[f] / double(m_walkers.size());
+                if (feet.contains(walker.id))
+                    raise[f] += walker.raise[f] / double(feet.size());
         const int wide = std::max(2, m_run.backend.timing().fps / 6);
         const auto evened = [&](const std::vector<double> &values, int reach) {
             std::vector<double> even(values.size());
@@ -910,6 +1033,8 @@ private:
         for (const Leg &leg : m_legs) {
             QVector<int> tooFar;
             const Walker &walker = m_walkers[leg.walker];
+            if (!feet.contains(walker.id))
+                continue;
             for (size_t f = 0; f < size_t(frames); ++f) {
                 const V start = m_poses[f][leg.start].position, was = walker.flat[f].map(leg.place);
                 const V end = walker.places[f] + walker.tilt[f].rotatedVector(was - walker.places[f]) + walker.shift[f] + V(0, float(walker.raise[f]), 0);
@@ -940,7 +1065,7 @@ private:
         held = evened(held, around);
         for (size_t f = 0; f < size_t(frames); ++f) {
             raise[f] -= held[f];
-            m_lowered = std::max(m_lowered, held[f]);
+            *lowered = std::max(*lowered, held[f]);
         }
         return raise;
     }
@@ -948,7 +1073,7 @@ private:
     struct Goal {
         int id = 0, row = -1;
         std::vector<Pose> poses; // As it is to be shown.
-        double tight = 0;
+        double tight = 0, lowered = 0;
         const Walker *walker = nullptr;
         bool turns = false;
     };
@@ -971,13 +1096,13 @@ private:
             goals.push_back(goal);
         }
         if (!m_body.isEmpty()) {
-            const std::vector<double> raise = bodyRaise();
             double length = 0;
             for (const Leg &leg : m_legs)
                 length = std::max(length, leg.length);
             for (int id : std::as_const(m_body)) {
                 Goal goal;
                 goal.id = id, goal.row = m_run.rowOf(id), goal.tight = length > 0 ? 0.006 * length : 0.003;
+                const std::vector<double> raise = bodyRaise(m_feet[id], &goal.lowered);
                 for (size_t f = 0; f < raise.size(); ++f) {
                     Pose pose = m_poses[f][goal.row];
                     pose.position.setY(float(double(pose.position.y()) + raise[f]));
@@ -1070,7 +1195,7 @@ private:
         }
 
         GroundMemory memory;
-        for (Channel channel : movedChannels()) {
+        for (Channel channel : groundedChannels) {
             const Track *was = trackFor(before, channel), *now = trackFor(object.tracks, channel);
             if (channel == Channel::Rotation && !goal.turns)
                 continue;
@@ -1079,6 +1204,15 @@ private:
             if (now)
                 memory.made << *now;
         }
+        memory.body = !walker;
+        QVector<int> with = m_feet.value(goal.id);
+        if (walker)
+            for (int id : std::as_const(m_body))
+                if (m_feet.value(id).contains(goal.id))
+                    with << id;
+        std::sort(with.begin(), with.end(), [&](int a, int b) { return m_run.rowOf(a) < m_run.rowOf(b); });
+        for (int id : std::as_const(with))
+            memory.with << m_run.object(id).key;
         object.ground = memory;
         m_run.backend.editRigs({goal.id}, [&](SceneObject &one) {
             one.tracks = object.tracks;
@@ -1104,13 +1238,15 @@ private:
             if (!walker->onEdge.isEmpty())
                 said.insert("onEdge", framesJson(walker->onEdge));
         } else {
-            said.insert("lowered", std::round(m_lowered * 1e4) / 1e4);
+            said.insert("lowered", std::round(goal.lowered * 1e4) / 1e4);
         }
         return said;
     }
 
     void tell() {
-        QJsonArray said, trouble;
+        QJsonArray said = companyTold(), trouble;
+        for (int id : std::as_const(m_unseen))
+            said << hiddenGround(nameOf(m_run.object(id)));
         if (m_again)
             said << "Begun from the motion as it was before it was put on the ground, with what was changed since.";
         for (const Walker &walker : m_walkers) {
@@ -1150,16 +1286,21 @@ private:
     const QJsonObject &m_op;
     Outcome *m_outcome;
     QString *m_error;
-    QVector<int> m_ids, m_body, m_on, m_groundRows;
+    QVector<int> m_ids, m_body, m_on;
+    QHash<int, QVector<int>> m_feet; // What stands for each body.
+    // Of the last time: the bodies, those that aren't any more, and what is done with it as it was then.
+    QVector<int> m_had, m_left, m_joined, m_apart;
+    QSet<QString> m_gone;
+    QVector<int> m_named, m_unseen; // Of the ground, those that weren't swept in, and which of those are hidden.
     QVector<SceneObject> m_scene; // With the ground taken away, and then as it is written.
     std::vector<bool> m_carried;  // By a parent that moves.
     std::vector<Leg> m_legs;
     std::vector<Walker> m_walkers;
     std::vector<QHash<int, Pose>> m_poses; // By frame and row, of those that matter.
-    std::vector<std::unique_ptr<Ground>> m_grounds;
+    std::optional<MovingGround> m_ground;
     bool m_groundMoves = false, m_again = false;
     int m_first = 1;
-    double m_level = 0, m_lowered = 0;
+    double m_level = 0;
     QStringList m_trouble;
 };
 
@@ -1180,21 +1321,34 @@ public:
     std::unique_ptr<Ground> ground;
 };
 
-bool standOnSurface(Run &run, const QVector<int> &ids, const QVector<int> &on, double lean, bool atFrame, bool direct, QString *error) {
+bool standOnSurface(Run &run, const QVector<int> &ids, const QVector<int> &on, bool swept, double lean, bool atFrame, bool direct, QString *error) {
     Backend &backend = run.backend;
     QSet<int> own(ids.cbegin(), ids.cend());
     own += backend.descendantsOf(own);
     QVector<SceneObject> under;
+    QVector<int> hidden;
     for (int id : on) {
-        if (on.size() == 1 && own.contains(id)) {
+        if (!swept && own.contains(id)) {
             *error = QString("onSurface: %1 is what is to stand on it, or hangs from that").arg(nameOf(run.object(id)));
             return false;
         }
-        if (!own.contains(id) && run.object(id).hasMesh())
+        if (own.contains(id) || !run.object(id).hasMesh())
+            continue;
+        // What isn't drawn is no ground, unless it was named by itself.
+        if (swept && !run.shownObject(id).visible)
+            hidden << id;
+        else
             under << run.shownObject(id);
     }
+    if (under.isEmpty() && !hidden.isEmpty()) {
+        *error = QString("onSurface: all that has a surface in the collection is hidden, and what isn't drawn is no ground. To use %1 all the same, name it by itself").arg(nameOf(run.object(hidden.first())));
+        return false;
+    }
+    if (!swept && !under.isEmpty() && !under.first().visible)
+        if (const QString said = hiddenGround(nameOf(under.first())); !run.said.contains(said))
+            run.said << said;
     if (under.isEmpty()) {
-        *error = QString("onSurface: %1").arg(on.size() == 1 ? QString("%1 is %2, which has no surface to stand on").arg(nameOf(run.object(on.first())), kindOf(run.object(on.first())))
+        *error = QString("onSurface: %1").arg(!swept ? QString("%1 is %2, which has no surface to stand on").arg(nameOf(run.object(on.first())), kindOf(run.object(on.first())))
                                                              : QString("nothing in the collection has a surface to stand on"));
         return false;
     }

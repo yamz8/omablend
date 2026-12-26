@@ -208,6 +208,8 @@ struct Run {
     Backend &backend;
     // The ground things were last stood on, as many operations in a row name the same.
     std::shared_ptr<GroundKept> ground = {};
+    // What is to be said of the operation beside what its outcome does.
+    QStringList said = {};
 
     const QVector<SceneObject> &stored() const { return backend.storedObjects(); }
     int rowOf(int id) const { return backend.rowOf(id); }
@@ -358,8 +360,9 @@ QString pinsProblem(const QJsonValue &pins);
 QString fabricProblem(const QJsonValue &made);
 QString holderProblem(const QJsonValue &pinnedTo);
 // Stands each on the ground under it, square to it as far as lean degrees; at the
-// frame shown or, as set does without one, wherever it is.
-bool standOnSurface(Run &run, const QVector<int> &ids, const QVector<int> &on, double lean, bool atFrame, bool direct, QString *error);
+// frame shown or, as set does without one, wherever it is. swept: on are those of a
+// collection, of which the hidden ones are no ground.
+bool standOnSurface(Run &run, const QVector<int> &ids, const QVector<int> &on, bool swept, double lean, bool atFrame, bool direct, QString *error);
 // Puts a motion made for level ground on ground that isn't.
 bool applyGround(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);
 bool applySimulate(Run &run, const QVector<int> &ids, const QJsonObject &op, Outcome *outcome, QString *error);

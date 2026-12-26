@@ -1,8 +1,11 @@
 #pragma once
 
+#include <QMatrix4x4>
 #include <QQuaternion>
+#include <QSet>
 #include <QVector3D>
 #include <QVector>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -24,7 +27,7 @@ public:
 
     // shown is the scene as a frame has it, and rows those of it that are the ground.
     Ground(const QVector<SceneObject> &shown, const QVector<int> &rows);
-    bool isEmpty() const { return m_surfaces.empty(); }
+    bool isEmpty() const { return m_surfaces.empty() && (!m_still || m_still->isEmpty()); }
     // The highest surface at a place. A bridge hides what goes under it.
     Spot at(double x, double z) const;
     // No lower than all of it over a rectangle, and seldom by more than a triangle or two;
@@ -32,12 +35,67 @@ public:
     double topOver(float x0, float x1, float z0, float z1) const;
 
 private:
+    friend class MovingGround;
+    // The triangles of an object, where they are in the scene, or in its own space
+    // with where that is: then the ray is turned instead of all of them.
     struct Surface {
-        int row;
-        std::unique_ptr<TriangleTree> tree;
+        int row = -1;
+        std::shared_ptr<const TriangleTree> tree;
+        bool carried = false;
+        QMatrix4x4 place, back;
+        QVector3D corner(int triangle, int which) const {
+            const QVector3D &p = tree->triangle(triangle)[which];
+            return carried ? place.map(p) : p;
+        }
     };
+    Ground() = default;
+    static std::shared_ptr<const TriangleTree> treeOf(const SceneObject &object, const QMatrix4x4 &place);
+    void add(const Surface &surface);
+    template <typename Work>
+    void each(const Work &work) const {
+        if (m_still)
+            m_still->each(work);
+        for (const Surface &one : m_surfaces)
+            work(one);
+    }
+
+    std::shared_ptr<const Ground> m_still; // What of it is the same at every frame.
     std::vector<Surface> m_surfaces;
-    float m_top = 0, m_size = 1;
+    float m_top = -std::numeric_limits<float>::infinity(), m_size = 1;
+};
+
+// A ground whose parts may move, over some frames in a row. What keeps its shape is
+// kept once, however many the frames, and only what bends is made for each of them,
+// as many as fit in some room, and again when it is asked for after that.
+class MovingGround {
+public:
+    // Those of rows that aren't in always count only while they are drawn.
+    MovingGround(const QVector<SceneObject> &stored, const QVector<int> &rows, const QSet<int> &always, int first);
+    // Of the frames one by one from the first on, where all is at each.
+    void addFrame(const QVector<Pose> &poses);
+    bool moves() const { return !m_moving.empty(); }
+    // Whether anything of it is there at any of the frames.
+    bool isThere() const;
+    std::shared_ptr<const Ground> at(size_t frame) const;
+
+private:
+    struct Moving {
+        int row;
+        bool always, bends;
+        std::shared_ptr<const TriangleTree> tree; // Of one that doesn't bend, in its own space.
+        struct Place {
+            QVector3D position, rotation, scale;
+            bool there;
+        };
+        std::vector<Place> places;
+    };
+    QVector<SceneObject> m_stored, m_shown; // As they are kept, and at the first frame.
+    int m_first;
+    std::shared_ptr<const Ground> m_still;
+    mutable std::vector<Moving> m_moving;
+    mutable std::vector<std::shared_ptr<const Ground>> m_made; // By frame.
+    mutable std::deque<size_t> m_bent;                         // The frames made with something that bends, the first made first.
+    mutable qsizetype m_triangles = 0;                         // Of all of those.
 };
 
 // The way the ground lies under some places: how much it rises along X and along Z.
@@ -52,6 +110,12 @@ struct GroundSlope {
     QQuaternion turn(double most) const;
 };
 GroundSlope slopeUnder(const Ground &ground, const QVector<QVector3D> &places);
+
+// What is said where the keys of some that were put on the ground became others, so
+// that what they were before is no longer remembered.
+QString groundForgotten(const QStringList &names);
+// The same of a hidden one that was named as the ground, with its name in quotes.
+QString hiddenGround(const QString &name);
 
 // The points of an object as drawn, where they are in the scene. Not all of a fine
 // one, but some evenly over it, and between those of a coarse one as well, so that

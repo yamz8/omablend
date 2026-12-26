@@ -57,6 +57,16 @@ QString colorName(const QColor &color) {
 } // namespace scenefile
 
 namespace {
+// "with" and "body" are left out where there is nothing to say.
+QJsonObject groundToJson(const GroundMemory &ground) {
+    QJsonObject json{{"flat", tracksToJson(ground.flat)}, {"made", tracksToJson(ground.made)}};
+    if (!ground.with.isEmpty())
+        json.insert("with", QJsonArray::fromStringList(QStringList(ground.with.cbegin(), ground.with.cend())));
+    if (ground.body)
+        json.insert("body", true);
+    return json;
+}
+
 
 // A mesh as the file has it, or false, with why in English, for one that
 // isn't whole. Vertices no face uses are dropped, as a mesh has none.
@@ -354,7 +364,7 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
         if (!object.tracks.isEmpty())
             entry.insert("tracks", tracksToJson(object.tracks));
         if (object.ground.isSet())
-            entry.insert("ground", QJsonObject{{"flat", tracksToJson(object.ground.flat)}, {"made", tracksToJson(object.ground.made)}});
+            entry.insert("ground", groundToJson(object.ground));
         rigToJson(object.rig, &entry);
         addUnknown(&entry, object.extra, objectParts);
         list << entry;
@@ -651,6 +661,15 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
                 return bad("ground");
             if (!tracksFromJson(ground.value("flat"), object, number, &object.ground.flat, error) || !tracksFromJson(ground.value("made"), object, number, &object.ground.made, error))
                 return false;
+            const QJsonValue with = ground.value("with"), body = ground.value("body");
+            if ((ground.contains("with") && !with.isArray()) || (ground.contains("body") && !body.isBool()))
+                return bad("ground");
+            object.ground.body = body.toBool();
+            for (const QJsonValue &key : with.toArray()) {
+                if (key.toString().isEmpty())
+                    return bad("ground");
+                object.ground.with << key.toString();
+            }
         }
         dropLostShapes(&object);
         object.extra = unknownIn(entry, objectFields, objectParts);

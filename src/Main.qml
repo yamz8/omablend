@@ -794,7 +794,8 @@ ApplicationWindow {
         rightToLeft: win.rightToLeft
         canRender: win.canRender
         ruleWords: ruleList
-        onTook: name => win.say(qsTr("Took \"%1\". Ctrl+Z goes back.").arg(name))
+        onTook: (name, ungrounded) => win.say(qsTr("Took \"%1\". Ctrl+Z goes back.").arg(name)
+                                              + (ungrounded > 0 ? " " + qsTr("%n objects can't be taken off the ground again", "", ungrounded) : ""))
         onClosed: viewport.forceActiveFocus()
     }
 

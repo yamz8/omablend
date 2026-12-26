@@ -19,6 +19,7 @@
 #include "motionmeasure.h"
 #include "motionreport.h"
 #include "picking.h"
+#include "scenemerge.h"
 #include "sceneops.h"
 #include "shownscene.h"
 
@@ -143,6 +144,49 @@ class GroundTests : public QObject {
         for (const QJsonValue &fault : scene.motion()["faults"].toArray())
             all << fault["kind"].toString();
         return all;
+    }
+
+    // Two versions of one scene, both of a walk that was on a hill already.
+    struct Versions {
+        SceneState base;
+        Scene mine, theirs;
+        QVector<MergeConflict> conflicts;
+        Scene merged(bool preferTheirs) {
+            MergeOptions options;
+            options.preferTheirs = preferTheirs;
+            const MergeResult result = mergeScenes(base, SceneState::of(mine.backend), SceneState::of(theirs.backend), options);
+            conflicts = result.conflicts;
+            Scene scene;
+            scene.backend.startWith(result.scene);
+            return scene;
+        }
+        QStringList told(const QString &name) const {
+            QStringList fields;
+            for (const MergeConflict &one : conflicts)
+                if (one.name == name)
+                    fields << one.field;
+            return fields;
+        }
+    };
+    static void begin(Versions *versions, bool onTheHill = true) {
+        Scene scene;
+        const QJsonArray grounds = field("Hill", [](double, double z) { return 0.1 * z; }) + field("Bumps", [](double x, double z) { return 0.1 * std::sin(2 * z) + 0.05 * x; });
+        QVERIFY2(scene.apply(walker() + grounds), qPrintable(scene.error));
+        if (onTheHill)
+            QVERIFY2(scene.apply("[" + feet + "'on': ['Hill'], 'tilt': true}]"), qPrintable(scene.error));
+        versions->base = SceneState::of(scene.backend);
+        versions->mine.backend.startWith(versions->base);
+        versions->theirs.backend.startWith(versions->base);
+    }
+    static void raise(Scene *scene, const QString &name, int frame, float by) {
+        const QVector3D at = scene->at(name, frame).position;
+        QVERIFY2(scene->apply(QString("[{'op': 'key', 'object': '%1', 'channel': 'position', 'frame': %2, 'value': [%3, %4, %5], 'ease': 'through'}]").arg(name).arg(frame).arg(at.x()).arg(at.y() + by).arg(at.z())), qPrintable(scene->error));
+    }
+    static bool sameWalk(const Scene &one, const Scene &other) {
+        for (const char *name : {"Step.L", "Step.R", "Hips"})
+            if (one.named(name).tracks != other.named(name).tracks || !(one.named(name).ground == other.named(name).ground))
+                return false;
+        return true;
     }
 
 private slots:
@@ -272,6 +316,104 @@ private slots:
         QVERIFY2(scene.error.contains("\"from\": \"before\""), qPrintable(scene.error));
         QVERIFY2(scene.apply(op.arg(", 'from': 'before'")), qPrintable(scene.error));
         QVERIFY(std::abs(scene.at("Step.R", 7).position.y() - before - 0.1f) < 0.01f);
+    }
+
+    void bothDoneAgainOnAnotherSurface() {
+        Versions v;
+        begin(&v);
+        QVERIFY(v.mine.apply("[" + feet + "'on': ['Bumps']}]"));
+        QVERIFY(v.theirs.apply("[" + feet + "'on': ['Hill'], 'level': 0.3, 'tilt': true}]"));
+        Scene flat, bumps;
+        QVERIFY(flat.apply(walker()));
+        for (const bool theirs : {false, true}) {
+            Scene scene = v.merged(theirs);
+            // One of the two whole, not the height of one and the lean of the other.
+            QVERIFY(sameWalk(scene, theirs ? v.theirs : v.mine));
+            for (const char *name : {"Step.L", "Step.R", "Hips"})
+                QVERIFY2(v.told(name).contains("ground"), name);
+            // Done again and undone it is as either of them would be.
+            Scene again;
+            again.backend.startWith(SceneState::of(scene.backend));
+            QVERIFY2(again.apply("[" + feet + "'on': ['Bumps']}]"), qPrintable(again.error));
+            for (int frame = 1; frame <= 25; ++frame)
+                QVERIFY((again.at("Step.R", frame).position - v.mine.at("Step.R", frame).position).length() < 1e-4f);
+            QVERIFY(scene.apply("[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]"));
+            for (const char *name : {"Step.L", "Step.R", "Hips"})
+                QVERIFY(scene.named(name).tracks == flat.named(name).tracks);
+        }
+    }
+
+    void oneDoneAgainAndAKeyChangedInTheOther_data() {
+        QTest::addColumn<bool>("onTheHill");
+        QTest::newRow("done again") << true;
+        QTest::newRow("done for the first time") << false;
+    }
+    void oneDoneAgainAndAKeyChangedInTheOther() {
+        QFETCH(bool, onTheHill);
+        Versions v;
+        begin(&v, onTheHill);
+        QVERIFY(v.mine.apply("[" + feet + "'on': ['Bumps'], 'tilt': true}]"));
+        raise(&v.theirs, "Step.R", 7, 0.1f);
+        Scene flat;
+        QVERIFY(flat.apply(walker()));
+        for (const bool theirs : {false, true}) {
+            Scene scene = v.merged(theirs);
+            QVERIFY(v.told("Step.R").contains("animation") && v.told("Step.R").contains("ground"));
+            // Only one of them touched the others.
+            QVERIFY(v.told("Step.L").isEmpty() && v.told("Hips").isEmpty());
+            QVERIFY(scene.named("Step.L").tracks == v.mine.named("Step.L").tracks);
+            const SceneObject &like = (theirs ? v.theirs : v.mine).named("Step.R");
+            QVERIFY(scene.named("Step.R").tracks == like.tracks);
+            QVERIFY(scene.named("Step.R").ground == like.ground);
+            QVERIFY2(scene.apply("[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]"), qPrintable(scene.error));
+            // Without the ground there is nothing left but what was changed by hand.
+            for (int frame = 1; frame <= 25; ++frame) {
+                const float up = scene.at("Step.R", frame).position.y() - flat.at("Step.R", frame).position.y();
+                if (frame == 7)
+                    QVERIFY2(std::abs(up - (theirs ? 0.1f : 0)) < 0.001f, qPrintable(QString::number(up)));
+                else
+                    QVERIFY2(up > -0.03f && up < (theirs ? 0.1f : 0.001f), qPrintable(QString("%1 at %2").arg(up).arg(frame)));
+            }
+        }
+    }
+
+    void undoneInOneAndAKeyChangedInTheOther() {
+        Versions v;
+        begin(&v);
+        QVERIFY(v.mine.apply("[{'op': 'ground', 'objects': ['Step.L', 'Step.R'], 'undo': true}]"));
+        raise(&v.theirs, "Step.R", 7, 0.1f);
+        for (const bool theirs : {false, true}) {
+            const Scene scene = v.merged(theirs);
+            QVERIFY(v.told("Step.R").contains("ground"));
+            // Theirs is still on the hill, and says so.
+            QCOMPARE(scene.named("Step.R").ground.isSet(), theirs);
+            QVERIFY(!scene.named("Step.L").ground.isSet());
+        }
+    }
+
+    // What the two changed has nothing to do with each other, so both are had.
+    void aTurnByHandAndAnotherHeight() {
+        Versions v;
+        {
+            Scene scene;
+            QVERIFY(scene.apply(walker() + field("Hill", [](double, double z) { return 0.1 * z; })));
+            QVERIFY(scene.apply("[" + feet + "'on': ['Hill']}]"));
+            v.base = SceneState::of(scene.backend);
+        }
+        v.mine.backend.startWith(v.base), v.theirs.backend.startWith(v.base);
+        QVERIFY(v.mine.apply("[" + feet + "'on': ['Hill'], 'level': 0.3}]"));
+        QVERIFY(v.theirs.apply("[{'op': 'key', 'object': 'Step.R', 'channel': 'rotation', 'frame': 7, 'value': [0, 20, 0]}]"));
+        Scene scene = v.merged(false);
+        QVERIFY(v.conflicts.isEmpty());
+        QVERIFY(scene.named("Step.R").ground == v.mine.named("Step.R").ground);
+        QCOMPARE(scene.at("Step.R", 7).rotation, v.theirs.at("Step.R", 7).rotation);
+        QCOMPARE(scene.at("Step.R", 7).position, v.mine.at("Step.R", 7).position);
+        // And one that nobody else touched comes as it is.
+        v.mine.backend.startWith(v.base);
+        QVERIFY(v.theirs.apply("[" + feet + "'on': ['Hill'], 'tilt': true}]"));
+        scene = v.merged(false);
+        QVERIFY(v.conflicts.isEmpty());
+        QVERIFY(sameWalk(scene, v.theirs));
     }
 
     void aBallAndACar() {

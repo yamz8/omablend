@@ -65,6 +65,22 @@ bool samePlace(const SceneObject &a, const Pose &b) {
 
 } // namespace
 
+void GroundMemory::move(const QVector3D &by) {
+    for (QVector<Track> *tracks : {&flat, &made})
+        for (Track &track : *tracks)
+            if (track.channel == Channel::Position)
+                for (Key &key : track.keys)
+                    key.value += by;
+}
+
+void GroundMemory::goWith(const QVector<QString> &originals, const QHash<QString, QString> &copies) {
+    QVector<QString> made;
+    for (const QString &key : originals)
+        if (const QString copy = copies.value(key); !copy.isEmpty())
+            made << copy;
+    with = made;
+}
+
 namespace backendparts {
 
 // One channel of a stored object set to a value given as shown: a key at
@@ -148,6 +164,11 @@ void carryDescendants(QVector<SceneObject> *scene, const QVector<SceneObject> &f
         object.rotation = moved.rotation;
         object.scale = moved.scale;
     }
+}
+
+void forgetGround(SceneObject *object) {
+    if (object->ground.isSet() && !trackFor(object->tracks, Channel::Position))
+        object->ground = {};
 }
 
 } // namespace backendparts
@@ -1414,6 +1435,7 @@ void nudgeCopy(SceneObject *object) {
         if (track.channel == Channel::Position)
             for (Key &key : track.keys)
                 key.value += aside;
+    object->ground.move(aside);
 }
 
 } // namespace
@@ -1433,6 +1455,7 @@ int Backend::copyOf(int id, bool linked) {
     ownIds(&object, linked);
     object.name = copyName(object.name);
     nudgeCopy(&object);
+    object.ground.with.clear();
     // A copy of the active camera is another camera, not a second active one,
     // and the scene doesn't cut to it where it cuts to the first.
     object.activeCamera = false;
@@ -1520,6 +1543,7 @@ QList<int> Backend::duplicateSelected(bool linked) {
             modifier.exchange(copiedKeys);
         exchangePaths(&object.rig, copiedKeys);
         exchangeParticles(&object.particles, copiedKeys);
+        object.ground.goWith(QVector<QString>(object.ground.with), copiedKeys);
     }
     insert(count(), made);
     emit countChanged();
