@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "changepicture.h"
+#include "shownscene.h"
 
 VariantBoard::VariantBoard(QObject *parent) : QObject(parent) {
     // A save is a few changes to the folder, and several may come at once.
@@ -26,7 +27,15 @@ VariantBoard::~VariantBoard() {
 void VariantBoard::setScene(Backend *scene) {
     if (scene == m_scene)
         return;
+    disconnect(m_moved);
     m_scene = scene;
+    // Each is seen at the frame the scene is.
+    if (m_scene)
+        m_moved = connect(m_scene, &Backend::currentFrameChanged, this, [this] {
+            for (const Shown &one : m_shown)
+                if (one.scene)
+                    one.scene->setCurrentFrame(m_scene->currentFrame());
+        });
     emit sceneChanged();
 }
 
@@ -81,12 +90,12 @@ void VariantBoard::list() {
 
 void VariantBoard::ask(const Variant &variant) {
     const QDateTime stamp = m_shown.back().stamp;
-    m_threads.start([this, path = m_scene->filePath(), name = variant.name, stamp] {
+    m_threads.start([this, path = m_scene->filePath(), name = variant.name, stamp, frame = m_scene->currentFrame()] {
         const auto read = std::make_shared<Read>();
         if (openVariant(path, name, &read->variant, &read->error)) {
             const OpenVariant &one = read->variant;
             read->items = changeItems(diffScenes(one.begun, one.now, false), one.begun.objects, one.now.objects, 200);
-            read->box = lookBounds(one.now.objects);
+            read->box = lookBounds(shownScene(one.now.objects, frame));
         }
         // Meshes worked out here are the thread's; what it hands over it has
         // no more to do with.
@@ -109,6 +118,7 @@ void VariantBoard::take(const QString &name, const QDateTime &stamp, const std::
             one.scene = std::make_shared<Backend>();
             QQmlEngine::setObjectOwnership(one.scene.get(), QQmlEngine::CppOwnership);
             one.scene->startWith(read->variant.now);
+            one.scene->setCurrentFrame(m_scene->currentFrame());
         }
         tell();
         QTimer::singleShot(1000, this, [old] {});

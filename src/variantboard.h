@@ -80,6 +80,7 @@ private:
     void tell();
 
     Backend *m_scene = nullptr;
+    QMetaObject::Connection m_moved;
     bool m_following = false;
     std::vector<Shown> m_shown;
     QVariantList m_entries;

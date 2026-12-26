@@ -23,7 +23,7 @@ using namespace backendparts;
 // differs from what they were last told: after a frame changes, and after
 // any change to the scene, which may move objects it didn't touch (those a
 // keyed parent carries). Only the roles a track drives, a run of rows at a
-// time, and never the mesh. With nothing animated before or after, the
+// time, and the mesh only where the frame makes another of it. With nothing animated before or after, the
 // views have heard of every change from changed(), and nothing is done.
 void Backend::syncShown() {
     const QVector<SceneObject> &shown = objects();
@@ -49,8 +49,7 @@ void Backend::syncShown() {
         // One joined to it wears its own colour while they look alike.
         const bool recoloured = at >= 0 && told[at].color != shown[row].color
             && std::any_of(shown[row].modifiers.cbegin(), shown[row].modifiers.cend(), [](const Modifier &m) { return m.bringsLooks(); });
-        if (at >= 0 && (recoloured || told[at].pieces != shown[row].pieces || told[at].posed != shown[row].posed
-                        || shapeWeights(told[at]) != shapeWeights(shown[row])))
+        if (at >= 0 && (recoloured || !sameMade(told[at], shown[row])))
             cut << row;
     }
     // Kept before telling anyone, as what they do on hearing may ask again.
@@ -65,7 +64,7 @@ void Backend::syncShown() {
     m_announcing = true;
     // What cuts these moved as the frame did, or they did.
     for (int row : std::as_const(cut)) {
-        emit dataChanged(index(row), index(row), {MeshRole, PartsRole});
+        emit dataChanged(index(row), index(row), {MeshRole, PartsRole, ShadingRole});
         active |= row < count() && m_objects[row].id == m_selectedId;
     }
     for (qsizetype i = 0; i < rows.size();) {

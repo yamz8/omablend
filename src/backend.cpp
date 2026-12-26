@@ -50,6 +50,11 @@ bool sameShown(const SceneObject &a, const SceneObject &b) {
         && a.strength == b.strength && a.fieldOfView == b.fieldOfView && a.parallelHeight == b.parallelHeight && a.activeCamera == b.activeCamera;
 }
 
+bool sameMade(const SceneObject &a, const SceneObject &b) {
+    return a.pieces == b.pieces && a.posed == b.posed && a.modifiers == b.modifiers && shapeWeights(a) == shapeWeights(b)
+        && (a.scale == b.scale || std::none_of(b.modifiers.cbegin(), b.modifiers.cend(), [](const Modifier &m) { return m.enabled && m.heedsScale(); }));
+}
+
 } // namespace backendparts
 
 namespace {
@@ -434,6 +439,11 @@ Backend::Backend(FilePicker *picker, QObject *parent)
     });
 }
 
+const SceneObject &Backend::madeAt(int row) const {
+    const SceneObject &shown = objects()[row], &stored = m_objects[row];
+    return known().cuts() || shown.hasShapes() || !sameMade(stored, shown) ? shown : stored;
+}
+
 int Backend::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : count(); }
 
 QVariant Backend::data(const QModelIndex &index, int role) const {
@@ -451,13 +461,14 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case ScaleRole: return object.scale;
     case ColorRole: return object.color;
     case SelectedRole: return m_selected.contains(object.id);
-    // One that is cut is so by what is where the frame has it, and one with
-    // shapes shows as much of each as the frame says. Under the brushes it is
+    // One that is cut is so by what is where the frame has it, one with
+    // shapes shows as much of each as the frame says, and what a recipe makes
+    // of a number goes by the number at the frame. Under the brushes it is
     // the shape they work on, with nothing made of it.
     case MeshRole:
         if (object.id == sculptId())
             return QVariant::fromValue(sculptMesh());
-        return QVariant::fromValue(drawnMesh(known().cuts() || object.hasShapes() ? object : m_objects[index.row()]));
+        return QVariant::fromValue(drawnMesh(madeAt(index.row())));
     case ActiveRole: return object.id == m_selectedId;
     case VisibleRole: return object.visible;
     case OutlinedRole: return object.outlined;
@@ -468,7 +479,7 @@ QVariant Backend::data(const QModelIndex &index, int role) const {
     case IorRole: return object.material.ior;
     case ClearcoatRole: return object.material.layers.clearcoat;
     case ClearcoatRoughnessRole: return object.material.layers.clearcoatRoughness;
-    case ShadingRole: return shadingName(drawnShading(m_objects[index.row()]));
+    case ShadingRole: return shadingName(drawnShading(madeAt(index.row())));
     case StrengthRole: return object.strength;
     case SpotAngleRole: return object.spotAngle;
     case PanelWidthRole: return object.panel.width;
@@ -829,12 +840,13 @@ const QVector<SceneObject> &Backend::objects() const {
     if (!m_shownValid || (!m_shownIsStored && m_shown.size() != stored.size())) {
         m_shownIsStored = !m_anyWithheld && !known().cuts() && !known().emits() && (m_pendingDrag ? !isAnimated(stored) : !known().animated());
         const QVector<SceneObject> before = std::exchange(m_shown, m_shownIsStored ? QVector<SceneObject>() : shownScene(stored, m_frame));
-        // A cut takes a while to work out, so one that is as it was is kept.
-        if (!m_shownIsStored)
-            for (int id : known().cut())
-                if (const int row = rowOf(id); row >= 0 && row < before.size() && row < m_shown.size() && before[row].id == id
-                    && before[row].evaluated && before[row].evaluated->holdsFor(std::as_const(m_shown)[row]))
-                    std::as_const(m_shown)[row].evaluated = before[row].evaluated;
+        // A cut or a recipe takes a while to work out, so one that is as it was is kept.
+        if (!m_shownIsStored) {
+            const QVector<SceneObject> &shown = m_shown;
+            for (qsizetype row = 0; row < std::min(before.size(), shown.size()); ++row)
+                if (const auto &was = before[row].evaluated; was && was != shown[row].evaluated && before[row].id == shown[row].id && was->holdsFor(shown[row]))
+                    shown[row].evaluated = was;
+        }
         m_shownValid = true;
         m_announcedAll = false;
     }
