@@ -626,6 +626,50 @@ private slots:
         QVERIFY(backend.channelKeys().isEmpty());
     }
 
+    // An agent's curve, and an ease with no button, through all that is done to
+    // keys in the window.
+    void aCurveIsKeptInTheWindow() {
+        Backend backend;
+        const int id = movingCube(backend);
+        const Ease own(0.68f, -0.6f, 0.32f, 1.6f);
+        QVERIFY(backend.setKeyAt(id, "position", 1, {0, 0, 0}, easeToJson(own)));
+        QVERIFY(backend.setKeyAt(id, "position", 21, {10, 0, 0}, "elastic"));
+        backend.select(id);
+        const auto easeAt = [&](int frame) {
+            for (const SceneObject &object : backend.storedObjects())
+                if (backend.selectedIds().contains(object.id))
+                    for (const Key &key : object.tracks[0].keys)
+                        if (key.frame == frame)
+                            return key.ease;
+            return Ease(Ease::Constant);
+        };
+        QCOMPARE(backend.keyEase({1}), QString("[0.68, -0.6, 0.32, 1.6]"));
+        QCOMPARE(backend.keyEase({21}), QString("elastic"));
+        QCOMPARE(backend.keyEase({1, 21}), QString());
+        QVERIFY(backend.moveKeys({1}, 4));
+        QCOMPARE(easeAt(5), own);
+        QVERIFY(backend.copyKeys({5}, 30));
+        QCOMPARE(easeAt(35), own);
+        QCOMPARE(backend.keyEase({5, 35}), QString("[0.68, -0.6, 0.32, 1.6]"));
+        // Another place at the key, dragged there or keyed anew.
+        backend.setCurrentFrame(5);
+        backend.setTransform(id, {1, 2, 3}, {}, {1, 1, 1});
+        backend.insertKey("position");
+        QCOMPARE(easeAt(5), own);
+        QVERIFY(backend.retimeKeys("shift", 1, 1, 3, false, false).value("ok").toBool());
+        QCOMPARE(easeAt(8), own);
+        const int copy = backend.duplicate(id);
+        backend.select(copy);
+        QCOMPARE(easeAt(8), own);
+        QCOMPARE(easeAt(38), own);
+        backend.select(id);
+        // One of the buttons takes its place, and undo gives it back.
+        QVERIFY(backend.setKeyEase({8}, "linear"));
+        QCOMPARE(easeAt(8), Ease(Ease::Linear));
+        backend.undo();
+        QCOMPARE(easeAt(8), own);
+    }
+
     void keyActionsMoveCopyDeleteAndEase() {
         Backend backend;
         const int id = movingCube(backend);
@@ -873,6 +917,13 @@ private slots:
                                          << QStringList{"1", "1", "wobble"};
         QTest::newRow("unknown ease") << withTracks({track("position", {key(1, QJsonArray{0, 0, 0}, "bouncy")})})
                                       << int(SceneError::UnknownEase) << QStringList{"1", "1", "1", "bouncy"};
+        auto withEase = [&](const QJsonValue &ease) {
+            return withTracks({track("position", {QJsonObject{{"frame", 1}, {"value", QJsonArray{0, 0, 0}}, {"ease", ease}}})});
+        };
+        QTest::newRow("curve of three") << withEase(QJsonArray{0.1, 0, 1}) << int(SceneError::BadCurve) << QStringList{"1", "1", "1"};
+        QTest::newRow("curve that goes back in time") << withEase(QJsonArray{0.1, 0, 1.5, 1}) << int(SceneError::BadCurve) << QStringList{"1", "1", "1"};
+        QTest::newRow("curve not of numbers") << withEase(QJsonArray{0.1, 0, "1", 1}) << int(SceneError::BadCurve) << QStringList{"1", "1", "1"};
+        QTest::newRow("ease that is neither") << withEase(7) << int(SceneError::BadKey) << QStringList{"1", "1", "1", "ease"};
         QTest::newRow("channel the object can't have")
             << withTracks({track("fov", {key(1, 50)})}) << int(SceneError::UnfitChannel)
             << QStringList{"1", "cube", "fov"};

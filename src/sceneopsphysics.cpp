@@ -967,10 +967,24 @@ bool applySimulate(Run &run, const QVector<int> &asked, const QJsonObject &op, O
     backend.editRigs(QList<int>(movers.cbegin(), movers.cend()), [&](SceneObject &object) {
         // What it did from there on before goes, as when this is done a second time.
         for (Channel channel : {Channel::Position, Channel::Rotation})
-            if (const Track *old = trackFor(object.tracks, channel))
-                for (const Key &key : QVector<Key>(old->keys))
+            if (const Track *old = trackFor(object.tracks, channel)) {
+                const Track had = *old;
+                // A move it is taken out of keeps the way it had come by then: the
+                // same ease over the shorter way would be another.
+                const auto next = std::find_if(had.keys.cbegin(), had.keys.cend(), [&](const Key &key) { return key.frame >= from; });
+                if (next != had.keys.cbegin() && next != had.keys.cend() && next->frame > from) {
+                    const Key &begun = *(next - 1);
+                    if (begun.ease != Ease::Linear && begun.ease != Ease::Constant && begun.value != next->value)
+                        for (int frame = begun.frame; frame < from; ++frame) {
+                            QVector3D value;
+                            valueAt(had, frame, &value);
+                            setKey(&object.tracks, channel, frame, value, Ease::Linear);
+                        }
+                }
+                for (const Key &key : had.keys)
                     if (key.frame >= from)
                         removeKey(&object.tracks, channel, key.frame);
+            }
         // It falls now rather than walks, and what it was on level ground is no part of that.
         if (object.ground.isSet() && trackFor(object.tracks, Channel::Position))
             grounded << nameOf(object);

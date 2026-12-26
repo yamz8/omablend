@@ -54,11 +54,17 @@ key per frame:
     leaves at speed and comes to rest. Next to a `through` they join it at its
     speed: `easeIn`, `through`, ..., `easeOut` is one move.
   - `overshoot`: a tenth too far, and back. `bounce`: lands, and bounces lower
-    and lower. Both are for the move that ends at the next key.
+    and lower. `elastic`: swings past and back as on a spring, a third too far
+    at first. All three are for the move that ends at the next key.
+  - `anticipate`: a tenth back first, then off, arriving at speed: for what
+    leaves or strikes. `anticipateOvershoot`: that, and a tenth too far.
   - `linear`: evenly, for what never starts or stops, such as a wheel.
     `constant`: stands still, then jumps.
+  - `[x1, y1, x2, y2]`: a curve of the key's own, for any other timing (below).
 - A key added with no `ease` keeps the one it replaces, or is `through` among
   `through` keys, else `smooth`.
+- `set` with a `frame` takes an `ease` too, for the keys it sets there, and so
+  does `pose`.
 - A channel with no track shows the object's own field at every frame: the
   object's `position`, `rotation`, `scale`, colour and the rest are its rest
   pose.
@@ -73,6 +79,37 @@ key per frame:
 
 A channel the object can't have, a track with no keys, and more than 10000
 keys in a track make the file fail to check.
+
+**A timing of your own.** Where no named ease is right, give four numbers, the
+same as CSS's `cubic-bezier`: `"ease": [0.7, 0, 0.1, 1]`. The curve goes from 0, 0
+to 1, 1; x is the share of the time, y the share of the way, and the two points
+pull it.
+
+- `x1, y1` is how it leaves: `y1` 0 from rest, the slower to get going the
+  larger `x1`; `y1` over `x1` faster than even; `y1` below 0 draws back first.
+- `x2, y2` is how it arrives: `y2` 1 to rest, the longer in settling the smaller
+  `x2`; `y2` over 1 goes too far and comes back.
+- x is 0 to 1; y is free, but a value stops where its channel does (a roughness
+  at 1, a scale at 0).
+
+| | |
+|---|---|
+| `[0.7, 0, 0.1, 1]` | slow, a very fast middle, a long settling: a camera's whip, a title |
+| `[0.16, 1, 0.3, 1]` | off at once, nearly there in a third of the time, then drifts in |
+| `[0.7, 0, 0.84, 0]` | hardly moves, then shoots away: a harder `easeIn` |
+| `[0.3, 0, 0.8, 0.9]` | from rest, and arrives at half speed: for a hit that is not too hard |
+| `[0.6, -0.4, 0.3, 1]` | draws back a little, then goes, and comes to rest |
+| `[0.3, 1.8, 0.6, 1]` | a sixth too far, and back |
+
+```json
+{"op": "key", "object": "Hammer", "channel": "rotation", "keys": [
+  {"frame": 1, "value": [0, 0, 0], "ease": [0.6, -0.4, 0.9, 0.4]},
+  {"frame": 18, "value": [0, 0, -80], "ease": "elastic"}, {"frame": 40, "value": [0, 0, -76]}]}
+```
+
+A curve passes too far once at each end; more swings are `elastic`, or more keys.
+A `through` beside it takes up its speed. Exports have it on every frame, and in
+the window the keys keep it, with a small picture of it among the eases.
 
 **Seeing what is wrong.** `describe scene.omablend --motion` looks at every
 frame and says what jumps, stops at a key, slides, goes into something or hangs

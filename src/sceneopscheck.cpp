@@ -4,6 +4,7 @@
 
 #include <QColor>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 
@@ -50,6 +51,35 @@ bool isWhole(const QJsonValue &value) {
 // Finite as a float too, which is what the scene keeps.
 bool isFinite(const QJsonValue &value) {
     return value.isDouble() && std::isfinite(value.toDouble()) && std::abs(value.toDouble()) <= 1e30;
+}
+
+// What someone who gives an ease the name another program has for it is after:
+// the name here, or for CSS's own curves the numbers.
+QString easeMeant(const QString &typed) {
+    static const QRegularExpression curve("^\\s*(?:cubic-bezier)?\\s*[(\\[](.*)[)\\]]\\s*$", QRegularExpression::CaseInsensitiveOption);
+    if (const auto found = curve.match(typed); found.hasMatch()) {
+        QJsonArray numbers;
+        for (const QString &part : found.captured(1).split(',')) {
+            bool ok = false;
+            numbers << part.toDouble(&ok);
+            if (!ok)
+                return {};
+        }
+        Ease ease;
+        QString why;
+        return easeFromJson(numbers, &ease, &why) ? QString(". Write its numbers by themselves: %1").arg(easeName(ease)) : ". " + why;
+    }
+    static const QHash<QString, QString> others{
+        {"easeinout", "\"smooth\""}, {"ease", "[0.25, 0.1, 0.25, 1]"}, {"back", "\"overshoot\""}, {"backout", "\"overshoot\""},
+        {"easeoutback", "\"overshoot\""}, {"backin", "\"anticipate\""}, {"easeinback", "\"anticipate\""}, {"anticipation", "\"anticipate\""},
+        {"backinout", "\"anticipateOvershoot\""}, {"easeinoutback", "\"anticipateOvershoot\""}, {"easeoutbounce", "\"bounce\""}, {"bounceout", "\"bounce\""},
+        {"easeoutelastic", "\"elastic\""}, {"elasticout", "\"elastic\""}, {"spring", "\"elastic\""}, {"step", "\"constant\""}, {"hold", "\"constant\""}};
+    QString plain = typed.toLower();
+    plain.remove(QRegularExpression("[^a-z]"));
+    if (const QString here = others.value(plain); !here.isEmpty())
+        return QString(". Did you mean %1?").arg(here);
+    const QString near = didYouMean(typed, easeNames());
+    return near.isEmpty() ? QString() : "." + near;
 }
 
 bool isRef(const QJsonValue &value) { return value.isString() || (isWhole(value) && value.toDouble() >= 0); }
@@ -466,10 +496,10 @@ bool checkType(const Field &field, const QJsonValue &value, QString *why) {
     }
     case Type::Ease: {
         Ease ease;
-        if (value.isString() && easeFromName(value.toString(), &ease))
+        if (easeFromJson(value, &ease, why))
             return true;
-        *why = QString("ease must be one of %1, not %2.%3")
-                   .arg(easeNames().join(", "), shown(value), didYouMean(value.toString(), easeNames()));
+        if (value.isString())
+            *why += easeMeant(value.toString());
         return false;
     }
     case Type::Mesh:
@@ -876,7 +906,7 @@ bool checkShape(QJsonObject *op, QString *why) {
     if (name == "set") {
         bool changes = false, channels = false;
         for (auto it = op->begin(); it != op->end(); ++it) {
-            changes |= it.key() != "op" && it.key() != "object" && it.key() != "objects" && it.key() != "frame" && it.key() != "rest";
+            changes |= it.key() != "op" && it.key() != "object" && it.key() != "objects" && it.key() != "frame" && it.key() != "rest" && it.key() != "ease";
             channels |= channelFields().contains(it.key());
         }
         if (!changes) {
@@ -889,6 +919,10 @@ bool checkShape(QJsonObject *op, QString *why) {
                        .arg("position, rotation, scale, color, metallic, roughness, emission, strength, fov, height, focus, blur, visible, active");
             return false;
         }
+    }
+    if (name == "set" && op->contains("ease") && !op->contains("frame")) {
+        *why = "ease says how a key goes on to the next, and without a frame set has no key to give it to: give frame, or use key";
+        return false;
     }
     if (name == "attribute") {
         const bool one = op->contains("value"), all = op->contains("values"), remove = op->contains("remove");

@@ -478,6 +478,41 @@ private slots:
         QVERIFY(s.clean());
     }
 
+    // An ease no button gives is shown on one more, and the ruler stays put.
+    void anEaseOfItsOwnIsShown() {
+        Strip s;
+        QVERIFY(s.load());
+        s.set("keys", QVariantList{10, 20});
+        s.settle();
+        const double before = s.xOf(10);
+        QQuickItem *own = s.item("timelineEase-own");
+        QVERIFY(own && !own->isVisible());
+        s.set("selectedKeys", QVariantList{10});
+        s.set("ease", "linear");
+        s.settle();
+        QVERIFY(!own->isVisible());
+        QStringList said;
+        for (const char *ease : {"[0.68, -0.6, 0.32, 1.6]", "[0, 0, 0, 0]", "anticipate", "anticipateOvershoot", "elastic"}) {
+            s.set("ease", ease);
+            s.settle();
+            QVERIFY(own->isVisible());
+            QVERIFY(own->property("on").toBool());
+            for (const char *other : {"linear", "smooth", "overshoot"})
+                QVERIFY(!s.item(QString("timelineEase-%1").arg(other))->property("on").toBool());
+            QCOMPARE(s.xOf(10), before);
+            said << s.timeline->property("easeHint").toString();
+            QCOMPARE(own->property("tip").toString().isEmpty(), false);
+        }
+        QVERIFY2(said[0].contains("0.68, -0.6, 0.32, 1.6"), qPrintable(said[0]));
+        QCOMPARE(QSet<QString>(said.cbegin(), said.cend()).size(), 5);
+        s.click("timelineEase-own");
+        QVERIFY(s.log().isEmpty());
+        s.set("selectedKeys", QVariantList());
+        s.settle();
+        QVERIFY(!own->isVisible());
+        QVERIFY(s.clean());
+    }
+
     void disabledDoesNothing() {
         Strip s;
         QVERIFY(s.load());

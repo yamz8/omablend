@@ -97,7 +97,8 @@ omablend describe scene.omablend && omablend look scene.omablend sheet.png
   (`{"image": "builtin:wood"}`).
 - Movement: `key` starts it, a `channel` with `keys` of `frame`, `value` and
   `ease`. `linear` for what turns evenly, `through` to pass keys without
-  stopping; left out, it stops at each. `scene` sets `first`, `last` and `fps`.
+  stopping; left out, it stops at each. For a timing of your own, `ease` is a
+  curve of four numbers as in CSS, `[0.7, 0, 0.1, 1]` (guide `animation`). `scene` sets `first`, `last` and `fps`.
 - Group more than a dozen objects with `collection`, so that the person finds
   their way.
 

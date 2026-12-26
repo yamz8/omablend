@@ -332,8 +332,8 @@ QString describeText(const QJsonObject &d, const QSet<QString> &quiet, int accep
             QStringList eases;
             for (const QJsonValue &track : o.value("tracks").toArray())
                 for (const QJsonValue &ease : track.toObject().value("eases").toArray())
-                    if (!eases.contains(ease.toString()))
-                        eases << ease.toString();
+                    if (Ease one; easeFromJson(ease, &one) && !eases.contains(easeName(one)))
+                        eases << easeName(one);
             if (!eases.isEmpty())
                 line += " (" + eases.join(", ") + ")";
         }
