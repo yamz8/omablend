@@ -82,7 +82,8 @@ The rest of this file is about comparing two ways of using Omablend.
   how an agent had to work then.
 - **tools**: the agent builds with `edit` and sees with `describe` and `look`,
   and may also write JSON, `check` and `render`. Its guide is the newest
-  `omablend skill`. Writing JSON stays allowed so the run measures what the
+  `omablend skill`. `match` is allowed since 26 December 2026; runs before that
+  had no such command. Writing JSON stays allowed so the run measures what the
   new commands add to an agent's choices, not whether it can be kept from a
   text editor; how many calls went to each command is worth noting.
 
@@ -102,7 +103,8 @@ surfaces' prompts differ only in the folder's name and this paragraph:
 > the PNGs you render. Use no other omablend command.
 >
 > **tools** — Build the scene with `omablend edit`, and see whether it is
-> right with `omablend describe` and `omablend look`, as the guide describes.
+> right with `omablend describe` and `omablend look`, as the guide describes;
+> `omablend match` compares it with a picture.
 > `omablend guide <topic>` prints more of the guide, and `omablend recipe`
 > ready-made shapes. You may also write the .omablend file yourself, and run
 > `omablend check <scene> --json` and `omablend render <scene> <out.png> [--size WxH]
