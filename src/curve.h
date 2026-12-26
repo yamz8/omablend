@@ -121,4 +121,6 @@ Curve withControlsMoved(const Curve &curve, const QSet<int> &chosen, const std::
 
 QJsonObject curveToJson(const Curve &curve);
 // Reads it, or false with why: a sentence naming what is wrong.
-bool curveFromJson(const QJsonValue &value, Curve *curve, QString *why);
+// With tooLarge, one that only comes to too many points is read all the same
+// and told there: a scene that has one can still be opened, and it mended.
+bool curveFromJson(const QJsonValue &value, Curve *curve, QString *why, bool *tooLarge = nullptr);

@@ -750,6 +750,28 @@ private slots:
         QVERIFY(!said.contains("a.mtl"));
     }
 
+    // The file that says the materials is beside the .obj or below it, too:
+    // what it names is copied to the scene.
+    void importReadsNoMaterialsFromElsewhere() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("in/below") && QDir(dir.path()).mkpath("out"));
+        const auto obj = [&](const QString &library) {
+            return write(dir.filePath("in/a.obj"), "mtllib " + library.toUtf8() + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl M\nf 1 2 3\n");
+        };
+        QVERIFY(write(dir.filePath("out/far.mtl"), "newmtl M\nKd 1 0 0\n") && write(dir.filePath("in/below/near.mtl"), "newmtl M\nKd 0 1 0\n"));
+        for (const QString &library : {QString("../out/far.mtl"), dir.filePath("out/far.mtl"), QString("below/../../out/far.mtl")}) {
+            QVERIFY(obj(library));
+            const ObjImport result = readObj(dir.filePath("in/a.obj"));
+            QVERIFY(result.ok() && result.objects[0].color != QColor(Qt::red));
+            QVERIFY(!result.leftOut.isEmpty());
+        }
+        QVERIFY(obj("below/near.mtl"));
+        QCOMPARE(readObj(dir.filePath("in/a.obj")).objects[0].color, QColor("#00ff00"));
+        // One that names where it was on another computer is found by its name.
+        QVERIFY(write(dir.filePath("in/far.mtl"), "newmtl M\nKd 0 0 1\n") && obj("C:\\models\\far.mtl"));
+        QCOMPARE(readObj(dir.filePath("in/a.obj")).objects[0].color, QColor(Qt::blue));
+    }
+
     void importReadsLinesAsWritten() {
         // Windows line endings, comments at the start and the end of lines,
         // tabs, and a statement continued over lines with a backslash.

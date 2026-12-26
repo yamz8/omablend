@@ -35,6 +35,9 @@ void VariantBoard::setScene(Backend *scene) {
             for (const Shown &one : m_shown)
                 if (one.scene)
                     one.scene->setCurrentFrame(m_scene->currentFrame());
+            // While it plays the view stays, or it would sway with them.
+            if (m_following && !m_scene->playing())
+                look();
         });
     emit sceneChanged();
 }
@@ -43,7 +46,6 @@ int VariantBoard::open() {
     if (!m_scene || m_scene->filePath().isEmpty())
         return 0;
     m_following = true;
-    m_sceneBox = lookBounds(m_scene->objects());
     list();
     return int(m_shown.size()) + m_more;
 }
@@ -90,12 +92,11 @@ void VariantBoard::list() {
 
 void VariantBoard::ask(const Variant &variant) {
     const QDateTime stamp = m_shown.back().stamp;
-    m_threads.start([this, path = m_scene->filePath(), name = variant.name, stamp, frame = m_scene->currentFrame()] {
+    m_threads.start([this, path = m_scene->filePath(), name = variant.name, stamp] {
         const auto read = std::make_shared<Read>();
         if (openVariant(path, name, &read->variant, &read->error)) {
             const OpenVariant &one = read->variant;
             read->items = changeItems(diffScenes(one.begun, one.now, false), one.begun.objects, one.now.objects, 200);
-            read->box = lookBounds(shownScene(one.now.objects, frame));
         }
         // Meshes worked out here are the thread's; what it hands over it has
         // no more to do with.
@@ -128,20 +129,27 @@ void VariantBoard::take(const QString &name, const QDateTime &stamp, const std::
 
 void VariantBoard::tell() {
     m_entries.clear();
-    LookBox box = m_sceneBox;
-    for (const Shown &one : m_shown) {
-        if (one.read && !one.read->box.empty)
-            box.add(one.read->box);
+    for (const Shown &one : m_shown)
         m_entries << QVariantMap{{"name", one.variant.name},
                                  {"note", one.variant.note},
                                  {"ready", one.scene != nullptr},
                                  {"scene", QVariant::fromValue(one.scene.get())},
                                  {"items", one.read ? one.read->items : QVariantList()},
                                  {"error", one.read ? one.read->error : QString()}};
-    }
+    look();
+    emit entriesChanged();
+}
+
+// Has the scene and all of them in view, as they are at the frame shown.
+void VariantBoard::look() {
+    LookBox box = lookBounds(m_scene->objects());
+    for (const Shown &one : m_shown)
+        if (one.scene)
+            if (const LookBox own = lookBounds(one.scene->objects()); !own.empty)
+                box.add(own);
     m_center = box.center();
     m_radius = std::max(0.5f, box.radius());
-    emit entriesChanged();
+    emit viewChanged();
 }
 
 QVariantMap VariantBoard::take(int index, const QStringList &keys, const QString &prefer) {

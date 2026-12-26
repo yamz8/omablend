@@ -327,6 +327,8 @@ private slots:
         QCOMPARE(board.center().x(), 20.0f);
         window.setCurrentFrame(11);
         QCOMPARE(red->objects()[0].position, QVector3D(10, 0, 0));
+        // The view goes along, or they would be out of it.
+        QCOMPARE(board.center().x(), 10.0f);
         board.close();
     }
 

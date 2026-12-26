@@ -389,6 +389,13 @@ void TextureTests::missingAndMalformedImagesDontStopTheScene() {
     // Saved again, the names are kept, so the scene heals when the files come.
     QVERIFY(backend.save());
     QVERIFY(read(path).contains("gone.png"));
+    // An edit that has one wear such a picture says so.
+    QJsonArray results;
+    QString error;
+    int failedAt = -1;
+    QVERIFY(applyOps(backend, {QJsonObject{{"op", "set"}, {"object", "Box"}, {"texture", QJsonObject{{"image", "lost.png"}}}}}, &results, &error, &failedAt));
+    QCOMPARE(results[0].toObject().value("trouble").toArray().size(), 1);
+    QVERIFY(results[0].toObject().value("trouble").toArray()[0].toString().contains("lost.png is missing"));
 }
 
 void TextureTests::oversizedImagesAreRefused() {

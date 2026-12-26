@@ -94,6 +94,9 @@ PolyMesh baked(PolyMesh mesh, const Place &place);
 
 // A linear colour as the scene's sRGB.
 QColor colorOf(const Vector &linear, double alpha = 1);
+// Whether a glow is so many times the colour, as an object glows here: with
+// one picture for both, it then needs none for the glow.
+bool isGlowOf(const Vector &glow, const Vector &color);
 // Gives a surface the glow of a file, a linear colour that may be brighter
 // than 1, and the colour that goes with it.
 void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);

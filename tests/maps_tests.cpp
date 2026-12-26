@@ -414,6 +414,29 @@ private slots:
         QCOMPARE(opacity.at({0.8f, 0.5f}), 1.0f);
     }
 
+    // One picture for the colour and the glow: the glow has the picture's own
+    // colours, not those of the colour it is tinted with.
+    void aGlowThatIsTheColoursPictureStays_data() { everyFormatTakesThemAndBringsThemBack_data(); }
+    void aGlowThatIsTheColoursPictureStays() {
+        QFETCH(QString, format);
+        for (const char *color : {"#00ff00", "#000000", "#ffffff"}) {
+            Backend backend;
+            make(&backend, "'image': 'red.png', 'emission': 'red.png'", {}, QString("'emission': 0.5, 'color': '%1'").arg(color));
+            const QString folder = path("same-" + format + QString(color).mid(1));
+            QVERIFY(QDir().mkpath(folder));
+            const QString scene = folder + "/scene.omablend", file = folder + "/model." + format;
+            QVERIFY(backend.saveAs(scene));
+            QVERIFY(run({"export", scene, file}) && run({"import", file, folder + "/back.omablend"}));
+            Backend back;
+            QVERIFY(back.open(folder + "/back.omablend"));
+            const SceneObject &object = back.objects().first();
+            QVERIFY(std::abs(object.material.emission - 0.5f) < 1e-3f);
+            // Of white they are the same with it and without.
+            QCOMPARE(object.material.texture.emission.isEmpty(), QString(color) == "#ffffff");
+            QCOMPARE(object.color.name(), QString(color));
+        }
+    }
+
     // glTF's packed picture: occlusion in red, roughness in green, metal in blue,
     // as large as the largest of them.
     void glTFHasThemInOne() {

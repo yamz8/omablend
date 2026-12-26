@@ -24,12 +24,14 @@ bool editAndSave(Backend &backend, EditJob &job, const QJsonArray &ops, QJsonObj
     if (job.inWindow && job.inPlace) {
         // Long enough for the person to finish a drag or answer a dialog,
         // and said on stderr, so whoever waits knows what for.
-        constexpr int wait = 30000;
+        const int wait = job.waitMilliseconds;
         const LiveAnswer answer = askWindow(job.path, {{"do", "edit"}, {"ops", ops}}, wait, [&] {
             fprintf(stderr, "%s\n", qPrintable(QString("Waiting up to %1 seconds: the person's window is %2.").arg(wait / 1000).arg(busyText(windowBusyWith(job.path)))));
-        });
+        }, 2000, job.givenUp);
         if (answer.status == LiveAnswer::NoAnswer) {
             const QString with = windowBusyWith(job.path);
+            if (!with.isEmpty() && job.givenUp && job.givenUp())
+                return failWith("Stopped while waiting for the person's window.");
             QJsonObject more{{"file", file}};
             if (!with.isEmpty())
                 more.insert("busyWith", with);
