@@ -66,6 +66,9 @@ struct TakeOptions {
 // *result has "changes" (diffShort()), "conflicts" [{"id", "name", "field"}]
 // and, when refused, "error". A rule that must hold is never broken by it.
 bool takeVariant(const OpenVariant &variant, Backend *scene, const TakeOptions &options, QJsonObject *result);
+// Puts in *result what else a merge has to say: "ungrounded" [{"id", "name"}], of which
+// it is no longer known what they did before `ground`, and "said", that in words.
+void tellUngrounded(const MergeResult &merged, QJsonObject *result);
 // The same into the scene of a window, as one step there, saved when nothing
 // in it was unsaved: *result then has "saved" too.
 bool takeInWindow(const OpenVariant &variant, Backend *window, const TakeOptions &options, QJsonObject *result);

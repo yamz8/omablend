@@ -77,6 +77,8 @@
         <file alias="ShutterEffect.qml">ShutterEffect.qml</file>
         <file alias="shutteradd.frag">shutteradd.frag</file>
         <file alias="shutterkeep.frag">shutterkeep.frag</file>
+        <file alias="CurveEditor.qml">CurveEditor.qml</file>
+        <file alias="MarkButton.qml">MarkButton.qml</file>
         <file alias="RetimeDialog.qml">RetimeDialog.qml</file>
         <file alias="RecipeBoard.qml">RecipeBoard.qml</file>
         <file alias="RecipeNodeSheet.qml">RecipeNodeSheet.qml</file>

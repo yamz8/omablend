@@ -588,6 +588,10 @@
   "Draws back first, then overshoots": "Draws back first, then overshoots",
   "Swings past and back": "Swings past and back",
   "A curve of its own: %1": "A curve of its own: %1",
+  "Shape the curve": "Shape the curve",
+  "The keys go on in different ways": "The keys go on in different ways",
+  "First handle: %1 of the time, %2 of the way": "First handle: %1 of the time, %2 of the way",
+  "Second handle: %1 of the time, %2 of the way": "Second handle: %1 of the time, %2 of the way",
   "Retime": "Retime",
   "Later or earlier": "Later or earlier",
   "Slower or faster": "Slower or faster",
@@ -605,6 +609,10 @@
   "%n keys moved; the last frame is %1": {
     "one": "%n key moved; the last frame is %1",
     "other": "%n keys moved; the last frame is %1"
+  },
+  "%n objects can't be taken off the ground again": {
+    "one": "%n object can't be taken off the ground again",
+    "other": "%n objects can't be taken off the ground again"
   },
   "The last frame has to be after the first": "The last frame has to be after the first",
   "%1 has a key in the way at frame %2": "%1 has a key in the way at frame %2",

@@ -35,25 +35,6 @@ int rowWithKey(const QVector<SceneObject> &objects, const QString &key) {
     return -1;
 }
 
-// The rows whose shape may change with the frame, by bones, shapes or what
-// cuts them.
-QVector<bool> reshaped(const QVector<SceneObject> &objects, const QVector<bool> &animated) {
-    QVector<bool> rows = bentRows(objects, animated);
-    if (!hasCuts(objects))
-        return rows;
-    for (bool more = true; more;) {
-        more = false;
-        for (int row = 0; row < objects.size(); ++row) {
-            if (rows[row])
-                continue;
-            for (const QString &key : cutBy(objects[row]))
-                if (const int other = rowWithKey(objects, key); other >= 0 && (animated[other] || rows[other]))
-                    rows[row] = more = true;
-        }
-    }
-    return rows;
-}
-
 bool sizeChanges(const QVector<SceneObject> &objects, const QVector<int> &parents, int row) {
     for (int steps = 0; row >= 0 && steps <= objects.size(); row = parents[row], ++steps)
         if (trackFor(objects[row].tracks, Channel::Scale) || objects[row].rig.drivesChannel(Channel::Scale))
@@ -272,7 +253,7 @@ std::shared_ptr<Kept> made(const QVector<SceneObject> &stored, int row, const Pa
             things << other;
         setup.over.push_back(int(things.indexOf(other)));
     }
-    const QVector<bool> animated = animatedRows(stored), bent = reshaped(stored, animated);
+    const QVector<bool> animated = animatedRows(stored), bent = reshapedRows(stored, animated);
     const QVector<int> parents = parentRows(stored);
     for (const int one : std::as_const(things))
         setup.moves = setup.moves || animated[one] || bent[one];
@@ -394,7 +375,7 @@ std::shared_ptr<Kept> keptFor(const QVector<SceneObject> &stored, int row, const
         for (const int other : std::as_const(things))
             moves = moves || animated[other] || bent[other];
         if (!moves && hasCuts(stored)) {
-            const QVector<bool> cut = reshaped(stored, animated);
+            const QVector<bool> cut = reshapedRows(stored, animated);
             for (const int other : std::as_const(things))
                 moves = moves || cut[other];
         }
