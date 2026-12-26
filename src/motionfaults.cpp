@@ -707,6 +707,7 @@ private:
             const Body &own = m_seen.bodies[size_t(body)];
             const bool foot = own.skinned || followsBone(own.row);
             const int bone = boneOf(body, part);
+            const bool steps = !foot && stepping(own, stood);
             qsizetype at = 0;
             const QVector<std::pair<int, const Slip *>> &its = slips[key];
             Fault fault;
@@ -718,12 +719,13 @@ private:
                 // Nothing slides over the one thing while it stands still on another.
                 here.removeIf([&](const std::pair<int, const Slip *> &step) { return step.second->length > 1.01f * least[{body, part, step.first}] + 1e-6f; });
                 if (foot) {
-                    // It comes and goes at some speed: that is the end of a step, not a slide.
-                    const float still = 0.002f * own.size;
-                    const auto comes = [&](const Slip &slip) { return slip.length > still; };
-                    for (int step = 0; step < 2 && !here.isEmpty() && one.from > m_seen.first && comes(*here.first().second); ++step)
+                    // It comes and goes at some speed: that is the end of a step, not a
+                    // slide. Two frames at either end are taken for that, so a foot
+                    // that slides right up to where it leaves is told of by a little less.
+                    const auto swings = [&](const std::pair<int, const Slip *> &step) { return step.second->length > 0.002f * own.size; };
+                    for (int step = 0; step < 2 && !here.isEmpty() && one.from > m_seen.first && swings(here.first()); ++step)
                         here.removeFirst();
-                    for (int step = 0; step < 2 && !here.isEmpty() && one.to < m_seen.last && comes(*here.last().second); ++step)
+                    for (int step = 0; step < 2 && !here.isEmpty() && one.to < m_seen.last && swings(here.last()); ++step)
                         here.removeLast();
                 }
                 for (const auto &[frame, slip] : here) {
@@ -747,7 +749,7 @@ private:
                 // brushes the ground as it goes by.
                 if (foot && own.skinned && !standsOn(body, bone, one))
                     continue;
-                if (!foot && !(stepping(own, stood) && !recorded(m_stored[own.row])))
+                if (!foot && !steps && !own.waits)
                     continue;
                 if (one.slid < 0.012 * double(own.size) || one.to - one.from < 2 * gap)
                     continue;
@@ -765,7 +767,7 @@ private:
                 entry.insert("bone", ref(bone));
             if (rolls)
                 entry.insert("rolls", true);
-            if (recorded(m_stored[own.row]))
+            if (recorded(m_stored[own.row]) && !steps)
                 entry.insert("recorded", true);
             touching << entry;
             if (fault.spans.isEmpty() || rolls)
@@ -780,8 +782,19 @@ private:
             fault.mend = target >= 0 ? QString("it goes where %1 goes: give that the same place at both ends of the stand").arg(m_stored[target].name)
                 : bone >= 0 ? QString("a reach to a target that stands still keeps it there")
                             : QString("key it so that it keeps its place there");
+            if (own.waits) {
+                fault.code = "left";
+                fault.text = QString("stays where it is while that moves on under it, by %1").arg(num(clean(fault.amount)));
+                fault.mend = QString("with %1 as its parent it goes along").arg(m_stored[fault.with].name);
+            }
             slides[{body, on}] << fault;
         }
+        std::vector<QJsonValue> order(touching.cbegin(), touching.cend());
+        const auto place = [](const QJsonValue &one) { return std::tuple(one["object"]["index"].toInt(), one["bone"]["index"].toInt(-1), one["on"]["index"].toInt(-1)); };
+        std::stable_sort(order.begin(), order.end(), [&](const QJsonValue &a, const QJsonValue &b) { return place(a) < place(b); });
+        touching = QJsonArray();
+        for (const QJsonValue &one : order)
+            touching << one;
         // A sole and the toes that go on from it slide as one.
         for (auto &[key, list] : slides) {
             std::stable_sort(list.begin(), list.end(), [](const Fault &a, const Fault &b) { return a.amount > b.amount; });
@@ -998,8 +1011,13 @@ private:
             for (const auto &[frame, one] : std::as_const(pair.all))
                 extend(&all, frame, frame, m_seen.stride);
             for (const auto &[from, to] : std::as_const(all)) {
-                if (comesOut(a, boxOf(b), from, to) || comesOut(b, boxOf(a), from, to)) {
-                    const int body = comesOut(a, boxOf(b), from, to) ? a : b;
+                // The ground is wide, and stands still.
+                const auto outOf = [&](int body, int ground) {
+                    const Body &wide = m_seen.bodies[size_t(ground)];
+                    return !wide.moves && std::max(wide.still.size().x(), wide.still.size().z()) > 2 * m_seen.bodies[size_t(body)].size && comesOut(body, boxOf(ground), from, to);
+                };
+                if (outOf(a, b) || outOf(b, a)) {
+                    const int body = outOf(a, b) ? a : b;
                     if (!emerged.contains(body))
                         emerging << QJsonObject{{"object", ref(m_seen.bodies[size_t(body)].row)}, {"from", ref(m_seen.bodies[size_t(body == a ? b : a)].row)}, {"frames", QJsonArray{from, to}}};
                     emerged << body;
@@ -1025,9 +1043,10 @@ private:
                 already << QJsonObject{{"a", ref(m_seen.bodies[size_t(pair.first)].row)}, {"b", ref(m_seen.bodies[size_t(pair.second)].row)}};
         QSet<int> intoFloor;
         for (const auto &[key, pair] : pairs) {
-            // The one that moves, or else the smaller, is what goes into the other.
+            // What hangs from the other, or moves, or else the smaller, is what goes into the other.
             const Body &a = m_seen.bodies[size_t(key.first)], &b = m_seen.bodies[size_t(key.second)];
-            const bool swap = a.moves != b.moves ? b.moves : b.size < a.size;
+            const bool hangs = hangsFrom(m_parents, a.row, b.row), carries = hangsFrom(m_parents, b.row, a.row);
+            const bool swap = hangs || carries ? carries : a.moves != b.moves ? b.moves : b.size < a.size;
             const Body &one = swap ? b : a, &other = swap ? a : b;
             const float base = made[key];
             Fault fault;
@@ -1173,7 +1192,7 @@ private:
             for (const auto &[family, gap] : least)
                 gaps[family] << std::pair(frame.frame, gap);
         }
-        const int enough = std::max(5, m_timing.fps / 4);
+        const int enough = std::max(6, m_timing.fps / 3);
         for (const auto &[family, list] : gaps) {
             const float size = m_familySize[family];
             Fault fault;
@@ -1184,7 +1203,7 @@ private:
                 const float height = list[i].second->gap;
                 const auto keeps = [&](qsizetype k) {
                     const float gap = list[k].second->gap;
-                    return gap > 0 && gap < 0.05f * size && std::abs(gap - height) < std::max(0.25f * height, 0.004f * size);
+                    return gap > 0 && gap < 0.05f * size && std::abs(gap - height) < std::max(0.15f * height, 0.004f * size);
                 };
                 while (j < list.size() && keeps(j) && (j == i || list[j].first - list[j - 1].first <= m_seen.stride))
                     ++j;
@@ -1467,7 +1486,7 @@ QJsonObject motionReport(const QVector<SceneObject> &stored, const Timing &timin
                 kept << one;
         return kept;
     };
-    const Measured seen = measured(stored, options.first, options.last, told);
+    const Measured seen = measured(stored, options.first, options.last, told, options.work);
     Judge judge(stored, timing, options, seen, told);
     judge.judge();
 

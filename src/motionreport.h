@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include "backend.h"
+#include "motionmeasure.h"
 #include "rules.h"
 
 // What an animator would see wrong in an animation, for `omablend describe
@@ -32,6 +33,7 @@ struct MotionOptions {
     QVector<int> only; // The rows told of, all of them when empty.
     // Whether the end is to meet the beginning, whatever it looks like.
     bool loop = false;
+    double work = motion::mostWork;
     Rules rules;
 };
 

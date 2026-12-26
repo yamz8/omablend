@@ -1008,7 +1008,7 @@ bool hangsFrom(const QVector<int> &parents, int row, int above) {
     return false;
 }
 
-Measured measured(const QVector<SceneObject> &stored, int first, int last, const QVector<bool> &told) {
+Measured measured(const QVector<SceneObject> &stored, int first, int last, const QVector<bool> &told, double work) {
     Measured result;
     result.first = first;
     result.last = last;
@@ -1116,6 +1116,39 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
             wide = int(at);
         all.add(box);
     }
+    // What stands still on a thing that moves, and on nothing else, is left behind
+    // by it: it is looked at as if it moved.
+    if (!result.movers.isEmpty()) {
+        Moment begins;
+        begins.puts = with.still;
+        for (size_t at = 0; at < result.bodies.size(); ++at) {
+            Body &own = result.bodies[at];
+            if (own.moves || !told[own.row])
+                continue;
+            const Box &box = with.still[at]->box;
+            const bool near = box.valid() && std::any_of(result.movers.cbegin(), result.movers.cend(), [&](int other) {
+                                  return result.bodies[size_t(other)].moves && describing::boxGap(box, with.still[size_t(other)]->box) <= own.reach;
+                              });
+            if (!near)
+                continue;
+            const std::vector<Held> held = heldBy(with, begins, int(at));
+            // By its underside, and by more than a corner of it: a hub that sails
+            // turn on touches them, and doesn't stand there.
+            Box under;
+            bool low = !held.empty();
+            for (const Held &one : held) {
+                const V &p = with.still[at]->points[one.point];
+                under.add(p);
+                low = low && one.on != theGround && result.bodies[size_t(one.on)].moves && p.y() < box.min.y() + 0.03f * own.size;
+            }
+            own.waits = low && widthOnGround(under) > 0.1f * widthOnGround(box);
+        }
+        for (size_t at = 0; at < result.bodies.size(); ++at)
+            if (result.bodies[at].waits) {
+                with.moverAt[qsizetype(at)] = int(result.movers.size());
+                result.movers << int(at);
+            }
+    }
     with.gaps = double(result.movers.size()) * double(result.bodies.size()) <= 4e5;
     // The widest thing that stands still is the ground, if most of the scene is
     // over it: where that goes below y = 0, there is no other ground there. Nor
@@ -1165,7 +1198,7 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
             cost += costOf(with, momentOf(with, shownScene(stored, frame), frame, nullptr), rested) / tries;
         }
         // Some two minutes of one processor, a quarter of a minute of eight.
-        result.stride = int(std::clamp(std::ceil(cost * frames / 100e9), 1.0, double(std::max(1, frames - 1))));
+        result.stride = int(std::clamp(std::ceil(cost * frames / work), 1.0, double(std::max(1, frames - 1))));
     }
     const int looked = (frames - 1) / result.stride + 1;
     result.frames.resize(size_t(looked));
@@ -1181,7 +1214,7 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
             result.poses[size_t(i)][size_t(frame - first)] = {object.position, object.scale, QQuaternion::fromEulerAngles(object.rotation), object.visible};
         }
     };
-    const auto work = [&] {
+    const auto lookAll = [&] {
         for (int chunk; (chunk = nextChunk++) < chunks;) {
             const int from = chunk * together, to = std::min(looked, from + together);
             Moment now;
@@ -1207,8 +1240,8 @@ Measured measured(const QVector<SceneObject> &stored, int first, int last, const
     };
     std::vector<std::thread> threads;
     for (int i = 1; i < workers; ++i)
-        threads.emplace_back(work);
-    work();
+        threads.emplace_back(lookAll);
+    lookAll();
     for (std::thread &thread : threads)
         thread.join();
     return result;

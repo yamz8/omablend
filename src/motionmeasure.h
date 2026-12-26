@@ -32,6 +32,8 @@ struct Body {
     // Whether it goes anywhere, changes its shape, has bones, or is made anew
     // from frame to frame with other faces.
     bool moves = false, bends = false, skinned = false, remade = false;
+    // It stands still, but on something that moves.
+    bool waits = false;
     // Its longest side when the frames begin, and how near counts as touching.
     float size = 0, tolerance = 0;
     // The same for what it stands on: a smoothed sole may hang a little over
@@ -136,7 +138,10 @@ struct Measured {
 
 // told are the rows that are asked about, every one when empty: what goes on
 // between others isn't measured.
-Measured measured(const QVector<SceneObject> &stored, int first, int last, const QVector<bool> &told);
+// With more than work to do, in nanoseconds of one processor as they are reckoned
+// and not as they are measured, frames are left out between those looked at.
+constexpr double mostWork = 100e9;
+Measured measured(const QVector<SceneObject> &stored, int first, int last, const QVector<bool> &told, double work = mostWork);
 
 // The most frames in one go, and the most places kept, all things together.
 inline constexpr int mostFrames = 2000;

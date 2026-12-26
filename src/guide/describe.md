@@ -78,15 +78,17 @@ range, or of `--frames 1-48`, and says what an animator would see wrong, the
 worst first, then what stands on what and what moves. Run it after animating,
 mend what it says, and run it again:
 
-    1. slides  Foot.L [4] of Walker [0] on Floor [10], in 1-14: slides 0.094 while it stands there (by 0 0 0.094), most at 9, at 0.18 0.0073 0.523
+    1. slides  Foot.L [4] of Walker [0] on Floor [10], in 1-14: slides 0.074 while it stands there (by 0 0 0.074), most at 11, at 0.18 0.0036 0.589
          it goes where Step.L goes: give that the same place at both ends of the stand
 
 In it are the bone, the frames, how much in scene units, the frame where it is
 worst, the place there, and often what would mend it. The kinds:
 
 - `slides`: a foot, or a leg made of solid parts, goes over what it stands on
-  while it stands. On something that moves, it is to go along with that. A wheel
+  while it stands, the first and last two frames left out, as it then lands or
+  leaves. On something that moves, it is to go along with that. A wheel
   that turns too much or too little for its way slides as well; rolling doesn't.
+  So does what stands still while the thing it stands on moves on under it.
 - `jumps`: a place, a turn or a size is another from one frame to the next, or
   is off for one frame and back. A jump made by a key with the ease `constant`,
   and what is shown or hidden, is a cut and no fault; cuts are listed at the end.
@@ -96,7 +98,7 @@ worst, the place there, and often what would mend it. The kinds:
 - `into`: two things are in each other by more than where the range begins, or
   one is below the floor, or two parts of one body are in each other. How far to
   move which is a way to part them at that frame; look at the frames round it.
-- `hovers`: for a quarter of a second or more it keeps the same small height
+- `hovers`: for a third of a second or more it keeps the same small height
   over what it should stand on. What falls or flies is no fault.
 - `bends`: a joint loses near half its volume or more, or skin is stretched to
   over 2.5 times its length.
