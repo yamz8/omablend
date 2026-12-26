@@ -478,13 +478,14 @@ private slots:
             const QImage halo = drawn("q-halo", texture, "'emission': 4, 'color': '#ffffff'"), none = drawn("q-none", texture, "'emission': 0, 'color': '#ffffff'");
             const float beside = mean(halo, 0.45, 0.4, 0.48, 0.6)[1] - mean(none, 0.45, 0.4, 0.48, 0.6)[1], far = mean(halo, 0.03, 0.4, 0.06, 0.6)[1] - mean(none, 0.03, 0.4, 0.06, 0.6)[1];
             QVERIFY2(beside > 0.05 && beside > 5 * std::abs(far), qPrintable(QString("%1 %2 %3").arg(texture).arg(beside).arg(far)));
-            // And the same in a traced render that is asked for one.
+            // And the same in a traced render that is asked for one: over black, as
+            // the two light a surface unlike, and a halo shows less on a bright one.
             if (!PathTrace::available())
                 continue;
-            const QStringList traced{"--traced", "--samples", "64"};
-            const QImage theirs = drawn("t-halo", texture, "'emission': 4, 'color': '#ffffff'", traced);
-            const float over = mean(theirs, 0.45, 0.4, 0.48, 0.6)[1] - mean(drawn("t-none", texture, "'emission': 0, 'color': '#ffffff'", traced), 0.45, 0.4, 0.48, 0.6)[1];
-            QVERIFY2(std::abs(over - beside) < 0.3f * beside, qPrintable(QString("%1 traced %2 drawn %3").arg(texture).arg(over).arg(beside)));
+            const QString dark = QString("'emission': 4, 'color': '%1'").arg(texture.contains("image") ? "#ffffff" : "#000000");
+            const float quick = mean(drawn("q-dark", texture, dark), 0.45, 0.4, 0.48, 0.6)[1],
+                        traced = mean(drawn("t-dark", texture, dark, {"--traced", "--samples", "64"}), 0.45, 0.4, 0.48, 0.6)[1];
+            QVERIFY2(quick > 0.05f && std::abs(traced - quick) < 0.3f * quick, qPrintable(QString("%1 traced %2 drawn %3").arg(texture).arg(traced).arg(quick)));
         }
         const QImage lamp = drawn("q-lamp", "'normal': 'missing.png'", "'emission': 4, 'color': '#ffffff', 'scale': [1, 1, 1]");
         QVERIFY(mean(lamp, 0.2, 0.45, 0.23, 0.55)[1] > mean(lamp, 0.01, 0.01, 0.04, 0.04)[1] + 0.05);
