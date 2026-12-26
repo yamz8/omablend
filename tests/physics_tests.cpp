@@ -651,6 +651,25 @@ private slots:
         }
     }
 
+    // Done one after the other, the second took the first one's motion from the mesh they share.
+    void aLinkedClothLeavesTheOtherItsMotion() {
+        Backend backend;
+        apply(backend, R"([{'op': 'add', 'kind': 'plane', 'name': 'One', 'position': [0, 2, 0]},
+            {'op': 'duplicate', 'object': 'One', 'name': 'Two', 'linked': true, 'offset': [5, 0, 0]},
+            {'op': 'duplicate', 'object': 'One', 'name': 'Still', 'linked': true, 'offset': [9, 0, 0]},
+            {'op': 'cloth', 'object': 'One', 'from': 1, 'to': 8, 'detail': 8}])");
+        const SceneObject before = named(backend.storedObjects(), "One");
+        QCOMPARE(before.mesh.shapes.size(), 7);
+        const QJsonArray results = apply(backend, "[{'op': 'cloth', 'object': 'Two', 'from': 1, 'to': 5, 'detail': 8, 'wind': [0, 0, 9]}]");
+        const SceneObject after = named(backend.storedObjects(), "One");
+        QVERIFY(after.mesh == before.mesh && after.tracks == before.tracks);
+        QCOMPARE(named(backend.storedObjects(), "Two").mesh.shapes.size(), 4);
+        QVERIFY(QString::fromUtf8(QJsonDocument(results).toJson()).contains("goes on moving as cloth"));
+        // One that only lies there with the same mesh is no reason to part them.
+        apply(backend, "[{'op': 'cloth', 'object': 'One', 'from': 1, 'to': 6, 'detail': 8}]");
+        QCOMPARE(named(backend.storedObjects(), "One").meshId, named(backend.storedObjects(), "Still").meshId);
+    }
+
     void drapeForgetsWhatClothDid() {
         Backend backend;
         apply(backend, R"([{'op': 'add', 'kind': 'cube', 'name': 'Table', 'position': [0, 0.5, 0]},
