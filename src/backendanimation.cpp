@@ -530,7 +530,7 @@ bool Backend::setKeyAt(int id, const QString &channel, int frame, const QVector3
     const int row = rowOf(id);
     Keyed named;
     Ease how = Ease::Smooth;
-    const bool own = !ease.isUndefined() && ease != QJsonValue(QString());
+    const bool own = !ease.isUndefined() && !ease.isNull() && ease != QJsonValue(QString());
     if (row < 0 || !fittingChannel(m_objects[row], channel, &named) || (own && !easeFromJson(ease, &how)))
         return false;
     if (!own)
