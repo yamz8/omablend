@@ -74,7 +74,9 @@ QImage sheet(const ViewMatch &match, const Picture &picture) {
     font.setPixelSize(13);
     painter.setFont(font);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    label(painter, {0, 0, shown.width(), caption},
+    // Below the picture, so that a place on the sheet is that place in the
+    // picture, for whoever reads where to put a pin.
+    label(painter, {0, shown.height(), shown.width(), caption},
           QString("%1 from %2 · the scene's edges: green lie on the picture's, orange are off, with a red line to where the picture has them, pink aren't found; dotted: shadows")
               .arg(match.picture, match.camera));
 
@@ -86,10 +88,9 @@ QImage sheet(const ViewMatch &match, const Picture &picture) {
         dimmed.drawImage(0, 0, picture.image.convertToFormat(QImage::Format_ARGB32));
     }
     QImage grey = quiet.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGB32);
-    painter.drawImage(QRect(QPoint(0, caption), shown), grey);
-    painter.fillRect(QRect(QPoint(0, caption), shown), QColor(0, 0, 0, 90));
+    painter.drawImage(QRect(QPoint(0, 0), shown), grey);
+    painter.fillRect(QRect(QPoint(0, 0), shown), QColor(0, 0, 0, 90));
     painter.save();
-    painter.translate(0, caption);
     drawEdges(painter, match, QRectF(QPointF(0, 0), QSizeF(size)), zoom, -1);
     painter.restore();
 

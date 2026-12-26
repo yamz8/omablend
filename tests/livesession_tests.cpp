@@ -17,6 +17,7 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <cmath>
 #include <future>
 #include <memory>
 #include <vector>
@@ -24,6 +25,8 @@
 #include "animationrender.h"
 #include "backend.h"
 #include "livesession.h"
+#include "matchscene.h"
+#include "pathtrace.h"
 #include "sceneops.h"
 #include "recovery.h"
 #include "sceneimage.h"
@@ -913,6 +916,34 @@ private slots:
         QCOMPARE(QFileInfo(sceneRuntimeFolder()).permissions() & (QFile::ReadGroup | QFile::ReadOther | QFile::ExeOther), QFile::Permissions());
         if (runtime)
             QVERIFY(QDir(sceneRuntimeFolder()).removeRecursively());
+    }
+
+    // match --fit changes the scene a window has open there, as one step.
+    void aFitIsAStepInTheWindow() {
+        if (!Match::Scene::available())
+            QSKIP("built without Embree");
+        const QString file = path("fit.omablend"), photo = path("fit.png");
+        Backend scene;
+        QJsonArray results;
+        QString error;
+        int failedAt = -1;
+        const auto apply = [&](const char *ops) { return applyOps(scene, QJsonDocument::fromJson(json(ops)).array(), &results, &error, &failedAt); };
+        QVERIFY(apply("[{'op': 'add', 'kind': 'cube', 'name': 'Block', 'color': '#884422'},"
+                      "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [1, 2, 5], 'lookAt': [0, 0, 0], 'fov': 35}]"));
+        PathTrace::Settings settings;
+        settings.size = {240, 180}, settings.samples = 8, settings.transparent = true;
+        QVERIFY(PathTrace::render(scene.objects(), scene.objects()[1], scene.environment(), settings).image.save(photo));
+        QVERIFY(apply("[{'op': 'set', 'object': 'Block', 'position': [0.2, 0, 0]}]"));
+        QVERIFY(scene.saveAs(file));
+
+        Open open(file);
+        QVERIFY(open.ready);
+        Run fit({"match", file, photo, "--fit", "-", "--json"}, json("[{'op': 'set', 'object': 'Block', 'position': {'fit': [0.4, 0.4, 0]}}]"));
+        QVERIFY2(fit.finish() == 0, fit.err.constData());
+        QVERIFY(fit.json().value("inWindow").toBool() && fit.json().value("written").toBool());
+        QVERIFY(std::abs(open.backend.storedObjects()[0].position.x()) < 0.01f);
+        open.backend.undo();
+        QCOMPARE(open.backend.storedObjects()[0].position.x(), 0.2f);
     }
 };
 

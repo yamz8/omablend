@@ -153,7 +153,8 @@ If a drawing fails for want of a display, set `DISPLAY`.
 - `render`: sequences, videos, ray tracing, what is at a pixel
 - `describe`: every line it prints, large scenes, accepting what is meant
 - `look`: its views and labels
-- `match`: a scene after a photograph or drawings: what is off, and by how much
+- `match`: a scene after a photograph or drawings: what is off, and finding the
+  camera, the light, places and sizes by itself
 - `diff`: what changed between two versions
 - `variants`: trying ideas on copies, and taking what is good
 - `person`: working on a scene that is open in the window

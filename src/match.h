@@ -106,8 +106,11 @@ struct ViewMatch {
     double on = 0, onByChance = 0;
 };
 
-// The share of an object's edges to find before it is said to be found.
-constexpr double wellFound = 0.6;
+// Whether so much of an object is found, beside what chance finds, that it is
+// said to fit. A thing hardly brighter than what is behind it stays below that
+// in its right place too; but so does a wrong one before bricks, and the two
+// can't be told apart.
+inline bool isWellFound(double found, double byChance) { return found - byChance >= 0.6 * (1 - byChance); }
 constexpr double onPixels = 1.5; // How far off still counts as on.
 // Whether so many found are more than chance has it.
 bool isFound(double found, double byChance);

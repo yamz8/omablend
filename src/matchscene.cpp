@@ -500,18 +500,28 @@ Scene::Seen Scene::look(const View &view, int number, int coarse, int each, bool
         found.insert(found.end(), list.begin(), list.end());
 
     // As many as asked for of each object, one from each square of a net just
-    // so wide, which spreads them however the edges run.
-    QHash<QPair<int, bool>, int> lengths;
-    const auto groupOf = [](const Found &one) { return qMakePair(one.owner, one.step.kind == Edge::Shadow); };
+    // so wide, which spreads them however the edges run. At least half of them
+    // are for its outline: a shelf full of books would drown its own otherwise.
+    enum Sort { Outer, Inner, Dark };
+    const auto groupOf = [](const Found &one) {
+        return qMakePair(one.owner, one.step.kind == Edge::Shadow ? Dark : one.step.kind == Edge::Outline ? Outer : Inner);
+    };
+    QHash<QPair<int, Sort>, int> lengths;
     for (const Found &one : found)
         ++lengths[groupOf(one)];
-    QSet<QPair<QPair<int, bool>, QPair<int, int>>> taken;
+    const auto share = [&](const QPair<int, Sort> &group) {
+        if (group.second == Dark)
+            return each;
+        const int outer = lengths.value({group.first, Outer}), inner = lengths.value({group.first, Inner});
+        const int forOuter = std::min(outer, std::max(each / 2, int(qint64(each) * outer / std::max(outer + inner, 1))));
+        return group.second == Outer ? forOuter : each - forOuter;
+    };
+    QSet<QPair<QPair<int, Sort>, QPair<int, int>>> taken;
     std::vector<Found> kept;
     for (const Found &one : found) {
         const auto group = groupOf(one);
-        const int net = std::max(1, int(std::ceil(lengths.value(group) / double(std::max(each, 1)))));
-        const int kind = one.step.kind == Edge::Outline ? 0 : 1;
-        const auto square = qMakePair(group, qMakePair((one.x / net) * 2 + kind, one.y / net));
+        const int net = std::max(1, int(std::ceil(lengths.value(group) / double(std::max(share(group), 1)))));
+        const auto square = qMakePair(group, qMakePair(one.x / net, one.y / net));
         if (net > 1 && taken.contains(square))
             continue;
         taken.insert(square);

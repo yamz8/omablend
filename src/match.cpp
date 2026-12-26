@@ -372,7 +372,7 @@ void place(const Picture &picture, const QVector<Edge> &edges, const QVector<int
         match->laid.middleX = stays.middleX, match->laid.middleY = stays.middleY;
         match->laid.knowsRight = stays.knowsRight, match->laid.knowsDown = stays.knowsDown, match->laid.knowsLarger = stays.knowsLarger, match->laid.knowsTurned = stays.knowsTurned;
     }
-    match->verdict = match->off > near || still < 0.75 * bestFound ? ObjectMatch::Off : match->found < wellFound ? ObjectMatch::Doubtful : ObjectMatch::Fits;
+    match->verdict = match->off > near || still < 0.75 * bestFound ? ObjectMatch::Off : !isWellFound(match->found, match->byChance) ? ObjectMatch::Doubtful : ObjectMatch::Fits;
 }
 
 ViewMatch compare(const Scene &scene, const View &view, const Picture &picture, const QVector<Named> &objects) {
@@ -633,7 +633,7 @@ QStringList toText(const ViewMatch &match, bool all) {
                 line += QString("may fit, %1 px off where it is found").arg(object->off, 0, 'f', 1);
             else
                 line += text.isEmpty() ? QString("in place, but %1 px off in its form").arg(object->off, 0, 'f', 1) : "to lie on it: " + text;
-            line += QString(object->found < wellFound ? "; only %1 of its edges found" : "; %1 of its edges found").arg(percent(object->found));
+            line += QString(!isWellFound(object->found, object->byChance) ? "; only %1 of its edges found" : "; %1 of its edges found").arg(percent(object->found));
             if (object->verdict == ObjectMatch::Off && !text.isEmpty() && object->left > near)
                 line += QString("; its form still %1 px off then").arg(object->left, 0, 'f', 1);
             if (const QString missing = unsaid(object->laid); !missing.isEmpty())

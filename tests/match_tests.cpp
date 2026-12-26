@@ -1,6 +1,6 @@
-// How a scene lies on a picture: scenes are made and
-// traced as the "photograph", then put out of place, and what match says
-// is held against what was done to them. See match.h.
+// How a scene lies on a picture, and fitting it to one: scenes are made and
+// traced as the "photograph", then put out of place, and what match says and
+// finds is held against what was done to them. See match.h and matchfit.h.
 
 #include <QDir>
 #include <QFile>
@@ -11,9 +11,11 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
+#include <map>
 
 #include "backend.h"
 #include "match.h"
+#include "matchfit.h"
 #include "matchview.h"
 #include "pathtrace.h"
 #include "sceneops.h"
@@ -61,6 +63,19 @@ QImage traced(const Backend &backend, const QSize &size = {640, 480}, bool trans
             camera = object;
     return PathTrace::render(backend.objects(), camera, backend.environment(), settings).image;
 }
+// Grain, the same each time.
+QImage grainy(QImage picture, int most) {
+    picture = picture.convertToFormat(QImage::Format_RGB888);
+    quint32 chance = 7;
+    const auto next = [&] { return chance = chance * 1664525 + 1013904223, double(chance >> 8) / double(1 << 24); };
+    for (int y = 0; y < picture.height(); ++y) {
+        uchar *line = picture.scanLine(y);
+        for (int i = 0; i < picture.width() * 3; ++i)
+            line[i] = uchar(std::clamp(line[i] + int(std::lround((next() + next() - 1) * most)), 0, 255));
+    }
+    return picture;
+}
+
 Match::Sight sightOf(const QImage &picture, const QString &from = {}) {
     Match::Sight sight;
     sight.file = "photo.png", sight.from = from;
@@ -91,7 +106,32 @@ Match::ObjectMatch of(const Match::ViewMatch &match, const QString &name) {
 }
 QByteArray told(const Match::ViewMatch &match) { return Match::toText(match, true).join('\n').toUtf8(); }
 
+struct Outcome {
+    bool ok = false;
+    QString error;
+    int failedAt = -1;
+    Match::Fitted fitted;
+    std::map<QString, Match::FittedNumber> numbers;
+    double now(const QString &name) const { return numbers.count(name) ? numbers.at(name).now : NAN; }
+    Match::FittedNumber::State state(const QString &name) const { return numbers.at(name).state; }
+    QByteArray text() const { return ok ? Match::toText(fitted).join('\n').toUtf8() : error.toUtf8(); }
+};
+Outcome fitted(const Backend &backend, const QByteArray &ops, std::vector<Match::Sight> sights) {
+    Outcome outcome;
+    outcome.ok = Match::fit(backend, 0, list(ops), sights, &outcome.fitted, &outcome.error, &outcome.failedAt);
+    for (const Match::FittedNumber &number : std::as_const(outcome.fitted.numbers))
+        outcome.numbers[number.name] = number;
+    return outcome;
+}
+Outcome fitted(const Backend &backend, const QByteArray &ops, const QImage &picture) {
+    std::vector<Match::Sight> sights;
+    sights.push_back(sightOf(picture));
+    return fitted(backend, ops, std::move(sights));
+}
 } // namespace
+
+#define NEAR(outcome, name, value, within) \
+    QVERIFY2(std::abs((outcome).now(name) - (value)) <= (within), (QByteArray(name) + " should be " + QByteArray::number(value) + "\n" + (outcome).text()).constData())
 
 class MatchTests : public QObject {
     Q_OBJECT
@@ -165,6 +205,193 @@ private slots:
         QCOMPARE(of(match, "Aside").verdict, Match::ObjectMatch::Outside);
     }
 
+    // A case full of books is still known by its own outline.
+    void muchInsideLeavesTheOutlineItsSay() {
+        Backend scene;
+        QVERIFY(apply(scene, "[{'op': 'add', 'kind': 'cube', 'name': 'Case'},"
+                             "{'op': 'modifier', 'object': 'Case', 'type': 'recipe', 'recipe': 'builtin:bookcase', 'inputs': {'width': 1.1, 'height': 1.5}},"
+                             "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.8, 1.4, 3.6], 'lookAt': [0, 0.75, 0], 'fov': 42}]"));
+        const Match::ViewMatch match = compared(scene, m_photo);
+        int outer = 0, all = 0;
+        for (const Match::Edge &edge : match.edges)
+            all += edge.kind != Match::Edge::Shadow, outer += edge.kind == Match::Edge::Outline;
+        QVERIFY2(outer > 60 && outer * 10 > all * 4, qPrintable(QString("%1 of %2").arg(outer).arg(all)));
+    }
+
+    // Camera, sun and things at once, in grain, with a thing in the picture
+    // that the scene hasn't.
+    void aSceneIsLaidOnAPicture_data() {
+        QTest::addColumn<int>("grain");
+        QTest::addColumn<bool>("extra");
+        QTest::newRow("clean") << 0 << false;
+        QTest::newRow("grain and a stranger") << 20 << true;
+    }
+    void aSceneIsLaidOnAPicture() {
+        QFETCH(int, grain);
+        QFETCH(bool, extra);
+        Backend real;
+        real.startFrom(m_table);
+        if (extra)
+            QVERIFY(apply(real, "[{'op': 'add', 'kind': 'cone', 'name': 'Stranger', 'position': [-0.15, 0.31, -0.6], 'scale': [0.35, 0.6, 0.35], 'color': '#dddddd'}]"));
+        const QImage photo = grain || extra ? grainy(traced(real), grain) : m_photo;
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'position': [1.05, 1.6, 2.8], 'rotation': [-22, 19, 0], 'fov': 44},"
+                             "{'op': 'set', 'object': 'Sun', 'rotation': [-58, 25, 0]},"
+                             "{'op': 'set', 'object': 'Box', 'move': [0.07, 0, 0.05], 'rotation': [0, 33, 0]},"
+                             "{'op': 'set', 'object': 'Ball', 'move': [-0.06, 0, 0.04]},"
+                             "{'op': 'set', 'object': 'Tin', 'scale': [0.34, 0.44, 0.34]}]"));
+        const Outcome outcome = fitted(scene, "[{'op': 'set', 'object': 'Camera', 'position': {'fit': 0.5}, 'rotation': {'fit': [10, 10, 0]}, 'fov': {'fit': 10}},"
+                                              "{'op': 'set', 'object': 'Sun', 'rotation': {'fit': [20, 25, 0]}},"
+                                              "{'op': 'set', 'object': 'Box', 'position': {'fit': [0.3, 0, 0.3]}, 'rotation': {'fit': [0, 20, 0]}},"
+                                              "{'op': 'set', 'object': 'Ball', 'position': {'fit': [0.3, 0, 0.3]}},"
+                                              "{'op': 'set', 'object': 'Tin', 'scale': [{'fit': 0.1, 'name': 'wide'}, {'fit': 0.15}, {'as': 'wide'}]}]",
+                                       photo);
+        QVERIFY2(outcome.ok && outcome.fitted.matches && outcome.fitted.better, outcome.text().constData());
+        NEAR(outcome, "Camera.position.x", 0.9, 0.012);
+        NEAR(outcome, "Camera.position.y", 1.5, 0.012);
+        NEAR(outcome, "Camera.position.z", 3.0, 0.03);
+        NEAR(outcome, "Camera.rotation.x", -20, 0.2);
+        NEAR(outcome, "Camera.rotation.y", 16, 0.2);
+        NEAR(outcome, "Camera.fov", 40, 0.4);
+        NEAR(outcome, "Sun.rotation.x", -50, 1.5);
+        NEAR(outcome, "Sun.rotation.y", 35, 1.5);
+        NEAR(outcome, "Box.position.x", -0.6, 0.006);
+        NEAR(outcome, "Box.position.z", 0, 0.01);
+        NEAR(outcome, "Box.rotation.y", 25, 0.8);
+        NEAR(outcome, "Ball.position.x", 0.15, 0.006);
+        NEAR(outcome, "Ball.position.z", 0.35, 0.01);
+        NEAR(outcome, "wide", 0.3, 0.006);
+    }
+
+    // Named by where it is in the picture, a camera from quite elsewhere is
+    // found, though the places are some pixels wrong.
+    void pinsSayWhereToBegin() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'position': [-1.2, 2.4, 3.4], 'rotation': [-32, -20, 0], 'fov': 52}]"));
+        // Where the true camera has four corners of the rug and one of the shelf.
+        const QVector<SceneObject> real = m_table.objects();
+        SceneObject camera;
+        for (const SceneObject &object : real)
+            if (object.isCamera())
+                camera = object;
+        const Match::View view = Match::View::through(PathTrace::Eye::of(camera, real), m_photo.size());
+        QByteArray ops = "[{'op': 'set', 'object': 'Camera', 'position': {'fit': 3}, 'rotation': {'fit': [30, 60, 0]}, 'fov': {'fit': 20}}";
+        const auto pin = [&](const char *name, const QVector3D &middle, const QVector3D &size, const QVector3D &corner, int wrong) {
+            const QVector3D point = middle + size * corner / 2;
+            double x = 0, y = 0;
+            QVERIFY(view.project({point.x(), point.y(), point.z()}, &x, &y));
+            ops += QString(",{'op': 'pin', 'object': '%1', 'point': [%2, %3, %4], 'at': [%5, %6]}").arg(name).arg(corner.x()).arg(corner.y()).arg(corner.z()).arg(int(x) + wrong).arg(int(y) - wrong).toUtf8();
+        };
+        const QVector3D rug(0, 0.005f, 0.1f), rugSize(2.4f, 0.01f, 1.6f);
+        pin("Rug", rug, rugSize, {-1, 1, 1}, 4);
+        pin("Rug", rug, rugSize, {1, 1, -1}, -5);
+        pin("Rug", rug, rugSize, {-1, 1, -1}, 3);
+        pin("Shelf", {0.2f, 1.05f, -1.4f}, {1.3f, 0.06f, 0.3f}, {1, 1, 1}, -3);
+        pin("Shelf", {0.2f, 1.05f, -1.4f}, {1.3f, 0.06f, 0.3f}, {-1, 1, 1}, 5);
+        const Outcome outcome = fitted(scene, ops + "]", m_photo);
+        QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+        NEAR(outcome, "Camera.position.x", 0.9, 0.012);
+        NEAR(outcome, "Camera.position.y", 1.5, 0.012);
+        NEAR(outcome, "Camera.position.z", 3.0, 0.03);
+        NEAR(outcome, "Camera.fov", 40, 0.4);
+        QCOMPARE(outcome.fitted.pins.size(), 5);
+        for (const Match::FittedPin &one : outcome.fitted.pins)
+            QVERIFY2(one.off > 1 && one.off < 12, outcome.text().constData());
+    }
+
+    // What can't be told is said not to be, and what is let go no farther is too.
+    void whatIsNotKnownIsSaid() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Tin', 'move': [0.1, 0, 0]}, {'op': 'add', 'kind': 'cube', 'name': 'Behind', 'position': [0, 1, -4]}]"));
+        const Outcome outcome = fitted(scene, "[{'op': 'set', 'object': 'Tin', 'position': [{'fit': 0.06}, 0.26, -0.1]},"
+                                              "{'op': 'set', 'object': 'Behind', 'position': [{'fit': 0.5}, 1, -4]},"
+                                              "{'op': 'set', 'object': 'Sun', 'strength': {'fit': [0.5, 2]}}]",
+                                       m_photo);
+        QVERIFY2(outcome.ok, outcome.text().constData());
+        QCOMPARE(outcome.state("Tin.position[0]"), Match::FittedNumber::AtBound);
+        NEAR(outcome, "Tin.position[0]", 0.79, 1e-6);
+        QCOMPARE(outcome.state("Behind.position[0]"), Match::FittedNumber::Unsure);
+        QCOMPARE(outcome.state("Sun.strength"), Match::FittedNumber::Unsure);
+        NEAR(outcome, "Behind.position[0]", 0, 1e-6);
+    }
+
+    // A ball against nothing: how far and how large it is come to the same.
+    void whatOnlyGoesTogetherIsSaid() {
+        Backend real;
+        QVERIFY(apply(real, "[{'op': 'add', 'kind': 'sphere', 'name': 'Ball', 'position': [0.2, 0, 0], 'color': '#4477aa'},"
+                            "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 5], 'rotation': [0, 0, 0], 'fov': 40}]"));
+        const QImage photo = traced(real, {320, 240}, true);
+        const Outcome outcome = fitted(real, "[{'op': 'set', 'object': 'Ball', 'position': [{'fit': 0.5, 'from': 0.05}, {'fit': 0.5}, {'fit': 2, 'from': 0.4}], 'scaleBy': {'fit': [0.5, 2]}}]", photo);
+        QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+        QCOMPARE(outcome.state("Ball.position[2]"), Match::FittedNumber::Unsure);
+        QCOMPARE(outcome.state("Ball.scaleBy"), Match::FittedNumber::Unsure);
+        QVERIFY(outcome.numbers.at("Ball.scaleBy").with.contains("Ball.position[2]"));
+        QCOMPARE(outcome.state("Ball.position[1]"), Match::FittedNumber::Found);
+    }
+
+    // A turned form by the points of its profile, from drawings of two sides
+    // that say neither how large they are nor what is in their middle, and a
+    // third taken by a camera.
+    void severalPicturesTellMore() {
+        const QByteArray vase = "{'op': 'lathe', 'name': 'Vase', 'profile': [[0, 0], [%1, 0], [%2, 0.5], [0.12, 0.8], [%3, 1]], 'color': '#777777', 'shading': 'smooth'},"
+                                "{'op': 'add', 'kind': 'cube', 'name': 'Foot', 'position': [0.1, -0.1, 0], 'scale': [%4, 0.2, 0.5], 'color': '#444444'}";
+        const auto with = [&](const char *a, const char *b, const char *c, const char *d) { return QByteArray(vase).replace("%1", a).replace("%2", b).replace("%3", c).replace("%4", d); };
+        Backend real, scene;
+        const QByteArray camera = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0.8, 1.2, 3], 'lookAt': [0, 0.4, 0], 'fov': 40}";
+        QVERIFY(apply(real, "[" + with("0.25", "0.4", "0.2", "0.9") + "," + camera + "]"));
+        QVERIFY(apply(scene, "[" + camera + "]"));
+        // A long lens, for want of a camera with no perspective.
+        const auto drawn = [&](const QByteArray &from) {
+            Backend far;
+            far.startFrom(real);
+            if (!apply(far, "[{'op': 'set', 'object': 'Camera', 'position': " + from + ", 'lookAt': [0.05, 0.42, 0], 'fov': 5}]"))
+                return QImage();
+            return traced(far, {360, 360}, true);
+        };
+        std::vector<Match::Sight> sights;
+        const auto side = [&](const QImage &picture, const QVector3D &from, const char *name) {
+            sights.push_back(sightOf(picture, name));
+            sights.back().file = QByteArray(name) + ".png", sights.back().side = from;
+        };
+        side(drawn("[0.05, 0.42, 60]"), {0, 0, 1}, "front");
+        side(drawn("[60, 0.42, 0]"), {1, 0, 0}, "right");
+        sights.push_back(sightOf(traced(real, {320, 240}, true), "Camera"));
+        const Outcome outcome = fitted(scene, "[" + with("{'fit': [0.1, 0.5], 'name': 'low'}", "{'fit': [0.2, 0.6], 'from': 0.28, 'name': 'belly'}", "{'fit': [0.1, 0.4], 'name': 'lip'}",
+                                                         "{'fit': [0.5, 1.2], 'name': 'foot'}") + "]", std::move(sights));
+        QVERIFY2(outcome.ok && outcome.fitted.matches && outcome.fitted.after.size() == 3, outcome.text().constData());
+        NEAR(outcome, "low", 0.25, 0.01);
+        NEAR(outcome, "belly", 0.4, 0.006);
+        NEAR(outcome, "lip", 0.2, 0.006);
+        NEAR(outcome, "foot", 0.9, 0.012);
+    }
+
+    // Numbers a scene is made from, seen only by what follows them; and an
+    // object with a point in its name.
+    void numbersThatOthersFollowAreFound() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Box', 'name': 'Box.001'}, {'op': 'number', 'object': 'Tin', 'numbers': {'tall': 0.42}},"
+                             "{'op': 'drive', 'object': 'Tin', 'drives': {'scale.y': 'tall', 'position.y': 'tall / 2 + 0.01'}},"
+                             "{'op': 'set', 'object': 'Box.001', 'move': [0.05, 0, 0]}]"));
+        const Outcome outcome = fitted(scene, "[{'op': 'number', 'object': 'Tin', 'numbers': {'tall': {'fit': 0.2}}}, {'op': 'set', 'object': 'Box.001', 'move': [{'fit': 0.2}, 0, 0]}]", m_photo);
+        QVERIFY2(outcome.ok && outcome.fitted.matches, outcome.text().constData());
+        NEAR(outcome, "Tin.numbers.tall", 0.5, 0.004);
+        NEAR(outcome, "Box.001.move[0]", -0.05, 0.004);
+    }
+
+    void theSameComesOutEachTime() {
+        Backend scene;
+        scene.startFrom(m_table);
+        QVERIFY(apply(scene, "[{'op': 'set', 'object': 'Camera', 'move': [0.1, 0.05, 0]}, {'op': 'set', 'object': 'Ball', 'move': [0.05, 0, 0]}]"));
+        const QByteArray ops = "[{'op': 'set', 'object': 'Camera', 'position': {'fit': 0.3}}, {'op': 'set', 'object': 'Ball', 'position': {'fit': [0.2, 0, 0.2]}}]";
+        const QJsonObject once = Match::toJson(fitted(scene, ops, m_photo).fitted), again = Match::toJson(fitted(scene, ops, m_photo).fitted);
+        QVERIFY(once.value("matches").toBool());
+        QCOMPARE(QJsonDocument(again).toJson(), QJsonDocument(once).toJson());
+    }
+
     // A thing before a plain wall in a scene that has the wall is no drawing
     // of a thing on nothing.
     void aPlainWallIsNoEmptyBackground() {
@@ -182,6 +409,28 @@ private slots:
         QVERIFY2(of(match, "Block").found > 0.9, told(match).constData());
     }
 
+    void whatIsWrittenWrongIsSaid_data() {
+        QTest::addColumn<QByteArray>("ops");
+        QTest::addColumn<QString>("why");
+        QTest::addColumn<int>("at");
+        QTest::newRow("nothing open") << QByteArray("[{'op': 'set', 'object': 'Box', 'position': [0, 1, 0]}]") << "no open number" << -1;
+        QTest::newRow("no such object") << QByteArray("[{'op': 'set', 'object': 'Bax', 'position': {'fit': 1}}]") << "Bax" << 0;
+        QTest::newRow("the wrong way round") << QByteArray("[{'op': 'set', 'object': 'Camera', 'fov': {'fit': [50, 30]}}]") << "put the least first" << 0;
+        QTest::newRow("no such field") << QByteArray("[{'op': 'set', 'object': 'Camera', 'fov': {'fit': 5, 'to': 3}}]") << "\"to\"" << 0;
+        QTest::newRow("as nothing") << QByteArray("[{'op': 'set', 'object': 'Ball', 'position': [{'as': 'x'}, 0, 0]}]") << "has that name" << 0;
+        QTest::newRow("whole steps") << QByteArray("[{'op': 'set', 'object': 'Ball', 'scaleBy': {'fit': 0.1}}, {'op': 'add', 'kind': 'sphere', 'segments': {'fit': [8, 20]}}]") << "" << 1;
+        QTest::newRow("a pin on nothing") << QByteArray("[{'op': 'set', 'object': 'Ball', 'scaleBy': {'fit': 0.1}}, {'op': 'pin', 'object': 'Ball', 'at': [1, 2]}]") << "\"point\"" << 1;
+    }
+    void whatIsWrittenWrongIsSaid() {
+        QFETCH(QByteArray, ops);
+        QFETCH(QString, why);
+        QFETCH(int, at);
+        const Outcome outcome = fitted(m_table, ops, m_photo);
+        QVERIFY(!outcome.ok);
+        QVERIFY2(outcome.error.contains(why), qPrintable(outcome.error));
+        QCOMPARE(outcome.failedAt, at);
+    }
+
     void theCommandCompares() {
         int code = -1;
         const QJsonObject result = run({"table.omablend", "photo.png", "--json", "--out", "sheet.png"}, &code);
@@ -192,13 +441,68 @@ private slots:
         QVERIFY(QImage(at("sheet.png")).width() >= 640);
         QByteArray errors;
         for (const auto &[arguments, why] : {std::pair{QStringList{"table.omablend"}, "Name the picture"}, {QStringList{"table.omablend", "none.png"}, "none.png"},
-                                             {QStringList{"table.omablend", "photo.png", "--camera", "Box"}, "no camera"}, {QStringList{"table.omablend", "--view", "photo.png"}, "--view takes"}, {QStringList{"table.omablend", "--view", "photo.png=front"}, "height="}}) {
+                                             {QStringList{"table.omablend", "photo.png", "--camera", "Box"}, "no camera"}, {QStringList{"table.omablend", "photo.png", "--dry-run"}, "goes with --fit"},
+                                             {QStringList{"table.omablend", "--view", "photo.png"}, "--view takes"}, {QStringList{"table.omablend", "--view", "photo.png=front"}, "height="}}) {
             run(arguments, &code, &errors);
             QCOMPARE(code, 1);
             QVERIFY2(errors.contains(why), errors.constData());
         }
     }
 
+    // It is saved as edit saves; and a picture of something else changes nothing.
+    void theCommandFits() {
+        Backend moved;
+        moved.startFrom(m_table);
+        QVERIFY(apply(moved, "[{'op': 'set', 'object': 'Tin', 'move': [0.08, 0, 0]}]"));
+        QVERIFY(moved.saveAs(at("moved.omablend")));
+        const auto bytes = [&](const char *name) {
+            QFile file(at(name));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray before = bytes("moved.omablend"), ops = "[{\"op\": \"set\", \"object\": \"Tin\", \"position\": {\"fit\": [0.2, 0, 0]}}]";
+        const auto tin = [&](const char *name) {
+            Backend scene;
+            if (scene.open(at(name)))
+                for (const SceneObject &object : scene.objects())
+                    if (object.name == "Tin")
+                        return double(object.position.x());
+            return double(NAN);
+        };
+        int code = -1;
+        QJsonObject result = run({"moved.omablend", "photo.png", "--fit", "-", "--json", "--dry-run", "--ops-out", "found.json"}, &code, nullptr, ops);
+        QCOMPARE(code, 0);
+        QVERIFY(result.value("ok").toBool() && !result.value("written").toBool());
+        QCOMPARE(bytes("moved.omablend"), before);
+        QVERIFY(QJsonDocument::fromJson(bytes("found.json")).array().at(0).toObject().value("position").isArray());
+
+        result = run({"moved.omablend", "photo.png", "--fit", "-", "--json", "--save-as", "other.omablend"}, &code, nullptr, ops);
+        QCOMPARE(code, 0);
+        QVERIFY(result.value("written").toBool());
+        QCOMPARE(bytes("moved.omablend"), before);
+        QVERIFY(std::abs(tin("other.omablend") - 0.75) < 0.004);
+
+        result = run({"moved.omablend", "photo.png", "--fit", "-", "--json"}, &code, nullptr, ops);
+        QCOMPARE(code, 0);
+        QVERIFY(std::abs(tin("moved.omablend") - 0.75) < 0.004);
+
+        // Another scene's picture.
+        Backend other;
+        QVERIFY(apply(other, "[{'op': 'add', 'kind': 'cube', 'name': 'Ground', 'position': [0, -0.5, 0], 'scale': [20, 1, 20], 'color': '#556644'},"
+                             "{'op': 'add', 'kind': 'cone', 'name': 'Tent', 'position': [-1, 1, 0], 'scale': [2, 2, 2], 'color': '#cc7722'},"
+                             "{'op': 'add', 'kind': 'torus', 'name': 'Tyre', 'position': [1.4, 0.4, 0.8], 'color': '#222222'},"
+                             "{'op': 'add', 'kind': 'sun', 'name': 'Sun', 'rotation': [-30, -50, 0]},"
+                             "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [2, 3, 6], 'lookAt': [0, 0.5, 0], 'fov': 45}]"));
+        QVERIFY(traced(other).save(at("other.png")));
+        const QByteArray kept = bytes("moved.omablend");
+        QByteArray errors;
+        result = run({"moved.omablend", "other.png", "--fit", "-", "--json"}, &code, &errors, ops);
+        QCOMPARE(code, 1);
+        QVERIFY(!result.value("ok").toBool() && !result.value("matches").toBool() && !result.value("written").toBool());
+        QVERIFY2(errors.contains("Nothing was written"), errors.constData());
+        for (const QJsonValue &number : result.value("numbers").toArray())
+            QCOMPARE(number.toObject().value("state").toString(), "not in the picture");
+        QCOMPARE(bytes("moved.omablend"), kept);
+    }
 };
 QTEST_MAIN(MatchTests)
 #include "match_tests.moc"

@@ -1,17 +1,21 @@
 #include "agentcommands.h"
 
 #include <QCommandLineParser>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <cstdio>
 
 #include "backend.h"
+#include "editsave.h"
 #include "livesession.h"
 #include "match.h"
+#include "matchfit.h"
 #include "matchview.h"
 #include "shownscene.h"
 
@@ -40,19 +44,102 @@ QImage stacked(const QVector<QImage> &sheets) {
     return all;
 }
 
+template <typename Fail>
+int fit(const QCommandLineParser &parser, Backend &backend, bool inWindow, const QString &path, std::vector<Match::Sight> &sights, const Fail &failWith) {
+    const QString source = parser.value("fit");
+    QFile in(source);
+    if (!(source == "-" ? in.open(stdin, QIODevice::ReadOnly) : in.open(QIODevice::ReadOnly)))
+        return failWith(QString("Could not read what to fit from %1: %2.").arg(source == "-" ? "stdin" : source, in.errorString()));
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(in.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError)
+        return failWith(QString("What to fit isn't JSON: %1 at character %2.").arg(parseError.errorString()).arg(parseError.offset));
+    if (!document.isArray())
+        return failWith("What to fit is a JSON array of edit's operations with open numbers in them, like "
+                        "[{\"op\": \"set\", \"object\": \"Mug\", \"position\": {\"fit\": 0.2}}].");
+    Match::Fitted fitted;
+    QString error;
+    int failedAt = -1;
+    if (!Match::fit(backend, backend.currentFrame(), document.array(), sights, &fitted, &error, &failedAt))
+        return failWith(error, {{"failedAt", failedAt >= 0 ? QJsonValue(failedAt) : QJsonValue()}});
+
+    if (parser.isSet("out")) {
+        QVector<QImage> sheets;
+        for (qsizetype v = 0; v < fitted.after.size(); ++v)
+            sheets << Match::sheet(fitted.after[v], sights[size_t(v)].picture);
+        if (!stacked(sheets).save(parser.value("out")))
+            return failWith(QString("%1 could not be written.").arg(parser.value("out")));
+    }
+    if (parser.isSet("ops-out")) {
+        QSaveFile file(parser.value("ops-out"));
+        if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(fitted.ops).toJson()) < 0 || !file.commit())
+            return failWith(QString("%1 could not be written: %2.").arg(parser.value("ops-out"), file.errorString()));
+    }
+
+    // A fit that lays nothing on the picture is no change to make to anyone's scene.
+    const bool json = parser.isSet("json"), keeps = fitted.matches && fitted.better;
+    EditJob job;
+    job.path = path, job.out = parser.value("save-as"), job.inWindow = inWindow;
+    job.write = keeps && !parser.isSet("dry-run");
+    QJsonObject saved, extra;
+    if (keeps && !editAndSave(backend, job, fitted.ops, &saved, &error, &extra))
+        return failWith(error, extra);
+    const bool written = job.write && saved.value("saved").toBool(true);
+    if (json) {
+        QJsonObject result = Match::toJson(fitted);
+        result.insert("ok", keeps || fitted.matches);
+        result.insert("file", QFileInfo(keeps ? job.target : path).absoluteFilePath());
+        result.insert("written", written);
+        result.insert("inWindow", saved.contains("saved"));
+        if (keeps)
+            result.insert("changes", saved.value("changes"));
+        if (parser.isSet("out"))
+            result.insert("sheet", QFileInfo(parser.value("out")).absoluteFilePath());
+        print(result);
+    } else {
+        for (const QString &line : Match::toText(fitted))
+            print(stdout, line);
+        for (const Match::ViewMatch &match : std::as_const(fitted.after)) {
+            print(stdout, QString("%1 from %2 now:").arg(match.picture, match.camera));
+            for (const QString &line : Match::toText(match, parser.isSet("all")))
+                print(stdout, line);
+        }
+        if (parser.isSet("out"))
+            print(stdout, "Drew " + parser.value("out"));
+        if (parser.isSet("ops-out"))
+            print(stdout, "Wrote the operations to " + parser.value("ops-out"));
+        if (keeps)
+            print(stdout, !job.write                ? QString("Would save (dry run) %1").arg(job.target)
+                          : !saved.contains("saved") ? QString("Saved %1").arg(job.target)
+                          : written                  ? QString("Changed in the open window, and saved %1").arg(job.target)
+                                                     : QString("Changed in the open window, which has unsaved changes of the person's, so %1 is not saved yet").arg(job.target));
+    }
+    if (keeps)
+        return 0;
+    print(stderr, fitted.matches ? "Nothing was found that lies better on the picture than the scene does, so it is left as it was."
+                                 : "Nothing was written: the scene doesn't lie on the picture, wherever it was tried from. Begin nearer (omablend match without --fit says how far off "
+                                   "each thing is), or give fewer numbers or narrower bounds.");
+    return fitted.matches ? 0 : 1;
+}
 } // namespace
 
 int matchCommand(const QStringList &arguments) {
     QCommandLineParser parser;
     parser.setApplicationDescription(
         "Say how a scene lies against a picture of what it should be: for each object how far its edges are from the picture's, which way, and what that is in "
-        "scene units. The picture's colours and light needn't be the scene's. Needs no GPU. Exits 0 also when they differ.");
+        "scene units. The picture's colours and light needn't be the scene's. Needs no GPU. Exits 0 also when they differ. With --fit it finds the numbers that "
+        "lay the scene on the picture and changes the scene, as edit does.");
     parser.addHelpOption();
     parser.addPositionalArgument("match", "Compare a scene with a picture", "match");
     parser.addPositionalArgument("scene", "An .omablend scene", "<scene>");
     parser.addPositionalArgument("picture", "A photograph, a drawing or a render", "[<picture>]");
     parser.addOption({"camera", "The camera the picture was taken from, by index or name (default: the active one)", "ref"});
     parser.addOption({"view", Match::viewHelp(), "picture=camera"});
+    parser.addOption({"fit", "Find the open numbers in these operations, a file or - for stdin: edit's own, a number written {\"fit\": [least, most]} or, for so much to either "
+                             "side of what it is, {\"fit\": 0.5} (omablend guide match)", "ops.json"});
+    parser.addOption({"save-as", "With --fit: save to this file and leave the scene as it was", "file"});
+    parser.addOption({"dry-run", "With --fit: say what was found, but write nothing"});
+    parser.addOption({"ops-out", "With --fit: write the operations with the numbers found in them", "ops.json"});
     parser.addOption({"out", "Draw the scene's edges over the picture, and the worst places larger", "sheet.png"});
     parser.addOption({"frame", "The frame of the animation the picture shows (default: the first)", "N"});
     parser.addOption({"all", "List every object, however many"});
@@ -79,14 +166,18 @@ int matchCommand(const QStringList &arguments) {
         return failWith("This Omablend was built without Embree, which match needs.");
     if (parser.isSet("out") && QFileInfo(parser.value("out")).suffix().toLower() != "png")
         return failWith("--out takes a file ending in .png.");
+    for (const char *option : {"save-as", "dry-run", "ops-out"})
+        if (parser.isSet(option) && !parser.isSet("fit"))
+            return failWith(QString("--%1 goes with --fit; without it match changes nothing.").arg(option));
     if (positional.size() < 2 && !parser.isSet("view"))
         return failWith("Name the picture to match the scene with.");
     if (positional.size() < 2 && parser.isSet("camera"))
         return failWith("--camera goes with the picture named after the scene; with --view, name it there: --view photo.png=Camera.");
 
+    bool inWindow = false;
     Backend backend;
     backend.keepNoHistory();
-    if (!openAsShown(&backend, positional[0]))
+    if (!openAsShown(&backend, positional[0], &inWindow))
         return failWith(backend.error());
     if (parser.isSet("frame")) {
         bool number = false;
@@ -116,6 +207,8 @@ int matchCommand(const QStringList &arguments) {
         sights.push_back(std::move(sight));
     }
 
+    if (parser.isSet("fit"))
+        return fit(parser, backend, inWindow, positional[0], sights, failWith);
     const QVector<SceneObject> objects = backend.objects();
     Match::Shapes shapes;
     const Match::Scene scene(PathTrace::SceneCopy::of(objects, backend.environment()), shapes);

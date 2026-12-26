@@ -181,6 +181,13 @@ int lookCommand(const QStringList &arguments);
 //
 // How the scene lies against a picture of what it should be, object by object
 // (see match.h). Exits 0 also when it lies badly, and writes nothing.
+//
+// With --fit <ops.json | -> it finds the open numbers in a batch of edit's
+// operations that lay the scene on the pictures (see matchfit.h), and saves
+// what comes of it as edit does: in the open window as one step, or in the
+// file, or with --save-as in another. When the scene doesn't lie on the
+// pictures in the end nothing is written, and it exits 1. The same input gives
+// the same numbers. --dry-run writes no scene; --ops-out writes the batch.
 int matchCommand(const QStringList &arguments);
 
 // ## omablend pixel <shot.exr> <X,Y>... [--json]
