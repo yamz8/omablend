@@ -276,6 +276,11 @@ double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &s
         }
         most = std::max(most, way);
     };
+    // Points spread over the picture, for what is larger than it.
+    constexpr int across = 9;
+    const auto spread = [&](int k) {
+        return QPointF(picture.left() + (k % across + 0.5) / across * picture.width(), picture.top() + (k / across + 0.5) / across * picture.height());
+    };
     // Enough of a mesh's points to have one near its edge on every side.
     const qsizetype points = m_courses.size() > 2000 ? 8 : 64;
     float reach = 0;
@@ -316,8 +321,47 @@ double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &s
                 meshes.last() = mesh;
         }
         const qsizetype count = mesh.vertices.size(), take = std::min(count, points);
-        for (qsizetype k = 0; k < take; ++k)
-            follow([&, at = k * count / take](int i) { return places[size_t(i)].map(std::as_const(meshes)[i].vertices[at]); });
+        bool beyond = false;
+        for (qsizetype k = 0; k < take; ++k) {
+            const auto placeAt = [&, at = k * count / take](int i) { return places[size_t(i)].map(std::as_const(meshes)[i].vertices[at]); };
+            follow(placeAt);
+            for (const int i : {0, steps / 2, steps}) {
+                QPointF at;
+                beyond = beyond || !sights[size_t(i)].see(placeAt(i), &at) || !picture.contains(at);
+            }
+        }
+        if (!beyond)
+            continue;
+        // A post taller than the picture has every corner outside it, so what
+        // is seen of such a thing is followed as well: where its box is met, and
+        // from there with the corner nearest to it.
+        for (const int seen : {0, steps / 2, steps}) {
+            const QVector<QVector3D> &corners = std::as_const(meshes)[seen].vertices;
+            QVector3D least = corners.first(), largest = least;
+            for (const QVector3D &corner : corners)
+                for (int k = 0; k < 3; ++k)
+                    least[k] = std::min(least[k], corner[k]), largest[k] = std::max(largest[k], corner[k]);
+            bool turnsBack = false;
+            const QMatrix4x4 back = places[size_t(seen)].inverted(&turnsBack);
+            if (!turnsBack)
+                continue;
+            for (int k = 0; k < across * across; ++k) {
+                QVector3D from, way;
+                sights[size_t(seen)].ray(spread(k), &from, &way);
+                from = back.map(from), way = back.mapVector(way);
+                double far = 0;
+                if (!meets(from, way, least, largest, &far))
+                    continue;
+                const QVector3D point = from + way * float(far);
+                qsizetype nearest = 0;
+                if (m_reshaped[row])
+                    for (qsizetype one = 1; one < corners.size(); ++one)
+                        if ((corners[one] - point).lengthSquared() < (corners[nearest] - point).lengthSquared())
+                            nearest = one;
+                const QVector3D aside = point - corners[nearest];
+                follow([&](int i) { return places[size_t(i)].map(std::as_const(meshes)[i].vertices[nearest] + aside); });
+            }
+        }
     }
     if (high.x() >= low.x())
         reach = (high - low).length() / 2;
@@ -325,17 +369,15 @@ double ShutterMoments::farthest(const Timing &timing, int camera, const QSize &s
     // seen through places spread over it, by the boxes things are in, and what
     // is all round, as far off as can be.
     if (looks) {
-        constexpr int across = 9;
-        for (int y = 0; y < across; ++y)
-            for (int x = 0; x < across; ++x) {
-                QVector3D from, way;
-                now.ray({picture.left() + (x + 0.5) / across * picture.width(), picture.top() + (y + 0.5) / across * picture.height()}, &from, &way);
-                double nearest = 1e5;
-                for (const Box &box : std::as_const(boxes))
-                    if (double far = 0; meets(from, way, box.low, box.high, &far))
-                        nearest = std::min(nearest, far);
-                follow([&, point = from + way * float(nearest)](int) { return point; });
-            }
+        for (int k = 0; k < across * across; ++k) {
+            QVector3D from, way;
+            now.ray(spread(k), &from, &way);
+            double nearest = 1e5;
+            for (const Box &box : std::as_const(boxes))
+                if (double far = 0; meets(from, way, box.low, box.high, &far))
+                    nearest = std::min(nearest, far);
+            follow([&, point = from + way * float(nearest)](int) { return point; });
+        }
     }
     // A light that moves takes its shadows with it, about as far as it goes
     // itself, or as it turns, over as much of the scene as there is.

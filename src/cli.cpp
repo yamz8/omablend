@@ -1035,7 +1035,7 @@ int render(const QStringList &arguments) {
             return std::any_of(worn.list.cbegin(), worn.list.cend(), [](const WornMaterial &one) { return one.material.emission > 0; });
         });
         return glows ? QString("What glows has no halo here, as it has in a plain render: {\"op\": \"scene\", \"halo\": true} gives both one, and false neither.")
-                                                                  : QString();
+                     : QString();
     };
     const auto blurJson = [&] { return QJsonObject{{"shutter", backend.shutter()}, {"moments", mostDrawn}, {"pixels", std::round(farthest * 10) / 10}}; };
     // Of the frame that was drawn last.

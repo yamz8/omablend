@@ -144,11 +144,13 @@ private slots:
         add("ball", room + ball + moves("Ball", "position", "[-2,0,0]", "[2,0,0]"), 24.7, 28.5);
         add("ball that is hidden", room + ball + moves("Ball", "position", "[-2,0,0]", "[2,0,0]") + ", {'op':'set','object':'Ball','visible':false}", 0, 0);
         add("ball far out of the picture", room + ball + moves("Ball", "position", "[48,0,0]", "[52,0,0]"), 0, 0);
+        add("post higher than the picture", room + ", {'op':'add','kind':'cube','name':'Post','scale':[0.6,9,0.1]}" + moves("Post", "position", "[-2,0,0]", "[2,0,0]"), 24.7, 26);
+        add("floor beyond it all round", room + ", {'op':'add','kind':'cube','name':'Sheet','scale':[30,30,0.1]}" + moves("Sheet", "position", "[-2,0,0]", "[2,0,0]"), 24.7, 26);
         // A quarter of a turn of what reaches 1.4 out.
         add("wheel", room + ", {'op':'add','kind':'cube','name':'Spoke','scale':[2.8,0.2,0.2]}" + moves("Spoke", "rotation", "[0,0,0]", "[0,0,360]"), 53, 58);
-        // The middle of the picture goes by as the camera turns.
-        add("camera", room + moves("Eye", "rotation", "[0,-10,0]", "[0,10,0]"), 25, 31);
-        add("recipe", room + row.arg("frame", "3", "now * 2"), 24, 29);
+        // Five degrees: 13 pixels in the middle of the picture, and more at its sides.
+        add("camera", room + moves("Eye", "rotation", "[0,-10,0]", "[0,10,0]"), 13, 19);
+        add("recipe", room + row.arg("frame", "3", "now * 2 - 48"), 24, 29);
         add("skin", room + arm, 15, 40);
         add("only a colour", room + ball + moves("Ball", "color", "'#ff0000'", "'#0000ff'"), 0, 0);
         add("nothing", room + ball, 0, 0);
@@ -345,6 +347,7 @@ private slots:
         QVERIFY2(std::abs(middle - 0.75f) < 0.06f, qPrintable(QString::number(middle)));
         // And with a lens as well.
         QVERIFY(apply(backend, "[{'op':'set','object':'Eye','focus':6,'blur':0.3}]"));
+        backend.setCurrentFrame(24);
         const float through = lightOf(qGreen(drawn(renderer).pixel(96, 54)));
         QVERIFY2(std::abs(through - 0.75f) < 0.06f, qPrintable(QString::number(through)));
     }
@@ -440,7 +443,7 @@ private slots:
         QVERIFY2(qAlpha(clear) > 20 && qAlpha(clear) < 255, qPrintable(QString::number(qAlpha(clear))));
         // Where nothing glows it is the same picture, bit for bit.
         settings.transparent = false;
-        QVERIFY(apply(backend, "[{'op':'set','object':'Bulb','emission':0},{'op':'add','kind':'point','position':[2,2,3]}]"));
+        QVERIFY(apply(backend, "[{'op':'set','object':'Bulb','emission':0},{'op':'add','kind':'point','name':'Lamp','position':[2,2,3]}]"));
         const QVector<SceneObject> dull = backend.objects();
         const QImage with = PathTrace::render(dull, dull[0], backend.environment(), settings).image;
         settings.halo = false;
@@ -448,18 +451,21 @@ private slots:
 
         if (!s_draws)
             SKIP_WITHOUT_GPU("no GPU to draw with");
-        QVERIFY(apply(backend, "[{'op':'set','object':'Bulb','emission':2},{'op':'remove','object':'Point'}]"));
+        QVERIFY(apply(backend, "[{'op':'set','object':'Bulb','emission':2},{'op':'remove','object':'Lamp'}]"));
+        // At a size renders have, as the drawn one is spread in coarse steps.
+        QVERIFY(apply(backend, "[{'op':'scene','width':960,'height':540}]"));
         OffscreenRenderer renderer(&backend);
-        const QImage drawnOne = drawn(renderer);
+        const QImage theirs = drawn(renderer);
+        settings.size = QSize(960, 540), settings.halo = true, settings.passes = false;
+        const QImage ours = PathTrace::render(shown, shown[0], backend.environment(), settings).image;
         double most = 0;
-        for (int x = beside; x < 190; x += 4) {
-            const float ours = lightOf(qRed(shining.image.pixel(x, 54))), theirs = lightOf(qRed(drawnOne.pixel(x, 54)));
-            most = std::max(most, std::abs(double(ours - theirs)));
-        }
+        for (int x = 480 + 60; x < 940; x += 4)
+            most = std::max(most, std::abs(double(lightOf(qRed(ours.pixel(x, 270))) - lightOf(qRed(theirs.pixel(x, 270))))));
         qInfo("the halos are at most %.4f of white apart", most);
-        QVERIFY2(most < 0.03, qPrintable(QString::number(most)));
+        QVERIFY(qRed(theirs.pixel(540, 270)) > 60);
+        QVERIFY2(most < 0.02, qPrintable(QString::number(most)));
         backend.setHalo(false);
-        QCOMPARE(qRed(drawn(renderer).pixel(beside, 54)), 0x10);
+        QVERIFY(qRed(drawn(renderer).pixel(540, 270)) <= 0x10);
     }
 };
 

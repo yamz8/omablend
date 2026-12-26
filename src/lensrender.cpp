@@ -100,8 +100,8 @@ void LensRender::nextMoment() {
 void LensRender::aboutToDraw() {
     if (!m_moments || !m_view)
         return;
-    if (m_waiting)
-        m_view->setProperty("shutterFirst", m_moment == 0);
+    // Nor may it begin the sum anew, as it would right after the first moment.
+    m_view->setProperty("shutterFirst", m_waiting && m_moment == 0);
     m_view->setProperty("shutterShare", m_waiting ? 1.0 / m_momentCount : 0.0);
     m_drawing = m_drawing || m_waiting;
     m_waiting = false;
