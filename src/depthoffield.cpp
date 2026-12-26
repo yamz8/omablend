@@ -176,7 +176,7 @@ double autoFocus(const QVector<SceneObject> &objects, const SceneObject &camera)
     for (const SceneObject &object : objects) {
         if (!object.hasMesh() || !object.visible || object.mesh.isEmpty())
             continue;
-        const float t = rayHitsMesh(ray, triangulate(evaluatedMesh(object)), objectTransform(object));
+        const float t = rayHitsObject(ray, object);
         if (t > clipNear && (nearest < 0 || t < nearest))
             nearest = t;
     }

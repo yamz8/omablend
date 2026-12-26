@@ -4,10 +4,11 @@
 // in 6.12, so the material's own variable is read.
 //
 // Quick 3D leaves a material's images out of this pass. An object that glows
-// with one says so by its alpha cutoff, which does nothing else on an opaque
-// material (see ObjectMaterial.qml), and is marked here by an alpha of 0, so
-// glowdownsample.frag finds the image in the picture.
+// with one says so by its height amount, which does nothing without a height
+// map (see ObjectMaterial.qml), and is marked here by an alpha of 0, so
+// glowdownsample.frag finds the image in the picture; or by one of 0.5 where
+// the image is there to say what glows and what doesn't.
 void MAIN_FRAGMENT_AUGMENT()
 {
-    EMISSION = vec4(qt_global_emission, qt_material_properties3.y < 0.375 ? 0.0 : 1.0);
+    EMISSION = vec4(qt_global_emission, 1.0 - 0.5 * qt_material_properties4.x);
 }

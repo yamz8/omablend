@@ -628,7 +628,7 @@ bool applySet(Run &run, const QVector<int> &ids, const QJsonObject &op, QString 
         backend.setShading(list, op.value("shading").toString());
     // Paths relative to the scene's folder, as the file has them.
     if (op.contains("texture"))
-        backend.setTexture(list, newTexture(op.value("texture")).toVariant());
+        backend.setTexture(list, newTexture(op.value("texture"), backend.imageFolder()).toVariant());
     if (op.contains("length"))
         backend.setBoneLength(list, op.value("length").toDouble());
     if (op.contains("angle"))

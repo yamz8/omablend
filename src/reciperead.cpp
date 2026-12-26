@@ -402,8 +402,8 @@ std::shared_ptr<const Recipe> Recipe::read(const QJsonValue &value, QString *why
             return fail("material " + quoted(it.key()) + ": " + field.section('.', 1) + " is wrong");
         // A recipe goes from scene to scene, where a file wouldn't be found.
         const SceneTexture &texture = recipe->materials.last().material.texture;
-        for (const QString &image : {texture.image, texture.normal, texture.roughness})
-            if (!image.isEmpty() && !sceneimage::isBuiltin(image))
+        for (const TexturePicture &picture : texturePictures())
+            if (const QString &image = texture.*picture.path; !image.isEmpty() && !sceneimage::isBuiltin(image))
                 return fail("material " + quoted(it.key()) + ": a recipe's images are builtin ones, like \"builtin:wood\"; give the object a material of this name for another");
     }
     if (json.contains("inputs") && !json.value("inputs").isObject())

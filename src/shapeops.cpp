@@ -398,7 +398,8 @@ bool paintObject(Backend &backend, const SceneObject &object, const QJsonObject 
         if (op.contains("texture")) {
             m.texture = SceneTexture();
             if (!op.value("texture").isNull())
-                textureFromJson(newTexture(op.value("texture")), &m.texture);
+                textureFromJson(newTexture(op.value("texture"), backend.imageFolder()), &m.texture);
+            m.texture = absoluteTexture(m.texture, backend.imageFolder());
         }
     };
     if (!backend.paint(object.id, name, look, QVector<int>(faces.cbegin(), faces.cend())))

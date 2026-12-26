@@ -6,11 +6,25 @@ void SceneImageTexture::setSource(const QString &source) {
     if (source == m_source)
         return;
     m_source = source;
+    read();
+    emit sourceChanged();
+}
+
+void SceneImageTexture::setHoles(bool holes) {
+    if (holes == m_holes)
+        return;
+    m_holes = holes;
+    if (!m_source.isEmpty())
+        read();
+    emit holesChanged();
+}
+
+void SceneImageTexture::read() {
     QString status;
     QImage image;
-    if (!source.isEmpty()) {
+    if (!m_source.isEmpty()) {
         sceneimage::Status read;
-        image = sceneimage::load(source, &read);
+        image = m_holes ? sceneimage::spread(m_source, &read) : sceneimage::load(m_source, &read);
         status = sceneimage::statusName(read);
     }
     if (image.isNull()) {
@@ -23,13 +37,13 @@ void SceneImageTexture::setSource(const QString &source) {
     // the image.
     image = image.flipped(Qt::Vertical);
     QByteArray bytes(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
-    for (qsizetype i = 3; i < bytes.size(); i += 4)
-        bytes[i] = char(255);
+    if (!m_holes)
+        for (qsizetype i = 3; i < bytes.size(); i += 4)
+            bytes[i] = char(255);
     setSize(image.size());
     setFormat(RGBA8);
-    setHasTransparency(false);
+    setHasTransparency(m_holes);
     setTextureData(bytes);
-    emit sourceChanged();
     if (status != m_status) {
         m_status = status;
         emit statusChanged();

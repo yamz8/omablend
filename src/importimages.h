@@ -5,6 +5,9 @@
 #include <QImage>
 #include <QString>
 #include <QVector>
+#include <array>
+
+#include "texture.h"
 
 struct ObjImport;
 class HeldImages;
@@ -50,9 +53,6 @@ public:
     QString add(const QString &name, const QImage &pixels, QString *why);
     // importedPixels(), counted against maxPixels.
     QImage pixels(const QByteArray &bytes, QString *why);
-    // A small white image, for a surface that has other maps and no colour
-    // image, as a texture always has one.
-    QString white();
 
     QVector<ImportedImage> images;
 
@@ -62,7 +62,7 @@ private:
     qint64 m_pixels = 0;
 };
 
-// One channel of an image, 0 red to 2 blue, looked at as a map of a single
+// One channel of an image, 0 red to 2 blue and 3 its alpha, looked at as a map of a single
 // number. `even` says it is as good as the same all over; `value` is that
 // number, or the middle one of an uneven map, from 0 to 1.
 struct ChannelLook {
@@ -72,6 +72,17 @@ struct ChannelLook {
 ChannelLook lookAtChannel(const QImage &pixels, int channel);
 // The channel as a grey image, which is how a roughness map is held here.
 QImage greyOf(const QImage &pixels, int channel);
+// A name for one channel of an image called this, as "crate-metallic".
+QString nameOfChannel(const QString &name, const QString &what);
+
+// Whether a file's texture is cut out or soft, where the file has a picture of
+// what is clear and doesn't say which: by the picture, as for one put on here.
+TextureAlpha alphaOf(const QImage &pixels, bool grey);
+// What glows by an image of its own, multiplied by this much light (linear) of
+// each colour: how strongly is the material's, and the image itself takes on
+// what of it isn't white. Empty with *why for one that can't be read, or with
+// none where it doesn't glow at all.
+QString glowImage(ImageStore *images, const QString &name, const QByteArray &bytes, std::array<double, 3> times, float *emission, QString *why);
 
 // Writes the model's images into the folder of the ones held, and gives its
 // textures their paths. One that can't be written is gone without, and

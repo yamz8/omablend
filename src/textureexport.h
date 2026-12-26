@@ -22,6 +22,14 @@ QByteArray embeddedImage(const QString &path, QString *mime);
 // roughness in green and blue (the metalness, multiplied by the material's
 // metallic factor) at full, as PNG. Empty for one that can't be read.
 QByteArray gltfRoughnessImage(const QString &path);
+// The same joined with the metallic and occlusion pictures of the texture, as
+// glTF packs the three in one: occlusion in red, roughness in green, metal in
+// blue, and white for what there is none of. As large as the largest.
+QByteArray gltfJoinedImage(const SceneTexture &texture);
+// The colour image with the opacity picture as its alpha, as glTF has them in
+// one, as PNG. White where there is no colour image. Empty for an opacity
+// picture that can't be read.
+QByteArray colorWithOpacity(const SceneTexture &texture);
 
 // Puts the image beside an exported file, in folder, and returns the name
 // it has there, or an empty name with *detail saying why it couldn't. A

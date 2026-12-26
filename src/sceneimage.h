@@ -59,6 +59,19 @@ Status probe(const QString &path);
 // maxUploadSide, as 32-bit RGBA. A builtin is made at its own size. A null
 // image with *status saying why when it can't be had.
 QImage load(const QString &path, Status *status = nullptr);
+// Whether a picture has parts that aren't there, and how: Cut where nearly all
+// of it is either there or not, as a leaf's or a fence's, whatever its edges
+// are softened by, and Soft where much is in between, as smoke or a shadow.
+// Of a grey one it is black that isn't there. None for one that can't be read.
+enum class Clear { None, Cut, Soft };
+Clear clearParts(const QString &path, bool grey = false);
+// The same of pixels at hand.
+Clear clearOf(const QImage &pixels, bool grey = false);
+// The image with the colours beside its clear parts carried on into them. What
+// colour a file has where nothing is to be seen is chance, black most often,
+// and it would show as a dark rim round what is there, as a picture drawn
+// larger or smaller mixes neighbours.
+QImage spread(const QString &path, Status *status = nullptr);
 // How large the image is, the right way up, without decoding it: empty for
 // one that can't be read. Remembered until the file changes.
 QSize sizeOf(const QString &path);

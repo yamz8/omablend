@@ -85,6 +85,68 @@ QByteArray gltfRoughnessImage(const QString &path) {
     return png(image);
 }
 
+QByteArray gltfJoinedImage(const SceneTexture &texture) {
+    const QString paths[] = {texture.occlusion, texture.roughnessMap(), texture.metallic};
+    QImage maps[3];
+    QSize size;
+    for (int i = 0; i < 3; ++i) {
+        if (!paths[i].isEmpty())
+            maps[i] = sceneimage::load(paths[i]);
+        size = size.expandedTo(maps[i].size());
+    }
+    if (size.isEmpty())
+        return {};
+    QImage joined(size, QImage::Format_RGBA8888);
+    if (joined.isNull())
+        return {};
+    joined.fill(Qt::white);
+    for (int i = 0; i < 3; ++i) {
+        if (maps[i].isNull())
+            continue;
+        if (maps[i].size() != size)
+            maps[i] = maps[i].scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        maps[i] = maps[i].convertToFormat(QImage::Format_RGBA8888);
+        for (int y = 0; y < size.height(); ++y) {
+            const uchar *from = maps[i].constScanLine(y);
+            uchar *to = joined.scanLine(y);
+            for (int x = 0; x < size.width(); ++x)
+                to[4 * x + i] = from[4 * x];
+        }
+    }
+    return png(joined);
+}
+
+QByteArray colorWithOpacity(const SceneTexture &texture) {
+    QImage clear = sceneimage::load(texture.opacity);
+    if (clear.isNull())
+        return {};
+    QImage color = texture.image.isEmpty() ? QImage() : sceneimage::load(texture.image);
+    const QSize size = clear.size().expandedTo(color.size());
+    if (color.isNull()) {
+        color = QImage(size, QImage::Format_RGBA8888);
+        color.fill(Qt::white);
+    }
+    // Its own alpha counts for nothing, and mustn't darken it as it is made larger.
+    color = color.convertToFormat(QImage::Format_RGBX8888);
+    if (color.size() != size)
+        color = color.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX8888);
+    clear = clear.convertToFormat(QImage::Format_RGBX8888);
+    if (clear.size() != size)
+        clear = clear.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX8888);
+    if (color.isNull() || clear.isNull())
+        return {};
+    QImage both(size, QImage::Format_RGBA8888);
+    for (int y = 0; y < size.height(); ++y) {
+        const uchar *from = color.constScanLine(y), *alpha = clear.constScanLine(y);
+        uchar *to = both.scanLine(y);
+        for (int x = 0; x < size.width(); ++x) {
+            std::copy(from + 4 * x, from + 4 * x + 3, to + 4 * x);
+            to[4 * x + 3] = alpha[4 * x];
+        }
+    }
+    return png(both);
+}
+
 QString placeImage(const QString &path, const QString &folder, QSet<QString> *taken, QString *detail) {
     QString name;
     const QByteArray bytes = placedBytes(path, &name);

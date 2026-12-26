@@ -332,8 +332,8 @@ private:
     struct Picture {
         QByteArray bytes, asset;
         QString name;
-        Vector scale{1, 1, 1}, bias{0, 0, 0};
-        int channel = 0;
+        std::array<double, 4> scale{1, 1, 1, 1}, bias{0, 0, 0, 0};
+        int channel = 0; // Red to blue, and alpha.
         Laying laying;
         bool given = false;
     };
@@ -371,7 +371,7 @@ private:
     struct {
         QStringList textures, maps, crowded, primvars, unbound, skewed, flows, shadedNear, lostNormals;
         QSet<QString> kinds, solids, lights, materials;
-        bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, colors = false, morphs = false, betweens = false,
+        bool layings = false, unlaid = false, edges = false, colors = false, morphs = false, betweens = false,
              motion = false, splines = false, subdivision = false, purposes = false, groups = false, collections = false,
              specular = false, instancers = false, budget = false, ops = false, tinted = false;
     } m_left;
@@ -1622,14 +1622,14 @@ Reader::Picture Reader::picture(const Input &from) {
         out.bytes.clear();
     }
     out.given = true;
-    const auto four = [&](const char *name, Vector *into) {
+    const auto four = [&](const char *name, std::array<double, 4> *into) {
         const UsdValue read = input(from.shader, name).value;
-        for (size_t i = 0; i < 3 && read.numbers.size() == 4; ++i)
+        for (size_t i = 0; i < 4 && read.numbers.size() == 4; ++i)
             (*into)[i] = within(read.numbers[qsizetype(i)], -1e6, 1e6, (*into)[i]);
     };
     four("inputs:scale", &out.scale);
     four("inputs:bias", &out.bias);
-    out.channel = from.output == "g" ? 1 : from.output == "b" ? 2 : 0;
+    out.channel = from.output == "g" ? 1 : from.output == "b" ? 2 : from.output == "a" ? 3 : 0;
     const auto repeats = [&](const char *name) {
         const QByteArray mode = input(from.shader, name).value.word();
         return mode.isEmpty() || mode == "repeat" || mode == "useMetadata";
@@ -1718,6 +1718,10 @@ const Surface &Reader::surface(int material) {
         return mark;
     };
 
+    // What one channel of an image is called, unless the whole of it is for that.
+    const auto ownName = [](const Picture &picture, const char *what) {
+        return picture.name.contains(QLatin1StringView(what), Qt::CaseInsensitive) ? picture.name : nameOfChannel(picture.name, QString::fromLatin1(what));
+    };
     const Input base = input(prim, "inputs:diffuseColor");
     Vector color = rgb(base, 1, 0.18);
     Picture colored;
@@ -1761,15 +1765,16 @@ const Surface &Reader::surface(int material) {
         }
     }
     if (const Input metal = input(prim, "inputs:metallic"); isPicture(metal)) {
-        if (const Picture image = picture(metal); !image.bytes.isEmpty()) {
+        if (const Picture image = picture(metal); lies(image)) {
             const size_t channel = size_t(image.channel);
             const QImage pixels = images.pixels(image.bytes, &why);
             if (pixels.isNull()) {
                 gone(image.name, why);
             } else {
                 const ChannelLook look = lookAtChannel(pixels, image.channel);
-                out.material.metallic = float(within(look.value * image.scale[channel] + image.bias[channel], 0, 1, 0));
-                m_left.metal = m_left.metal || !look.even;
+                out.material.metallic = float(within((look.even ? look.value : 1) * image.scale[channel] + (look.even ? image.bias[channel] : 0), 0, 1, 0));
+                if (!look.even)
+                    texture.metallic = markOf(image, 100 + image.channel, [&] { return images.add(ownName(image, "metal"), greyOf(pixels, image.channel), &why); });
             }
         }
     }
@@ -1777,7 +1782,7 @@ const Surface &Reader::surface(int material) {
         if (const Picture image = picture(normals); lies(image)) {
             // 0 to 1 stands for -1 to 1, which is twice as much. A map drawn
             // for DirectX has its green the other way up.
-            const bool plain = image.scale == Vector{1, 1, 1};
+            const bool plain = image.scale[0] == 1 && image.scale[1] == 1 && image.scale[2] == 1;
             const double strength = plain ? 1 : std::abs(image.scale[0]) / 2;
             const bool flipped = !plain && image.scale[1] < 0;
             texture.normal = markOf(image, flipped ? 21 : std::abs(strength - 1) < 0.01 ? 20 : 1000 + int(std::min(strength, 100.0) * 1000), [&] {
@@ -1801,7 +1806,38 @@ const Surface &Reader::surface(int material) {
 
     const Input solid = input(prim, "inputs:opacity");
     double opacity = isPicture(solid) || solid.shader >= 0 ? 1 : real(solid, 1, 1);
-    m_left.cutouts = m_left.cutouts || solid.shader >= 0;
+    if (isPicture(solid)) {
+        const double threshold = real(input(prim, "inputs:opacityThreshold"), 1, 0);
+        const Picture image = picture(solid);
+        const size_t channel = size_t(image.channel);
+        // The colour image's own alpha, or a picture of its own.
+        const bool own = image.channel == 3 && image.asset == colored.asset && !texture.image.isEmpty() && image.laying.isLike(colored.laying);
+        if (own || lies(image)) {
+            const QImage pixels = images.pixels(image.bytes, &why);
+            const QImage grey = pixels.isNull() || own ? pixels : greyOf(pixels, image.channel);
+            if (pixels.isNull()) {
+                gone(image.name, why);
+            } else if (const TextureAlpha alpha = alphaOf(grey, !own); alpha != TextureAlpha::Unsaid) {
+                if (!own)
+                    texture.opacity = markOf(image, 200 + image.channel, [&] { return images.add(ownName(image, "opacity"), grey, &why); });
+                if (own || !texture.opacity.isEmpty()) {
+                    opacity = within(image.scale[channel], 0, 1, 1);
+                    texture.alpha = threshold > 0 ? TextureAlpha::Cut : TextureAlpha::Soft;
+                    if (threshold > 0 && opacity > 0)
+                        texture.cutoff = float(std::clamp(threshold / opacity, double(SceneTexture::minCutoff), 1.0));
+                }
+            }
+        }
+    }
+    if (const Input shade = input(prim, "inputs:occlusion"); isPicture(shade)) {
+        if (const Picture image = picture(shade); lies(image)) {
+            const QImage pixels = images.pixels(image.bytes, &why);
+            if (pixels.isNull())
+                gone(image.name, why);
+            else if (!lookAtChannel(pixels, image.channel).even)
+                texture.occlusion = markOf(image, 300 + image.channel, [&] { return images.add(ownName(image, "occlusion"), greyOf(pixels, image.channel), &why); });
+        }
+    }
     out.material.ior = float(within(input(prim, "inputs:ior").value.number(0, 1.5), SurfaceMaterial::minIor, SurfaceMaterial::maxIor, SurfaceMaterial::defaultIor));
     // Glass goes out as see-through, with how much of that it was beside it.
     if (const double glass = number(material, "userProperties:omablend:transmission", 0); glass > 0 && glass <= 1) {
@@ -1841,19 +1877,24 @@ const Surface &Reader::surface(int material) {
                 much[i] = within(image.scale[i], 0, SurfaceMaterial::maxEmission, 0);
             takeGlow(much, &color, &out.material);
         } else {
-            other("emissiveColor");
+            Vector much{0, 0, 0};
+            for (size_t i = 0; i < 3; ++i)
+                much[i] = within(image.scale[i], 0, SurfaceMaterial::maxEmission, 0);
+            if (much != Vector{0, 0, 0} && lies(image)) {
+                texture.emission = glowImage(&images, image.name, image.bytes, much, &out.material.emission, &why);
+                if (texture.emission.isEmpty())
+                    gone(image.name, why);
+            }
         }
     } else if (glow.shader < 0) {
         takeGlow(rgb(glow, SurfaceMaterial::maxEmission, 0), &color, &out.material);
     }
-    for (const char *kind : {"specularColor", "clearcoat", "clearcoatRoughness", "ior", "occlusion", "displacement"})
+    for (const char *kind : {"specularColor", "clearcoat", "clearcoatRoughness", "ior", "displacement"})
         if (input(prim, QByteArray("inputs:") + kind).shader >= 0)
             other(kind);
 
     out.color = colorOf(color, opacity);
-    if (texture.image.isEmpty() && (!texture.normal.isEmpty() || !texture.roughness.isEmpty()))
-        texture.image = images.white();
-    if (!texture.image.isEmpty())
+    if (texture.isSet())
         out.material.texture = texture;
     return out;
 }
@@ -2751,10 +2792,6 @@ QStringList Reader::leftOut() const {
         out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
     if (!m_left.crowded.isEmpty())
         out << crowdedObjects(m_left.crowded);
-    if (m_left.metal)
-        out << "Images of which parts are metal were left out; each surface is as most of its image is.";
-    if (m_left.cutouts)
-        out << "See-through parts of images are drawn solid.";
     if (m_left.layings)
         out << "Images laid differently from their surface's first one were left out.";
     if (m_left.unlaid)
