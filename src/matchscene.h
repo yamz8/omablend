@@ -1,0 +1,146 @@
+#pragma once
+
+#include <QSize>
+#include <QString>
+#include <QVector>
+#include <memory>
+#include <vector>
+
+#include "pathparts.h"
+#include "pathscene.h"
+
+// A scene as a picture's outlines see it, for `omablend match` (see match.h):
+// not its colours or its light, but which object is where, how far off and
+// which way it faces, and where the edges between them are, to a fraction of a
+// pixel. Rays find all of it, so there is no GPU, and a scene that differs in
+// one number can be asked where one edge went for the price of a few rays,
+// which is what fitting does thousands of times.
+namespace Match {
+
+using PathTrace::parts::V3;
+
+// Where a picture is taken from. Points of the picture are in its pixels from
+// the top left, a pixel's middle at a half.
+struct View {
+    QString name;
+    QSize size;
+    V3 place, right, up, ahead;
+    // Half the picture's height one unit ahead; or, for a picture drawn with
+    // no perspective, anywhere.
+    double halfHeight = 1;
+    bool parallel = false;
+
+    static View through(const PathTrace::Eye &eye, const QSize &size);
+    // Without perspective: looking along `ahead` with `middle` in the middle
+    // and `height` scene units from top to bottom. The eye is `far` back.
+    static View along(const QVector3D &ahead, const QVector3D &up, const QVector3D &middle, double height, double far, const QSize &size);
+
+    // A ray whose length ahead is 1, so that what it meets at t is t deep.
+    void ray(double x, double y, V3 *from, V3 *way) const;
+    // False for a point behind the eye.
+    bool project(V3 point, double *x, double *y) const;
+    // How large a pixel is at that depth, in scene units.
+    double pixel(double depth) const { return 2 * halfHeight * (parallel ? 1 : depth) / size.height(); }
+};
+
+// The lights whose shadows have an edge worth looking for: suns, spots and
+// points, and the sun of a sky or of the studio.
+struct Light {
+    int row = -1; // The object's place in the scene, or -1 for the environment's.
+    bool sun = false;
+    V3 toward;    // To the sun.
+    V3 place;
+};
+
+// What a ray meets.
+struct Hit {
+    int body = -1; // In the scene's bodies, or -1 for nothing.
+    int row = -1;  // The object's place in the scene.
+    float depth = 0;
+    V3 point;
+    V3 flat;       // The way the surface faces, toward the eye.
+    V3 smooth;     // The same as it is shaded.
+    // A bit for each light: whether it faces it well, and whether it is lit.
+    quint8 faces = 0, lit = 0;
+    int shade[3] = {-1, -1, -1}; // What keeps each light off, by its place in the scene.
+    bool nothing() const { return body < 0; }
+};
+
+// An edge, as a point of the picture and the way across it, from the side of
+// the object it belongs to toward the other.
+struct Edge {
+    enum Kind {
+        Outline, // Another object, or nothing, is behind it.
+        Fold,    // The object goes on farther off behind it.
+        Crease,  // Its surface turns.
+        Paint,   // Its material changes.
+        Shadow,  // A shadow ends on it.
+    };
+    Kind kind = Outline;
+    int view = 0;
+    float x = 0, y = 0, nx = 1, ny = 0;
+    int owner = -1; // The object's place in the scene; a shadow's is what casts it.
+    int on = -1;    // What a shadow lies on, or what an outline is seen against, or -1.
+    int body = -1;
+    int light = -1;
+    bool litInside = false;
+    // Whether the other object touches it there, rather than being behind.
+    bool meets = false;
+    V3 smoothA, smoothB; // The ways its two sides face, as shaded.
+    V3 point, along; // Where it is in the scene, and which way it runs there; no way when that can't be told.
+    float depth = 0;
+};
+
+// The shapes' own trees, kept from one scene to the next as fitting makes them.
+class Shapes {
+public:
+    Shapes();
+    ~Shapes();
+    struct Inside;
+    std::unique_ptr<Inside> m;
+};
+
+class Scene {
+public:
+    static bool available();
+    Scene(const PathTrace::SceneCopy &copy, Shapes &shapes);
+    ~Scene();
+    Scene(Scene &&other) noexcept;
+    Scene &operator=(Scene &&other) noexcept;
+
+    // Empty unless it couldn't be made.
+    QString problem() const;
+    const QVector<Light> &lights() const;
+    // The two ends of what it holds. False when it holds nothing.
+    bool bounds(V3 *low, V3 *high) const;
+
+    // Whether any of the object would be in the picture, were nothing before it.
+    bool within(const View &view, int row) const;
+
+    // On any thread. `shadows` says which lights to ask about, a bit each.
+    Hit hit(const View &view, double x, double y, int shadows = 0) const;
+
+    // Where the edge now is, as so many pixels along its own way across from
+    // where it was found, looked for about `expected` and up to `reach` steps
+    // to each side. False when it isn't there.
+    bool follow(const View &view, const Edge &edge, double expected, double step, int reach, double *at) const;
+
+    struct Seen {
+        QSize size;              // Of the grid that was looked at.
+        QVector<int> rows;       // The object at each of its points, or -1.
+        QVector<float> depths;
+        QVector<Hit> hits;
+        QVector<Edge> edges;
+        // By the object's place in the scene: how many of the grid's points show it.
+        QHash<int, int> counts;
+    };
+    // Looks at every `coarse`th pixel and finds the edges between them, some
+    // `each` of them for one object at most, evenly spread.
+    Seen look(const View &view, int number, int coarse, int each, bool shadows = true) const;
+
+private:
+    struct Inside;
+    std::unique_ptr<Inside> m;
+};
+
+} // namespace Match

@@ -1,0 +1,218 @@
+#pragma once
+
+#include <QSet>
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+#include "backend.h"
+#include "matchfit.h"
+
+// The insides of a fit (see matchfit.h): one scene in many sets of numbers, how
+// far the edges of each are from the pictures', and the ways from one set to a
+// better one. matchfitter.cpp has the steps downhill, matchsearch.cpp the
+// looking about for where to begin them, and matchfit.cpp the order of it all.
+namespace Match {
+
+// What a fit does, on stderr, for whoever mends it.
+double talkedFor();
+template <typename... Args>
+void talk(const char *what, Args... args) {
+    static const bool wanted = qEnvironmentVariableIsSet("OMABLEND_MATCH_TALK");
+    if (!wanted)
+        return;
+    fprintf(stderr, "%7.2f ", talkedFor());
+    fprintf(stderr, what, args...);
+    fprintf(stderr, "\n");
+}
+
+// The one that this share of them are under.
+double middleOf(std::vector<double> values, double share = 0.5);
+// Solves a * x = b for a symmetric a that is above zero, in place. False when it isn't.
+bool solve(std::vector<double> a, std::vector<double> b, size_t n, std::vector<double> *x);
+// The share of i in the evenly spread points of the base.
+double halton(int i, int base);
+
+using Values = std::vector<double>;
+
+// Which numbers may change for now, and which of the scene's edges are heeded.
+struct Part {
+    std::vector<char> open;
+    QSet<int> without;   // Objects whose own edges aren't.
+    bool shadows = true, outlines = true;
+    // Shadows are soft, and lie on what has edges of its own: one that isn't
+    // about where it should be says nothing, but of where the light is.
+    bool farShadows = false;
+};
+
+// The scene with one set of numbers.
+struct Try {
+    bool good = false;
+    std::shared_ptr<const Scene> scene;
+    std::vector<View> views;
+};
+
+// The edges of a scene, where the picture has each, and what it counts for.
+struct Asked {
+    QVector<Edge> edges;
+    std::vector<double> wanted;  // How far along its way across the picture has it.
+    std::vector<double> trusted; // 0 for one that found nothing.
+    std::vector<int> cluster;    // Edges that err together, as neighbours on one thing do.
+    int clusters = 0;
+    double typical = 0, far = 0; // The middle one of what is wanted, and the larger ones.
+    std::vector<double> scale;   // From about here on an edge counts for less, by how far off its own object is.
+    double cost(size_t i, double off) const {
+        const double squared = off * off;
+        return trusted[i] * scale[i] * squared / (squared + scale[i] * scale[i]);
+    }
+    // Half the cost's slope for each pixel off.
+    double weight(size_t i, double off) const {
+        const double size = scale[i] * scale[i], share = 1 + off * off / size;
+        return trusted[i] / (scale[i] * share * share);
+    }
+};
+
+class Fitter {
+public:
+    Fitter(const Backend &backend, double frame, const OpenOps &open, std::vector<Sight> &sights) : m_base(backend), m_frame(frame), m_open(open), m_sights(sights) {
+        m_scratch.keepNoHistory();
+        for (const OpenNumber &number : open.numbers())
+            m_numbers << number;
+    }
+
+    const QVector<OpenNumber> &numbers() const { return m_numbers; }
+    qsizetype own() const { return m_open.numbers().size(); }
+    // The picture a pin is in.
+    const Picture &pinnedIn(qsizetype pin) const { return m_sights[size_t(m_pinned[pin])].picture; }
+    QVector<double> ownOf(const Values &values) const { return {values.cbegin(), values.cbegin() + own()}; }
+    const QVector<Named> &named() const { return m_named; }
+
+    // The first look: that everything can be made, and where the sides that
+    // don't say how large they are begin.
+    bool begin(Values *start, QString *error);
+
+    Part everything() const { return {std::vector<char>(size_t(m_numbers.size()), 1), {}, true, true, false}; }
+    // The numbers that say where a picture is taken from, those that are of a
+    // light, and those that change things.
+    enum Of { Eyes, Lights, Things };
+    bool isThing(int number) const { return m_of[size_t(number)] == Things; }
+    bool has(Of of) const { return std::find(m_of.cbegin(), m_of.cend(), of) != m_of.cend(); }
+    Part only(const QVector<Of> &those) const;
+    // Whether anything stays put, to tell by where the rest is seen from.
+    bool hasFixed() const;
+    // The objects some number changes.
+    const QSet<int> &changing() const { return m_changing; }
+    const QSet<int> &changedBy(int number) const { return m_changes[size_t(number)]; }
+
+    // Where a pin is in the scene. False when what it is on isn't there.
+    static bool pinnedPoint(const QVector<SceneObject> &objects, const Pin &pin, V3 *at);
+
+    // How far each pin is from where it was seen, across and down, in pixels.
+    // One behind the eye is as far off as anything.
+    std::vector<double> pins(const Values &values);
+    double pinsOff(const Values &values);
+
+    // The numbers that lay the pins on the picture, those the pins don't tell
+    // left as they are. From what was given, and from elsewhere if that is too
+    // far off to lead there.
+    void pinned(Values *values);
+    // Whether enough of them say where that picture is taken from.
+    bool isPinned(size_t v) const { return std::count(m_pinned.cbegin(), m_pinned.cend(), int(v)) >= 4; }
+
+    Try attempt(const Values &values);
+
+    // The scene's edges and where the picture has them, looked for up to
+    // `reach` pixels away.
+    Asked ask(const Try &now, double reach, int coarsest, const Part &part);
+
+    // How far each edge goes for each number, in pixels for one of it: a row
+    // for each edge. The numbers' own steps are such that things move a pixel
+    // or so, and are kept for the next time.
+    std::vector<float> slopes(const Values &values, const Asked &asked, bool bothWays, const Part &part);
+
+    // Where the edges are with other numbers, those lost as NAN.
+    std::vector<double> follow(const Try &made, const Asked &asked, const std::vector<double> &expected, double step) const;
+
+    // One step from these numbers toward what is asked. False when none is better.
+    bool improve(Values *values, const Asked &asked, const std::vector<float> &rows, double *moved);
+
+    // From these numbers to the best near them, the edges looked for from far
+    // off at first and nearer each time.
+    int settle(Values *values, const Part &part, double enough, double reach = 1e9);
+
+    // How badly the scene's edges lie, seen small and quickly, to choose among
+    // many sets of numbers: 0 to 1, each object as much as another.
+    double roughly(const Values &values, const Part &part);
+
+    // Of the scene's edges, the share that lies on the picture's as it is, each
+    // object as much as another.
+    struct Share {
+        double on = 0, byChance = 1;
+        double more() const { return on - byChance; }
+        bool good() const { return isFound(on, byChance); }
+    };
+    Share finely(const Values &values, const Part &part);
+
+    // Where the light may be, from all over what its numbers may be: shadows
+    // are thin and alike, so from far off one is soon taken for another's.
+    // False when that is no better.
+    bool searchLight(Values *values, const Part &part);
+
+    // Tries numbers from all over what they may be, those of one operation at a
+    // time.
+    bool wander(Values *values, int most);
+
+    // Numbers that lie in a hollow no small step leads out of, begun anew from
+    // several places about where they were first, when `far` is set, and some
+    // pixels from the best of that. Of many such places the ones that look best
+    // from far are followed.
+    bool shake(Values *values, const Values &first, const std::vector<char> &which, bool far);
+
+    QVector<ViewMatch> compareAll(const Values &values);
+
+    // How sure each number is, from how its edges lie and how they move with it.
+    void judge(const Values &values, const Values &was, const QVector<ViewMatch> &after, QVector<FittedNumber> *list);
+
+    // Where the eye of one picture may be, when it is far off, by what doesn't
+    // move in the scene. False when nowhere is better.
+    bool searchEye(Values *values, const Part &part, size_t v);
+
+private:
+    friend class EyeSearch;
+    bool eyeAt(const QVector<SceneObject> &objects, const Values &values, size_t v, View *view) const;
+
+    // A camera as seven numbers: its position, rotation and field of view.
+    std::array<double, 7> eyeOf(const Values &values, size_t v);
+
+    // The scene without these objects.
+    Scene without(const Values &values, const QSet<int> &rows);
+
+    // Says of each number what it changes, by changing it.
+    void sort(const Values &start, const QVector<SceneObject> &objects);
+
+    struct Side {
+        View view;
+        int right = -1, up = -1, height = -1; // Places of its own open numbers.
+    };
+
+    bool apply(const Values &values, QVector<SceneObject> *objects, QString *error);
+
+    const Backend &m_base;
+    double m_frame;
+    const OpenOps &m_open;
+    std::vector<Sight> &m_sights;
+    Backend m_scratch;
+    Shapes m_shapes;
+    QVector<Named> m_named;
+    QVector<OpenNumber> m_numbers; // The operations', then the sides' own.
+    std::vector<Side> m_sides;
+    std::vector<double> m_steps;
+    std::vector<Of> m_of;
+    QVector<int> m_pinned; // The view of each pin.
+    QSet<int> m_changing; // Objects that some number changes.
+    std::vector<QSet<int>> m_changes; // The same for each number.
+};
+
+} // namespace Match

@@ -1,0 +1,105 @@
+# A scene after a picture: match
+
+Making something after a photograph or a drawing, don't judge by eye and don't
+write a fitting program: `match` says how far each thing is from where the
+picture has it, and with `--fit` finds the numbers itself.
+
+```sh
+omablend match room.omablend photo.png --out sheet.png
+```
+
+```
+photo.png from Camera, 1280 × 960
+  6 "Vase": to lie on it: 13.8 px (0.0256) right, 3.7 px (0.0068) down, 2.0% smaller; 77% of its edges found
+  7 "Cone": not found: 14% of its edges have one of the picture's near, and chance gives 3%
+  3 "Box": fits, 0.1 px off; 98% of its edges found
+```
+
+- It goes by edges: where things end, where they turn, and where shadows end.
+  Colours and light needn't be right, but a thing of the same colour as what is
+  behind it has no edge to go by. Particles and hair have none either: they are
+  left out, and it says so.
+- What is in brackets is in scene units, square to the view. "can't tell up or
+  down": its edges slide along themselves that way.
+- **Look at the sheet** (`--out`): green lies on the picture, orange is off,
+  with a red line to where the picture has it, pink found nothing; shadows are
+  dotted. Below are the worst places, larger. If all is off the same way, the
+  camera is. The large part is the picture as it is, up to 1600 pixels wide.
+- A picture over 2560 pixels a side, as a phone's, is matched at that size. It
+  says so, and the pixels it tells are then of that.
+- The scene needs a camera about where the picture was taken from (`--camera`
+  names another than the active one). The picture's shape is the view's shape.
+
+## Finding the numbers
+
+`--fit` takes operations as `edit` does, with open numbers in them:
+
+```sh
+omablend match room.omablend photo.png --out sheet.png --fit - <<'JSON'
+[{"op": "set", "object": "Camera", "position": {"fit": 0.6}, "rotation": {"fit": [15, 15, 0]}, "fov": {"fit": [30, 60]}},
+ {"op": "set", "object": "Sun", "rotation": {"fit": [30, 60, 0]}},
+ {"op": "set", "object": "Vase", "position": {"fit": [0.2, 0, 0.2]}, "scaleBy": {"fit": [0.7, 1.4]}, "onFloor": true},
+ {"op": "set", "object": "Tin", "scale": [{"fit": 0.1, "name": "wide"}, {"fit": 0.2}, {"as": "wide"}]}]
+JSON
+```
+
+- `{"fit": 0.2}` is so much to either side of what it is, `{"fit": [0.7, 1.4]}`
+  from one to the other. For three numbers at once `[0.2, 0, 0.2]` is so much
+  for each. `from` says where to begin, and `"as"` is the same number as the one
+  with that `name` (with `times` and `plus`, if need be).
+- Any operation will do, also one that makes the thing: a `lathe`'s or `sweep`'s
+  points, a recipe's inputs, a `number` that formulas follow. An object to be
+  made anew is removed first in the same operations.
+- Leave some large things as they are, a floor, a wall, a table: by those it
+  finds the camera. If everything is open, nothing says what moved.
+- Open what you don't know, within what it could be. What stands on something
+  can't go up: leave that number out, or use `restOn` and `onFloor`.
+- It saves as `edit` does, in the open window too. `--dry-run` only tells,
+  `--save-as` leaves the scene alone, `--ops-out` keeps the operations with the
+  numbers found. It takes some 5 to 60 seconds.
+
+What it says of each number:
+
+- `give or take 0.002`: found, so sure.
+- `at its bound`: give it more room.
+- `UNDETERMINED`: the picture doesn't tell, or only together with another, as a
+  thing's size with how far off it is. Fix one of the two, or add a view.
+- `DOUBTFUL`, `NOT TO BE TRUSTED`: what it changes is hardly, or not, found in
+  the picture. Look at the sheet, and mend that thing's form first.
+- What repeats itself, shelves, slats, a row of books, can come to lie one step
+  off and look sure. The sheet shows it; a pin on a corner settles it.
+- `NO MATCH`: nothing was written. The camera is most likely too far off.
+
+## When the camera is far off: pins
+
+Say where in the picture four to six corners are, a few pixels wrong or not (in
+pixels of the picture itself, so mind if you looked at it smaller):
+
+```json
+[{"op": "pin", "object": "Table", "point": [-1, 1, 1], "at": [212, 640]},
+ {"op": "pin", "object": "Table", "point": [1, 1, 1], "at": [903, 655]}]
+```
+
+`point` is in the object's own box, -1 to 1 along each axis: `[1, 1, 1]` is a
+corner, `[0, 1, 0]` the middle of its top. Without `object` it is a point of the
+scene. Take them on several things and heights, not on one line, and put them in
+the same list as the open numbers. They only say where to begin; how far they
+are off in the end is told, and one that is far off was read wrong. A thing that
+stays under NOT MATCHED or DOUBTFUL though the picture shows it needs two or three pins of
+its own.
+
+## Drawings from several sides
+
+```sh
+omablend match jug.omablend --view front.png=front --view side.png=right --view photo.png=Camera --fit ops.json
+```
+
+`front`, `back`, `right`, `left`, `top`, `bottom`, or `from=1,0.5,1` for the way
+to the eye, are views with no perspective. How large such a drawing is and what
+is in its middle is found by itself where it is on a plain or clear background;
+otherwise say it: `"side.png=right height=2 at=0,0.75,0"`, the scene units from
+its top to its bottom, and the point in its middle. Cameras in a scene always
+have perspective; to render such a view use one far off with a small `fov`.
+
+On a plain or clear background the outlines are matched with the outline of what
+the picture shows, so begin with something of about the right size and form.
