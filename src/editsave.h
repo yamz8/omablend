@@ -18,6 +18,11 @@ struct EditJob {
     bool write = true;
     bool inWindow = false; // What openAsShown() said.
 
+    // How long to wait for a window that is busy: a drag, a dialog. More for
+    // what took long to work out, and until givenUp, if given, is true.
+    int waitMilliseconds = 30000;
+    std::function<bool()> givenUp;
+
     // Set as it goes.
     bool inPlace = false;
     QString target;

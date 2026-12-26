@@ -290,6 +290,23 @@ struct Worn {
     MapLine laying;
 };
 
+// The colour an entry's image is tinted with. Blender shows an image as it is,
+// whatever colour is beside it, and a black one is there from programs that do
+// the same; from this one it is black.
+Vector tintOf(const MtlEntry &entry, const Vector &color) {
+    return entry.blender || !entry.color || (!entry.own && std::max({color[0], color[1], color[2]}) <= 0) ? Vector{1, 1, 1} : color;
+}
+
+// Whether it glows with its colour's image, and in the colour that tints it.
+bool glowsAsColored(const MtlEntry &entry) {
+    if (entry.glowMap.name != entry.colorMap.name)
+        return false;
+    Vector color = entry.color.value_or(Vector{1, 1, 1});
+    for (double &part : color)
+        part = std::min(part, 1.0);
+    return isGlowOf(entry.glow.value_or(Vector{1, 1, 1}), tintOf(entry, color));
+}
+
 // Makes looks of the .mtl's entries, with the images beside it.
 class MtlLooks {
 public:
@@ -414,7 +431,7 @@ void MtlLooks::readTextures(const MtlEntry &entry, Worn *worn) {
             texture.alpha = TextureAlpha::Unsaid;
     }
     cutouts = cutouts || (entry.cutout && entry.opacityMap.name.isEmpty());
-    if (entry.glowMap.name != entry.colorMap.name && read(entry.glowMap, &bytes)) {
+    if (!glowsAsColored(entry) && read(entry.glowMap, &bytes)) {
         const Vector glow = entry.glow.value_or(Vector{1, 1, 1});
         texture.emission = glowImage(&images, nameOf(entry.glowMap), bytes, glow, &worn->look.material.emission, &why);
         if (!texture.emission.isEmpty() || !why.isEmpty())
@@ -446,13 +463,11 @@ const Worn &MtlLooks::worn(const QString &name) {
     Vector color = entry.color.value_or(Vector{plain.redF(), plain.greenF(), plain.blueF()});
     for (double &part : color)
         part = std::min(part, 1.0);
-    // Blender shows an image as it is, whatever colour is beside it, and a black
-    // one is there from programs that do the same.
-    if (imaged && (entry.blender || !entry.color || std::max({color[0], color[1], color[2]}) <= 0))
-        color = {1, 1, 1};
+    if (imaged)
+        color = tintOf(entry, color);
     const Vector given = color;
     // One with an image of what glows has its glow by now.
-    const bool glowsAlike = entry.glowMap.name.isEmpty() || (imaged && entry.glowMap.name == entry.colorMap.name);
+    const bool glowsAlike = entry.glowMap.name.isEmpty() || (imaged && glowsAsColored(entry));
     if (glowsAlike) {
         const Vector full = entry.glowMap.name.isEmpty() ? Vector{0, 0, 0} : Vector{1, 1, 1};
         const Vector glow = entry.glow.value_or(full);
@@ -702,9 +717,15 @@ ObjImport readObj(const QString &path, qint64 limit) {
     const bool named = !libraries.isEmpty();
     if (!named)
         libraries << QFileInfo(mtlPathFor(path)).fileName();
-    for (const QString &library : std::as_const(libraries))
-        if (!readMaterials(folder.filePath(library), limit, &listed, &entries) && named)
+    for (const QString &library : std::as_const(libraries)) {
+        // Beside the file or below it, as its images are. One that names a
+        // place on another computer is looked for beside it by its name.
+        QString clean = QDir::cleanPath(QString(library).replace('\\', '/'));
+        if (clean.startsWith('/') || clean.section('/', 0, 0).contains(':') || clean == ".." || clean.startsWith("../"))
+            clean = clean.section('/', -1);
+        if (!readMaterials(folder.filePath(clean), limit, &listed, &entries) && named)
             noteTexture(&unread, library.left(60));
+    }
     MtlLooks looksOf(std::move(entries), limit);
     bool edges = false, unlaid = false;
 

@@ -40,6 +40,8 @@ struct ShapeResult {
     bool nothing = false;
     // Whether it is that there would be more materials than one object can have.
     bool crowded = false;
+    // Whether it is that it would have more than maxMadePoints.
+    bool tooLarge = false;
 
     bool ok() const { return error.isEmpty(); }
 };

@@ -39,7 +39,9 @@ same all over becomes a number and no picture, which the result tells
 together so that they share the pictures, each as large as it is. One whose own
 `uv` fit is kept as it is; one whose own overlap, or go out of the square, is
 refused: give `--unwrap` to have it laid out anew. A mirror or an array repeats
-the coordinates, so it is applied then, which `warnings` says.
+the coordinates, so it is applied then, which `warnings` says. One that shares
+its mesh and material with others dresses them too; from any that shares only one
+of the two, and would look different, it is unlinked.
 
 **Numbers.** `--size 1024` pixels a side, up to 4096, and `--samples 64` rays a
 pixel: enough for surfaces, more for `light` and `look` in dim places (the grain
@@ -61,7 +63,8 @@ a closer match.
 
 Pictures go to `textures` beside the scene (`--pictures` for elsewhere), as
 `Low-color.png`; one that is there already is left, for undo, and the new one
-numbered, unless `--replace`. `--dry-run` says the layout, the reach and the names
+numbered, unless `--replace`, which still leaves those that another object, the
+scene of a variant or another variant wears. `--dry-run` says the layout, the reach and the names
 and bakes nothing. Not in any picture: glass, a clear coat, sheen and light under
 the skin, which are carried over only when all that is baked has them alike, and
 hair. At 2048 the maps take a minute or two together, `light` and `look` several

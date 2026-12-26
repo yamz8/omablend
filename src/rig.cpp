@@ -788,6 +788,13 @@ QHash<int, QStringList> rigTroubles(const QVector<SceneObject> &objects, const Q
                 troubles << "what it aims at is gone or goes where it goes, so it faces as it did";
             if (std::any_of(asked.cbegin(), asked.cend(), [&](const RigNode &one) { return one.limb.contains(row); }))
                 troubles << "a reach bends it, which says how it is turned, so its aim does nothing";
+            if (nodes[row].aimed >= 0 && aimSettles(object)) {
+                const bool keyed = trackFor(object.tracks, Channel::Rotation);
+                const bool driven = std::any_of(object.rig.drives.cbegin(), object.rig.drives.cend(), [](const RigDrive &drive) { return rigTargetName(drive.target).startsWith("rotation"); });
+                if (keyed || driven)
+                    troubles << QString("aim says its whole turn, so the %1 on its rotation %2 nothing: give the aim a share or most, or aim a parent of it instead")
+                                    .arg(keyed && driven ? "keys and the formula" : keyed ? "keys" : "formula", keyed ? "do" : "does");
+            }
         }
         if (!object.rig.follow.behind.isEmpty() && asked[row].behind < 0)
             troubles << "the one it is to keep behind is gone";

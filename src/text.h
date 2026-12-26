@@ -54,7 +54,8 @@ struct Text {
 };
 
 // The text's mesh, or an empty one with why, in plain English: nothing to be
-// seen in the string, or no way to draw fonts. Needs a QGuiApplication.
+// seen in the string, or no way to draw fonts. Needs a QGuiApplication. One of
+// too many points is empty too, and still says which text it is.
 PolyMesh textMesh(const Text &text, QString *why = nullptr);
 // The attributes a text's faces have: "letter", "word" and "line".
 const QStringList &textMarks();

@@ -732,6 +732,8 @@ bool applyAdd(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
         if (addModifier(run, id, modifier.toObject(), error) < 0)
             return false;
     reportTroubles(run, {id}, outcome);
+    if (op.contains("texture"))
+        reportMissingImages(run, {id}, outcome);
     return resting.isEmpty() || applySet(run, {id}, resting, error);
 }
 
@@ -940,6 +942,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
             return false;
         if (op.contains("parent"))
             reportLostAims(run, outcome);
+        if (op.contains("texture"))
+            reportMissingImages(run, ids, outcome);
         return true;
     }
     const CurveWatch watch(run, ids, outcome);
