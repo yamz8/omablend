@@ -13,6 +13,7 @@
 #include "builtinimages.h"
 #include "depthoffield.h"
 #include "environment.h"
+#include "facesteps.h"
 #include "lightlevel.h"
 #include "modelling.h"
 #include "sceneops.h"
@@ -230,15 +231,34 @@ const QVector<OpSpec> &specs() {
                        {"segments", Type::Whole, 1, maxBevelSegments, "1 is flat (default), 3 or more rounds"},
                        {"edges", Type::Edges, 0, 0, "default sharp: where faces meet at over 30 degrees; a side takes the sharp edges round it"}},
                       "{\"op\": \"bevel\", \"object\": \"Top\", \"width\": 0.02, \"segments\": 3}"};
-        ops << OpSpec{"inset", "Draw a border inside faces, to extrude or to frame.",
+        const char *const place = "A place is {\"where\": \"y > 2 and up > 0.7\", \"inside\": object, \"near\": object or [x, y, z], \"within\": 0.3}, all given holding, "
+                                  "and takes the faces whose middle is there, as things are at rest. where is a formula of x y z (in the scene; with "
+                                  "\"space\": \"object\" along the object's own axes from its middle), height (0 its lowest point to 1 its highest), up (1 "
+                                  "faces up, 0 a wall, -1 down), nx ny nz (the way it faces), index, total and numbers painted with attribute. inside "
+                                  "needs a closed object. The result says how many faces of how many.";
+        ops << OpSpec{"divide",
+                      "Cut four-cornered faces into rows and columns: a grid of panels, tiles, keys or windows for inset to work on.",
                       {objectField(), objectsField(),
-                       {"faces", Type::Faces, 0, 0, "default top; a side is the scene's, +Z the front"},
-                       {"amount", Type::Number, 0.00001, 10000, "required: how far in, in scene units"}},
-                      "{\"op\": \"inset\", \"object\": \"Box\", \"faces\": \"top\", \"amount\": 0.1}"};
+                       {"faces", Type::Faces, 0, 0, "default all"},
+                       {"across", Type::Whole, 1, FaceGrid::most, "how many side by side"},
+                       {"up", Type::Whole, 1, FaceGrid::most, "how many above one another, or along Z on what lies flat"},
+                       {"size", Type::Number, 0.00001, 10000, "instead of both: about how large each is, in scene units"}},
+                      "{\"op\": \"divide\", \"object\": \"Tower\", \"faces\": {\"where\": \"up < 0.5\"}, \"across\": 6, \"up\": 20}"};
+        ops << OpSpec{"inset", "Draw a border inside faces, each by itself or as one, and push the middles in or out: panels, tiles, keys, windows.",
+                      {objectField(), objectsField(),
+                       {"faces", Type::Faces, 0, 0, "default top; a side is the scene's, +Z the front", place},
+                       {"amount", Type::Number, 0.00001, 10000, "required: how far in, in scene units"},
+                       {"each", Type::Bool, 0, 0, "each face by itself; without it faces side by side are one"},
+                       {"depth", Type::Number, -10000, 10000, "then push the middles out, or in when below 0"},
+                       {"material", Type::PartOrNull, 0, 0, "what the middles are then made of, by its name (see paint)"}},
+                      "{\"op\": \"inset\", \"object\": \"Tower\", \"faces\": {\"where\": \"up < 0.5\"}, \"each\": true, \"amount\": 0.05, \"depth\": -0.04, "
+                      "\"material\": \"Glass\"}"};
         ops << OpSpec{"extrudeFaces", "Push faces out along the way they face, or in: after inset, a recess or a raised panel.",
                       {objectField(), objectsField(),
-                       {"faces", Type::Faces, 0, 0, "default top; inset and extrudeFaces leave the faces' numbers as they were"},
-                       {"amount", Type::Number, -10000, 10000, "required: out, or in when below 0, in scene units"}},
+                       {"faces", Type::Faces, 0, 0, "default top; inset and extrudeFaces leave the faces' numbers as they were", place},
+                       {"amount", Type::Number, -10000, 10000, "required: out, or in when below 0, in scene units"},
+                       {"each", Type::Bool, 0, 0, "each face by itself, the way it faces; without it all go one way, as one"},
+                       {"material", Type::PartOrNull, 0, 0, "what the faces are then made of, by its name (see paint)"}},
                       "{\"op\": \"extrudeFaces\", \"object\": \"Box\", \"faces\": \"top\", \"amount\": -0.3}"};
         ops << OpSpec{"boolean", "Cut a solid by others, join them into it, or keep what they share.",
                       {objectField(),
@@ -297,7 +317,7 @@ const QVector<OpSpec> &specs() {
                        {"type", Type::AttributeType, 0, 0, "needed to make one; a color is [r, g, b, a]"},
                        {"value", Type::Value, 0, 0, "one value for all of faces, edges or points, or for the whole mesh when none is given"},
                        {"values", Type::Values, 0, 0, "instead of value: one for each point or face, or each face's corners in turn; on edges, one for each of edges"},
-                       {"faces", Type::Faces, 0, 0, "with value: only these, or their corners, points or edges"},
+                       {"faces", Type::Faces, 0, 0, "with value: only these, or their corners, points or edges", place},
                        {"edges", Type::Edges, 0, 0, "on edges: which"},
                        {"points", Type::Points, 0, 0, "on points, with value: which"},
                        {"remove", Type::True, 0, 0, "remove it"}},
@@ -309,14 +329,14 @@ const QVector<OpSpec> &specs() {
                       {objectField(), objectsField(),
                        {"edges", Type::Edges, 0, 0, "which; sharp is where faces meet at over 30 degrees, a side takes those of them round it"},
                        {"angle", Type::Number, 0, 180, "instead: those where two faces turn by more than this many degrees"},
-                       {"faces", Type::Faces, 0, 0, "instead: the outline of these faces"},
+                       {"faces", Type::Faces, 0, 0, "instead: the outline of these faces", place},
                        {"clear", Type::True, 0, 0, "unmark them; by itself, unmark all"}},
                       "{\"op\": \"sharpen\", \"object\": \"Can\", \"faces\": \"top\"}"};
 
         QVector<Field> paint{
             objectField(), objectsField(),
             {"material", Type::PartOrNull, 0, 0, "required: its name on the object, made if there is none and starting plain; one a recipe brings is taken over"},
-            {"faces", Type::Faces, 0, 0, "which wear it, taken from what they wore; without it only the material changes"},
+            {"faces", Type::Faces, 0, 0, "which wear it, taken from what they wore; without it only the material changes", place},
         };
         for (const Field &field : lookFields())
             if (paintLooks().contains(field.name))
@@ -787,8 +807,8 @@ QString typeText(const Field &field) {
     case Type::CurvePoints: return "[[x, y, z] or {\"at\", \"corner\", \"in\", \"out\", \"size\", \"tilt\"}, ...]";
     case Type::Outlines: return "[[[x, y], ...], ...]";
     case Type::Sizes: return "[number, ...]";
-    case Type::Faces: return sideNames().join("|") + " or [face, ...]";
-    case Type::Edges: return "sharp|" + sideNames().join("|") + " or [[a, b], ...]";
+    case Type::Faces: return sideNames().join("|") + ", [face, ...] or a place {\"where\", \"inside\", \"near\", \"within\"}";
+    case Type::Edges: return "sharp|" + sideNames().join("|") + ", [[a, b], ...] or a place, for the sharp edges round its faces";
     case Type::Share: return "both|mesh|material";
     case Type::Combine: return "difference|union|intersection";
     case Type::Wears: return "own|other";
@@ -978,7 +998,8 @@ static QString operationFor(const QString &name) {
         {"point", "add"}, {"spot", "add"}, {"area", "add"}, {"mesh", "add"}, {"environment", "scene"}, {"render", "scene"}, {"revolve", "lathe"},
         {"metaball", "blend"}, {"metaballs", "blend"}, {"smoothunion", "blend"}, {"fillet", "blend"}, {"tube", "curve"}, {"pipe", "curve"}, {"formula", "drive"}, {"physics", "simulate"}, {"flag", "cloth"}, {"wind", "cloth"}, {"cape", "cloth"},
         {"fur", "hair"}, {"grass", "hair"}, {"strands", "hair"}, {"sparks", "particles"}, {"rain", "particles"}, {"snow", "particles"}, {"dust", "particles"}, {"smoke", "particles"},
-        {"confetti", "particles"}, {"embers", "particles"}, {"leaves", "particles"}, {"emitter", "particles"}, {"emit", "particles"}, {"swarm", "particles"}};
+        {"panel", "inset"}, {"panels", "inset"}, {"tile", "inset"}, {"tiles", "inset"}, {"windows", "inset"}, {"insetfaces", "inset"}, {"individual", "inset"}, {"raise", "inset"}, {"extrudeindividual", "extrudeFaces"},
+        {"grid", "divide"}, {"subdivide", "divide"}, {"split", "divide"}, {"mask", "paint"}, {"assign", "paint"}, {"confetti", "particles"}, {"embers", "particles"}, {"leaves", "particles"}, {"emitter", "particles"}, {"emit", "particles"}, {"swarm", "particles"}};
     return meant.value(name.toLower());
 }
 

@@ -397,6 +397,10 @@ set_tests_properties(subdivision_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=of
 # The modelling operations: insets, bevels, loop cuts, lathes, extruded
 # outlines, sweeps, and solids cut by one another, checked for closing up and
 # for the volume they hold over many sizes, turns and seeds. No window.
+add_executable(faceplace_tests tests/faceplace_tests.cpp)
+target_link_libraries(faceplace_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME faceplace_tests COMMAND faceplace_tests)
+set_tests_properties(faceplace_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 add_executable(meshshape_tests tests/meshshape_tests.cpp)
 target_link_libraries(meshshape_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME meshshape_tests COMMAND meshshape_tests)

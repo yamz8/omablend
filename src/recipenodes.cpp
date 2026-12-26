@@ -9,7 +9,11 @@ const QVector<RecipeNodeKind> &recipeNodes() {
     using K = RecipeNodeKind;
     static const char *const eachPlace = "index total t x y z";
     static const char *const eachPoint = "index total x y z nx ny nz";
+    static const char *const eachFace = "index total x y z nx ny nz height up";
     static const RecipeField size{"size", T::Size, "1", "how large, one number or [x, y, z]"};
+    static const RecipeField inside{"inside", T::Mesh, "", "only those with their middle in this closed shape"};
+    static const RecipeField near{"near", T::Mesh, "", "only those by this shape, or in it"};
+    static const RecipeField within{"within", T::Number, "", "how far from near"};
     static const RecipeField at{"at", T::Vector, "[0, 0, 0]", "where its middle is"};
     static const QVector<RecipeNodeKind> all = [] {
         QVector<RecipeNodeKind> kinds{
@@ -82,10 +86,10 @@ const QVector<RecipeNodeKind> &recipeNodes() {
               {"size", T::EachSize, "1", "makes each larger or smaller; 0 leaves it out"},
               {"upright", T::Flag, "false", "leaves out the place's own turn"}}},
             {"join", K::Mesh, "several shapes as one, each surface left as it is", "", {{"of", T::Meshes, nullptr, "the shapes"}}},
-            {"paint", K::Mesh, "a shape made of one of the recipe's materials", "index total x y z nx ny nz",
+            {"paint", K::Mesh, "a shape made of one of the recipe's materials", eachFace,
              {{"of", T::Mesh, nullptr, "the shape"},
               {"material", T::Material, nullptr, "which, by its name in \"materials\""},
-              {"where", T::Each, "1", "which faces"}}},
+              {"where", T::Each, "1", "which faces"}, inside, near, within}},
             {"boolean", K::Mesh, "solids cut from, joined into or kept within one another", "",
              {{"of", T::Mesh, nullptr, "the solid"},
               {"with", T::Meshes, nullptr, "what is taken from it"},
@@ -104,15 +108,22 @@ const QVector<RecipeNodeKind> &recipeNodes() {
               {"about", T::Word, "\"middle\"", "what of it stays in place as it turns and grows", "middle bottom"}}},
             {"shift", K::Same, "each point moved by a formula: waves, bends, tapers", eachPoint,
              {{"of", T::Either, nullptr, "a mesh or places"}, {"by", T::EachVector, nullptr, "how far each goes"}}},
-            {"keep", K::Same, "only the faces or places where a formula isn't 0", "index total x y z nx ny nz",
-             {{"of", T::Either, nullptr, "a mesh or places"}, {"where", T::Each, nullptr, "what stays"}}},
+            {"keep", K::Same, "only the faces or places where a formula isn't 0", eachFace,
+             {{"of", T::Either, nullptr, "a mesh or places"}, {"where", T::Each, nullptr, "what stays"}, inside, near, within}},
+            {"divide", K::Mesh, "faces with four corners cut into rows and columns, for panels, tiles, keys or windows to raise", eachFace,
+             {{"of", T::Mesh, nullptr, "the mesh"},
+              {"across", T::Number, "1", "how many across"},
+              {"up", T::Number, "1", "how many up, or along Z on what lies flat"},
+              {"size", T::Number, "", "instead: about how large each piece is"},
+              {"where", T::Each, "1", "which faces"}, inside, near, within}},
             {"mirror", K::Mesh, "a mesh and its reflection", "",
              {{"of", T::Mesh, nullptr, "the mesh"}, {"axis", T::Word, "\"x\"", "across which axis", "x y z"}}},
-            {"raise", K::Mesh, "faces drawn in, then lifted out or pushed in, each on its own", "index total x y z nx ny nz",
+            {"raise", K::Mesh, "faces inset, then lifted out or pushed in, each on its own: panels, tiles, keys, windows", eachFace,
              {{"of", T::Mesh, nullptr, "the mesh"},
               {"where", T::Each, "1", "which faces"},
               {"inset", T::Number, "0", "how far each is drawn in from its edge"},
-              {"amount", T::Number, "0", "how far out, or in when below 0"}}},
+              {"amount", T::Number, "0", "how far out, or in when below 0"},
+              {"material", T::Material, "", "what the raised faces are then made of, by its name in \"materials\""}, inside, near, within}},
             {"bevel", K::Mesh, "sharp edges cut back", "",
              {{"of", T::Mesh, nullptr, "the mesh"},
               {"width", T::Number, nullptr, "how far from the edge"},

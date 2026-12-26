@@ -132,6 +132,11 @@ void Origins::addAmong(const int *begin, const int *end) {
     m_firstAt.push_back(int(m_shares.size()));
 }
 
+void Origins::addVertexShared(std::initializer_list<Share> shares) {
+    m_shares.insert(m_shares.end(), shares.begin(), shares.end());
+    m_firstAt.push_back(int(m_shares.size()));
+}
+
 void carry(const PolyMesh &before, PolyMesh *after, const Origins &origins) {
     if (!before.shapes.isEmpty()) {
         carry(withShapesLent(before), after, origins);

@@ -5,10 +5,12 @@
 #include <QJsonArray>
 #include <QQuaternion>
 #include <QtMath>
+#include <algorithm>
 #include <cmath>
 
 #include "attributejson.h"
 #include "attributes.h"
+#include "facesteps.h"
 #include "shownscene.h"
 #include "smoothing.h"
 #include "heldimages.h"
@@ -187,28 +189,72 @@ bool changeShape(Backend &backend, const SceneObject &object, const QJsonObject 
         if (!chosenFaces(object, op.value("faces"), &faces, error))
             return false;
         const float amount = number(op, "amount", 0);
-        if (name == "inset") {
-            result = shapedAtScale(object, [&](const PolyMesh &mesh) { return insetFaces(mesh, faces, amount); });
-        } else {
-            result = shapedAtScale(object, [&](const PolyMesh &mesh) {
-                ShapeResult lifted;
-                const Extrusion extrusion = extrudeFaces(mesh, faces);
-                if (extrusion.normal.isNull()) {
-                    lifted.error = "its chosen faces face every way at once, so there is no one way to extrude them";
-                    return lifted;
-                }
-                lifted.mesh = extrusion.mesh;
-                for (int vertex : verticesOf(extrusion.mesh, extrusion.faces))
-                    lifted.mesh.vertices[vertex] += extrusion.normal.normalized() * amount;
+        const auto lift = [&faces](const PolyMesh &mesh, float by) {
+            ShapeResult lifted;
+            const Extrusion extrusion = extrudeFaces(mesh, faces);
+            if (extrusion.normal.isNull()) {
+                lifted.error = "its chosen faces face every way at once, so there is no one way to extrude them: \"each\": true takes each the way it faces";
                 return lifted;
-            });
-        }
+            }
+            lifted.mesh = extrusion.mesh;
+            for (int vertex : verticesOf(extrusion.mesh, extrusion.faces))
+                lifted.mesh.vertices[vertex] += extrusion.normal.normalized() * by;
+            return lifted;
+        };
+        result = shapedAtScale(object, [&](const PolyMesh &mesh) {
+            const float depth = number(op, "depth", 0);
+            if (op.value("each").toBool())
+                return name == "inset" ? raiseEach(mesh, faces, amount, depth) : raiseEach(mesh, faces, 0, amount);
+            if (name != "inset")
+                return lift(mesh, amount);
+            const ShapeResult framed = insetFaces(mesh, faces, amount);
+            return framed.ok() && depth != 0 ? lift(framed.mesh, depth) : framed;
+        });
     }
     if (!result.ok()) {
         *error = quoted(object.name) + ": " + result.error;
         return false;
     }
     return backend.setMesh(object.id, result.mesh);
+}
+
+bool divideObject(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *note, QString *error) {
+    QSet<int> faces;
+    if (!chosenFaces(object, op.contains("faces") ? op.value("faces") : QJsonValue("all"), &faces, error))
+        return false;
+    FaceGrid grid;
+    grid.across = op.value("across").toInt(1), grid.up = op.value("up").toInt(1);
+    grid.size = number(op, "size", 0);
+    // shapedAtScale() hands over the mesh as large as it is shown.
+    QMatrix4x4 into = objectTransform(object);
+    const QVector3D size(std::abs(object.scale.x()), std::abs(object.scale.y()), std::abs(object.scale.z()));
+    if (size.x() > 0 && size.y() > 0 && size.z() > 0)
+        into.scale(QVector3D(1, 1, 1) / size);
+    int left = 0;
+    ShapeResult result = shapedAtScale(object, [&](const PolyMesh &mesh) { return divideFaces(mesh, faces, grid, into, maxEvaluatedFaces, &left); });
+    if (result.ok() && left == faces.size())
+        result.error = "none of those faces has four corners, and only such are cut into rows and columns";
+    if (!result.ok()) {
+        *error = quoted(object.name) + ": " + result.error;
+        return false;
+    }
+    *note = QString("%1: cut %2 faces into %3").arg(quoted(object.name)).arg(faces.size() - left).arg(result.faces.size());
+    if (left > 0)
+        *note += QString("; %1 without four corners stayed whole").arg(left);
+    return result.mesh.faces.size() == object.mesh.faces.size() || backend.setMesh(object.id, result.mesh);
+}
+
+bool numberFaces(const SceneObject &object, QJsonObject *op, QString *error) {
+    QSet<int> faces;
+    if (!chosenFaces(object, op->value("faces"), &faces, error))
+        return false;
+    QVector<int> ordered(faces.cbegin(), faces.cend());
+    std::sort(ordered.begin(), ordered.end());
+    QJsonArray numbers;
+    for (int face : std::as_const(ordered))
+        numbers << face;
+    op->insert("faces", numbers);
+    return true;
 }
 
 bool changeAttribute(Backend &backend, const SceneObject &object, const QJsonObject &op, QString *error) {
