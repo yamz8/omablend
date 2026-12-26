@@ -33,10 +33,10 @@ and textures.
 - `describe` also warns of a layer that is hardly to be seen anywhere, and of a name
   that is painted nowhere.
 - `set` changes the object's own material, and `paint` with `vary` one of its parts.
-  `null` takes it away. Objects may share a `vary`, and 1000 that do cost little
-  more than plain ones. The most is 8 layers, 16 colours to a ramp, 8 painted
-  numbers (a colour is three), and a limit on the work of all formulas together,
-  which the error names; noises cost most.
+  `null` takes it away. Objects may share a `vary`: 1000 that do take the graphics
+  card about twice as long to draw as plain ones. The most is 8 layers, 16 colours
+  to a ramp, 8 painted numbers (a colour is three), and a limit on the work of all
+  formulas together, which the error names; noises cost most.
 - The quick and the traced render, `look` and the window agree, but for noise finer
   than a pixel, which the quick one fades out. Glass, coats and sheen don't vary,
   nor do hair and particles but for copies.
