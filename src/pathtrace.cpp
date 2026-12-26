@@ -61,6 +61,7 @@ QString Session::problem() const { return "This Omablend was built without Embre
 #include "depthoffield.h"
 #include "envprobe.h"
 #include "likemeshes.h"
+#include "pathbend.h"
 #include "pathclean.h"
 #include "pathfibres.h"
 #include "pathlayers.h"
@@ -118,6 +119,18 @@ private:
     bool m_srgb = false, m_once = false;
 };
 
+// Where in so many steps a time is: the step before it, and how far on from
+// there to the next. Embree does the same with what it is given.
+struct Between {
+    size_t step;
+    float on;
+    Between(float time, size_t steps) {
+        const float at = time * float(steps - 1);
+        step = std::min(size_t(at), steps - 2);
+        on = at - float(step);
+    }
+};
+
 // The triangles of one mesh. In the scene's own space for most bodies; one
 // with many copies is held once in its object's space, with a tree of its
 // own that every copy points to.
@@ -135,6 +148,28 @@ struct Form {
     // many that is. `held` is them.
     int fibre = 0;
     std::shared_ptr<const HairStrands> strands;
+    // One that bends while the shutter is open has its points and normals at
+    // evenly spread times as well (see pathmotion.h), which Embree goes between
+    // as is done here. The rest of it is as at the frame.
+    struct Bend {
+        const float *held = nullptr;
+        std::vector<V3> points, normals, tangents, binormals;
+    };
+    std::vector<Bend> bends;
+    V3 pointAt(quint32 corner, float time) const {
+        const auto there = [corner](const float *held) { return V3{held[3 * size_t(corner)], held[3 * size_t(corner) + 1], held[3 * size_t(corner) + 2]}; };
+        if (bends.empty())
+            return there(held);
+        const Between now(time, bends.size());
+        return mix(there(bends[now.step].held), there(bends[now.step + 1].held), now.on);
+    }
+    V3 normalAt(quint32 corner, float time) const { return bends.empty() ? normals[corner] : between(&Bend::normals, corner, time); }
+    V3 tangentAt(quint32 corner, float time) const { return bends.empty() ? tangents[corner] : between(&Bend::tangents, corner, time); }
+    V3 binormalAt(quint32 corner, float time) const { return bends.empty() ? binormals[corner] : between(&Bend::binormals, corner, time); }
+    V3 between(std::vector<V3> Bend::*all, quint32 corner, float time) const {
+        const Between now(time, bends.size());
+        return mix((bends[now.step].*all)[corner], (bends[now.step + 1].*all)[corner], now.on);
+    }
     Form() = default;
     ~Form() {
         if (tree)
@@ -150,18 +185,6 @@ struct Stance {
     V3 way[3], upright[3];
     V3 directed(V3 v) const { return copy ? way[0] * v.x + way[1] * v.y + way[2] * v.z : v; }
     V3 turned(V3 n) const { return copy ? unit(upright[0] * n.x + upright[1] * n.y + upright[2] * n.z) : n; }
-};
-
-// Where in so many steps a time is: the step before it, and how far on from
-// there to the next. Embree does the same with what it is given.
-struct Between {
-    size_t step;
-    float on;
-    Between(float time, size_t steps) {
-        const float at = time * float(steps - 1);
-        step = std::min(size_t(at), steps - 2);
-        on = at - float(step);
-    }
 };
 
 // A copy that moves, at one time while the shutter is open.
@@ -251,10 +274,13 @@ struct Body : Stance {
 };
 
 // A triangle that gives light, or a cell of one. In the mesh's own space where
-// its body moves.
+// its body moves. Of a body that bends it is told by shares of the triangle's
+// sides, x along the first and y along the second, and by where its corners are
+// in the form.
 struct GlowTriangle {
     V3 a, ab, ac, normal;
     int body;
+    size_t first = 0;
     float density = 0;
     QVector2D at, along, up; // The image at a, and how it changes along ab and ac.
 };
@@ -857,12 +883,14 @@ public:
     int numberOf(const SceneCopy::Body &body) {
         if (body.grains && body.grains->shape != Grains::Copies)
             return 0; // These share nothing, so any number does.
-        const Of of = body.strands ? Of{strandsOf(body), -2} : Of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
+        const Of of = !body.bends.isEmpty() || !body.sways.isEmpty() ? bentOf(body) : body.strands ? Of{strandsOf(body), -2} : Of{m_meshes.numberOf(body.mesh, body.shading, body.mapping), partOf(body)};
         const auto found = m_numbers.constFind(of);
         return found != m_numbers.constEnd() ? *found : *m_numbers.insert(of, int(m_numbers.size()));
     }
     int find(const SceneCopy::Body &body) const {
         if (body.grains && body.grains->shape != Grains::Copies)
+            return -1;
+        if (!body.bends.isEmpty() || !body.sways.isEmpty())
             return -1;
         if (body.strands) {
             const qsizetype hair = m_hair.indexOf(body.strands);
@@ -876,6 +904,16 @@ private:
     using Of = QPair<int, int>;
     // How many parts there are decides which numbers of the mesh name one.
     static int partOf(const SceneCopy::Body &body) { return body.part < 0 ? -1 : body.partCount * 100000 + body.part; }
+    // One that bends is like its own other parts and nothing else. Holding what
+    // tells it apart keeps the address of that its own.
+    Of bentOf(const SceneCopy::Body &body) {
+        const auto same = [&](const SceneCopy::Body &one) { return one.bends.constData() == body.bends.constData() && one.sways.constData() == body.sways.constData() && one.part == body.part; };
+        const auto found = std::find_if(m_bent.cbegin(), m_bent.cend(), same);
+        if (found != m_bent.cend())
+            return {int(found - m_bent.cbegin()), -3};
+        m_bent << body;
+        return {int(m_bent.size()) - 1, -3};
+    }
     // Alike strands are one list (see hairStrands()).
     int strandsOf(const SceneCopy::Body &body) {
         if (!m_hair.contains(body.strands))
@@ -884,6 +922,7 @@ private:
     }
     LikeMeshes m_meshes;
     QVector<std::shared_ptr<const HairStrands>> m_hair;
+    QVector<SceneCopy::Body> m_bent;
     QHash<Of, int> m_numbers;
 };
 
@@ -907,6 +946,9 @@ struct Pixel {
     // that which shines with an image (see halo.h).
     V3 shining;
     float pictured = 0;
+    // Whether something brighter than white went by here while the shutter was
+    // open, seen straight.
+    bool streaked = false;
 };
 
 // Where a path begins that no eye sends out (see Tracer::lightAt()): on a
@@ -1245,6 +1287,21 @@ private:
             form->normals.push_back(place ? body.turned(from(triangles.normals[i])) : from(triangles.normals[i]));
         }
         form->indices.assign(triangles.indices.cbegin(), triangles.indices.cend());
+        if (!object.bends.isEmpty()) {
+            const QVector<int> points = pointsDrawn(object.mesh, triangles);
+            for (const QVector<QVector3D> &places : object.bends) {
+                const Mesh bent = bentTo(triangles, points, places);
+                Form::Bend &then = form->bends.emplace_back();
+                for (const QVector3D &point : bent.positions)
+                    then.points.push_back(from(place ? place->map(point) : point));
+                for (const QVector3D &normal : bent.normals)
+                    then.normals.push_back(place ? body.turned(from(normal)) : from(normal));
+                for (const QVector3D &way : bent.tangents)
+                    then.tangents.push_back(from(place ? place->mapVector(way) : way));
+                for (const QVector3D &way : bent.binormals)
+                    then.binormals.push_back(from(place ? place->mapVector(way) : way));
+            }
+        }
         if (!triangles.texcoords.isEmpty()) {
             form->texcoords.assign(triangles.texcoords.cbegin(), triangles.texcoords.cend());
             for (qsizetype i = 0; i < qsizetype(count); ++i) {
@@ -1258,8 +1315,20 @@ private:
     // The form's triangles for Embree, or null without the memory for them.
     RTCGeometry trianglesOf(Form &form) {
         RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_TRIANGLE);
-        auto *vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
-                                                                      3 * sizeof(float), form.points.size()));
+        const size_t steps = std::max<size_t>(1, form.bends.size());
+        if (steps > 1)
+            rtcSetGeometryTimeStepCount(geometry, unsigned(steps));
+        float *vertices = nullptr;
+        for (size_t step = 0; step < steps && (step == 0 || vertices); ++step) {
+            std::vector<V3> &points = form.bends.empty() ? form.points : form.bends[step].points;
+            vertices = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, unsigned(step), RTC_FORMAT_FLOAT3, 3 * sizeof(float), points.size()));
+            for (size_t i = 0; vertices && i < points.size(); ++i)
+                vertices[3 * i] = points[i].x, vertices[3 * i + 1] = points[i].y, vertices[3 * i + 2] = points[i].z;
+            if (step == 0)
+                form.held = vertices;
+            if (!form.bends.empty())
+                form.bends[step].held = vertices, std::vector<V3>().swap(points);
+        }
         auto *indices = static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
                                                                        3 * sizeof(quint32), form.indices.size() / 3));
         if (!vertices || !indices) {
@@ -1267,10 +1336,7 @@ private:
             problem = "There wasn't enough memory for the scene's meshes.";
             return nullptr;
         }
-        for (size_t i = 0; i < form.points.size(); ++i)
-            vertices[3 * i] = form.points[i].x, vertices[3 * i + 1] = form.points[i].y, vertices[3 * i + 2] = form.points[i].z;
         std::copy(form.indices.cbegin(), form.indices.cend(), indices);
-        form.held = vertices;
         rtcCommitGeometry(geometry);
         return geometry;
     }
@@ -1279,18 +1345,42 @@ private:
     // null without the memory for them. Flat ones that turn to the ray: a
     // strand is so thin that the light it sends on is worked out from where
     // across it the ray went, and a round one takes longer to meet.
-    RTCGeometry curvesOf(const HairStrands &strands, const QMatrix4x4 *place, Form &form) {
+    RTCGeometry curvesOf(const SceneCopy::Body &object, const QMatrix4x4 *place, Form &form) {
+        const HairStrands &strands = *object.strands;
         const size_t each = size_t(strands.each), held = each + 2, count = size_t(strands.count);
+        const size_t steps = std::max<size_t>(1, size_t(object.sways.size()));
         RTCGeometry geometry = rtcNewGeometry(m_embree.device, RTC_GEOMETRY_TYPE_FLAT_CATMULL_ROM_CURVE);
-        auto *points = geometry ? static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4, 4 * sizeof(float), held * count)) : nullptr;
-        auto *firsts = points ? static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT, sizeof(quint32), (each - 1) * count)) : nullptr;
+        if (geometry && steps > 1)
+            rtcSetGeometryTimeStepCount(geometry, unsigned(steps));
+        quint32 *firsts = geometry ? static_cast<quint32 *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT, sizeof(quint32), (each - 1) * count)) : nullptr;
+        for (size_t step = 0; step < steps && firsts; ++step) {
+            auto *points = static_cast<float *>(rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, unsigned(step), RTC_FORMAT_FLOAT4, 4 * sizeof(float), held * count));
+            if (!points) {
+                firsts = nullptr;
+                break;
+            }
+            putStrands(steps > 1 ? *object.sways[qsizetype(step)] : strands, place, points);
+            if (step == 0)
+                form.held = points;
+            if (steps > 1)
+                form.bends.emplace_back().held = points;
+        }
         if (!firsts) {
             if (geometry)
                 rtcReleaseGeometry(geometry);
             problem = "There wasn't enough memory for the scene's hair.";
             return nullptr;
         }
-        for (size_t i = 0; i < count; ++i) {
+        for (size_t i = 0; i < count; ++i)
+            for (size_t k = 0; k + 1 < each; ++k)
+                *firsts++ = quint32(i * held + k);
+        form.fibre = int(held);
+        rtcCommitGeometry(geometry);
+        return geometry;
+    }
+    static void putStrands(const HairStrands &strands, const QMatrix4x4 *place, float *points) {
+        const size_t each = size_t(strands.each), held = each + 2;
+        for (size_t i = 0; i < size_t(strands.count); ++i) {
             const float *from = strands.strand(int(i));
             float *to = points + i * held * 4;
             for (size_t k = 0; k < each; ++k) {
@@ -1305,13 +1395,7 @@ private:
                 to[a] = a < 3 ? 2 * first[a] - first[a + 4] : first[3];
                 to[4 * (each + 1) + size_t(a)] = a < 3 ? 2 * last[a] - last[a - 4] : last[3];
             }
-            for (size_t k = 0; k + 1 < each; ++k)
-                *firsts++ = quint32(i * held + k);
         }
-        form.held = points;
-        form.fibre = int(held);
-        rtcCommitGeometry(geometry);
-        return geometry;
     }
 
     void addHair(const SceneCopy::Body &object, qsizetype at) {
@@ -1337,7 +1421,7 @@ private:
         RTCGeometry geometry = nullptr;
         if (!form) {
             form = std::make_shared<Form>();
-            geometry = curvesOf(strands, once ? nullptr : &place, *form);
+            geometry = curvesOf(object, once ? nullptr : &place, *form);
             if (!geometry)
                 return;
             form->strands = object.strands;
@@ -1355,6 +1439,7 @@ private:
             }
             geometry = instanceOf(*form, object, &body);
         }
+        m_moving = m_moving || !form->bends.empty();
         body.copy = once;
         body.row = object.row;
         body.from = at;
@@ -1633,6 +1718,8 @@ private:
         body.row = object.row;
         body.from = at;
         dress(object, *form, &body);
+        const bool bends = !form->bends.empty();
+        m_moving = m_moving || bends;
         rtcAttachGeometryByID(m_embree.scene, geometry, unsigned(m_bodies.size()));
         rtcReleaseGeometry(geometry);
         if (largest(body.glow) > 0) {
@@ -1641,7 +1728,7 @@ private:
                 return once && !moves ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
             };
             const bool pictured = body.pictured = body.glowVaries() && !form->texcoords.empty();
-            if (moves)
+            if (moves || bends)
                 body.glowSteps = 1;
             if (pictured) {
                 constexpr double mostCells = 8192;
@@ -1651,15 +1738,21 @@ private:
             }
             for (size_t i = 0; i + 2 < form->indices.size(); i += 3) {
                 const V3 a = point(i);
-                GlowTriangle triangle{a, point(i + 1) - a, point(i + 2) - a, {}, int(m_bodies.size())};
-                const V3 square = cross(triangle.ab, triangle.ac);
+                GlowTriangle triangle{a, point(i + 1) - a, point(i + 2) - a, {}, int(m_bodies.size()), i};
+                const V3 square = bends ? squareOf(body, place, *form, i, theFrame) : cross(triangle.ab, triangle.ac);
                 const float area = length(square) / 2;
                 if (area > 0)
                     triangle.normal = square * (0.5f / area);
                 // One that grows on the way is picked by its size over all of
                 // it, so that there is always some chance of it. What the
                 // chance is per unit of its area is known for each time.
-                const float share = moves ? meanGrown(body, triangle.normal) : 1;
+                float share = moves ? meanGrown(body, triangle.normal) : 1;
+                if (bends) {
+                    triangle.a = {}, triangle.ab = {1, 0, 0}, triangle.ac = {0, 1, 0};
+                    share = 0;
+                    for (int look = 0; look < 8 && area > 0; ++look)
+                        share += length(squareOf(body, place, *form, i, (look + 0.5f) / 8)) / (16 * area);
+                }
                 if (pictured) {
                     triangle.at = form->texcoords[form->indices[i]];
                     triangle.along = form->texcoords[form->indices[i + 1]] - triangle.at;
@@ -1668,7 +1761,7 @@ private:
                 } else {
                     if (area > 0)
                         addGlow(triangle, area, luminance(body.glow) * share);
-                    if (moves)
+                    if (moves || bends)
                         body.glowDensities.push_back(luminance(body.glow) * share);
                 }
             }
@@ -1690,6 +1783,25 @@ private:
         for (int i = 0; i < looks; ++i)
             sum += body.at((i + 0.5f) / looks).grown(normal);
         return sum / looks;
+    }
+
+    // The corners of a triangle of one that bends, where they are in the scene at
+    // a time; and what stands square on it, twice as long as it is large.
+    static void cornersOf(const Body &body, const QMatrix4x4 &place, const Form &form, size_t first, float time, V3 (&corners)[3]) {
+        for (size_t i = 0; i < 3; ++i) {
+            const V3 p = form.pointAt(form.indices[first + i], time);
+            corners[i] = body.copy && !body.moves() ? from(place.map(QVector3D(p.x, p.y, p.z))) : p;
+        }
+        if (body.moves()) {
+            const MovedStance now = body.at(time);
+            for (V3 &corner : corners)
+                corner = now.place + now.directed(corner);
+        }
+    }
+    static V3 squareOf(const Body &body, const QMatrix4x4 &place, const Form &form, size_t first, float time) {
+        V3 corners[3];
+        cornersOf(body, place, form, first, time, corners);
+        return cross(corners[1] - corners[0], corners[2] - corners[0]);
     }
 
     // The light picker takes one as often as it gives light.
@@ -1815,9 +1927,8 @@ private:
         const float share[3] = {1 - hit->u - hit->v, hit->u, hit->v};
         V3 place[3], normal[3];
         for (int i = 0; i < 3; ++i) {
-            const float *held = form.held + 3 * size_t(corner[i]), *first = form.held + 3 * size_t(corner[0]);
-            place[i] = body.directed({held[0] - first[0], held[1] - first[1], held[2] - first[2]});
-            normal[i] = unit(body.turned(form.normals[corner[i]])) * (hit->inside ? -1.0f : 1.0f);
+            place[i] = body.directed(form.pointAt(corner[i], hit->time) - form.pointAt(corner[0], hit->time));
+            normal[i] = unit(body.turned(form.normalAt(corner[i], hit->time))) * (hit->inside ? -1.0f : 1.0f);
         }
         // Round where another corner lies under the surface as one has it.
         // It is asked of the whole triangle, so all of it is lit by one rule.
@@ -1911,9 +2022,14 @@ private:
         hit.flat = unit(stance.turned(own));
         if (moved)
             hit.grown = moved->grown(unit(own));
+        if (!form.bends.empty() && largest(body.glow) > 0) {
+            const QMatrix4x4 &place = m_places[number];
+            const size_t first = 3 * size_t(ray.hit.primID);
+            hit.grown = length(squareOf(body, place, form, first, time)) / std::max(1e-30f, length(squareOf(body, place, form, first, theFrame)));
+        }
         if (dot(hit.flat, way) > 0)
             hit.flat = -hit.flat;
-        hit.normal = unit(stance.turned(form.normals[corner[0]]) * w + stance.turned(form.normals[corner[1]]) * u + stance.turned(form.normals[corner[2]]) * v);
+        hit.normal = unit(stance.turned(form.normalAt(corner[0], time)) * w + stance.turned(form.normalAt(corner[1], time)) * u + stance.turned(form.normalAt(corner[2], time)) * v);
         hit.smooth = hit.normal;
         // Seen from behind, a surface faces the ray all the same.
         const bool behind = dot(hit.normal, hit.flat) < 0;
@@ -1945,8 +2061,8 @@ private:
                 hit.roughness *= body.rough.at(at.x(), at.y()).x;
             if (body.normal.isSet()) {
                 const V3 bump = body.normal.at(at.x(), at.y()) * 2 - V3{1, 1, 1};
-                const V3 t = stance.directed(form.tangents[corner[0]] * w + form.tangents[corner[1]] * u + form.tangents[corner[2]] * v);
-                const V3 b = stance.directed(form.binormals[corner[0]] * w + form.binormals[corner[1]] * u + form.binormals[corner[2]] * v);
+                const V3 t = stance.directed(form.tangentAt(corner[0], time) * w + form.tangentAt(corner[1], time) * u + form.tangentAt(corner[2], time) * v);
+                const V3 b = stance.directed(form.binormalAt(corner[0], time) * w + form.binormalAt(corner[1], time) * u + form.binormalAt(corner[2], time) * v);
                 if (dot(t, t) > 0 && dot(b, b) > 0)
                     hit.normal = unit(unit(t) * bump.x + unit(b) * bump.y + hit.normal * std::max(0.05f, bump.z));
             }
@@ -1987,7 +2103,16 @@ private:
     void meetFibre(const Body &body, const Stance &stance, const MovedStance *moved, const RTCRayHit &ray, V3 way, Hit *hit) const {
         const Form &form = *body.form;
         const int pieces = form.fibre - 3, strand = int(ray.hit.primID) / pieces, piece = int(ray.hit.primID) % pieces;
-        const float *p = form.held + 4 * (size_t(strand) * size_t(form.fibre) + size_t(piece));
+        const size_t before = 4 * (size_t(strand) * size_t(form.fibre) + size_t(piece));
+        const float *p = form.held + before;
+        float bent[16];
+        if (!form.bends.empty()) {
+            const Between now(hit->time, form.bends.size());
+            const float *a = form.bends[now.step].held + before, *b = form.bends[now.step + 1].held + before;
+            for (int i = 0; i < 16; ++i)
+                bent[i] = a[i] + (b[i] - a[i]) * now.on;
+            p = bent;
+        }
         const float u = ray.hit.u, u2 = u * u, u3 = u2 * u;
         const float at[4] = {0.5f * (-u3 + 2 * u2 - u), 0.5f * (3 * u3 - 5 * u2 + 2), 0.5f * (-3 * u3 + 4 * u2 + u), 0.5f * (u3 - u2)};
         const float on[4] = {0.5f * (-3 * u2 + 4 * u - 1), 0.5f * (9 * u2 - 10 * u), 0.5f * (-9 * u2 + 8 * u + 1), 0.5f * (3 * u2 - 2 * u)};
@@ -2344,7 +2469,15 @@ private:
             const float s = std::sqrt(at.x);
             V3 point = triangle.a + triangle.ab * (s * (1 - at.y)) + triangle.ac * (s * at.y), normal = triangle.normal;
             float density = triangle.density;
-            if (body.moves()) {
+            if (!body.form->bends.empty()) {
+                const QMatrix4x4 &place = m_places[size_t(triangle.body)];
+                V3 corners[3];
+                cornersOf(body, place, *body.form, triangle.first, hit.time, corners);
+                const V3 square = cross(corners[1] - corners[0], corners[2] - corners[0]);
+                density *= length(squareOf(body, place, *body.form, triangle.first, theFrame)) / std::max(1e-30f, length(square));
+                point = corners[0] + (corners[1] - corners[0]) * point.x + (corners[2] - corners[0]) * point.y;
+                normal = dot(square, square) > 0 ? unit(square) : V3{};
+            } else if (body.moves()) {
                 // Put where it is when the light gets here. The chance of the
                 // triangle is the same at every time, and is spread over as
                 // large a surface as it has then.
@@ -2521,6 +2654,12 @@ private:
         pixel->alpha += 1;
     }
 
+    // Whether a body is seen in one place and then in another while the shutter
+    // is open.
+    bool goesBy(const Body &body) const {
+        return !m_sights.empty() || body.moves() || (body.form && !body.form->bends.empty()) || (body.grains && body.grains->moves);
+    }
+
     // All of a path is at one time: light is quicker than any shutter.
     // One with a start begins at that surface, whatever lies before it.
     void follow(V3 origin, V3 way, float time, Sampler &sampler, Pixel *pixel, const Start *start = nullptr) const {
@@ -2552,10 +2691,12 @@ private:
                 drift(origin, way, time, hit.body < 0 ? infinite : hit.distance, sampler.next().x, &hit);
             // The eye's own sight of a light is kept within what a pixel can
             // show, so the edge of a lamp stays smooth; light found by a rare
-            // path is kept from leaving a bright speck.
-            const auto add = [&](V3 light, bool seen) {
+            // path is kept from leaving a bright speck. What goes by while the
+            // shutter is open is seen for a part of that alone, and keeps its
+            // brightness for its streak to be as bright as so much light is.
+            const auto add = [&](V3 light, bool seen, bool goes = false) {
                 const V3 part = carried * light;
-                const float limit = (seen ? 4.0f : 12.0f) * m_most, most = largest(part);
+                const float limit = (seen ? goes ? 64.0f : 4.0f : 12.0f) * m_most, most = largest(part);
                 if (std::isfinite(most))
                     sum += most > limit ? part * (limit / most) : part;
             };
@@ -2616,7 +2757,9 @@ private:
                 const float leaning = std::max(1e-4f, std::abs(dot(hit.flat, way))), far = travelled + hit.distance;
                 const Body &body = m_bodies[size_t(hit.body)];
                 const float picked = body.grains ? 0 : body.glowDensityAt(hit.triangle, hit.u, hit.v) / hit.grown;
-                add(hit.glow * byChance(density, body.grains ? grainPicked(hit, way, far) : picked * far * far / leaning), seeing);
+                const bool goes = seeing && goesBy(body);
+                pixel->streaked = pixel->streaked || (goes && largest(carried * hit.glow) * m_gain > 1);
+                add(hit.glow * byChance(density, body.grains ? grainPicked(hit, way, far) : picked * far * far / leaning), seeing, goes);
             }
             // Sparks and their like have no halo, here as there: only copies do.
             if (const Body &shines = m_bodies[size_t(hit.body)];
@@ -2813,6 +2956,12 @@ float shown(float light) {
     return light <= knee ? std::max(0.0f, light) : knee + (1 - knee) * (1 - std::exp((knee - light) / (1 - knee)));
 }
 
+// And back, for what isn't quite white.
+float unshown(float seen) {
+    constexpr float knee = 0.6f;
+    return seen <= knee ? seen : knee - (1 - knee) * std::log(1 - (std::min(seen, 0.999f) - knee) / (1 - knee));
+}
+
 // Does work(y) for every row, on so many threads.
 template <typename Work>
 void inRows(int rows, int threads, const Work &work) {
@@ -2959,7 +3108,13 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
     const int w = settings.size.width(), h = settings.size.height();
     const float share = 1.0f / canvas.done();
     const V3 background = linear(settings.background);
+    const float gain = float(std::exp2(settings.view.exposure));
     const Shown show(settings.view);
+    // The light that shows as the background.
+    V3 lit = background;
+    if (!settings.view.filmic)
+        lit = {unshown(lit.x), unshown(lit.y), unshown(lit.z)};
+    lit = from(settings.view.lightOf({lit.x, lit.y, lit.z}));
     QImage image(w, h, QImage::Format_RGBA8888);
     if (plain)
         *plain = QImage(w, h, QImage::Format_RGBA8888);
@@ -2978,9 +3133,21 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
             if (alpha <= 0) {
                 std::copy(clear, clear + 4, out);
             } else {
-                V3 seen = show(light.light[i] * (1 / alpha));
-                if (!settings.transparent)
-                    seen = mix(background, seen, alpha);
+                V3 seen;
+                float covered = alpha;
+                if (!pixel.streaked) {
+                    seen = show(light.light[i] * (1 / alpha));
+                    if (!settings.transparent)
+                        seen = mix(background, seen, alpha);
+                } else if (!settings.transparent) {
+                    // What is brighter than white and was here for a part of the
+                    // time adds its light to what is behind it, as in a plain
+                    // render, rather than cover it as white paint would.
+                    seen = show(light.light[i] + lit * (1 - alpha));
+                } else {
+                    covered = std::clamp(largest(light.light[i]) * gain, alpha, 1.0f);
+                    seen = show(light.light[i] * (1 / covered));
+                }
                 // A soft gradient has too few of these levels to go through
                 // without steps, so each pixel is rounded up as often as it is
                 // near the next. A colour that is a level stays that.
@@ -2990,7 +3157,7 @@ QImage develop(const Canvas &canvas, const Light &light, const Settings &setting
                     return byte(toSrgb(c) + (up - 0.5f) * 0.98f / 255);
                 };
                 out[0] = dithered(seen.x, 0), out[1] = dithered(seen.y, 1), out[2] = dithered(seen.z, 2);
-                out[3] = settings.transparent ? byte(alpha) : 255;
+                out[3] = settings.transparent ? byte(covered) : 255;
             }
             if (bare) {
                 if (pixel.glow > 0)

@@ -148,10 +148,9 @@ does. `shutter` is the share of a frame it is open, 0 (the default, no blur) to
   cameras the frame has only what is there from that frame on.
 - Colours, materials and a light's strength are those of the frame itself.
 - **Shapes that change** (a skin its bones bend, shape keys, a recipe with
-  `frame` in it, a Boolean whose cutter moves) are blurred in a plain render and
-  **not with `--traced`**, which has them as they are at the frame. A shape that
-  gets other points meanwhile can't be followed: it is held as it is on the
-  frame's side of the change.
+  `frame` in it, cloth, a Boolean whose cutter moves), and the hair on them, are
+  blurred too. A shape that gets other points meanwhile can't be followed: it is
+  held as it is on the frame's side of the change.
 - A plain render draws the frame at 8 to 128 moments, one for each 1.5 pixels
   that anything goes, and adds up their light; `--json` has the number in
   `motionBlur`, the text a line. Each costs a drawing of the scene, and a frame where nothing
@@ -161,8 +160,8 @@ does. `shutter` is the share of a frame it is open, 0 (the default, no blur) to
   `--samples 256` or more. With `--passes`, light, albedo and normal are blurred;
   `depth`, `position` and the ids are those of the frame itself, which the smear
   reaches beyond.
-- A very bright glowing thing leaves a paler streak traced than drawn, as no
-  path counts for more than a few times white.
+- What is brighter than white leaves a streak as bright traced as drawn. Scenes
+  traced before that was so have brighter streaks now, as from sparks.
 
 ## The halo round what glows
 

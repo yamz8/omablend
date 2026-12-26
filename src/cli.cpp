@@ -1002,6 +1002,7 @@ int render(const QStringList &arguments) {
     // What the raster render's view is given (see RenderScene.qml). It keeps
     // what it was given last, so all of it is said each time.
     int mostDrawn = 0;
+    bool coarseBends = false; // Of a traced one.
     double farthest = 0;
     const auto drawRaster = [&](OffscreenRenderer &renderer, SceneError::Kind *problem, QString *detail) {
         const QImage image = renderer.render(pictureSize, {{"region", region}, {"glowOff", false}, {"backdropOff", false}, {"exposureOffset", 0.0}}, problem, detail);
@@ -1030,6 +1031,9 @@ int render(const QStringList &arguments) {
                               : QString("Motion blur: %1 moments %2, as the scene's shutter is open for %3 of a frame. --shutter 0 leaves it out and is faster.")
                                     .arg(several ? QString("up to %1").arg(mostDrawn) : QString::number(mostDrawn), several ? "drawn for each frame" : "drawn and added up")
                                     .arg(backend.shutter());
+    };
+    const auto bendsNote = [&] {
+        return coarseBends ? QString("What bends or grows here goes in fewer straight ways while the shutter is open than it should, as more would fill the memory: fewer strands, or a coarser mesh, would blur more smoothly.") : QString();
     };
     // A file from before the setting has a halo drawn and none traced, which
     // would else be found by laying the two beside each other.
@@ -1063,6 +1067,7 @@ int render(const QStringList &arguments) {
         PathTrace::Eye from = PathTrace::Eye::of(eye, objects);
         PathTrace::SceneCopy copy = PathTrace::SceneCopy::of(objects, backend.environment());
         PathTrace::addMotion(&copy, &from, stored, eyeRow, backend.currentFrame(), backend.shutter());
+        coarseBends = coarseBends || copy.coarseBends;
         PathTrace::addParticles(&copy, stored, objects, backend.timing(), backend.currentFrame(), backend.shutter());
         if (trace.autoExposure && inPart) {
             // What suits the whole picture, or its parts would not go
@@ -1228,7 +1233,7 @@ int render(const QStringList &arguments) {
             if (mostDrawn > 0)
                 result.insert("motionBlur", blurJson());
             QJsonArray warnings;
-            for (const QString &note : {layersNote, shutterNote(), haloNote(), fewerNote()})
+            for (const QString &note : {layersNote, shutterNote(), bendsNote(), haloNote(), fewerNote()})
                 if (!note.isEmpty())
                     warnings << note;
             if (!warnings.isEmpty())
@@ -1260,7 +1265,7 @@ int render(const QStringList &arguments) {
         }
         if (!json && trace.passes)
             print(stdout, QString("Passes: %1 to %2").arg(framePath(passesPath, first), framePath(passesPath, last)));
-        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), haloNote(), fewerNote()})
+        for (const QString &note : {partNote.isEmpty() ? QString() : partNote.mid(2, 1).toUpper() + partNote.mid(3) + ".", cutsNote, layersNote, momentsLine(true), shutterNote(), bendsNote(), haloNote(), fewerNote()})
             if (!json && !note.isEmpty())
                 print(stdout, note);
         return 0;
@@ -1379,7 +1384,7 @@ int render(const QStringList &arguments) {
         if (environment != Environment())
             result.insert("environment", EnvironmentFile::describe(environment));
         QJsonArray warnings;
-        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote(), haloNote(), fewerNote()})
+        for (const QString &note : {environmentNote, roomNote, layersNote, shutterNote(), bendsNote(), haloNote(), fewerNote()})
             if (!note.isEmpty())
                 warnings << note;
         if (!warnings.isEmpty())
