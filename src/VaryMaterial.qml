@@ -102,10 +102,12 @@ Q3D.CustomMaterial {
     destinationBlend: soft ? Q3D.CustomMaterial.OneMinusSrcAlpha : Q3D.CustomMaterial.NoBlend
     sourceAlphaBlend: soft ? Q3D.CustomMaterial.One : Q3D.CustomMaterial.NoBlend
     destinationAlphaBlend: soft ? Q3D.CustomMaterial.OneMinusSrcAlpha : Q3D.CustomMaterial.NoBlend
-    // How far away it is is drawn first, so that the steps are run for what is in
-    // front and for nothing behind it, however many copies or folds stand there.
-    // What is seen through has to show what is behind it.
-    depthDrawMode: glass > 0 && holes === "" ? Q3D.Material.OpaqueOnlyDepthDraw : Q3D.Material.OpaquePrePassDepthDraw
+    // Of copies, how far away each is is drawn first, so that the steps are run for
+    // what is in front and for nothing behind it: a thousand of them are one draw,
+    // which the graphics card can't be called away from. It can between the triangles
+    // of a single thing, whose shadow is then thrown without this shader, which is
+    // half the time of a wall. What is seen through has to show what is behind it.
+    depthDrawMode: holes === "" && (!copies || glass > 0) ? Q3D.Material.OpaqueOnlyDepthDraw : Q3D.Material.OpaquePrePassDepthDraw
     vertexShader: copies ? "qrc:/varycopies.vert" : "qrc:/vary.vert"
     fragmentShader: "qrc:/vary" + holes + (coat > 0 ? "coat" : "") + (glass > 0 ? "glass" : "") + ".frag"
 
