@@ -324,6 +324,12 @@ bool sendSceneJson(const SceneSink &sink, const QVector<SceneObject> &objects, c
                 hairs << hairToJson(hair);
             entry.insert("hair", hairs);
         }
+        if (object.hasMesh() && !object.particles.isEmpty()) {
+            QJsonArray sets;
+            for (const Particles &set : object.particles)
+                sets << particlesToJson(set);
+            entry.insert("particles", sets);
+        }
         // The parent by its place in the list, as names needn't be unique;
         // only a linked object says so.
         if (parents[row] >= 0)
@@ -592,6 +598,20 @@ bool sceneFromJson(const QByteArray &data, QVector<SceneObject> *objects, SceneE
                 if (std::any_of(object.hairs.cbegin(), object.hairs.cend(), [&](const Hair &had) { return had.name == hair.name; }))
                     return bad(QStringLiteral("hair (two are called \"%1\")").arg(hair.name));
                 object.hairs << hair;
+            }
+        }
+        if (entry.contains("particles")) {
+            const QJsonArray sets = entry.value("particles").toArray();
+            if (staged || bone || !entry.value("particles").isArray() || sets.size() > maxParticleSets)
+                return bad("particles");
+            for (const QJsonValue &one : sets) {
+                Particles set;
+                QString why;
+                if (!one.isObject() || !particlesFromJson(one.toObject(), &set, &why))
+                    return bad(why.isEmpty() ? QStringLiteral("particles") : QStringLiteral("particles (%1)").arg(why));
+                if (std::any_of(object.particles.cbegin(), object.particles.cend(), [&](const Particles &had) { return had.name == set.name; }))
+                    return bad(QStringLiteral("particles (two are called \"%1\")").arg(set.name));
+                object.particles << set;
             }
         }
         // The parent's place in the list, counting from 0. Kept for now as

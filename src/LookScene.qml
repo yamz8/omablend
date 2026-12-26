@@ -53,6 +53,10 @@ Item {
         id: shownHair
         scene: look.objects ?? null
     }
+    ShownParticles {
+        id: shownParticles
+        scene: look.objects ?? null
+    }
 
     Q3D.View3D {
         id: solid
@@ -107,6 +111,7 @@ Item {
         }
         GroupedObjects { groups: objectGroups }
         HairStrands { from: shownHair; pixels: look.height * Screen.devicePixelRatio }
+        ParticleClouds { from: shownParticles; viewMode: "solid" }
         Q3D.Repeater3D {
             model: objectGroups.singles
             delegate: Q3D.Model {

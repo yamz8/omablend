@@ -409,6 +409,12 @@ Item {
         id: shownHair
         scene: backend
     }
+    ShownParticles {
+        id: shownParticles
+        objectName: "shownParticles"
+        scene: backend
+        patient: true
+    }
 
     TracedView {
         id: traced
@@ -658,6 +664,11 @@ Item {
             from: shownHair
             most: tool.mode !== "" || backend.playing ? 6000 : 40000
             pixels: view.height * Screen.devicePixelRatio
+        }
+        ParticleClouds {
+            visible: !traced.shown && viewport.viewMode !== "wireframe" && !backend.sculpting && !backend.editing
+            from: shownParticles
+            viewMode: viewport.drawMode
         }
         // The selection's boxes round the objects among those.
         Q3D.Model {

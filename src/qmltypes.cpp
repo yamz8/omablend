@@ -11,6 +11,7 @@
 #include "orbitcamera.h"
 #include "panoramatexture.h"
 #include "sceneimagetexture.h"
+#include "shownparticles.h"
 #include "studioprobe.h"
 #include "tracedview.h"
 #include "meshgeometry.h"
@@ -33,6 +34,8 @@ void registerQmlTypes() {
     qmlRegisterType<GizmoGeometry>("Omablend", 1, 0, "GizmoGeometry");
     qmlRegisterType<ObjectGroups>("Omablend", 1, 0, "ObjectGroups");
     qmlRegisterType<HairGeometry>("Omablend", 1, 0, "HairGeometry");
+    qmlRegisterType<ShownParticles>("Omablend", 1, 0, "ShownParticles");
+    qmlRegisterType<GrainGeometry>("Omablend", 1, 0, "GrainGeometry");
     qmlRegisterType<ShownHair>("Omablend", 1, 0, "ShownHair");
     qmlRegisterType<ObjectTree>("Omablend", 1, 0, "ObjectTree");
     qmlRegisterType<StagedObjects>("Omablend", 1, 0, "StagedObjects");

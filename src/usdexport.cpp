@@ -1244,7 +1244,7 @@ void Writer::creases(int depth, const PolyMesh &mesh, const Attribute &attribute
 }
 
 QStringList Writer::leftOut() const {
-    QStringList sheens, subsurfaces, lamps, glass, bones, hairy;
+    QStringList sheens, subsurfaces, lamps, glass, bones, hairy, giving;
     for (int row = 0; row < m_objects.size(); ++row) {
         const SceneObject &object = m_objects[row];
         if (isWritten(object) && object.isLight() && object.kind != u"sun" && object.kind != u"area")
@@ -1253,6 +1253,8 @@ QStringList Writer::leftOut() const {
             bones << object.name;
         if (isWritten(object) && !object.hairs.isEmpty())
             hairy << object.name;
+        if (object.wanted && !object.tool && !object.particles.isEmpty())
+            giving << object.name;
         const auto wears = [&](float MaterialLayers::*layer) {
             const QVector<WornMaterial> &worn = m_nodes[row].worn.list;
             return std::any_of(worn.cbegin(), worn.cend(), [&](const WornMaterial &one) { return one.material.layers.*layer > 0; });
@@ -1271,6 +1273,7 @@ QStringList Writer::leftOut() const {
     };
     say(bones, QStringLiteral("Bones are left out: %1."));
     say(hairy, QStringLiteral("What grows on these, hair or grass, is left out: %1."));
+    say(giving, QStringLiteral("The particles these give off are left out: %1."));
     QStringList remade;
     // How these are cut goes along as they bend, or is told here.
     QVector<SceneObject> others = m_objects;

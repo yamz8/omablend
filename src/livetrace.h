@@ -8,6 +8,7 @@
 #include <QString>
 #include <QVector3D>
 #include <QVector>
+#include <functional>
 #include <memory>
 
 #include "pictureview.h"
@@ -35,6 +36,10 @@ struct LiveView {
     }
     bool operator!=(const LiveView &other) const { return !(*this == other); }
 };
+
+namespace PathTrace {
+struct SceneCopy;
+}
 
 // The traced render (pathtrace.h) as a picture that is there soon and clears
 // up for as long as nothing changes, for the window's traced view.
@@ -104,7 +109,9 @@ public:
     // The objects as shown (Backend::objects()): with the frame's animation
     // and what a drag previews. The hidden are left out here. Nothing of the
     // list is kept, only a copy that no other thread can harm.
-    void setScene(const QVector<SceneObject> &shown, const Environment &environment);
+    // particles, if any, are written into the copy by whoever has them
+    // (pathgrains.h), as they go by more than what is shown.
+    void setScene(const QVector<SceneObject> &shown, const Environment &environment, const std::function<void(PathTrace::SceneCopy *)> &particles = {});
     // One the same as before changes nothing.
     void setView(const LiveView &view);
     // These two set a mark and return; the threads see it by themselves.

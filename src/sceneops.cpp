@@ -736,6 +736,14 @@ bool applyDuplicate(Run &run, const QVector<int> &ids, const QJsonObject &op, Ou
                     return true;
                 });
             }
+        // What it gives off hits, and is made of, the copies too.
+        if (!object.particles.isEmpty())
+            for (const QHash<QString, QString> &made : std::as_const(copies))
+                if (std::find(made.cbegin(), made.cend(), object.key) != made.cend())
+                    backend.editRigs({copy}, [&](SceneObject &one) {
+                        exchangeParticles(&one.particles, made);
+                        return true;
+                    });
         const QVector<Modifier> modifiers = object.modifiers;
         // Most are made with no other object, and looking for thousands of copies among
         // as many rounds takes minutes.
@@ -829,6 +837,8 @@ bool applyOne(Run &run, const QJsonObject &op, Outcome *outcome, QString *error)
     }
     if (name == "skeleton")
         return applySkeleton(run, op, outcome, error);
+    if (name == "particles")
+        return applyParticles(run, op, outcome, error);
     if (name == "hair")
         return applyHair(run, op, outcome, error);
     if (name == "skin")

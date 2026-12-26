@@ -141,8 +141,9 @@ QVector<SceneObject> shownScene(const QVector<SceneObject> &objects, double fram
     // Written to only where something is hidden, as the list may be shared.
     for (qsizetype row = 0; row < shown.size(); ++row) {
         const SceneObject &object = std::as_const(shown)[row];
-        const bool outlined = object.tool && object.visible && !object.withheld;
-        const bool visible = object.visible && !object.tool && !object.withheld;
+        const bool unseen = object.tool || onlyEmits(object);
+        const bool outlined = unseen && object.visible && !object.withheld;
+        const bool visible = object.visible && !unseen && !object.withheld;
         if (object.outlined == outlined && object.visible == visible)
             continue;
         shown[row].outlined = outlined;

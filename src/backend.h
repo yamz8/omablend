@@ -21,6 +21,7 @@
 
 #include "collections.h"
 #include "hair.h"
+#include "particles.h"
 #include "rules.h"
 #include "animation.h"
 #include "bones.h"
@@ -111,7 +112,7 @@ struct SceneObject {
     // How far each bone of its skin is from rest, in the mesh's own space;
     // none while they are all at rest (see skin.h). No content either.
     QVector<QMatrix4x4> posed;
-    bool isExported() const { return hasMesh() && wanted && !tool; }
+    bool isExported() const { return hasMesh() && wanted && !tool && !onlyEmits(*this); }
     // Whether the window shows anything of it to take hold of.
     bool inWindow() const { return visible || outlined; }
     // The modifiers on its mesh, first to last (see modifiers.h); only an
@@ -123,6 +124,8 @@ struct SceneObject {
     // where that is `scale`.
     QVector<Hair> hairs;
     QVector3D hairScale;
+    // What it gives off (see particles.h).
+    QVector<Particles> particles;
     // The numbers it lends those under it, the formulas that drive it, and the
     // path it follows (see rig.h).
     Rig rig;
@@ -162,7 +165,7 @@ struct SceneObject {
             && material == other.material && parts == other.parts && strength == other.strength && spotAngle == other.spotAngle && panel == other.panel
             && castsShadow == other.castsShadow && fieldOfView == other.fieldOfView && focus == other.focus
             && blur == other.blur && length == other.length && activeCamera == other.activeCamera
-            && modifiers == other.modifiers && hairs == other.hairs && tracks == other.tracks && rig == other.rig && extra == other.extra;
+            && modifiers == other.modifiers && hairs == other.hairs && particles == other.particles && tracks == other.tracks && rig == other.rig && extra == other.extra;
     }
     bool operator==(const SceneObject &other) const {
         return id == other.id && key == other.key && meshId == other.meshId && materialId == other.materialId && sameContent(other);
@@ -753,6 +756,12 @@ public:
     Q_INVOKABLE int addHair(int id);
     Q_INVOKABLE void removeHair(int id, int index);
     Q_INVOKABLE void setHairNumber(int id, int index, const QString &field, double value);
+    // What an object with a mesh gives off (see particles.h), in the same way:
+    // "rate", "count", "life", "speed" and "size", in `selected` as
+    // "particles". One out of its bounds changes nothing.
+    Q_INVOKABLE int addParticles(int id);
+    Q_INVOKABLE void removeParticles(int id, int index);
+    Q_INVOKABLE void setParticleNumber(int id, int index, const QString &field, double value);
     Q_INVOKABLE void setModifierEnabled(int id, int index, bool enabled);
     Q_INVOKABLE void setMirrorAxes(int id, int index, bool x, bool y, bool z);
     Q_INVOKABLE void setMirrorAxis(int id, int index, int axis, bool on);
@@ -1244,6 +1253,7 @@ public:
     QString formulaTrouble() const { return m_formulaTrouble; }
     // As `selected` has them.
     QVariantList hairsOf(const SceneObject &object) const;
+    QVariantList particlesOf(const SceneObject &object) const;
     // Changes the numbers, formulas or path of these as one step; edit says
     // whether it did. False when nothing changed.
     bool editRigs(const QList<int> &ids, const std::function<bool(SceneObject &)> &edit);

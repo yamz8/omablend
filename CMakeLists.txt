@@ -176,6 +176,12 @@ target_link_libraries(shape_tests PRIVATE omablend_core Qt6::Test)
 add_test(NAME shape_tests COMMAND shape_tests)
 set_tests_properties(shape_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Particles: how they move, their file and operation, and both renders.
+add_executable(particles_tests tests/particles_tests.cpp)
+target_link_libraries(particles_tests PRIVATE omablend_core Qt6::Test)
+add_test(NAME particles_tests COMMAND particles_tests)
+set_tests_properties(particles_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OMABLEND=$<TARGET_FILE:omablend>")
+
 # Hair, fur and grass: the strands, their file and operation, and both renders.
 add_executable(hair_tests tests/hair_tests.cpp)
 target_link_libraries(hair_tests PRIVATE omablend_core Qt6::Test)

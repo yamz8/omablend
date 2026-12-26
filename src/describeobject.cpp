@@ -10,6 +10,7 @@
 #include "cuts.h"
 #include "describe.h"
 #include "modifiers.h"
+#include "particlescene.h"
 
 // What an object carries: its attributes, modifiers and keys.
 
@@ -100,6 +101,19 @@ QJsonArray hairJson(const SceneObject &object) {
     for (qsizetype i = 0; i < object.hairs.size(); ++i) {
         QJsonObject entry = hairToJson(object.hairs[i]);
         entry.insert("grows", hairWords(object, int(i)));
+        list << entry;
+    }
+    return list;
+}
+
+QJsonArray particlesJson(const QVector<SceneObject> &stored, int row, const Timing &timing, int frame) {
+    QJsonArray list;
+    for (int i = 0; i < stored[row].particles.size(); ++i) {
+        QJsonObject entry = particlesNamed(particlesToJson(stored[row].particles[i]), [&](const QString &key) {
+            const int other = rowWith(stored, key);
+            return other < 0 ? QString() : stored[other].name;
+        });
+        entry.insert("now", reportToJson(particleReport(stored, row, i, timing, frame)));
         list << entry;
     }
     return list;
