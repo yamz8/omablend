@@ -54,7 +54,7 @@ bool Backend::exportObj(const QString &path) {
         }
     }
     QString detail;
-    if (!writeObj(meshObjects(m_objects), path, &detail)) {
+    if (!writeObj(meshObjects(aimedAtRest(m_objects, m_timing.first)), path, &detail)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }
@@ -126,7 +126,7 @@ bool Backend::exportWith(const QString &path, SceneWriter write) {
         return false;
     }
     QString detail;
-    if (!write(meshObjects(m_objects), path, &detail)) {
+    if (!write(meshObjects(aimedAtRest(m_objects, m_timing.first)), path, &detail)) {
         setError(SceneError::ExportFailed, {name.isEmpty() ? path : name, detail});
         return false;
     }

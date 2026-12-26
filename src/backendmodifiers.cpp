@@ -13,7 +13,9 @@
 #include "meshes.h"
 #include "modelling.h"
 #include "recipe.h"
+#include "picking.h"
 #include "recipegraph.h"
+#include "shownscene.h"
 
 // Backend's modifiers: adding and changing them, live cuts and joins, and
 // baking either into the mesh.
@@ -105,6 +107,56 @@ bool Backend::editRigs(const QList<int> &ids, const std::function<bool(SceneObje
     putRows(made);
     record(before);
     return true;
+}
+
+QVector<SceneObject> Backend::withoutAims(const QSet<int> &ids) const {
+    QVector<SceneObject> scene = m_objects;
+    QVector<Pose> shown;
+    QSet<int> turned;
+    for (int id : ids) {
+        const int row = rowOf(id);
+        if (row < 0 || !m_objects[row].rig.aim.isSet())
+            continue;
+        SceneObject &object = scene[row];
+        object.rig.aim = {};
+        if (object.isBone() || trackFor(object.tracks, Channel::Rotation) || object.rig.drivesChannel(Channel::Rotation))
+            continue;
+        if (shown.isEmpty())
+            shown = shownPoses(m_objects, m_frame);
+        QQuaternion turn = QQuaternion::fromEulerAngles(shown[row].rotation);
+        // A parent that moves takes it along from how the two are at rest.
+        if (const int above = rowOf(object.parent); above >= 0)
+            turn = QQuaternion::fromEulerAngles(m_objects[above].rotation) * QQuaternion::fromEulerAngles(shown[above].rotation).inverted() * turn;
+        const QQuaternion had = QQuaternion::fromEulerAngles(object.rotation);
+        if (std::abs(QQuaternion::dotProduct(had.normalized(), turn.normalized())) > 1 - 1e-7f)
+            continue;
+        object.rotation = tidyAngles(turn.toEulerAngles());
+        turned << id;
+    }
+    if (!turned.isEmpty())
+        carryDescendants(&scene, m_objects, turned);
+    return scene;
+}
+
+bool Backend::stopAims(const QSet<int> &ids) {
+    finishDrag();
+    const QVector<SceneObject> scene = withoutAims(ids);
+    const Snapshot before = snapshot();
+    if (!writeScene(scene))
+        return false;
+    record(before);
+    return true;
+}
+
+void Backend::stopAimsAt(const QSet<int> &gone) {
+    QSet<int> aiming;
+    for (int id : known().rigged()) {
+        const RigAim &aim = std::as_const(m_objects)[rowOf(id)].rig.aim;
+        if (aim.isSet() && !gone.contains(id) && gone.contains(withKey(aim.target)))
+            aiming << id;
+    }
+    if (!aiming.isEmpty())
+        writeScene(withoutAims(aiming));
 }
 
 // Every change ends here (see updateDirty()): the objects that are cut follow

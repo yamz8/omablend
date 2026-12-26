@@ -41,7 +41,8 @@ keeps that shape as its mesh. It is no animation:
   clean: look closely there, and try a higher `detail` or `thickness`.
 - Several `objects` fall together and lie on each other, a napkin on a
   tablecloth: begin with one above the other. What was draped by an operation
-  before lies there like any other thing.
+  before lies there like any other thing. Linked copies among them get a mesh
+  each.
 - A pin can be a line, `[[-0.5, 2, 0], [0.5, 2, 0]]` inside the list, and holds
   every point along it: `"pins": [[[-0.5, 2, 0], [0.5, 2, 0]]]`.
 - Drape after `simulate`, with `frame` the last one, to lay cloth on what fell.

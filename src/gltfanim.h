@@ -75,6 +75,7 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
 // channels); empty means node i is nodes[i]; any other size adds nothing.
 // A node whose pose never differs from its rest pose
 // over the range, and that is never hidden in it, gets no channels, and when none moves nothing at all is
-// added. Returns how many nodes were animated.
+// added. Where the file's nodes stand elsewhere than at rest, `written` says
+// where, for every one of nodes. Returns how many nodes were animated.
 int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNode> &nodes,
-                    const QVector<int> &nodeIndex, const Timing &timing);
+                    const QVector<int> &nodeIndex, const Timing &timing, const QVector<Pose> &written = {});

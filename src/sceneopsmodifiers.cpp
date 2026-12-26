@@ -83,6 +83,15 @@ void reportTroubles(const Run &run, const QVector<int> &ids, Outcome *outcome) {
         outcome->extra.insert("trouble", list);
 }
 
+void reportLostAims(const Run &run, Outcome *outcome) {
+    QVector<int> aiming;
+    for (const SceneObject &object : run.stored())
+        if (object.rig.aim.isSet())
+            aiming << object.id;
+    if (!aiming.isEmpty())
+        reportTroubles(run, aiming, outcome);
+}
+
 } // namespace sceneops
 
 namespace {

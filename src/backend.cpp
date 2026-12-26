@@ -1449,6 +1449,7 @@ void Backend::remove(int id) {
         return;
     finishDrag();
     const Snapshot before = snapshot();
+    stopAimsAt({id});
     const int row = rowOf(id);
     // Its children stay where they are, now children of its own parent.
     const int grandparent = m_objects[row].parent;
@@ -1532,6 +1533,7 @@ void Backend::removeSelected() {
         return;
     finishDrag();
     const Snapshot before = snapshot();
+    stopAimsAt(QSet<int>(m_selected.cbegin(), m_selected.cend()));
     QHash<int, int> parents;
     for (const SceneObject &object : std::as_const(m_objects))
         parents.insert(object.id, object.parent);

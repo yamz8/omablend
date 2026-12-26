@@ -125,7 +125,7 @@ QVector<Pose> posesAt(const QVector<AnimatedNode> &nodes, double frame, QVector<
 }
 
 int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNode> &nodes,
-                    const QVector<int> &nodeIndex, const Timing &timing) {
+                    const QVector<int> &nodeIndex, const Timing &timing, const QVector<Pose> &written) {
     // A node list the indices don't match can't say where anything goes.
     if (!nodeIndex.isEmpty() && nodeIndex.size() != nodes.size())
         return 0;
@@ -140,7 +140,7 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
         const QVector<Pose> poses = posesAt(nodes, timing.first + k);
         for (qsizetype i = 0; i < nodes.size(); ++i) {
             const Pose &pose = poses[i];
-            const Pose &rest = nodes[i].rest;
+            const Pose &rest = written.isEmpty() ? nodes[i].rest : written[i];
             Baked &node = baked[i];
             // A hidden bone still shapes what it did, so it isn't shrunk.
             if (nodes[i].hasMesh && !nodes[i].bone && (trackFor(nodes[i].tracks, Channel::Visible) || nodes[i].rig.drivesChannel(Channel::Visible))) {
@@ -169,7 +169,7 @@ int appendAnimation(QJsonObject *gltf, QByteArray *bin, const QVector<AnimatedNo
             node.moving = node.blinks = false;
         // One that stands still has its own size in every frame it is seen.
         if (node.blinks && !node.moving)
-            node.scales.fill(nodes[i].rest.scale, frames);
+            node.scales.fill((written.isEmpty() ? nodes[i].rest : written[i]).scale, frames);
         for (int k = 0; node.blinks && k < frames; ++k)
             if (node.hidden[k])
                 node.scales[k] = {};

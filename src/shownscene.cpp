@@ -96,6 +96,34 @@ QVector<Pose> shownPoses(const QVector<SceneObject> &objects, double frame) {
     return posesAt(animatedNodes(objects), frame);
 }
 
+QVector<SceneObject> aimedAtRest(const QVector<SceneObject> &objects, double frame) {
+    const auto unstored = [](const SceneObject &object) { return object.rig.aim.isSet() && !object.isBone() && !aimSettles(object); };
+    if (std::none_of(objects.cbegin(), objects.cend(), unstored))
+        return objects;
+    QHash<int, int> rows;
+    for (int row = 0; row < objects.size(); ++row)
+        rows.insert(objects[row].id, row);
+    QVector<SceneObject> still = objects;
+    for (SceneObject &object : still)
+        object.tracks.clear();
+    const QVector<Pose> shown = shownPoses(still, frame);
+    still = objects;
+    for (int row = 0; row < objects.size(); ++row) {
+        bool turns = false;
+        int above = row;
+        for (qsizetype steps = 0; above >= 0 && !turns && steps <= objects.size(); ++steps) {
+            turns = unstored(objects[above]);
+            above = rows.value(objects[above].parent, -1);
+        }
+        if (turns && !objects[row].isBone()) {
+            still[row].position = shown[row].position;
+            still[row].rotation = shown[row].rotation;
+            still[row].scale = shown[row].scale;
+        }
+    }
+    return still;
+}
+
 QVector<QPair<int, int>> cameraCuts(const QVector<SceneObject> &objects) {
     QVector<QPair<int, int>> cuts;
     for (int row = 0; row < objects.size(); ++row)
