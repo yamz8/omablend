@@ -922,7 +922,9 @@ void Sim::advance(State *state) {
         for (const Event &event : events) {
             const Way &way = m_setup.ways[event.kind];
             const int many = event.kind == Trail ? 1 : int(way.many);
-            for (int k = 0; k < many; ++k) {
+            // Once there are as many as may be, the rest needn't be tried: the
+            // first that finds no room says that some were left out.
+            for (int k = 0; k < many && !(room <= 0 && state->crowded); ++k) {
                 Grain grain;
                 grain.id = std::uint32_t(mixed(std::uint64_t(event.id) << 16 ^ std::uint64_t(k)));
                 begin(way, m_setup.seed, event.place, event.normal, event.goes, {}, event.time, &grain);

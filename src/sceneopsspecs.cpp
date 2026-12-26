@@ -519,7 +519,7 @@ const QVector<OpSpec> &specs() {
                        {"roughness", Type::Number, 0, 1, "default 0.5"},
                        {"metallic", Type::Number, 0, 1, "default 0"},
                        {"transmission", Type::Number, 0, 1, "how clear, 1 as drops of water are; default 0"},
-                       {"splash", Type::Settings, 0, 0, "what is born where one hits: {\"count\": 5, \"speed\": 1, \"size\": 0.01, ...}, with the fields of how they move and look"},
+                       {"splash", Type::Settings, 0, 0, "what is born where one hits, at most 1000 at each: {\"count\": 5, \"speed\": 1, \"size\": 0.01, ...}, with the fields of how they move and look"},
                        {"burst", Type::Settings, 0, 0, "the same, where one is gone"},
                        {"trail", Type::Settings, 0, 0, "the same, all along its way, with a rate a second instead of a count"},
                        {"seed", Type::Whole, 0, 1000000000, "another number, another arrangement; default 1"},

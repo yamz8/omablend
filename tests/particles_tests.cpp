@@ -464,6 +464,30 @@ private slots:
         }
     }
 
+    // A number typed with too many noughts is answered at once, and as many as
+    // may be asked for at each hit neither take forever nor fill the memory.
+    void tooManyBornOfThemAreRefusedOrLeftOut() {
+        Backend backend;
+        QVERIFY(apply(backend, "[{'op': 'add', 'kind': 'sphere', 'name': 'Tap', 'position': [0, 1, 0], 'scale': 0.2},"
+                               " {'op': 'add', 'kind': 'plane', 'name': 'Floor', 'scale': 10}]"));
+        const auto refused = [&](const QString &fields) {
+            QString error;
+            return apply(backend, "[{'op': 'particles', 'object': 'Tap', " + fields + "}]", &error) ? QStringLiteral("taken") : error;
+        };
+        QVERIFY2(refused("'trail': {'rate': 1000000}").contains("at most 10000"), qPrintable(refused("'trail': {'rate': 1000000}")));
+        QVERIFY(refused("'over': ['Floor'], 'splash': {'count': 1001}").contains("1 to 1000"));
+        QVERIFY(refused("'burst': {'count': 1000000}").contains("1 to 1000"));
+        const QString many = refused("'rate': 5000, 'life': 2, 'trail': {'rate': 1000, 'life': 1}");
+        QVERIFY2(many.contains("trail: about 1000 behind each"), qPrintable(many));
+        QVERIFY(backend.storedObjects()[rowOf(backend, "Tap")].particles.isEmpty());
+
+        QVERIFY(apply(backend, "[{'op': 'particles', 'object': 'Tap', 'rate': 20000, 'life': 2, 'direction': [0, -1, 0], 'speed': 3, 'over': ['Floor'],"
+                               " 'onHit': 'die', 'splash': {'count': 1000, 'life': 2}}]"));
+        const ParticleReport report = particleReport(backend.storedObjects(), rowOf(backend, "Tap"), 0, backend.timing(), 12);
+        QVERIFY(report.crowded);
+        QVERIFY(report.alive <= maxParticles && report.alive > maxParticles / 2);
+    }
+
     void theyAreKeptUndoneCopiedAndTold() {
         Backend backend;
         QVERIFY(apply(backend, "[" + box + ", " + floorOp + ", {'op': 'add', 'kind': 'plane', 'name': 'Leaf'},"

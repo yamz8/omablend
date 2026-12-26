@@ -312,12 +312,13 @@ bool particlesFromJson(const QJsonObject &json, Particles *one, QString *why) {
             one->name = name;
         } else if (field == "rate") {
             const double given = none ? usual.rate : value.isDouble() ? value.toDouble() : qQNaN();
-            if (!(given > 0 && given <= 1e8))
-                return refuse(QStringLiteral("rate must be a number above 0, so many a second"));
+            const double high = own ? 1e8 : maxTrailRate;
+            if (!(given > 0 && given <= high))
+                return refuse(QStringLiteral("rate must be a number above 0 and at most %1, so many a second").arg(QString::number(high, 'f', 0)));
             one->rate = given;
             one->count = 0;
         } else if (field == "count") {
-            if (!whole(1, maxParticles, usual.count, &one->count))
+            if (!whole(1, own ? maxParticles : maxBornAtEach, usual.count, &one->count))
                 return false;
         } else if (field == "emitFrom") {
             int found = 0;
@@ -431,6 +432,14 @@ bool particlesFromJson(const QJsonObject &json, Particles *one, QString *why) {
     if (const double most = one->aliveAtMost(); own && most > maxParticles + 1.0)
         return refuse(QStringLiteral("a rate of %1 a second for up to %2 seconds each is about %3 alive at once, and %4 is the most: give a lower rate or a shorter life")
                           .arg(QString::number(one->rate), QString::number(double(one->life) * (1 + double(one->lifeSpread)), 'g', 3), QString::number(most, 'f', 0), QString::number(maxParticles)));
+    // How many a trail leaves is known beforehand as well, unlike how often
+    // something is hit.
+    if (const Particles *trail = own ? one->bornOf(Particles::Born::Trail) : nullptr) {
+        const double behind = trail->rate * double(trail->life), most = one->aliveAtMost() * behind;
+        if (most > maxParticles)
+            return refuse(QStringLiteral("trail: about %1 behind each of up to %2 is about %3 alive at once, and %4 is the most: give the trail a lower rate or a shorter life, or have fewer that leave one")
+                              .arg(QString::number(behind, 'g', 6), QString::number(one->aliveAtMost(), 'f', 0), QString::number(most, 'f', 0), QString::number(maxParticles)));
+    }
     return true;
 }
 
