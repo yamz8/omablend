@@ -68,14 +68,14 @@ Q3D.PrincipledMaterial {
     // read as they are. Each repeats, or lies once, with mipmaps blended between levels
     // so a floor seen far off doesn't shimmer. Qt Quick 3D has no
     // anisotropic filtering to turn on.
-    baseColorMap: colorImage.ok ? colorMap : null
+    baseColorMap: colorImage.texture ? colorMap : null
     // What glows with an image glows as the image is, a screen its picture.
-    emissiveMap: colorImage.ok && emission > 0 ? colorMap : null
+    emissiveMap: colorImage.texture && emission > 0 ? colorMap : null
     // Does nothing on an opaque material but tell the glow's pass, which
     // can't see the image, that there is one (see emission.augment).
     alphaCutoff: emissiveMap ? 0.25 : 0.5
-    normalMap: normalImage.ok ? normalTexture : null
-    roughnessMap: roughnessImage.ok ? roughnessTexture : null
+    normalMap: normalImage.texture ? normalTexture : null
+    roughnessMap: roughnessImage.texture ? roughnessTexture : null
     roughnessChannel: Q3D.Material.R
 
     component SceneMap: Q3D.Texture {
@@ -87,10 +87,10 @@ Q3D.PrincipledMaterial {
         tilingModeVertical: material.once ? Q3D.Texture.ClampToEdge : Q3D.Texture.Repeat
     }
 
-    SceneImageTexture { id: colorImage; source: material.mapOf("image") }
-    SceneImageTexture { id: normalImage; source: material.mapOf("normal") }
-    SceneImageTexture { id: roughnessImage; source: material.mapOf("roughness") }
-    SceneMap { id: colorMap; textureData: colorImage }
-    SceneMap { id: normalTexture; textureData: normalImage }
-    SceneMap { id: roughnessTexture; textureData: roughnessImage }
+    SharedImage { id: colorImage; source: material.mapOf("image") }
+    SharedImage { id: normalImage; source: material.mapOf("normal") }
+    SharedImage { id: roughnessImage; source: material.mapOf("roughness") }
+    SceneMap { id: colorMap; textureData: colorImage.texture }
+    SceneMap { id: normalTexture; textureData: normalImage.texture }
+    SceneMap { id: roughnessTexture; textureData: roughnessImage.texture }
 }

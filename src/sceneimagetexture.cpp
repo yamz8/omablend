@@ -1,5 +1,7 @@
 #include "sceneimagetexture.h"
 
+#include <QHash>
+
 #include "sceneimage.h"
 
 void SceneImageTexture::setSource(const QString &source) {
@@ -34,4 +36,43 @@ void SceneImageTexture::setSource(const QString &source) {
         m_status = status;
         emit statusChanged();
     }
+}
+
+void SharedImage::setSource(const QString &source) {
+    if (source == m_source)
+        return;
+    m_source = source;
+    find();
+    emit sourceChanged();
+}
+
+void SharedImage::itemChange(ItemChange change, const ItemChangeData &data) {
+    if (change == ItemSceneChange && data.sceneManager != m_scene) {
+        m_scene = data.sceneManager;
+        find();
+    }
+    QQuick3DObject::itemChange(change, data);
+}
+
+void SharedImage::find() {
+    // All of it is the window's thread's. By the picture rather than its path:
+    // one that is written anew is another, and a copy of a file is the same.
+    static QHash<QPair<const void *, qint64>, std::weak_ptr<SceneImageTexture>> all;
+    std::shared_ptr<SceneImageTexture> found;
+    if (const QImage image = m_scene && !m_source.isEmpty() ? sceneimage::load(m_source) : QImage(); !image.isNull()) {
+        std::weak_ptr<SceneImageTexture> &kept = all[{m_scene, image.cacheKey()}];
+        found = kept.lock();
+        if (!found) {
+            // Let go of late, as a Texture may name it until its bindings are
+            // through.
+            found.reset(new SceneImageTexture, [](SceneImageTexture *gone) { gone->deleteLater(); });
+            found->setSource(m_source);
+            kept = found;
+            all.removeIf([](const auto &one) { return one.value().expired(); });
+        }
+    }
+    if (found == m_texture)
+        return;
+    const std::shared_ptr<SceneImageTexture> before = std::exchange(m_texture, found);
+    emit textureChanged();
 }
