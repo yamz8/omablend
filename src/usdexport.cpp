@@ -1740,6 +1740,8 @@ void Writer::shape(int depth, const Shape &shape, int row) {
     value(depth, "point3f[] points", mesh.vertices);
     if (bends)
         samples(depth, "point3f[] points", mesh.vertices, bent->extents.size(), Recall([&](qsizetype i) { return pointsAt(row, i); }));
+    // Several shadings can give the same normals until the mesh bends.
+    line(depth, "custom string userProperties:omablend:shading = " + quoted(shadingName(shape.shading)));
     normals(depth, shape, row);
     if (bends) {
         m_held -= bent->held;

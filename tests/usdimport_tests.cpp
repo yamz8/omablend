@@ -474,16 +474,26 @@ QByteArray variantsInPath() {
     return made.made();
 }
 // One triangle that ninety million weights hold.
-QByteArray influences() {
+QByteArray heldBy(const QVector<const char *> &names) {
     Crate made = crate();
     made.specs << Crate::Spec{"/P", Crate::Prim, {isDef(), {"typeName", made.word("Mesh")}}};
     made.specs << Crate::Spec{"/P.points", Crate::Attribute, {{"typeName", made.word("point3f[]")}, {"default", made.vectors({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}})}}};
     made.specs << Crate::Spec{"/P.faceVertexCounts", Crate::Attribute, {{"typeName", made.word("int[]")}, {"default", made.wholes({3})}}};
     made.specs << Crate::Spec{"/P.faceVertexIndices", Crate::Attribute, {{"typeName", made.word("int[]")}, {"default", made.wholes({0, 1, 2})}}};
     const auto all = counting(&made, 60000000);
-    for (const char *name : {"/P.primvars:skel:jointIndices", "/P.primvars:skel:jointWeights"})
+    for (const char *name : names)
         made.specs << Crate::Spec{name, Crate::Attribute, {{"typeName", made.word("int[]")}, {"default", all}}};
     return made.made();
+}
+QByteArray influences() { return heldBy({"/P.primvars:skel:jointIndices", "/P.primvars:skel:jointWeights"}); }
+QByteArray manyNormals() { return heldBy({"/P.normals", "/P.primvars:normals", "/P.primvars:normals:indices"}); }
+// A large mesh whose normals fit no way of shading, so that each is tried.
+QByteArray wildNormals() {
+    constexpr int faces = 250000;
+    return upright + "def Mesh \"M\" {\n" + one("int[]", "faceVertexCounts", "[" + QByteArray("3,").repeated(faces) + "]")
+        + one("int[]", "faceVertexIndices", "[" + many(3 * faces, [](int i) { return QByteArray::number(i % 3 ? 3 * (i / 3) + i % 3 : 0) + ','; }) + "]")
+        + one("point3f[]", "points", "[" + many(3 * faces, [](int i) { return "(" + QByteArray::number(i % 3) + ',' + QByteArray::number(i % 7) + ',' + QByteArray::number(i / 3) + "),"; }) + "]")
+        + one("normal3f[]", "normals", "[" + many(3 * faces, [](int i) { return "(" + QByteArray::number(i % 5 - 2) + ",1," + QByteArray::number(i % 3 - 1) + "),"; }) + "]") + "}\n";
 }
 QByteArray skeleton(const QByteArray &inside) { return "def SkelRoot \"R\" { def Skeleton \"S\" {\n" + inside + "}\n}\n"; }
 QByteArray strip(const QByteArray &more) {
@@ -1065,6 +1075,8 @@ private slots:
         QTest::newRow("holes") << &Hostile::holes << "scene.usdc";
         QTest::newRow("unseen") << &Hostile::unseen << "scene.usdc";
         QTest::newRow("influences") << &Hostile::influences << "scene.usdc";
+        QTest::newRow("manyNormals") << &Hostile::manyNormals << "scene.usdc";
+        QTest::newRow("wildNormals") << &Hostile::wildNormals << "scene.usda";
         QTest::newRow("deepJoints") << &Hostile::deepJoints << "scene.usda";
         QTest::newRow("jointCycles") << &Hostile::jointCycles << "scene.usda";
         QTest::newRow("sharedSkeleton") << &Hostile::sharedSkeleton << "scene.usda";
@@ -1089,6 +1101,100 @@ private slots:
         qInfo("%lld ms, %lld MB, a file of %lld KB: %s", took, grown, QFileInfo(path).size() / 1024, model.ok() ? "read" : qPrintable(whyOf(model).right(90)));
         QVERIFY2(took < 20000 * slower, qPrintable(QString::number(took)));
         QVERIFY2(grown < 1300 * (slower > 1 ? 3 : 1), qPrintable(QString::number(grown)));
+    }
+
+    // A tent whose two sides meet at 60 degrees, so that flat and smooth differ
+    // and what is sharp from 40 is as flat. "f" stands for the two sides' own
+    // normals and "r" for the one they share along the ridge.
+    static QByteArray tent(QByteArray more, const QByteArray &scheme = "none") {
+        more.replace("f0", "(-0.5, 0.8660254, 0)").replace("f1", "(0.5, 0.8660254, 0)").replace("rr", "(0, 1, 0)");
+        return upright + "def Mesh \"Tent\" {\nint[] faceVertexCounts = [4, 4]\nint[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]\n"
+            "point3f[] points = [(-0.8660254, 0, 1), (0, 0.5, 1), (0.8660254, 0, 1), (-0.8660254, 0, -1), (0, 0.5, -1), (0.8660254, 0, -1)]\n"
+            + (scheme.isEmpty() ? QByteArray() : "uniform token subdivisionScheme = \"" + scheme + "\"\n") + more + "\n}\n";
+    }
+    void normalsChooseTheShading_data() {
+        QTest::addColumn<QByteArray>("file");
+        QTest::addColumn<Shading>("shading");
+        QTest::addColumn<QString>("said");
+        const QByteArray smooth = "f0, rr, rr, f0, rr, f1, f1, rr", flat = "f0, f0, f0, f0, f1, f1, f1, f1";
+        QTest::newRow("points") << tent("normal3f[] normals = [f0, rr, f1, f0, rr, f1]") << Shading::Smooth << "";
+        QTest::newRow("varying") << tent("normal3f[] normals = [f0, rr, f1, f0, rr, f1] (interpolation = \"varying\")") << Shading::Smooth << "";
+        QTest::newRow("corners, smooth") << tent("normal3f[] normals = [" + smooth + "] (interpolation = \"faceVarying\")") << Shading::Smooth << "";
+        QTest::newRow("corners, sharp") << tent("normal3f[] normals = [" + flat + "] (interpolation = \"faceVarying\")") << Shading::Auto << "";
+        QTest::newRow("faces") << tent("normal3f[] normals = [f0, f1] (interpolation = \"uniform\")") << Shading::Flat << "";
+        const QByteArray indexed = "normal3f[] primvars:normals = [rr, f1, f0] (interpolation = \"faceVarying\")\nint[] primvars:normals:indices = [2, 0, 0, 2, 0, 1, 1, 0]\n";
+        QTest::newRow("indexed") << tent(indexed) << Shading::Smooth << "";
+        QTest::newRow("a primvar before the other") << tent(indexed + "normal3f[] normals = [f0, f1] (interpolation = \"uniform\")") << Shading::Smooth << "";
+        QTest::newRow("long ones") << tent("normal3f[] normals = [(-5e29, 8.660254e29, 0), rr, f1, f0, rr, f1]") << Shading::Smooth << "";
+        QTest::newRow("inwards") << tent(QByteArray("normal3f[] normals = [f0, rr, f1, f0, rr, f1]").replace("rr", "(0, -1, 0)").replace("f0", "(0.5, -0.8660254, 0)").replace("f1", "(-0.5, -0.8660254, 0)"))
+                                 << Shading::Smooth << "";
+        QTest::newRow("one for all") << tent("normal3f[] normals = [rr] (interpolation = \"constant\")") << Shading::Smooth << "nearest to it: \"Tent\"";
+        QTest::newRow("none") << tent("") << Shading::Flat << "";
+        QTest::newRow("none, bilinear") << tent("", "bilinear") << Shading::Flat << "";
+        QTest::newRow("none, subdivided") << tent("", "catmullClark") << Shading::Smooth << "";
+        QTest::newRow("none, nothing said") << tent("", "") << Shading::Smooth << "";
+        QTest::newRow("subdivided, but sharp") << tent("normal3f[] normals = [f0, f1] (interpolation = \"uniform\")", "") << Shading::Flat << "";
+        QTest::newRow("by our word") << tent("custom string userProperties:omablend:shading = \"auto\"\nnormal3f[] normals = [f0, f1] (interpolation = \"uniform\")") << Shading::Auto << "";
+        QTest::newRow("not by our word") << tent("custom string userProperties:omablend:shading = \"auto\"\nnormal3f[] normals = [f0, rr, f1, f0, rr, f1]") << Shading::Smooth << "";
+        const QString lost = "The normals of these were left out, as they aren't a direction for each point, face or corner: \"Tent\".";
+        QTest::newRow("too few") << tent("normal3f[] normals = [f0, rr, f1]") << Shading::Auto << lost;
+        QTest::newRow("too many") << tent("normal3f[] normals = [f0, f1, f1] (interpolation = \"uniform\")") << Shading::Auto << lost;
+        QTest::newRow("not a number") << tent("normal3f[] normals = [f0, rr, f1, f0, (0, nan, 0), f1]") << Shading::Auto << lost;
+        QTest::newRow("without end") << tent("normal3f[] normals = [f0, rr, f1, f0, (0, inf, 0), f1]") << Shading::Auto << lost;
+        QTest::newRow("no length") << tent("normal3f[] normals = [f0, rr, f1, f0, (0, 0, 0), f1]") << Shading::Auto << lost;
+        QTest::newRow("an index too far") << tent(QByteArray(indexed).replace("1, 1, 0]", "1, 3, 0]")) << Shading::Auto << lost;
+        QTest::newRow("an index before the first") << tent(QByteArray(indexed).replace("1, 1, 0]", "1, -1, 0]")) << Shading::Auto << lost;
+        QTest::newRow("too few indices") << tent(QByteArray(indexed).replace("1, 1, 0]", "1]")) << Shading::Auto << lost;
+        QTest::newRow("of two numbers") << tent("float2[] normals = [(0, 1), (0, 1), (0, 1), (0, 1), (0, 1), (0, 1)]") << Shading::Auto << lost;
+        QTest::newRow("on something else") << tent("normal3f[] normals = [f0, f1] (interpolation = \"sideways\")") << Shading::Auto << lost;
+    }
+    void normalsChooseTheShading() {
+        QFETCH(QByteArray, file);
+        QFETCH(Shading, shading);
+        QFETCH(QString, said);
+        const ObjImport model = import(file);
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        QCOMPARE(model.objects.size(), 1);
+        QCOMPARE(shadingName(model.objects[0].material.shading), shadingName(shading));
+        const QString left = model.leftOut.join('\n');
+        QVERIFY2(said.isEmpty() ? !left.contains("Tent") : left.contains(said), qPrintable(left));
+    }
+
+    // Written by Blender 5.3: a ball of facets, a smooth one, a can that is
+    // sharp at its rims, a nut that is smooth round its corners of 60 degrees
+    // and sharp at its rims, and a can that is smooth on one half.
+    void readsTheShadingOfBlender() {
+        const ObjImport model = readUsd(QFINDTESTDATA("blender_shading.usda"));
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        for (const auto &[name, shading] : {std::pair("Facets", "flat"), std::pair("Round", "smooth"), std::pair("Can", "auto")}) {
+            const SceneObject *is = named(model, name);
+            QVERIFY(is);
+            QCOMPARE(shadingName(is->material.shading), QString(shading));
+        }
+        QVERIFY2(says(model, "nearest to it: \"Half\" and \"Nut\"."), qPrintable(model.leftOut.join('\n')));
+    }
+
+    // What Omablend shades in each of its ways comes back so, also where two of
+    // them look alike until the mesh bends, and goes out again as large.
+    void shadingComesBack() {
+        Backend backend;
+        QJsonArray ops;
+        for (const char *kind : {"cube", "sphere", "cylinder", "plane"})
+            for (const char *shading : {"auto", "flat", "smooth"})
+                ops << QJsonObject{{"op", "add"}, {"kind", kind}, {"name", QString("%1 %2").arg(kind, shading)}, {"shading", shading}};
+        QJsonArray results;
+        QString why;
+        int failedAt = 0;
+        QVERIFY2(applyOps(backend, ops, &results, &why, &failedAt), qPrintable(why));
+        const QString path = write({}, "ways.usda"), again = write({}, "again.usda");
+        QVERIFY(backend.exportUsd(path));
+        const ObjImport model = readUsd(path);
+        QVERIFY2(model.ok() && model.leftOut.isEmpty(), qPrintable(whyOf(model) + model.leftOut.join('\n')));
+        for (const SceneObject &object : model.objects)
+            QCOMPARE(object.name.section(' ', 1), shadingName(object.material.shading));
+        const Timing timing;
+        QVERIFY2(writeUsd(sceneOf(model), {timing}, again, &why), qPrintable(why));
+        QVERIFY(std::abs(double(QFileInfo(again).size()) / double(QFileInfo(path).size()) - 1) < 0.02);
     }
 
     void thereAndBack_data() {

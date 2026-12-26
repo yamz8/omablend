@@ -336,6 +336,60 @@ void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material) {
     }
 }
 
+ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<Shading> &tried) {
+    // Beyond half a degree it is another normal, beyond ten it shows on a
+    // surface, and beyond twenty it shows on a single edge.
+    static const double same = std::cos(qDegreesToRadians(0.5)), shows = std::cos(qDegreesToRadians(10.0)), glares = std::cos(qDegreesToRadians(20.0));
+    ShadingFound found;
+    // Each face at a point is held against every other there, which for a file
+    // that has them all meet in one would never end.
+    std::vector<qint64> meeting(size_t(mesh.vertices.size()), 0);
+    qint64 looks = 0;
+    for (const Face face : mesh.faces)
+        for (const int vertex : face)
+            looks += 2 * meeting[size_t(vertex)]++ + 1;
+    if (looks > 300 * 1000 * 1000)
+        return {tried.value(0), false};
+    double least = -1;
+    for (const Shading shading : tried) {
+        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shading);
+        // A file may have them all point inwards. Both sides are drawn here, so
+        // that is the same surface.
+        double along = 0;
+        qsizetype at = 0;
+        for (const auto &face : corners)
+            for (const QVector3D &normal : face)
+                along += double(QVector3D::dotProduct(normal, normals[at++]));
+        const double way = along < 0 ? -1 : 1;
+        double off = 0;
+        qsizetype met = 0, seen = 0, glaring = 0;
+        bool all = true;
+        at = 0;
+        for (qsizetype f = 0; f < corners.size(); ++f) {
+            // One with no area has no direction of its own, and isn't seen.
+            const bool flat = faceNormal(mesh, int(f)).isNull();
+            for (const QVector3D &normal : corners[f]) {
+                const double dot = way * double(QVector3D::dotProduct(normal, normals[at++]));
+                if (flat)
+                    continue;
+                ++met;
+                off += 1 - dot;
+                all = all && dot > same;
+                seen += dot < shows;
+                glaring += dot < glares;
+            }
+        }
+        // A better one has to be better by more than rounding.
+        if (least >= 0 && off >= least - 1e-6 * double(met))
+            continue;
+        least = off;
+        found = {shading, seen * 200 <= met && glaring < 8};
+        if (all)
+            break;
+    }
+    return found;
+}
+
 bool looksLikeNormals(const QImage &pixels) {
     const QImage small = pixels.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                              .convertToFormat(QImage::Format_RGB32);

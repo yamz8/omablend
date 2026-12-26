@@ -207,6 +207,7 @@ struct Surface {
 struct Model {
     SceneObject object;
     bool crowded = false;
+    bool shadedNear = false, lostNormals = false; // Whether its normals are others here, or broken.
     // The joints that hold each point, by the mesh's own list, the one with the
     // most first and -1 for none.
     QVector<std::array<int, mostInfluences>> joints;
@@ -310,6 +311,8 @@ private:
                  qint64 faces, qint64 points, const QVector<int> &pointAt, QVector<double> *out, bool *found);
     bool spread(int prim, const QByteArray &name, int width, qint64 points, qint64 faces, qint64 corners, UsdValue *values, QVector<int> *order,
                 AttributeOn *on, bool *fits);
+    bool takeNormals(int prim, qint64 points, qint64 faces, qint64 corners, const QVector<int> &pointAt, const QVector<int> &faceAt,
+                     const QVector<int> &cornerAt, Model *model);
     void takeAttributes(int prim, const QVector<QByteArray> &taken, qint64 points, qint64 faces, qint64 corners, const QVector<int> &pointAt,
                         const QVector<int> &faceAt, const QVector<int> &cornerAt, PolyMesh *mesh);
     bool takeCreases(int prim, const QVector<int> &pointAt, PolyMesh *mesh);
@@ -365,7 +368,7 @@ private:
     QVector<QPair<int, double>> m_intensities;
 
     struct {
-        QStringList textures, maps, crowded, primvars, unbound, skewed, flows;
+        QStringList textures, maps, crowded, primvars, unbound, skewed, flows, shadedNear, lostNormals;
         QSet<QString> kinds, solids, lights, materials;
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, colors = false, morphs = false, betweens = false,
              motion = false, splines = false, subdivision = false, orthographic = false, purposes = false, groups = false, collections = false,
@@ -909,7 +912,7 @@ bool Reader::spread(int prim, const QByteArray &name, int width, qint64 points, 
         return true;
     QByteArray how = m_scene.interpolationOf(prim, name);
     if (how.isEmpty())
-        how = "constant";
+        how = name == "normals" ? "vertex" : "constant";
     // Of any other word it can't be known how many values there should be.
     static const QSet<QByteArray> ways{"constant", "uniform", "vertex", "varying", "faceVarying"};
     if (!ways.contains(how))
@@ -976,6 +979,75 @@ bool Reader::readUvs(int prim, const QByteArray &set, const PolyMesh &shape, con
     for (qsizetype f = 0; f < shape.faces.size(); ++f)
         for (const int corner : shape.faces[f])
             put(order[on == AttributeOn::Face ? faceAt[f] : from[corner]]);
+    return true;
+}
+
+// Has the object shaded as the normals of the file have it.
+bool Reader::takeNormals(int prim, qint64 points, qint64 faces, qint64 corners, const QVector<int> &pointAt, const QVector<int> &faceAt,
+                         const QVector<int> &cornerAt, Model *model) {
+    const PolyMesh &mesh = model->object.mesh;
+    const QByteArray name = m_scene.has(prim, "primvars:normals") ? "primvars:normals" : "normals";
+    UsdValue values;
+    QVector<int> order;
+    AttributeOn on = AttributeOn::Corner;
+    bool fits = false;
+    if (!spread(prim, name, 3, points, faces, corners, &values, &order, &on, &fits))
+        return false;
+    Shading &shading = model->object.material.shading;
+    if (values.isEmpty()) {
+        // USD has a mesh of plain faces with no normals drawn faceted, and says
+        // that a subdivision makes its own, which are smooth.
+        const QByteArray scheme = word(prim, "subdivisionScheme");
+        shading = scheme == "none" || scheme == "bilinear" ? Shading::Flat : Shading::Smooth;
+        return true;
+    }
+    QVector<QVector3D> normals;
+    normals.reserve(cornerAt.size());
+    const auto put = [&](int at) {
+        const double *n = values.numbers.constData() + 3 * qsizetype(at);
+        // By the longest first, so that no square of it is beyond counting.
+        const double most = std::max({std::abs(n[0]), std::abs(n[1]), std::abs(n[2])});
+        if (!std::isfinite(n[0]) || !std::isfinite(n[1]) || !std::isfinite(n[2]) || most < 1e-12) {
+            normals << QVector3D();
+            return std::isfinite(n[0] + n[1] + n[2]);
+        }
+        const double x = n[0] / most, y = n[1] / most, z = n[2] / most, length = std::sqrt(x * x + y * y + z * z);
+        normals << QVector3D(float(x / length), float(y / length), float(z / length));
+        return true;
+    };
+    if (fits) {
+        QVector<int> from(mesh.vertices.size());
+        for (int i = 0; i < pointAt.size(); ++i)
+            if (pointAt[i] >= 0)
+                from[pointAt[i]] = i;
+        qsizetype corner = 0;
+        for (qsizetype f = 0; f < mesh.faces.size() && fits; ++f) {
+            bool whole = true;
+            for (const int point : mesh.faces[f]) {
+                fits = fits && put(order[on == AttributeOn::Corner ? cornerAt[corner] : on == AttributeOn::Face ? faceAt[f] : from[point]]);
+                whole = whole && !normals.last().isNull();
+                ++corner;
+            }
+            // Tools give a face with no area a normal with no length.
+            fits = fits && (whole || faceNormal(mesh, int(f)).isNull());
+        }
+    }
+    if (!fits) {
+        model->lostNormals = true;
+        return true;
+    }
+    // What gives the same normals now may not once the mesh bends, so what is
+    // tried first is what the file has it be: Omablend's own by its word.
+    QVector<Shading> tried{on == AttributeOn::Face ? Shading::Flat : on == AttributeOn::Point ? Shading::Smooth : Shading::Auto};
+    Shading own;
+    if (const QByteArray said = word(prim, "userProperties:omablend:shading"); shadingFromName(QString::fromUtf8(said.left(20)), &own))
+        tried = {own};
+    for (const Shading one : {Shading::Auto, Shading::Smooth, Shading::Flat})
+        if (!tried.contains(one))
+            tried << one;
+    const ShadingFound found = shadingBy(mesh, normals, tried);
+    shading = found.shading;
+    model->shadedNear = !found.near;
     return true;
 }
 
@@ -1126,7 +1198,7 @@ bool Reader::readMesh(int prim, int material, const UsdBinding &binding, const M
     // What it is made of, by where in the files that is: a thing shown a
     // thousand times is read once.
     QByteArray key;
-    for (const char *name : {"points", "faceVertexCounts", "faceVertexIndices", "holeIndices", "orientation", "creaseIndices"})
+    for (const char *name : {"points", "faceVertexCounts", "faceVertexIndices", "holeIndices", "orientation", "creaseIndices", "normals", "subdivisionScheme", "userProperties:omablend:shading"})
         key += m_scene.identityOf(prim, name);
     for (const QByteArray &name : m_scene.propertiesOf(prim))
         if (name.startsWith("primvars:"))
@@ -1345,6 +1417,8 @@ bool Reader::readMesh(int prim, int material, const UsdBinding &binding, const M
         looks << look;
     }
     model.crowded = !wearLooks(&model.object, looks, ofFaces, 0);
+    if (!takeNormals(prim, vertexCount, faceCount, cornerCount, pointAt, faceAt, cornerAt, &model))
+        return false;
     return takeInfluences(binding, vertexCount, pointAt, where, &model) && takeShapes(prim, vertexCount, pointAt, where, &model)
         && (!model.joints.isEmpty() || !model.tokens.isEmpty() || takeFlow(prim, points, pointAt, where, &model));
 }
@@ -1384,6 +1458,10 @@ bool Reader::addMesh(const Item &item, int row) {
     }
     if (model->crowded)
         m_left.crowded << item.name;
+    if (model->shadedNear)
+        m_left.shadedNear << item.name;
+    if (model->lostNormals)
+        m_left.lostNormals << item.name;
     if (!holdBy(item, *model, &object))
         return false;
     objects << object;
@@ -2673,6 +2751,10 @@ QStringList Reader::leftOut() const {
         out << "Subdivision was left out; shapes are as they are without it.";
     if (!m_left.unbound.isEmpty())
         out << QString("The bones of these were left out, as the skeleton they follow isn't there, and they stand unbent: %1.").arg(namedShort(m_left.unbound));
+    if (!m_left.lostNormals.isEmpty())
+        out << QString("The normals of these were left out, as they aren't a direction for each point, face or corner: %1.").arg(namedShort(m_left.lostNormals));
+    if (!m_left.shadedNear.isEmpty())
+        out << QString("These are flat, smooth or sharp in places that one shading for the whole object can't tell, and have the nearest to it: %1.").arg(namedShort(m_left.shadedNear));
     if (!m_left.skewed.isEmpty())
         out << QString("These bones are skewed as they move, by one above them that is stretched one way, and only turn and stretch as near to that as they can: %1.").arg(namedShort(m_left.skewed));
     if (m_left.morphs)
