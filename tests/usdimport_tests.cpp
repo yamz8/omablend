@@ -507,6 +507,14 @@ QByteArray jointCycles() {
 QByteArray sharedSkeleton() {
     return users("def Skeleton \"S\" { " + one("uniform token[]", "joints", "[" + many(19000, [](int i) { return "\"j" + QByteArray::number(i) + "\","; }) + "]") + "}");
 }
+// Small skeletons that one animation of a great many joints moves.
+QByteArray sharedWalk() {
+    constexpr int count = 50000;
+    return users("def Skeleton \"S\" { uniform token[] joints = [\"j0\"]\nrel skel:animationSource = </A> }") + "def SkelAnimation \"A\" {\n"
+        + one("uniform token[]", "joints", "[" + many(count, [](int i) { return "\"j" + QByteArray::number(i) + "\","; }) + "]")
+        + one("float3[]", "translations", "[" + QByteArray("(0,1,0),").repeated(count) + "]") + one("quatf[]", "rotations", "[" + QByteArray("(1,0,0,0),").repeated(count) + "]")
+        + one("half3[]", "scales", "[" + QByteArray("(1,1,1),").repeated(count) + "]") + "}\n";
+}
 // Few joints that move for as long as there are frames.
 QByteArray longWalk() {
     constexpr int count = 2000;
@@ -536,6 +544,43 @@ QByteArray sharedFlow() {
     });
 }
 } // namespace Hostile
+
+// A strip four points high that three joints one above another hold. Told
+// in other ways, it is the same strip.
+struct Limb {
+    QByteArray header = upright;
+    QByteArray joints = "\"Root\", \"Root/Mid\", \"Root/Mid/Tip\"";
+    QList<int> places{0, 1, 2}; // Which of the three each is.
+    bool bound = true, rest = true;
+    QByteArray skeleton, root, above; // More on the skeleton, the SkelRoot and the Xform over the mesh.
+    QByteArray skin = "int[] primvars:skel:jointIndices = [0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 2, 0, 2, 0] (elementSize = 2 interpolation = \"vertex\")\n"
+                      "float[] primvars:skel:jointWeights = [1, 0, 1, 0, 0.5, 0.5, 0.5, 0.5, 1, 0, 1, 0, 1, 0, 1, 0] (elementSize = 2 interpolation = \"vertex\")\n";
+    QByteArray binding = "rel skel:skeleton = </Man/Bones>\n";
+    QByteArray motionJoints = "\"Root/Mid\", \"Root\"";
+    QByteArray moves = "0: [(0, 1, 0), (0, 0, 0)], 10: [(0, 1, 0), (1, 0, 0)]", turns = "0: [(1, 0, 0, 0), (1, 0, 0, 0)], 10: [(0.70710678, 0, 0, 0.70710678), (1, 0, 0, 0)]",
+               sizes = "0: [(1, 1, 1), (1, 1, 1)]";
+    QByteArray points = "(-0.5,0,0), (0.5,0,0), (-0.5,1,0), (0.5,1,0), (-0.5,2,0), (0.5,2,0), (-0.5,3,0), (0.5,3,0)";
+    QByteArray more; // On the mesh.
+    QByteArray extra; // In the SkelRoot.
+
+    QByteArray text() const {
+        const auto matrices = [&](bool world) {
+            QByteArray out;
+            for (const int place : places)
+                out += QByteArray(out.isEmpty() ? "" : ", ") + "((1,0,0,0), (0,1,0,0), (0,0,1,0), (0," + QByteArray::number(world ? place : place > 0) + ",0,1))";
+            return out;
+        };
+        return header + "def SkelRoot \"Man\" {\n" + root + "def Skeleton \"Bones\" {\n uniform token[] joints = [" + joints + "]\n"
+            + (bound ? "uniform matrix4d[] bindTransforms = [" + matrices(true) + "]\n" : QByteArray())
+            + (rest ? "uniform matrix4d[] restTransforms = [" + matrices(false) + "]\n" : QByteArray()) + skeleton
+            + (moves.isEmpty() ? QByteArray()
+                               : "rel skel:animationSource = </Man/Bones/Walk>\ndef SkelAnimation \"Walk\" {\nuniform token[] joints = [" + motionJoints
+                           + "]\nfloat3[] translations.timeSamples = {" + moves + "}\nquatf[] rotations.timeSamples = {" + turns
+                           + "}\nhalf3[] scales.timeSamples = {" + sizes + "}\n}\n")
+            + "}\n" + extra + "def Xform \"Limb\" {\n" + above + "def Mesh \"Limb\" {\n uniform token subdivisionScheme = \"none\"\nint[] faceVertexCounts = [4, 4, 4]\n"
+              "int[] faceVertexIndices = [0,1,3,2, 2,3,5,4, 4,5,7,6]\npoint3f[] points = [" + points + "]\n" + skin + binding + more + "}\n}\n}\n";
+    }
+};
 
 qint64 peakMb() {
     QFile status("/proc/self/status");
@@ -1023,6 +1068,7 @@ private slots:
         QTest::newRow("deepJoints") << &Hostile::deepJoints << "scene.usda";
         QTest::newRow("jointCycles") << &Hostile::jointCycles << "scene.usda";
         QTest::newRow("sharedSkeleton") << &Hostile::sharedSkeleton << "scene.usda";
+        QTest::newRow("sharedWalk") << &Hostile::sharedWalk << "scene.usda";
         QTest::newRow("longWalk") << &Hostile::longWalk << "scene.usda";
         QTest::newRow("sameShape") << &Hostile::sameShape << "scene.usda";
         QTest::newRow("sharedFlow") << &Hostile::sharedFlow << "scene.usda";
@@ -1109,8 +1155,7 @@ private slots:
         }
     }
 
-    // A file whose points change with time gives the mesh as it is at rest, says
-    // that it doesn't bend, and still has where the object goes.
+    // Shapes and how much there is of each when, beside where the object goes.
     void shapesComeBack() {
         Backend backend;
         const QJsonArray ops{
@@ -1142,8 +1187,10 @@ private slots:
         QCOMPARE(is->mesh.shapes, dough.mesh.shapes);
         const Track *shape = trackFor(is->tracks, Keyed{Channel::Shape, "swell"});
         QVERIFY(shape);
-        QCOMPARE(shape->keys.size(), 2);
+        // The scene goes on after the last, and so may the keys.
+        QVERIFY(shape->keys.size() == 2 || shape->keys.size() == 3);
         QCOMPARE(shape->keys[0].frame, 1);
+        QCOMPARE(shape->keys[1].frame, 30);
         QVERIFY(std::abs(shape->keys[0].value.x() - 0.5f) < 1e-4f && std::abs(shape->keys[1].value.x() - 1) < 1e-4f);
         QVERIFY2(model.leftOut.isEmpty(), qPrintable(model.leftOut.join('\n')));
     }
@@ -1176,7 +1223,7 @@ private slots:
             {'op': 'skeleton', 'bones': [{'name': 'Hip.L', 'head': [0, 0, 0], 'tail': [0, 1, 0]},
              {'name': 'Mid', 'parent': 'Hip.L', 'tail': [0, 2, 0]}, {'name': 'Top', 'parent': 'Mid', 'tail': [0, 3, 0]}]},
             {'op': 'parent', 'object': 'Hip.L', 'parent': 'Cart'},
-            {'op': 'skin', 'object': 'Body', 'root': 'Hip.L', 'method': 'volume'}, {'op': 'skin', 'object': 'Sleeve', 'root': 'Mid'},
+            {'op': 'remesh', 'object': 'Body', 'size': 0.15}, {'op': 'skin', 'object': 'Body', 'root': 'Hip.L', 'method': 'volume'}, {'op': 'skin', 'object': 'Sleeve', 'root': 'Mid'},
             {'op': 'sculpt', 'object': 'Body', 'shape': 'big belly', 'strokes': [{'brush': 'grab', 'at': ['front', 0, 0], 'radius': 0.6, 'move': [0, 0, 0.4]}]},
             {'op': 'key', 'object': 'Body', 'channel': 'shape.big belly', 'keys': [{'frame': 1, 'value': 0.25}, {'frame': 9, 'value': 1}]},
             {'op': 'add', 'kind': 'sphere', 'name': 'Eye', 'position': [0, 2.8, 0.4], 'scale': 0.2, 'parent': 'Top'},
@@ -1240,6 +1287,9 @@ private slots:
                 float most = 0;
                 for (qsizetype i = 0; i < here.size(); ++i)
                     most = std::max(most, (there[i] - here[i]).length());
+                // The sizes of joints are halves in USD, and keys are as few as
+                // will do. An eye on a turned bone under a stretched one is right
+                // only if what the stretch does to it is undone the way it is done.
                 QVERIFY2(most < 1e-3f, qPrintable(QString("%1 at %2 by %3").arg(object.name).arg(frame).arg(most)));
             }
         }
@@ -1252,42 +1302,6 @@ private slots:
         QCOMPARE(leftOut.size(), 2);
     }
 
-    // A strip four points high that three joints one above another hold. Told
-    // in other ways, it is the same strip.
-    struct Limb {
-        QByteArray header = upright;
-        QByteArray joints = "\"Root\", \"Root/Mid\", \"Root/Mid/Tip\"";
-        QList<int> places{0, 1, 2}; // Which of the three each is.
-        bool bound = true, rest = true;
-        QByteArray skeleton, root, above; // More on the skeleton, the SkelRoot and the Xform over the mesh.
-        QByteArray skin = "int[] primvars:skel:jointIndices = [0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 2, 0, 2, 0] (elementSize = 2 interpolation = \"vertex\")\n"
-                          "float[] primvars:skel:jointWeights = [1, 0, 1, 0, 0.5, 0.5, 0.5, 0.5, 1, 0, 1, 0, 1, 0, 1, 0] (elementSize = 2 interpolation = \"vertex\")\n";
-        QByteArray binding = "rel skel:skeleton = </Man/Bones>\n";
-        QByteArray motionJoints = "\"Root/Mid\", \"Root\"";
-        QByteArray moves = "0: [(0, 1, 0), (0, 0, 0)], 10: [(0, 1, 0), (1, 0, 0)]", turns = "0: [(1, 0, 0, 0), (1, 0, 0, 0)], 10: [(0.70710678, 0, 0, 0.70710678), (1, 0, 0, 0)]",
-                   sizes = "0: [(1, 1, 1), (1, 1, 1)]";
-        QByteArray points = "(-0.5,0,0), (0.5,0,0), (-0.5,1,0), (0.5,1,0), (-0.5,2,0), (0.5,2,0), (-0.5,3,0), (0.5,3,0)";
-        QByteArray more; // On the mesh.
-        QByteArray extra; // In the SkelRoot.
-
-        QByteArray text() const {
-            const auto matrices = [&](bool world) {
-                QByteArray out;
-                for (const int place : places)
-                    out += QByteArray(out.isEmpty() ? "" : ", ") + "((1,0,0,0), (0,1,0,0), (0,0,1,0), (0," + QByteArray::number(world ? place : place > 0) + ",0,1))";
-                return out;
-            };
-            return header + "def SkelRoot \"Man\" {\n" + root + "def Skeleton \"Bones\" {\n uniform token[] joints = [" + joints + "]\n"
-                + (bound ? "uniform matrix4d[] bindTransforms = [" + matrices(true) + "]\n" : QByteArray())
-                + (rest ? "uniform matrix4d[] restTransforms = [" + matrices(false) + "]\n" : QByteArray()) + skeleton
-                + (moves.isEmpty() ? QByteArray()
-                                   : "rel skel:animationSource = </Man/Bones/Walk>\ndef SkelAnimation \"Walk\" {\nuniform token[] joints = [" + motionJoints
-                               + "]\nfloat3[] translations.timeSamples = {" + moves + "}\nquatf[] rotations.timeSamples = {" + turns
-                               + "}\nhalf3[] scales.timeSamples = {" + sizes + "}\n}\n")
-                + "}\n" + extra + "def Xform \"Over\" {\n" + above + "def Mesh \"Limb\" {\n uniform token subdivisionScheme = \"none\"\nint[] faceVertexCounts = [4, 4, 4]\n"
-                  "int[] faceVertexIndices = [0,1,3,2, 2,3,5,4, 4,5,7,6]\npoint3f[] points = [" + points + "]\n" + skin + binding + more + "}\n}\n}\n";
-        }
-    };
     void readsTheBonesOfOthers_data() {
         QTest::addColumn<Limb>("limb");
         QTest::addColumn<bool>("small");
@@ -1356,15 +1370,39 @@ private slots:
         }
     }
 
+    // A joint under one that is stretched is sheared as it turns, which no bone
+    // is. It turns all the same, and is right where it is square to it again.
+    void bonesUnderAStretchedOne() {
+        Limb limb;
+        limb.sizes = "0: [(1, 1, 1), (1, 1, 1)], 10: [(1, 1, 1), (1, 1.2, 1)]";
+        const ObjImport model = import(limb.text());
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        QCOMPARE(model.leftOut, QStringList("These bones are skewed as they move, by one above them that is stretched one way, and only turn and stretch as near to that as they can: \"Mid\" and \"Tip\"."));
+        const QVector<SceneObject> objects = sceneOf(model);
+        for (const int frame : {0, 5, 10}) {
+            QMatrix4x4 mid;
+            mid.translate(frame / 10.0f, 0, 0);
+            mid.scale(1, 1 + frame / 50.0f, 1);
+            mid.translate(0, 1, 0);
+            mid.rotate(9.0f * frame, 0, 0, 1);
+            mid.translate(0, -1, 0);
+            const float off = (seenAt(objects, "Limb", frame).value(7) - mid.map(QVector3D(0.5f, 3, 0))).length();
+            QVERIFY2(off < (frame == 5 ? 0.2f : 1e-3f), qPrintable(QString("%1 at %2").arg(off).arg(frame)));
+        }
+    }
+
     // With no animation it stands as its skeleton does at rest, bent if that
     // isn't how it was bound; and one point may be held as all the others are.
     void bonesThatStandStill() {
         Limb limb;
         limb.moves.clear();
+        limb.skeleton = "float[] primvars:blender:bone_lengths = [1, 1, 0.7]\n";
         limb.skin = "int[] primvars:skel:jointIndices = [1] (interpolation = \"constant\")\nfloat[] primvars:skel:jointWeights = [1] (interpolation = \"constant\")\n";
         const QVector<SceneObject> still = sceneOf(import(limb.text()));
         QVERIFY(std::all_of(still.cbegin(), still.cend(), [](const SceneObject &one) { return one.tracks.isEmpty(); }));
         NEAR(seenAt(still, "Limb", 1).value(7), QVector3D(0.5f, 3, 0));
+        for (const SceneObject &one : still)
+            QVERIFY(one.name != "Tip" || std::abs(one.length - 0.7f) < 1e-5f);
         const QByteArray turned = QByteArray(limb.text()).replace("restTransforms = [((1,0,0,0), (0,1,0,0), (0,0,1,0), (0,0,0,1)), ((1,0,0,0), (0,1,0,0), (0,0,1,0)",
                                                                   "restTransforms = [((1,0,0,0), (0,1,0,0), (0,0,1,0), (0,0,0,1)), ((0,1,0,0), (-1,0,0,0), (0,0,1,0)");
         QVERIFY(turned != limb.text());
@@ -1381,7 +1419,7 @@ private slots:
         limb.places = {0};
         limb.motionJoints = "\"joint1\"";
         limb.moves = "0: [(0, 0, 0)]", limb.turns = "0: [(1, 0, 0, 0)]", limb.sizes = "0: [(1, 1, 1)]";
-        limb.more = "uniform token[] skel:blendShapes = [\"up\", \"side\"]\nrel skel:blendShapeTargets = [</Man/Over/Limb/up>, </Man/Over/Limb/side>]\n"
+        limb.more = "uniform token[] skel:blendShapes = [\"up\", \"side\"]\nrel skel:blendShapeTargets = [</Man/Limb/Limb/up>, </Man/Limb/Limb/side>]\n"
                     "def BlendShape \"up\" { uniform vector3f[] offsets = [(0,1,0),(0,1,0),(0,1,0),(0,1,0),(0,1,0),(0,1,0),(0,1,0),(0,2,0)] }\n"
                     "def BlendShape \"side\" { uniform vector3f[] offsets = [(1,0,0)]\n uniform int[] pointIndices = [6]\n uniform vector3f[] inbetweens:half = [(1,1,0)] (weight = 0.5) }\n";
         const QByteArray text = QByteArray(limb.text()).replace("def SkelAnimation \"Walk\" {", "def SkelAnimation \"Walk\" {\nuniform token[] blendShapes = [\"side\", \"other\", \"up\"]\n"

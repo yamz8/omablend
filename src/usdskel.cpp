@@ -59,6 +59,9 @@ bool readUsdSkeleton(UsdScene &scene, int prim, UsdSkeleton *out, QString *why) 
         || !scene.value(prim, "userProperties:omablend:names", &names) || !scene.value(prim, "userProperties:omablend:ids", &ids)
         || !scene.value(prim, "userProperties:omablend:parents", &parents) || !scene.value(prim, "userProperties:omablend:lengths", &lengths))
         return false;
+    // Blender's export says how long its bones are too.
+    if (lengths.isEmpty() && !scene.value(prim, "primvars:blender:bone_lengths", &lengths))
+        return false;
     const qsizetype count = paths.words.size();
     if (count > maxGltfObjects)
         return fail(why, where + QString(" has more than %1 joints, more than Omablend imports.").arg(maxGltfObjects));

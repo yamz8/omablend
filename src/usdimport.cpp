@@ -42,6 +42,8 @@ constexpr int mostAttributes = 64;
 constexpr qint64 maxHeld = 64ll * 1024 * 1024;
 // And of those, in the shapes of meshes that have their points for each frame.
 constexpr qint64 maxFlowing = 16 * 1000 * 1000;
+// Numbers that are kept for the animations of all skeletons.
+constexpr qint64 maxLed = 16 * 1000 * 1000;
 // Places of bones, and of what goes with them, for all frames.
 constexpr qint64 maxSeen = 4 * 1000 * 1000;
 // As much of a name as is kept.
@@ -295,6 +297,7 @@ private:
     bool holdBy(const Item &item, const Model &model, SceneObject *object);
     UsdSkelMotion *motionOf(const Item &item);
     bool wrong(const QString &why) { return m_scene.error.isEmpty() ? refuse(why) : failed(); }
+    bool ledBy(int prim, UsdSkelMotion *motion);
     bool placeRig(Rig *rig, double time, std::vector<Place> *places);
     bool seeRigs(double speed, double shift);
     void takeFlows(double speed, double shift);
@@ -352,7 +355,8 @@ private:
     std::vector<const Model *> m_modelOf;   // For each object, if it is a mesh.
     int m_roots = 0;
     qint64 m_held = 0, m_flowing = 0;
-    qint64 m_visits = 0, m_elements = 0, m_facesRead = 0, m_facesPlaced = 0, m_moves = 0, m_ops = 0;
+    qint64 m_visits = 0, m_led = 0, m_elements = 0, m_facesRead = 0, m_facesPlaced = 0, m_moves = 0, m_ops = 0;
+    QSet<QByteArray> m_holders; // Ids of prims with nothing of their own in them.
     double m_inShapes = 1; // How much of the unit goes into the shapes.
     double m_unit = 1;
     std::unordered_map<int, Surface> m_surfaces;
@@ -361,7 +365,7 @@ private:
     QVector<QPair<int, double>> m_intensities;
 
     struct {
-        QStringList textures, maps, crowded, primvars, unbound, flows;
+        QStringList textures, maps, crowded, primvars, unbound, skewed, flows;
         QSet<QString> kinds, solids, lights, materials;
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false, colors = false, morphs = false, betweens = false,
              motion = false, splines = false, subdivision = false, orthographic = false, purposes = false, groups = false, collections = false,
@@ -688,7 +692,12 @@ bool Reader::visit(Visit next, std::vector<Visit> *waiting) {
             }
         } else {
             // One at the very top holds everything, which is no loss.
-            skipped = skipped || (prim.type == "Xform" && prim.depth > 1 && !children.isEmpty());
+            // Omablend has its bones there too, for what hangs from them; which
+            // are bones isn't known yet, see relate().
+            if (const QByteArray own = word(next.prim, "userProperties:omablend:id"); own.isEmpty())
+                skipped = skipped || (prim.type == "Xform" && prim.depth > 1 && !children.isEmpty());
+            else if (!children.isEmpty())
+                m_holders << own;
         }
     }
     for (auto child = children.crbegin(); child != children.crend(); ++child)
@@ -1926,18 +1935,34 @@ bool Reader::skeletonAt(Visit at) {
     return true;
 }
 
+// An animation is kept for each skeleton it moves, with where that was last.
+bool Reader::ledBy(int prim, UsdSkelMotion *motion) {
+    QString why;
+    if (!readUsdMotion(m_scene, prim, motion, &why))
+        return wrong(why);
+    m_led += motion->joints.size() + motion->shapes.size();
+    for (const UsdTrack *track : {&motion->moves, &motion->turns, &motion->sizes, &motion->weights})
+        m_led += 3 * track->rest().size() + track->times().size();
+    return m_led <= maxLed || refuse("its bones and shapes move by more numbers than Omablend imports.");
+}
+
 // Reads the skeletons and has each mesh that follows one stand where it did
 // when it was bound: where its own prim is counts for nothing.
 bool Reader::bindSkins() {
     QString why;
     std::map<std::pair<int, int>, int> rigAt;
     std::map<int, int> anyAt;
+    qint64 joints = 0;
     for (size_t i = 0; i < m_rigs.size(); ++i) {
         Rig &rig = m_rigs[i];
         if (!readUsdSkeleton(m_scene, rig.prim, &rig.skeleton, &why))
             return wrong(why);
-        if (rig.animation >= 0 && m_scene.prim(rig.animation).type == "SkelAnimation" && !readUsdMotion(m_scene, rig.animation, &rig.motion, &why))
-            return wrong(why);
+        // One skeleton can be shown over and over, and is read anew for each.
+        // Those that do nothing but hold shapes become no objects, hence twice.
+        if ((joints += rig.skeleton.joints.size()) > 2 * maxGltfObjects)
+            return tooManyObjects();
+        if (rig.animation >= 0 && m_scene.prim(rig.animation).type == "SkelAnimation" && !ledBy(rig.animation, &rig.motion))
+            return false;
         rigAt.emplace(std::pair(rig.root, rig.prim), int(i));
         anyAt.emplace(rig.prim, int(i));
     }
@@ -1957,8 +1982,8 @@ bool Reader::bindSkins() {
             if (rig >= 0)
                 m_rigs[size_t(rig)].shapes = true;
             const int own = rig >= 0 && m_rigs[size_t(rig)].animation >= 0 ? -1 : binding.animation;
-            if (own >= 0 && !m_motions.count(own) && m_scene.prim(own).type == "SkelAnimation" && !readUsdMotion(m_scene, own, &m_motions[own], &why))
-                return wrong(why);
+            if (own >= 0 && !m_motions.count(own) && m_scene.prim(own).type == "SkelAnimation" && !ledBy(own, &m_motions[own]))
+                return false;
         }
         if (!follows)
             continue;
@@ -2037,6 +2062,8 @@ bool Reader::relate() {
         for (int j = 0; j < rig.rows.size(); ++j)
             if (rig.rows[j] >= 0)
                 met(rig.skeleton.joints[j].id.toUtf8(), rig.rows[j]);
+    for (const QByteArray &holder : std::as_const(m_holders))
+        m_left.groups = m_left.groups || !rowOf.contains(holder);
     const auto hang = [&](int row, const QByteArray &over) {
         const int above = over.isEmpty() ? -1 : rowOf.value(over, -1);
         if (above < 0 || above == row || objects[above].kind.isEmpty())
@@ -2429,6 +2456,7 @@ bool Reader::seeRigs(double speed, double shift) {
     }
     QVector<SeenMotion> seen(objects.size());
     std::vector<Place> stand;
+    std::vector<bool> skewed(size_t(objects.size()), false);
     for (int frame = timing.first; frame <= timing.last; ++frame) {
         const double time = (frame - shift) / speed;
         for (Rig &rig : m_rigs) {
@@ -2436,7 +2464,9 @@ bool Reader::seeRigs(double speed, double shift) {
                 return false;
             for (int j = 0; j < rig.rows.size(); ++j)
                 if (const int row = rig.rows[j] >= 0 ? rig.rows[j] : rig.itself[j]; row >= 0)
-                    seeAt(objects[row], rig.goes[size_t(j)] ? stand[size_t(j)] * rig.after[size_t(j)] : placeOf(objectTransform(objects[row])), &seen[row]);
+                    if (!seeAt(objects[row], rig.goes[size_t(j)] ? stand[size_t(j)] * rig.after[size_t(j)] : placeOf(objectTransform(objects[row])), &seen[row])
+                        && rig.goes[size_t(j)])
+                        skewed[size_t(row)] = true;
         }
         for (size_t row = 0; row < m_items.size(); ++row) {
             const SceneObject &object = objects[int(row)];
@@ -2472,6 +2502,9 @@ bool Reader::seeRigs(double speed, double shift) {
                 seen[one.row].shapes[name] << float(std::clamp(weights[at], -maxShapeWeight, maxShapeWeight));
         }
     }
+    for (int row = 0; row < objects.size(); ++row)
+        if (skewed[size_t(row)])
+            m_left.skewed << objects[row].name;
     giveMotion(&objects, seen, timing.first);
     keyed = keyed || std::any_of(objects.cbegin(), objects.cend(), [](const SceneObject &object) { return !object.tracks.isEmpty(); });
     return true;
@@ -2640,6 +2673,8 @@ QStringList Reader::leftOut() const {
         out << "Subdivision was left out; shapes are as they are without it.";
     if (!m_left.unbound.isEmpty())
         out << QString("The bones of these were left out, as the skeleton they follow isn't there, and they stand unbent: %1.").arg(namedShort(m_left.unbound));
+    if (!m_left.skewed.isEmpty())
+        out << QString("These bones are skewed as they move, by one above them that is stretched one way, and only turn and stretch as near to that as they can: %1.").arg(namedShort(m_left.skewed));
     if (m_left.morphs)
         out << "Some blend shapes were left out, as they aren't there or are of no use here.";
     if (m_left.betweens)

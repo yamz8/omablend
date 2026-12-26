@@ -36,10 +36,16 @@
 // What Omablend's own export notes beside things (userProperties:omablend) is
 // read back: a light's strength, glass, sheen, the camera in use.
 //
-// Not read, and said in leftOut: animation of anything else, bones and blend
-// shapes, curves, points, volumes and the plain solids (Sphere and the like),
-// vertex colours, subdivision, dome lights, orthographic cameras, prims for
-// guides and stand-ins, value clips, and materials of other kinds.
+// Skeletons become bones (see usdskel.h), and a mesh that follows one stands as
+// it was bound, with weights and a skin. What an animation makes of the joints
+// becomes the bones' own keys, whichever way standBones() turned them, and the
+// one it has of blend shapes their weights'. A mesh with its points at each
+// frame gets a shape for each, as cloth has.
+//
+// Not read, and said in leftOut: animation of anything else, curves, points,
+// volumes and the plain solids (Sphere and the like), vertex colours,
+// subdivision, dome lights, orthographic cameras, prims for guides and
+// stand-ins, value clips, and materials of other kinds.
 //
 // Refused, with nothing read: a file that can't be read or isn't USD, one past
 // glTF's limits or usdlayer.h's, damaged ones, a place out of reach, and one

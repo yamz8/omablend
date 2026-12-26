@@ -81,11 +81,37 @@
 // line. An object that a moving parent carries stays put under it. What is
 // keyed of a material is in one of the object's own.
 //
-// A mesh that bones or its shapes bend, cloth among them, has its points, its
-// extent and its normals so too, a whole set for each frame, and is never
-// shared; the bones and the shapes themselves aren't there. It is as it is at
-// rest if its faces aren't the same at every frame, as when a cut goes through
-// it, since all that is said of them would have to change along.
+// Bones that hang together, by each other or by a mesh that follows them, are
+// one Skeleton in a SkelRoot of their own, and the meshes that follow them are
+// in it too, wherever they are in the scene:
+//
+//   /Scene/Walker_k3f9x2ab_Rig/Skeleton/Motion
+//   /Scene/Walker_k3f9x2ab_Rig/Walker_k3f9x2ab/Walker_k3f9x2ab
+//
+// The skeleton stands at the scene's origin, unturned, so its joints are where
+// the bones are in the world. A mesh is as its modifiers leave it with nothing
+// bent, and where it is at rest; it never moves by its prim, as some programs
+// would add that to what its bones do. Points that no bone holds have a joint
+// that goes as the mesh does. A joint's scale is handed on in USD and a bone's
+// isn't here, so what hangs from a bone that is ever stretched one way more
+// than another hangs from none there. The names, the ids, the lengths and,
+// where the file's own tree has them otherwise, the parents of the bones are
+// kept beside them, and so is the parent of an object that is parented to a
+// bone or to such a mesh, which no prim can be under.
+//
+// How the bones and the shapes come to stand, by keys, reaches or formulas, is
+// baked, a sample for each frame. Shapes are BlendShapes, and a mesh that has
+// them and no bones gets a skeleton that does nothing, as USD keeps their
+// weights there.
+//
+// What USD makes of each is worked out for every frame as it is written and
+// held against how it is here. One that comes out more than a hundredth of its
+// size off, by modifiers that work on the bent mesh, has its points, its extent
+// and its normals for each frame instead. So has cloth, whose shapes are one
+// for each frame anyway, and one whose modifiers make other faces with a shape
+// than without. A mesh whose faces aren't the same at every frame, as when a cut
+// goes through it, keeps those it has at rest, since all that is said of them
+// would have to change along.
 //
 // What has no time samples is as it is at rest. What the file can't hold is
 // said, the way lamps fade included.

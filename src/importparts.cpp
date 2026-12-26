@@ -113,6 +113,49 @@ bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector
     return true;
 }
 
+bool splitNearest(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale) {
+    Place way = place;
+    double turned[3];
+    for (int c = 0; c < 3; ++c)
+        turned[c] = signs[c] < 0 ? -1 : 1;
+    if (volumeOf(place) * turned[0] * turned[1] * turned[2] < 0)
+        turned[0] = -turned[0];
+    double longest = 0;
+    for (auto &row : way.m)
+        for (int c = 0; c < 3; ++c)
+            row[c] *= turned[c], longest = std::max(longest, std::abs(row[c]));
+    if (!(longest > 0) || !std::isfinite(longest))
+        return false;
+    for (auto &row : way.m)
+        for (double &part : row)
+            part /= longest;
+    if (std::abs(volumeOf(way)) < 1e-9)
+        return false;
+    // Halfway to its own inverse the other way round, over and over, is the
+    // turning in it; it doubles the digits that are right each time.
+    for (int step = 0; step < 60; ++step) {
+        Place back;
+        if (!inverse(way, &back))
+            return false;
+        double changed = 0;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) {
+                const double next = (way.m[r][c] + back.m[c][r]) / 2;
+                changed = std::max(changed, std::abs(next - way.m[r][c]));
+                way.m[r][c] = next;
+            }
+        if (changed < 1e-12)
+            break;
+    }
+    Vector axes[3];
+    for (int c = 0; c < 3; ++c) {
+        axes[c] = {way.m[0][c], way.m[1][c], way.m[2][c]};
+        (*scale)[c] = tidyScale(way.m[0][c] * place.m[0][c] + way.m[1][c] * place.m[1][c] + way.m[2][c] * place.m[2][c]);
+    }
+    *rotation = anglesOf(axes);
+    return true;
+}
+
 QVector3D facing(const Place &place) {
     Vector back{place.m[0][2], place.m[1][2], place.m[2][2]}, up{place.m[0][1], place.m[1][1], place.m[2][1]};
     const double length = std::sqrt(dot(back, back));

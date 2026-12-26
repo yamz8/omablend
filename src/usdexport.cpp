@@ -311,6 +311,7 @@ private:
     bool takeSkin(int row, const PolyMesh &shown, Shape *shape);
     void measure();
     void joinBones();
+    QVector3D boundScale(int row) const;
     Local localsAt(const Bones &rig, qsizetype frame) const;
     void skeleton(int depth, const QByteArray &path, const Bones &rig, const QVector<int> &shaped);
     void startBones(int depth, const Bones &rig);
@@ -1007,13 +1008,22 @@ QByteArray Writer::pathOf(int row) const {
     return "/Scene/" + names.join('/');
 }
 
+// How large a joint is when it is bound. One that is flat stays so.
+QVector3D Writer::boundScale(int row) const {
+    const QVector3D scale = m_objects[row].scale;
+    return scale.x() != 0 && scale.y() != 0 && scale.z() != 0 ? scale : QVector3D(1, 1, 1);
+}
+
 // At a frame, or at rest for one below 0.
 Writer::Local Writer::localsAt(const Bones &rig, qsizetype frame) const {
     Local out;
     QVector<Pose> poses;
     for (const Joint &joint : rig.joints) {
         const QVector<Pose> &shown = m_shown[joint.row];
-        const Pose pose = frame >= 0 && frame < shown.size() ? shown[frame] : restPose(m_objects[joint.row]);
+        Pose pose = frame >= 0 && frame < shown.size() ? shown[frame] : restPose(m_objects[joint.row]);
+        // Joints are said as large as they are against how they were bound, for
+        // Blender takes how far one goes for so many of its own sizes then.
+        pose.scale /= boundScale(joint.row);
         poses << pose;
         Place place = placeOf(pose.position, pose.rotation);
         QVector3D size = pose.scale;
@@ -1077,14 +1087,14 @@ void Writer::skeleton(int depth, const QByteArray &path, const Bones &rig, const
         paths << QString::fromLatin1(joint.path);
         names << object.name;
         ids << object.key;
-        lengths << (object.isBone() ? object.length : 0);
+        lengths << (object.isBone() ? object.length * std::abs(object.scale.y()) : 0);
         const int over = object.isBone() ? m_nodes[joint.row].over : -1;
         parents << (over >= 0 ? m_objects[over].key : QString());
         odd = odd || (over >= 0 ? joint.above < 0 || rig.joints[joint.above].row != over : false);
         Place stands = placeOf(object.position, object.rotation);
         for (auto &part : stands.m)
             for (int c = 0; c < 3; ++c)
-                part[c] *= double(object.scale[c]);
+                part[c] *= double(object.scale[c] / boundScale(joint.row)[c]);
         bound.push_back(stands);
     }
     if (rig.joints.isEmpty()) {
@@ -1290,8 +1300,8 @@ QStringList Writer::saidOfSkins() const {
         if (skin->off > skin->size * 1e-3f)
             off << m_objects[row].name, farOff = std::max(farOff, skin->off);
     }
-    say(thinned, QStringLiteral("These keep their volume where they bend, which the file says as dual quaternions; a program that knows only the linear way, "
-                                "Blender's import among them, has their points up to %1 units off: %2.").arg(length(farThin), QStringLiteral("%1")));
+    say(thinned, QStringLiteral("These keep their volume where they bend, which the file says as dual quaternions; a program that bends the linear way has their points up to %1 units off, "
+                                "as Blender does until Preserve Volume is ticked in their Armature modifier: %2.").arg(length(farThin), QStringLiteral("%1")));
     say(off, QStringLiteral("Modifiers after the bones or shapes of these work on the bent mesh here and on the unbent one in USD, which has points up to %1 units off: %2.")
                  .arg(length(farOff), QStringLiteral("%1")));
     QStringList aims;

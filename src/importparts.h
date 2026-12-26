@@ -55,6 +55,9 @@ struct Place {
 // aren't square to each other, which is a shear. A mirroring place needs a
 // scale below zero, and signs says which of the node's own were.
 bool split(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale);
+// The same for a sheared one: the turning nearest to it, and how much longer
+// that makes each axis. False, with nothing said, for one that is flat.
+bool splitNearest(const Place &place, const Vector &signs, QVector3D *rotation, QVector3D *scale);
 // Which way a light or a camera faces: along its place's -Z with its Y up,
 // whatever stretches or mirrors it.
 QVector3D facing(const Place &place);

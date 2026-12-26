@@ -71,13 +71,19 @@ void giveKeys(SceneObject *object, const Keyed &channel, const QVector<QVector3D
 }
 } // namespace
 
-void seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen) {
+bool seeAt(const SceneObject &rest, const Place &at, SeenMotion *seen) {
     QVector3D rotation = rest.rotation, scale = rest.scale;
     const auto sign = [](float part) { return part < 0 ? -1.0 : 1.0; };
-    split(at, {sign(rest.scale.x()), sign(rest.scale.y()), sign(rest.scale.z())}, &rotation, &scale);
+    const Vector signs{sign(rest.scale.x()), sign(rest.scale.y()), sign(rest.scale.z())};
+    // What hangs from something stretched one way is sheared as it turns under
+    // it. It still turns.
+    const bool whole = split(at, signs, &rotation, &scale);
+    if (!whole)
+        splitNearest(at, signs, &rotation, &scale);
     seen->positions << positionOf(at);
     seen->rotations << rotation;
     seen->scales << (rest.hasScale() ? scale : rest.scale);
+    return whole;
 }
 
 void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, int first) {
@@ -124,6 +130,14 @@ void giveMotion(QVector<SceneObject> *objects, const QVector<SeenMotion> &seen, 
                 goes.rotation = seen[parent].rotations[k];
                 goes.scale = seen[parent].scales[k];
                 before = carried(own, goes, stays);
+                // By how much a stretched parent stretches what is turned under it
+                // isn't undone by its opposite, so that is found the way it goes.
+                if (goes.scale != stays.scale) {
+                    const QVector3D gets = carried(before, stays, goes).scale;
+                    for (int axis = 0; axis < 3; ++axis)
+                        if (gets[axis] != 0)
+                            before.scale[axis] *= own.scale[axis] / gets[axis];
+                }
             }
             positions << before.position;
             rotations << nearestSameTurn(before.rotation, rotations.isEmpty() ? rest[row].rotation : rotations.last());
