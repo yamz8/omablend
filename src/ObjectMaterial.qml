@@ -43,7 +43,6 @@ Q3D.PrincipledMaterial {
     // Every view leaves out what isn't there, so that what is behind is seen
     // and can be clicked through it.
     readonly property string holes: hasTexture && viewMode !== "wireframe" ? texture.alpha || "" : ""
-    readonly property bool ownHoles: holes !== "" && !texture.opacity
     function mapOf(field) { return textured && texture[field] ? texture[field] : "" }
 
     baseColor: color
@@ -76,25 +75,22 @@ Q3D.PrincipledMaterial {
     // read as they are. Each repeats, or lies once, with mipmaps blended between levels
     // so a floor seen far off doesn't shimmer. Qt Quick 3D has no
     // anisotropic filtering to turn on.
-    baseColorMap: textured && colorImage.ok ? colorMap : null
+    baseColorMap: colorImage.ok ? colorMap : null
     // What glows with an image glows as the image is, a screen its picture,
     // unless another says what does.
-    emissiveMap: emission > 0 ? glowImage.ok ? glowMap : textured && colorImage.ok ? colorMap : null : null
+    emissiveMap: emission > 0 ? glowImage.ok ? glowMap : colorImage.ok && mapOf("image") !== "" ? colorMap : null : null
     // Does nothing without a height map but tell the glow's pass, which
     // can't see the image, that there is one (see emission.augment).
     heightAmount: !emissiveMap ? 0 : glowImage.ok ? 1 : 2
-    // What is cut out isn't there at all, and has crisp shadows; what is soft
-    // is laid over what is behind it. The plain views show only where
-    // something is.
+    // What is cut out isn't there at all; what is soft is laid over what is
+    // behind it. Quick 3D (6.12) leaves the holes out of the shadows, and out of
+    // the depth it draws first, only with this way of drawing the depth, and has
+    // a surface with an opacity map cast none, so what is clear is always in the
+    // alpha of the colours.
     alphaMode: holes === "" ? Q3D.PrincipledMaterial.Default
-             : holes === "cut" || !textured ? Q3D.PrincipledMaterial.Mask : Q3D.PrincipledMaterial.Blend
-    alphaCutoff: holes === "cut" ? texture.cutoff : holes === "soft" ? 0.05 : 0.5
-    // So that what is solid of a soft one hides what is behind it, whichever
-    // is drawn first.
-    depthDrawMode: holes === "soft" && textured ? Q3D.Material.OpaquePrePassDepthDraw : Q3D.Material.OpaqueOnlyDepthDraw
-    // With the colour image its alpha comes along.
-    opacityMap: holes === "" ? null : opacityImage.ok ? opacityTexture : ownHoles && !textured && colorImage.ok ? colorMap : null
-    opacityChannel: ownHoles ? Q3D.Material.A : Q3D.Material.R
+             : holes === "cut" ? Q3D.PrincipledMaterial.Mask : Q3D.PrincipledMaterial.Blend
+    alphaCutoff: holes === "cut" ? texture.cutoff : 0.5
+    depthDrawMode: holes === "" ? Q3D.Material.OpaqueOnlyDepthDraw : Q3D.Material.OpaquePrePassDepthDraw
     metalnessMap: metallicImage.ok ? metallicTexture : null
     metalnessChannel: Q3D.Material.R
     // Darkens the light from all around, as glTF has it, and no lamp's.
@@ -115,20 +111,19 @@ Q3D.PrincipledMaterial {
 
     SceneImageTexture {
         id: colorImage
-        holes: material.ownHoles
-        source: material.ownHoles ? material.texture.image : material.mapOf("image")
+        holes: material.holes === "" ? "" : material.texture.opacity || material.texture.image || ""
+        byAlpha: material.holes !== "" && !material.texture.opacity
+        source: material.mapOf("image")
     }
     SceneImageTexture { id: normalImage; source: material.mapOf("normal") }
     SceneImageTexture { id: roughnessImage; source: material.mapOf("roughness") }
     SceneImageTexture { id: metallicImage; source: material.mapOf("metallic") }
     SceneImageTexture { id: occlusionImage; source: material.mapOf("occlusion") }
     SceneImageTexture { id: glowImage; source: material.emission > 0 ? material.mapOf("emission") : "" }
-    SceneImageTexture { id: opacityImage; source: material.holes !== "" ? material.texture.opacity : "" }
     SceneMap { id: colorMap; textureData: colorImage }
     SceneMap { id: metallicTexture; textureData: metallicImage }
     SceneMap { id: occlusionTexture; textureData: occlusionImage }
     SceneMap { id: glowMap; textureData: glowImage }
-    SceneMap { id: opacityTexture; textureData: opacityImage }
     SceneMap { id: normalTexture; textureData: normalImage }
     SceneMap { id: roughnessTexture; textureData: roughnessImage }
 }

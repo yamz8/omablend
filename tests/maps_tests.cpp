@@ -73,8 +73,8 @@ QImage halves(QColor left, QColor right, int side = 16) {
     return image;
 }
 // A panel two wide that faces the camera, which sees just it.
-const char *const panel = "{'op': 'add', 'kind': 'cube', 'name': 'Panel', 'color': '#ffffff', 'position': [0, 0, 0], 'scale': [2, 2, 0.01], 'roughness': 1, "
-                          "'texture': {%1, 'fit': 'front'}}";
+const char *const panel = "{'op': 'add', 'kind': 'plane', 'name': 'Panel', 'color': '#ffffff', 'position': [0, 0, 0], 'rotation': [90, 0, 0], 'scale': [2, 1, 2], 'roughness': 1, "
+                          "'texture': {%1, 'fit': 'face'}}";
 const char *const eye = "{'op': 'add', 'kind': 'camera', 'name': 'Camera', 'position': [0, 0, 5], 'rotation': [0, 0, 0], 'fov': 22}";
 } // namespace
 
@@ -149,15 +149,15 @@ private slots:
         SceneTexture texture;
         QString why;
         QVERIFY2(textureFromJson(full, &texture, nullptr, &why), qPrintable(why));
-        QCOMPARE(textureToJson(texture, QString()).toObject(), full);
+        QCOMPARE(textureToJson(texture, QString()), full);
         const QJsonObject plain{{"image", "red.png"}, {"normal", "n.png"}};
         QVERIFY(textureFromJson(plain, &texture));
-        QCOMPARE(textureToJson(texture, QString()).toObject(), plain);
+        QCOMPARE(textureToJson(texture, QString()), plain);
         QVERIFY(!texture.isClear());
         // One picture of any kind will do.
         const QJsonObject metal{{"metallic", "right.png"}};
         QVERIFY(textureFromJson(metal, &texture));
-        QCOMPARE(textureToJson(texture, QString()).toObject(), metal);
+        QCOMPARE(textureToJson(texture, QString()), metal);
         QVERIFY(texture.isSet());
     }
 
@@ -233,12 +233,11 @@ private slots:
     }
 
     void aDiffNamesThePicture() {
-        Backend was, now;
-        make(&was, "'image': 'red.png'");
-        now.replaceObjects(was.storedObjects());
-        const int id = now.objects().first().id;
-        now.setTextureField({id}, "metallic", path("right.png"));
-        const QByteArray said = QJsonDocument(diffScenes(was.storedObjects(), now.storedObjects())).toJson();
+        Backend backend;
+        make(&backend, "'image': 'red.png'");
+        const SceneState before = SceneState::of(backend);
+        backend.setTextureField({backend.objects().first().id}, "metallic", path("right.png"));
+        const QByteArray said = QJsonDocument(diffScenes(before, SceneState::of(backend))).toJson();
         QVERIFY2(said.contains("texture.metallic"), said.constData());
     }
 
@@ -290,9 +289,8 @@ private slots:
         QCOMPARE(alpha(holes, 0.1, 0.4), 0.0);
         QCOMPARE(alpha(holes, 0.6, 0.9), 1.0);
         QCOMPARE(alpha(traced(solid, grey(), true), 0.1, 0.4), 1.0);
-        // The panel is a thin box, so it is gone through twice.
         const double through = 1 - alpha(traced(soft, grey(), true, 256), 0.1, 0.9);
-        QVERIFY2(std::abs(through - 0.25) < 0.02, qPrintable(QString::number(through)));
+        QVERIFY2(std::abs(through - 0.498) < 0.02, qPrintable(QString::number(through)));
 
         // The shadow on a wall behind, of a sun straight ahead.
         const QString wall = "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'color': '#ffffff', 'roughness': 1, 'position': [0, 0, -3], 'scale': [30, 30, 0.1]},"
@@ -333,7 +331,7 @@ private slots:
         const auto at = [&](float x) { return pickObject(backend.objects(), Ray{{x, 0.2f, 5}, {0, 0, -1}}); };
         QCOMPARE(at(-0.5f), behind);
         QCOMPARE(at(0.5f), leaf);
-        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Panel', 'texture': {'image': 'cut.png', 'alpha': 'solid', 'fit': 'front'}}]"));
+        QVERIFY(apply(backend, "[{'op': 'set', 'object': 'Panel', 'texture': {'image': 'cut.png', 'alpha': 'solid', 'fit': 'face'}}]"));
         QCOMPARE(at(-0.5f), leaf);
     }
 

@@ -1211,6 +1211,9 @@ void Reader::readTextures(const QJsonObject &material, const std::array<double, 
 
     if (const QByteArray bytes = bytesOf(material, "occlusionTexture", &name); !bytes.isEmpty()) {
         const double strength = std::clamp(material.value("occlusionTexture").toObject().value("strength").toDouble(1), 0.0, 1.0);
+        // Two large ones aren't held at once.
+        if (bytes != joined)
+            joinedPixels = {};
         const QImage pixels = bytes == joined ? joinedPixels : images.pixels(bytes, &why);
         if (pixels.isNull()) {
             gone(name, why);

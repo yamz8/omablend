@@ -72,6 +72,10 @@ Clear clearOf(const QImage &pixels, bool grey = false);
 // and it would show as a dark rim round what is there, as a picture drawn
 // larger or smaller mixes neighbours.
 QImage spread(const QString &path, Status *status = nullptr);
+// The colours with one channel of another image, 0 red and 3 its alpha, as their
+// alpha, as large as the larger of the two; white where there are no colours.
+// Null where there is nothing to say what is clear.
+QImage withAlpha(const QImage &color, const QImage &clear, int channel);
 // How large the image is, the right way up, without decoding it: empty for
 // one that can't be read. Remembered until the file changes.
 QSize sizeOf(const QString &path);

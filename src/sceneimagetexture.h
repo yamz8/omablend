@@ -12,12 +12,15 @@
 // large"; "" for no source).
 //
 // Its alpha is made opaque: a texture colours a surface, and doesn't cut holes
-// in it unless it is told to (see SceneTexture::alpha). Then holes is true, and
-// the alpha is kept.
+// in it unless it is told to (see SceneTexture::alpha), by `holes`: the image
+// that says what is clear, by its alpha where `byAlpha` is true and otherwise by
+// being black there. That may be the source itself. With no source it is white
+// but for the holes, as the plain views draw it.
 class SceneImageTexture : public QQuick3DTextureData {
     Q_OBJECT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
-    Q_PROPERTY(bool holes READ holes WRITE setHoles NOTIFY holesChanged)
+    Q_PROPERTY(QString holes READ holes WRITE setHoles NOTIFY holesChanged)
+    Q_PROPERTY(bool byAlpha READ byAlpha WRITE setByAlpha NOTIFY holesChanged)
     Q_PROPERTY(bool ok READ ok NOTIFY statusChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
 
@@ -26,8 +29,10 @@ public:
 
     QString source() const { return m_source; }
     void setSource(const QString &source);
-    bool holes() const { return m_holes; }
-    void setHoles(bool holes);
+    QString holes() const { return m_holes; }
+    void setHoles(const QString &holes);
+    bool byAlpha() const { return m_byAlpha; }
+    void setByAlpha(bool byAlpha);
     bool ok() const { return m_status == "ok"; }
     QString status() const { return m_status; }
 
@@ -39,7 +44,7 @@ signals:
 private:
     void read();
 
-    QString m_source;
-    bool m_holes = false;
+    QString m_source, m_holes;
+    bool m_byAlpha = false;
     QString m_status;
 };

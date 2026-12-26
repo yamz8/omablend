@@ -319,6 +319,40 @@ QImage spread(const QString &path, Status *status) {
     return made;
 }
 
+QImage withAlpha(const QImage &color, const QImage &clear, int channel) {
+    if (clear.isNull())
+        return {};
+    const QSize size = clear.size().expandedTo(color.size());
+    // Its own alpha counts for nothing, and mustn't darken it as it is made larger.
+    QImage from = color.convertToFormat(QImage::Format_RGBX8888);
+    if (!from.isNull() && from.size() != size)
+        from = from.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX8888);
+    QImage grey(clear.size(), QImage::Format_Grayscale8);
+    const QImage whole = clear.convertToFormat(QImage::Format_RGBA8888);
+    for (int y = 0; y < grey.height(); ++y) {
+        const uchar *line = whole.constScanLine(y) + channel;
+        uchar *to = grey.scanLine(y);
+        for (int x = 0; x < grey.width(); ++x)
+            to[x] = line[4 * x];
+    }
+    if (grey.size() != size)
+        grey = grey.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    QImage both(size, QImage::Format_RGBA8888);
+    if (both.isNull() || grey.isNull())
+        return {};
+    both.fill(Qt::white);
+    for (int y = 0; y < size.height(); ++y) {
+        const uchar *colors = from.isNull() ? nullptr : from.constScanLine(y), *alpha = grey.constScanLine(y);
+        uchar *to = both.scanLine(y);
+        for (int x = 0; x < size.width(); ++x) {
+            if (colors)
+                std::copy(colors + 4 * x, colors + 4 * x + 3, to + 4 * x);
+            to[4 * x + 3] = alpha[x];
+        }
+    }
+    return both;
+}
+
 QSize sizeOf(const QString &path) {
     if (path.isEmpty())
         return {};
