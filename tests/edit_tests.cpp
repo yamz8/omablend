@@ -1865,6 +1865,39 @@ private slots:
         QVERIFY(w.clean());
     }
 
+    void edgesAreMarkedWithTheKeys() {
+        WindowUnderTest w;
+        QVERIFY(w.load());
+        w.backend.addMesh(makePrimitive("cube"));
+        const PolyMesh before = w.backend.storedObjects()[0].mesh;
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QTRY_VERIFY(w.backend.editing());
+        QTest::keyClick(w.window, Qt::Key_2);
+        w.backend.selectElement(0);
+        w.backend.selectElement(5, true);
+        const auto marked = [&](const char *name) {
+            for (const Attribute &one : w.backend.storedObjects()[0].mesh.attributes)
+                if (one.name == name)
+                    return int(one.values.count(1));
+            return 0;
+        };
+        QTest::keyClick(w.window, Qt::Key_M, Qt::ShiftModifier);
+        QCOMPARE(marked("sharp"), 2);
+        QCOMPARE(marked("seam"), 0);
+        QTest::keyClick(w.window, Qt::Key_M);
+        QCOMPARE(marked("sharp"), 2);
+        QCOMPARE(marked("seam"), 2);
+        if (const QString out = qEnvironmentVariable("OMABLEND_SHOT"); !out.isEmpty()) {
+            w.backend.clearElements();
+            QTest::qWait(300);
+            w.window->grabWindow().save(out);
+        }
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(w.window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(w.backend.storedObjects()[0].mesh, before);
+        QVERIFY(w.clean());
+    }
+
     void aCurveIsBentWithTheMouse() {
         WindowUnderTest w;
         QVERIFY(w.load());

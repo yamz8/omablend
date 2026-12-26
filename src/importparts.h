@@ -97,17 +97,31 @@ QColor colorOf(const Vector &linear, double alpha = 1);
 // Gives a surface the glow of a file, a linear colour that may be brighter
 // than 1, and the colour that goes with it.
 void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material);
-// Which of the ways an object can be shaded gives a mesh the normals a file has,
-// one for each corner of each face in turn, or the way nearest to them. Where
-// several do, as on a cube that is flat and sharp alike, the first tried is it.
-// near is false when none does and it can be seen: an object has one shading for
-// all of it, and no edges of its own that are sharp or not. It is false too, and
-// the first is taken, where too many faces meet in a point to try any.
-struct ShadingFound {
+// A file's normal, one long, or null for one that has no direction.
+QVector3D fileNormal(double x, double y, double z);
+// A way to shade a mesh: its shading, and for each of meshEdges() whether it is
+// marked sharp (see smoothing.h), or nothing where none is.
+struct ShadingWay {
     Shading shading = Shading::Auto;
+    QVector<float> sharp;
+};
+// Which way of shading gives a mesh the normals a file has, one for each corner of
+// each face in turn and null for those it says nothing of, or the way nearest to
+// them. Where several do, as on a cube that is flat and sharp alike, the first
+// tried is it. Where none does by far, edges are marked where the normals of
+// the faces on their two sides part, and the rest is smooth. near is false when
+// that doesn't do it either, and it can be seen: normals that lean another way
+// than any made from the shape.
+struct ShadingFound : ShadingWay {
     bool near = true;
 };
-ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<Shading> &tried);
+// Those of a whole object, auto first, as it is what an object is that nothing is
+// said of.
+QVector<ShadingWay> plainShadings();
+ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<ShadingWay> &tried);
+void shadeBy(SceneObject *object, const ShadingWay &way);
+// What to say of objects that have the nearest to their normals.
+QString nearestShading(const QStringList &names);
 
 // A normal map with its strength worked into it.
 QImage strengthened(const QImage &normals, double strength);

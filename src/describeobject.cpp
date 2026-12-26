@@ -53,6 +53,8 @@ QJsonArray attributesReport(const PolyMesh &mesh) {
                           {"on", attributeOnName(attribute.on)},
                           {"type", attributeTypeName(attribute.type)},
                           {"count", attribute.values.size() / attribute.width()}};
+        if (attribute.on == AttributeOn::Edge && attribute.type == AttributeType::Flag)
+            entry.insert("marked", attribute.values.size() - attribute.values.count(0.0f));
         QJsonArray low, high;
         for (int i = 0; i < attribute.width() && !attribute.values.isEmpty(); ++i) {
             float least = attribute.values[i], most = least;

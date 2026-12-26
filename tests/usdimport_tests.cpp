@@ -23,6 +23,7 @@
 #include "sceneops.h"
 #include "shownscene.h"
 #include "skin.h"
+#include "smoothing.h"
 #include "slower.h"
 #include "texcoords.h"
 #include "usdexport.h"
@@ -1128,7 +1129,7 @@ private slots:
         QTest::newRow("long ones") << tent("normal3f[] normals = [(-5e29, 8.660254e29, 0), rr, f1, f0, rr, f1]") << Shading::Smooth << "";
         QTest::newRow("inwards") << tent(QByteArray("normal3f[] normals = [f0, rr, f1, f0, rr, f1]").replace("rr", "(0, -1, 0)").replace("f0", "(0.5, -0.8660254, 0)").replace("f1", "(-0.5, -0.8660254, 0)"))
                                  << Shading::Smooth << "";
-        QTest::newRow("one for all") << tent("normal3f[] normals = [rr] (interpolation = \"constant\")") << Shading::Smooth << "nearest to it: \"Tent\"";
+        QTest::newRow("one for all") << tent("normal3f[] normals = [rr] (interpolation = \"constant\")") << Shading::Smooth << "nearest to them: \"Tent\"";
         QTest::newRow("none") << tent("") << Shading::Flat << "";
         QTest::newRow("none, bilinear") << tent("", "bilinear") << Shading::Flat << "";
         QTest::newRow("none, subdivided") << tent("", "catmullClark") << Shading::Smooth << "";
@@ -1171,7 +1172,59 @@ private slots:
             QVERIFY(is);
             QCOMPARE(shadingName(is->material.shading), QString(shading));
         }
-        QVERIFY2(says(model, "nearest to it: \"Half\" and \"Nut\"."), qPrintable(model.leftOut.join('\n')));
+        QVERIFY2(!says(model, "normals"), qPrintable(model.leftOut.join('\n')));
+        // The nut's two rims, and of the can one half and what parts it from the other.
+        for (const char *name : {"Nut", "Half"}) {
+            const SceneObject *is = named(model, name);
+            QVERIFY(is);
+            QCOMPARE(shadingName(is->material.shading), QString("smooth"));
+            const QVector<float> *marks = sharpMarks(is->mesh);
+            QVERIFY(marks && attributesFit(is->mesh));
+            QVERIFY(marks->contains(0));
+        }
+        const SceneObject &object = *named(model, "Nut");
+        const PolyMesh &nut = object.mesh;
+        const QVector<MeshEdge> edges = meshEdges(nut);
+        for (qsizetype e = 0; e < edges.size(); ++e) {
+            const QVector3D along = worldOf(object, edges[e].b) - worldOf(object, edges[e].a);
+            QCOMPARE(sharpMarks(nut)->at(e) != 0, std::abs(along.y()) < 1e-4f);
+        }
+    }
+
+    // Marks as Omablend writes them, those that can't be, and those the normals
+    // don't bear out.
+    void ownMarks_data() {
+        QTest::addColumn<QByteArray>("edges");
+        QTest::addColumn<int>("marks");
+        QTest::newRow("the ridge") << QByteArray("[1, 4]") << 1;
+        QTest::newRow("turned round, and twice") << QByteArray("[4, 1, 1, 4]") << 1;
+        QTest::newRow("not there") << QByteArray("[1, 4, 0, 5, 1, 1]") << 1;
+        QTest::newRow("out of range") << QByteArray("[1, 4, -1, 2, 6, 7, 2147483647, -2147483648, 0]") << 1;
+        // The normals alone say it is parted, which auto does.
+        QTest::newRow("none") << QByteArray("[]") << 0;
+        QTest::newRow("only wrong ones") << QByteArray("[77, 78]") << 0;
+    }
+    void ownMarks() {
+        QFETCH(QByteArray, edges);
+        QFETCH(int, marks);
+        const ObjImport model = import(tent("custom string userProperties:omablend:shading = \"smooth\"\ncustom int[] userProperties:omablend:sharpEdges = " + edges
+                                            + "\nnormal3f[] normals = [f0, f1] (interpolation = \"uniform\")"));
+        QVERIFY2(model.ok(), qPrintable(whyOf(model)));
+        const QVector<float> *sharp = sharpMarks(model.objects[0].mesh);
+        QCOMPARE(sharp ? int(sharp->count(1)) : 0, marks);
+        QCOMPARE(shadingName(model.objects[0].material.shading), QString(marks ? "smooth" : "auto"));
+        // Of a word they can't be, and with normals that are smooth.
+        QVERIFY(import(tent("custom string userProperties:omablend:shading = \"smooth\"\ncustom string userProperties:omablend:sharpEdges = \"all\"\n"
+                            "normal3f[] normals = [f0, f1] (interpolation = \"uniform\")")).ok());
+        const ObjImport round = import(tent("custom string userProperties:omablend:shading = \"smooth\"\ncustom int[] userProperties:omablend:sharpEdges = [1, 4]\n"
+                                            "normal3f[] normals = [f0, rr, f1, f0, rr, f1]"));
+        QVERIFY(round.ok() && !sharpMarks(round.objects[0].mesh));
+        QCOMPARE(shadingName(round.objects[0].material.shading), QString("smooth"));
+        // A primvar of the same name that is something else stays what it was.
+        const ObjImport other = import(tent("float[] primvars:sharp = [1, 2, 3, 4, 5, 6] (interpolation = \"vertex\")\nnormal3f[] normals = [f0, rr, f1, f0, rr, f1]"));
+        QVERIFY(other.ok());
+        QCOMPARE(other.objects[0].mesh.attributes.size(), 1);
+        QCOMPARE(other.objects[0].mesh.attributes[0].on, AttributeOn::Point);
     }
 
     // What Omablend shades in each of its ways comes back so, also where two of

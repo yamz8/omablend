@@ -100,7 +100,8 @@ default:
 - `"ior"`: how strongly glass bends light, 1 to 3: water 1.33, glass 1.5
   (default), diamond 2.4.
 - `"shading"`: `"auto"` (default; faces meeting at under 40° are smoothed),
-  `"flat"` (every face faceted) or `"smooth"` (smoothed across every edge).
+  `"flat"` (every face faceted) or `"smooth"` (smoothed across every edge). Edges
+  marked in the flag attribute `sharp` stay sharp in both of the others.
 - `"clearcoat"`: 0 (default) to 1, a layer of clear varnish on top with a
   glint of its own, and `"clearcoatRoughness"` 0 (default) to 1. Car paint is
   `"metallic": 0.6, "roughness": 0.4, "clearcoat": 1`.

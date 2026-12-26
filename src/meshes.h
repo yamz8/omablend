@@ -116,7 +116,8 @@ QVector<std::array<int, 3>> faceTriangles(const PolyMesh &mesh, int face);
 // is beside the longest of them, so a wide face stays flat to its edge next
 // to a narrow bevel. Flat shading gives
 // every corner its face's own normal, and Smooth takes in every face around
-// the vertex.
+// the vertex. Neither Auto nor Smooth goes across edges marked sharp (see
+// smoothing.h).
 QVector<QVector<QVector3D>> cornerNormals(const PolyMesh &mesh, Shading shading = Shading::Auto);
 
 // Each face cut into triangles, with the corner normals. A corner keeps one

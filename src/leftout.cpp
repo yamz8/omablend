@@ -8,6 +8,7 @@
 #include "cuts.h"
 #include "materialparts.h"
 #include "skin.h"
+#include "smoothing.h"
 #include "shownscene.h"
 #include "texcoords.h"
 
@@ -104,7 +105,7 @@ QStringList shapesLeftOut(const QVector<SceneObject> &objects, const QString &fo
             untinted << object.name;
         const bool parted = !shownParts(object).isEmpty();
         for (const Attribute &attribute : object.mesh.attributes)
-            if (attribute.name != uvName && !(parted && attribute.name == materialAttribute)
+            if (attribute.name != uvName && !saidByNormals(object.mesh, attribute, object.material.shading) && !(parted && attribute.name == materialAttribute)
                 && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !attributes.contains(attribute.name))
                 attributes << attribute.name;
     }

@@ -179,6 +179,7 @@ struct Model {
     // each are in an attribute named for that number until a skin says what it is.
     QVector<int> joints;
     bool crowded = false; // It has more materials than an object may.
+    bool shadedNear = false; // It has the nearest to its normals.
 };
 
 class Reader {
@@ -233,7 +234,7 @@ private:
     bool spreadInstances();
     bool placeNodes(QVector<int> *order);
     bool skinPlace(int skin, Place *place);
-    const Accessor *cornersOf(const QJsonObject &attributes, const QString &key, qint64 count);
+    const Accessor *cornersOf(const QJsonObject &attributes, const QString &key, qint64 count, const char *type = "VEC4");
     bool findBones(const QVector<int> &order);
     void addBone(int index, const QString &name);
     bool addMesh(int node, const QString &where);
@@ -271,6 +272,7 @@ private:
         QStringList textures;
         QStringList maps;     // Kinds of image a surface here has none of.
         QStringList crowded;  // Objects with more materials than they may have.
+        QStringList shadedNear; // Objects with the nearest to their normals.
         bool metal = false, cutouts = false, layings = false, unlaid = false, edges = false;
         bool colors = false, skins = false, weights = false, morphs = false, motion = false, longMotion = false, compressed = false,
              lines = false, orthographic = false;
@@ -772,13 +774,13 @@ const Accessor *Reader::textureCoordinatesOf(const QJsonObject &primitive, int s
 
 // The four numbers each corner has of a joint or a weight, or null where there are
 // none that fit.
-const Accessor *Reader::cornersOf(const QJsonObject &attributes, const QString &key, qint64 count) {
+const Accessor *Reader::cornersOf(const QJsonObject &attributes, const QString &key, qint64 count, const char *type) {
     const double at = attributes.value(key).toDouble(-1);
     if (!(at >= 0 && at < double(m_accessors.size())) || isCompressed(int(at)))
         return nullptr;
     const SceneError before = error;
     const Accessor *found = nullptr;
-    if (!accessor(int(at), "VEC4", &found) || found->count < count) {
+    if (!accessor(int(at), type, &found) || found->count < count) {
         error = before;
         return nullptr;
     }
@@ -813,6 +815,8 @@ bool Reader::readMesh(int index, const Model **out) {
     }
     QVector<QVector<QVector3D>> moves(shapes);
     QVector<QVector<QPair<int, float>>> held; // What holds each vertex, for a skin.
+    QVector<QVector3D> normals; // Of each corner, null where the file gives none.
+    bool hasNormals = false;
     // The materials in the order they are met, whether the file says where the
     // images of each lie, and which of them each face has.
     QVector<int> materials, ofFaces;
@@ -832,6 +836,8 @@ bool Reader::readMesh(int index, const Model **out) {
         if (uvs && uvs->count < positions->count)
             uvs = nullptr;
         hasUv = hasUv || uvs;
+        const Accessor *ways = positions ? cornersOf(primitives[p].toObject().value("attributes").toObject(), "NORMAL", positions->count, "VEC3") : nullptr;
+        hasNormals = hasNormals || ways;
         if (!triangles.isEmpty() && !lookOf.contains(material)) {
             lookOf.insert(material, int(materials.size()));
             materials << material;
@@ -913,6 +919,7 @@ bool Reader::readMesh(int index, const Model **out) {
             mesh.faces << face;
             ofFaces << look;
             for (quint32 corner : triangle) {
+                normals << (ways ? fileNormal(ways->part(corner, 0), ways->part(corner, 1), ways->part(corner, 2)) : QVector3D());
                 // glTF's V runs down the image, and ours up it.
                 double u = uvs ? uvs->part(corner, 0) : 0, v = uvs ? uvs->part(corner, 1) : 0;
                 if (uvs)
@@ -981,6 +988,11 @@ bool Reader::readMesh(int index, const Model **out) {
                 own = i;
         }
         model.crowded = !wearLooks(&model.object, looks, ofFaces, own);
+        if (hasNormals) {
+            const ShadingFound found = shadingBy(mesh, normals, plainShadings());
+            shadeBy(&model.object, found);
+            model.shadedNear = !found.near;
+        }
     }
     *out = &m_meshData.emplace(index, model).first->second;
     return true;
@@ -1588,6 +1600,8 @@ bool Reader::addMesh(int index, const QString &where) {
     }
     if (model->crowded)
         m_left.crowded << name;
+    if (model->shadedNear)
+        m_left.shadedNear << name;
     objects << object;
     return true;
 }
@@ -1899,6 +1913,8 @@ QStringList Reader::leftOut() const {
         out << QString("Images for what Omablend has no map of were left out: %1.").arg(m_left.maps.join(", "));
     if (!m_left.crowded.isEmpty())
         out << crowdedObjects(m_left.crowded);
+    if (!m_left.shadedNear.isEmpty())
+        out << nearestShading(m_left.shadedNear);
     if (m_left.metal)
         out << "Images of which parts are metal were left out; each surface is as most of its image is.";
     if (m_left.cutouts)

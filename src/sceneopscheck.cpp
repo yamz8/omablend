@@ -904,6 +904,13 @@ bool checkShape(QJsonObject *op, QString *why) {
             return false;
         }
     }
+    if (name == "sharpen") {
+        const int chosen = op->contains("edges") + op->contains("angle") + op->contains("faces");
+        if (chosen > 1 || (chosen == 0 && !op->contains("clear"))) {
+            *why = "sharpen needs one of edges, angle or faces to say which edges, or clear by itself to unmark all";
+            return false;
+        }
+    }
     if (name == "paint") {
         const bool own = op->value("material").isNull();
         const bool looks = std::any_of(paintLooks().cbegin(), paintLooks().cend(), [&](const QString &field) { return op->contains(field); });

@@ -32,6 +32,7 @@
 #include "sceneimage.h"
 #include "shapekeys.h"
 #include "skin.h"
+#include "smoothing.h"
 #include "texcoords.h"
 #include "textureexport.h"
 #include "usdzfile.h"
@@ -1742,6 +1743,16 @@ void Writer::shape(int depth, const Shape &shape, int row) {
         samples(depth, "point3f[] points", mesh.vertices, bent->extents.size(), Recall([&](qsizetype i) { return pointsAt(row, i); }));
     // Several shadings can give the same normals until the mesh bends.
     line(depth, "custom string userProperties:omablend:shading = " + quoted(shadingName(shape.shading)));
+    // Normals say it too, but not of edges between faces that lie flat together
+    // until the mesh bends.
+    if (const QVector<float> *marks = sharpMarks(mesh)) {
+        const QVector<MeshEdge> edges = meshEdges(mesh);
+        QVector<int> ends;
+        for (qsizetype i = 0; i < std::min(edges.size(), marks->size()); ++i)
+            if (marks->at(i) != 0)
+                ends << edges[i].a << edges[i].b;
+        list(depth, "custom int[] userProperties:omablend:sharpEdges", ends.size(), [&](qsizetype i) { m_out.number(ends[i]); });
+    }
     normals(depth, shape, row);
     if (bends) {
         m_held -= bent->held;
@@ -1767,7 +1778,7 @@ void Writer::shape(int depth, const Shape &shape, int row) {
         else if (std::any_of(one.values.cbegin(), one.values.cend(), [](float value) { return value != 0; })) {
             if (one.name == u"crease" && one.type == AttributeType::Number)
                 creases(depth, mesh, one);
-            else if (!m_edgeAttributes.contains(one.name))
+            else if (&one.values != sharpMarks(mesh) && !m_edgeAttributes.contains(one.name))
                 m_edgeAttributes << one.name;
         }
     }
