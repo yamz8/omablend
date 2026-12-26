@@ -93,11 +93,11 @@ class MapsTests : public QObject {
         QVERIFY2(apply(*backend, '[' + made + (fields.isEmpty() ? QString() : ", " + fields) + "}, " + (more.isEmpty() ? QString() : more + ", ") + eye + ']', &why),
                  qPrintable(why));
     }
-    QImage traced(Backend &backend, const Environment &environment, bool transparent = false, int samples = 64) {
+    QImage traced(Backend &backend, const Environment &environment, bool transparent = false, int samples = 64, bool denoise = false) {
         PathTrace::Settings settings;
         settings.size = {64, 64};
         settings.samples = samples;
-        settings.denoise = false;
+        settings.denoise = denoise;
         settings.transparent = transparent;
         settings.background = Qt::black;
         SceneObject camera;
@@ -322,6 +322,29 @@ private slots:
             darker += with < 0.1f * was;
         }
         QVERIFY2(darker > 10 && asBare > 25, qPrintable(QString("%1 %2").arg(darker).arg(asBare)));
+    }
+
+    // Which surface a path meets is chance, but what the denoiser is told of
+    // them isn't, or it would keep the grain.
+    void softSurfacesAreCleanedOfGrain() {
+        if (!PathTrace::available())
+            QSKIP("Built without Embree.");
+        Backend backend;
+        make(&backend, "'image': 'soft.png'", "{'op': 'add', 'kind': 'cube', 'name': 'Wall', 'color': '#102040', 'roughness': 1, 'position': [0, 0, -1], 'scale': [30, 30, 0.1]}");
+        const QImage image = traced(backend, grey(), false, 32, true);
+        double steps = 0;
+        int count = 0;
+        for (int y = 12; y < 52; ++y)
+            for (int x = 12; x < 52; ++x, ++count)
+                steps += std::abs(qGreen(image.pixel(x, y)) - qGreen(image.pixel(x + 1, y)));
+        QVERIFY2(steps / count < 1.5, qPrintable(QString::number(steps / count)));
+        // Nor has how solid the picture is any, with nothing behind.
+        Backend alone;
+        make(&alone, "'image': 'soft.png'");
+        const QImage clear = traced(alone, grey(), true, 8);
+        for (int y = 12; y < 52; ++y)
+            for (int x = 12; x < 52; ++x)
+                QVERIFY2(std::abs(qAlpha(clear.pixel(x, y)) - 128) <= 1, qPrintable(QString::number(qAlpha(clear.pixel(x, y)))));
     }
 
     void clicksGoThroughHoles() {

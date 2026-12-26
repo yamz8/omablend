@@ -66,8 +66,11 @@ An object with a mesh may carry a `"texture"`, an image on its surface:
   they are drawn like the rest. `edit` chooses `cut` or `soft` by the picture
   itself when it is put on and says no `alpha`. Prefer `cut` where it will do:
   soft surfaces behind one another can be drawn in the wrong order in the quick
-  render. Shadows, `look`, `match`, `render --passes` and clicks in the window
-  all go through what is clear; what is soft counts there as solid from half.
+  render, where a soft surface also casts a shadow only from what is all but
+  solid in it; the traced render has both right. Shadows, `look`, `match`,
+  `render --passes` and clicks in the window all go through what is clear. What
+  is soft counts as there from half for `match` and `--passes`, and for a click
+  wherever it can be seen.
   A file without an `alpha` draws its image solid, clear parts too, as every
   scene did before there was one, and `describe` says when that is so.
 - `"size"`: the scene units one tile of the image covers, whatever the
