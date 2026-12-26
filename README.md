@@ -383,6 +383,8 @@ edit mode, which holds the frame still.
 | `Ctrl+B` | Bevel the selected edges (`↑` `↓` or the wheel change the segments) |
 | `Ctrl+R` | Cut a loop across the edge under the pointer (`↑` `↓`, the wheel or a number say how many) |
 | `W` | Subdivide the selected faces |
+| `M` | Mark the selected edges as seams, or unmark them |
+| `Shift+M` | Mark the selected edges as sharp, or unmark them |
 | `X`, `Delete` | Delete the selection |
 
 ### Sculpt mode

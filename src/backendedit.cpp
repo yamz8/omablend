@@ -8,6 +8,7 @@
 #include "cuts.h"
 #include "meshes.h"
 #include "modelling.h"
+#include "smoothing.h"
 
 // Backend's edit mode: the points, edges and faces chosen, and what changes
 // the mesh they are on.
@@ -392,23 +393,20 @@ bool Backend::subdivideElements() {
     return true;
 }
 
-bool Backend::toggleSeams() {
+bool Backend::toggleSeams() { return toggleMarks(seamName); }
+
+bool Backend::toggleSharp() { return toggleMarks(sharpName); }
+
+bool Backend::toggleMarks(const QString &name) {
     const SceneObject *object = editedStored();
     const QSet<MeshEdge> chosen = coveredEdges();
-    if (!object || chosen.isEmpty())
+    if (!object || object->mesh.curve || chosen.isEmpty())
         return false;
-    PolyMesh mesh = object->mesh;
-    const QVector<MeshEdge> edges = meshEdges(mesh);
-    Attribute seams{seamName, AttributeOn::Edge, AttributeType::Flag, QVector<float>(edges.size(), 0)};
-    if (const Attribute *old = attributeNamed(mesh, seamName); old && old->isLike(seams))
-        seams.values = old->values;
-    const bool mark = std::any_of(chosen.cbegin(), chosen.cend(), [&](const MeshEdge &edge) { return seams.values[edgeNumber(edges, edge)] == 0; });
-    for (const MeshEdge &edge : chosen)
-        seams.values[edgeNumber(edges, edge)] = mark ? 1 : 0;
-    mesh.attributes.removeIf([](const Attribute &old) { return old.name == seamName; });
-    if (seams.values.contains(1.0f))
-        mesh.attributes << seams;
-    setEditedMesh(mesh, m_elements);
+    const Attribute *old = attributeNamed(object->mesh, name);
+    const bool marks = old && old->on == AttributeOn::Edge && old->type == AttributeType::Flag;
+    const QVector<MeshEdge> edges = meshEdges(object->mesh);
+    const bool mark = !marks || std::any_of(chosen.cbegin(), chosen.cend(), [&](const MeshEdge &edge) { return old->values[edgeNumber(edges, edge)] == 0; });
+    setEditedMesh(withEdgesMarked(object->mesh, name, chosen, mark), m_elements);
     return true;
 }
 

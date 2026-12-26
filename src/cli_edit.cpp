@@ -219,6 +219,8 @@ int editCommand(const QStringList &arguments) {
                 print(stdout, "  applied its modifiers first (" + QVariant(baked.toVariantList()).toStringList().join(", ") + "), as it is cut the way it is seen");
             for (const QJsonValue &name : one.value("noLongerShares").toArray())
                 print(stdout, "  \"" + name.toString() + "\" has a mesh of its own now, as others share its shape and not its material");
+            for (const QJsonValue &count : one.value("sharpEdges").toArray())
+                print(stdout, QString("  %1 edge%2 marked sharp").arg(count.toInt()).arg(count.toInt() == 1 ? "" : "s"));
             if (one.contains("closed"))
                 print(stdout, "  " + one.value("closed").toString());
             if (one.contains("chosen"))

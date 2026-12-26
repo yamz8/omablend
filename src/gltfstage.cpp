@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "attributes.h"
+#include "smoothing.h"
 #include "depthoffield.h"
 #include "leftout.h"
 #include "lightlevel.h"
@@ -141,7 +142,7 @@ QStringList gltfLeftOut(const QVector<SceneObject> &objects) {
             // Which face wears which material is in the file, as pieces.
             const bool parted = !shownParts(object).isEmpty();
             for (const Attribute &attribute : object.mesh.attributes)
-                if (attribute.name != u"uv" && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
+                if (attribute.name != u"uv" && !saidByNormals(object.mesh, attribute, object.material.shading) && !(object.hasSkin() && attribute.name.startsWith(weightPrefix)) && !(parted && attribute.name == materialAttribute) && !attributes.contains(attribute.name))
                     attributes << attribute.name;
         }
         QStringList keyed;

@@ -12,6 +12,7 @@
 #include "lights.h"
 #include "materialparts.h"
 #include "sceneindex.h"
+#include "smoothing.h"
 
 namespace {
 double dot(const Vector &a, const Vector &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -336,58 +337,186 @@ void takeGlow(const Vector &glow, Vector *color, SurfaceMaterial *material) {
     }
 }
 
-ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<Shading> &tried) {
+QVector3D fileNormal(double x, double y, double z) {
+    // By the longest first, so that no square of it is beyond counting.
+    const double most = std::max({std::abs(x), std::abs(y), std::abs(z)});
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || most < 1e-12)
+        return {};
+    x /= most, y /= most, z /= most;
+    const double length = std::sqrt(x * x + y * y + z * z);
+    return {float(x / length), float(y / length), float(z / length)};
+}
+
+namespace {
+PolyMesh shadedAs(const PolyMesh &mesh, const ShadingWay &way) {
+    PolyMesh out = mesh;
+    // Another attribute of the name, which marks nothing, only goes for one that does.
+    const bool marks = std::any_of(way.sharp.cbegin(), way.sharp.cend(), [](float mark) { return mark != 0; });
+    out.attributes.removeIf([&](const Attribute &one) { return one.name == sharpName && (marks || (one.on == AttributeOn::Edge && one.type == AttributeType::Flag)); });
+    if (marks)
+        out.attributes << Attribute{sharpName, AttributeOn::Edge, AttributeType::Flag, way.sharp};
+    return out;
+}
+
+// How far the normals of a mesh are from a file's.
+struct NormalsOff {
+    double off = 0;
+    qsizetype met = 0, seen = 0, glaring = 0; // How many were held against one, and of those it shows on.
+    bool all = true;                          // Whether it has every one of them.
+    std::vector<float> at;                    // How far at each corner.
+};
+
+NormalsOff normalsOff(const QVector<QVector<QVector3D>> &corners, const QVector<QVector3D> &normals, const std::vector<bool> &seenFaces) {
     // Beyond half a degree it is another normal, beyond ten it shows on a
     // surface, and beyond twenty it shows on a single edge.
     static const double same = std::cos(qDegreesToRadians(0.5)), shows = std::cos(qDegreesToRadians(10.0)), glares = std::cos(qDegreesToRadians(20.0));
-    ShadingFound found;
-    // Each face at a point is held against every other there, which for a file
-    // that has them all meet in one would never end.
-    std::vector<qint64> meeting(size_t(mesh.vertices.size()), 0);
-    qint64 looks = 0;
-    for (const Face face : mesh.faces)
-        for (const int vertex : face)
-            looks += 2 * meeting[size_t(vertex)]++ + 1;
-    if (looks > 300 * 1000 * 1000)
-        return {tried.value(0), false};
-    double least = -1;
-    for (const Shading shading : tried) {
-        const QVector<QVector<QVector3D>> corners = cornerNormals(mesh, shading);
-        // A file may have them all point inwards. Both sides are drawn here, so
-        // that is the same surface.
-        double along = 0;
-        qsizetype at = 0;
-        for (const auto &face : corners)
-            for (const QVector3D &normal : face)
-                along += double(QVector3D::dotProduct(normal, normals[at++]));
-        const double way = along < 0 ? -1 : 1;
-        double off = 0;
-        qsizetype met = 0, seen = 0, glaring = 0;
-        bool all = true;
-        at = 0;
-        for (qsizetype f = 0; f < corners.size(); ++f) {
+    // A file may have them all point inwards. Both sides are drawn here, so
+    // that is the same surface.
+    double along = 0;
+    qsizetype at = 0;
+    for (const auto &face : corners)
+        for (const QVector3D &normal : face)
+            along += double(QVector3D::dotProduct(normal, normals[at++]));
+    const double way = along < 0 ? -1 : 1;
+    NormalsOff found;
+    at = 0;
+    for (qsizetype f = 0; f < corners.size(); ++f)
+        for (const QVector3D &normal : corners[f]) {
+            const QVector3D &wanted = normals[at++];
+            found.at.push_back(0);
             // One with no area has no direction of its own, and isn't seen.
-            const bool flat = faceNormal(mesh, int(f)).isNull();
-            for (const QVector3D &normal : corners[f]) {
-                const double dot = way * double(QVector3D::dotProduct(normal, normals[at++]));
-                if (flat)
-                    continue;
-                ++met;
-                off += 1 - dot;
-                all = all && dot > same;
-                seen += dot < shows;
-                glaring += dot < glares;
-            }
+            if (!seenFaces[size_t(f)] || wanted.isNull())
+                continue;
+            const double dot = way * double(QVector3D::dotProduct(normal, wanted));
+            ++found.met;
+            found.off += 1 - dot;
+            found.at.back() = float(1 - dot);
+            found.all = found.all && dot > same;
+            found.seen += dot < shows;
+            found.glaring += dot < glares;
         }
-        // A better one has to be better by more than rounding.
-        if (least >= 0 && off >= least - 1e-6 * double(met))
-            continue;
+    return found;
+}
+
+// The edges to mark: those where the normals of two faces part at either end.
+QVector<float> partedEdges(const PolyMesh &mesh, const QVector<QVector3D> &normals, const std::vector<bool> &seenFaces) {
+    // Files round theirs, some to a single byte.
+    static const float parts = std::cos(qDegreesToRadians(3.0f));
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    QVector<float> sharp(edges.size(), 0);
+    // What the first face at each edge has at its two ends.
+    std::vector<std::array<int, 2>> first(size_t(edges.size()), {-1, -1});
+    int corner = 0;
+    for (qsizetype f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
+        const int n = int(face.size());
+        for (int c = 0; c < n; ++c) {
+            const int here = corner + c, next = corner + (c + 1) % n;
+            if (!seenFaces[size_t(f)] || normals[here].isNull() || normals[next].isNull())
+                continue;
+            const MeshEdge edge = makeEdge(face[c], face[(c + 1) % n]);
+            const qsizetype at = edgeNumber(edges, edge);
+            const std::array<int, 2> ends = edge.a == face[c] ? std::array<int, 2>{here, next} : std::array<int, 2>{next, here};
+            std::array<int, 2> &had = first[size_t(at)];
+            if (had[0] < 0)
+                had = ends;
+            else if (QVector3D::dotProduct(normals[had[0]], normals[ends[0]]) < parts || QVector3D::dotProduct(normals[had[1]], normals[ends[1]]) < parts)
+                sharp[at] = 1;
+        }
+        corner += n;
+    }
+    return sharp;
+}
+
+// The same marks, with those edges that auto has sharp round a corner that is
+// well off the file's and that auto has right. Other tools weigh the faces at a
+// point in ways of their own, and a flat end smoothed into the narrow faces round
+// it by another way than the file's is ribbed, where a sharp one is only a little
+// crisper than it was.
+QVector<float> mendedEdges(const PolyMesh &mesh, const ShadingWay &way, const NormalsOff &by, const NormalsOff &byAuto) {
+    static const float turns = std::cos(qDegreesToRadians(smoothAngle)), shows = 1 - std::cos(qDegreesToRadians(8.0f)), right = 1 - std::cos(qDegreesToRadians(5.0f));
+    const QVector<MeshEdge> edges = meshEdges(mesh);
+    QVector<float> sharp = way.sharp.isEmpty() ? QVector<float>(edges.size(), 0) : way.sharp;
+    std::vector<bool> ribbed(size_t(mesh.vertices.size()), false);
+    std::vector<QVector3D> ways;
+    size_t corner = 0;
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        ways.push_back(faceNormal(mesh, f));
+        for (const int vertex : mesh.faces[f]) {
+            if (by.at[corner] > shows && byAuto.at[corner] < right)
+                ribbed[size_t(vertex)] = true;
+            ++corner;
+        }
+    }
+    std::vector<int> first(size_t(edges.size()), -1);
+    for (int f = 0; f < mesh.faces.size(); ++f) {
+        const Face face = mesh.faces[f];
+        for (qsizetype c = 0; c < face.size(); ++c) {
+            const MeshEdge edge = makeEdge(face[c], face[(c + 1) % face.size()]);
+            const qsizetype at = edgeNumber(edges, edge);
+            const int other = std::exchange(first[size_t(at)], f);
+            if (other >= 0 && (ribbed[size_t(edge.a)] || ribbed[size_t(edge.b)]) && QVector3D::dotProduct(ways[size_t(f)], ways[size_t(other)]) < turns)
+                sharp[at] = 1;
+        }
+    }
+    return sharp;
+}
+} // namespace
+
+QVector<ShadingWay> plainShadings() { return {{Shading::Auto, {}}, {Shading::Smooth, {}}, {Shading::Flat, {}}}; }
+
+ShadingFound shadingBy(const PolyMesh &mesh, const QVector<QVector3D> &normals, const QVector<ShadingWay> &tried) {
+    std::vector<bool> seenFaces(size_t(mesh.faces.size()));
+    for (qsizetype f = 0; f < mesh.faces.size(); ++f)
+        seenFaces[size_t(f)] = !faceNormal(mesh, int(f)).isNull();
+    ShadingFound found;
+    NormalsOff least;
+    NormalsOff byAuto;
+    bool any = false;
+    const auto hold = [&](const ShadingWay &way) { return normalsOff(cornerNormals(shadedAs(mesh, way), way.shading), normals, seenFaces); };
+    const auto take = [&](const ShadingWay &way, const NormalsOff &off) {
+        static_cast<ShadingWay &>(found) = way;
         least = off;
-        found = {shading, seen * 200 <= met && glaring < 8};
-        if (all)
+        any = true;
+    };
+    for (const ShadingWay &way : tried) {
+        const NormalsOff off = hold(way);
+        if (way.shading == Shading::Auto && way.sharp.isEmpty())
+            byAuto = off;
+        // A better one has to be better by more than rounding.
+        if (!any || off.off < least.off - 1e-6 * double(off.met))
+            take(way, off);
+        if (least.all)
             break;
     }
+    if (any && !least.all) {
+        // Marks on many edges have to be worth it, as they aren't for a mesh whose
+        // normals lean ways of their own: they give the file's, or it shows in half
+        // the places, or is off by a sixth less.
+        const ShadingWay parted{Shading::Smooth, partedEdges(mesh, normals, seenFaces)};
+        if (parted.sharp.contains(1.0f)) {
+            const NormalsOff off = hold(parted);
+            if (off.all || (off.seen * 2 < least.seen && off.off < least.off) || (off.seen <= least.seen && off.off * 6 <= least.off * 5))
+                take(parted, off);
+        }
+    }
+    found.near = least.seen * 200 <= least.met && least.glaring < 8;
+    // In one that is right but for a few places those can be told.
+    if (found.near && least.seen > 0 && found.shading == Shading::Smooth && !byAuto.at.empty()) {
+        const ShadingWay mended{Shading::Smooth, mendedEdges(mesh, found, least, byAuto)};
+        if (hold(mended).seen < least.seen)
+            static_cast<ShadingWay &>(found) = mended;
+    }
     return found;
+}
+
+void shadeBy(SceneObject *object, const ShadingWay &way) {
+    object->material.shading = way.shading;
+    object->mesh = shadedAs(object->mesh, way);
+}
+
+QString nearestShading(const QStringList &names) {
+    return QStringLiteral("These have normals of their own that no shading here gives, so they have the nearest to them: %1.").arg(namedShort(names));
 }
 
 bool looksLikeNormals(const QImage &pixels) {

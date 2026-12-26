@@ -383,6 +383,7 @@ Item {
     Shortcut { sequence: "Down"; enabled: viewport.counts; onActivated: tool.adjust(-1) }
     Shortcut { sequence: "W"; enabled: viewport.editKeys; onActivated: backend.subdivideElements() }
     Shortcut { sequence: "M"; enabled: viewport.meshKeys; onActivated: backend.toggleSeams() }
+    Shortcut { sequence: "Shift+M"; enabled: viewport.meshKeys; onActivated: backend.toggleSharp() }
     Shortcut { sequence: "U"; enabled: viewport.meshKeys; onActivated: backend.unwrap() }
     Shortcut { sequence: "X"; enabled: viewport.editKeys; onActivated: viewport.remove() }
     Shortcut { sequence: "Delete"; enabled: viewport.editKeys; onActivated: viewport.remove() }
@@ -747,20 +748,24 @@ Item {
         // covers the plain ones. A part with a great many pieces draws its
         // vertices apart from its edges.
         Q3D.Repeater3D {
-            model: ["wire", "wirePoints", "seams", "chosen", "chosenPoints"]
+            model: ["wire", "wirePoints", "sharp", "seams", "chosen", "chosenPoints"]
             delegate: Q3D.Model {
                 id: editPart
                 required property string modelData
                 readonly property bool points: modelData.endsWith("Points")
                 readonly property bool chosen: modelData.startsWith("chosen")
                 readonly property bool seams: modelData === "seams"
+                // Wider than a seam, and under it, so that an edge that is
+                // both shows both.
+                readonly property bool sharp: modelData === "sharp"
                 readonly property color partColor: chosen ? theme.accent
                     : seams ? theme.colors.red
+                    : sharp ? theme.colors.cyan
                     : viewport.wireframeColor
                 readonly property real vertexSize: chosen ? 7 : 5
                 // A curve's points are inside what is made of it, so they are
                 // brought well out in front.
-                readonly property real lift: viewport.curved ? (chosen ? 0.51 : 0.5) : chosen ? 0.003 : seams ? 0.0025 : 0.002
+                readonly property real lift: viewport.curved ? (chosen ? 0.51 : 0.5) : chosen ? 0.003 : seams ? 0.0025 : sharp ? 0.00225 : 0.002
                 visible: viewport.elements
                 layers: Q3D.ContentLayer.Layer1
                 castsShadows: false
@@ -774,7 +779,7 @@ Item {
                     id: wide
                     toScene: partGeometry.toScene
                     lineColor: linearColor(editPart.partColor, 1)
-                    edgeWidth: editPart.seams ? 3.5 : editPart.chosen ? 2.5 : 1.5
+                    edgeWidth: editPart.sharp ? 6 : editPart.seams ? 3.5 : editPart.chosen ? 2.5 : 1.5
                     vertexSize: editPart.vertexSize
                     lift: editPart.lift
                 }

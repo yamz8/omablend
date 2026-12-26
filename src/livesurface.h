@@ -58,6 +58,7 @@ private:
     Mesh m_drawn;
     std::vector<QVector3D> m_ways;          // Each face's normal.
     std::vector<int> m_starts;              // Each face's first corner, all numbered in a row.
+    std::vector<int> m_fans;                // Each corner's fan, empty where no marks part any.
     std::vector<int> m_firstTriangle;       // Each face's first triangle.
     std::vector<std::array<int, 3>> m_cuts; // Each triangle's corners in its face.
     std::vector<int> m_positionOf;          // Each corner's position in m_drawn.

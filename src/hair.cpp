@@ -17,6 +17,7 @@
 #include "backend.h"
 #include "modifiers.h"
 #include "parallel.h"
+#include "smoothing.h"
 #include "trianglecontact.h"
 
 namespace {
@@ -456,6 +457,10 @@ std::shared_ptr<const Roots> rootsOf(const SceneObject &object, const Hair &hair
             around[size_t(filled[size_t(vertex)]++)] = f;
     const Shading shading = drawnShading(object);
     const float limit = shading == Shading::Smooth ? -2 : std::cos(smoothAngle * Pi / 180);
+    const std::vector<int> cornersFrom = cornerStarts(mesh), fans = shading == Shading::Flat ? std::vector<int>() : cornerFans(mesh, cornersFrom);
+    const auto fanOf = [&](int face, int vertex) {
+        return fans.empty() ? vertex : fans[size_t(cornersFrom[size_t(face)]) + size_t(mesh.faces.at(face).indexOf(vertex))];
+    };
     QHash<std::pair<int, int>, int> slots_;
     std::vector<std::array<int, 3>> slotKeys; // A face, which of its corners, and the vertex there.
     for (size_t i = 0; i < made->roots.size(); ++i) {
@@ -471,7 +476,8 @@ std::shared_ptr<const Roots> rootsOf(const SceneObject &object, const Hair &hair
             made->sharing.push_back(one.face);
             if (shading != Shading::Flat)
                 for (int k = firstAt[size_t(key.second)]; k < firstAt[size_t(key.second) + 1]; ++k)
-                    if (const int f = around[size_t(k)]; f != one.face && QVector3D::dotProduct(own, normalOr(ways[size_t(f)], {})) > limit)
+                    if (const int f = around[size_t(k)]; f != one.face && QVector3D::dotProduct(own, normalOr(ways[size_t(f)], {})) > limit
+                        && fanOf(f, key.second) == fanOf(one.face, key.second))
                         made->sharing.push_back(f);
             made->starts.push_back(int(made->sharing.size()));
             slots_.insert(key, slot);

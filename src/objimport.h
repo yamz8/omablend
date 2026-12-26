@@ -19,8 +19,8 @@
 // are shown; the file's first line says which.
 //
 // Left out, and said in leftOut: points, lines, curves and surfaces, vertex
-// colours, and images of anything else or that can't be read. Ignored: normals
-// (Omablend works out its own), smoothing groups, and every other statement. A face that folds back on itself (fewer than
+// colours, and images of anything else or that can't be read. Its normals, `vn`,
+// choose how it is shaded (see shadingBy()). Ignored: smoothing groups, and every other statement. A face that folds back on itself (fewer than
 // three distinct corners, or a corner twice) can't be a polygon and is
 // dropped. An object that uses several materials is one object with a part
 // for each (see materialparts.h and wearMaterials()), in the .mtl's order. Its

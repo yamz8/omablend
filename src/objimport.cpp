@@ -490,6 +490,8 @@ struct Group {
     // For each face its corners' texture coordinates, by number, -1 for a
     // corner given none.
     QVector<QVector<int>> texcoords;
+    // The same for their normals, or nothing for a face given none.
+    QVector<QVector<int>> normals;
 };
 } // namespace
 
@@ -520,6 +522,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
 
     QVector<QVector3D> vertices;
     QVector<QVector2D> texcoords;
+    QVector<QVector3D> normals;
     QVector<Group> groups(1);
     QVector<int> faceLines; // The line of each face in the file, for errors.
     QStringList libraries;
@@ -528,7 +531,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     int badVertex = 0, badIndex = 0;
     bool lines = false, curves = false, colors = false;
 
-    auto addFace = [&](const QVector<int> &face, const QVector<int> &uvs, int line) {
+    auto addFace = [&](const QVector<int> &face, const QVector<int> &uvs, const QVector<int> &ways, int line) {
         Group &group = groups.last();
         // Runs of one are long, and a group may have any number.
         if (group.ofFaces.isEmpty() || group.materials[group.ofFaces.last()] != material) {
@@ -543,6 +546,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
         }
         group.faces << face;
         group.texcoords << uvs;
+        group.normals << ways;
         faceLines << line;
     };
     auto startGroup = [&](const QString &groupName, bool byObject) {
@@ -578,20 +582,31 @@ ObjImport readObj(const QString &path, qint64 limit) {
             if (w.size() < 2 || !parseFloat(w[1], &u) || (w.size() > 2 && !parseFloat(w[2], &v)))
                 u = v = 0;
             texcoords << QVector2D(u, v);
+        } else if (keyword == "vn") {
+            float x = 0, y = 0, z = 0;
+            if (w.size() < 4 || !parseFloat(w[1], &x) || !parseFloat(w[2], &y) || !parseFloat(w[3], &z))
+                x = y = z = 0;
+            normals << fileNormal(double(x), double(y), double(z));
         } else if (keyword == "f" || keyword == "fo") {
-            QVector<int> face, uvs;
+            QVector<int> face, uvs, ways;
             face.reserve(w.size() - 1);
             for (qsizetype i = 1; i < w.size(); ++i) {
                 // The position's number comes first, then the texture
-                // coordinates' after a slash; the normal's, after another,
-                // is Omablend's own business.
+                // coordinates' after a slash, and the normal's after another.
                 Span index = w[i];
-                int uv = -1;
+                int uv = -1, way = -1;
                 if (const char *slash = static_cast<const char *>(memchr(index.begin, '/', size_t(index.end - index.begin)))) {
                     Span second = index;
                     second.begin = slash + 1;
-                    if (const char *next = static_cast<const char *>(memchr(second.begin, '/', size_t(second.end - second.begin))))
+                    if (const char *next = static_cast<const char *>(memchr(second.begin, '/', size_t(second.end - second.begin)))) {
+                        const Span third{next + 1, second.end};
                         second.end = next;
+                        if (long long at = 0; third.begin < third.end && parse(third, &at) && at != 0) {
+                            at = at < 0 ? normals.size() + at : at - 1;
+                            if (at >= 0 && at <= INT_MAX)
+                                way = int(at);
+                        }
+                    }
                     index.end = slash;
                     long long at = 0;
                     if (second.begin < second.end && parse(second, &at) && at != 0) {
@@ -614,8 +629,11 @@ ObjImport readObj(const QString &path, qint64 limit) {
                 }
                 face << int(resolved);
                 uvs << uv;
+                ways << way;
             }
-            addFace(face, uvs, number);
+            if (std::all_of(ways.cbegin(), ways.cend(), [](int way) { return way < 0; }))
+                ways.clear();
+            addFace(face, uvs, ways, number);
         } else if (keyword == "o") {
             startGroup(rest(line, keyword), true);
         } else if (keyword == "g") {
@@ -669,7 +687,7 @@ ObjImport readObj(const QString &path, qint64 limit) {
     for (const QString &one : std::as_const(listed))
         if (!listedAt.contains(one))
             listedAt.insert(one, int(listedAt.size()));
-    QStringList crowded;
+    QStringList crowded, shadedNear;
 
     // Each object takes the vertices its faces use, in the file's order, so
     // a mesh written by Omablend comes back numbered as it was.
@@ -678,20 +696,23 @@ ObjImport readObj(const QString &path, qint64 limit) {
         QVector<QVector<int>> faces;
         QVector<int> used, ofFaces;
         QVector<float> uvValues;
-        bool hasUv = false;
+        bool hasUv = false, hasNormals = false;
+        QVector<QVector3D> cornerNormals;
         for (qsizetype f = 0; f < group.faces.size(); ++f) {
             // A corner repeated straight after itself adds nothing; one
             // repeated further on folds the face, which can't be drawn.
-            QVector<int> face, uvs;
+            QVector<int> face, uvs, ways;
             for (qsizetype c = 0; c < group.faces[f].size(); ++c) {
                 if (!face.isEmpty() && face.last() == group.faces[f][c])
                     continue;
                 face << group.faces[f][c];
                 uvs << group.texcoords[f][c];
+                ways << (group.normals[f].isEmpty() ? -1 : group.normals[f][c]);
             }
             while (face.size() > 1 && face.first() == face.last()) {
                 face.removeLast();
                 uvs.removeLast();
+                ways.removeLast();
             }
             QVector<int> sorted = face;
             std::sort(sorted.begin(), sorted.end());
@@ -707,6 +728,10 @@ ObjImport readObj(const QString &path, qint64 limit) {
             }
             faces << face;
             ofFaces << group.ofFaces[f];
+            for (int way : std::as_const(ways)) {
+                cornerNormals << (way >= 0 && way < normals.size() ? normals[way] : QVector3D());
+                hasNormals = hasNormals || !cornerNormals.last().isNull();
+            }
             const Worn &worn = looksOf.worn(group.materials[group.ofFaces[f]]);
             const bool imaged = worn.look.material.texture.isSet();
             for (int uv : std::as_const(uvs)) {
@@ -772,6 +797,12 @@ ObjImport readObj(const QString &path, qint64 limit) {
             at = placeIn[at];
         if (!wearLooks(&object, looks, ofFaces, own))
             crowded << object.name;
+        if (hasNormals) {
+            const ShadingFound found = shadingBy(object.mesh, cornerNormals, plainShadings());
+            shadeBy(&object, found);
+            if (!found.near)
+                shadedNear << object.name;
+        }
         result.objects << object;
     }
     result.images = looksOf.images.images;
@@ -787,6 +818,8 @@ ObjImport readObj(const QString &path, qint64 limit) {
         result.leftOut << QString("Images for what Omablend has no map of were left out: %1.").arg(looksOf.maps.join(", "));
     if (!crowded.isEmpty())
         result.leftOut << crowdedObjects(crowded);
+    if (!shadedNear.isEmpty())
+        result.leftOut << nearestShading(shadedNear);
     if (looksOf.cutouts)
         result.leftOut << "See-through parts of images are drawn solid.";
     if (looksOf.layings)
