@@ -10,7 +10,7 @@
 
 // The formulas of a material that varies (see vary.h) as short steps, which one
 // small machine works through at each place of a surface: the graphics card's, in
-// vary.glsl, and the processor's, here, for the traced render, baking and
+// vary.frag, and the processor's, here, for the traced render, baking and
 // exports. The steps are the one source of both, so what they agree on is a list
 // of numbers and not two readings of a formula. They reach the graphics card as a
 // picture of numbers: no word of a scene's file is ever part of a shader, and

@@ -13,9 +13,8 @@ Q3D.Node {
     property string viewMode: "material"
     // Draws what glows in its plain colour.
     property bool glowOff: false
-    // As VariedSurface has them.
-    property size pixels: Qt.size(0, 0)
-    property real larger: 1
+    // As VariedSurface has it.
+    property var picture: null
 
     component Grain: Q3D.CustomMaterial {
         property int kind: 0
@@ -102,8 +101,7 @@ Q3D.Node {
                         mesh: piece.of.mesh
                         instancing: cloud.modelData.table
                         glowOff: clouds.glowOff
-                        pixels: clouds.pixels
-                        larger: clouds.larger
+                        picture: clouds.picture
                     }
                     instancing: cloud.modelData.table
                     materials: ObjectMaterial {

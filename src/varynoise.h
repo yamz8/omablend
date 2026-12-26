@@ -7,7 +7,7 @@
 #include <cstring>
 
 // Chance and the limits of numbers in materials that vary (see varysteps.h).
-// vary.glsl has the very same for the graphics card, line for line, so what is
+// vary.frag has the very same for the graphics card, line for line, so what is
 // changed here is changed there. It is all of 32 bits, which is what a graphics
 // card has: a recipe's noise() and random() (formula.cpp) are of 64 and give
 // other numbers for the same place.
@@ -35,6 +35,22 @@ inline float settled(quint32 h) {
     return float(h >> 8) * (1.0f / 16777216.0f);
 }
 
+// The same for a corner of the noise, of which there are eight: a graphics card
+// takes three times as long for a product of two numbers of 32 bits as for one
+// with a number of 16, so each corner has only such. As even as chance, and no
+// two corners within ten of each other are alike more often than by chance.
+constexpr quint32 alongX = 0x9e3779b1u, alongY = 0x85ebca77u, alongZ = 0xc2b2ae3du;
+inline float mixed(quint32 h) {
+    h ^= h >> 15;
+    h *= 0xd36du;
+    h ^= h >> 13;
+    h *= 0xb4b5u;
+    h ^= h >> 14;
+    h *= 0xca4du;
+    h ^= h >> 16;
+    return float(h >> 8) * (1.0f / 16777216.0f);
+}
+
 // How the noise is at a place, and how fast it changes along x, y and z.
 struct Noise {
     float value, slope[3];
@@ -49,8 +65,9 @@ inline Noise noise(const float *at) {
         d[i] = 30 * t * t * (t - 1) * (t - 1);
     }
     float c[8];
+    const quint32 here = low[0] * alongX + low[1] * alongY + low[2] * alongZ + 0x2f0b4c47u;
     for (int i = 0; i < 8; ++i)
-        c[i] = settled(stirred(stirred(stirred(0x2f0b4c47u, low[0] + (i & 1)), low[1] + (i >> 1 & 1)), low[2] + (i >> 2)));
+        c[i] = mixed(here + (i & 1 ? alongX : 0) + (i & 2 ? alongY : 0) + (i & 4 ? alongZ : 0));
     float m[4], up[4];
     for (int i = 0; i < 4; ++i)
         up[i] = c[i + 4] - c[i], m[i] = c[i] + up[i] * w[2];

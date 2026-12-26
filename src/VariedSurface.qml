@@ -30,16 +30,27 @@ Q3D.Repeater3D {
     property bool ownStands: false
     property bool castsShadows: true
     property bool glowOff: false
-    property real larger: 1
     // A material to draw it with in place of its own.
     property Q3D.Material instead: null
-    // How many pixels the picture has across and down.
-    property size pixels: Qt.size(0, 0)
+    // The view's VariedPicture.
+    property var picture: null
 
     model: vary && vary.steps !== undefined ? 1 : 0
     delegate: Q3D.Node {
         id: surface
-        readonly property int strips: Math.max(1, Math.min(256, Math.ceil((varied.vary.load ?? 0) * varied.pixels.width * varied.pixels.height)))
+        readonly property size pixels: varied.picture?.pixels ?? Qt.size(0, 0)
+        // Held for as long as this is there.
+        property var counted: null
+        Component.onCompleted: {
+            counted = varied.picture
+            if (counted)
+                ++counted.varying
+        }
+        Component.onDestruction: {
+            if (counted)
+                --counted.varying
+        }
+        readonly property int strips: Math.max(1, Math.min(256, Math.ceil((varied.vary.load ?? 0) * surface.pixels.width * surface.pixels.height)))
         readonly property MeshGeometry made: MeshGeometry {
             part: varied.part
             partCount: varied.partCount
@@ -78,10 +89,10 @@ Q3D.Repeater3D {
                     glowOff: varied.glowOff
                     copies: varied.instancing !== null
                     ownStands: varied.ownStands
-                    larger: varied.larger
+                    larger: varied.picture?.larger ?? 1
                     strip: drawn.index
                     strips: surface.strips
-                    stripTall: Math.max(1, Math.ceil(varied.pixels.height / surface.strips))
+                    stripTall: Math.max(1, Math.ceil(surface.pixels.height / surface.strips))
                 }
             }
         }

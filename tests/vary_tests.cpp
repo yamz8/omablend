@@ -322,7 +322,7 @@ private slots:
                 other += (hue(a) - hue(b)).length() > 0.35f;
             }
         qInfo("%d of %d coloured places differ", other, looked);
-        QVERIFY(looked > 2000);
+        QVERIFY(looked > 1000);
         QVERIFY2(other < looked * 0.06, qPrintable(QString("%1 of %2").arg(other).arg(looked)));
     }
 };

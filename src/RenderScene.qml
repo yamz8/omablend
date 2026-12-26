@@ -61,8 +61,12 @@ Q3D.View3D {
     // its top left corner (see pictureregion.h): the view is then that part's
     // own picture.
     property rect region: Qt.rect(0, 0, 1, 1)
-    // How large the picture is in pixels, for what is drawn in strips.
-    readonly property size pixels: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+    // What a surface that varies has to know of the picture (VariedSurface.qml).
+    VariedPicture {
+        id: variedPicture
+        pixels: Qt.size(view.width * Screen.devicePixelRatio, view.height * Screen.devicePixelRatio)
+        larger: view.unit
+    }
     readonly property bool inPart: region.width < 1 || region.height < 1
 
     // A small scene is drawn larger, so its shadows are as fine as it is (see
@@ -208,8 +212,7 @@ Q3D.View3D {
         groups: objectGroups
         viewMode: "material"
         glowOff: view.glowOff
-        pixels: view.pixels
-        larger: view.unit
+        picture: variedPicture
     }
     ShownHair {
         id: shownHair
@@ -228,8 +231,7 @@ Q3D.View3D {
     ParticleClouds {
         from: shownParticles
         glowOff: view.glowOff
-        pixels: view.pixels
-        larger: view.unit
+        picture: variedPicture
     }
     Q3D.Repeater3D {
         objectName: "renderObjects"
@@ -266,8 +268,7 @@ Q3D.View3D {
                 objectScale: itemScale
                 viewMode: "material"
                 glowOff: view.glowOff
-                pixels: view.pixels
-                larger: view.unit
+                picture: variedPicture
             }
             VariedSurface {
                 look: plainMaterial
@@ -278,8 +279,7 @@ Q3D.View3D {
                 kind: itemKind
                 objectScale: itemScale
                 glowOff: view.glowOff
-                pixels: view.pixels
-                larger: view.unit
+                picture: variedPicture
             }
             geometry: MeshGeometry {
                 mesh: itemParts.length || itemVary.steps ? undefined : itemMesh

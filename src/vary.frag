@@ -46,20 +46,24 @@ uint stirred(uint h, uint k)
     h = (h << 13u) | (h >> 19u);
     return h * 5u + 0xe6546b64u;
 }
-uvec4 stirred4(uvec4 h, uvec4 k)
-{
-    k *= 0xcc9e2d51u;
-    k = (k << 15u) | (k >> 17u);
-    h ^= k * 0x1b873593u;
-    h = (h << 13u) | (h >> 19u);
-    return h * 5u + 0xe6546b64u;
-}
-vec4 settled4(uvec4 h)
+float settled(uint h)
 {
     h ^= h >> 16u;
     h *= 0x85ebca6bu;
     h ^= h >> 13u;
     h *= 0xc2b2ae35u;
+    h ^= h >> 16u;
+    return float(h >> 8u) * (1.0 / 16777216.0);
+}
+
+vec4 mixed(uvec4 h)
+{
+    h ^= h >> 15u;
+    h *= 0xd36du;
+    h ^= h >> 13u;
+    h *= 0xb4b5u;
+    h ^= h >> 14u;
+    h *= 0xca4du;
     h ^= h >> 16u;
     return vec4(h >> 8u) * (1.0 / 16777216.0);
 }
@@ -75,12 +79,10 @@ vec3 noisy(vec3 at, vec3 byX, vec3 byY)
     vec3 t = held - whole;
     vec3 w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     vec3 d = 30.0 * t * t * (t - 1.0) * (t - 1.0);
-    uvec3 low = uvec3(ivec3(whole));
-    uint first = stirred(0x2f0b4c47u, low.x);
-    uint second = stirred(0x2f0b4c47u, low.x + 1u);
-    uvec4 four = stirred4(uvec4(first, second, first, second), uvec4(low.y, low.y, low.y + 1u, low.y + 1u));
-    vec4 c = settled4(stirred4(four, uvec4(low.z)));
-    vec4 up = settled4(stirred4(four, uvec4(low.z + 1u))) - c;
+    uvec3 low = uvec3(ivec3(whole)) * uvec3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du);
+    uvec4 four = low.x + low.y + low.z + 0x2f0b4c47u + uvec4(0u, 0x9e3779b1u, 0x85ebca77u, 0x9e3779b1u + 0x85ebca77u);
+    vec4 c = mixed(four);
+    vec4 up = mixed(four + 0xc2b2ae3du) - c;
     vec4 m = c + up * w.z;
     vec2 r = m.xy + (m.zw - m.xy) * w.y;
     vec2 u = up.xy + (up.zw - up.xy) * w.y;
@@ -97,7 +99,7 @@ float randomOf(vec3 at)
     h = stirred(h, near.x == 0.0 ? 0u : floatBitsToUint(near.x));
     h = stirred(h, near.y == 0.0 ? 0u : floatBitsToUint(near.y));
     h = stirred(h, near.z == 0.0 ? 0u : floatBitsToUint(near.z));
-    return settled4(uvec4(h)).x;
+    return settled(h);
 }
 
 float power(float a, float b)

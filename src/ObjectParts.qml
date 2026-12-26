@@ -22,9 +22,8 @@ Q3D.Repeater3D {
     property bool castsShadows: true
     // A material to draw all of it with in place of its own.
     property Q3D.Material instead: null
-    // As VariedSurface has them.
-    property size pixels: Qt.size(0, 0)
-    property real larger: 1
+    // As VariedSurface has it.
+    property var picture: null
 
     model: parts ?? []
     delegate: Q3D.Model {
@@ -69,8 +68,7 @@ Q3D.Repeater3D {
             castsShadows: worn.castsShadows
             instead: worn.instead
             glowOff: worn.glowOff
-            pixels: worn.pixels
-            larger: worn.larger
+            picture: worn.picture
         }
     }
 }

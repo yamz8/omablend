@@ -20,8 +20,12 @@ import Omablend
 Item {
     id: look
 
-    // How large the picture is in pixels, for what is drawn in strips.
-    readonly property size pixels: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+    // What a surface that varies has to know of the picture (VariedSurface.qml).
+    VariedPicture {
+        id: variedPicture
+        pixels: Qt.size(look.width * Screen.devicePixelRatio, look.height * Screen.devicePixelRatio)
+        larger: 1
+    }
 
     // The Backend.
     property var objects
@@ -112,9 +116,9 @@ Item {
                 }
             }
         }
-        GroupedObjects { groups: objectGroups; pixels: look.pixels }
+        GroupedObjects { groups: objectGroups; picture: variedPicture }
         HairStrands { from: shownHair; pixels: look.height * Screen.devicePixelRatio }
-        ParticleClouds { from: shownParticles; viewMode: "solid"; pixels: look.pixels }
+        ParticleClouds { from: shownParticles; viewMode: "solid"; picture: variedPicture }
         Q3D.Repeater3D {
             model: objectGroups.singles
             delegate: Q3D.Model {
@@ -153,7 +157,7 @@ Item {
                     kind: itemKind
                     objectScale: itemScale
                     glassClear: true
-                    pixels: look.pixels
+                    picture: variedPicture
                 }
                 VariedSurface {
                     look: plainMaterial
@@ -163,7 +167,7 @@ Item {
                     texture: holed
                     kind: itemKind
                     objectScale: itemScale
-                    pixels: look.pixels
+                    picture: variedPicture
                 }
                 position: itemPosition
                 eulerRotation: itemRotation

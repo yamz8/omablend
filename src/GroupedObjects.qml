@@ -14,9 +14,8 @@ Q3D.Node {
     property bool glowOff: false
     // A material to draw every surface with in place of its own.
     property Q3D.Material instead: null
-    // As VariedSurface has them.
-    property size pixels: Qt.size(0, 0)
-    property real larger: 1
+    // As VariedSurface has it.
+    property var picture: null
 
     Q3D.Repeater3D {
         objectName: "objectGroups"
@@ -81,8 +80,7 @@ Q3D.Node {
                 ownStands: true
                 instead: grouped.instead
                 glowOff: grouped.glowOff
-                pixels: grouped.pixels
-                larger: grouped.larger
+                picture: grouped.picture
             }
             VariedSurface {
                 look: groupMaterial
@@ -92,8 +90,7 @@ Q3D.Node {
                 ownStands: true
                 instead: grouped.instead
                 glowOff: grouped.glowOff
-                pixels: grouped.pixels
-                larger: grouped.larger
+                picture: grouped.picture
             }
             VariedSurface {
                 look: groupMaterial
@@ -103,8 +100,7 @@ Q3D.Node {
                 ownStands: true
                 instead: grouped.instead
                 glowOff: grouped.glowOff
-                pixels: grouped.pixels
-                larger: grouped.larger
+                picture: grouped.picture
             }
             VariedSurface {
                 look: groupMaterial
@@ -114,8 +110,7 @@ Q3D.Node {
                 ownStands: true
                 instead: grouped.instead
                 glowOff: grouped.glowOff
-                pixels: grouped.pixels
-                larger: grouped.larger
+                picture: grouped.picture
             }
             Q3D.Model {
                 visible: !group.surface && group.modelData.near.count > 0
