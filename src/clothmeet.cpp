@@ -26,7 +26,7 @@ namespace physics {
 
 namespace {
 constexpr size_t mostClose = 3000000; // As for one cloth, in cloth.cpp.
-constexpr double mostWork = 3e9;      // Pairs tried and followed in all: some ten minutes of work, and half as many again as a cape over a wide skirt takes in five seconds.
+constexpr double mostWork = 3e9;      // Pairs tried and followed in all: two to ten minutes of work, and half as many again as a cape over a wide skirt takes in five seconds.
 constexpr int searchEvery = 10;       // Steps from one search for crossings to the next, and four times as many while there are none.
 constexpr double leastRoom = 0.08;    // How far a point may go before all is looked at again: spacings, or more where it goes fast.
 constexpr long patience = 480;        // Steps without getting better before it is left as it is.

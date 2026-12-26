@@ -191,18 +191,18 @@ struct Together {
     std::vector<Met> met;
     std::vector<std::vector<Vec>> points; // At the end.
 };
-// Cloths over surfaces that stand still, with what is pinned held where it is.
-Together flowTogether(const std::vector<Cloth> &cloths, const std::vector<std::vector<Vec>> &surfaces, int frames) {
+// Cloths over surfaces that stand still. What is pinned is held where it is, or has gone so far by a frame.
+Together flowTogether(const std::vector<Cloth> &cloths, const std::vector<std::vector<Vec>> &surfaces, int frames, const std::function<Vec(size_t, int)> &gone = {}) {
     Together all;
     all.points.resize(cloths.size());
     std::vector<Flow> flows(cloths.size());
     std::vector<Falling> falling;
     for (size_t i = 0; i < cloths.size(); ++i) {
         flows[i].frames = frames;
-        flows[i].at = [&, i](int, std::vector<std::vector<Vec>> *next, std::vector<Vec> *pinned) {
+        flows[i].at = [&, i](int frame, std::vector<std::vector<Vec>> *next, std::vector<Vec> *pinned) {
             *next = surfaces;
             for (int p : cloths[i].pinned)
-                pinned->push_back(cloths[i].points[size_t(p)]);
+                pinned->push_back(cloths[i].points[size_t(p)] + (gone ? gone(i, frame) : Vec{}));
         };
         flows[i].done = [&, i](int, const std::vector<Vec> &points) {
             all.points[i] = points;
@@ -957,7 +957,35 @@ private slots:
         const Together all = flowTogether({one, other}, {}, 60);
         QVERIFY(all.met[0].crossedAtEnd > 0);
         for (const Flowed &done : all.done)
-            QVERIFY2(!done.lost && done.fastest < 0.1 && done.stretched < 0.1, qPrintable(QString("%1 %2").arg(done.fastest).arg(done.stretched)));
+            QVERIFY2(!done.lost && done.fastest < 0.02 && done.stretched < 0.1, qPrintable(QString("%1 %2").arg(done.fastest).arg(done.stretched)));
+    }
+
+    void whatIsPushedHardStaysWhole() {
+        const auto held = [](Cloth cloth) {
+            for (int i = 0; i < int(cloth.points.size()); ++i)
+                cloth.pinned.push_back(i);
+            return cloth;
+        };
+        const auto hung = [](int across) {
+            Cloth cloth = tipped(sheet(across, 0.8, 0.4), 90);
+            for (int i = 0; i < int(cloth.points.size()); ++i)
+                if (cloth.points[size_t(i)].y > 0.79)
+                    cloth.pinned.push_back(i);
+            return cloth;
+        };
+        // A stiff board swung at a curtain at five metres a second doesn't go through it.
+        const Together swung = flowTogether({hung(16), held(tipped(moved(sheet(8, 0.3, 0.35), {0.05, 0, -0.2}), 46))}, {}, 16,
+                                            [](size_t i, int frame) { return Vec{0, 0, i ? std::min(0.2 * frame, 0.4) : 0}; });
+        QCOMPARE(swung.met[0].crossed, 0);
+        // One pressed down on a cloth over a ball folds it, and pushes it neither through itself nor away.
+        const Together pressed = flowTogether({sheet(24, 1, 0.45), held(sheet(8, 0.2, 0.6))}, {fineBall({0, 0.2, 0}, 0.15, 24), surfaceOfBox({2, 0.001, 2})}, 20,
+                                              [](size_t i, int frame) { return Vec{0, i ? -0.02 * std::min(frame, 16) : 0, 0}; });
+        QCOMPARE(pressed.met[0].crossedAtEnd, 0);
+        QCOMPARE(pressed.done[0].crossedAtEnd, 0);
+        // One that pushes close beneath the pins doesn't tear at the threads there.
+        const Together beside = flowTogether({hung(16), held(tipped(moved(sheet(6, 0.3, 0.79), {0, 0, -0.1}), 90))}, {}, 36,
+                                             [](size_t i, int frame) { return Vec{0, 0, i ? 0.02 * std::min(frame, 6) : 0}; });
+        QVERIFY2(beside.done[0].stretched < 0.6, qPrintable(QString::number(beside.done[0].stretched)));
     }
 
     void oddClothsMeetToo() {
